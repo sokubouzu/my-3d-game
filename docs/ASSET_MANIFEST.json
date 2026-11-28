@@ -1,21 +1,21 @@
 {
-  "schemaVersion": "1.11.0",
-  "taskId": "5-G3a",
+  "schemaVersion": "1.12.0",
+  "taskId": "5-G3b",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
-    "totalAssets": 64,
-    "approvedCount": 41,
+    "totalAssets": 65,
+    "approvedCount": 42,
     "holdCount": 23,
     "dracoCompressedCount": 25,
     "byCategory": {
       "characters": 1,
-      "buildings": 28,
+      "buildings": 29,
       "vehicles": 12,
       "props": 15,
       "pedestrians": 8
     },
-    "placedApprovedCount": 33,
-    "placedInstanceCount": 46,
+    "placedApprovedCount": 34,
+    "placedInstanceCount": 47,
     "g2EnhancedAssetCount": 5,
     "g2bVegetationEnhancements": {
       "route": "Offline fallback (Poly Haven API unreachable in VM; gardening._park._landscape.13.glb verified unsuitable as merged 17.8m hedge slab) -> Rescued GLB Grass + Procedural High-Res Multi-Layer Alpha Leaf Card Trees & PBR Lawn",
@@ -114,6 +114,77 @@
           36.0
         ]
       },
+      "castShadow": false
+    },
+    "g3bEastJapanStreet": {
+      "sourceGlbPath": "public/assets/buildings/japan_street.glb",
+      "optimizedGlbPath": "public/assets/buildings/optimized/japan_street_opt.glb",
+      "originalFileSizeBytes": 6691700,
+      "optimizedFileSizeBytes": 4900820,
+      "fileSizeReductionPercent": -26.8,
+      "triangles": 71916,
+      "vertices": 76775,
+      "nodeCount": 108,
+      "meshCount": 34,
+      "textureCount": 17,
+      "maxTexturePx": 512,
+      "resolutions": [
+        "256x256",
+        "256x512",
+        "512x512"
+      ],
+      "originalEstimatedVramMB": 87.98,
+      "optimizedEstimatedVramMB": 18.0,
+      "vramReductionPercent": -79.5,
+      "extensionsUsed": [
+        "KHR_materials_specular"
+      ],
+      "leavesAlphaModeUpgradedToMask": true,
+      "building07GroundingFixed": true,
+      "normalizedScale": 1.65,
+      "streetSurfaceY": 0.004,
+      "worldPlacement": {
+        "originX": 192.0,
+        "originY": 0.0,
+        "originZ": -4.31,
+        "rotationY": 0.0,
+        "worldBoundsXZ": {
+          "minX": 165.0,
+          "maxX": 231.0,
+          "minZ": -91.0,
+          "maxZ": 50.0
+        },
+        "connectorRoad": {
+          "fromOuterRingEastJunction": [
+            134.0,
+            0.0
+          ],
+          "connectorSpanX": [
+            142.0,
+            171.6
+          ],
+          "connectorCenterZ": 0.0,
+          "westEntranceWidthMeters": 8.35,
+          "mainStreetCenterX": 192.33,
+          "mainStreetWidthMeters": 5.97,
+          "frontageLaneX": 161.5,
+          "northCrossZ": -75.94,
+          "southCrossZ": 27.69
+        },
+        "relocatedEastSkylineXZ": [
+          304.0,
+          -18.0
+        ]
+      },
+      "colliders": {
+        "buildings": 40,
+        "walls": 38,
+        "utilityPoles": 7,
+        "connectorApproachProps": 4,
+        "total": 89
+      },
+      "minimapRectCount": 61,
+      "glbStreetLampHeads": 11,
       "castShadow": false
     }
   },
@@ -669,7 +740,7 @@
         "animationCount": 0,
         "verification": {
           "rank": "B",
-          "note": "GLBバイナリ検証・用途別配置済み、および1-D街区コード配置・CIビルド＆GitHub Pagesデプロイ成功（状態B）。実ブラウザでの描画確認（状態C）・衝突/動作検証（状態D）・iPad Air 第5世代実機検証（状態E）は未実施。"
+          "note": "原本保管（未上書き）。PHASE 5-G3b で最適化版 public/assets/buildings/optimized/japan_street_opt.glb を東側「日本商店街エリア」へ等身大導入済み。"
         },
         "cityPlacement": {
           "taskId": "1-D",
@@ -686,6 +757,78 @@
               "hasCollision": true
             }
           ]
+        }
+      },
+      {
+        "id": "japan_street_opt",
+        "category": "buildings",
+        "path": "public/assets/buildings/optimized/japan_street_opt.glb",
+        "format": "glb",
+        "fileSizeBytes": 4900820,
+        "title": "Japan street (Optimized / 5-G3b)",
+        "author": "abhayexe (https://sketchfab.com/abhayexe)",
+        "license": "CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+        "source": "https://sketchfab.com/3d-models/japan-street-e5cdc0a52c074d82af6b7d087043acba",
+        "derivedFrom": "public/assets/buildings/japan_street.glb",
+        "placementStatus": "approved",
+        "g1Category": "B-optimized",
+        "hasDracoCompression": false,
+        "extensionsUsed": [
+          "KHR_materials_specular"
+        ],
+        "geometry": {
+          "vertices": 76775,
+          "triangles": 71916,
+          "nodeCount": 108,
+          "meshCount": 34,
+          "bboxDimensionsMeters": {
+            "x": 64.87,
+            "y": 16.13,
+            "z": 140.1,
+            "min": [
+              -26.51,
+              -0.303,
+              -86.47
+            ],
+            "max": [
+              38.36,
+              15.825,
+              53.62
+            ]
+          }
+        },
+        "textures": {
+          "imageCount": 17,
+          "maxTexturePx": 512,
+          "resolutions": [
+            "256x256",
+            "256x512",
+            "512x512"
+          ],
+          "format": "12x 512x512 JPEG (BaseColor) + 1x 256x512 RGBA PNG (Leaves MASK) + 3x 256x256 RGB PNG (MR) + 1x 256x256 LA PNG (Specular)",
+          "estimatedVramMB": 18.0
+        },
+        "animationCount": 0,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-G3b 最適化GLB生成・バイナリ検証・東側日本商店街エリア実装完了（6.69MB->4.90MB / VRAM 87.98MB->18.00MB / 17枚<=512px / 等身大1.65倍・Street Y=+0.004m厳密接地・Building_07接地補正 / Leaves alphaMode=MASK / castShadow=false / 建物40+塀38+電柱7+接続4=計89軽量OBB・AABB衝突＆カメラ遮蔽＆昼夜店舗発光・提灯袖看板・11街灯＆雨天濡れ＆ミニマップ連動）。実ブラウザ表示(状態C)・動作(状態D)・iPad Air第5世代実機(状態E)は未検証。"
+        },
+        "cityPlacement": {
+          "taskId": "5-G3b",
+          "districtName": "東側 日本商店街エリア (East Japan Street)",
+          "originXZ": [
+            192.0,
+            -4.31
+          ],
+          "rotationY": 0.0,
+          "worldBoundsXZ": [
+            165.0,
+            231.0,
+            -91.0,
+            50.0
+          ],
+          "hasCollision": true,
+          "castShadow": false
         }
       },
       {

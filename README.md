@@ -12,6 +12,7 @@ iPad Air 第5世代（Apple M1 / 8GB RAM）での実プレイをターゲット�
 | Buster Brown Shoe Store | https://sketchfab.com/3d-models/buster-brown-shoe-store-085c60034dc343e7a68714f36866b0a4 | novusod (https://sketchfab.com/novusod) | `public/assets/buildings/buster_brown_shoe_store.glb` |
 | [DAE] Final Assignment Milestone: House | https://sketchfab.com/3d-models/dae-final-assignment-milestone-house-58a9edfc71ab4adc869061d4e5e862d1 | Joan Tieu (https://sketchfab.com/JoanTieu) | `public/assets/buildings/dae_final_assignment_milestone_house.glb` |
 | Japan street | https://sketchfab.com/3d-models/japan-street-e5cdc0a52c074d82af6b7d087043acba | abhayexe (https://sketchfab.com/abhayexe) | `public/assets/buildings/japan_street.glb` |
+| Japan street (Optimized / 5-G3b) | https://sketchfab.com/3d-models/japan-street-e5cdc0a52c074d82af6b7d087043acba | abhayexe (https://sketchfab.com/abhayexe) | `public/assets/buildings/optimized/japan_street_opt.glb` |
 | Japanese house | https://sketchfab.com/3d-models/japanese-house-781ad5f4b96f4094840d5385cae8a609 | Tritec creation (https://sketchfab.com/Roodygen) | `public/assets/buildings/japanese_house.glb` |
 | Japanese Restaurant "Inakaya" | https://sketchfab.com/3d-models/japanese-restaurant-inakaya-97594e92c418491ab7f032ed2abbf596 | Jellepostma (https://sketchfab.com/Jellepostma) | `public/assets/buildings/japanese_restaurant_inakaya.glb` |
 | Low road - 2 | https://sketchfab.com/3d-models/low-road-2-7cc26be9fba04f4ca29a76454bfe5dbb | Yarelon (https://sketchfab.com/yarelon111) | `public/assets/buildings/low_road_-_2.glb` |

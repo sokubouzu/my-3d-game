@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { CITY_METRICS } from '../world/collisionWorld';
 import type { WestNewTownMinimapRect } from '../world/westNewTown';
+import type { EastJapanStreetMinimapRect } from '../world/eastJapanStreet';
 
 export interface MinimapVehiclePoint {
   id: string;
@@ -40,6 +41,8 @@ export interface MinimapSnapshot {
   targetGate: MinimapGateTarget;
   /** PHASE 5-G3a: 西側新都心エリアの実測主要建物輪郭（参照渡し・ゼロアロケーション） */
   westNewTownBuildings: readonly WestNewTownMinimapRect[];
+  /** PHASE 5-G3b: 東側日本商店街エリアの実測主要建物・塀輪郭（参照渡し・ゼロアロケーション） */
+  eastJapanStreetBuildings: readonly EastJapanStreetMinimapRect[];
 }
 
 export interface MinimapProps {
@@ -102,14 +105,15 @@ function createEmptySnapshot(): MinimapSnapshot {
     timeAttackActive: false,
     targetGate: { active: false, x: 0, z: 0, kind: 'start' },
     westNewTownBuildings: [],
+    eastJapanStreetBuildings: [],
   };
 }
 
 /**
- * 3-C / 4-A / 5-G3a: 画面右上の軽量 2D Canvas レーダーミニマップ。
+ * 3-C / 4-A / 5-G3a / 5-G3b: 画面右上の軽量 2D Canvas レーダーミニマップ。
  * - 3D カメラの追加レンダリング（マルチパス描画）を一切行わず、2D 図形のみで描画。
- * - 既存360mマップ（外周道路ループ・都市公園・駅前ロータリー広場）および
- *   西側新都心エリア（接続道路・メイン大通り・南北交差路・主要建物輪郭）へ自動同期。
+ * - 既存360mマップ（外周道路ループ・都市公園・駅前ロータリー広場）、
+ *   西側新都心エリア、および東側日本商店街エリア（接続道路・商店街通り・実測建物輪郭）へ自動同期。
  * - 徒歩時 92m / 運転時 148m にスムーズズーム切替し、高速走行時も先のカーブを確認可能。
  */
 export function Minimap({ getSnapshot }: MinimapProps) {
@@ -141,6 +145,7 @@ export function Minimap({ getSnapshot }: MinimapProps) {
     const rotInR = CITY_METRICS.rotaryIslandRadius;
     const rotOutR = CITY_METRICS.rotaryOuterRoadRadius;
     const wnt = CITY_METRICS.westNewTown;
+    const ejs = CITY_METRICS.eastJapanStreet;
 
     let currentRangeMeters = RADAR_RANGE_FOOT_METERS;
     let rafId = 0;
@@ -195,6 +200,14 @@ export function Minimap({ getSnapshot }: MinimapProps) {
       const wntH = (wnt.maxZ - wnt.minZ) * scale;
       ctx.fillStyle = '#162235';
       ctx.fillRect(wntLeft, wntTop, wntW, wntH);
+
+      // 1.6. PHASE 5-G3b: 東側「日本商店街エリア」ベース領域 (X∈[+157, +235], Z∈[-91, +50])
+      const ejsLeft = toX(ejs.frontageCenterX - ejs.frontageHalfWidth);
+      const ejsTop = toY(ejs.minZ);
+      const ejsW = (ejs.maxX + 4 - (ejs.frontageCenterX - ejs.frontageHalfWidth)) * scale;
+      const ejsH = (ejs.maxZ - ejs.minZ) * scale;
+      ctx.fillStyle = '#1d2230';
+      ctx.fillRect(ejsLeft, ejsTop, ejsW, ejsH);
 
       // 2. 内側コア市街地ブロック (160m × 160m)
       const innerLeft = toX(-innerHalf);
@@ -302,6 +315,76 @@ export function Minimap({ getSnapshot }: MinimapProps) {
         }
       }
 
+      // 7.7. PHASE 5-G3b: 東側日本商店街 接続道路＋西側連絡通り＋商店街メイン通り＋南北横通り
+      ctx.fillStyle = '#334155';
+      // 接続道路 (+134 .. +194, Z=0, 幅8.4m)
+      ctx.fillRect(
+        toX(ringSpan),
+        toY(-ejs.connectorHalfWidth),
+        (ejs.mainStreetCenterX + ejs.mainStreetHalfWidth - ringSpan) * scale,
+        ejs.connectorHalfWidth * 2 * scale,
+      );
+      // 西側連絡通り (X=+161.5, Z=-80.5..+31.8)
+      const ejsRoadMinZ = ejs.northCrossZ - ejs.northCrossHalfWidth;
+      const ejsRoadMaxZ = ejs.southCrossZ + ejs.southCrossHalfWidth;
+      ctx.fillRect(
+        toX(ejs.frontageCenterX - ejs.frontageHalfWidth),
+        toY(ejsRoadMinZ),
+        ejs.frontageHalfWidth * 2 * scale,
+        (ejsRoadMaxZ - ejsRoadMinZ) * scale,
+      );
+      // 商店街メイン通り (X=+192.33, 幅約6m, Z=-80.5..+31.8)
+      ctx.fillRect(
+        toX(ejs.mainStreetCenterX - ejs.mainStreetHalfWidth),
+        toY(ejsRoadMinZ),
+        ejs.mainStreetHalfWidth * 2 * scale,
+        (ejsRoadMaxZ - ejsRoadMinZ) * scale,
+      );
+      // 北横通り＆南横通り (X=+161.5..+220)
+      ctx.fillRect(
+        toX(ejs.frontageCenterX),
+        toY(ejs.northCrossZ - ejs.northCrossHalfWidth),
+        (220 - ejs.frontageCenterX) * scale,
+        ejs.northCrossHalfWidth * 2 * scale,
+      );
+      ctx.fillRect(
+        toX(ejs.frontageCenterX),
+        toY(ejs.southCrossZ - ejs.southCrossHalfWidth),
+        (220 - ejs.frontageCenterX) * scale,
+        ejs.southCrossHalfWidth * 2 * scale,
+      );
+
+      // 7.8. PHASE 5-G3b: 東側日本商店街の実測建物＆塀輪郭
+      const ejsBuildings = snapshot.eastJapanStreetBuildings;
+      if (ejsBuildings.length > 0) {
+        ctx.lineWidth = 0.75;
+        for (let i = 0; i < ejsBuildings.length; i += 1) {
+          const b = ejsBuildings[i];
+          const bx = toX(b.minX);
+          const by = toY(b.minZ);
+          const bw = (b.maxX - b.minX) * scale;
+          const bh = (b.maxZ - b.minZ) * scale;
+          if (
+            bx + bw < -4 ||
+            bx > MINIMAP_SIZE_PX + 4 ||
+            by + bh < -4 ||
+            by > MINIMAP_SIZE_PX + 4
+          ) {
+            continue;
+          }
+          if (b.isWallOnly) {
+            ctx.fillStyle = '#3f3f46';
+            ctx.fillRect(bx, by, bw, bh);
+          } else {
+            // 商店街の温かみあるブラウン／スレートトーンで西側新都心と区別
+            ctx.fillStyle = b.height >= 12 ? '#574c45' : b.height >= 7 ? '#473f3a' : '#3a3430';
+            ctx.fillRect(bx, by, bw, bh);
+            ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+            ctx.strokeRect(bx, by, bw, bh);
+          }
+        }
+      }
+
       // 8. 駅前ロータリー環状車道＋中央緑地島
       const rotX = toX(rotC.x);
       const rotY = toY(rotC.z);
@@ -317,7 +400,7 @@ export function Minimap({ getSnapshot }: MinimapProps) {
       ctx.lineWidth = 0.9;
       ctx.stroke();
 
-      // 9. 中央線（外周ループ＋幹線道路＋西側新都心メイン大通り破線）
+      // 9. 中央線（外周ループ＋幹線道路＋西側新都心＆東側日本商店街接続破線）
       ctx.strokeStyle = 'rgba(226, 232, 240, 0.36)';
       ctx.lineWidth = 0.9;
       ctx.setLineDash([3, 3]);
@@ -329,11 +412,11 @@ export function Minimap({ getSnapshot }: MinimapProps) {
       ctx.lineTo(toX(0), toY(-swOuter));
       ctx.moveTo(toX(0), toY(swOuter));
       ctx.lineTo(toX(0), toY(rotC.z - rotOutR));
-      // 東西中央線（西側新都心メイン大通りまで一直線に延伸）
+      // 東西中央線（西側新都心メイン大通り〜東側日本商店街入口まで一直線に延伸）
       ctx.moveTo(toX(wnt.minX + 4), toY(0));
       ctx.lineTo(toX(-swOuter), toY(0));
       ctx.moveTo(toX(swOuter), toY(0));
-      ctx.lineTo(toX(ringSpan), toY(0));
+      ctx.lineTo(toX(ejs.mainStreetCenterX), toY(0));
       ctx.stroke();
       ctx.setLineDash([]);
 
@@ -351,12 +434,14 @@ export function Minimap({ getSnapshot }: MinimapProps) {
       ctx.lineTo(toX(8.4), toY(roadHalf - 0.6));
       ctx.stroke();
 
-      // 拡張マップ＆西側新都心外周枠線
+      // 拡張マップ・西側新都心・東側日本商店街外周枠線
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
       ctx.lineWidth = 1.1;
       ctx.strokeRect(worldLeft, worldTop, worldSpan, worldSpan);
       ctx.strokeStyle = 'rgba(125, 211, 252, 0.36)';
       ctx.strokeRect(wntLeft, wntTop, wntW, wntH);
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.4)';
+      ctx.strokeRect(ejsLeft, ejsTop, ejsW, ejsH);
 
       // 5.5. 4-B: 通常時は近くの未取得ゴールドコインを小さな点で描画
       if (!snapshot.timeAttackActive && snapshot.coinCount > 0) {

@@ -483,7 +483,8 @@ export function buildG2GlbEnhancements(
         { x: 0, z: 218, yaw: Math.PI },
         // PHASE 5-G3a: 西側遠景ビル群を新都心エリア（X∈[-724, -166]）のさらに西側外周へ退避・再配置
         { x: -782, z: 36, yaw: Math.PI / 2 },
-        { x: 218, z: 0, yaw: -Math.PI / 2 },
+        // PHASE 5-G3b: 東側遠景ビル群を日本商店街エリア（X∈[+165, +231]）のさらに東側外周へ退避・再配置
+        { x: 304, z: -18, yaw: -Math.PI / 2 },
       ];
 
       for (let i = 0; i < sides.length; i += 1) {

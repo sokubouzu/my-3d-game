@@ -158,6 +158,55 @@ export function findNearestSafeRoadPose(
         outerLane,
       ),
     ),
+    // 8. PHASE 5-G3b: 東側日本商店街 接続道路 (X = +142..+192, Z = 0)
+    projectToSegment(
+      x,
+      z,
+      CITY_METRICS.eastJapanStreet.connectorStartX,
+      0,
+      CITY_METRICS.eastJapanStreet.mainStreetCenterX,
+      0,
+      1.6,
+    ),
+    // 9. PHASE 5-G3b: 東側日本商店街 西側連絡通り (X = +161.5, Z = -76..+28)
+    projectToSegment(
+      x,
+      z,
+      CITY_METRICS.eastJapanStreet.frontageCenterX,
+      CITY_METRICS.eastJapanStreet.northCrossZ,
+      CITY_METRICS.eastJapanStreet.frontageCenterX,
+      CITY_METRICS.eastJapanStreet.southCrossZ,
+      1.5,
+    ),
+    // 10. PHASE 5-G3b: 東側日本商店街 メイン通り (X = +192.33, 幅約6m のため車道中央復帰)
+    projectToSegment(
+      x,
+      z,
+      CITY_METRICS.eastJapanStreet.mainStreetCenterX,
+      CITY_METRICS.eastJapanStreet.northCrossZ,
+      CITY_METRICS.eastJapanStreet.mainStreetCenterX,
+      CITY_METRICS.eastJapanStreet.southCrossZ,
+      0,
+    ),
+    // 11. PHASE 5-G3b: 東側日本商店街 北横通り＆南横通り
+    projectToSegment(
+      x,
+      z,
+      CITY_METRICS.eastJapanStreet.frontageCenterX,
+      CITY_METRICS.eastJapanStreet.northCrossZ,
+      216,
+      CITY_METRICS.eastJapanStreet.northCrossZ,
+      1.6,
+    ),
+    projectToSegment(
+      x,
+      z,
+      CITY_METRICS.eastJapanStreet.frontageCenterX,
+      CITY_METRICS.eastJapanStreet.southCrossZ,
+      216,
+      CITY_METRICS.eastJapanStreet.southCrossZ,
+      1.5,
+    ),
   ];
 
   let best = candidates[0];

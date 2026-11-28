@@ -639,7 +639,7 @@ function buildGuardrailLayout(swY: number): GuardrailRun[] {
   const outerOffset = halfW + 0.55; // 8.55 (外側直線 ±142.55m, 外側カーブ r = 50.55m)
   const innerOffset = -(halfW + 0.55); // -8.55 (内側カーブ r = 33.45m)
 
-  // 外周直線4辺（西外側は新都心接続道路開口 z∈[-16, +16] を開放して2分割）
+  // 外周直線4辺（西外側は新都心接続道路開口、東外側は日本商店街接続道路開口 z∈[-16, +16] を開放して2分割）
   const straightHalf = ringSpan - cornerR; // 92
   const outEdge = ringSpan + outerOffset; // 142.55
   runs.push(
@@ -647,7 +647,8 @@ function buildGuardrailLayout(swY: number): GuardrailRun[] {
     { id: 'gr_ring_out_s', x0: -straightHalf, z0: outEdge, x1: straightHalf, z1: outEdge, baseY: 0, hasReflector: true },
     { id: 'gr_ring_out_w1', x0: -outEdge, z0: -straightHalf, x1: -outEdge, z1: -16, baseY: 0, hasReflector: true },
     { id: 'gr_ring_out_w2', x0: -outEdge, z0: 16, x1: -outEdge, z1: straightHalf, baseY: 0, hasReflector: true },
-    { id: 'gr_ring_out_e', x0: outEdge, z0: -straightHalf, x1: outEdge, z1: straightHalf, baseY: 0, hasReflector: true },
+    { id: 'gr_ring_out_e1', x0: outEdge, z0: -straightHalf, x1: outEdge, z1: -16, baseY: 0, hasReflector: true },
+    { id: 'gr_ring_out_e2', x0: outEdge, z0: 16, x1: outEdge, z1: straightHalf, baseY: 0, hasReflector: true },
   );
 
   // 外周内側直線（4方向T字交差点 ±16m・公園北入口 x∈[48,62]・西ガソリンスタンド出入口 z∈[-87,-65] を広く開放）

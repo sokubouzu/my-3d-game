@@ -227,10 +227,38 @@ export const CITY_METRICS = {
     /** 主要南北交差ストリート中心 X 座標（信号交差点位置） */
     crossStreetXs: [-175.0, -265.0, -319.0, -409.0, -481.0, -553.0] as readonly number[],
   },
-  /** プレイヤー・車両・カメラの拡張ワールド移動可能境界 (西側新都心全域まで開放) */
+  /**
+   * PHASE 5-G3b: 東側「日本商店街エリア」(japan_street_opt.glb 等身大配置)。
+   * - 元GLBを等身大スケール (1.65倍)・Y=0厳密接地・Building_07接地補正済みで
+   *   origin = (+192.0, 0, -4.31), rotationY = 0 に配置。
+   * - 中央西口通り (Z∈[-4.18, +4.17], 幅約8.35m) が既存東西幹線 (Z=0) と一直線に接続し、
+   *   商店街メイン通り (X≈+192.33, 幅約5.97m)・北横通り (Z≈-75.94)・南横通り (Z≈+27.69)・
+   *   西側連絡通り (X≈+161.5) がシームレスに循環する。
+   */
+  eastJapanStreet: {
+    originX: 192.0,
+    originZ: -4.31,
+    rotationY: 0,
+    minX: 165.0,
+    maxX: 231.0,
+    minZ: -91.0,
+    maxZ: 50.0,
+    connectorStartX: 142.0,
+    connectorEndX: 171.6,
+    connectorHalfWidth: 4.2,
+    frontageCenterX: 161.5,
+    frontageHalfWidth: 4.25,
+    mainStreetCenterX: 192.33,
+    mainStreetHalfWidth: 2.98,
+    northCrossZ: -75.94,
+    northCrossHalfWidth: 4.58,
+    southCrossZ: 27.69,
+    southCrossHalfWidth: 4.15,
+  },
+  /** プレイヤー・車両・カメラの拡張ワールド移動可能境界 (西側新都心＋東側日本商店街全域まで開放) */
   worldBounds: {
     minX: -718,
-    maxX: 174,
+    maxX: 242,
     minZ: -174,
     maxZ: 174,
   } satisfies WorldBounds,

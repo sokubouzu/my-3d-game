@@ -24,6 +24,7 @@ import { buildJapaneseStreetProps } from '../world/japaneseProps';
 import { buildG2GlbEnhancements } from '../world/g2GlbEnhancements';
 import { buildG2bOptimizedGlbGrass } from '../world/vegetationSystem';
 import { buildWestNewTown } from '../world/westNewTown';
+import { buildEastJapanStreet } from '../world/eastJapanStreet';
 import {
   TimeOfDayController,
   type TimeOfDayMode,
@@ -532,6 +533,25 @@ export function startGameEngine(
       },
       onVehicleObjectReady: (vehObj) => {
         weatherController?.registerVehicleObject(vehObj);
+      },
+      onLoaded: () => {
+        emitStatus();
+      },
+    },
+  );
+  // 5-G3b: 東側「日本商店街エリア」(japan_street_opt.glb 等身大拡張・接続道路・建物/塀/電柱OBB・昼夜＆天候・ミニマップ)
+  const eastJapanStreet = buildEastJapanStreet(
+    scene,
+    collisionWorld,
+    cityEnv.asphaltMaterial,
+    cityEnv.pavementMaterial,
+    maxAnisotropy,
+    {
+      onRoadMaterialReady: (roadMat) => {
+        weatherController?.registerExtraRoadMaterial(roadMat);
+      },
+      onVegetationMaterialReady: (vegMat) => {
+        weatherController?.registerVegetationMaterial(vegMat);
       },
       onLoaded: () => {
         emitStatus();
@@ -1081,6 +1101,7 @@ export function startGameEngine(
       japaneseProps.setNightFactor(nightFactor);
       g2Enhancements.setNightFactor(nightFactor);
       westNewTown.setNightFactor(nightFactor);
+      eastJapanStreet.setNightFactor(nightFactor);
       coinSystem.setNightFactor(nightFactor);
       trafficManager.setLightsIntensity(headlightFactor);
       for (let i = 0; i < vehicleControllers.length; i += 1) {
@@ -1366,6 +1387,7 @@ export function startGameEngine(
       out.timeAttackActive = timeAttackSystem.isRunning();
       timeAttackSystem.fillMinimapTarget(out.targetGate);
       out.westNewTownBuildings = westNewTown.getMinimapBuildings();
+      out.eastJapanStreetBuildings = eastJapanStreet.getMinimapBuildings();
     },
     unlockAudio: () => {
       soundManager.unlock();
@@ -1412,6 +1434,7 @@ export function startGameEngine(
       activeVehicle = null;
       nearbyVehicle = null;
 
+      eastJapanStreet.dispose();
       westNewTown.dispose();
       g2bGrass.dispose();
       g2Enhancements.dispose();
