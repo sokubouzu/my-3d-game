@@ -155,13 +155,22 @@ export function computeObbObbSeparation(
   return true;
 }
 
-/** 街区レイアウトの道路・歩道・拡張エリア定数 (360m x 360m 拡張マップ / 内側160mコア街区) */
+export interface WorldBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export type ExternalGroundHeightProvider = (x: number, z: number) => number | null;
+
+/** 街区レイアウトの道路・歩道・拡張エリア定数 (既存360m四方 + PHASE 5-G3a 西側新都心エリア) */
 export const CITY_METRICS = {
   /** 内側コア市街地の半幅 (既存 160m 四方 -> 80m) */
   innerCityHalfSize: 80,
-  /** 拡張マップ全体の半幅 (360m 四方 -> 180m) */
+  /** 拡張マップ全体の半幅 (既存 360m 四方 -> 180m) */
   cityHalfSize: 180,
-  /** プレイヤー・車両の移動可能半幅 */
+  /** プレイヤー・車両の基本移動可能半幅（既存互換用） */
   worldHalfExtent: 174,
   /** 幹線車道の半幅 (全幅 12m: 片側2車線相当) */
   roadHalfWidth: 6.0,
@@ -198,14 +207,43 @@ export const CITY_METRICS = {
     minZ: 80,
     maxZ: 122.5,
   },
+  /**
+   * PHASE 5-G3a: 西側「新都心・商業エリア」(ccity_building_set_1_opt.glb 等身大配置)。
+   * - 元GLBのcm単位を厳密に0.01倍(m)へ変換し、rotationY = Math.PI, origin = (-552, 0, -71.5) で配置。
+   * - 新都心メイン大通り (幅15m, Z∈[-7.5, +7.5]) が既存東西幹線 (Z=0) と一直線に接続する。
+   */
+  westNewTown: {
+    originX: -552.0,
+    originZ: -71.5,
+    rotationY: Math.PI,
+    minX: -724.0,
+    maxX: -166.0,
+    minZ: -81.0,
+    maxZ: 153.0,
+    avenueHalfWidth: 7.5,
+    sidewalkHeight: 0.2,
+    connectorStartX: -142.0,
+    connectorEndX: -166.0,
+    /** 主要南北交差ストリート中心 X 座標（信号交差点位置） */
+    crossStreetXs: [-175.0, -265.0, -319.0, -409.0, -481.0, -553.0] as readonly number[],
+  },
+  /** プレイヤー・車両・カメラの拡張ワールド移動可能境界 (西側新都心全域まで開放) */
+  worldBounds: {
+    minX: -718,
+    maxX: 174,
+    minZ: -174,
+    maxZ: 174,
+  } satisfies WorldBounds,
 } as const;
 
 /**
- * 1-D: 建物・車両・小物・地面の簡略化当たり判定（2D OBB + 地面高さ）を管理するモジュール。
+ * 1-D / 5-G3a: 建物・車両・小物・地面の簡略化当たり判定（2D OBB + 地面高さ）を管理するモジュール。
  */
 export class CollisionWorld {
   private readonly colliders = new Map<string, ObbCollider>();
+  private readonly externalGroundProviders: ExternalGroundHeightProvider[] = [];
   public readonly worldHalfExtent: number;
+  public readonly worldBounds: WorldBounds;
   private readonly scratchVehicleObb: ObbBox2D = {
     cx: 0,
     cz: 0,
@@ -221,8 +259,32 @@ export class CollisionWorld {
     penetration: 0,
   };
 
-  constructor(worldHalfExtent: number = CITY_METRICS.worldHalfExtent) {
+  constructor(
+    worldHalfExtent: number = CITY_METRICS.worldHalfExtent,
+    worldBounds?: WorldBounds,
+  ) {
     this.worldHalfExtent = worldHalfExtent;
+    this.worldBounds = worldBounds
+      ? { ...worldBounds }
+      : {
+          minX: -worldHalfExtent,
+          maxX: worldHalfExtent,
+          minZ: -worldHalfExtent,
+          maxZ: worldHalfExtent,
+        };
+  }
+
+  /** 拡張エリア（西側新都心歩道等）の地面高さプロバイダを登録し、解除関数を返す */
+  public addGroundHeightProvider(
+    provider: ExternalGroundHeightProvider,
+  ): () => void {
+    this.externalGroundProviders.push(provider);
+    return () => {
+      const idx = this.externalGroundProviders.indexOf(provider);
+      if (idx >= 0) {
+        this.externalGroundProviders.splice(idx, 1);
+      }
+    };
   }
 
   /** OBB コライダーを登録または更新 */
@@ -263,8 +325,8 @@ export class CollisionWorld {
 
   /**
    * 指定 (x, z) における地面の高さを返す。
-   * - 車道（|x| <= 6 または |z| <= 6）および拡張エリア（|x| >= 80 または |z| >= 80 の外周道路・公園・広場）はすべて Y = 0 に統一。
-   * - 内側コア市街地の4街区（6 < |x| < 80 かつ 6 < |z| < 80）のみ Y = 0.12 の歩道高とし、縁石付近を滑らかに補間する。
+   * - 内側コア市街地の4街区（6 < |x| < 80 かつ 6 < |z| < 80）は Y = 0.12 の歩道高とし、縁石付近を滑らかに補間する。
+   * - 外側拡張エリアでは登録済み外部プロバイダ（西側新都心の車道 Y=0 / 歩道 Y=0.20 等）を参照し、該当外は Y = 0。
    */
   public getGroundHeight(x: number, z: number): number {
     const ax = Math.abs(x);
@@ -280,6 +342,12 @@ export class CollisionWorld {
       ax >= innerOuterEdge ||
       az >= innerOuterEdge
     ) {
+      for (let i = 0; i < this.externalGroundProviders.length; i += 1) {
+        const extY = this.externalGroundProviders[i](x, z);
+        if (extY !== null) {
+          return extY;
+        }
+      }
       return 0;
     }
 
@@ -379,20 +447,23 @@ export class CollisionWorld {
       }
     }
 
-    // ワールド外周境界クランプ
-    const limit = this.worldHalfExtent - radius;
-    if (px < -limit) {
-      px = -limit;
+    // ワールド外周境界クランプ（非対称拡張境界対応）
+    const minX = this.worldBounds.minX + radius;
+    const maxX = this.worldBounds.maxX - radius;
+    const minZ = this.worldBounds.minZ + radius;
+    const maxZ = this.worldBounds.maxZ - radius;
+    if (px < minX) {
+      px = minX;
       collided = true;
-    } else if (px > limit) {
-      px = limit;
+    } else if (px > maxX) {
+      px = maxX;
       collided = true;
     }
-    if (pz < -limit) {
-      pz = -limit;
+    if (pz < minZ) {
+      pz = minZ;
       collided = true;
-    } else if (pz > limit) {
-      pz = limit;
+    } else if (pz > maxZ) {
+      pz = maxZ;
       collided = true;
     }
 
@@ -426,7 +497,10 @@ export class CollisionWorld {
     const radius = Math.max(0.45, width * 0.46);
     const longitudinalOffset = Math.max(0, length * 0.5 - radius);
     const offsets = [-longitudinalOffset, 0, longitudinalOffset];
-    const limit = this.worldHalfExtent - radius;
+    const minX = this.worldBounds.minX + radius;
+    const maxX = this.worldBounds.maxX - radius;
+    const minZ = this.worldBounds.minZ + radius;
+    const maxZ = this.worldBounds.maxZ - radius;
 
     for (let iter = 0; iter < 3; iter += 1) {
       let movedThisIter = false;
@@ -495,48 +569,48 @@ export class CollisionWorld {
           spherePushZ += pushWorldZ;
         }
 
-        // 街区外周壁クランプ
-        if (sx < -limit) {
-          const pen = -limit - sx;
+        // 街区外周壁クランプ（非対称拡張境界対応）
+        if (sx < minX) {
+          const pen = minX - sx;
           if (pen > bestHitWeight) {
             bestHitWeight = pen;
-            contactX = -this.worldHalfExtent;
+            contactX = this.worldBounds.minX;
             contactZ = sz;
             hitColliderId = 'world_boundary';
           }
           spherePushX += pen;
-          sx = -limit;
-        } else if (sx > limit) {
-          const pen = sx - limit;
+          sx = minX;
+        } else if (sx > maxX) {
+          const pen = sx - maxX;
           if (pen > bestHitWeight) {
             bestHitWeight = pen;
-            contactX = this.worldHalfExtent;
+            contactX = this.worldBounds.maxX;
             contactZ = sz;
             hitColliderId = 'world_boundary';
           }
           spherePushX -= pen;
-          sx = limit;
+          sx = maxX;
         }
-        if (sz < -limit) {
-          const pen = -limit - sz;
+        if (sz < minZ) {
+          const pen = minZ - sz;
           if (pen > bestHitWeight) {
             bestHitWeight = pen;
             contactX = sx;
-            contactZ = -this.worldHalfExtent;
+            contactZ = this.worldBounds.minZ;
             hitColliderId = 'world_boundary';
           }
           spherePushZ += pen;
-          sz = -limit;
-        } else if (sz > limit) {
-          const pen = sz - limit;
+          sz = minZ;
+        } else if (sz > maxZ) {
+          const pen = sz - maxZ;
           if (pen > bestHitWeight) {
             bestHitWeight = pen;
             contactX = sx;
-            contactZ = this.worldHalfExtent;
+            contactZ = this.worldBounds.maxZ;
             hitColliderId = 'world_boundary';
           }
           spherePushZ -= pen;
-          sz = limit;
+          sz = maxZ;
         }
 
         if (Math.abs(spherePushX) > 1e-6 || Math.abs(spherePushZ) > 1e-6) {
@@ -625,8 +699,12 @@ export class CollisionWorld {
     radius: number,
     ignoreId?: string,
   ): boolean {
-    const limit = this.worldHalfExtent - radius;
-    if (x < -limit || x > limit || z < -limit || z > limit) {
+    if (
+      x < this.worldBounds.minX + radius ||
+      x > this.worldBounds.maxX - radius ||
+      z < this.worldBounds.minZ + radius ||
+      z > this.worldBounds.maxZ - radius
+    ) {
       return false;
     }
 
@@ -752,10 +830,9 @@ export class CollisionWorld {
       }
     }
 
-    // 2. 街区外周境界壁との交差判定（カメラの街区外はみ出し防止）
-    const boundary = this.worldHalfExtent;
+    // 2. 街区外周境界壁との交差判定（非対称拡張境界対応・カメラの街区外はみ出し防止）
     if (Math.abs(dirX) >= eps) {
-      const boundX = dirX > 0 ? boundary : -boundary;
+      const boundX = dirX > 0 ? this.worldBounds.maxX : this.worldBounds.minX;
       const t = (boundX - originX) / dirX;
       if (t > 0.02 && t < closestHit) {
         closestHit = t;
@@ -763,7 +840,7 @@ export class CollisionWorld {
       }
     }
     if (Math.abs(dirZ) >= eps) {
-      const boundZ = dirZ > 0 ? boundary : -boundary;
+      const boundZ = dirZ > 0 ? this.worldBounds.maxZ : this.worldBounds.minZ;
       const t = (boundZ - originZ) / dirZ;
       if (t > 0.02 && t < closestHit) {
         closestHit = t;

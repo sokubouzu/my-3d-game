@@ -37,6 +37,7 @@ iPad Air 第5世代（Apple M1 / 8GB RAM）での実プレイをターゲット�
 | Airport | https://sketchfab.com/3d-models/airport-8bd6b3ead394494aaa502f7f96700c40 | SidewalkNZ (https://sketchfab.com/SidewalkNZ) | `public/assets/buildings/airport.glb` |
 | Aqua Park | https://sketchfab.com/3d-models/aqua-park-8ee475d236104cdd98d98f6052882b9a | novusod (https://sketchfab.com/novusod) | `public/assets/buildings/aqua_park.glb` |
 | CCity Building Set 1 | https://sketchfab.com/3d-models/ccity-building-set-1-a2d5c7bfcc2148fb8994864c43dfcc97 | Neberkenezer (https://sketchfab.com/neberkenezer) | `public/assets/buildings/ccity_building_set_1.glb` |
+| CCity Building Set 1 (Optimized / 5-G3a) | https://sketchfab.com/3d-models/ccity-building-set-1-a2d5c7bfcc2148fb8994864c43dfcc97 | Neberkenezer (https://sketchfab.com/neberkenezer) | `public/assets/buildings/optimized/ccity_building_set_1_opt.glb` |
 | Gardening. Park. Landscape.13 | https://sketchfab.com/3d-models/gardening-park-landscape13-f08ab73038eb4e81b063b6b49b842e41 | Nikitos & 3130 (https://sketchfab.com/vrcityphoto) | `public/assets/buildings/gardening._park._landscape.13.glb` |
 | Kokura Castle | https://sketchfab.com/3d-models/kokura-castle-aba23531911c45439067a6e0aaccad07 | AVATTA (https://sketchfab.com/avatta) | `public/assets/buildings/kokura_castle.glb` |
 | Low_poly City v2 | https://sketchfab.com/3d-models/low-poly-city-v2-9c06dab22dfa4292b5d6390a5148dda4 | Riyan (https://sketchfab.com/Riyan.Afridi) | `public/assets/buildings/low_poly_city_v2.glb` |

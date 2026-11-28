@@ -15,8 +15,15 @@ export interface PlayerTelemetry {
 export interface GroundCollisionProvider {
   /** 指定 (x, z) 座標における地面の高さ Y を返す */
   getGroundHeight: (x: number, z: number) => number;
-  /** 移動可能領域の半径（m） */
+  /** 移動可能領域の半径（m、worldBounds 未指定時のフォールバック） */
   worldHalfExtent: number;
+  /** 非対称ワールド移動可能境界（PHASE 5-G3a 西側拡張エリア対応） */
+  worldBounds?: {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+  };
   /** 建物・車両等の水平押し出し衝突解決（任意） */
   resolveHorizontalCollision?: (
     x: number,
@@ -343,10 +350,16 @@ export class PlayerController {
       pos.z = resolved.z;
     }
 
-    // ワールド基本境界クランプ
-    const limit = this.ground.worldHalfExtent;
-    pos.x = Math.max(-limit, Math.min(limit, pos.x));
-    pos.z = Math.max(-limit, Math.min(limit, pos.z));
+    // ワールド基本境界クランプ（西側新都心拡張境界に対応）
+    const wb = this.ground.worldBounds;
+    if (wb) {
+      pos.x = Math.max(wb.minX, Math.min(wb.maxX, pos.x));
+      pos.z = Math.max(wb.minZ, Math.min(wb.maxZ, pos.z));
+    } else {
+      const limit = this.ground.worldHalfExtent;
+      pos.x = Math.max(-limit, Math.min(limit, pos.x));
+      pos.z = Math.max(-limit, Math.min(limit, pos.z));
+    }
 
     // 基本地面衝突判定（ステップオフセット 0.2m による段差吸収 + コヨーテタイム 0.12s）
     const groundY = this.ground.getGroundHeight(pos.x, pos.z);

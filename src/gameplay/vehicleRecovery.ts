@@ -136,6 +136,28 @@ export function findNearestSafeRoadPose(
     projectToArc(x, z, -straightLim, -straightLim, cornerR, -Math.PI, -Math.PI * 0.5, outerLane, false, false),
     // 5. 駅前ロータリー環状車道（日本の左側通行＝時計回り）
     projectToArc(x, z, rotC.x, rotC.z, rotMidR, 0, Math.PI * 2, 0, true, true),
+    // 6. PHASE 5-G3a: 西側新都心接続道路＆東西メイン大通り (X = -712..-142, Z = 0)
+    projectToSegment(
+      x,
+      z,
+      CITY_METRICS.westNewTown.minX + 12,
+      0,
+      CITY_METRICS.westNewTown.connectorStartX,
+      0,
+      outerLane,
+    ),
+    // 7. PHASE 5-G3a: 西側新都心 南北交差ストリート群
+    ...CITY_METRICS.westNewTown.crossStreetXs.map((sx) =>
+      projectToSegment(
+        x,
+        z,
+        sx,
+        CITY_METRICS.westNewTown.minZ + 12,
+        sx,
+        CITY_METRICS.westNewTown.maxZ - 14,
+        outerLane,
+      ),
+    ),
   ];
 
   let best = candidates[0];

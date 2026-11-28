@@ -481,7 +481,8 @@ export function buildG2GlbEnhancements(
       const sides: ReadonlyArray<{ x: number; z: number; yaw: number }> = [
         { x: 0, z: -218, yaw: 0 },
         { x: 0, z: 218, yaw: Math.PI },
-        { x: -218, z: 0, yaw: Math.PI / 2 },
+        // PHASE 5-G3a: 西側遠景ビル群を新都心エリア（X∈[-724, -166]）のさらに西側外周へ退避・再配置
+        { x: -782, z: 36, yaw: Math.PI / 2 },
         { x: 218, z: 0, yaw: -Math.PI / 2 },
       ];
 

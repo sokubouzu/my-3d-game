@@ -263,7 +263,7 @@ export class TimeOfDayController {
     this.hemiLight = hemiLight;
     this.callbacks = callbacks;
 
-    this.skyGeo = new THREE.SphereGeometry(420, 24, 16);
+    this.skyGeo = new THREE.SphereGeometry(640, 24, 16);
     this.skyMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERTEX_SHADER,
       fragmentShader: SKY_FRAGMENT_SHADER,

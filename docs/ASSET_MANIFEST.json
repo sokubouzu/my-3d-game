@@ -1,21 +1,21 @@
 {
-  "schemaVersion": "1.10.0",
-  "taskId": "5-Fix2",
+  "schemaVersion": "1.11.0",
+  "taskId": "5-G3a",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
-    "totalAssets": 63,
-    "approvedCount": 40,
+    "totalAssets": 64,
+    "approvedCount": 41,
     "holdCount": 23,
-    "dracoCompressedCount": 24,
+    "dracoCompressedCount": 25,
     "byCategory": {
       "characters": 1,
-      "buildings": 27,
+      "buildings": 28,
       "vehicles": 12,
       "props": 15,
       "pedestrians": 8
     },
-    "placedApprovedCount": 32,
-    "placedInstanceCount": 45,
+    "placedApprovedCount": 33,
+    "placedInstanceCount": 46,
     "g2EnhancedAssetCount": 5,
     "g2bVegetationEnhancements": {
       "route": "Offline fallback (Poly Haven API unreachable in VM; gardening._park._landscape.13.glb verified unsuitable as merged 17.8m hedge slab) -> Rescued GLB Grass + Procedural High-Res Multi-Layer Alpha Leaf Card Trees & PBR Lawn",
@@ -60,6 +60,61 @@
       "targetHeightMeters": 1.85,
       "castShadow": false,
       "estimatedNetVramIncreaseMB": 0.0
+    },
+    "g3aWestNewTown": {
+      "sourceGlbPath": "public/assets/buildings/ccity_building_set_1.glb",
+      "optimizedGlbPath": "public/assets/buildings/optimized/ccity_building_set_1_opt.glb",
+      "originalFileSizeBytes": 11461320,
+      "optimizedFileSizeBytes": 1050564,
+      "fileSizeReductionPercent": -90.8,
+      "uniqueTriangles": 19500,
+      "expandedTotalTriangles": 29222,
+      "expandedDrawInstances": 794,
+      "batchedRuntimeDrawCallsApprox": 74,
+      "textureCount": 12,
+      "maxTexturePx": 512,
+      "resolutions": [
+        "256x256",
+        "512x256",
+        "512x512"
+      ],
+      "originalEstimatedVramMB": 40.99,
+      "optimizedEstimatedVramMB": 13.0,
+      "vramReductionPercent": -68.3,
+      "extensionsUsed": [
+        "KHR_draco_mesh_compression"
+      ],
+      "extMeshGpuInstancingRemoved": true,
+      "normalizedScaleCmToM": 0.01,
+      "worldPlacement": {
+        "originX": -552.0,
+        "originY": 0.0,
+        "originZ": -71.5,
+        "rotationY": 3.141593,
+        "worldBoundsXZ": {
+          "minX": -724.0,
+          "maxX": -166.0,
+          "minZ": -81.0,
+          "maxZ": 153.0
+        },
+        "connectorRoad": {
+          "fromOuterRingWestJunction": [
+            -134.0,
+            0.0
+          ],
+          "connectorSpanX": [
+            -142.0,
+            -166.0
+          ],
+          "avenueCenterZ": 0.0,
+          "avenueWidthMeters": 15.0
+        },
+        "relocatedWestSkylineXZ": [
+          -782.0,
+          36.0
+        ]
+      },
+      "castShadow": false
     }
   },
   "assets": {
@@ -1364,7 +1419,86 @@
         "animationCount": 0,
         "verification": {
           "rank": "B",
-          "note": "PHASE 5-G1棚卸し・構造検査済み（分類B / 5-G3予定）：新エリア用（西側・新都心商業エリア予定。導入時にInstancing展開＋512px化実施）"
+          "note": "原本保管（未上書き）。PHASE 5-G3a で最適化版 public/assets/buildings/optimized/ccity_building_set_1_opt.glb を西側新都心エリアへ導入済み。"
+        }
+      },
+      {
+        "id": "ccity_building_set_1_opt",
+        "category": "buildings",
+        "path": "public/assets/buildings/optimized/ccity_building_set_1_opt.glb",
+        "format": "glb",
+        "fileSizeBytes": 1050564,
+        "title": "CCity Building Set 1 (Optimized / 5-G3a)",
+        "author": "Neberkenezer (https://sketchfab.com/neberkenezer)",
+        "license": "CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+        "source": "https://sketchfab.com/3d-models/ccity-building-set-1-a2d5c7bfcc2148fb8994864c43dfcc97",
+        "derivedFrom": "public/assets/buildings/ccity_building_set_1.glb",
+        "placementStatus": "approved",
+        "g1Category": "B-optimized",
+        "hasDracoCompression": true,
+        "extensionsUsed": [
+          "KHR_draco_mesh_compression"
+        ],
+        "geometry": {
+          "vertices": 30452,
+          "triangles": 19500,
+          "expandedTotalTriangles": 29222,
+          "singleMeshNodes": 19,
+          "expandedInstGroups": 55,
+          "expandedInstances": 775,
+          "totalDrawNodes": 794,
+          "bboxDimensionsMeters": {
+            "x": 558.0,
+            "y": 31.86,
+            "z": 234.0,
+            "min": [
+              -386.0,
+              0.0,
+              -224.5
+            ],
+            "max": [
+              172.0,
+              31.86,
+              9.5
+            ]
+          }
+        },
+        "textures": {
+          "imageCount": 12,
+          "maxTexturePx": 512,
+          "resolutions": [
+            "256x256",
+            "512x256",
+            "512x512"
+          ],
+          "format": "image/jpeg (quality=86, opaque RGB)",
+          "estimatedVramMB": 13.0
+        },
+        "animationCount": 0,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-G3a 最適化GLB生成・バイナリ検証・西側新都心エリア実装完了（11.46MB->1.05MB / VRAM 40.99MB->13.00MB / EXT_mesh_gpu_instancing事前展開＆ランタイムInstancedMeshバッチ化 / cm->m正規化 Y=0接地 / castShadow=false / 建物専用3断面スライスAABB衝突＆カメラ遮蔽＆昼夜発光＆ミニマップ連動）。実ブラウザ表示(状態C)・動作(状態D)・iPad Air第5世代実機(状態E)は未検証。"
+        },
+        "cityPlacement": {
+          "taskId": "5-G3a",
+          "districtName": "西側 新都心・商業エリア (West New Town)",
+          "originXZ": [
+            -552.0,
+            -71.5
+          ],
+          "rotationY": 3.141593,
+          "worldBoundsXZ": [
+            -724.0,
+            -166.0,
+            -81.0,
+            153.0
+          ],
+          "connectorJunctionXZ": [
+            -134.0,
+            0.0
+          ],
+          "castShadow": false,
+          "hasCollision": true
         }
       },
       {

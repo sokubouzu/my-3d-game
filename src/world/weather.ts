@@ -299,6 +299,18 @@ export class WeatherController {
   }
 
   /**
+   * 追加エリア（西側新都心 RoadsGround 等）の道路マテリアルを濡れ表現対象として登録する。
+   */
+  public registerExtraRoadMaterial(mat: THREE.MeshStandardMaterial): void {
+    this.trackMaterial(mat, {
+      targetRoughness: Math.min(mat.roughness, 0.24),
+      targetMetalness: Math.max(mat.metalness, 0.14),
+      targetEnvMapIntensity: Math.max(mat.envMapIntensity, 1.42),
+      wetTintHex: 0xc6cdd4,
+    });
+  }
+
+  /**
    * 公園芝生・樹木・最適化草 GLB などの植生マテリアルを雨天時の自然な湿り表現として登録する。
    * 路面ほど鏡面化させず、わずかに暗くしっとりした質感へ変化させ、晴天復帰で原状復元する。
    */

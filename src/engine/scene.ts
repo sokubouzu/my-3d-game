@@ -23,6 +23,7 @@ import { buildExpandedWorld } from '../world/expandedWorld';
 import { buildJapaneseStreetProps } from '../world/japaneseProps';
 import { buildG2GlbEnhancements } from '../world/g2GlbEnhancements';
 import { buildG2bOptimizedGlbGrass } from '../world/vegetationSystem';
+import { buildWestNewTown } from '../world/westNewTown';
 import {
   TimeOfDayController,
   type TimeOfDayMode,
@@ -168,7 +169,7 @@ export function startGameEngine(
     55,
     window.innerWidth / window.innerHeight,
     0.1,
-    560,
+    760,
   );
   const tpsCamera = new ThirdPersonCamera(camera, {
     initialDistance: 4.2,
@@ -199,8 +200,11 @@ export function startGameEngine(
   scene.add(dirLight);
   scene.add(dirLight.target);
 
-  // 1-D: 衝突判定ワールド (160m x 160m 街区 + 歩道段差 + 建物/車両/小物 OBB)
-  const collisionWorld = new CollisionWorld(CITY_METRICS.worldHalfExtent);
+  // 1-D / 5-G3a: 衝突判定ワールド (既存360m拡張街区 + 西側新都心エリア全域 + OBB/地面高さ)
+  const collisionWorld = new CollisionWorld(
+    CITY_METRICS.worldHalfExtent,
+    CITY_METRICS.worldBounds,
+  );
 
   // 2-C: 徒歩・運転共通のカメラ遮蔽回避レイキャストを接続
   tpsCamera.setOcclusionRaycast(
@@ -515,8 +519,27 @@ export function startGameEngine(
       weatherController?.registerVegetationMaterial(grassMat);
     },
   );
+  // 5-G3a: 西側「新都心・商業エリア」(ccity_building_set_1_opt.glb 等身大拡張・接続道路・建物OBB・昼夜発光・ミニマップ)
+  const westNewTown = buildWestNewTown(
+    scene,
+    collisionWorld,
+    cityEnv.asphaltMaterial,
+    cityEnv.pavementMaterial,
+    maxAnisotropy,
+    {
+      onRoadMaterialReady: (roadMat) => {
+        weatherController?.registerExtraRoadMaterial(roadMat);
+      },
+      onVehicleObjectReady: (vehObj) => {
+        weatherController?.registerVehicleObject(vehObj);
+      },
+      onLoaded: () => {
+        emitStatus();
+      },
+    },
+  );
 
-  // 2-A / 2-B / 2-C: 運転可能な全車両（Innova + Porsche 911 Turbo + Harley Bike）をロード＆ OBB コライダー・VehicleController 構築
+  // 2-A / 2-B / 2-C: 運転可能な全車両（Innova + Porsche 911 Turbo + Harley Bike + Mazda Furai）をロード＆ OBB コライダー・VehicleController 構築
   for (const vehicleConfig of DRIVABLE_VEHICLES) {
     collisionWorld.upsertCollider(
       vehicleConfig.id,
@@ -606,6 +629,7 @@ export function startGameEngine(
       playerController = new PlayerController(playerModel, {
         getGroundHeight: (x, z) => collisionWorld.getGroundHeight(x, z),
         worldHalfExtent: collisionWorld.worldHalfExtent,
+        worldBounds: collisionWorld.worldBounds,
         resolveHorizontalCollision: (x, y, z, radius, playerHeight) =>
           collisionWorld.resolveHorizontalCollision(
             x,
@@ -1056,6 +1080,7 @@ export function startGameEngine(
       expandedWorld.setNightFactor(nightFactor);
       japaneseProps.setNightFactor(nightFactor);
       g2Enhancements.setNightFactor(nightFactor);
+      westNewTown.setNightFactor(nightFactor);
       coinSystem.setNightFactor(nightFactor);
       trafficManager.setLightsIntensity(headlightFactor);
       for (let i = 0; i < vehicleControllers.length; i += 1) {
@@ -1340,6 +1365,7 @@ export function startGameEngine(
       out.coinCount = coinSystem.fillMinimapCoins(out.coins, out.coins.length);
       out.timeAttackActive = timeAttackSystem.isRunning();
       timeAttackSystem.fillMinimapTarget(out.targetGate);
+      out.westNewTownBuildings = westNewTown.getMinimapBuildings();
     },
     unlockAudio: () => {
       soundManager.unlock();
@@ -1386,6 +1412,7 @@ export function startGameEngine(
       activeVehicle = null;
       nearbyVehicle = null;
 
+      westNewTown.dispose();
       g2bGrass.dispose();
       g2Enhancements.dispose();
       japaneseProps.dispose();
