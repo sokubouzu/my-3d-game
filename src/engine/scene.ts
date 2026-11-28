@@ -55,8 +55,17 @@ import {
 import {
   PEDESTRIAN_CONFIGS,
   PedestrianManager,
+  type PedestrianHitCheckResult,
   type PedestrianStatus,
 } from '../pedestrians';
+import {
+  POLICE_CRUISER_GLB_URL,
+  PoliceSystem,
+  WANTED_LEVEL_LABELS,
+  type PoliceArrestSequenceHandler,
+  type PoliceAudioSnapshot,
+  type PoliceStatusSnapshot,
+} from '../police';
 import type { MinimapSnapshot } from '../ui/Minimap';
 import {
   SoundManager,
@@ -66,9 +75,12 @@ import {
   CoinCollectibleSystem,
   TIME_ATTACK_RETRY_POSE,
   TimeAttackSystem,
+  WalletSystem,
   findNearestSafeRoadPose,
+  formatYen,
   type CoinStatusSnapshot,
   type TimeAttackStatusSnapshot,
+  type WalletStatusSnapshot,
 } from '../gameplay';
 
 export type ControlMode = 'foot' | 'vehicle';
@@ -123,6 +135,10 @@ export interface EngineStatus {
   weather: WeatherMode;
   coins: CoinStatusSnapshot;
   timeAttack: TimeAttackStatusSnapshot;
+  wallet: WalletStatusSnapshot;
+  police: PoliceStatusSnapshot;
+  policeAlertMessage: string | null;
+  policeAlertTone: 'wanted' | 'arrest' | 'escape' | 'info';
 }
 
 export interface GameEngineHandle {
@@ -142,6 +158,12 @@ export interface GameEngineHandle {
   retryTimeAttack: () => void;
   dismissTimeAttackResult: () => void;
   recoverActiveVehicle: () => boolean;
+  /** PHASE 5-C2 接続口: 確保成立時の連行シネマティック演出ハンドラ登録 */
+  setPoliceArrestSequenceHandler: (
+    handler: PoliceArrestSequenceHandler | null,
+  ) => void;
+  /** PHASE 5-C2 接続口: 連行シネマティック完了後の手配解除＆パトカー撤収 */
+  completePoliceArrestResolution: () => void;
   getMinimapSnapshot: (out: MinimapSnapshot) => void;
   unlockAudio: () => void;
   toggleAudioMute: () => boolean;
@@ -275,6 +297,37 @@ export function startGameEngine(
   const coinSystem = new CoinCollectibleSystem(scene, collisionWorld);
   const timeAttackSystem = new TimeAttackSystem(scene);
 
+  // 5-C1: 所持金システム（コイン収集＆逮捕罰金連動、localStorage 永続化）＆警察通知バナー状態
+  const walletSystem = new WalletSystem(coinSystem.getStatus().totalCollected);
+  let policeSystem: PoliceSystem | null = null;
+  let policeAlertMessage: string | null = null;
+  let policeAlertTone: 'wanted' | 'arrest' | 'escape' | 'info' = 'info';
+  let policeAlertUntilMs = 0;
+
+  const showPoliceAlert = (
+    message: string,
+    tone: 'wanted' | 'arrest' | 'escape' | 'info',
+    durationMs = 4200,
+  ) => {
+    policeAlertMessage = message;
+    policeAlertTone = tone;
+    policeAlertUntilMs = performance.now() + durationMs;
+  };
+
+  const pedHitScratch: PedestrianHitCheckResult = {
+    hitCount: 0,
+    severe: false,
+    hitX: 0,
+    hitZ: 0,
+  };
+  const policeAudioScratch: PoliceAudioSnapshot = {
+    sirenActive: false,
+    nearestDistanceMeters: 999,
+    urgency01: 0,
+    closingSpeedMs: 0,
+    activeCruiserCount: 0,
+  };
+
   // 5-B / 5-B2: 全車両共有の軽量ダメージエフェクト（火花・白煙/黒煙・炎・爆発・飛散破片・リングバッファ路面オイル漏れ痕）
   const damageEffects = new VehicleDamageEffects(scene);
   const damageTickScratch: VehicleDamageTickResult = {
@@ -374,6 +427,9 @@ export function startGameEngine(
     if (vehicleAlertMessage !== null && nowMs > vehicleAlertUntilMs) {
       vehicleAlertMessage = null;
     }
+    if (policeAlertMessage !== null && nowMs > policeAlertUntilMs) {
+      policeAlertMessage = null;
+    }
     const telemetry = playerController?.getTelemetry();
     const vehicleTelemetry = activeVehicle?.getTelemetry();
     const activePos =
@@ -440,6 +496,23 @@ export function startGameEngine(
       weather: weatherController?.getMode() ?? 'sunny',
       coins: coinSystem.getStatus(),
       timeAttack: timeAttackSystem.getStatus(),
+      wallet: walletSystem.getStatus(),
+      police: policeSystem
+        ? policeSystem.getStatus()
+        : {
+            wantedLevel: 0,
+            wantedLabel: WANTED_LEVEL_LABELS[0],
+            phase: 'clear',
+            searchRemainingSec: 0,
+            searchDurationSec: 18,
+            arrestProgress01: 0,
+            arrestRemainingSec: 3,
+            activeCruiserCount: 0,
+            templateReady: false,
+            lastArrestContext: null,
+          },
+      policeAlertMessage,
+      policeAlertTone,
     });
   };
 
@@ -478,6 +551,55 @@ export function startGameEngine(
       weatherController?.registerVehicleObject(vehicleRoot);
     },
   );
+
+  // 5-C1: 警察手配・追跡AI・逃走＆確保システム（既存パトカー GLB のジオメトリ＆マテリアルを cityBuilder と完全共有）
+  policeSystem = new PoliceSystem(
+    scene,
+    collisionWorld,
+    walletSystem,
+    cityBuilder.getSharedTemplate(POLICE_CRUISER_GLB_URL, 'vehicles'),
+    () => {
+      emitStatus();
+    },
+  );
+  policeSystem.onLifecycleEvent((ev) => {
+    if (isDisposed) return;
+    if (ev.type === 'wanted_up') {
+      soundManager.playWantedUp(ev.level);
+      const label = WANTED_LEVEL_LABELS[ev.level];
+      const reason =
+        ev.offense === 'pedestrian_hit'
+          ? '歩行者への接触！'
+          : ev.offense === 'police_collision'
+            ? 'パトカーへの衝突！'
+            : '一般車両への激しい衝突！';
+      const reinforceNote =
+        ev.level === 3 && ev.reinforcementsSpawned ? ' パトカー増援出動！' : '';
+      showPoliceAlert(
+        `🚨 手配レベル ★${ev.level}【${label}】${reason}${reinforceNote}`,
+        'wanted',
+        4200,
+      );
+      emitStatus();
+    } else if (ev.type === 'phase_changed') {
+      emitStatus();
+    } else if (ev.type === 'escaped') {
+      soundManager.playEscapeSuccess();
+      showPoliceAlert('逃走成功！手配解除（罰金なし）', 'escape', 4600);
+      emitStatus();
+    } else if (ev.type === 'arrested') {
+      soundManager.playArrested();
+      if (controlMode === 'vehicle' && activeVehicle) {
+        activeVehicle.stopImmediately();
+      }
+      const ctx = ev.context;
+      const fineMsg = ctx.wasShortfall
+        ? `🚔 確保されました！ 罰金 ${formatYen(ctx.fineAmount)}（残高不足のため ${formatYen(ctx.paidAmount)} 精算・残高 ¥0）`
+        : `🚔 確保されました！ 罰金 ${formatYen(ctx.fineAmount)} を精算（手配 ★${ctx.wantedLevel}）`;
+      showPoliceAlert(fineMsg, 'arrest', 5200);
+      emitStatus();
+    }
+  });
 
   // 4-A: 街区拡張（外周道路ループ・都市公園・駅前ロータリー広場、Y = 0 統一）& 日本の街並み装飾
   const expandedWorld = buildExpandedWorld(
@@ -892,6 +1014,48 @@ export function startGameEngine(
           if (imp.damage > 0) {
             modeOrPromptChanged = true;
           }
+          // 5-C1: 一般車両への激しい衝突またはパトカーへの衝突で手配レベル上昇
+          const hitId = imp.hitColliderId;
+          if (hitId && policeSystem) {
+            const isActivePolice = hitId.startsWith('police_patrol_');
+            const isParkedPolice = hitId.startsWith('veh_thunderbolt_');
+            if (isParkedPolice && imp.normalSpeed >= 2.4) {
+              policeSystem.reportOffense(
+                'police_collision',
+                focusPos.x,
+                focusPos.z,
+                vc.getYaw(),
+              );
+              modeOrPromptChanged = true;
+            } else if (
+              isActivePolice &&
+              (policeSystem.getWantedLevel() === 0
+                ? imp.normalSpeed >= 2.2
+                : imp.normalSpeed >= 5.2)
+            ) {
+              policeSystem.reportOffense(
+                'police_collision',
+                focusPos.x,
+                focusPos.z,
+                vc.getYaw(),
+              );
+              modeOrPromptChanged = true;
+            } else if (
+              (hitId.startsWith('traffic_ai_') ||
+                hitId.startsWith('veh_') ||
+                hitId.startsWith('hero_vehicle_') ||
+                hitId === 'west_new_town_elise') &&
+              (imp.normalSpeed >= 6.4 || imp.damage >= 8.0)
+            ) {
+              policeSystem.reportOffense(
+                'traffic_crash',
+                focusPos.x,
+                focusPos.z,
+                vc.getYaw(),
+              );
+              modeOrPromptChanged = true;
+            }
+          }
         }
       }
 
@@ -1050,6 +1214,67 @@ export function startGameEngine(
     }
     trafficManager.appendVehicleObstacles(allVehicleObstacles);
 
+    // 5-C1: 歩行者への接触・衝突判定（車両接触・徒歩ダッシュ接触 → 非グロテスク転倒/回避＋警告SE＋手配上昇）
+    const actorSpeedMs =
+      controlMode === 'vehicle' && activeVehicle
+        ? activeVehicle.getSpeed()
+        : (playerController?.getHorizontalSpeed() ?? 0);
+    const actorYaw =
+      controlMode === 'vehicle' && activeVehicle
+        ? activeVehicle.getYaw()
+        : (playerController?.getYaw() ?? 0);
+    const activeVehDims =
+      controlMode === 'vehicle' && activeVehicle
+        ? activeVehicle.getDimensions()
+        : null;
+
+    if (
+      pedestrianManager.checkPlayerAndVehicleHits(
+        focusPos.x,
+        focusPos.z,
+        actorSpeedMs,
+        actorYaw,
+        controlMode === 'vehicle',
+        activeVehDims ? activeVehDims.width * 0.5 : 0.4,
+        activeVehDims ? activeVehDims.length * 0.5 : 0.4,
+        pedHitScratch,
+      )
+    ) {
+      soundManager.playPedestrianAlert();
+      policeSystem?.reportOffense(
+        'pedestrian_hit',
+        focusPos.x,
+        focusPos.z,
+        actorYaw,
+      );
+      modeOrPromptChanged = true;
+    }
+
+    // 5-C1: 警察追跡AI・視線/捜索カウント・確保判定を更新し、歩行者障害物一覧へも反映
+    if (policeSystem) {
+      policeSystem.update({
+        dt,
+        playerX: focusPos.x,
+        playerY: focusPos.y,
+        playerZ: focusPos.z,
+        playerSpeedMs: actorSpeedMs,
+        playerYaw: actorYaw,
+        isDriving: controlMode === 'vehicle',
+        activeVehicleId: activeVehicle?.getId() ?? null,
+        otherObstacles: allVehicleObstacles,
+      });
+      policeSystem.appendVehicleObstacles(allVehicleObstacles);
+      policeSystem.fillAudioSnapshot(policeAudioScratch);
+      soundManager.updatePoliceSiren(
+        dt,
+        policeAudioScratch.sirenActive,
+        policeAudioScratch.nearestDistanceMeters,
+        policeAudioScratch.urgency01,
+        policeAudioScratch.closingSpeedMs,
+        policeAudioScratch.activeCruiserCount,
+      );
+    }
+
     pedestrianManager.update(
       dt,
       footPlayerPos,
@@ -1057,7 +1282,7 @@ export function startGameEngine(
       trafficLights,
     );
 
-    // 4-B: コイン収集 & タイムアタック更新（ゼロアロケーション）＋専用効果音連動
+    // 4-B / 5-C1: コイン収集 & 所持金加算 & タイムアタック更新（ゼロアロケーション）＋専用効果音連動
     const collectedCoins = coinSystem.update(
       dt,
       focusPos.x,
@@ -1065,6 +1290,7 @@ export function startGameEngine(
       controlMode === 'vehicle',
     );
     if (collectedCoins > 0) {
+      walletSystem.addCoinsReward(collectedCoins);
       soundManager.playCoinCollect();
       modeOrPromptChanged = true;
     }
@@ -1104,6 +1330,7 @@ export function startGameEngine(
       eastJapanStreet.setNightFactor(nightFactor);
       coinSystem.setNightFactor(nightFactor);
       trafficManager.setLightsIntensity(headlightFactor);
+      policeSystem?.setLightingFactors(nightFactor, headlightFactor);
       for (let i = 0; i < vehicleControllers.length; i += 1) {
         vehicleControllers[i].setLightsIntensity(headlightFactor);
       }
@@ -1190,7 +1417,7 @@ export function startGameEngine(
 
     const hudInterval = timeAttackSystem.isRunning()
       ? 75
-      : controlMode === 'vehicle'
+      : controlMode === 'vehicle' || (policeSystem?.getWantedLevel() ?? 0) > 0
         ? 100
         : 250;
     if (modeOrPromptChanged || now - lastHudUpdateTime >= hudInterval) {
@@ -1333,6 +1560,13 @@ export function startGameEngine(
       emitStatus();
       return true;
     },
+    setPoliceArrestSequenceHandler: (handler) => {
+      policeSystem?.setArrestSequenceHandler(handler);
+    },
+    completePoliceArrestResolution: () => {
+      policeSystem?.completeArrestResolution();
+      emitStatus();
+    },
     getMinimapSnapshot: (out: MinimapSnapshot) => {
       if (controlMode === 'vehicle' && activeVehicle) {
         activeVehicle.getPosition(minimapPosScratch);
@@ -1383,6 +1617,14 @@ export function startGameEngine(
         slot.isActive = false;
       }
 
+      out.policeCount = policeSystem
+        ? policeSystem.fillMinimapVehicles(
+            out.policeVehicles,
+            out.policeVehicles.length,
+          )
+        : 0;
+      out.wantedLevel = policeSystem ? policeSystem.getWantedLevel() : 0;
+
       out.coinCount = coinSystem.fillMinimapCoins(out.coins, out.coins.length);
       out.timeAttackActive = timeAttackSystem.isRunning();
       timeAttackSystem.fillMinimapTarget(out.targetGate);
@@ -1410,6 +1652,8 @@ export function startGameEngine(
       damageEffects.dispose();
       coinSystem.dispose();
       timeAttackSystem.dispose();
+      policeSystem?.dispose();
+      policeSystem = null;
       pedestrianManager.dispose();
       trafficManager.dispose();
       trafficLights.dispose();

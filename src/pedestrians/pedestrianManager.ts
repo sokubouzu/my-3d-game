@@ -20,6 +20,13 @@ export interface PedestrianStatus {
   failed: boolean;
 }
 
+export interface PedestrianHitCheckResult {
+  hitCount: number;
+  severe: boolean;
+  hitX: number;
+  hitZ: number;
+}
+
 interface LoadedPedestrianTemplate {
   spec: PedestrianModelSpec;
   scene: THREE.Group;
@@ -224,6 +231,97 @@ export class PedestrianManager {
         trafficLights,
       );
     }
+  }
+
+  /**
+   * PHASE 5-C1: 運転中の車両またはダッシュ中の徒歩プレイヤーと AI 歩行者の接触・衝突を検出し、
+   * 非グロテスクな転倒／回避リアクションを発火させる（ゼロアロケーション）。
+   */
+  public checkPlayerAndVehicleHits(
+    actorX: number,
+    actorZ: number,
+    actorSpeedMs: number,
+    actorYaw: number,
+    isDriving: boolean,
+    vehicleHalfW: number,
+    vehicleHalfD: number,
+    out: PedestrianHitCheckResult,
+  ): boolean {
+    out.hitCount = 0;
+    out.severe = false;
+    out.hitX = 0;
+    out.hitZ = 0;
+
+    if (this.isDisposed || this.agents.length === 0) return false;
+
+    const absSpeed = Math.abs(actorSpeedMs);
+    if (isDriving) {
+      // 停車〜極低速 (約 6km/h 未満) では誤検出しない
+      if (absSpeed < 1.7) return false;
+      const cos = Math.cos(actorYaw);
+      const sin = Math.sin(actorYaw);
+      const fwdX = sin;
+      const fwdZ = cos;
+      const leftX = cos;
+      const leftZ = -sin;
+      const isSevere = absSpeed >= 3.6;
+
+      for (let i = 0; i < this.agents.length; i += 1) {
+        const agent = this.agents[i];
+        if (agent.isHitOnCooldown()) continue;
+
+        const px = agent.getX();
+        const pz = agent.getZ();
+        const pedR = agent.getRadius();
+        const dx = px - actorX;
+        const dz = pz - actorZ;
+        const approxR = vehicleHalfD + vehicleHalfW + pedR + 0.6;
+        if (dx * dx + dz * dz > approxR * approxR) continue;
+
+        // 車両ローカル座標 (+X=左, +Z=前)
+        const localX = dx * cos - dz * sin;
+        const localZ = dx * sin + dz * cos;
+        const expandW = vehicleHalfW + pedR + 0.16;
+        const expandD = vehicleHalfD + pedR + 0.18;
+
+        if (Math.abs(localX) <= expandW && Math.abs(localZ) <= expandD) {
+          // 車体進路から横方向へ逃がしつつ前方へ少し押し出す（バンパー巻き込み防止）
+          const sideSign = localX >= 0 ? 1 : -1;
+          const forwardSign = actorSpeedMs >= 0 ? 1 : -1;
+          const pushX = leftX * sideSign * 0.85 + fwdX * forwardSign * 0.52;
+          const pushZ = leftZ * sideSign * 0.85 + fwdZ * forwardSign * 0.52;
+          if (agent.triggerImpactReaction(pushX, pushZ, isSevere)) {
+            out.hitCount += 1;
+            if (isSevere) out.severe = true;
+            out.hitX = px;
+            out.hitZ = pz;
+          }
+        }
+      }
+    } else {
+      // 徒歩時は全力ダッシュ体当たりのみ違反接触と判定（通常歩行のすれ違いはセーフ）
+      if (absSpeed < 3.1) return false;
+      const contactRad = 0.82;
+      for (let i = 0; i < this.agents.length; i += 1) {
+        const agent = this.agents[i];
+        if (agent.isHitOnCooldown()) continue;
+
+        const px = agent.getX();
+        const pz = agent.getZ();
+        const dx = px - actorX;
+        const dz = pz - actorZ;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < contactRad * contactRad && distSq > 1e-6) {
+          if (agent.triggerImpactReaction(dx, dz, false)) {
+            out.hitCount += 1;
+            out.hitX = px;
+            out.hitZ = pz;
+          }
+        }
+      }
+    }
+
+    return out.hitCount > 0;
   }
 
   public dispose(): void {

@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.12.0",
-  "taskId": "5-G3b",
+  "schemaVersion": "1.13.0",
+  "taskId": "5-C1",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 65,
@@ -186,6 +186,20 @@
       "minimapRectCount": 61,
       "glbStreetLampHeads": 11,
       "castShadow": false
+    },
+    "policePursuit5C1": {
+      "sharedGlbPath": "public/assets/vehicles/thunderbolt_96_interceptor_-_low_poly_model.glb",
+      "sharedAssetId": "thunderbolt_96_interceptor_-_low_poly_model",
+      "sharedWith": "cityBuilder.getSharedTemplate (veh_thunderbolt_west / veh_thunderbolt_south)",
+      "maxPooledCruisers": 2,
+      "spawnCountByWantedLevel": {
+        "star1": 1,
+        "star2": 1,
+        "star3": 2
+      },
+      "castShadow": false,
+      "sharedSirenPointLightCount": 1,
+      "estimatedNetGlbVramIncreaseMB": 0.0
     }
   },
   "assets": {

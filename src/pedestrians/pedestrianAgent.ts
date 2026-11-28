@@ -58,6 +58,16 @@ export class PedestrianAgent {
   private currentSpeed = 0;
   private isWalkingAnim = false;
 
+  // PHASE 5-C1: 接触・衝突時の非グロテスクな転倒／回避リアクション状態
+  private reactionKind: 'none' | 'dodge' | 'tumble' = 'none';
+  private reactionTimer = 0;
+  private reactionDuration = 0;
+  private reactionCooldown = 0;
+  private knockVelX = 0;
+  private knockVelZ = 0;
+  private reactionHopY = 0;
+  private reactionTiltX = 0;
+
   private readonly obstacleSnapshot: TrafficObstacle;
 
   constructor(
@@ -148,6 +158,7 @@ export class PedestrianAgent {
 
     this.root = new THREE.Group();
     this.root.name = `${config.id}_${variation.modelSpec.id}_${variation.buildKind}`;
+    this.root.rotation.order = 'YXZ';
     this.root.add(clonedModel);
 
     // 個体ごとの独立 AnimationMixer & Walk / Walking / Idle アクション
@@ -396,6 +407,75 @@ uniform vec3 uPedStrengths;`,
     return this.obstacleSnapshot;
   }
 
+  public getX(): number {
+    return this.x;
+  }
+
+  public getZ(): number {
+    return this.z;
+  }
+
+  public getRadius(): number {
+    return this.pedRadius;
+  }
+
+  public isHitOnCooldown(): boolean {
+    return this.reactionCooldown > 0;
+  }
+
+  /**
+   * PHASE 5-C1: 車両やダッシュ中のプレイヤーと接触した際の非グロテスクな回避・転倒リアクションを開始する。
+   * - mild: 驚いて軽く飛び退く回避ステップ (~0.95秒)
+   * - severe: 衝撃で尻もち／仰向け気味に転倒し、一呼吸置いて自力で起き上がる (~2.4秒)
+   */
+  public triggerImpactReaction(
+    pushDirX: number,
+    pushDirZ: number,
+    severe: boolean,
+  ): boolean {
+    if (this.reactionCooldown > 0) return false;
+
+    const len = Math.hypot(pushDirX, pushDirZ);
+    const nx = len > 1e-4 ? pushDirX / len : Math.sin(this.yaw);
+    const nz = len > 1e-4 ? pushDirZ / len : Math.cos(this.yaw);
+
+    this.reactionCooldown = 2.6;
+    this.reactionKind = severe ? 'tumble' : 'dodge';
+    this.reactionTimer = 0;
+    this.reactionDuration = severe ? 2.4 : 0.95;
+    this.knockVelX = nx * (severe ? 5.6 : 2.8);
+    this.knockVelZ = nz * (severe ? 5.6 : 2.8);
+    this.currentSpeed = 0;
+
+    // 押し出し先から即座にわずかに逃がして車両バンパーへのめり込みを防止
+    const immediateStep = severe ? 0.52 : 0.24;
+    const resolved = this.collisionWorld.resolveHorizontalCollision(
+      this.x + nx * immediateStep,
+      this.y,
+      this.z + nz * immediateStep,
+      this.pedRadius,
+      this.heightMeters,
+    );
+    this.x = resolved.x;
+    this.z = resolved.z;
+
+    // 衝突方向を向いた状態で後ろへ倒れる／飛び退く姿勢に揃える
+    this.yaw = Math.atan2(-nx, -nz);
+
+    if (
+      this.isWalkingAnim &&
+      this.idleAction &&
+      this.walkAction &&
+      this.idleAction !== this.walkAction
+    ) {
+      this.isWalkingAnim = false;
+      this.idleAction.reset().fadeIn(0.12).play();
+      this.walkAction.fadeOut(0.12);
+    }
+
+    return true;
+  }
+
   public update(
     dt: number,
     playerPos: THREE.Vector3 | null,
@@ -404,6 +484,15 @@ uniform vec3 uPedStrengths;`,
     trafficLights?: TrafficLightController,
   ): void {
     if (dt <= 0) return;
+
+    if (this.reactionCooldown > 0) {
+      this.reactionCooldown = Math.max(0, this.reactionCooldown - dt);
+    }
+
+    if (this.reactionKind !== 'none') {
+      this.updateImpactReaction(dt);
+      return;
+    }
 
     const wps = this.config.waypoints;
     const targetWp = wps[this.nextWpIdx];
@@ -640,9 +729,70 @@ uniform vec3 uPedStrengths;`,
     this.syncTransform();
   }
 
+  private updateImpactReaction(dt: number): void {
+    this.reactionTimer += dt;
+    const t = this.reactionTimer;
+    const dur = Math.max(0.1, this.reactionDuration);
+
+    // 減衰するノックバック移動（壁・建物コライダーを必ず尊重）
+    const drag = Math.exp(-(this.reactionKind === 'tumble' ? 4.4 : 6.2) * dt);
+    this.knockVelX *= drag;
+    this.knockVelZ *= drag;
+
+    if (Math.hypot(this.knockVelX, this.knockVelZ) > 0.03) {
+      const resolved = this.collisionWorld.resolveHorizontalCollision(
+        this.x + this.knockVelX * dt,
+        this.y,
+        this.z + this.knockVelZ * dt,
+        this.pedRadius,
+        this.heightMeters,
+      );
+      this.x = resolved.x;
+      this.z = resolved.z;
+    }
+
+    const groundY = this.collisionWorld.getGroundHeight(this.x, this.z);
+    this.y += (groundY - this.y) * Math.min(1, dt * 14.0);
+
+    if (this.reactionKind === 'dodge') {
+      const hopP = Math.min(1, t / 0.34);
+      this.reactionHopY = Math.sin(hopP * Math.PI) * 0.28;
+      const leanP = Math.min(1, t / dur);
+      this.reactionTiltX = -Math.sin(leanP * Math.PI) * 0.32;
+    } else {
+      // 非グロテスクな転倒 → 一呼吸 → 自力起立
+      if (t < 0.38) {
+        const p = t / 0.38;
+        const easeOut = 1 - (1 - p) * (1 - p);
+        this.reactionHopY = Math.sin(p * Math.PI) * 0.3 + easeOut * 0.16;
+        this.reactionTiltX = -1.18 * easeOut;
+      } else if (t < dur - 0.72) {
+        this.reactionHopY = 0.16;
+        this.reactionTiltX = -1.18;
+      } else {
+        const standP = Math.min(1, (t - (dur - 0.72)) / 0.72);
+        const smooth = standP * standP * (3 - 2 * standP);
+        this.reactionHopY = 0.16 * (1 - smooth);
+        this.reactionTiltX = -1.18 * (1 - smooth);
+      }
+    }
+
+    if (t >= dur) {
+      this.reactionKind = 'none';
+      this.reactionTimer = 0;
+      this.reactionHopY = 0;
+      this.reactionTiltX = 0;
+      this.knockVelX = 0;
+      this.knockVelZ = 0;
+    }
+
+    this.mixer.update(dt);
+    this.syncTransform();
+  }
+
   private syncTransform(): void {
-    this.root.position.set(this.x, this.y, this.z);
-    this.root.rotation.set(0, this.yaw, 0);
+    this.root.position.set(this.x, this.y + this.reactionHopY, this.z);
+    this.root.rotation.set(this.reactionTiltX, this.yaw, 0);
   }
 
   public dispose(): void {

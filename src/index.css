@@ -1363,4 +1363,297 @@ body,
   }
 }
 
+/* --- 5-C1: 画面右上（ミニマップ直下・pointer-events:none）所持金＆手配レベル HUD --- */
+.wallet-wanted-stack {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 160px);
+  right: calc(env(safe-area-inset-right, 0px) + 12px);
+  z-index: 27;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.wallet-hud-pill {
+  position: relative;
+  min-width: 118px;
+  height: 34px;
+  padding: 0 12px 0 9px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(52, 211, 153, 0.7);
+  background: rgba(15, 23, 42, 0.8);
+  color: #ecfdf5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  transition: transform 0.14s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.wallet-hud-pill.is-gain {
+  transform: scale(1.05);
+  border-color: rgba(110, 231, 183, 0.96);
+  box-shadow: 0 0 16px rgba(52, 211, 153, 0.45);
+}
+
+.wallet-hud-pill.is-loss {
+  border-color: rgba(248, 113, 113, 0.95);
+  box-shadow: 0 0 16px rgba(239, 68, 68, 0.48);
+}
+
+.wallet-hud-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+
+.wallet-hud-amount {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #f8fafc;
+}
+
+.wallet-hud-delta {
+  position: absolute;
+  right: calc(100% + 8px);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
+}
+
+.wallet-hud-delta.is-gain {
+  background: rgba(6, 78, 59, 0.92);
+  border: 1px solid rgba(52, 211, 153, 0.85);
+  color: #a7f3d0;
+}
+
+.wallet-hud-delta.is-loss {
+  background: rgba(127, 29, 29, 0.92);
+  border: 1px solid rgba(248, 113, 113, 0.85);
+  color: #fecaca;
+}
+
+@keyframes policeSirenBorder {
+  0%,
+  100% {
+    border-color: rgba(239, 68, 68, 0.92);
+    box-shadow:
+      0 6px 18px rgba(0, 0, 0, 0.42),
+      0 0 14px rgba(239, 68, 68, 0.42);
+  }
+  50% {
+    border-color: rgba(59, 130, 246, 0.92);
+    box-shadow:
+      0 6px 18px rgba(0, 0, 0, 0.42),
+      0 0 14px rgba(59, 130, 246, 0.45);
+  }
+}
+
+.wanted-hud-panel {
+  min-width: 140px;
+  padding: 6px 11px;
+  border-radius: 13px;
+  border: 1.5px solid rgba(148, 163, 184, 0.4);
+  background: rgba(15, 23, 42, 0.74);
+  color: #e2e8f0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.34);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.wanted-hud-panel.is-level-1,
+.wanted-hud-panel.is-level-2,
+.wanted-hud-panel.is-level-3 {
+  background: rgba(15, 23, 42, 0.88);
+  animation: policeSirenBorder 0.75s linear infinite;
+}
+
+.wanted-hud-panel.is-phase-searching {
+  animation: none;
+  border-color: rgba(251, 191, 36, 0.86);
+  box-shadow:
+    0 6px 16px rgba(0, 0, 0, 0.38),
+    0 0 12px rgba(251, 191, 36, 0.28);
+}
+
+.wanted-hud-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wanted-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.wanted-star {
+  color: rgba(148, 163, 184, 0.34);
+  transition: color 0.16s ease, text-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.wanted-star.is-lit {
+  color: #facc15;
+  text-shadow: 0 0 8px rgba(250, 204, 21, 0.72);
+  transform: scale(1.06);
+}
+
+.wanted-hud-panel.is-level-3 .wanted-star.is-lit {
+  color: #f87171;
+  text-shadow: 0 0 10px rgba(239, 68, 68, 0.88);
+}
+
+.wanted-tier-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #94a3b8;
+}
+
+.wanted-hud-panel.is-level-1 .wanted-tier-label {
+  color: #fde047;
+}
+
+.wanted-hud-panel.is-level-2 .wanted-tier-label {
+  color: #fb923c;
+}
+
+.wanted-hud-panel.is-level-3 .wanted-tier-label {
+  color: #fca5a5;
+}
+
+.wanted-status-area {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.wanted-status-line {
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.wanted-status-line.is-chasing {
+  color: #fecaca;
+}
+
+.wanted-status-line.is-searching {
+  color: #fef08a;
+}
+
+.wanted-status-line.is-arresting {
+  color: #fca5a5;
+  animation: damagePulse 0.35s ease-in-out infinite alternate;
+}
+
+.wanted-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.24);
+  overflow: hidden;
+}
+
+.wanted-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.1s linear;
+}
+
+.wanted-progress-fill.is-search {
+  background: linear-gradient(90deg, #f59e0b, #fde047);
+}
+
+.wanted-progress-fill.is-arrest {
+  background: linear-gradient(90deg, #ef4444, #f87171);
+}
+
+/* 5-C1: 警察手配・逃走成功・確保通知バナー（画面上部中央） */
+.police-alert-banner {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 60px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 39;
+  padding: 8px 18px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(148, 163, 184, 0.7);
+  background: rgba(15, 23, 42, 0.88);
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  max-width: min(92vw, 560px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.44);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.police-alert-banner.is-stacked {
+  top: calc(env(safe-area-inset-top, 0px) + 102px);
+}
+
+.police-alert-banner.is-tone-wanted {
+  border-color: rgba(248, 113, 113, 0.92);
+  background: linear-gradient(
+    90deg,
+    rgba(127, 29, 29, 0.92) 0%,
+    rgba(30, 58, 138, 0.9) 100%
+  );
+  color: #ffffff;
+}
+
+.police-alert-banner.is-tone-arrest {
+  border-color: rgba(252, 165, 165, 0.95);
+  background: rgba(153, 27, 27, 0.94);
+  color: #fef2f2;
+  box-shadow: 0 8px 28px rgba(185, 28, 28, 0.52);
+}
+
+.police-alert-banner.is-tone-escape {
+  border-color: rgba(52, 211, 153, 0.92);
+  background: rgba(6, 78, 59, 0.92);
+  color: #d1fae5;
+}
+
+
 

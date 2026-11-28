@@ -25,3 +25,12 @@ export {
   findNearestSafeRoadPose,
   type SafeRoadPose,
 } from './vehicleRecovery';
+
+export {
+  COIN_REWARD_YEN,
+  WalletSystem,
+  formatYen,
+  type FineSettlementResult,
+  type WalletStatusSnapshot,
+} from './wallet';
+

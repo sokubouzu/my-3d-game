@@ -30,6 +30,7 @@ export interface VehicleImpactEvent {
   worldZ: number;
   normalX: number;
   normalZ: number;
+  hitColliderId: string | null;
 }
 
 export interface VehicleDamageTickResult {
@@ -162,6 +163,7 @@ export class VehicleController {
     worldZ: 0,
     normalX: 0,
     normalZ: 0,
+    hitColliderId: null,
   };
   private readonly enginePosScratch = new THREE.Vector3();
   private readonly oilPosScratch = new THREE.Vector3();
@@ -481,6 +483,12 @@ export class VehicleController {
     this.syncCollider();
   }
 
+  /** PHASE 5-C1: 確保成立時などに車両を即座に安全停止させる */
+  public stopImmediately(): void {
+    this.speed = 0;
+    this.reverseHoldTimer = 0;
+  }
+
   private resetBlastTransform(): void {
     this.blastHopY = 0;
     this.blastHopVelY = 0;
@@ -765,6 +773,7 @@ export class VehicleController {
             col.contactZ,
             col.normalX,
             col.normalZ,
+            col.hitColliderId,
           );
         }
 
@@ -833,6 +842,7 @@ export class VehicleController {
     contactZ: number,
     normalX: number,
     normalZ: number,
+    hitColliderId: string | null,
   ): void {
     this.impactCooldown = IMPACT_DAMAGE_COOLDOWN_SEC;
 
@@ -908,6 +918,7 @@ export class VehicleController {
     ev.worldZ = contactZ;
     ev.normalX = normalX;
     ev.normalZ = normalZ;
+    ev.hitColliderId = hitColliderId;
     this.pendingImpact = ev;
   }
 

@@ -17,7 +17,7 @@ import type { TrafficAxis, TrafficLightController } from './trafficLights';
 
 export interface TrafficObstacle {
   id: string;
-  kind: 'player' | 'pedestrian' | 'drivable' | 'traffic';
+  kind: 'player' | 'pedestrian' | 'drivable' | 'traffic' | 'police';
   x: number;
   z: number;
   yaw: number;

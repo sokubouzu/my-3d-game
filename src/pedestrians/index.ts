@@ -14,4 +14,8 @@ export {
 } from './pedestrianCatalog';
 export { attachPedestrianAccessories } from './pedestrianAccessories';
 export { PedestrianAgent } from './pedestrianAgent';
-export { PedestrianManager, type PedestrianStatus } from './pedestrianManager';
+export {
+  PedestrianManager,
+  type PedestrianHitCheckResult,
+  type PedestrianStatus,
+} from './pedestrianManager';

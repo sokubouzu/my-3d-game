@@ -33,7 +33,7 @@ export function DebugHud({ status }: DebugHudProps) {
 
       {expanded && (
         <div className="hud-details">
-          <div className="hud-title">my-3d-game (Phase 5-G3b)</div>
+          <div className="hud-title">my-3d-game (Phase 5-C1)</div>
           <div>
             API: {status.isWebGL2 ? 'WebGL2' : 'WebGL1'} | DPR:{' '}
             {status.dpr.toFixed(2)} | Time: {status.timeOfDay.toUpperCase()} |
@@ -53,6 +53,11 @@ export function DebugHud({ status }: DebugHudProps) {
             {status.controlMode === 'vehicle'
               ? ` | ${status.vehicleSpeedKmh} km/h (${status.vehicleGear}) | HP ${status.vehicleHp}% (${status.vehicleDamageState.toUpperCase()})`
               : ''}
+          </div>
+          <div>
+            Wallet: ¥{status.wallet.balance.toLocaleString('en-US')} | Wanted: ★
+            {status.police.wantedLevel} ({status.police.phase.toUpperCase()} /{' '}
+            {status.police.activeCruiserCount} cars)
           </div>
           <div>
             Coins: 累計 {status.coins.totalCollected} ({status.coins.fieldCollectedCount}/

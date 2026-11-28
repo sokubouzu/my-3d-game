@@ -35,6 +35,10 @@ export interface MinimapSnapshot {
   drivableVehicles: MinimapVehiclePoint[];
   trafficCount: number;
   trafficVehicles: MinimapVehiclePoint[];
+  /** PHASE 5-C1: 追跡中の警察パトカー（赤青点滅マーカー表示用・ゼロアロケーション） */
+  policeCount: number;
+  policeVehicles: MinimapVehiclePoint[];
+  wantedLevel: number;
   coinCount: number;
   coins: MinimapCoinPoint[];
   timeAttackActive: boolean;
@@ -86,6 +90,10 @@ function createEmptySnapshot(): MinimapSnapshot {
   for (let i = 0; i < 8; i += 1) {
     trafficVehicles.push({ id: '', x: 0, z: 0, yaw: 0, isActive: false });
   }
+  const policeVehicles: MinimapVehiclePoint[] = [];
+  for (let i = 0; i < 4; i += 1) {
+    policeVehicles.push({ id: '', x: 0, z: 0, yaw: 0, isActive: false });
+  }
   const coins: MinimapCoinPoint[] = [];
   for (let i = 0; i < 48; i += 1) {
     coins.push({ x: 0, z: 0 });
@@ -100,6 +108,9 @@ function createEmptySnapshot(): MinimapSnapshot {
     drivableVehicles,
     trafficCount: 0,
     trafficVehicles,
+    policeCount: 0,
+    policeVehicles,
+    wantedLevel: 0,
     coinCount: 0,
     coins,
     timeAttackActive: false,
@@ -630,6 +641,66 @@ export function Minimap({ getSnapshot }: MinimapProps) {
         ctx.restore();
       }
 
+      // 7.5. PHASE 5-C1: 追跡パトカー（赤青交互点滅マーカー＋ハロー、レーダー外でも端へ赤青点滅ビーコン表示）
+      if (snapshot.policeCount > 0) {
+        const policeClampR = MINIMAP_HALF_PX - 8.5;
+        const flashToggle = Math.floor(now / 190) % 2 === 0;
+        const flashPulse = 0.5 + 0.5 * Math.sin(now * 0.018);
+
+        for (let i = 0; i < snapshot.policeCount; i += 1) {
+          const pv = snapshot.policeVehicles[i];
+          const isRedPhase = i % 2 === 0 ? flashToggle : !flashToggle;
+          const mainCol = isRedPhase ? '#ef4444' : '#3b82f6';
+          const altCol = isRedPhase ? '#3b82f6' : '#ef4444';
+          const haloCol = isRedPhase
+            ? 'rgba(239, 68, 68, 0.55)'
+            : 'rgba(59, 130, 246, 0.55)';
+
+          let mx = toX(pv.x);
+          let my = toY(pv.z);
+          const dx = mx - cx;
+          const dy = my - cy;
+          const dist = Math.hypot(dx, dy);
+          const isClamped = dist > policeClampR;
+          if (isClamped && dist > 1e-4) {
+            mx = cx + (dx / dist) * policeClampR;
+            my = cy + (dy / dist) * policeClampR;
+          }
+
+          ctx.save();
+          ctx.translate(mx, my);
+
+          // 点滅ハローリング
+          ctx.beginPath();
+          ctx.arc(0, 0, (isClamped ? 5.6 : 6.8) + flashPulse * 2.4, 0, Math.PI * 2);
+          ctx.strokeStyle = haloCol;
+          ctx.lineWidth = 2.0;
+          ctx.stroke();
+
+          if (isClamped) {
+            ctx.beginPath();
+            ctx.arc(0, 0, 4.1, 0, Math.PI * 2);
+            ctx.fillStyle = mainCol;
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.3;
+            ctx.stroke();
+          } else {
+            const angle = Math.atan2(Math.cos(pv.yaw), Math.sin(pv.yaw));
+            ctx.rotate(angle);
+            // 前半分・後半分で赤青を交互切替する視認性の高いパトカーマーカー
+            ctx.fillStyle = mainCol;
+            ctx.fillRect(-4.8, -2.9, 4.8, 5.8);
+            ctx.fillStyle = altCol;
+            ctx.fillRect(0, -2.9, 4.8, 5.8);
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.25;
+            ctx.strokeRect(-4.8, -2.9, 9.6, 5.8);
+          }
+          ctx.restore();
+        }
+      }
+
       // 8. カメラ視線方向コーン（薄い扇形）
       const camAngle = Math.atan2(
         Math.cos(snapshot.cameraYaw),
@@ -672,6 +743,18 @@ export function Minimap({ getSnapshot }: MinimapProps) {
       ctx.beginPath();
       ctx.arc(cx, cy, MINIMAP_HALF_PX * 0.52, 0, Math.PI * 2);
       ctx.stroke();
+
+      // 手配中はレーダー外周に赤青点滅リングを表示
+      if (snapshot.wantedLevel > 0) {
+        const borderIsRed = Math.floor(now / 240) % 2 === 0;
+        ctx.strokeStyle = borderIsRed
+          ? 'rgba(239, 68, 68, 0.85)'
+          : 'rgba(59, 130, 246, 0.85)';
+        ctx.lineWidth = 3.0;
+        ctx.beginPath();
+        ctx.arc(cx, cy, MINIMAP_HALF_PX - 3.2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
 
       ctx.restore();
     };

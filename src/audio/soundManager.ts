@@ -119,6 +119,14 @@ export class SoundManager {
   private rainPatterSource: AudioBufferSourceNode | null = null;
   private rainStopTimerId: number | null = null;
 
+  // 5. 5-C1: 警察パトカー・サイレン音バス（常設・距離減衰・ミュート連動・ゼロアロケーション）
+  private sirenOsc1: OscillatorNode | null = null;
+  private sirenOsc2: OscillatorNode | null = null;
+  private sirenOsc2Gain: GainNode | null = null;
+  private sirenHornFilter: BiquadFilterNode | null = null;
+  private sirenGain: GainNode | null = null;
+  private sirenPhaseSec = 0;
+
   // 状態管理
   private muted = false;
   private unlocked = false;
@@ -132,6 +140,7 @@ export class SoundManager {
   private wasMovingOnFoot = false;
   private footstepAlternate = false;
   private lastImpactTimeMs = -1000;
+  private lastPedestrianAlertTimeMs = -1000;
 
   // バックグラウンド遷移・AudioContext 状態監視ハンドラ
   private readonly handleVisibilityChange: () => void;
@@ -1189,6 +1198,200 @@ export class SoundManager {
   }
 
   /**
+   * PHASE 5-C1: 手続き型パトカーサイレン音（ホーン特性・距離減衰・ドップラー効果・複数台コーラス）を毎フレーム更新。
+   * 既存の masterGain へ接続されているため、ミュートボタン・iPadOS Safari アンロック・バックグラウンド復帰へ完全連動。
+   */
+  public updatePoliceSiren(
+    dt: number,
+    active: boolean,
+    nearestDistMeters: number,
+    urgency01: number,
+    closingSpeedMs: number,
+    activeCruiserCount: number,
+  ): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.disposed ||
+      !this.sirenOsc1 ||
+      !this.sirenOsc2 ||
+      !this.sirenOsc2Gain ||
+      !this.sirenHornFilter ||
+      !this.sirenGain
+    ) {
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    if (!active || nearestDistMeters > 125) {
+      this.sirenGain.gain.setTargetAtTime(0.0001, now, 0.12);
+      return;
+    }
+
+    const clampedUrgency = Math.max(0, Math.min(1, urgency01));
+    const cycleHz = 0.28 + clampedUrgency * 0.32; // 通常ワイル ~0.28Hz -> 緊迫ワイル/イェルプ ~0.60Hz
+    this.sirenPhaseSec += Math.min(dt, 0.05) * cycleHz;
+    if (this.sirenPhaseSec > 1000) this.sirenPhaseSec -= 1000;
+
+    // 滑らかな非対称サイン波スイープ（日本のパトカー風のゆっくり上がって余韻を残し下がるサイレン曲線）
+    const theta = this.sirenPhaseSec * Math.PI * 2;
+    const sweep = 0.5 - 0.5 * Math.cos(theta);
+    const shaped = Math.pow(sweep, 0.85);
+
+    const lowHz = 485 + clampedUrgency * 55;
+    const highHz = 930 + clampedUrgency * 175;
+    const doppler = Math.max(0.92, Math.min(1.09, 1 + closingSpeedMs / 340));
+    const mainFreq = (lowHz + (highHz - lowHz) * shaped) * doppler;
+
+    this.sirenOsc1.frequency.setTargetAtTime(mainFreq, now, 0.025);
+    // 2台目のパトカー出動時（★3）はわずかに位相/ピッチをずらしたコーラス倍音を加える
+    const secondSweep = 0.5 - 0.5 * Math.cos(theta + 1.15);
+    const secondFreq = (lowHz * 0.992 + (highHz - lowHz) * secondSweep * 1.008) * doppler;
+    this.sirenOsc2.frequency.setTargetAtTime(secondFreq, now, 0.03);
+    this.sirenOsc2Gain.gain.setTargetAtTime(
+      activeCruiserCount >= 2 ? 0.42 : 0.12,
+      now,
+      0.08,
+    );
+
+    // 遠距離ほど高域を落として街の奥から響くリアルな空気減衰を演出
+    const distNorm = Math.max(0, Math.min(1, (nearestDistMeters - 10) / 110));
+    const atten =
+      nearestDistMeters <= 10
+        ? 1.0
+        : Math.max(
+            0,
+            1 / (1 + Math.pow((nearestDistMeters - 10) / 26, 1.38)) - distNorm * 0.06,
+          );
+    const targetGain = Math.max(
+      0.0001,
+      atten * (0.19 + clampedUrgency * 0.09),
+    );
+    const hornCenterHz = 1280 - distNorm * 460 + shaped * 180;
+    this.sirenHornFilter.frequency.setTargetAtTime(hornCenterHz, now, 0.045);
+    this.sirenGain.gain.setTargetAtTime(targetGain, now, 0.055);
+  }
+
+  /** PHASE 5-C1: 歩行者接触時の非グロテスクな驚き・警告 SE */
+  public playPedestrianAlert(): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const nowMs = performance.now();
+    if (nowMs - this.lastPedestrianAlertTimeMs < 240) return;
+    this.lastPedestrianAlertTimeMs = nowMs;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    // 短い驚きトーン（540Hz -> 780Hz）＋ 軽い注意ベル
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(840, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(620, now + 0.18);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.28, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.21);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.22);
+
+    this.scheduleTone(ctx, 'sine', 960, now + 0.06, 0.14, 0.16);
+  }
+
+  /** PHASE 5-C1: 手配レベル上昇時の警察無線＆警戒シグナル SE */
+  public playWantedUp(level: number): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    // 短い無線スケルチノイズ
+    if (this.whiteNoiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.whiteNoiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2100, now);
+      bp.Q.setValueAtTime(2.6, now);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.16, now + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.masterGain);
+      src.start(now, 0.1, 0.08);
+    }
+
+    // 緊迫感のある上昇ビープ（手配レベルに応じて音高が上がる）
+    const baseHz = 520 + Math.max(0, level - 1) * 110;
+    this.scheduleTone(ctx, 'sawtooth', baseHz, now + 0.04, 0.11, 0.14);
+    this.scheduleTone(ctx, 'sawtooth', baseHz * 1.25, now + 0.16, 0.18, 0.17);
+  }
+
+  /** PHASE 5-C1: 逃走成功（手配解除）時の解放ジングル */
+  public playEscapeSuccess(): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    this.scheduleTone(ctx, 'triangle', 523.25, now, 0.14, 0.22); // C5
+    this.scheduleTone(ctx, 'triangle', 659.25, now + 0.11, 0.16, 0.24); // E5
+    this.scheduleTone(ctx, 'triangle', 783.99, now + 0.22, 0.28, 0.26); // G5
+    this.scheduleTone(ctx, 'sine', 1046.5, now + 0.34, 0.42, 0.24); // C6
+  }
+
+  /** PHASE 5-C1: 確保（逮捕）成立時の重厚なスティング＋手錠クリック風 SE */
+  public playArrested(): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    // 下降する緊張スティング
+    this.scheduleTone(ctx, 'sawtooth', 392.0, now, 0.18, 0.2);
+    this.scheduleTone(ctx, 'sawtooth', 311.13, now + 0.17, 0.22, 0.22);
+    this.scheduleTone(ctx, 'triangle', 220.0, now + 0.36, 0.52, 0.28);
+    // 金属ラッチ風の軽い二重クリック
+    this.scheduleTone(ctx, 'square', 1650, now + 0.14, 0.025, 0.1);
+    this.scheduleTone(ctx, 'square', 2100, now + 0.19, 0.03, 0.11);
+  }
+
+  /**
    * 5-A: 雨天（RAIN）の間だけノイズフィルタによる軽量な雨音をループ再生し、
    * 他の天候に切り替わったら滑らかにフェードアウトして完全停止する。
    * 既存の iPad WebKit 同期アンロック済み AudioContext・ミュート設定と連動。
@@ -1234,6 +1437,8 @@ export class SoundManager {
     stopSafely(this.rainBodySource);
     stopSafely(this.rainPatterSource);
     stopSafely(this.rainLfo);
+    stopSafely(this.sirenOsc1);
+    stopSafely(this.sirenOsc2);
     this.rainBodySource = null;
     this.rainPatterSource = null;
 
@@ -1683,6 +1888,51 @@ export class SoundManager {
     this.rainPatterFilter = rainPatterFilter;
     this.rainMasterGain = rainMasterGain;
     this.rainLfo = rainLfo;
+
+    // --- 5. 5-C1: 警察パトカーサイレン常設バス（ホーン特性バンドパス＋ローパス、距離減衰・ミュート連動） ---
+    const sirenOsc1 = ctx.createOscillator();
+    sirenOsc1.type = 'sawtooth';
+    sirenOsc1.frequency.setValueAtTime(520, now);
+
+    const sirenOsc2 = ctx.createOscillator();
+    sirenOsc2.type = 'triangle';
+    sirenOsc2.frequency.setValueAtTime(524, now);
+
+    const sirenOsc1Gain = ctx.createGain();
+    sirenOsc1Gain.gain.setValueAtTime(0.68, now);
+
+    const sirenOsc2Gain = ctx.createGain();
+    sirenOsc2Gain.gain.setValueAtTime(0.15, now);
+
+    const sirenHornFilter = ctx.createBiquadFilter();
+    sirenHornFilter.type = 'bandpass';
+    sirenHornFilter.frequency.setValueAtTime(1120, now);
+    sirenHornFilter.Q.setValueAtTime(1.35, now);
+
+    const sirenWarmLowpass = ctx.createBiquadFilter();
+    sirenWarmLowpass.type = 'lowpass';
+    sirenWarmLowpass.frequency.setValueAtTime(2600, now);
+    sirenWarmLowpass.Q.setValueAtTime(0.7, now);
+
+    const sirenGain = ctx.createGain();
+    sirenGain.gain.setValueAtTime(0.0001, now);
+
+    sirenOsc1.connect(sirenOsc1Gain);
+    sirenOsc2.connect(sirenOsc2Gain);
+    sirenOsc1Gain.connect(sirenHornFilter);
+    sirenOsc2Gain.connect(sirenHornFilter);
+    sirenHornFilter.connect(sirenWarmLowpass);
+    sirenWarmLowpass.connect(sirenGain);
+    sirenGain.connect(masterGain);
+
+    sirenOsc1.start(now);
+    sirenOsc2.start(now);
+
+    this.sirenOsc1 = sirenOsc1;
+    this.sirenOsc2 = sirenOsc2;
+    this.sirenOsc2Gain = sirenOsc2Gain;
+    this.sirenHornFilter = sirenHornFilter;
+    this.sirenGain = sirenGain;
 
     if (this.rainActive) {
       this.syncRainPlayback();

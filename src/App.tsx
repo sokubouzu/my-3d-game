@@ -8,7 +8,9 @@ import {
   COIN_PLACEMENTS,
   TIME_ATTACK_CHECKPOINTS,
   formatTimeAttackMs,
+  formatYen,
 } from './gameplay';
+import { WANTED_LEVEL_LABELS } from './police';
 import { DebugHud } from './ui/DebugHud';
 import { Minimap, type MinimapSnapshot } from './ui/Minimap';
 import { TouchControls } from './ui/TouchControls';
@@ -57,7 +59,7 @@ const INITIAL_STATUS: EngineStatus = {
   heroVehicleError: null,
   heroVehicleWheels: 0,
   drivableVehicleCount: 0,
-  drivableVehicleTotal: 3,
+  drivableVehicleTotal: 4,
   trafficLoadedCount: 0,
   trafficTotalCount: 4,
   pedestrianLoadedCount: 0,
@@ -85,6 +87,25 @@ const INITIAL_STATUS: EngineStatus = {
     isNewRecord: false,
     clearCount: 0,
   },
+  wallet: {
+    balance: 1000,
+    lastDelta: 0,
+    lastDeltaTimeMs: 0,
+  },
+  police: {
+    wantedLevel: 0,
+    wantedLabel: WANTED_LEVEL_LABELS[0],
+    phase: 'clear',
+    searchRemainingSec: 0,
+    searchDurationSec: 18,
+    arrestProgress01: 0,
+    arrestRemainingSec: 3,
+    activeCruiserCount: 0,
+    templateReady: false,
+    lastArrestContext: null,
+  },
+  policeAlertMessage: null,
+  policeAlertTone: 'info',
 };
 
 export function App() {
@@ -205,14 +226,34 @@ export function App() {
   const weatherLabel = WEATHER_LABELS[status.weather];
   const ta = status.timeAttack;
   const coins = status.coins;
+  const wallet = status.wallet;
+  const police = status.police;
   const nowMs = performance.now();
   const coinJustCollected =
     coins.lastCollectTimeMs > 0 && nowMs - coins.lastCollectTimeMs < 320;
+  const showWalletDelta =
+    wallet.lastDeltaTimeMs > 0 &&
+    wallet.lastDelta !== 0 &&
+    nowMs - wallet.lastDeltaTimeMs < 2100;
   const isEjectFlashing =
     status.ejectDamageFlashTimeMs > 0 &&
     nowMs - status.ejectDamageFlashTimeMs < 950;
   const isVehicleBurning =
     status.controlMode === 'vehicle' && status.vehicleDamageState === 'burning';
+  const hasTopVehicleBanner =
+    isVehicleBurning || status.vehicleAlertMessage !== null;
+  const searchSecondsCeil = Math.max(1, Math.ceil(police.searchRemainingSec));
+  const searchProgressPct =
+    police.searchDurationSec > 0
+      ? Math.max(
+          0,
+          Math.min(100, (police.searchRemainingSec / police.searchDurationSec) * 100),
+        )
+      : 0;
+  const arrestProgressPct = Math.max(
+    0,
+    Math.min(100, Math.round(police.arrestProgress01 * 100)),
+  );
 
   return (
     <div className="viewport-root">
@@ -273,6 +314,19 @@ export function App() {
             {status.vehicleAlertMessage}
           </div>
         )
+      )}
+
+      {/* 5-C1: 警察手配・逃走成功・確保＆罰金精算通知バナー */}
+      {status.policeAlertMessage && (
+        <div
+          className={`police-alert-banner is-tone-${status.policeAlertTone}${
+            hasTopVehicleBanner ? ' is-stacked' : ''
+          }`}
+          role="status"
+          aria-live="assertive"
+        >
+          {status.policeAlertMessage}
+        </div>
       )}
 
       {/* 4-B: 画面上部中央のゲームプレイ HUD（コイン累計・タイムアタック・車体復帰ボタン） */}
@@ -601,6 +655,99 @@ export function App() {
         )}
       </button>
       <Minimap getSnapshot={handleGetMinimapSnapshot} />
+
+      {/* 5-C1: 画面右上（ミニマップ直下・pointer-events:none で右側スワイプ操作を一切阻害しない）所持金＆手配レベル HUD */}
+      <div className="wallet-wanted-stack" aria-label="所持金および警察手配状況">
+        <div
+          className={`wallet-hud-pill${
+            showWalletDelta
+              ? wallet.lastDelta > 0
+                ? ' is-gain'
+                : ' is-loss'
+              : ''
+          }`}
+          aria-label={`所持金 ${formatYen(wallet.balance)}`}
+        >
+          <span className="wallet-hud-badge" aria-hidden="true">
+            ¥
+          </span>
+          <span className="wallet-hud-amount">
+            {wallet.balance.toLocaleString('en-US')}
+          </span>
+          {showWalletDelta && (
+            <span
+              className={`wallet-hud-delta ${
+                wallet.lastDelta > 0 ? 'is-gain' : 'is-loss'
+              }`}
+            >
+              {wallet.lastDelta > 0
+                ? `+${formatYen(wallet.lastDelta)}`
+                : `-${formatYen(Math.abs(wallet.lastDelta))}`}
+            </span>
+          )}
+        </div>
+
+        <div
+          className={`wanted-hud-panel is-level-${police.wantedLevel} is-phase-${police.phase}`}
+          aria-live="polite"
+        >
+          <div className="wanted-hud-top-row">
+            <div
+              className="wanted-stars"
+              aria-label={`手配レベル ${police.wantedLevel} ${police.wantedLabel}`}
+            >
+              {[1, 2, 3].map((star) => (
+                <span
+                  key={star}
+                  className={`wanted-star${
+                    police.wantedLevel >= star ? ' is-lit' : ''
+                  }`}
+                >
+                  ★
+                </span>
+              ))}
+            </div>
+            <span className="wanted-tier-label">{police.wantedLabel}</span>
+          </div>
+
+          {police.wantedLevel > 0 && (
+            <div className="wanted-status-area">
+              {police.phase === 'arresting' ? (
+                <>
+                  <div className="wanted-status-line is-arresting">
+                    ⚠️ 確保進行中 {police.arrestRemainingSec.toFixed(1)}秒
+                  </div>
+                  <div className="wanted-progress-track">
+                    <div
+                      className="wanted-progress-fill is-arrest"
+                      style={{ width: `${arrestProgressPct}%` }}
+                    />
+                  </div>
+                </>
+              ) : police.phase === 'searching' ? (
+                <>
+                  <div className="wanted-status-line is-searching">
+                    🔍 捜索中：残り {searchSecondsCeil}秒
+                  </div>
+                  <div className="wanted-progress-track">
+                    <div
+                      className="wanted-progress-fill is-search"
+                      style={{ width: `${searchProgressPct}%` }}
+                    />
+                  </div>
+                </>
+              ) : (
+                <div className="wanted-status-line is-chasing">
+                  🚨 追跡中
+                  {police.activeCruiserCount >= 2
+                    ? `（パトカー${police.activeCruiserCount}台）`
+                    : ''}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
