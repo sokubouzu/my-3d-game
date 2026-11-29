@@ -9,8 +9,12 @@ export interface InputSnapshot {
   jumpPressed: boolean;
   /** 今回のフレームで乗降インタラクト（E/F/タッチボタン）が要求されたか（消費型） */
   interactPressed: boolean;
-  /** PHASE 5-F1: 自転車ベル（H/B キーまたはタッチボタン）が要求されたか（消費型） */
+  /** PHASE 5-F2: 街歩き寄り道インタラクト（犬なで・自販機購入・ベンチ着座/起立タッチボタン）が要求されたか（消費型） */
+  streetInteractPressed: boolean;
+  /** PHASE 5-F1 / 5-F2: 自転車ベル・車両クラクション（H/B キーまたはタッチボタン）が要求されたか（消費型） */
   bellPressed: boolean;
+  /** PHASE 5-F2: 車両クラクション（H キーまたは運転中クラクションボタン）が要求されたか（消費型） */
+  hornPressed: boolean;
   /** 車両ステアリング (-1 = 左, +1 = 右) */
   vehicleSteer: number;
   /** 車両アクセル (0..1) */
@@ -51,7 +55,9 @@ export class InputManager {
   private touchSprint = false;
   private jumpQueued = false;
   private interactQueued = false;
+  private streetInteractQueued = false;
   private bellQueued = false;
+  private hornQueued = false;
   private touchVehicleSteer = 0;
   private touchVehicleThrottle = 0;
   private touchVehicleBrake = 0;
@@ -104,6 +110,9 @@ export class InputManager {
         !this.keysPressed.has(code)
       ) {
         this.bellQueued = true;
+        if (code === 'KeyH') {
+          this.hornQueued = true;
+        }
       }
       this.keysPressed.add(code);
     };
@@ -211,9 +220,19 @@ export class InputManager {
     this.interactQueued = true;
   }
 
+  /** PHASE 5-F2: 街歩き寄り道ボタン（なでる・自販機・ベンチ）押下を通知 */
+  public triggerStreetInteract(): void {
+    this.streetInteractQueued = true;
+  }
+
   /** PHASE 5-F1: 自転車ベル（チリンチリン）ボタン押下を通知 */
   public triggerBicycleBell(): void {
     this.bellQueued = true;
+  }
+
+  /** PHASE 5-F2: 車両クラクションボタン押下を通知 */
+  public triggerHorn(): void {
+    this.hornQueued = true;
   }
 
   /** 運転タッチUIからのステアリング (-1=左, +1=右) を設定 */
@@ -245,7 +264,9 @@ export class InputManager {
     this.touchSprint = false;
     this.jumpQueued = false;
     this.interactQueued = false;
+    this.streetInteractQueued = false;
     this.bellQueued = false;
+    this.hornQueued = false;
     this.touchVehicleSteer = 0;
     this.touchVehicleThrottle = 0;
     this.touchVehicleBrake = 0;
@@ -317,7 +338,9 @@ export class InputManager {
       sprint: this.touchSprint || keySprint,
       jumpPressed: this.jumpQueued,
       interactPressed: this.interactQueued,
+      streetInteractPressed: this.streetInteractQueued,
       bellPressed: this.bellQueued,
+      hornPressed: this.hornQueued,
       vehicleSteer,
       vehicleThrottle,
       vehicleBrake,
@@ -329,7 +352,9 @@ export class InputManager {
 
     this.jumpQueued = false;
     this.interactQueued = false;
+    this.streetInteractQueued = false;
     this.bellQueued = false;
+    this.hornQueued = false;
     this.lookDeltaX = 0;
     this.lookDeltaY = 0;
     this.zoomDelta = 0;

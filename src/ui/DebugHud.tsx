@@ -33,7 +33,7 @@ export function DebugHud({ status }: DebugHudProps) {
 
       {expanded && (
         <div className="hud-details">
-          <div className="hud-title">my-3d-game (Phase 5-F1)</div>
+          <div className="hud-title">my-3d-game (Phase 5-F2)</div>
           <div>
             API: {status.isWebGL2 ? 'WebGL2' : 'WebGL1'} | DPR:{' '}
             {status.dpr.toFixed(2)} | Time: {status.timeOfDay.toUpperCase()} |
@@ -49,12 +49,16 @@ export function DebugHud({ status }: DebugHudProps) {
             Mode:{' '}
             {status.controlMode === 'vehicle'
               ? `Driving (${status.activeVehicleName ?? 'Vehicle'})`
-              : 'On Foot'}
+              : status.streetLife.isSittingOnBench
+                ? `Bench Scenic (${status.streetLife.activeBenchLabel ?? 'Bench'})`
+                : 'On Foot'}
             {status.controlMode === 'vehicle'
               ? status.activeVehicleDamageImmune
                 ? ` | ${status.vehicleSpeedKmh} km/h (${status.vehicleGear}) | 無敵 (破損なし)`
                 : ` | ${status.vehicleSpeedKmh} km/h (${status.vehicleGear}) | HP ${status.vehicleHp}% (${status.vehicleDamageState.toUpperCase()})`
-              : ''}
+              : status.streetLife.drinkBuffRemainingSec > 0
+                ? ` | Drink Buff ${Math.ceil(status.streetLife.drinkBuffRemainingSec)}s`
+                : ''}
           </div>
           <div>
             Wallet: ¥{status.wallet.balance.toLocaleString('en-US')} | Wanted: ★
@@ -63,7 +67,8 @@ export function DebugHud({ status }: DebugHudProps) {
           </div>
           <div>
             Coins: 累計 {status.coins.totalCollected} ({status.coins.fieldCollectedCount}/
-            {status.coins.totalFieldCoins}) | TA Best:{' '}
+            {status.coins.totalFieldCoins}) | Spots: {status.streetLife.discoveredSpotCount}/
+            {status.streetLife.totalSpotCount} | TA Best:{' '}
             {status.timeAttack.bestTimeMs !== null
               ? formatTimeAttackMs(status.timeAttack.bestTimeMs)
               : '--:--.--'}
@@ -87,9 +92,13 @@ export function DebugHud({ status }: DebugHudProps) {
           <div>
             AI Traffic: {status.trafficLoadedCount}/{status.trafficTotalCount}{' '}
             | Pedestrians: {status.pedestrianLoadedCount}/
-            {status.pedestrianTotalCount}
+            {status.pedestrianTotalCount} | Dogs: {status.dogLoadedCount}/
+            {status.dogTotalCount}
           </div>
-          <div>Signal: {status.trafficLightLabel}</div>
+          <div>
+            Wildlife: Sky Birds {status.skyBirdCount} / Pigeons {status.pigeonCount} | Signal:{' '}
+            {status.trafficLightLabel}
+          </div>
           <div>
             City: {status.cityLoadedCount}/{status.cityTotalCount} GLB
             {status.cityFailedCount > 0
@@ -108,7 +117,7 @@ export function DebugHud({ status }: DebugHudProps) {
             , {status.position.z.toFixed(1)})
           </div>
           <div className="hud-hint">
-            PC: WASD / Shift / Space(Jump・Brake) / E・F(乗降) / H・B(自転車ベル)
+            PC: WASD / Shift / Space(Jump・Brake) / E・F(乗降・街歩き) / H(クラクション・ベル)
           </div>
         </div>
       )}

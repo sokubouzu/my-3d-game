@@ -25,6 +25,11 @@ import { buildG2GlbEnhancements } from '../world/g2GlbEnhancements';
 import { buildG2bOptimizedGlbGrass } from '../world/vegetationSystem';
 import { buildWestNewTown } from '../world/westNewTown';
 import { buildEastJapanStreet } from '../world/eastJapanStreet';
+import { DogSystem } from '../world/dogSystem';
+import {
+  WildlifeSystem,
+  type WildlifeTickResult,
+} from '../world/wildlifeSystem';
 import {
   TimeOfDayController,
   type TimeOfDayMode,
@@ -76,12 +81,16 @@ import {
 } from '../audio/soundManager';
 import {
   CoinCollectibleSystem,
+  SCENIC_DISCOVERY_REWARD_YEN,
+  StreetLifeSystem,
   TIME_ATTACK_RETRY_POSE,
   TimeAttackSystem,
+  VENDING_DRINK_PRICE_YEN,
   WalletSystem,
   findNearestSafeRoadPose,
   formatYen,
   type CoinStatusSnapshot,
+  type StreetLifeStatusSnapshot,
   type TimeAttackStatusSnapshot,
   type WalletStatusSnapshot,
 } from '../gameplay';
@@ -132,6 +141,10 @@ export interface EngineStatus {
   trafficTotalCount: number;
   pedestrianLoadedCount: number;
   pedestrianTotalCount: number;
+  dogLoadedCount: number;
+  dogTotalCount: number;
+  skyBirdCount: number;
+  pigeonCount: number;
   trafficLightLabel: string;
   audioMuted: boolean;
   audioUnlocked: boolean;
@@ -144,6 +157,7 @@ export interface EngineStatus {
   policeAlertMessage: string | null;
   policeAlertTone: 'wanted' | 'arrest' | 'escape' | 'info';
   arrestCinematic: ArrestCinematicStatusSnapshot;
+  streetLife: StreetLifeStatusSnapshot;
 }
 
 export interface GameEngineHandle {
@@ -152,7 +166,9 @@ export interface GameEngineHandle {
   setTouchSprint: (active: boolean) => void;
   triggerJump: () => void;
   triggerInteract: () => void;
+  triggerStreetInteract: () => void;
   triggerBicycleBell: () => void;
+  triggerHorn: () => void;
   setTouchVehicleSteer: (steer: number) => void;
   setTouchVehicleThrottle: (throttle: number) => void;
   setTouchVehicleBrake: (brake: number) => void;
@@ -307,6 +323,12 @@ export function startGameEngine(
 
   // 5-C1 / 5-C2: 所持金システム（コイン収集＆逮捕罰金連動、localStorage 永続化）＆警察追跡・連行シネマティック状態
   const walletSystem = new WalletSystem(coinSystem.getStatus().totalCollected);
+  // 5-F2: 街歩き寄り道要素（自販機バフ・ベンチ休憩・景観スポット発見）・犬AI・空の鳥＆公園ハト
+  const streetLifeSystem = new StreetLifeSystem();
+  let dogSystem: DogSystem | null = null;
+  let wildlifeSystem: WildlifeSystem | null = null;
+  const wildlifeTickScratch: WildlifeTickResult = { pigeonsFlushedCount: 0 };
+  const benchPosScratch = new THREE.Vector3();
   let policeSystem: PoliceSystem | null = null;
   let arrestCinematic: ArrestCinematicController | null = null;
   let policeAlertMessage: string | null = null;
@@ -479,7 +501,9 @@ export function startGameEngine(
       animationName:
         controlMode === 'vehicle'
           ? `Driving ${activeVehicle?.getDisplayName() ?? ''} (${vehicleTelemetry?.gear ?? 'P'})`
-          : (telemetry?.animationName ?? 'Loading...'),
+          : streetLifeSystem.isSittingOnBench()
+            ? 'Sitting (Bench Scenic)'
+            : (telemetry?.animationName ?? 'Loading...'),
       speed:
         controlMode === 'vehicle'
           ? Math.abs(vehicleTelemetry?.speedMs ?? 0)
@@ -499,6 +523,10 @@ export function startGameEngine(
       trafficTotalCount: trafficStatus.totalCount,
       pedestrianLoadedCount: pedestrianStatus.loadedCount,
       pedestrianTotalCount: pedestrianStatus.totalCount,
+      dogLoadedCount: dogSystem?.getLoadedCount() ?? 0,
+      dogTotalCount: dogSystem?.getTotalCount() ?? 3,
+      skyBirdCount: wildlifeSystem?.getSkyBirdCount() ?? 16,
+      pigeonCount: wildlifeSystem?.getPigeonCount() ?? 12,
       trafficLightLabel: trafficLights.getHudLabel(),
       audioMuted,
       audioUnlocked,
@@ -536,6 +564,7 @@ export function startGameEngine(
             resultAutoContinueSec: 0,
             context: null,
           },
+      streetLife: streetLifeSystem.getStatus(),
     });
   };
 
@@ -779,7 +808,83 @@ export function startGameEngine(
     },
   );
 
+  // 5-F2: 散歩する犬3匹（dog_opt.glb 共有・GPU プロシージャル骨格）＆ 空の鳥16羽＋公園/駅前ハト12羽（各1DC）
+  dogSystem = new DogSystem(scene, collisionWorld, maxAnisotropy);
+  wildlifeSystem = new WildlifeSystem(scene, collisionWorld);
+
   const inputManager = new InputManager(canvas);
+
+  /** 5-F2: ベンチから立ち上がり、ベンチ正面の安全な歩道位置へ復帰 */
+  const standUpFromBench = (): void => {
+    const seat = streetLifeSystem.exitBench();
+    if (!seat || !playerController) return;
+    const gy = Math.max(0, collisionWorld.getGroundHeight(seat.standX, seat.standZ));
+    playerController.teleportTo(seat.standX, gy, seat.standZ, seat.facingYaw);
+    playerController.getPosition(playerPos);
+    focusPos.copy(playerPos);
+  };
+
+  /** 5-F2: 犬なで・自販機購入・ベンチ着座/起立のコンテキストアクション実行 */
+  const handleStreetLifeAction = (): boolean => {
+    if (!playerController || controlMode !== 'foot') return false;
+    if (streetLifeSystem.isSittingOnBench()) {
+      standUpFromBench();
+      return true;
+    }
+    const kind = streetLifeSystem.getPromptKind();
+    const targetId = streetLifeSystem.getPromptTargetId();
+    if (kind === 'none' || !targetId) return false;
+
+    if (kind === 'dog' && dogSystem) {
+      const result = dogSystem.petDog(targetId, playerPos.x, playerPos.z);
+      if (!result) return false;
+      soundManager.playDogBark(true);
+      if (result.rewardGranted) {
+        walletSystem.addBonus(result.rewardYen);
+        streetLifeSystem.showToast(
+          `🐾 ${result.dogName}をなでた！ 嬉しそう！（+¥${result.rewardYen}）`,
+          'お礼ボーナスを受け取りました',
+          'dog',
+          3400,
+        );
+      } else {
+        streetLifeSystem.showToast(
+          `🐾 ${result.dogName}をなでた！ しっぽフリフリ`,
+          `お礼ボーナスはあと${result.cooldownRemainingSec}秒後`,
+          'dog',
+          2800,
+        );
+      }
+      return true;
+    }
+
+    if (kind === 'vending') {
+      if (!walletSystem.spend(VENDING_DRINK_PRICE_YEN)) {
+        streetLifeSystem.showToast(
+          '💴 所持金が足りません',
+          `ドリンクは ¥${VENDING_DRINK_PRICE_YEN} です（コインを集めよう）`,
+          'warn',
+          2600,
+        );
+        return true;
+      }
+      soundManager.playVendingPurchase();
+      streetLifeSystem.activateDrinkBuff();
+      return true;
+    }
+
+    if (kind === 'bench') {
+      const seat = streetLifeSystem.enterBench(targetId);
+      if (!seat) return false;
+      const gy = Math.max(0, collisionWorld.getGroundHeight(seat.benchX, seat.benchZ));
+      playerController.enterBenchSit(seat.seatRootX, gy, seat.seatRootZ, seat.facingYaw);
+      playerController.getPosition(playerPos);
+      tpsCamera.alignBehind(seat.facingYaw);
+      soundManager.updateFootsteps(0, false, 0, false);
+      return true;
+    }
+    return false;
+  };
 
   // 5-C2: 逮捕〜パトカー連行シネマティック演出コントローラー（既存キャッシュ済み suit_male.glb を再利用・castShadow 追加なし）
   if (policeSystem) {
@@ -796,6 +901,9 @@ export function startGameEngine(
 
       // エッジケース保護: 入力クリア・タイムアタック中断・車両発火鎮火＆完全停止・既存バナー消去
       inputManager.clearAllInputs();
+      if (streetLifeSystem.isSittingOnBench()) {
+        standUpFromBench();
+      }
       if (timeAttackSystem.isRunning()) {
         timeAttackSystem.abort();
       }
@@ -974,11 +1082,43 @@ export function startGameEngine(
     tpsCamera.applyLookDelta(input.lookDeltaX, input.lookDeltaY);
     tpsCamera.applyZoomDelta(input.zoomDelta);
 
+    // 5-F2: ベンチ着座中は移動スティック/WASD・ジャンプ・E/F・ストリートボタンで即座に立ち上がる
+    let streetInputConsumed = false;
+    if (controlMode === 'foot' && streetLifeSystem.isSittingOnBench()) {
+      if (
+        Math.hypot(input.moveX, input.moveY) > 0.16 ||
+        input.jumpPressed ||
+        input.interactPressed ||
+        input.streetInteractPressed
+      ) {
+        standUpFromBench();
+        streetInputConsumed = true;
+        modeOrPromptChanged = true;
+      }
+    }
+
+    // 5-F2: 犬なで・自販機購入・ベンチ着座（専用タッチボタン）
+    if (
+      !streetInputConsumed &&
+      input.streetInteractPressed &&
+      controlMode === 'foot'
+    ) {
+      if (handleStreetLifeAction()) {
+        modeOrPromptChanged = true;
+      }
+      streetInputConsumed = true;
+    }
+
     // 2-B3 / 2-C / 5-F1: 徒歩 <-> 運転の乗降・車両乗換（E/F キーまたはタッチボタン）
-    if (input.interactPressed && playerController) {
+    if (input.interactPressed && playerController && !streetInputConsumed) {
       if (controlMode === 'foot') {
         const nearest = findNearestEnterableVehicle(playerPos);
-        if (nearest) {
+        if (!nearest && streetLifeSystem.getPromptKind() !== 'none') {
+          // 5-F2: 乗車可能な車両が近くに無ければ E/F で街歩きアクションを実行
+          if (handleStreetLifeAction()) {
+            modeOrPromptChanged = true;
+          }
+        } else if (nearest) {
           controlMode = 'vehicle';
           activeVehicle = nearest;
           nearbyVehicle = null;
@@ -1037,6 +1177,21 @@ export function startGameEngine(
       const isTwoWheeled = isTwoWheeledVehicle(activeVehicle.getType());
       if (isBicycle && input.bellPressed) {
         soundManager.playBicycleBell();
+        // 5-F2: ベル音で周囲の歩行者が振り向いて避け、ハトが飛び立つ
+        activeVehicle.getPosition(tempVehiclePos);
+        pedestrianManager.notifyDisturbance(tempVehiclePos.x, tempVehiclePos.z, 9.5);
+        if ((wildlifeSystem?.triggerDisturbance(tempVehiclePos.x, tempVehiclePos.z, 12.0) ?? 0) > 0) {
+          soundManager.playPigeonFlush();
+        }
+      }
+      if (!isBicycle && input.hornPressed) {
+        // 5-F2: 車・バイクのクラクション（H キー / タッチ📣）
+        soundManager.playCarHorn(activeVehicle.getType() === 'bike');
+        activeVehicle.getPosition(tempVehiclePos);
+        pedestrianManager.notifyDisturbance(tempVehiclePos.x, tempVehiclePos.z, 12.5);
+        if ((wildlifeSystem?.triggerDisturbance(tempVehiclePos.x, tempVehiclePos.z, 15.0) ?? 0) > 0) {
+          soundManager.playPigeonFlush();
+        }
       }
       if (isBicycle && playerController) {
         playerController.updateBicyclePedaling(
@@ -1084,12 +1239,53 @@ export function startGameEngine(
       vehicleAudioFrame.profile = activeVehicle.getAudioProfile();
       soundManager.updateVehicleAudio(vehicleAudioFrame);
       soundManager.updateFootsteps(dt, false, 0, false);
+    } else if (
+      playerController &&
+      streetLifeSystem.isSittingOnBench()
+    ) {
+      // 5-F2: ベンチ休憩＆街眺めモード（環境ビデオ風ゆったりパンカメラ・足音停止）
+      for (const vc of vehicleControllers) {
+        vc.update(dt, null);
+      }
+      playerController.updateBenchSit(dt);
+      playerController.getPosition(playerPos);
+      focusPos.copy(playerPos);
+      const seat = streetLifeSystem.getActiveBench();
+      if (seat) {
+        const benchGy = collisionWorld.getGroundHeight(seat.benchX, seat.benchZ);
+        benchPosScratch.set(seat.benchX, benchGy, seat.benchZ);
+        tpsCamera.updateBenchScenic(
+          dt,
+          benchPosScratch,
+          seat.facingYaw,
+          benchGy,
+          streetLifeSystem.getBenchElapsedSec(),
+        );
+      }
+      if (canEnterVehicle || canExitVehicle || nearbyVehicle !== null) {
+        canEnterVehicle = false;
+        canExitVehicle = false;
+        nearbyVehicle = null;
+        modeOrPromptChanged = true;
+      }
+      vehicleAudioFrame.isDriving = false;
+      vehicleAudioFrame.speedKmh = 0;
+      vehicleAudioFrame.throttle = 0;
+      vehicleAudioFrame.brake = 0;
+      vehicleAudioFrame.handbrake = false;
+      vehicleAudioFrame.isReversing = false;
+      soundManager.updateVehicleAudio(vehicleAudioFrame);
+      soundManager.updateFootsteps(dt, false, 0, false);
     } else {
       for (const vc of vehicleControllers) {
         vc.update(dt, null);
       }
       if (playerController) {
-        playerController.update(dt, input, tpsCamera.getYaw());
+        // 5-F2: 自販機ドリンクバフ中は徒歩・ダッシュ速度アップ
+        playerController.setSpeedMultiplier(streetLifeSystem.getPlayerSpeedMultiplier());
+        if (!streetInputConsumed) {
+          playerController.update(dt, input, tpsCamera.getYaw());
+        }
         playerController.getPosition(playerPos);
       }
       focusPos.copy(playerPos);
@@ -1169,6 +1365,13 @@ export function startGameEngine(
         const dist = Math.hypot(imp.worldX - focusPos.x, imp.worldZ - focusPos.z);
         if (wasActive || dist < 35) {
           soundManager.playVehicleImpact(imp.normalSpeed, imp.incidence, imp.damage);
+        }
+        if (imp.damage >= 4 || imp.normalSpeed >= 5.0) {
+          // 5-F2: 大きな衝突音で周囲の歩行者が驚いて避け、ハトが飛び立つ
+          pedestrianManager.notifyDisturbance(imp.worldX, imp.worldZ, 14.0);
+          if ((wildlifeSystem?.triggerDisturbance(imp.worldX, imp.worldZ, 18.0) ?? 0) > 0) {
+            soundManager.playPigeonFlush();
+          }
         }
         if (wasActive) {
           if (imp.damage > 0) {
@@ -1254,6 +1457,10 @@ export function startGameEngine(
           tempVehiclePos.z - focusPos.z,
         );
         soundManager.playExplosion(dist);
+        pedestrianManager.notifyDisturbance(tempVehiclePos.x, tempVehiclePos.z, 24.0);
+        if ((wildlifeSystem?.triggerDisturbance(tempVehiclePos.x, tempVehiclePos.z, 32.0) ?? 0) > 0) {
+          soundManager.playPigeonFlush();
+        }
         const shakeStr = Math.max(0.22, 1.25 / (1 + dist * 0.036));
         tpsCamera.addShake(shakeStr, 2.5);
 
@@ -1445,7 +1652,60 @@ export function startGameEngine(
       footPlayerPos,
       allVehicleObstacles,
       trafficLights,
+      actorSpeedMs,
+      rainAmountNow,
+      focusPos,
     );
+
+    // 5-F2: 散歩する犬AI（距離カリング・車/プレイヤー回避）＆ 空の鳥・公園ハト（接近で飛び立ち）
+    if (dogSystem) {
+      dogSystem.setDpr(currentDpr);
+      dogSystem.update(
+        dt,
+        footPlayerPos,
+        actorSpeedMs,
+        controlMode === 'vehicle',
+        allVehicleObstacles,
+        focusPos,
+      );
+    }
+    if (wildlifeSystem) {
+      wildlifeSystem.update(
+        dt,
+        timeOfDayController?.getMode() ?? 'day',
+        footPlayerPos,
+        actorSpeedMs,
+        allVehicleObstacles,
+        focusPos,
+        wildlifeTickScratch,
+      );
+      if (wildlifeTickScratch.pigeonsFlushedCount > 0) {
+        soundManager.playPigeonFlush();
+      }
+    }
+
+    // 5-F2: 街歩き寄り道（犬なで/自販機/ベンチのプロンプト・ドリンクバフ・景観スポット発見）
+    const isOnFootNow = controlMode === 'foot' && playerController !== null;
+    const nearestDog =
+      isOnFootNow && dogSystem && !streetLifeSystem.isSittingOnBench()
+        ? dogSystem.findPettableDog(playerPos.x, playerPos.z)
+        : null;
+    const streetTick = streetLifeSystem.update(
+      dt,
+      isOnFootNow,
+      playerPos.x,
+      playerPos.z,
+      walletSystem.getBalance(),
+      nearestDog,
+    );
+    if (streetTick.discoveredSpot) {
+      walletSystem.addBonus(SCENIC_DISCOVERY_REWARD_YEN);
+      soundManager.playScenicDiscovery();
+      modeOrPromptChanged = true;
+    }
+    if (streetTick.stateChanged) {
+      modeOrPromptChanged = true;
+    }
 
     // 4-B / 5-C1: コイン収集 & 所持金加算 & タイムアタック更新（ゼロアロケーション）＋専用効果音連動
     const collectedCoins = coinSystem.update(
@@ -1484,6 +1744,13 @@ export function startGameEngine(
       focusPos.z - fountainCenter.z,
     );
     soundManager.updateFountainAudio(fountainDist);
+    // 5-F2: 時間帯連動の環境音（昼:小鳥 / 夕方:カラス「カー、カー」 / 夜:虫の声）
+    soundManager.updateAmbientWildlife(
+      dt,
+      timeOfDayController?.getMode() ?? 'day',
+      fountainRainAmount,
+      fountainDist < 42,
+    );
 
     // 3-G / 5-A: 天候・時間帯トランジション・雨粒・濡れた路面・街灯・信号・建物窓・車両ライト更新
     if (timeOfDayController) {
@@ -1638,6 +1905,12 @@ export function startGameEngine(
     },
     triggerBicycleBell: () => {
       inputManager.triggerBicycleBell();
+    },
+    triggerStreetInteract: () => {
+      inputManager.triggerStreetInteract();
+    },
+    triggerHorn: () => {
+      inputManager.triggerHorn();
     },
     setTouchVehicleSteer: (steer: number) => {
       inputManager.setTouchVehicleSteer(steer);
@@ -1830,6 +2103,13 @@ export function startGameEngine(
       timeAttackSystem.fillMinimapTarget(out.targetGate);
       out.westNewTownBuildings = westNewTown.getMinimapBuildings();
       out.eastJapanStreetBuildings = eastJapanStreet.getMinimapBuildings();
+      out.scenicSpotCount = streetLifeSystem.fillMinimapScenicSpots(
+        out.scenicSpots,
+        out.scenicSpots.length,
+      );
+      out.dogCount = dogSystem
+        ? dogSystem.fillMinimapDogs(out.dogs, out.dogs.length)
+        : 0;
     },
     unlockAudio: () => {
       soundManager.unlock();
@@ -1857,6 +2137,10 @@ export function startGameEngine(
       policeSystem?.dispose();
       policeSystem = null;
       pedestrianManager.dispose();
+      dogSystem?.dispose();
+      dogSystem = null;
+      wildlifeSystem?.dispose();
+      wildlifeSystem = null;
       trafficManager.dispose();
       trafficLights.dispose();
       streetLights.dispose();

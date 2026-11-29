@@ -1,10 +1,16 @@
 import type { TrafficAxis } from '../traffic/trafficLights';
 
+export type PedestrianPoiKind = 'shop' | 'bench' | 'vending' | 'plaza';
+
 export interface PedestrianWaypoint {
   x: number;
   z: number;
   /** このウェイポイントから次のウェイポイントへ向かう区間が横断歩道の場合、連動する信号軸 */
   nextCrosswalkAxis?: TrafficAxis;
+  /** PHASE 5-F2: 店舗前・自販機・公園ベンチ・広場など立ち止まってスマホ確認や周囲見回しをする寄り道地点 */
+  poiKind?: PedestrianPoiKind;
+  /** 立ち止まって周囲・店舗・噴水等を眺める際に向く基準ヨー角 (rad) */
+  poiLookYaw?: number;
 }
 
 export interface PedestrianAppearance {
@@ -174,12 +180,14 @@ export const PEDESTRIAN_CONFIGS: readonly PedestrianConfig[] = [
     startWaypointIndex: 0,
     animPhaseOffsetSec: 0.62,
     waypoints: [
-      { x: -9.5, z: -28.0 },
+      { x: -9.5, z: -28.0, poiKind: 'shop', poiLookYaw: -Math.PI / 2 },
+      { x: -9.5, z: -14.0, poiKind: 'vending', poiLookYaw: -Math.PI / 2 },
       { x: -9.5, z: -10.5 },
       { x: -8.4, z: -7.1, nextCrosswalkAxis: 'NS' },
       { x: -8.4, z: 7.1 },
       { x: -9.5, z: 10.5 },
-      { x: -9.5, z: 28.0 },
+      { x: -9.5, z: 24.0, poiKind: 'vending', poiLookYaw: -Math.PI / 2 },
+      { x: -9.5, z: 28.0, poiKind: 'shop', poiLookYaw: -Math.PI / 2 },
       { x: -7.2, z: 28.0 },
       { x: -7.2, z: 10.5 },
       { x: -8.4, z: 7.1, nextCrosswalkAxis: 'NS' },
@@ -197,12 +205,13 @@ export const PEDESTRIAN_CONFIGS: readonly PedestrianConfig[] = [
     startWaypointIndex: 0,
     animPhaseOffsetSec: 0.18,
     waypoints: [
-      { x: 9.5, z: 26.0 },
+      { x: 9.5, z: 26.0, poiKind: 'shop', poiLookYaw: Math.PI / 2 },
+      { x: 9.5, z: 14.0, poiKind: 'vending', poiLookYaw: Math.PI / 2 },
       { x: 9.5, z: 10.5 },
       { x: 8.4, z: 7.1, nextCrosswalkAxis: 'NS' },
       { x: 8.4, z: -7.1 },
       { x: 9.5, z: -10.5 },
-      { x: 9.5, z: -26.0 },
+      { x: 9.5, z: -26.0, poiKind: 'shop', poiLookYaw: Math.PI / 2 },
       { x: 7.2, z: -26.0 },
       { x: 7.2, z: -10.5 },
       { x: 8.4, z: -7.1, nextCrosswalkAxis: 'NS' },
@@ -220,12 +229,13 @@ export const PEDESTRIAN_CONFIGS: readonly PedestrianConfig[] = [
     startWaypointIndex: 0,
     animPhaseOffsetSec: 0.51,
     waypoints: [
-      { x: -28.0, z: -9.4 },
+      { x: -28.0, z: -9.4, poiKind: 'shop', poiLookYaw: Math.PI },
+      { x: -18.0, z: -9.4, poiKind: 'shop', poiLookYaw: Math.PI },
       { x: -10.5, z: -9.4 },
       { x: -7.1, z: -8.4, nextCrosswalkAxis: 'EW' },
       { x: 7.1, z: -8.4 },
       { x: 10.5, z: -9.4 },
-      { x: 28.0, z: -9.4 },
+      { x: 28.0, z: -9.4, poiKind: 'shop', poiLookYaw: Math.PI },
       { x: 28.0, z: -7.2 },
       { x: 10.5, z: -7.2 },
       { x: 7.1, z: -8.4, nextCrosswalkAxis: 'EW' },
@@ -243,12 +253,12 @@ export const PEDESTRIAN_CONFIGS: readonly PedestrianConfig[] = [
     startWaypointIndex: 0,
     animPhaseOffsetSec: 0.78,
     waypoints: [
-      { x: 26.0, z: 9.4 },
+      { x: 26.0, z: 9.4, poiKind: 'shop', poiLookYaw: 0 },
       { x: 10.5, z: 9.4 },
       { x: 7.1, z: 8.4, nextCrosswalkAxis: 'EW' },
       { x: -7.1, z: 8.4 },
       { x: -10.5, z: 9.4 },
-      { x: -26.0, z: 9.4 },
+      { x: -26.0, z: 9.4, poiKind: 'shop', poiLookYaw: 0 },
       { x: -26.0, z: 7.2 },
       { x: -10.5, z: 7.2 },
       { x: -7.1, z: 8.4, nextCrosswalkAxis: 'EW' },
@@ -267,11 +277,12 @@ export const PEDESTRIAN_CONFIGS: readonly PedestrianConfig[] = [
     animPhaseOffsetSec: 0.27,
     waypoints: [
       { x: -46.0, z: -9.5 },
+      { x: -36.0, z: -9.5, poiKind: 'vending', poiLookYaw: Math.PI },
       { x: -10.5, z: -9.5 },
       { x: -7.1, z: -8.4, nextCrosswalkAxis: 'EW' },
       { x: 7.1, z: -8.4 },
       { x: 10.5, z: -9.5 },
-      { x: 46.0, z: -9.5 },
+      { x: 46.0, z: -9.5, poiKind: 'shop', poiLookYaw: Math.PI },
       { x: 46.0, z: -7.3 },
       { x: 10.5, z: -7.3 },
       { x: 7.1, z: -8.4, nextCrosswalkAxis: 'EW' },
@@ -290,17 +301,52 @@ export const PEDESTRIAN_CONFIGS: readonly PedestrianConfig[] = [
     animPhaseOffsetSec: 0.91,
     waypoints: [
       { x: 44.0, z: 9.5 },
+      { x: 38.0, z: 9.5, poiKind: 'vending', poiLookYaw: 0 },
       { x: 10.5, z: 9.5 },
       { x: 7.1, z: 8.4, nextCrosswalkAxis: 'EW' },
       { x: -7.1, z: 8.4 },
       { x: -10.5, z: 9.5 },
-      { x: -44.0, z: 9.5 },
+      { x: -44.0, z: 9.5, poiKind: 'shop', poiLookYaw: 0 },
       { x: -44.0, z: 7.3 },
       { x: -10.5, z: 7.3 },
       { x: -7.1, z: 8.4, nextCrosswalkAxis: 'EW' },
       { x: 7.1, z: 8.4 },
       { x: 10.5, z: 7.3 },
       { x: 44.0, z: 7.3 },
+    ],
+  },
+  {
+    // 9. PHASE 5-F2: さくら中央公園の噴水＆ベンチ周辺をゆったり散策する歩行者
+    id: 'ped_park_stroll',
+    walkSpeedMs: 1.12,
+    heightMeters: 1.68,
+    tintHex: 0xe6f0ea,
+    startWaypointIndex: 0,
+    animPhaseOffsetSec: 0.42,
+    waypoints: [
+      { x: 46.8, z: -102.0, poiKind: 'plaza', poiLookYaw: Math.PI / 2 },
+      { x: 50.2, z: -96.5, poiKind: 'bench', poiLookYaw: Math.PI * 0.25 },
+      { x: 59.8, z: -96.5, poiKind: 'bench', poiLookYaw: -Math.PI * 0.25 },
+      { x: 63.4, z: -102.0, poiKind: 'plaza', poiLookYaw: -Math.PI / 2 },
+      { x: 59.8, z: -107.6, poiKind: 'bench', poiLookYaw: -Math.PI * 0.75 },
+      { x: 50.2, z: -107.6, poiKind: 'bench', poiLookYaw: Math.PI * 0.75 },
+    ],
+  },
+  {
+    // 10. PHASE 5-F2: 中央駅南口ロータリー広場プロムナードを歩く歩行者
+    id: 'ped_station_plaza',
+    walkSpeedMs: 1.26,
+    heightMeters: 1.72,
+    tintHex: 0xe8ebf5,
+    startWaypointIndex: 0,
+    animPhaseOffsetSec: 0.67,
+    waypoints: [
+      { x: -24.8, z: 93.0, poiKind: 'vending', poiLookYaw: -Math.PI / 2 },
+      { x: -24.8, z: 104.0, poiKind: 'plaza', poiLookYaw: Math.PI / 2 },
+      { x: -24.8, z: 114.5, poiKind: 'bench', poiLookYaw: Math.PI / 2 },
+      { x: -22.2, z: 114.5 },
+      { x: -22.2, z: 104.0, poiKind: 'bench', poiLookYaw: Math.PI / 2 },
+      { x: -22.2, z: 93.0 },
     ],
   },
 ];

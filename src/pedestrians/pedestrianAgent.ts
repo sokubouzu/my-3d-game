@@ -68,7 +68,78 @@ export class PedestrianAgent {
   private reactionHopY = 0;
   private reactionTiltX = 0;
 
+  // PHASE 5-F2: 生活感のある自然な振る舞い（横断歩道左右確認・店舗/ベンチ前スマホ確認＆見回し・急接近/クラクション驚き回避）
+  private readonly headBone: THREE.Object3D | null;
+  private readonly rightUpperArmBone: THREE.Object3D | null;
+  private readonly rightLowerArmBone: THREE.Object3D | null;
+  private readonly phonePropGroup: THREE.Group | null;
+  private readonly tempEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly tempQuat = new THREE.Quaternion();
+  private readonly pacePhaseOffset: number;
+  private lifeTimeSec = 0;
+  private lingerKind: 'none' | 'phone' | 'gaze' = 'none';
+  private lingerTimer = 0;
+  private lingerDuration = 0;
+  private lingerCooldown = 4.0 + Math.random() * 6.0;
+  private lingerLookYaw = 0;
+  private crosswalkCheckTimer = 0;
+  private headYawCur = 0;
+  private headPitchCur = 0;
+  private phonePoseBlend = 0;
+  private startleTimer = 0;
+  private startleCooldown = 0;
+  private startleDirX = 0;
+  private startleDirZ = 0;
+  private startleLookYaw = 0;
+
   private readonly obstacleSnapshot: TrafficObstacle;
+
+  private static sharedPhoneBodyGeo: THREE.BoxGeometry | null = null;
+  private static sharedPhoneScreenGeo: THREE.PlaneGeometry | null = null;
+  private static sharedPhoneBodyMat: THREE.MeshStandardMaterial | null = null;
+  private static sharedPhoneScreenMat: THREE.MeshStandardMaterial | null = null;
+
+  private static createLightweightPhoneProp(isQuaternius: boolean): THREE.Group {
+    if (!PedestrianAgent.sharedPhoneBodyGeo) {
+      PedestrianAgent.sharedPhoneBodyGeo = new THREE.BoxGeometry(0.08, 0.148, 0.014);
+      PedestrianAgent.sharedPhoneScreenGeo = new THREE.PlaneGeometry(0.068, 0.13);
+      PedestrianAgent.sharedPhoneBodyMat = new THREE.MeshStandardMaterial({
+        color: 0x181c24,
+        roughness: 0.35,
+        metalness: 0.55,
+      });
+      PedestrianAgent.sharedPhoneScreenMat = new THREE.MeshStandardMaterial({
+        color: 0xdbeafe,
+        emissive: new THREE.Color(0x93c5fd),
+        emissiveIntensity: 0.65,
+        roughness: 0.18,
+        metalness: 0.05,
+      });
+    }
+    const group = new THREE.Group();
+    group.name = 'PedSmartphoneProp';
+    const body = new THREE.Mesh(
+      PedestrianAgent.sharedPhoneBodyGeo,
+      PedestrianAgent.sharedPhoneBodyMat!,
+    );
+    body.castShadow = false;
+    body.receiveShadow = false;
+    const screen = new THREE.Mesh(
+      PedestrianAgent.sharedPhoneScreenGeo!,
+      PedestrianAgent.sharedPhoneScreenMat!,
+    );
+    screen.position.z = 0.008;
+    screen.castShadow = false;
+    screen.receiveShadow = false;
+    group.add(body, screen);
+
+    const scale = isQuaternius ? 1.85 : 1.0;
+    group.scale.setScalar(scale);
+    group.position.set(0, isQuaternius ? 0.14 : 0.06, isQuaternius ? 0.12 : 0.04);
+    group.rotation.set(-0.6, 0, 0);
+    group.visible = false;
+    return group;
+  }
 
   constructor(
     config: PedestrianConfig,
@@ -87,6 +158,7 @@ export class PedestrianAgent {
     this.heightMeters = variation.heightMeters;
     this.cruiseSpeedMs = config.walkSpeedMs * variation.speedFactor;
     this.cadenceFactor = variation.cadenceFactor;
+    this.pacePhaseOffset = Math.random() * Math.PI * 2;
     this.pedRadius =
       BASE_PED_RADIUS *
       Math.max(0.84, variation.widthScale) *
@@ -154,6 +226,30 @@ export class PedestrianAgent {
     );
     for (let i = 0; i < attached.materials.length; i += 1) {
       this.clonedMaterials.push(attached.materials[i]);
+    }
+
+    // PHASE 5-F2: 左右確認・スマホ操作ポーズ用ボーンキャッシュ＆軽量スマホプロップ装着
+    const isQuat = variation.modelSpec.rigKind === 'quaternius';
+    let headB: THREE.Object3D | null = null;
+    let rUpperB: THREE.Object3D | null = null;
+    let rLowerB: THREE.Object3D | null = null;
+    let rHandB: THREE.Object3D | null = null;
+    clonedModel.traverse((obj) => {
+      const n = obj.name;
+      if (!headB && (n === 'Head' || n === 'mixamorig:Head')) headB = obj;
+      if (!rUpperB && (n === 'UpperArm.R' || n === 'mixamorig:RightArm')) rUpperB = obj;
+      if (!rLowerB && (n === 'LowerArm.R' || n === 'mixamorig:RightForeArm')) rLowerB = obj;
+      if (!rHandB && (n === 'Fist.R' || n === 'mixamorig:RightHand')) rHandB = obj;
+    });
+    this.headBone = headB;
+    this.rightUpperArmBone = rUpperB;
+    this.rightLowerArmBone = rLowerB;
+    if (rHandB) {
+      const phone = PedestrianAgent.createLightweightPhoneProp(isQuat);
+      (rHandB as THREE.Object3D).add(phone);
+      this.phonePropGroup = phone;
+    } else {
+      this.phonePropGroup = null;
     }
 
     this.root = new THREE.Group();
@@ -461,6 +557,9 @@ uniform vec3 uPedStrengths;`,
 
     // 衝突方向を向いた状態で後ろへ倒れる／飛び退く姿勢に揃える
     this.yaw = Math.atan2(-nx, -nz);
+    this.lingerKind = 'none';
+    this.startleTimer = 0;
+    if (this.phonePropGroup) this.phonePropGroup.visible = false;
 
     if (
       this.isWalkingAnim &&
@@ -476,22 +575,83 @@ uniform vec3 uPedStrengths;`,
     return true;
   }
 
+  /**
+   * PHASE 5-F2: プレイヤーの急接近・クラクション・自転車ベル・近隣の事故衝撃に驚いて
+   * 反射的に音源を振り向きつつ横へ避けるリアクション（警察手配は発火しない日常リアクション）。
+   */
+  public triggerStartle(sourceX: number, sourceZ: number): boolean {
+    if (this.reactionKind !== 'none' || this.startleCooldown > 0) return false;
+    const dx = this.x - sourceX;
+    const dz = this.z - sourceZ;
+    const len = Math.hypot(dx, dz);
+    this.startleDirX = len > 1e-4 ? dx / len : Math.cos(this.yaw);
+    this.startleDirZ = len > 1e-4 ? dz / len : -Math.sin(this.yaw);
+    this.startleLookYaw = Math.atan2(-this.startleDirX, -this.startleDirZ);
+    this.startleTimer = 1.05;
+    this.startleCooldown = 2.6;
+    this.lingerKind = 'none';
+    this.crosswalkCheckTimer = 0;
+    return true;
+  }
+
   public update(
     dt: number,
     playerPos: THREE.Vector3 | null,
     vehicleObstacles: readonly TrafficObstacle[],
     allPedestrians: readonly PedestrianAgent[],
     trafficLights?: TrafficLightController,
+    playerSpeedMs = 0,
+    rainAmount = 0,
+    cameraFocusPos: THREE.Vector3 | null = null,
   ): void {
     if (dt <= 0) return;
 
+    this.lifeTimeSec += dt;
+
     if (this.reactionCooldown > 0) {
       this.reactionCooldown = Math.max(0, this.reactionCooldown - dt);
+    }
+    if (this.startleCooldown > 0) {
+      this.startleCooldown = Math.max(0, this.startleCooldown - dt);
+    }
+    if (this.lingerCooldown > 0) {
+      this.lingerCooldown = Math.max(0, this.lingerCooldown - dt);
+    }
+
+    // M1 iPad Air 最適化: 遠方（110m以遠）の歩行者は軽量距離カリング
+    if (cameraFocusPos && this.reactionKind === 'none') {
+      const fdx = this.x - cameraFocusPos.x;
+      const fdz = this.z - cameraFocusPos.z;
+      const focusDistSq = fdx * fdx + fdz * fdz;
+      if (focusDistSq > 145 * 145) {
+        this.root.visible = false;
+        return;
+      }
+      this.root.visible = true;
+      if (focusDistSq > 105 * 105) {
+        return;
+      }
+    } else {
+      this.root.visible = true;
     }
 
     if (this.reactionKind !== 'none') {
       this.updateImpactReaction(dt);
       return;
+    }
+
+    // 急接近するダッシュプレイヤーへの自然な驚き回避（接触前にさっと避ける）
+    if (
+      playerPos &&
+      playerSpeedMs > 3.5 &&
+      this.startleCooldown <= 0 &&
+      this.startleTimer <= 0
+    ) {
+      const pdx = playerPos.x - this.x;
+      const pdz = playerPos.z - this.z;
+      if (pdx * pdx + pdz * pdz < 2.65 * 2.65) {
+        this.triggerStartle(playerPos.x, playerPos.z);
+      }
     }
 
     const wps = this.config.waypoints;
@@ -501,11 +661,33 @@ uniform vec3 uPedStrengths;`,
     const toTargetZ = targetWp.z - this.z;
     const distToTarget = Math.hypot(toTargetX, toTargetZ);
 
-    // 1. ウェイポイント到達判定＆次の横断歩道信号チェック
+    // 1. ウェイポイント到達判定＆寄り道（スマホ確認・店舗/ベンチ周囲眺め）・横断前左右確認
     if (distToTarget <= WAYPOINT_REACH_DIST) {
       this.inCrosswalk = false;
       this.currentWpIdx = this.nextWpIdx;
       this.nextWpIdx = (this.currentWpIdx + 1) % wps.length;
+
+      const arrivedWp = wps[this.currentWpIdx];
+      if (
+        arrivedWp.poiKind &&
+        this.lingerCooldown <= 0 &&
+        this.startleTimer <= 0 &&
+        rainAmount < 0.65 &&
+        Math.random() < 0.56
+      ) {
+        this.lingerKind =
+          arrivedWp.poiKind === 'vending' || Math.random() < 0.52
+            ? 'gaze'
+            : 'phone';
+        this.lingerTimer = 0;
+        this.lingerDuration = 3.6 + Math.random() * 3.0;
+        this.lingerCooldown = 14.0 + Math.random() * 10.0;
+        this.lingerLookYaw =
+          arrivedWp.poiLookYaw !== undefined ? arrivedWp.poiLookYaw : this.yaw;
+      } else if (arrivedWp.nextCrosswalkAxis && this.startleTimer <= 0) {
+        // 横断歩道手前で一瞬立ち止まって左右確認するリアルな仕草
+        this.crosswalkCheckTimer = 0.72 + Math.random() * 0.42;
+      }
     }
 
     const activeFrom = wps[this.currentWpIdx];
@@ -526,7 +708,10 @@ uniform vec3 uPedStrengths;`,
           this.z - activeFrom.z,
         );
         if (distFromStart < 1.1) {
-          if (trafficLights.canPedestrianStartCrossing(crosswalkAxis)) {
+          if (this.crosswalkCheckTimer > 0) {
+            this.crosswalkCheckTimer = Math.max(0, this.crosswalkCheckTimer - dt);
+            waitingForSignal = true;
+          } else if (trafficLights.canPedestrianStartCrossing(crosswalkAxis)) {
             this.inCrosswalk = true;
           } else {
             waitingForSignal = true;
@@ -537,16 +722,46 @@ uniform vec3 uPedStrengths;`,
       }
     } else {
       this.inCrosswalk = false;
+      this.crosswalkCheckTimer = 0;
     }
 
-    // 3. 前方の車両・プレイヤー・他歩行者検知（一時停止・軽回避）
-    let desiredSpeed = waitingForSignal
-      ? 0
-      : this.inCrosswalk
-        ? this.cruiseSpeedMs * 1.15 // 横断中はわずかに早足で自然に渡り切る
-        : this.cruiseSpeedMs;
+    // 寄り道タイマー進行（スマホ確認・店舗/公園ベンチ周囲見回し）
+    let isLingering = false;
+    if (this.lingerKind !== 'none') {
+      this.lingerTimer += dt;
+      if (this.lingerTimer >= this.lingerDuration || rainAmount > 0.75) {
+        this.lingerKind = 'none';
+      } else {
+        isLingering = true;
+      }
+    }
+
+    // 3. 個体ごとの自然な速度揺らぎ＋雨天時の早足＋驚き回避
+    const naturalPaceWave =
+      1.0 + Math.sin(this.lifeTimeSec * 0.42 + this.pacePhaseOffset) * 0.075;
+    const rainBrisk = 1.0 + Math.max(0, Math.min(1, rainAmount)) * 0.14;
+    const effectiveCruise = this.cruiseSpeedMs * naturalPaceWave * rainBrisk;
+
+    let desiredSpeed =
+      waitingForSignal || isLingering
+        ? 0
+        : this.inCrosswalk
+          ? effectiveCruise * 1.16
+          : effectiveCruise;
     let steerAvoidX = 0;
     let steerAvoidZ = 0;
+
+    // 驚き回避アクティブ時は音源・危険から横へ素早く一歩避ける
+    if (this.startleTimer > 0) {
+      this.startleTimer = Math.max(0, this.startleTimer - dt);
+      if (this.startleTimer > 0.42) {
+        desiredSpeed = this.cruiseSpeedMs * 1.55;
+        steerAvoidX += this.startleDirX * 2.2;
+        steerAvoidZ += this.startleDirZ * 2.2;
+      } else {
+        desiredSpeed = 0;
+      }
+    }
 
     // 3a. 車両（自車・AI交通車両）の前方検知と安全停止
     for (let i = 0; i < vehicleObstacles.length; i += 1) {
@@ -575,12 +790,12 @@ uniform vec3 uPedStrengths;`,
           0,
           (surfaceDist - 1.1) / (VEHICLE_STOP_DIST - 1.1),
         );
-        desiredSpeed = Math.min(desiredSpeed, this.cruiseSpeedMs * ratio);
+        desiredSpeed = Math.min(desiredSpeed, effectiveCruise * ratio);
       }
     }
 
     // 3b. プレイヤーへの回避・一時停止
-    if (playerPos && desiredSpeed > 0) {
+    if (playerPos && desiredSpeed > 0 && this.startleTimer <= 0) {
       const rx = playerPos.x - this.x;
       const rz = playerPos.z - this.z;
       const dist = Math.hypot(rx, rz);
@@ -593,14 +808,14 @@ uniform vec3 uPedStrengths;`,
             const weight = (HUMAN_AVOID_DIST - dist) / HUMAN_AVOID_DIST;
             steerAvoidX += -dirZ * weight * 0.85;
             steerAvoidZ += dirX * weight * 0.85;
-            desiredSpeed = Math.min(desiredSpeed, this.cruiseSpeedMs * 0.72);
+            desiredSpeed = Math.min(desiredSpeed, effectiveCruise * 0.72);
           }
         }
       }
     }
 
     // 3c. 他の AI 歩行者との回避・一時停止
-    if (desiredSpeed > 0) {
+    if (desiredSpeed > 0 && this.startleTimer <= 0) {
       for (let i = 0; i < allPedestrians.length; i += 1) {
         const other = allPedestrians[i];
         if (other === this) continue;
@@ -621,21 +836,21 @@ uniform vec3 uPedStrengths;`,
           const sideSign = -dirZ * rx + dirX * rz >= 0 ? -1 : 1;
           steerAvoidX += -dirZ * sideSign * weight * 0.75;
           steerAvoidZ += dirX * sideSign * weight * 0.75;
-          desiredSpeed = Math.min(desiredSpeed, this.cruiseSpeedMs * 0.8);
+          desiredSpeed = Math.min(desiredSpeed, effectiveCruise * 0.8);
         }
       }
     }
 
     // 4. 速度の滑らかな補間と移動ベクトル算出
-    const accel = desiredSpeed > this.currentSpeed ? 3.2 : 6.5;
+    const accel = desiredSpeed > this.currentSpeed ? 3.5 : 6.8;
     if (this.currentSpeed < desiredSpeed) {
       this.currentSpeed = Math.min(desiredSpeed, this.currentSpeed + accel * dt);
     } else {
       this.currentSpeed = Math.max(desiredSpeed, this.currentSpeed - accel * dt);
     }
 
-    let moveX = dirX + steerAvoidX;
-    let moveZ = dirZ + steerAvoidZ;
+    let moveX = this.startleTimer > 0.42 ? steerAvoidX : dirX + steerAvoidX;
+    let moveZ = this.startleTimer > 0.42 ? steerAvoidZ : dirZ + steerAvoidZ;
     const moveLen = Math.hypot(moveX, moveZ);
     if (moveLen > 1e-4) {
       moveX /= moveLen;
@@ -659,6 +874,12 @@ uniform vec3 uPedStrengths;`,
       const targetYaw = Math.atan2(moveX, moveZ);
       const yawDiff = normalizeAngle(targetYaw - this.yaw);
       this.yaw = normalizeAngle(this.yaw + yawDiff * Math.min(1, dt * 8.5));
+    } else if (this.startleTimer > 0) {
+      const yawDiff = normalizeAngle(this.startleLookYaw - this.yaw);
+      this.yaw = normalizeAngle(this.yaw + yawDiff * Math.min(1, dt * 9.0));
+    } else if (isLingering) {
+      const yawDiff = normalizeAngle(this.lingerLookYaw - this.yaw);
+      this.yaw = normalizeAngle(this.yaw + yawDiff * Math.min(1, dt * 4.5));
     } else if (waitingForSignal) {
       const targetYaw = Math.atan2(dirX, dirZ);
       const yawDiff = normalizeAngle(targetYaw - this.yaw);
@@ -722,11 +943,85 @@ uniform vec3 uPedStrengths;`,
     if (this.walkAction && this.isWalkingAnim) {
       const rawRate =
         (this.currentSpeed / WALK_ANIM_REF_SPEED) * this.cadenceFactor;
-      this.walkAction.timeScale = Math.max(0.58, Math.min(1.62, rawRate));
+      this.walkAction.timeScale = Math.max(0.58, Math.min(1.68, rawRate));
     }
 
     this.mixer.update(dt);
+    this.applyNaturalBoneExpressions(dt, waitingForSignal, isLingering);
     this.syncTransform();
+  }
+
+  /**
+   * PHASE 5-F2: ミキサー更新後に頭部・右腕ボーンへ自然な日常動作をゼロアロケーションで重畳する。
+   * - 信号待ち・横断前: 左右をしっかり見回す
+   * - スマホ確認: 顔を少し伏せ、右腕を上げて軽量スマホを眺める
+   * - 店舗・公園見回し: 周囲をゆったり眺める
+   * - 驚き回避: 音源方向へ素早く首を振り、軽く身を引く
+   */
+  private applyNaturalBoneExpressions(
+    dt: number,
+    waitingForSignal: boolean,
+    isLingering: boolean,
+  ): void {
+    let targetHeadYaw = 0;
+    let targetHeadPitch = 0;
+    let targetPhoneBlend = 0;
+
+    if (this.startleTimer > 0) {
+      targetHeadYaw = Math.max(
+        -0.75,
+        Math.min(0.75, normalizeAngle(this.startleLookYaw - this.yaw) * 0.8),
+      );
+      targetHeadPitch = -0.14;
+      targetPhoneBlend = 0;
+    } else if (waitingForSignal || this.crosswalkCheckTimer > 0) {
+      // 横断歩道・信号前で左右を安全確認（右→左→正面の自然なリズム）
+      targetHeadYaw = Math.sin(this.lifeTimeSec * 2.15 + this.pacePhaseOffset) * 0.56;
+      targetHeadPitch = 0.04;
+    } else if (isLingering && this.lingerKind === 'phone') {
+      targetHeadYaw = Math.sin(this.lingerTimer * 0.9) * 0.08;
+      targetHeadPitch = 0.38;
+      targetPhoneBlend = 1.0;
+    } else if (isLingering && this.lingerKind === 'gaze') {
+      targetHeadYaw = Math.sin(this.lingerTimer * 1.15) * 0.44;
+      targetHeadPitch = -0.06 + Math.cos(this.lingerTimer * 0.8) * 0.06;
+    } else {
+      // 通常歩行中もわずかに周囲へ視線を動かす
+      targetHeadYaw = Math.sin(this.lifeTimeSec * 0.65 + this.pacePhaseOffset) * 0.14;
+      targetHeadPitch = 0;
+    }
+
+    const headAlpha = Math.min(1, dt * 6.5);
+    this.headYawCur += (targetHeadYaw - this.headYawCur) * headAlpha;
+    this.headPitchCur += (targetHeadPitch - this.headPitchCur) * headAlpha;
+    this.phonePoseBlend += (targetPhoneBlend - this.phonePoseBlend) * Math.min(1, dt * 5.8);
+
+    if (
+      this.headBone &&
+      (Math.abs(this.headYawCur) > 0.004 || Math.abs(this.headPitchCur) > 0.004)
+    ) {
+      this.tempEuler.set(this.headPitchCur, this.headYawCur, 0, 'YXZ');
+      this.tempQuat.setFromEuler(this.tempEuler);
+      this.headBone.quaternion.multiply(this.tempQuat);
+    }
+
+    if (this.phonePoseBlend > 0.01) {
+      const b = this.phonePoseBlend;
+      if (this.rightUpperArmBone) {
+        this.tempEuler.set(-0.62 * b, -0.22 * b, 0.16 * b, 'YXZ');
+        this.tempQuat.setFromEuler(this.tempEuler);
+        this.rightUpperArmBone.quaternion.multiply(this.tempQuat);
+      }
+      if (this.rightLowerArmBone) {
+        this.tempEuler.set(-0.88 * b, 0.18 * b, 0, 'YXZ');
+        this.tempQuat.setFromEuler(this.tempEuler);
+        this.rightLowerArmBone.quaternion.multiply(this.tempQuat);
+      }
+    }
+
+    if (this.phonePropGroup) {
+      this.phonePropGroup.visible = this.phonePoseBlend > 0.28;
+    }
   }
 
   private updateImpactReaction(dt: number): void {
@@ -791,13 +1086,20 @@ uniform vec3 uPedStrengths;`,
   }
 
   private syncTransform(): void {
-    this.root.position.set(this.x, this.y + this.reactionHopY, this.z);
+    const startleHop =
+      this.startleTimer > 0.72
+        ? Math.sin(((1.05 - this.startleTimer) / 0.33) * Math.PI) * 0.11
+        : 0;
+    this.root.position.set(this.x, this.y + this.reactionHopY + startleHop, this.z);
     this.root.rotation.set(this.reactionTiltX, this.yaw, 0);
   }
 
   public dispose(): void {
     this.mixer.stopAllAction();
     this.mixer.uncacheRoot(this.model);
+    if (this.phonePropGroup) {
+      this.phonePropGroup.removeFromParent();
+    }
     for (const mat of this.clonedMaterials) {
       mat.dispose();
     }

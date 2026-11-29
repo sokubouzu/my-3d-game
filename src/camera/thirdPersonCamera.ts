@@ -251,6 +251,53 @@ export class ThirdPersonCamera {
   }
 
   /**
+   * PHASE 5-F2: ベンチ休憩時の環境ビデオ風・ゆったりパン街眺めカメラモード。
+   * ベンチ正面の景観を見渡す方向を中心にゆっくり左右へパンし、建物遮蔽レイキャストも維持する。
+   */
+  public updateBenchScenic(
+    dt: number,
+    benchPosition: THREE.Vector3,
+    benchForwardYaw: number,
+    groundHeight = 0,
+    elapsedSec = 0,
+  ): void {
+    const clampedDt = Math.min(dt, 0.05);
+    this.manualLookIdleTime += clampedDt;
+
+    // 手動スワイプが無ければベンチ正面＋ゆったり左右パン（±38°、約28秒周期）へ滑らかに追従
+    if (this.manualLookIdleTime > 1.8) {
+      const slowPan = Math.sin(elapsedSec * 0.22) * 0.66;
+      const scenicYaw = normalizeAngle(benchForwardYaw + slowPan);
+      const yawDiff = normalizeAngle(scenicYaw - this.yaw);
+      this.yaw = normalizeAngle(this.yaw + yawDiff * (1 - Math.exp(-1.6 * clampedDt)));
+
+      const scenicPitch = 0.17 + Math.sin(elapsedSec * 0.17 + 0.6) * 0.055;
+      this.pitch += (scenicPitch - this.pitch) * (1 - Math.exp(-1.8 * clampedDt));
+    }
+
+    const fwdX = Math.sin(benchForwardYaw);
+    const fwdZ = Math.cos(benchForwardYaw);
+    this.desiredTarget.set(
+      benchPosition.x + fwdX * 0.85,
+      benchPosition.y + 1.28,
+      benchPosition.z + fwdZ * 0.85,
+    );
+
+    const alpha = 1 - Math.exp(-3.4 * clampedDt);
+    this.currentTarget.lerp(this.desiredTarget, alpha);
+
+    const scenicDistance = 4.9 + Math.sin(elapsedSec * 0.14) * 0.48;
+    const minCamY = groundHeight + 0.65;
+    this.applyCameraWithOcclusion(
+      clampedDt,
+      scenicDistance,
+      minCamY,
+      1.6,
+      undefined,
+    );
+  }
+
+  /**
    * 注視点から理想カメラ位置へ向けてレイキャストし、
    * 障害物がある場合は手前まで素早く縮め、離れたら滑らかに元の距離へ戻す。
    */

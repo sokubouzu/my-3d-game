@@ -440,24 +440,8 @@ export const JAPANESE_CITY_PLACEMENTS: readonly CityAssetPlacement[] = [
     castShadow: false,
     priority: 2,
   },
-  {
-    instanceId: 'prop_dog_ne',
-    assetId: 'dog',
-    category: 'props',
-    url: './assets/props/dog.glb',
-    x: 7.8,
-    z: -15,
-    rotationY: -Math.PI / 3,
-    fitMode: 'height',
-    targetSize: 0.68,
-    maxFootprint: 1.4,
-    hasCollision: true,
-    groundSurfaceY: 0.12,
-    colliderShrink: 0.85,
-    placeholderFootprint: { width: 0.5, depth: 1.2, height: 0.68 },
-    castShadow: true,
-    priority: 1,
-  },
+  // ※ prop_dog_ne (dog.glb / x:7.8, z:-15) は PHASE 5-F2 にて PBR 最適化済み dog_opt.glb へ更新のうえ
+  //    DogSystem (src/world/dogSystem.ts) による自律散歩・匂い嗅ぎ・お座り・ふれあい犬（街中・公園・駅前3匹）へ昇格したため静的配置から除外。
 
   // =========================================================================
   // 7. 拡張エリア外周沿いの既存承認済み建物クローン (Phase 4-A / 5-Fix1, Y = 0, castShadow: false)

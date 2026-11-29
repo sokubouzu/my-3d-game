@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.15.0",
-  "taskId": "5-F1",
+  "schemaVersion": "1.16.0",
+  "taskId": "5-F2",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 66,
@@ -284,6 +284,67 @@
         "nightLightUp": "昼夜切替連動（水中LED6基・加算グロースプライト6基・軽量PointLight 1基 castShadow=false）",
         "audio": "Web Audio 距離減衰 噴水流水＋しぶき環境音（34m〜3.2m減衰・ミュート/iPadアンロック連動）",
         "castShadow": false
+      }
+    },
+    "livingCity5F2": {
+      "livingDogs": {
+        "sourceGlbPath": "public/assets/props/dog.glb",
+        "optimizedGlbPath": "public/assets/props/optimized/dog_opt.glb",
+        "sourceAudit": "0 skins / 0 animations / 29,624 verts / 52,847 tris / KHR_materials_pbrSpecularGlossiness in extensionsRequired (Three.js 0.170 GLTFLoader incompatible)",
+        "originalFileSizeBytes": 3222888,
+        "optimizedFileSizeBytes": 1644736,
+        "fileSizeReductionPercent": -49.0,
+        "standardPbrConverted": true,
+        "extensionsRequiredRemoved": true,
+        "normalizedDimensionsMeters": {
+          "width": 0.29,
+          "height": 0.68,
+          "length": 1.239
+        },
+        "groundedMinY": 0.0,
+        "animationMethod": "GPU vertex-shader procedural quadruped rig (onBeforeCompile) + autonomous walk/sniff/sit/yield/happy state machine",
+        "instances": 3,
+        "sharedGeometryAndTextures": true,
+        "pettingRewardYen": 100,
+        "pettingCooldownSec": 25,
+        "heartParticlesDrawCalls": 1,
+        "castShadow": false
+      },
+      "naturalPedestrians": {
+        "totalCount": 10,
+        "sharedTemplatesCount": 8,
+        "addedRoutes": ["ped_park_stroll", "ped_station_plaza"],
+        "behaviors": [
+          "crosswalk left-right look before crossing & at red lights",
+          "shop/bench/vending linger with smartphone prop or gaze",
+          "individual speed/stride variation & brisker pace in rain",
+          "startled dodge on rapid approach, car horn, bike bell, or nearby crash"
+        ],
+        "castShadow": false
+      },
+      "wildlifeAndTimeAudio": {
+        "skyBirdsCount": 16,
+        "skyBirdsDrawCalls": 1,
+        "parkAndPlazaPigeonsCount": 12,
+        "pigeonsDrawCalls": 1,
+        "pigeonFlushTriggers": ["player approach", "vehicle approach", "car horn", "bicycle bell", "crash/explosion"],
+        "timeOfDayAudio": {
+          "day": "procedural small-bird chirps (more lively near park)",
+          "sunset": "procedural FM + dual-formant crow cawing ('カー、カー')",
+          "night": "procedural soothing bell-cricket/insect chorus + quieter city wind"
+        },
+        "castShadow": false
+      },
+      "strollingDetours": {
+        "vendingMachinesCount": 13,
+        "drinkPriceYen": 120,
+        "drinkBuffDurationSec": 30,
+        "drinkSpeedMultiplier": 1.28,
+        "benchesCount": 14,
+        "benchCameraMode": "ambient panoramic slow sweep (±38 deg) with instant exit on stick/WASD/button",
+        "scenicSpotsCount": 8,
+        "scenicDiscoveryRewardYen": 300,
+        "persistenceKey": "my3dgame.scenicSpots.v1"
       }
     }
   },

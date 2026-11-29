@@ -228,11 +228,32 @@ export class PedestrianManager {
     void loadAll();
   }
 
+  /** PHASE 5-F2: クラクション・自転車ベル・事故衝突・爆発などに対し周囲の歩行者を驚かせて回避させる */
+  public notifyDisturbance(x: number, z: number, radius: number): number {
+    if (this.isDisposed || this.agents.length === 0) return 0;
+    const rSq = radius * radius;
+    let startled = 0;
+    for (let i = 0; i < this.agents.length; i += 1) {
+      const a = this.agents[i];
+      const dx = a.getX() - x;
+      const dz = a.getZ() - z;
+      if (dx * dx + dz * dz <= rSq) {
+        if (a.triggerStartle(x, z)) {
+          startled += 1;
+        }
+      }
+    }
+    return startled;
+  }
+
   public update(
     dt: number,
     playerPos: THREE.Vector3 | null,
     vehicleObstacles: readonly TrafficObstacle[],
     trafficLights?: TrafficLightController,
+    playerSpeedMs = 0,
+    rainAmount = 0,
+    cameraFocusPos: THREE.Vector3 | null = null,
   ): void {
     if (this.isDisposed || this.agents.length === 0) return;
 
@@ -243,6 +264,9 @@ export class PedestrianManager {
         vehicleObstacles,
         this.agents,
         trafficLights,
+        playerSpeedMs,
+        rainAmount,
+        cameraFocusPos,
       );
     }
   }

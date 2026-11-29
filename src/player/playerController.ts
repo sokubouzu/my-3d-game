@@ -104,6 +104,10 @@ export class PlayerController {
   private pedalPhaseRad = 0;
   private pedalBlend = 0;
 
+  // PHASE 5-F2: 自販機ドリンクバフ倍率 & ベンチ休憩着座経過時間
+  private speedMultiplier = 1.0;
+  private benchSitTimeSec = 0;
+
   constructor(
     player: LoadedPlayerModel,
     ground: GroundCollisionProvider = {
@@ -421,6 +425,52 @@ export class PlayerController {
     }
   }
 
+  /** PHASE 5-F2: 自販機ドリンクバフ等による徒歩・ダッシュ速度倍率を設定 */
+  public setSpeedMultiplier(mult: number): void {
+    this.speedMultiplier = Math.max(0.5, Math.min(1.6, mult));
+  }
+
+  /** PHASE 5-F2: 公園・駅前広場のベンチへ着座する（Mixamo Sitting クリップを着座後半からスムーズ再生） */
+  public enterBenchSit(x: number, y: number, z: number, yaw: number): void {
+    this.yaw = normalizeAngle(yaw);
+    this.player.root.position.set(x, y, z);
+    this.player.root.rotation.set(0, this.yaw, 0);
+    this.player.root.visible = true;
+    this.velocity.set(0, 0, 0);
+    this.verticalVelocity = 0;
+    this.isGrounded = true;
+    this.isJumping = false;
+    this.state = 'idle';
+    this.benchSitTimeSec = 0;
+
+    const sitClip = this.player.actions.has('Sitting')
+      ? 'Sitting'
+      : this.player.actions.has('Driving')
+        ? 'Driving'
+        : 'Idle';
+    this.transitionToClip(sitClip, sitClip !== 'Sitting', 0.14);
+    if (this.activeAction && sitClip === 'Sitting') {
+      // 立ち姿勢から腰を下ろす終盤フェーズをテンポよく再生し座面へ静止ホールド
+      this.activeAction.time = 1.65;
+      this.activeAction.timeScale = 1.65;
+    }
+  }
+
+  /** PHASE 5-F2: ベンチ着座中のアニメーション更新＋穏やかな周囲見回し（ゼロアロケーション） */
+  public updateBenchSit(dt: number): void {
+    const clampedDt = Math.min(Math.max(dt, 0), 0.05);
+    this.benchSitTimeSec += clampedDt;
+    this.player.mixer.update(clampedDt);
+
+    if (this.escortHead) {
+      const lookYaw = Math.sin(this.benchSitTimeSec * 0.42) * 0.24;
+      const lookPitch = Math.sin(this.benchSitTimeSec * 0.28 + 0.8) * 0.06;
+      this.escortDeltaEuler.set(lookPitch, lookYaw, 0, 'YXZ');
+      this.escortDeltaQuat.setFromEuler(this.escortDeltaEuler);
+      this.escortHead.quaternion.multiply(this.escortDeltaQuat);
+    }
+  }
+
   /** 現在の状態スナップショットを取得 */
   public getTelemetry(): PlayerTelemetry {
     const pos = this.player.root.position;
@@ -458,7 +508,7 @@ export class PlayerController {
     const inputMag = isStunned
       ? 0
       : Math.min(1, Math.hypot(input.moveX, input.moveY));
-    const maxSpeed = input.sprint ? RUN_SPEED : WALK_SPEED;
+    const maxSpeed = (input.sprint ? RUN_SPEED : WALK_SPEED) * this.speedMultiplier;
 
     if (inputMag > 0.02) {
       this.desiredVelocity

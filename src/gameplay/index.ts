@@ -34,3 +34,21 @@ export {
   type WalletStatusSnapshot,
 } from './wallet';
 
+export {
+  DRINK_BUFF_DURATION_SEC,
+  DRINK_BUFF_SPEED_MULTIPLIER,
+  SCENIC_DISCOVERY_REWARD_YEN,
+  SCENIC_SPOTS,
+  StreetLifeSystem,
+  VENDING_DRINK_PRICE_YEN,
+  VENDING_INTERACT_POINTS,
+  type ActiveBenchSeat,
+  type MinimapScenicSpotPoint,
+  type ScenicSpotDef,
+  type StreetLifePromptKind,
+  type StreetLifeStatusSnapshot,
+  type StreetLifeToastTone,
+  type VendingInteractPoint,
+} from './streetLife';
+
+

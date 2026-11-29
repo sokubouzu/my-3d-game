@@ -63,6 +63,7 @@ export class SoundManager {
   // 1. 街の環境音（常設）
   private ambientLfo: OscillatorNode | null = null;
   private ambientSource: AudioBufferSourceNode | null = null;
+  private ambientGain: GainNode | null = null;
 
   // 2. 四輪車両エンジン音＆ロードノイズ（常設）
   private engineOsc1: OscillatorNode | null = null;
@@ -138,6 +139,13 @@ export class SoundManager {
   private fountainSplashSource: AudioBufferSourceNode | null = null;
   private fountainLfo: OscillatorNode | null = null;
   private fountainGain: GainNode | null = null;
+
+  // 8. 5-F2: 時間帯連動の鳥・夕暮れカラス・夜の虫の声環境音スケジューラ＆街歩きSEクールダウン
+  private lastWildlifeTimeMode: 'day' | 'sunset' | 'night' | null = null;
+  private wildlifeEventTimerSec = 2.6;
+  private lastDogBarkTimeMs = -1000;
+  private lastPigeonFlushTimeMs = -1000;
+  private lastHornTimeMs = -1000;
 
   // 状態管理
   private muted = false;
@@ -825,6 +833,534 @@ export class SoundManager {
     const smoothAtten = norm * norm * (3 - 2 * norm);
     const targetGain = Math.max(0.0001, smoothAtten * 0.34);
     this.fountainGain.gain.setTargetAtTime(targetGain, now, 0.14);
+  }
+
+  /**
+   * PHASE 5-F2: 犬をなでたときの嬉しい鳴き声（「ワンッ！ワンッ！」2連フォルマント合成）。
+   */
+  public playDogBark(happy = true): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+
+    const nowMs = performance.now();
+    if (nowMs - this.lastDogBarkTimeMs < 320) return;
+    this.lastDogBarkTimeMs = nowMs;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const master = this.masterGain;
+
+    const barks: ReadonlyArray<[number, number, number]> = happy
+      ? [
+          [0.0, 410, 0.145],
+          [0.21, 455, 0.17],
+        ]
+      : [[0.0, 340, 0.16]];
+
+    for (const [offset, baseHz, dur] of barks) {
+      const t0 = now + offset;
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(baseHz * 0.88, t0);
+      osc.frequency.exponentialRampToValueAtTime(baseHz * 1.48, t0 + dur * 0.28);
+      osc.frequency.exponentialRampToValueAtTime(baseHz * 0.72, t0 + dur);
+
+      const subOsc = ctx.createOscillator();
+      subOsc.type = 'triangle';
+      subOsc.frequency.setValueAtTime(baseHz * 0.5, t0);
+      subOsc.frequency.exponentialRampToValueAtTime(baseHz * 0.72, t0 + dur * 0.28);
+      subOsc.frequency.exponentialRampToValueAtTime(baseHz * 0.42, t0 + dur);
+
+      // 犬の喉・口腔フォルマント（740Hz＋1520Hz）
+      const formant1 = ctx.createBiquadFilter();
+      formant1.type = 'bandpass';
+      formant1.frequency.setValueAtTime(740, t0);
+      formant1.frequency.exponentialRampToValueAtTime(1020, t0 + dur * 0.3);
+      formant1.frequency.exponentialRampToValueAtTime(560, t0 + dur);
+      formant1.Q.setValueAtTime(2.4, t0);
+
+      const formant2 = ctx.createBiquadFilter();
+      formant2.type = 'bandpass';
+      formant2.frequency.setValueAtTime(1550, t0);
+      formant2.Q.setValueAtTime(3.0, t0);
+
+      const g1 = ctx.createGain();
+      g1.gain.setValueAtTime(0.0001, t0);
+      g1.gain.linearRampToValueAtTime(0.32, t0 + 0.016);
+      g1.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+      const g2 = ctx.createGain();
+      g2.gain.setValueAtTime(0.0001, t0);
+      g2.gain.linearRampToValueAtTime(0.16, t0 + 0.014);
+      g2.gain.exponentialRampToValueAtTime(0.0001, t0 + dur * 0.85);
+
+      osc.connect(formant1);
+      subOsc.connect(formant1);
+      osc.connect(formant2);
+      formant1.connect(g1);
+      formant2.connect(g2);
+      g1.connect(master);
+      g2.connect(master);
+
+      osc.start(t0);
+      subOsc.start(t0);
+      osc.stop(t0 + dur + 0.03);
+      subOsc.stop(t0 + dur + 0.03);
+
+      // 短い息づかいノイズアタック
+      if (this.whiteNoiseBuffer) {
+        const nSrc = ctx.createBufferSource();
+        nSrc.buffer = this.whiteNoiseBuffer;
+        const nBp = ctx.createBiquadFilter();
+        nBp.type = 'bandpass';
+        nBp.frequency.setValueAtTime(1300, t0);
+        nBp.Q.setValueAtTime(1.5, t0);
+        const nG = ctx.createGain();
+        nG.gain.setValueAtTime(0.0001, t0);
+        nG.gain.linearRampToValueAtTime(0.11, t0 + 0.012);
+        nG.gain.exponentialRampToValueAtTime(0.0001, t0 + dur * 0.6);
+        nSrc.connect(nBp);
+        nBp.connect(nG);
+        nG.connect(master);
+        nSrc.start(t0, Math.random() * 0.6, dur);
+      }
+    }
+  }
+
+  /**
+   * PHASE 5-F2: 公園・駅前広場のハトがバサバサッと一斉に飛び立つ羽ばたき音。
+   */
+  public playPigeonFlush(): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed ||
+      !this.pinkNoiseBuffer
+    ) {
+      return;
+    }
+
+    const nowMs = performance.now();
+    if (nowMs - this.lastPigeonFlushTimeMs < 550) return;
+    this.lastPigeonFlushTimeMs = nowMs;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const master = this.masterGain;
+
+    // 6連の羽ばたき風切りバースト（バサ・バサ・バサッ…と遠ざかる）
+    for (let i = 0; i < 6; i += 1) {
+      const t0 = now + i * 0.068 + Math.random() * 0.014;
+      const amp = 0.28 * Math.pow(0.84, i);
+      const src = ctx.createBufferSource();
+      src.buffer = this.pinkNoiseBuffer;
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(540 + i * 75, t0);
+      bp.Q.setValueAtTime(1.35, t0);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(amp, t0 + 0.014);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.088);
+
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(master);
+      src.start(t0, (i * 0.23) % 1.4, 0.1);
+    }
+  }
+
+  /**
+   * PHASE 5-F2: 自販機ドリンク購入音（硬貨チャリン → 機構作動 → 缶落下「ガコンッ！ゴロッ」 → バフ付与チャイム）。
+   */
+  public playVendingPurchase(): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const master = this.masterGain;
+
+    // 1. 硬貨チャリン (0.00s)
+    this.scheduleTone(ctx, 'sine', 3480, now, 0.075, 0.18);
+    this.scheduleTone(ctx, 'sine', 5240, now + 0.018, 0.095, 0.11);
+
+    // 2. 缶落下「ガコンッ！」 (0.14s)
+    const tClunk = now + 0.14;
+    const thud = ctx.createOscillator();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(195, tClunk);
+    thud.frequency.exponentialRampToValueAtTime(64, tClunk + 0.11);
+    const thudG = ctx.createGain();
+    thudG.gain.setValueAtTime(0.0001, tClunk);
+    thudG.gain.linearRampToValueAtTime(0.46, tClunk + 0.006);
+    thudG.gain.exponentialRampToValueAtTime(0.0001, tClunk + 0.13);
+    thud.connect(thudG);
+    thudG.connect(master);
+    thud.start(tClunk);
+    thud.stop(tClunk + 0.145);
+
+    // 金属シュート響き
+    this.scheduleTone(ctx, 'triangle', 620, tClunk + 0.004, 0.085, 0.22);
+    this.scheduleTone(ctx, 'sine', 1240, tClunk + 0.008, 0.07, 0.11);
+
+    if (this.whiteNoiseBuffer) {
+      const nSrc = ctx.createBufferSource();
+      nSrc.buffer = this.whiteNoiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1450, tClunk);
+      bp.Q.setValueAtTime(1.4, tClunk);
+      const nG = ctx.createGain();
+      nG.gain.setValueAtTime(0.0001, tClunk);
+      nG.gain.linearRampToValueAtTime(0.24, tClunk + 0.006);
+      nG.gain.exponentialRampToValueAtTime(0.0001, tClunk + 0.09);
+      nSrc.connect(bp);
+      bp.connect(nG);
+      nG.connect(master);
+      nSrc.start(tClunk, 0.1, 0.11);
+    }
+
+    // 3. 取り出し口転がり「ゴロッ」 (0.28s)
+    const tRoll = now + 0.28;
+    const rollOsc = ctx.createOscillator();
+    rollOsc.type = 'triangle';
+    rollOsc.frequency.setValueAtTime(148, tRoll);
+    rollOsc.frequency.exponentialRampToValueAtTime(76, tRoll + 0.085);
+    const rollG = ctx.createGain();
+    rollG.gain.setValueAtTime(0.0001, tRoll);
+    rollG.gain.linearRampToValueAtTime(0.26, tRoll + 0.008);
+    rollG.gain.exponentialRampToValueAtTime(0.0001, tRoll + 0.1);
+    rollOsc.connect(rollG);
+    rollG.connect(master);
+    rollOsc.start(tRoll);
+    rollOsc.stop(tRoll + 0.115);
+
+    // 4. 爽快リフレッシュバフ通知チャイム (0.40s)
+    this.scheduleTone(ctx, 'triangle', 880, now + 0.4, 0.11, 0.2);
+    this.scheduleTone(ctx, 'triangle', 1318.5, now + 0.47, 0.22, 0.24);
+  }
+
+  /**
+   * PHASE 5-F2: フォトジェニック景観スポット初回発見時の爽やかな祝福アルペジオ音。
+   */
+  public playScenicDiscovery(): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    // E5 -> G#5 -> B5 -> E6 の開放感ある発見チャイム
+    this.scheduleTone(ctx, 'triangle', 659.25, now, 0.15, 0.22);
+    this.scheduleTone(ctx, 'triangle', 830.61, now + 0.075, 0.16, 0.24);
+    this.scheduleTone(ctx, 'triangle', 987.77, now + 0.15, 0.2, 0.26);
+    this.scheduleTone(ctx, 'triangle', 1318.51, now + 0.225, 0.46, 0.28);
+    this.scheduleTone(ctx, 'sine', 2637.02, now + 0.24, 0.34, 0.09);
+  }
+
+  /**
+   * PHASE 5-F2: 車・バイクのリアルなクラクション音（歩行者・ハトへの合図連動）。
+   */
+  public playCarHorn(isBike = false): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+
+    const nowMs = performance.now();
+    if (nowMs - this.lastHornTimeMs < 360) return;
+    this.lastHornTimeMs = nowMs;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const master = this.masterGain;
+
+    // 日本車標準のデュアルホーン (400Hz + 505Hz) / バイク単音ホーン (485Hz)
+    const freqs = isBike ? [485] : [400, 505];
+    const dur = isBike ? 0.2 : 0.26;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(isBike ? 1150 : 940, now);
+    filter.Q.setValueAtTime(1.15, now);
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(isBike ? 0.24 : 0.22, now + 0.012);
+    g.gain.setValueAtTime(isBike ? 0.22 : 0.2, now + dur - 0.045);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    filter.connect(g);
+    g.connect(master);
+
+    for (const hz of freqs) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(hz, now);
+      osc.connect(filter);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    }
+  }
+
+  /**
+   * PHASE 5-F2: 時間帯連動の自然・街環境音スケジューラ（ゼロアロケーション更新）。
+   * - 昼 (DAY): ときどき爽やかな小鳥のさえずり（公園付近ではやや賑やか）
+   * - 夕方 (SUNSET): 時折「カー、カー」と夕暮れのカラスの鳴き声（切替直後にも自然に響く）
+   * - 夜 (NIGHT): 静かな夜の街気配（風音控えめ）＋ 心地よい虫の声（スズムシ／コオロギ系）
+   * - ミュートボタン・iPad WebKit アンロック・雨天時の自然減衰と完全連動。
+   */
+  public updateAmbientWildlife(
+    dt: number,
+    timeOfDay: 'day' | 'sunset' | 'night',
+    rainAmount: number,
+    nearPark: boolean,
+  ): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.disposed
+    ) {
+      return;
+    }
+
+    // 時間帯に応じた街の風・背景環境音の静けさ調整（夜は落ち着いて静かに）
+    if (this.ambientGain) {
+      const targetAmbient =
+        timeOfDay === 'night' ? 0.11 : timeOfDay === 'sunset' ? 0.15 : 0.18;
+      this.ambientGain.gain.setTargetAtTime(targetAmbient, this.ctx.currentTime, 0.35);
+    }
+
+    if (this.muted) return;
+
+    if (this.lastWildlifeTimeMode !== timeOfDay) {
+      this.lastWildlifeTimeMode = timeOfDay;
+      // 夕方へ切り替えた直後は約 1.6 秒で印象的なカラスの鳴き声を一度響かせる
+      this.wildlifeEventTimerSec =
+        timeOfDay === 'sunset' ? 1.6 : timeOfDay === 'night' ? 2.2 : 2.8;
+    }
+
+    // 強い雨天時は小鳥・虫の声を自然に控える
+    const clampedRain = Math.max(0, Math.min(1, rainAmount));
+    if (clampedRain > 0.72) return;
+
+    this.wildlifeEventTimerSec -= Math.min(dt, 0.05);
+    if (this.wildlifeEventTimerSec > 0) return;
+
+    const rainQuietScale = 1.0 - clampedRain * 0.55;
+
+    if (timeOfDay === 'day') {
+      this.playDayBirdChirp((nearPark ? 1.0 : 0.74) * rainQuietScale);
+      this.wildlifeEventTimerSec =
+        (nearPark ? 4.4 : 6.2) + Math.random() * (nearPark ? 4.8 : 6.2);
+    } else if (timeOfDay === 'sunset') {
+      this.playSunsetCrowCaw(rainQuietScale);
+      this.wildlifeEventTimerSec = 7.2 + Math.random() * 6.8;
+    } else {
+      this.playNightInsectChorus((nearPark ? 1.0 : 0.76) * rainQuietScale);
+      this.wildlifeEventTimerSec = 4.2 + Math.random() * 4.4;
+    }
+  }
+
+  /** 昼の小鳥のさえずり（スズメ・シジュウカラ風の軽快な2〜4音チープ） */
+  private playDayBirdChirp(levelScale: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const master = this.masterGain;
+
+    const noteCount = 2 + Math.floor(Math.random() * 3); // 2..4音
+    const baseHz = 2750 + Math.random() * 950;
+    const gainLevel = Math.max(0.03, Math.min(0.15, 0.11 * levelScale));
+
+    let cursor = 0;
+    for (let i = 0; i < noteCount; i += 1) {
+      const t0 = now + cursor;
+      const dur = 0.068 + Math.random() * 0.048;
+      const rise = i % 2 === 0;
+      const fStart = baseHz * (rise ? 0.94 : 1.18) * (0.96 + Math.random() * 0.08);
+      const fEnd = baseHz * (rise ? 1.24 : 0.88);
+
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(fStart, t0);
+      osc.frequency.exponentialRampToValueAtTime(fEnd, t0 + dur);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(gainLevel, t0 + dur * 0.22);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+      osc.connect(g);
+      g.connect(master);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.02);
+
+      cursor += dur + 0.055 + Math.random() * 0.085;
+    }
+  }
+
+  /**
+   * 夕方（SUNSET）の象徴的なカラスの鳴き声（「カー、カー…（カー）」）。
+   * 声帯FM粗さ変調（~54Hz）＋2連フォルマントフィルタ（1020Hz / 1820Hz）で
+   * 夕焼けの空から響く乾いたリアルな鳴き声を合成する。
+   */
+  private playSunsetCrowCaw(levelScale: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const master = this.masterGain;
+
+    const cawCount = Math.random() < 0.45 ? 3 : 2;
+    const pitchBase = 555 + Math.random() * 75;
+    const distAtten = (0.72 + Math.random() * 0.28) * levelScale;
+
+    let offset = 0;
+    for (let i = 0; i < cawCount; i += 1) {
+      const t0 = now + offset;
+      const dur = 0.36 + Math.random() * 0.09;
+      const cawPitch = pitchBase * (1.0 - i * 0.035);
+      const peakGain = 0.16 * distAtten * (1.0 - i * 0.12);
+
+      // 声帯キャリア（ノコギリ波）＋声帯ガラつき FM 変調 (54Hz)
+      const carrier = ctx.createOscillator();
+      carrier.type = 'sawtooth';
+      carrier.frequency.setValueAtTime(cawPitch * 0.94, t0);
+      carrier.frequency.linearRampToValueAtTime(cawPitch * 1.1, t0 + dur * 0.26);
+      carrier.frequency.exponentialRampToValueAtTime(cawPitch * 0.78, t0 + dur);
+
+      const raspLfo = ctx.createOscillator();
+      raspLfo.type = 'sine';
+      raspLfo.frequency.setValueAtTime(52 + Math.random() * 10, t0);
+      const raspDepth = ctx.createGain();
+      raspDepth.gain.setValueAtTime(78, t0);
+      raspLfo.connect(raspDepth);
+      raspDepth.connect(carrier.frequency);
+
+      // カラス特有の2連嘴フォルマント共鳴（1020Hz & 1820Hz）
+      const formant1 = ctx.createBiquadFilter();
+      formant1.type = 'bandpass';
+      formant1.frequency.setValueAtTime(1020, t0);
+      formant1.frequency.exponentialRampToValueAtTime(840, t0 + dur);
+      formant1.Q.setValueAtTime(2.9, t0);
+
+      const formant2 = ctx.createBiquadFilter();
+      formant2.type = 'bandpass';
+      formant2.frequency.setValueAtTime(1820, t0);
+      formant2.frequency.exponentialRampToValueAtTime(1480, t0 + dur);
+      formant2.Q.setValueAtTime(3.4, t0);
+
+      const g1 = ctx.createGain();
+      g1.gain.setValueAtTime(0.0001, t0);
+      g1.gain.linearRampToValueAtTime(peakGain, t0 + 0.045);
+      g1.gain.setValueAtTime(peakGain * 0.85, t0 + dur * 0.64);
+      g1.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+      const g2 = ctx.createGain();
+      g2.gain.setValueAtTime(0.0001, t0);
+      g2.gain.linearRampToValueAtTime(peakGain * 0.62, t0 + 0.04);
+      g2.gain.exponentialRampToValueAtTime(0.0001, t0 + dur * 0.92);
+
+      carrier.connect(formant1);
+      carrier.connect(formant2);
+      formant1.connect(g1);
+      formant2.connect(g2);
+      g1.connect(master);
+      g2.connect(master);
+
+      carrier.start(t0);
+      raspLfo.start(t0);
+      carrier.stop(t0 + dur + 0.04);
+      raspLfo.stop(t0 + dur + 0.04);
+
+      offset += dur + 0.24 + Math.random() * 0.16;
+    }
+  }
+
+  /** 夜（NIGHT）の静かな虫の声（スズムシ・コオロギ系の柔らかな高域トレモロ鳴き） */
+  private playNightInsectChorus(levelScale: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const master = this.masterGain;
+
+    const dur = 1.15 + Math.random() * 0.55;
+    const baseHz = Math.random() < 0.5 ? 3920 : 4260;
+    const tremoloHz = 24 + Math.random() * 8;
+    const peakGain = Math.max(0.012, Math.min(0.055, 0.04 * levelScale));
+
+    const osc1 = ctx.createOscillator();
+    osc1.type = 'sine';
+    osc1.frequency.setValueAtTime(baseHz, now);
+
+    const osc2 = ctx.createOscillator();
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(baseHz * 1.006, now);
+
+    // 柔らかな鈴虫トレモロ（AM変調）
+    const ampModNode = ctx.createGain();
+    ampModNode.gain.setValueAtTime(0.55, now);
+
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(tremoloHz, now);
+    const lfoDepth = ctx.createGain();
+    lfoDepth.gain.setValueAtTime(0.45, now);
+    lfo.connect(lfoDepth);
+    lfoDepth.connect(ampModNode.gain);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(peakGain, now + 0.22);
+    env.gain.setValueAtTime(peakGain * 0.9, now + dur - 0.28);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    osc1.connect(ampModNode);
+    osc2.connect(ampModNode);
+    ampModNode.connect(env);
+    env.connect(master);
+
+    osc1.start(now);
+    osc2.start(now);
+    lfo.start(now);
+    osc1.stop(now + dur + 0.04);
+    osc2.stop(now + dur + 0.04);
+    lfo.stop(now + dur + 0.04);
   }
 
   /**
@@ -2014,6 +2550,7 @@ export class SoundManager {
 
     this.ambientSource = ambientSource;
     this.ambientLfo = ambientLfo;
+    this.ambientGain = ambientGain;
 
     // --- 2. 車両エンジン音（初期プロファイル: standard＝静かな実用車、sports 乗車時に動的切替） ---
     const initialTuning = VEHICLE_ENGINE_AUDIO_PROFILES.standard;

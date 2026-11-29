@@ -25,6 +25,17 @@ export interface MinimapGateTarget {
   kind: 'start' | 'checkpoint' | 'goal';
 }
 
+export interface MinimapScenicPin {
+  x: number;
+  z: number;
+  discovered: boolean;
+}
+
+export interface MinimapDogDot {
+  x: number;
+  z: number;
+}
+
 export interface MinimapSnapshot {
   playerX: number;
   playerZ: number;
@@ -41,6 +52,11 @@ export interface MinimapSnapshot {
   wantedLevel: number;
   coinCount: number;
   coins: MinimapCoinPoint[];
+  /** PHASE 5-F2: フォトジェニック景観スポット＆自律散歩犬マーカー（ゼロアロケーション） */
+  scenicSpotCount: number;
+  scenicSpots: MinimapScenicPin[];
+  dogCount: number;
+  dogs: MinimapDogDot[];
   timeAttackActive: boolean;
   targetGate: MinimapGateTarget;
   /** PHASE 5-G3a: 西側新都心エリアの実測主要建物輪郭（参照渡し・ゼロアロケーション） */
@@ -98,6 +114,14 @@ function createEmptySnapshot(): MinimapSnapshot {
   for (let i = 0; i < 48; i += 1) {
     coins.push({ x: 0, z: 0 });
   }
+  const scenicSpots: MinimapScenicPin[] = [];
+  for (let i = 0; i < 12; i += 1) {
+    scenicSpots.push({ x: 0, z: 0, discovered: false });
+  }
+  const dogs: MinimapDogDot[] = [];
+  for (let i = 0; i < 6; i += 1) {
+    dogs.push({ x: 0, z: 0 });
+  }
   return {
     playerX: 0,
     playerZ: 0,
@@ -113,6 +137,10 @@ function createEmptySnapshot(): MinimapSnapshot {
     wantedLevel: 0,
     coinCount: 0,
     coins,
+    scenicSpotCount: 0,
+    scenicSpots,
+    dogCount: 0,
+    dogs,
     timeAttackActive: false,
     targetGate: { active: false, x: 0, z: 0, kind: 'start' },
     westNewTownBuildings: [],
@@ -645,6 +673,43 @@ export function Minimap({ getSnapshot }: MinimapProps) {
           }
         }
         ctx.restore();
+      }
+
+      // 7.2. PHASE 5-F2: フォトジェニック景観スポット（未発見=ピンクダイヤ、発見済=エメラルド小点）＆犬マーカー
+      for (let i = 0; i < snapshot.scenicSpotCount; i += 1) {
+        const sp = snapshot.scenicSpots[i];
+        const mx = toX(sp.x);
+        const my = toY(sp.z);
+        const dSq = (mx - cx) * (mx - cx) + (my - cy) * (my - cy);
+        if (dSq > (MINIMAP_HALF_PX - 5) * (MINIMAP_HALF_PX - 5)) continue;
+        ctx.save();
+        ctx.translate(mx, my);
+        ctx.rotate(Math.PI / 4);
+        if (sp.discovered) {
+          ctx.fillStyle = 'rgba(52, 211, 153, 0.72)';
+          ctx.fillRect(-2.1, -2.1, 4.2, 4.2);
+        } else {
+          ctx.fillStyle = '#f472b6';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.0;
+          ctx.fillRect(-3.0, -3.0, 6.0, 6.0);
+          ctx.strokeRect(-3.0, -3.0, 6.0, 6.0);
+        }
+        ctx.restore();
+      }
+      for (let i = 0; i < snapshot.dogCount; i += 1) {
+        const dg = snapshot.dogs[i];
+        const mx = toX(dg.x);
+        const my = toY(dg.z);
+        const dSq = (mx - cx) * (mx - cx) + (my - cy) * (my - cy);
+        if (dSq > (MINIMAP_HALF_PX - 6) * (MINIMAP_HALF_PX - 6)) continue;
+        ctx.beginPath();
+        ctx.arc(mx, my, 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fill();
+        ctx.strokeStyle = '#78350f';
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
       }
 
       // 7.5. PHASE 5-C1: 追跡パトカー（赤青交互点滅マーカー＋ハロー、レーダー外でも端へ赤青点滅ビーコン表示）

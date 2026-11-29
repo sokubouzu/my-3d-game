@@ -86,6 +86,29 @@ export class WalletSystem {
     return reward;
   }
 
+  /** PHASE 5-F2: 犬なでボーナス（+¥100）・景観スポット初発見ボーナス（+¥300）等の報酬を加算する */
+  public addBonus(amount: number): number {
+    const reward = Math.max(0, Math.floor(amount));
+    if (reward <= 0) return 0;
+    this.balance += reward;
+    this.lastDelta = reward;
+    this.lastDeltaTimeMs = performance.now();
+    saveBalance(this.balance);
+    return reward;
+  }
+
+  /** PHASE 5-F2: 自販機ドリンク購入（¥120）等の支払い。残高不足時は減額せず false を返す */
+  public spend(amount: number): boolean {
+    const cost = Math.max(0, Math.floor(amount));
+    if (cost <= 0) return true;
+    if (this.balance < cost) return false;
+    this.balance -= cost;
+    this.lastDelta = -cost;
+    this.lastDeltaTimeMs = performance.now();
+    saveBalance(this.balance);
+    return true;
+  }
+
   /** 逮捕時の罰金を精算する（残高不足時は 0 まで減額） */
   public deductFine(fineAmount: number): FineSettlementResult {
     const requestedFine = Math.max(0, Math.floor(fineAmount));

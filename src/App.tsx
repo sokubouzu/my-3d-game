@@ -64,7 +64,11 @@ const INITIAL_STATUS: EngineStatus = {
   trafficLoadedCount: 0,
   trafficTotalCount: 4,
   pedestrianLoadedCount: 0,
-  pedestrianTotalCount: 8,
+  pedestrianTotalCount: 10,
+  dogLoadedCount: 0,
+  dogTotalCount: 3,
+  skyBirdCount: 16,
+  pigeonCount: 12,
   trafficLightLabel: '南北:青 / 東西:赤',
   audioMuted: false,
   audioUnlocked: false,
@@ -117,6 +121,21 @@ const INITIAL_STATUS: EngineStatus = {
     canSkipResult: false,
     resultAutoContinueSec: 0,
     context: null,
+  },
+  streetLife: {
+    promptKind: 'none',
+    promptLabel: '',
+    promptSubLabel: '',
+    promptTargetId: null,
+    isSittingOnBench: false,
+    activeBenchLabel: null,
+    drinkBuffRemainingSec: 0,
+    drinkBuffDurationSec: 30,
+    discoveredSpotCount: 0,
+    totalSpotCount: 8,
+    toastMessage: null,
+    toastSubText: null,
+    toastTone: 'spot',
   },
 };
 
@@ -177,6 +196,14 @@ export function App() {
 
   const handleRingBicycleBell = useCallback(() => {
     engineRef.current?.triggerBicycleBell();
+  }, []);
+
+  const handleStreetInteract = useCallback(() => {
+    engineRef.current?.triggerStreetInteract();
+  }, []);
+
+  const handleHorn = useCallback(() => {
+    engineRef.current?.triggerHorn();
   }, []);
 
   const handleGetMinimapSnapshot = useCallback((out: MinimapSnapshot) => {
@@ -279,6 +306,21 @@ export function App() {
     Math.ceil(arrestCinematic.resultAutoContinueSec),
   );
 
+  const streetLife = status.streetLife;
+  const drinkBuffSecCeil = Math.ceil(streetLife.drinkBuffRemainingSec);
+  const drinkBuffPct =
+    streetLife.drinkBuffDurationSec > 0
+      ? Math.max(
+          0,
+          Math.min(
+            100,
+            (streetLife.drinkBuffRemainingSec / streetLife.drinkBuffDurationSec) * 100,
+          ),
+        )
+      : 0;
+  const hasTopAlertBanner =
+    hasTopVehicleBanner || status.policeAlertMessage !== null;
+
   return (
     <div className="viewport-root">
       <canvas ref={canvasRef} className="webgl-canvas" />
@@ -315,6 +357,9 @@ export function App() {
         onVehicleBrakeChange={handleVehicleBrakeChange}
         onCycleVehicleSpeedMode={handleCycleVehicleSpeedMode}
         onRingBicycleBell={handleRingBicycleBell}
+        streetLife={streetLife}
+        onStreetInteract={handleStreetInteract}
+        onHorn={handleHorn}
       />
       <DebugHud status={status} />
 
@@ -357,7 +402,30 @@ export function App() {
         </div>
       )}
 
-      {/* 4-B: 画面上部中央のゲームプレイ HUD（コイン累計・タイムアタック・車体復帰ボタン） */}
+      {/* 5-F2: 犬なで・自販機購入・ベンチ休憩・景観スポット発見トースト通知 */}
+      {streetLife.toastMessage && (
+        <div
+          className={`street-life-toast is-tone-${streetLife.toastTone}${
+            hasTopAlertBanner ? ' is-stacked' : ''
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="street-life-toast-main">{streetLife.toastMessage}</div>
+          {streetLife.toastSubText && (
+            <div className="street-life-toast-sub">{streetLife.toastSubText}</div>
+          )}
+        </div>
+      )}
+
+      {/* 5-F2: ベンチ休憩＆街眺めモード中の下部ヒントバナー */}
+      {streetLife.isSittingOnBench && (
+        <div className="bench-rest-banner" role="status" aria-live="polite">
+          🪑 {streetLife.activeBenchLabel ?? 'ベンチ'}で休憩中 — 街眺めモード（移動またはボタンで立つ）
+        </div>
+      )}
+
+      {/* 4-B / 5-F2: 画面上部中央のゲームプレイ HUD（コイン累計・景観スポット・ドリンクバフ・タイムアタック・車体復帰） */}
       <div className="gameplay-top-hud">
         <div
           className={`coin-hud-pill${coinJustCollected ? ' is-pop' : ''}`}
@@ -386,6 +454,32 @@ export function App() {
             </button>
           )}
         </div>
+
+        <div
+          className="scenic-hud-pill"
+          aria-label={`景観スポット発見 ${streetLife.discoveredSpotCount} / ${streetLife.totalSpotCount}`}
+          title="徒歩でランドマークを訪れると初回発見ボーナス +¥300"
+        >
+          <span aria-hidden="true">📍</span>
+          <span>
+            {streetLife.discoveredSpotCount}/{streetLife.totalSpotCount}
+          </span>
+        </div>
+
+        {streetLife.drinkBuffRemainingSec > 0 && (
+          <div
+            className="drink-buff-pill"
+            aria-label={`ドリンクバフ 残り ${drinkBuffSecCeil} 秒`}
+          >
+            <span aria-hidden="true">🥤</span>
+            <span>DASH UP {drinkBuffSecCeil}s</span>
+            <div
+              className="drink-buff-fill"
+              style={{ width: `${drinkBuffPct.toFixed(1)}%` }}
+              aria-hidden="true"
+            />
+          </div>
+        )}
 
         {status.controlMode === 'vehicle' && (
           <button

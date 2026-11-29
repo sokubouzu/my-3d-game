@@ -7,6 +7,7 @@ import {
 } from 'react';
 import type { ControlMode } from '../engine/scene';
 import { isTouchCapableDevice } from '../input/inputManager';
+import type { StreetLifeStatusSnapshot } from '../gameplay';
 import {
   DRIVE_SPEED_MODE_CONFIGS,
   type DriveSpeedMode,
@@ -38,6 +39,10 @@ export interface TouchControlsProps {
   onVehicleBrakeChange: (brake: number) => void;
   onCycleVehicleSpeedMode: () => void;
   onRingBicycleBell: () => void;
+  /** 5-F2: 犬なで・自販機・ベンチのコンテキスト状態 */
+  streetLife: StreetLifeStatusSnapshot;
+  onStreetInteract: () => void;
+  onHorn: () => void;
 }
 
 const STICK_MAX_RADIUS = 46;
@@ -91,6 +96,9 @@ export function TouchControls({
   onVehicleBrakeChange,
   onCycleVehicleSpeedMode,
   onRingBicycleBell,
+  streetLife,
+  onStreetInteract,
+  onHorn,
 }: TouchControlsProps) {
   // タッチ対応端末フラグ（常に UI を保持し、マウス/キーボード入力で絶対に非表示にしない）
   const isTouchDeviceRef = useRef<boolean>(isTouchCapableDevice());
@@ -488,6 +496,22 @@ export function TouchControls({
     onRingBicycleBell();
   };
 
+  const handleStreetInteractDown = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => {
+    if (controlMode !== 'foot') return;
+    event.preventDefault();
+    event.stopPropagation();
+    onStreetInteract();
+  };
+
+  const handleHornDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (controlMode !== 'vehicle') return;
+    event.preventDefault();
+    event.stopPropagation();
+    onHorn();
+  };
+
   const handleAccelDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (controlMode !== 'vehicle') return;
     if (accelPointerIdRef.current !== null) return;
@@ -638,8 +662,27 @@ export function TouchControls({
           </button>
         )}
 
+        {/* 5-F2: 徒歩 犬なで / 自販機購入 / ベンチ座る・立つ コンテキストボタン（乗るボタンと重ならないよう段違い配置） */}
+        {isFootMode && streetLife.promptKind !== 'none' && (
+          <button
+            type="button"
+            className={`street-interact-btn is-kind-${streetLife.promptKind}${
+              canEnterVehicle ? ' is-stacked-above-enter' : ''
+            }`}
+            onPointerDown={handleStreetInteractDown}
+            aria-label={streetLife.promptLabel}
+          >
+            <span className="street-interact-main">{streetLife.promptLabel}</span>
+            {streetLife.promptSubLabel && (
+              <span className="street-interact-sub">{streetLife.promptSubLabel}</span>
+            )}
+          </button>
+        )}
+
         {/* 徒歩: 画面右下 ダッシュ・ジャンプボタン */}
-        <div className="action-buttons">
+        <div
+          className={`action-buttons${streetLife.isSittingOnBench ? ' is-dimmed' : ''}`}
+        >
           <button
             type="button"
             className={`action-btn action-btn-sprint${sprintPressed ? ' is-pressed' : ''}`}
@@ -773,6 +816,20 @@ export function TouchControls({
                 </span>
               </button>
             ))}
+
+          {/* 5-F2: 車・バイク乗車中のクラクションボタン（歩行者・ハトへの合図、H キー併設） */}
+          {isVehicleMode && !isBicycle && (
+            <button
+              type="button"
+              className="drive-horn-btn"
+              onPointerDown={handleHornDown}
+              aria-label="クラクションを鳴らす"
+            >
+              <span className="drive-horn-icon" aria-hidden="true">📣</span>
+              <span className="drive-horn-label">クラクション</span>
+              <span className="drive-horn-key">H</span>
+            </button>
+          )}
 
           {/* 3-C / 5-B / 5-F1: 乗車中のみ画面右下（ペダルUIの上）にデジタル速度計・ギア・（無敵車両除く）車両耐久度インジケーター */}
           {isVehicleMode && (
