@@ -49,6 +49,33 @@ export const EXPANDED_BENCH_PLACEMENTS: readonly BenchPlacement[] = [
   { id: 'bench_plaza_e2', x: 26.2, z: 112.5, yaw: -Math.PI / 2 },
 ];
 
+export interface ExpandedLampPlacement {
+  x: number;
+  z: number;
+  /** 設置面の視覚Y座標（公園芝生 0.007 / 駅前広場タイル 0.002） */
+  surfaceY: number;
+}
+
+/** 公園8基 ＋ 駅前広場6基 = 計14基の夜間グローブ灯配置座標（PHASE 5-G4b 接地影と共有） */
+export const EXPANDED_LAMP_PLACEMENTS: readonly ExpandedLampPlacement[] = [
+  // 公園内8基（芝生 Y=0.007）
+  { x: PARK_CX - 7.4, z: PARK_CZ - 7.4, surfaceY: 0.007 },
+  { x: PARK_CX + 7.4, z: PARK_CZ - 7.4, surfaceY: 0.007 },
+  { x: PARK_CX - 7.4, z: PARK_CZ + 7.4, surfaceY: 0.007 },
+  { x: PARK_CX + 7.4, z: PARK_CZ + 7.4, surfaceY: 0.007 },
+  { x: 26, z: PARK_CZ - 3.2, surfaceY: 0.007 },
+  { x: 84, z: PARK_CZ + 3.2, surfaceY: 0.007 },
+  { x: 34, z: CITY_METRICS.parkBounds.minZ + 6.5, surfaceY: 0.007 },
+  { x: 76, z: CITY_METRICS.parkBounds.maxZ - 6.5, surfaceY: 0.007 },
+  // 駅前ロータリー広場6基（広場タイル Y=0.002）
+  { x: -23.5, z: 91, surfaceY: 0.002 },
+  { x: -23.5, z: 117, surfaceY: 0.002 },
+  { x: 23.5, z: 91, surfaceY: 0.002 },
+  { x: 23.5, z: 117, surfaceY: 0.002 },
+  { x: -34, z: 86, surfaceY: 0.002 },
+  { x: 34, z: 86, surfaceY: 0.002 },
+];
+
 interface FenceSegmentSpec {
   id: string;
   x0: number;
@@ -684,24 +711,6 @@ export function buildExpandedWorld(
   // =========================================================================
   // 6. 公園・駅前広場の夜間グローブ灯（InstancedMesh ＋ 加算ハロー）
   // =========================================================================
-  const lampPositions: ReadonlyArray<[number, number]> = [
-    // 公園内8基
-    [parkCx - 7.4, parkCz - 7.4],
-    [parkCx + 7.4, parkCz - 7.4],
-    [parkCx - 7.4, parkCz + 7.4],
-    [parkCx + 7.4, parkCz + 7.4],
-    [26, parkCz - 3.2],
-    [84, parkCz + 3.2],
-    [34, parkB.minZ + 6.5],
-    [76, parkB.maxZ - 6.5],
-    // 駅前ロータリー広場6基
-    [-23.5, 91],
-    [-23.5, 117],
-    [23.5, 91],
-    [23.5, 117],
-    [-34, 86],
-    [34, 86],
-  ];
   const parkLampGlobeMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xf0ebe2,
@@ -737,16 +746,16 @@ export function buildExpandedWorld(
   const poleInst = new THREE.InstancedMesh(
     parkLampPoleGeo,
     steelDarkMat,
-    lampPositions.length,
+    EXPANDED_LAMP_PLACEMENTS.length,
   );
   const globeInst = new THREE.InstancedMesh(
     parkLampGlobeGeo,
     parkLampGlobeMat,
-    lampPositions.length,
+    EXPANDED_LAMP_PLACEMENTS.length,
   );
   const dummy = new THREE.Object3D();
-  for (let i = 0; i < lampPositions.length; i += 1) {
-    const [lx, lz] = lampPositions[i];
+  for (let i = 0; i < EXPANDED_LAMP_PLACEMENTS.length; i += 1) {
+    const { x: lx, z: lz } = EXPANDED_LAMP_PLACEMENTS[i];
     dummy.position.set(lx, 1.6, lz);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);

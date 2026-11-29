@@ -26,6 +26,10 @@ import { buildG2bOptimizedGlbGrass } from '../world/vegetationSystem';
 import { buildWestNewTown } from '../world/westNewTown';
 import { buildEastJapanStreet } from '../world/eastJapanStreet';
 import { createSharedPbrTextures } from '../world/sharedPbrTextures';
+import {
+  buildGroundDetails,
+  type GroundDetailsHandle,
+} from '../world/groundDetails';
 import { DogSystem } from '../world/dogSystem';
 import {
   WildlifeSystem,
@@ -599,6 +603,9 @@ export function startGameEngine(
     cityEnv.pavementMaterial,
   );
 
+  // 5-G4b: ベイク接地影（AOデカール）＆路面・歩道ディテール（L字側溝・マンホール・点字ブロック）参照
+  let groundDetails: GroundDetailsHandle | null = null;
+
   // 1-D: 承認済み単体 GLB モデルの街区配置 & OBB コライダー構築
   const cityBuilder = buildJapaneseCity(
     scene,
@@ -612,6 +619,9 @@ export function startGameEngine(
       weatherController?.registerVehicleObject(vehicleRoot);
     },
     sharedPbr,
+    (footprint) => {
+      groundDetails?.updateDynamicAo(footprint);
+    },
   );
 
   // 5-C1: 警察手配・追跡AI・逃走＆確保システム（既存パトカー GLB のジオメトリ＆マテリアルを cityBuilder と完全共有）
@@ -683,6 +693,14 @@ export function startGameEngine(
       'props',
     ),
   );
+  // 5-G4b: ベイク接地影（AOデカール）＋L字側溝＋日本式マンホール＋黄色点字ブロック（5 DC / castShadow 0 / コライダー 0）
+  groundDetails = buildGroundDetails(scene, maxAnisotropy, {
+    sharedPbr,
+    propAoAnchors: japaneseProps.getPropAoAnchors(),
+  });
+  for (const roadDetailMat of groundDetails.getWettableMaterials()) {
+    weatherController.registerExtraRoadMaterial(roadDetailMat);
+  }
   // 5-G2: 既存エリアのGLB差し替え＆景観リアル化（ベンチ・公園遊具・ガソリンスタンド・遠景ビル群・道路小物抜粋）
   const g2Enhancements = buildG2GlbEnhancements(
     scene,
@@ -1781,6 +1799,10 @@ export function startGameEngine(
       cityBuilder.setNightFactor(nightFactor);
       expandedWorld.setNightFactor(nightFactor);
       japaneseProps.setNightFactor(nightFactor);
+      groundDetails?.setLightingState(
+        nightFactor,
+        weatherController?.getRainAmount() ?? 0,
+      );
       g2Enhancements.setNightFactor(nightFactor);
       westNewTown.setNightFactor(nightFactor);
       eastJapanStreet.setNightFactor(nightFactor);
@@ -2181,6 +2203,8 @@ export function startGameEngine(
       westNewTown.dispose();
       g2bGrass.dispose();
       g2Enhancements.dispose();
+      groundDetails?.dispose();
+      groundDetails = null;
       japaneseProps.dispose();
       expandedWorld.dispose();
       cityBuilder.dispose();

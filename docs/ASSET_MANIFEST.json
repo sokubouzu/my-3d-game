@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.17.0",
-  "taskId": "5-G4a",
+  "schemaVersion": "1.18.0",
+  "taskId": "5-G4b",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 66,
@@ -398,6 +398,53 @@
         "innerCityBuildings": "Applied shared 512px micro-concrete normalMap (normalScale=0.28) to non-glass/non-metal walls lacking normalMap/roughnessMap; roughness>=0.74 (floor>=0.72), envMapIntensity=0.75..0.90",
         "roadMarkings": "Applied shared 256px thermoplastic worn paint albedo + RG8 roughness across inner city, outer ring, rotary, and east/west connectors with width/length UV orientation",
         "curbAndGrounds": "Applied 512px curb concrete PBR (1m joints + lower rain grime, sidewalkHeight=0.12 unchanged) and 512px shared normal/roughness + low-frequency mottling + dual-frequency UVs to parkPathMat, plazaTileMat, outskirtsMat"
+      }
+    },
+    "groundDetails5G4b": {
+      "module": "src/world/groundDetails.ts",
+      "purelyVisualLayer": true,
+      "additionalColliders": 0,
+      "additionalCastShadowCount": 0,
+      "totalAdditionalDrawCalls": 5,
+      "totalInstances": 814,
+      "estimatedNetVramBaseMB": 1.47,
+      "estimatedNetVramWithMipmapsMB": 1.96,
+      "zFightingProtection": "polygonOffset (-1..-2) + stratified surface Y offsets avoiding overlap with road asphalt, sidewalks, park lawn, and road markings",
+      "nightAndWeatherIntegration": "AO decals use unlit MeshBasicMaterial (depthWrite=false, fog=true) with dynamic day/sunset/night/rain opacity attenuation; gutter/manhole/tactile materials registered to WeatherController.registerExtraRoadMaterial",
+      "layers": {
+        "bakedAoRectDecals": {
+          "drawCalls": 1,
+          "instances": 54,
+          "texture": "128x128 RGBA8 soft rounded-rect SDF (0.083 MB w/ mip)",
+          "targets": "20 city GLB buildings (dynamically synced to exact loaded core footprints via cityBuilder onAssetPlaced), 13 vending machines (3 paired + 10 shared GLB), 14 park/plaza benches, 4 park playground facilities, station pavilion, 2 bus shelters"
+        },
+        "bakedAoRadialDecals": {
+          "drawCalls": 1,
+          "instances": 108,
+          "texture": "128x128 RGBA8 soft radial falloff (0.083 MB w/ mip)",
+          "targets": "34 street lights, 4 intersection traffic light poles, 32 road signs (16 main + 16 chevrons), 14 shop sign poles, 14 park/plaza globe lamps, 4 G2 double street lamps, 5 station canopy columns, 1 park fountain base"
+        },
+        "lShapedCurbGutters": {
+          "drawCalls": 1,
+          "instances": 340,
+          "textures": "512x128 RGBA8 precast concrete L-gutter + galvanized storm drain grating (0.333 MB w/ mip) + 256x64 RG8 roughnessMap (0.042 MB w/ mip) + reused 5-G4a archConcreteNormalMap (0 MB)",
+          "coverage": "Inner 4 blocks (±11.2..±79.8m, Y=0.005 below Y=0.012 road markings), extended N/W/E arms (±80.2..±120.8m, Y=0.011 below Y=0.018 markings), outer ring straights (±92m, Y=0.011); excludes crosswalks, corners, W/E connectors, park gates, gas station driveway"
+        },
+        "japaneseManholes": {
+          "drawCalls": 1,
+          "instances": 30,
+          "geometry": "CircleGeometry(0.40, 20) opaque disk",
+          "textures": "256x256 RGBA8 cast-iron albedo (0.333 MB w/ mip) + 256x256 RGBA8 normalMap (0.333 MB w/ mip) + 128x128 RG8 roughnessMap (0.042 MB w/ mip)",
+          "placement": "12 inner city roads (Y=0.007), 6 extended arms (Y=0.013), 8 outer ring lanes (Y=0.013), 4 station rotary lanes (Y=0.016)"
+        },
+        "yellowTactilePaving": {
+          "drawCalls": 1,
+          "instances": 282,
+          "jis30cmBlockEquivalent": 564,
+          "breakdown": "110 warning dot (点状) instances + 172 guiding line (線状) instances switched in 1 InstancedMesh via InstancedBufferAttribute aTactileHalf",
+          "textures": "256x256 RGBA8 JIS T 9251 dot/line atlas (0.333 MB w/ mip) + 256x256 RGBA8 normalMap (0.333 MB w/ mip) + 128x128 RG8 roughnessMap (0.042 MB w/ mip)",
+          "placement": "Central 4 crosswalks + 4 corner lead-ins (Y=0.126), outer 4 T-junctions + rotary north + W/E connector crosswalks (Y=0.010), continuous station entrance -> west/north plaza promenade -> east north/south bus shelter boarding pads (Y=0.010)"
+        }
       }
     }
   },

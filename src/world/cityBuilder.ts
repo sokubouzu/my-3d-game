@@ -17,6 +17,17 @@ export interface CityBuildProgress {
   colliderCount: number;
 }
 
+export interface PlacedAssetFootprint {
+  instanceId: string;
+  category: CityAssetPlacement['category'];
+  cx: number;
+  cz: number;
+  width: number;
+  depth: number;
+  rotationY: number;
+  groundY: number;
+}
+
 export interface CityBuilderHandle {
   group: THREE.Group;
   getSharedTemplate: (
@@ -53,6 +64,7 @@ export function buildJapaneseCity(
   onProgress?: (progress: CityBuildProgress) => void,
   onVehicleTemplateLoaded?: (root: THREE.Object3D) => void,
   sharedPbr?: SharedPbrTexturePack,
+  onAssetPlaced?: (footprint: PlacedAssetFootprint) => void,
 ): CityBuilderHandle {
   const cityGroup = new THREE.Group();
   cityGroup.name = 'JapaneseCityRoot';
@@ -261,6 +273,7 @@ export function buildJapaneseCity(
         cityGroup,
         collisionWorld,
         registeredColliderIds,
+        onAssetPlaced,
       );
       loadedCount += 1;
     } catch (err: unknown) {
@@ -376,6 +389,7 @@ function normalizeAndAttachModel(
   parentGroup: THREE.Group,
   collisionWorld: CollisionWorld,
   registeredColliderIds: Set<string>,
+  onAssetPlaced?: (footprint: PlacedAssetFootprint) => void,
 ): void {
   model.position.set(0, 0, 0);
   model.rotation.set(0, 0, 0);
@@ -473,6 +487,11 @@ function normalizeAndAttachModel(
   }
 
   // 修正後の実測サイズで OBB コライダーを完全同期
+  let primaryCx = placement.x;
+  let primaryCz = placement.z;
+  let primaryW = scaledSize.x;
+  let primaryD = scaledSize.z;
+
   if (placement.hasCollision) {
     if (placement.localColliders && placement.localColliders.length > 0) {
       // 暫定1ボックスコライダーを外し、建物本体・塀のみの分割構造 OBB へ差し替え
@@ -483,7 +502,8 @@ function normalizeAndAttachModel(
       const sinY = Math.sin(placement.rotationY);
       const minColY = Math.max(0, targetGroundY - 0.1);
 
-      for (const lc of placement.localColliders) {
+      for (let i = 0; i < placement.localColliders.length; i += 1) {
+        const lc = placement.localColliders[i];
         const rcx = (lc.minX + lc.maxX) * 0.5;
         const rcz = (lc.minZ + lc.maxZ) * 0.5;
         const lx = rcx * scale - scaledCenter.x;
@@ -508,6 +528,13 @@ function normalizeAndAttachModel(
           maxColY,
         );
         registeredColliderIds.add(subId);
+
+        if (i === 0) {
+          primaryCx = wx;
+          primaryCz = wz;
+          primaryW = w;
+          primaryD = d;
+        }
       }
     } else {
       const shrink = placement.colliderShrink ?? 0.92;
@@ -524,4 +551,15 @@ function normalizeAndAttachModel(
       registeredColliderIds.add(placement.instanceId);
     }
   }
+
+  onAssetPlaced?.({
+    instanceId: placement.instanceId,
+    category: placement.category,
+    cx: primaryCx,
+    cz: primaryCz,
+    width: primaryW,
+    depth: primaryD,
+    rotationY: placement.rotationY,
+    groundY: targetGroundY,
+  });
 }

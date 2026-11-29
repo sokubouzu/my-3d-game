@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CITY_METRICS, type CollisionWorld } from './collisionWorld';
 
-interface StreetLightPlacement {
+export interface StreetLightPlacement {
   id: string;
   x: number;
   z: number;
@@ -26,7 +26,7 @@ const RING_CORNER_POST =
  * 支柱・ベース・アーム・灯具・発光レンズ・路面ライトプールを InstancedMesh で一括描画し、
  * M1 iPad Air で 60FPS を維持したまま外周ループ夜間走行を美しく照らす。
  */
-const STREET_LIGHT_PLACEMENTS: readonly StreetLightPlacement[] = [
+export const STREET_LIGHT_PLACEMENTS: readonly StreetLightPlacement[] = [
   // 内側市街地：北側通り (Z < 0)
   { id: 'street_light_n1', x: -6.45, z: -18, baseY: SW_Y, yaw: 0 },
   { id: 'street_light_n2', x: 6.45, z: -28, baseY: SW_Y, yaw: Math.PI },

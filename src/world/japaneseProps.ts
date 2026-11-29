@@ -9,10 +9,32 @@ import {
   type VegetationTreePlacement,
 } from './vegetationSystem';
 
+export interface PropAoAnchorSpecs {
+  vendingMachines: ReadonlyArray<{
+    id: string;
+    x: number;
+    z: number;
+    yaw: number;
+    baseY: number;
+  }>;
+  signPoles: ReadonlyArray<{
+    x: number;
+    z: number;
+    baseY: number;
+    radius: number;
+  }>;
+  roadSigns: ReadonlyArray<{
+    x: number;
+    z: number;
+    baseY: number;
+  }>;
+}
+
 export interface JapanesePropsHandle {
   group: THREE.Group;
   getTreePlacements: () => readonly VegetationTreePlacement[];
   getVegetationMaterials: () => readonly THREE.MeshStandardMaterial[];
+  getPropAoAnchors: () => PropAoAnchorSpecs;
   setNightFactor: (factor: number) => void;
   dispose: () => void;
 }
@@ -566,10 +588,51 @@ export function buildJapaneseStreetProps(
 
   setNightFactor(0);
 
+  // PHASE 5-G4b: 接地影(AOデカール)配置用の単一ソース座標スナップショット
+  const signPoleAnchors: Array<{ x: number; z: number; baseY: number; radius: number }> = [];
+  for (const s of shopSigns) {
+    if (s.style === 'pylon') {
+      signPoleAnchors.push({
+        x: s.x - Math.sin(s.yaw) * 0.58,
+        z: s.z - Math.cos(s.yaw) * 0.58,
+        baseY: s.baseY,
+        radius: 0.52,
+      });
+    } else {
+      const cosY = Math.cos(s.yaw);
+      const sinY = Math.sin(s.yaw);
+      for (const lx of [-2.0, 2.0]) {
+        signPoleAnchors.push({
+          x: s.x + lx * cosY,
+          z: s.z - lx * sinY,
+          baseY: s.baseY,
+          radius: 0.45,
+        });
+      }
+    }
+  }
+
+  const propAoAnchors: PropAoAnchorSpecs = {
+    vendingMachines: vendingSpecs.map((v) => ({
+      id: v.id,
+      x: v.x,
+      z: v.z,
+      yaw: v.yaw,
+      baseY: v.baseY,
+    })),
+    signPoles: signPoleAnchors,
+    roadSigns: roadSigns.map((r) => ({
+      x: r.x,
+      z: r.z,
+      baseY: r.baseY,
+    })),
+  };
+
   return {
     group: root,
     getTreePlacements: () => trees,
     getVegetationMaterials: () => realisticTrees.vegetationMaterials,
+    getPropAoAnchors: () => propAoAnchors,
     setNightFactor,
     dispose: () => {
       isDisposed = true;
