@@ -133,3 +133,33 @@ export interface PolicePursuitUpdateInput {
   activeVehicleId: string | null;
   otherObstacles: readonly TrafficObstacle[];
 }
+
+/**
+ * PHASE 5-C2: 逮捕・パトカー連行シネマティックの進行フェーズ。
+ * - inactive: 通常プレイ中
+ * - pullover: ① 確保・パトカー横付け停車＆強制降車 (0.0〜1.5s)
+ * - escort: ② 警官による連行〜パトカー後部座席へ乗車 (1.5〜4.5s)
+ * - departure: ③ ドア閉鎖音・赤色灯＆サイレン連行発進 (4.5〜6.5s)
+ * - result: ④ 暗転・罰金リザルト画面表示 (6.5s〜、タップ/キーで続行または自動復帰)
+ * - recovering: 安全歩道へ復帰＆フェードイン (約0.45s)
+ */
+export type ArrestCinematicStage =
+  | 'inactive'
+  | 'pullover'
+  | 'escort'
+  | 'departure'
+  | 'result'
+  | 'recovering';
+
+export interface ArrestCinematicStatusSnapshot {
+  active: boolean;
+  stage: ArrestCinematicStage;
+  elapsedSec: number;
+  letterbox01: number;
+  fadeBlack01: number;
+  showResult: boolean;
+  canSkipResult: boolean;
+  resultAutoContinueSec: number;
+  context: PoliceArrestContext | null;
+}
+

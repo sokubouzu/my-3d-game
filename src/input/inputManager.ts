@@ -223,6 +223,23 @@ export class InputManager {
     this.lookDeltaY += dy;
   }
 
+  /** PHASE 5-C2: シネマティック演出突入・解除時に残留入力をすべて安全クリアする */
+  public clearAllInputs(): void {
+    this.keysPressed.clear();
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchSprint = false;
+    this.jumpQueued = false;
+    this.interactQueued = false;
+    this.touchVehicleSteer = 0;
+    this.touchVehicleThrottle = 0;
+    this.touchVehicleBrake = 0;
+    this.lookDeltaX = 0;
+    this.lookDeltaY = 0;
+    this.zoomDelta = 0;
+    this.isMouseDragging = false;
+  }
+
   /** 現フレームの入力スナップショットを取得し、消費型イベントをリセット */
   public consumeSnapshot(): InputSnapshot {
     let keyX = 0;

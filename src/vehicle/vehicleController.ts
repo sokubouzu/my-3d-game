@@ -489,6 +489,18 @@ export class VehicleController {
     this.reverseHoldTimer = 0;
   }
 
+  /** PHASE 5-C2: 連行シネマティック中に発火カウントダウン車両が誤爆しないよう安全に鎮火保護する */
+  public extinguishForCinematic(): void {
+    this.stopImmediately();
+    this.pendingImpact = null;
+    if (this.damageState === 'burning') {
+      this.damageState = 'heavy';
+      this.hp = Math.max(22, this.hp);
+      this.burnTimer = 0;
+      this.fireBeepTimer = 0;
+    }
+  }
+
   private resetBlastTransform(): void {
     this.blastHopY = 0;
     this.blastHopVelY = 0;

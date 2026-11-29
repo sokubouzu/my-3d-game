@@ -588,6 +588,61 @@ export class PoliceCruiser {
     this.syncTransformAndCollider();
   }
 
+  /**
+   * PHASE 5-C2: 連行シネマティック演出中に確保パトカーの位置・向き・車輪・回転灯を直接駆動する。
+   * - castShadow は一切追加せず既存の軽量メッシュ＆共有ライトのみを使用。
+   */
+  public setCinematicPose(
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    speedMs: number,
+    steerAngleRad: number,
+    dt: number,
+    strobeIntensity: 'idle' | 'normal' | 'intense',
+    nightFactor: number,
+    keepCollider = false,
+  ): void {
+    if (!this.active) {
+      this.active = true;
+    }
+    const clampedDt = Math.min(Math.max(dt, 0), 0.05);
+    this.x = x;
+    this.y = Math.max(0, y);
+    this.z = z;
+    this.yaw = normalizeAngle(yaw);
+    this.speed = speedMs;
+    this.steerAngle = Math.max(-MAX_STEER_ANGLE, Math.min(MAX_STEER_ANGLE, steerAngleRad));
+    this.root.visible = true;
+
+    const strobeRateMul =
+      strobeIntensity === 'intense' ? 1.75 : strobeIntensity === 'normal' ? 1.0 : 0.72;
+    this.updateEmergencyLights(
+      clampedDt * strobeRateMul,
+      strobeIntensity !== 'idle',
+      nightFactor,
+    );
+    this.spinWheels(speedMs * clampedDt);
+    this.root.position.set(this.x, this.y, this.z);
+    this.root.rotation.set(0, this.yaw, 0);
+
+    if (keepCollider) {
+      this.syncTransformAndCollider();
+    } else {
+      this.collisionWorld.removeCollider(this.id);
+    }
+  }
+
+  /** PHASE 5-C2: 演出スペースに干渉する僚機パトカーの視認性を安全に制御する */
+  public setCinematicVisible(visible: boolean): void {
+    if (!this.active) return;
+    this.root.visible = visible;
+    if (!visible) {
+      this.collisionWorld.removeCollider(this.id);
+    }
+  }
+
   public update(params: PoliceCruiserUpdateParams): void {
     if (!this.active || params.dt <= 0) return;
 

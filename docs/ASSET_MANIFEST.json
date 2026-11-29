@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.13.0",
-  "taskId": "5-C1",
+  "schemaVersion": "1.14.0",
+  "taskId": "5-C2",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 65,
@@ -199,6 +199,24 @@
       },
       "castShadow": false,
       "sharedSirenPointLightCount": 1,
+      "estimatedNetGlbVramIncreaseMB": 0.0
+    },
+    "arrestCinematic5C2": {
+      "sharedOfficerGlbPath": "public/assets/pedestrians/suit_male.glb",
+      "sharedOfficerSource": "PedestrianManager.getOfficerTemplate (cached Quaternius CC0 suit_male)",
+      "officerPooledInstances": 1,
+      "uniformAccessories": [
+        "peaked_police_cap",
+        "gold_chest_badge",
+        "rank_bar",
+        "shoulder_radio"
+      ],
+      "castShadow": false,
+      "additionalPointLights": 0,
+      "proceduralSfxAdded": [
+        "playCarDoorClose",
+        "playPoliceDeparture"
+      ],
       "estimatedNetGlbVramIncreaseMB": 0.0
     }
   },

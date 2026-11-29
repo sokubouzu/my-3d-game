@@ -111,6 +111,26 @@ export class ThirdPersonCamera {
     this.manualLookIdleTime = 99;
   }
 
+  /** PHASE 5-C2: シネマティック終了後の街復帰時にカメラをプレイヤー背後へ即座にスナップ復元する */
+  public snapToTarget(
+    playerPosition: THREE.Vector3,
+    targetYaw: number,
+    groundHeight = 0,
+  ): void {
+    this.alignBehind(targetYaw);
+    this.shakeIntensity = 0;
+    this.currentTarget.set(
+      playerPosition.x,
+      playerPosition.y + this.targetHeight,
+      playerPosition.z,
+    );
+    this.desiredTarget.copy(this.currentTarget);
+    this.currentActualDistance = this.distance;
+    this.initialized = true;
+    const minCamY = groundHeight + 0.35;
+    this.applyCameraWithOcclusion(0.016, this.distance, minCamY, 0.75, undefined);
+  }
+
   /** タッチドラッグ・マウス移動によるカメラ回転を適用 */
   public applyLookDelta(dx: number, dy: number): void {
     if (dx !== 0 || dy !== 0) {

@@ -1392,6 +1392,169 @@ export class SoundManager {
   }
 
   /**
+   * PHASE 5-C2: パトカー後部ドアが重く閉まるリアル効果音（Web Audio 手続き型合成）。
+   * 重い鉄扉の低域衝撃＋ゴムパッキン圧縮ノイズ＋金属ラッチの「ガチャッ」を合成する。
+   */
+  public playCarDoorClose(): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    // 1. 金属ラッチ噛み込み（「カチャッ」先行アタック）
+    if (this.whiteNoiseBuffer) {
+      const latchSrc = ctx.createBufferSource();
+      latchSrc.buffer = this.whiteNoiseBuffer;
+      const latchBp = ctx.createBiquadFilter();
+      latchBp.type = 'bandpass';
+      latchBp.frequency.setValueAtTime(2450, now);
+      latchBp.Q.setValueAtTime(3.6, now);
+      const latchGain = ctx.createGain();
+      latchGain.gain.setValueAtTime(0.0001, now);
+      latchGain.gain.linearRampToValueAtTime(0.32, now + 0.004);
+      latchGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.042);
+      latchSrc.connect(latchBp);
+      latchBp.connect(latchGain);
+      latchGain.connect(this.masterGain);
+      latchSrc.start(now, 0.08, 0.055);
+    }
+
+    // 2. 重いドアパネルの低域ボディ衝撃（「バタン！」148Hz -> 44Hz）
+    const thumpOsc = ctx.createOscillator();
+    thumpOsc.type = 'triangle';
+    thumpOsc.frequency.setValueAtTime(148, now + 0.014);
+    thumpOsc.frequency.exponentialRampToValueAtTime(44, now + 0.16);
+    const thumpGain = ctx.createGain();
+    thumpGain.gain.setValueAtTime(0.0001, now + 0.012);
+    thumpGain.gain.linearRampToValueAtTime(0.76, now + 0.02);
+    thumpGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+    thumpOsc.connect(thumpGain);
+    thumpGain.connect(this.masterGain);
+    thumpOsc.start(now + 0.012);
+    thumpOsc.stop(now + 0.24);
+
+    // 3. サブ低音の車室密閉圧（88Hz -> 32Hz）
+    const subOsc = ctx.createOscillator();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(88, now + 0.014);
+    subOsc.frequency.exponentialRampToValueAtTime(32, now + 0.19);
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.0001, now + 0.012);
+    subGain.gain.linearRampToValueAtTime(0.62, now + 0.022);
+    subGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+    subOsc.connect(subGain);
+    subGain.connect(this.masterGain);
+    subOsc.start(now + 0.012);
+    subOsc.stop(now + 0.26);
+
+    // 4. ドア枠の密閉ダンプノイズ（ピンクノイズ・ローパス 520Hz -> 120Hz）
+    if (this.pinkNoiseBuffer) {
+      const bodyNoise = ctx.createBufferSource();
+      bodyNoise.buffer = this.pinkNoiseBuffer;
+      const bodyLp = ctx.createBiquadFilter();
+      bodyLp.type = 'lowpass';
+      bodyLp.frequency.setValueAtTime(520, now + 0.014);
+      bodyLp.frequency.exponentialRampToValueAtTime(120, now + 0.19);
+      const bodyNoiseGain = ctx.createGain();
+      bodyNoiseGain.gain.setValueAtTime(0.0001, now + 0.014);
+      bodyNoiseGain.gain.linearRampToValueAtTime(0.46, now + 0.024);
+      bodyNoiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+      bodyNoise.connect(bodyLp);
+      bodyLp.connect(bodyNoiseGain);
+      bodyNoiseGain.connect(this.masterGain);
+      bodyNoise.start(now + 0.014, 0.2, 0.24);
+    }
+
+    // 5. ドアロック確定の短いクリック音（後追い 0.095s）
+    this.scheduleTone(ctx, 'square', 1320, now + 0.095, 0.022, 0.09);
+  }
+
+  /**
+   * PHASE 5-C2: パトカー連行発進時のエンジン加速＆路面離脱音（約 1.8 秒で自然フェードアウト）。
+   */
+  public playPoliceDeparture(): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const dur = 1.85;
+
+    // 重めのセダン V6/V8 エンジン加速スイープ（58Hz -> 136Hz -> ドップラー低下 102Hz）
+    const engOsc1 = ctx.createOscillator();
+    engOsc1.type = 'sawtooth';
+    engOsc1.frequency.setValueAtTime(58, now);
+    engOsc1.frequency.exponentialRampToValueAtTime(138, now + 1.15);
+    engOsc1.frequency.exponentialRampToValueAtTime(104, now + dur);
+
+    const engOsc2 = ctx.createOscillator();
+    engOsc2.type = 'triangle';
+    engOsc2.frequency.setValueAtTime(116, now);
+    engOsc2.frequency.exponentialRampToValueAtTime(274, now + 1.15);
+    engOsc2.frequency.exponentialRampToValueAtTime(206, now + dur);
+
+    const engLp = ctx.createBiquadFilter();
+    engLp.type = 'lowpass';
+    engLp.frequency.setValueAtTime(280, now);
+    engLp.frequency.exponentialRampToValueAtTime(760, now + 0.95);
+    engLp.frequency.exponentialRampToValueAtTime(320, now + dur);
+    engLp.Q.setValueAtTime(1.1, now);
+
+    const engGain = ctx.createGain();
+    engGain.gain.setValueAtTime(0.0001, now);
+    engGain.gain.linearRampToValueAtTime(0.32, now + 0.22);
+    engGain.gain.linearRampToValueAtTime(0.24, now + 1.05);
+    engGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    engOsc1.connect(engLp);
+    engOsc2.connect(engLp);
+    engLp.connect(engGain);
+    engGain.connect(this.masterGain);
+
+    engOsc1.start(now);
+    engOsc2.start(now);
+    engOsc1.stop(now + dur + 0.04);
+    engOsc2.stop(now + dur + 0.04);
+
+    // タイヤが舗装を蹴って走り去るロードノイズ
+    if (this.pinkNoiseBuffer) {
+      const roadSrc = ctx.createBufferSource();
+      roadSrc.buffer = this.pinkNoiseBuffer;
+      const roadBp = ctx.createBiquadFilter();
+      roadBp.type = 'bandpass';
+      roadBp.frequency.setValueAtTime(360, now);
+      roadBp.frequency.exponentialRampToValueAtTime(640, now + 0.9);
+      roadBp.frequency.exponentialRampToValueAtTime(280, now + dur);
+      roadBp.Q.setValueAtTime(0.85, now);
+
+      const roadGain = ctx.createGain();
+      roadGain.gain.setValueAtTime(0.0001, now);
+      roadGain.gain.linearRampToValueAtTime(0.22, now + 0.3);
+      roadGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      roadSrc.connect(roadBp);
+      roadBp.connect(roadGain);
+      roadGain.connect(this.masterGain);
+      roadSrc.start(now, 0.35, dur + 0.05);
+    }
+  }
+
+  /**
    * 5-A: 雨天（RAIN）の間だけノイズフィルタによる軽量な雨音をループ再生し、
    * 他の天候に切り替わったら滑らかにフェードアウトして完全停止する。
    * 既存の iPad WebKit 同期アンロック済み AudioContext・ミュート設定と連動。

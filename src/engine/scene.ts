@@ -59,9 +59,11 @@ import {
   type PedestrianStatus,
 } from '../pedestrians';
 import {
+  ArrestCinematicController,
   POLICE_CRUISER_GLB_URL,
   PoliceSystem,
   WANTED_LEVEL_LABELS,
+  type ArrestCinematicStatusSnapshot,
   type PoliceArrestSequenceHandler,
   type PoliceAudioSnapshot,
   type PoliceStatusSnapshot,
@@ -139,6 +141,7 @@ export interface EngineStatus {
   police: PoliceStatusSnapshot;
   policeAlertMessage: string | null;
   policeAlertTone: 'wanted' | 'arrest' | 'escape' | 'info';
+  arrestCinematic: ArrestCinematicStatusSnapshot;
 }
 
 export interface GameEngineHandle {
@@ -164,6 +167,8 @@ export interface GameEngineHandle {
   ) => void;
   /** PHASE 5-C2 接続口: 連行シネマティック完了後の手配解除＆パトカー撤収 */
   completePoliceArrestResolution: () => void;
+  /** PHASE 5-C2: 罰金リザルト画面からタップ／キーで即座に街復帰へ進む */
+  continueArrestResult: () => void;
   getMinimapSnapshot: (out: MinimapSnapshot) => void;
   unlockAudio: () => void;
   toggleAudioMute: () => boolean;
@@ -297,9 +302,10 @@ export function startGameEngine(
   const coinSystem = new CoinCollectibleSystem(scene, collisionWorld);
   const timeAttackSystem = new TimeAttackSystem(scene);
 
-  // 5-C1: 所持金システム（コイン収集＆逮捕罰金連動、localStorage 永続化）＆警察通知バナー状態
+  // 5-C1 / 5-C2: 所持金システム（コイン収集＆逮捕罰金連動、localStorage 永続化）＆警察追跡・連行シネマティック状態
   const walletSystem = new WalletSystem(coinSystem.getStatus().totalCollected);
   let policeSystem: PoliceSystem | null = null;
+  let arrestCinematic: ArrestCinematicController | null = null;
   let policeAlertMessage: string | null = null;
   let policeAlertTone: 'wanted' | 'arrest' | 'escape' | 'info' = 'info';
   let policeAlertUntilMs = 0;
@@ -513,6 +519,19 @@ export function startGameEngine(
           },
       policeAlertMessage,
       policeAlertTone,
+      arrestCinematic: arrestCinematic
+        ? arrestCinematic.getStatus()
+        : {
+            active: false,
+            stage: 'inactive',
+            elapsedSec: 0,
+            letterbox01: 0,
+            fadeBlack01: 0,
+            showResult: false,
+            canSkipResult: false,
+            resultAutoContinueSec: 0,
+            context: null,
+          },
     });
   };
 
@@ -592,11 +611,13 @@ export function startGameEngine(
       if (controlMode === 'vehicle' && activeVehicle) {
         activeVehicle.stopImmediately();
       }
-      const ctx = ev.context;
-      const fineMsg = ctx.wasShortfall
-        ? `🚔 確保されました！ 罰金 ${formatYen(ctx.fineAmount)}（残高不足のため ${formatYen(ctx.paidAmount)} 精算・残高 ¥0）`
-        : `🚔 確保されました！ 罰金 ${formatYen(ctx.fineAmount)} を精算（手配 ★${ctx.wantedLevel}）`;
-      showPoliceAlert(fineMsg, 'arrest', 5200);
+      if (!ev.handledBySequence) {
+        const ctx = ev.context;
+        const fineMsg = ctx.wasShortfall
+          ? `🚔 確保されました！ 罰金 ${formatYen(ctx.fineAmount)}（残高不足のため ${formatYen(ctx.paidAmount)} 精算・残高 ¥0）`
+          : `🚔 確保されました！ 罰金 ${formatYen(ctx.fineAmount)} を精算（手配 ★${ctx.wantedLevel}）`;
+        showPoliceAlert(fineMsg, 'arrest', 5200);
+      }
       emitStatus();
     }
   });
@@ -756,6 +777,100 @@ export function startGameEngine(
 
   const inputManager = new InputManager(canvas);
 
+  // 5-C2: 逮捕〜パトカー連行シネマティック演出コントローラー（既存キャッシュ済み suit_male.glb を再利用・castShadow 追加なし）
+  if (policeSystem) {
+    arrestCinematic = new ArrestCinematicController(
+      scene,
+      collisionWorld,
+      policeSystem,
+      () => pedestrianManager.getOfficerTemplate(),
+    );
+    policeSystem.setArrestSequenceHandler((context) => {
+      if (isDisposed || !arrestCinematic || arrestCinematic.isActive()) {
+        return 'default';
+      }
+
+      // エッジケース保護: 入力クリア・タイムアタック中断・車両発火鎮火＆完全停止・既存バナー消去
+      inputManager.clearAllInputs();
+      if (timeAttackSystem.isRunning()) {
+        timeAttackSystem.abort();
+      }
+      timeAttackSystem.dismissResult();
+      for (let i = 0; i < vehicleControllers.length; i += 1) {
+        vehicleControllers[i].extinguishForCinematic();
+      }
+      vehicleAudioFrame.isDriving = false;
+      vehicleAudioFrame.speedKmh = 0;
+      vehicleAudioFrame.throttle = 0;
+      vehicleAudioFrame.brake = 0;
+      vehicleAudioFrame.handbrake = false;
+      vehicleAudioFrame.isReversing = false;
+      soundManager.updateVehicleAudio(vehicleAudioFrame);
+      soundManager.updateFootsteps(0, false, 0, false);
+      policeAlertMessage = null;
+      vehicleAlertMessage = null;
+
+      const started = arrestCinematic.start(context, camera, {
+        forceDismountPlayer: (standX, standY, standZ, standYaw) => {
+          if (controlMode === 'vehicle' && activeVehicle && playerController) {
+            const wasBike = activeVehicle.getType() === 'bike';
+            activeVehicle.setOccupied(false);
+            activeVehicle.stopImmediately();
+            activeVehicle = null;
+            if (wasBike) {
+              playerController.exitBikeRide(scene, standX, standY, standZ, standYaw);
+            } else {
+              playerController.teleportTo(standX, standY, standZ, standYaw);
+              playerController.setVisible(true);
+            }
+            playerController.getPosition(playerPos);
+            controlMode = 'foot';
+            canEnterVehicle = false;
+            canExitVehicle = false;
+            nearbyVehicle = null;
+            emitStatus();
+          }
+        },
+        executeSafeRelease: (x, y, z, yaw) => {
+          // 暗転中に安全歩道へ徒歩復帰・手配解除・パトカー撤収・カメラ背後復元を一括実行
+          if (controlMode === 'vehicle' && activeVehicle) {
+            const wasBike = activeVehicle.getType() === 'bike';
+            activeVehicle.setOccupied(false);
+            activeVehicle.stopImmediately();
+            activeVehicle = null;
+            if (wasBike && playerController) {
+              playerController.exitBikeRide(scene, x, y, z, yaw);
+            }
+          }
+          controlMode = 'foot';
+          canEnterVehicle = false;
+          canExitVehicle = false;
+          nearbyVehicle = null;
+          if (playerController) {
+            playerController.teleportTo(x, y, z, yaw);
+            playerController.setVisible(true);
+            playerController.getPosition(playerPos);
+            focusPos.copy(playerPos);
+            tpsCamera.snapToTarget(playerPos, yaw, y);
+          }
+          policeSystem?.completeArrestResolution();
+          inputManager.clearAllInputs();
+          emitStatus();
+        },
+        onSequenceFullyFinished: () => {
+          inputManager.clearAllInputs();
+          emitStatus();
+        },
+      });
+
+      if (started) {
+        emitStatus();
+        return 'handled';
+      }
+      return 'default';
+    });
+  }
+
   // 初期カメラ位置を中央交差点のプレイヤー位置に合わせる
   tpsCamera.update(0.016, playerPos, collisionWorld.getGroundHeight(0, 0));
 
@@ -815,10 +930,45 @@ export function startGameEngine(
     lastFrameTime = now;
 
     const input = inputManager.consumeSnapshot();
+    let modeOrPromptChanged = false;
+    const isArrestCinematicActive = arrestCinematic?.isActive() ?? false;
+
+    if (isArrestCinematicActive && arrestCinematic) {
+      // 5-C2: 逮捕・連行シネマティック中（入力ロック・AI交通＆爆発＆タイムアタック安全停止）
+      vehicleAudioFrame.isDriving = false;
+      vehicleAudioFrame.speedKmh = 0;
+      vehicleAudioFrame.throttle = 0;
+      vehicleAudioFrame.brake = 0;
+      vehicleAudioFrame.handbrake = false;
+      vehicleAudioFrame.isReversing = false;
+      soundManager.updateVehicleAudio(vehicleAudioFrame);
+
+      damageEffects.update(dt, currentDpr);
+      trafficLights.update(dt);
+
+      const prevStage = arrestCinematic.getStage();
+      arrestCinematic.update({
+        dt,
+        camera,
+        nightFactor: timeOfDayController?.getNightFactor() ?? 0,
+        playerController,
+        soundManager,
+        focusPosOut: focusPos,
+      });
+      const curStage = arrestCinematic.getStage();
+      if (curStage === 'recovering') {
+        if (playerController) {
+          playerController.getPosition(playerPos);
+          playerController.updateRidingAnimation(dt);
+          focusPos.copy(playerPos);
+        }
+      }
+      if (curStage !== prevStage) {
+        modeOrPromptChanged = true;
+      }
+    } else {
     tpsCamera.applyLookDelta(input.lookDeltaX, input.lookDeltaY);
     tpsCamera.applyZoomDelta(input.zoomDelta);
-
-    let modeOrPromptChanged = false;
 
     // 2-B3 / 2-C: 徒歩 <-> 運転の乗降・車両乗換（E/F キーまたはタッチボタン）
     if (input.interactPressed && playerController) {
@@ -1308,6 +1458,7 @@ export function startGameEngine(
       }
       modeOrPromptChanged = true;
     }
+    } // end if (!isArrestCinematicActive)
 
     // 3-G / 5-A: 天候・時間帯トランジション・雨粒・濡れた路面・街灯・信号・建物窓・車両ライト更新
     if (timeOfDayController) {
@@ -1336,6 +1487,7 @@ export function startGameEngine(
       }
 
       if (
+        !isArrestCinematicActive &&
         controlMode === 'vehicle' &&
         activeVehicle &&
         headlightFactor > 0.01
@@ -1415,11 +1567,14 @@ export function startGameEngine(
       }
     }
 
-    const hudInterval = timeAttackSystem.isRunning()
-      ? 75
-      : controlMode === 'vehicle' || (policeSystem?.getWantedLevel() ?? 0) > 0
-        ? 100
-        : 250;
+    const hudInterval =
+      arrestCinematic?.isActive()
+        ? 33
+        : timeAttackSystem.isRunning()
+          ? 75
+          : controlMode === 'vehicle' || (policeSystem?.getWantedLevel() ?? 0) > 0
+            ? 100
+            : 250;
     if (modeOrPromptChanged || now - lastHudUpdateTime >= hudInterval) {
       lastHudUpdateTime = now;
       emitStatus();
@@ -1567,6 +1722,11 @@ export function startGameEngine(
       policeSystem?.completeArrestResolution();
       emitStatus();
     },
+    continueArrestResult: () => {
+      if (arrestCinematic?.continueFromResult()) {
+        emitStatus();
+      }
+    },
     getMinimapSnapshot: (out: MinimapSnapshot) => {
       if (controlMode === 'vehicle' && activeVehicle) {
         activeVehicle.getPosition(minimapPosScratch);
@@ -1652,6 +1812,8 @@ export function startGameEngine(
       damageEffects.dispose();
       coinSystem.dispose();
       timeAttackSystem.dispose();
+      arrestCinematic?.dispose();
+      arrestCinematic = null;
       policeSystem?.dispose();
       policeSystem = null;
       pedestrianManager.dispose();

@@ -106,6 +106,17 @@ const INITIAL_STATUS: EngineStatus = {
   },
   policeAlertMessage: null,
   policeAlertTone: 'info',
+  arrestCinematic: {
+    active: false,
+    stage: 'inactive',
+    elapsedSec: 0,
+    letterbox01: 0,
+    fadeBlack01: 0,
+    showResult: false,
+    canSkipResult: false,
+    resultAutoContinueSec: 0,
+    context: null,
+  },
 };
 
 export function App() {
@@ -222,6 +233,29 @@ export function App() {
     engineRef.current?.recoverActiveVehicle();
   }, []);
 
+  const handleContinueArrestResult = useCallback(() => {
+    engineRef.current?.continueArrestResult();
+  }, []);
+
+  const arrestCinematic = status.arrestCinematic;
+  const isCinematicActive = arrestCinematic.active;
+  const canSkipArrestResult = arrestCinematic.canSkipResult;
+
+  // 5-C2: 罰金リザルト表示中は PC の Space / Enter でも即座に街復帰できる
+  useEffect(() => {
+    if (!canSkipArrestResult) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Space' || e.code === 'Enter') {
+        e.preventDefault();
+        engineRef.current?.continueArrestResult();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [canSkipArrestResult]);
+
   const timeLabel = TIME_OF_DAY_LABELS[status.timeOfDay];
   const weatherLabel = WEATHER_LABELS[status.weather];
   const ta = status.timeAttack;
@@ -236,6 +270,7 @@ export function App() {
     wallet.lastDelta !== 0 &&
     nowMs - wallet.lastDeltaTimeMs < 2100;
   const isEjectFlashing =
+    !isCinematicActive &&
     status.ejectDamageFlashTimeMs > 0 &&
     nowMs - status.ejectDamageFlashTimeMs < 950;
   const isVehicleBurning =
@@ -254,6 +289,11 @@ export function App() {
     0,
     Math.min(100, Math.round(police.arrestProgress01 * 100)),
   );
+  const arrestResultCtx = arrestCinematic.context;
+  const resultAutoSecCeil = Math.max(
+    1,
+    Math.ceil(arrestCinematic.resultAutoContinueSec),
+  );
 
   return (
     <div className="viewport-root">
@@ -266,7 +306,9 @@ export function App() {
           aria-hidden="true"
         />
       )}
-      <TouchControls
+      {!isCinematicActive && (
+        <>
+          <TouchControls
         controlMode={status.controlMode}
         canEnterVehicle={status.canEnterVehicle}
         canExitVehicle={status.canExitVehicle}
@@ -748,6 +790,110 @@ export function App() {
           )}
         </div>
       </div>
+        </>
+      )}
+
+      {/* 5-C2: 逮捕・パトカー連行シネマティック専用レイヤー（上下レターボックス黒帯・暗転フェード・罰金リザルト） */}
+      {isCinematicActive && (
+        <>
+          <div
+            className="cinematic-letterbox cinematic-letterbox-top"
+            style={{
+              transform: `translateY(${((arrestCinematic.letterbox01 - 1) * 100).toFixed(2)}%)`,
+            }}
+            aria-hidden="true"
+          />
+          <div
+            className="cinematic-letterbox cinematic-letterbox-bottom"
+            style={{
+              transform: `translateY(${((1 - arrestCinematic.letterbox01) * 100).toFixed(2)}%)`,
+            }}
+            aria-hidden="true"
+          />
+          {arrestCinematic.fadeBlack01 > 0.004 && (
+            <div
+              className="arrest-fade-overlay"
+              style={{ opacity: arrestCinematic.fadeBlack01 }}
+              aria-hidden="true"
+            />
+          )}
+          {arrestCinematic.showResult && arrestResultCtx && (
+            <div
+              className="arrest-result-overlay"
+              role="dialog"
+              aria-modal="true"
+              aria-label="確保・罰金リザルト"
+              onClick={handleContinueArrestResult}
+            >
+              <div
+                className="arrest-result-card"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleContinueArrestResult();
+                }}
+              >
+                <div className="arrest-result-siren-bar" aria-hidden="true" />
+                <div className="arrest-result-kicker">POLICE CUSTODY REPORT</div>
+                <h2 className="arrest-result-title">🚔 確保・連行されました</h2>
+
+                <div className="arrest-result-rows">
+                  <div className="arrest-result-row">
+                    <span className="arrest-result-label">手配レベル</span>
+                    <span className="arrest-result-value is-wanted">
+                      <span className="arrest-result-stars" aria-hidden="true">
+                        {'★'.repeat(arrestResultCtx.wantedLevel)}
+                        {'☆'.repeat(Math.max(0, 3 - arrestResultCtx.wantedLevel))}
+                      </span>
+                      <span>
+                        ★{arrestResultCtx.wantedLevel}（
+                        {WANTED_LEVEL_LABELS[arrestResultCtx.wantedLevel]}）
+                      </span>
+                    </span>
+                  </div>
+
+                  <div className="arrest-result-row">
+                    <span className="arrest-result-label">罰金</span>
+                    <span className="arrest-result-value is-fine">
+                      -{formatYen(arrestResultCtx.paidAmount)}
+                    </span>
+                  </div>
+
+                  {arrestResultCtx.wasShortfall && (
+                    <div className="arrest-result-note">
+                      規定罰金 {formatYen(arrestResultCtx.fineAmount)}（残高不足のため
+                      {formatYen(arrestResultCtx.paidAmount)} を精算）
+                    </div>
+                  )}
+
+                  <div className="arrest-result-row is-balance">
+                    <span className="arrest-result-label">残り所持金</span>
+                    <span className="arrest-result-value">
+                      {formatYen(arrestResultCtx.remainingBalance)}
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  className="arrest-result-continue-btn"
+                  disabled={!canSkipArrestResult}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleContinueArrestResult();
+                  }}
+                >
+                  街へ復帰する
+                </button>
+                <div className="arrest-result-hint">
+                  {canSkipArrestResult
+                    ? `画面タップ／クリックで続行（あと ${resultAutoSecCeil} 秒で自動復帰）`
+                    : `まもなく復帰できます…（あと ${resultAutoSecCeil} 秒）`}
+                </div>
+              </div>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 }

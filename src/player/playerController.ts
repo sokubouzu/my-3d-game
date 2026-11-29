@@ -73,6 +73,29 @@ export class PlayerController {
   private pendingLandingSpeed = 0;
   private ejectStunTimer = 0;
 
+  // PHASE 5-C2: 連行シネマティック用の頭下げ・後ろ手ボーンキャッシュ＆スクラッチ（ゼロアロケーション）
+  private readonly escortSpine2: THREE.Object3D | null;
+  private readonly escortNeck: THREE.Object3D | null;
+  private readonly escortHead: THREE.Object3D | null;
+  private readonly escortLeftArm: THREE.Object3D | null;
+  private readonly escortLeftForeArm: THREE.Object3D | null;
+  private readonly escortRightArm: THREE.Object3D | null;
+  private readonly escortRightForeArm: THREE.Object3D | null;
+  private readonly escortTargetQuatL = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(1.16, 0.08, -0.44, 'XYZ'),
+  );
+  private readonly escortTargetQuatLFore = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(-0.34, 0.16, -1.04, 'XYZ'),
+  );
+  private readonly escortTargetQuatR = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(1.16, -0.08, 0.44, 'XYZ'),
+  );
+  private readonly escortTargetQuatRFore = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(-0.34, -0.16, 1.04, 'XYZ'),
+  );
+  private readonly escortDeltaQuat = new THREE.Quaternion();
+  private readonly escortDeltaEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+
   constructor(
     player: LoadedPlayerModel,
     ground: GroundCollisionProvider = {
@@ -82,6 +105,16 @@ export class PlayerController {
   ) {
     this.player = player;
     this.ground = ground;
+
+    this.escortSpine2 = this.player.model.getObjectByName('mixamorig:Spine2') ?? null;
+    this.escortNeck = this.player.model.getObjectByName('mixamorig:Neck') ?? null;
+    this.escortHead = this.player.model.getObjectByName('mixamorig:Head') ?? null;
+    this.escortLeftArm = this.player.model.getObjectByName('mixamorig:LeftArm') ?? null;
+    this.escortLeftForeArm =
+      this.player.model.getObjectByName('mixamorig:LeftForeArm') ?? null;
+    this.escortRightArm = this.player.model.getObjectByName('mixamorig:RightArm') ?? null;
+    this.escortRightForeArm =
+      this.player.model.getObjectByName('mixamorig:RightForeArm') ?? null;
 
     const initialY = this.ground.getGroundHeight(0, 0);
     this.player.root.position.set(0, initialY, 0);
@@ -217,8 +250,11 @@ export class PlayerController {
   /** 降車時等にプレイヤーを指定位置・向きへ安全に再配置する */
   public teleportTo(x: number, y: number, z: number, yaw?: number): void {
     this.player.root.position.set(x, y, z);
+    this.player.root.scale.set(1, 1, 1);
     if (yaw !== undefined) {
       this.yaw = normalizeAngle(yaw);
+      this.player.root.rotation.set(0, this.yaw, 0);
+    } else {
       this.player.root.rotation.set(0, this.yaw, 0);
     }
     this.velocity.set(0, 0, 0);
@@ -230,6 +266,89 @@ export class PlayerController {
     this.ejectStunTimer = 0;
     this.state = 'idle';
     this.transitionToClip('Idle', true, 0.0);
+  }
+
+  /**
+   * PHASE 5-C2: 逮捕・連行シネマティック専用ポーズ更新。
+   * - 指定座標・向きへ配置して Walking / Idle アニメーションを再生しつつ、
+   *   ミキサー更新直後に「頭を下げて両手を後ろに組む」連行姿勢をボーンへ滑らかに適用する。
+   * - シネマティック終了時は本メソッドを呼ばず通常 update / teleportTo へ戻すだけで
+   *   AnimationMixer が即座に正規姿勢へ復元するため副作用が残らない。
+   */
+  public setCinematicEscortPose(
+    sceneRoot: THREE.Object3D,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    clipName: 'Idle' | 'Walking',
+    timeScale: number,
+    dt: number,
+    cuffedBlend01: number,
+    duckTiltRad = 0,
+  ): void {
+    if (this.player.root.parent !== sceneRoot) {
+      sceneRoot.add(this.player.root);
+    }
+    this.player.root.visible = true;
+    this.yaw = normalizeAngle(yaw);
+    this.player.root.position.set(x, y, z);
+    this.player.root.rotation.order = 'YXZ';
+    this.player.root.rotation.set(duckTiltRad, this.yaw, 0);
+    this.velocity.set(0, 0, 0);
+    this.verticalVelocity = 0;
+    this.isGrounded = true;
+    this.isJumping = false;
+    this.state = clipName === 'Walking' ? 'walk' : 'idle';
+
+    const resolvedClip = this.player.actions.has(clipName) ? clipName : 'Idle';
+    this.transitionToClip(resolvedClip, true, 0.16);
+    if (this.activeAction) {
+      this.activeAction.timeScale = timeScale;
+    }
+
+    const clampedDt = Math.min(Math.max(dt, 0), 0.05);
+    this.player.mixer.update(clampedDt);
+
+    const blend = Math.max(0, Math.min(1, cuffedBlend01));
+    if (blend > 0.001) {
+      // うつむき姿勢（背中上部・首・頭を自然に前屈）
+      if (this.escortSpine2) {
+        this.escortDeltaEuler.set(0.15 * blend + duckTiltRad * 0.35, 0, 0);
+        this.escortDeltaQuat.setFromEuler(this.escortDeltaEuler);
+        this.escortSpine2.quaternion.multiply(this.escortDeltaQuat);
+      }
+      if (this.escortNeck) {
+        this.escortDeltaEuler.set(0.24 * blend, 0, 0);
+        this.escortDeltaQuat.setFromEuler(this.escortDeltaEuler);
+        this.escortNeck.quaternion.multiply(this.escortDeltaQuat);
+      }
+      if (this.escortHead) {
+        this.escortDeltaEuler.set(0.28 * blend, 0, 0);
+        this.escortDeltaQuat.setFromEuler(this.escortDeltaEuler);
+        this.escortHead.quaternion.multiply(this.escortDeltaQuat);
+      }
+
+      // 両腕を背後へ回して後ろ手に組む姿勢へ滑らかにブレンド
+      if (this.escortLeftArm) {
+        this.escortLeftArm.quaternion.slerp(this.escortTargetQuatL, blend);
+      }
+      if (this.escortLeftForeArm) {
+        this.escortLeftForeArm.quaternion.slerp(
+          this.escortTargetQuatLFore,
+          blend,
+        );
+      }
+      if (this.escortRightArm) {
+        this.escortRightArm.quaternion.slerp(this.escortTargetQuatR, blend);
+      }
+      if (this.escortRightForeArm) {
+        this.escortRightForeArm.quaternion.slerp(
+          this.escortTargetQuatRFore,
+          blend,
+        );
+      }
+    }
   }
 
   /** 現在の状態スナップショットを取得 */

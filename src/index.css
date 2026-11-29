@@ -1655,5 +1655,211 @@ body,
   color: #d1fae5;
 }
 
+/* --- 5-C2: 逮捕・パトカー連行シネマティック（映画風レターボックス・暗転幕・罰金リザルト画面） --- */
+.cinematic-letterbox {
+  position: fixed;
+  left: 0;
+  right: 0;
+  height: clamp(36px, 9.2vh, 72px);
+  background: #02040a;
+  z-index: 60;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.cinematic-letterbox-top {
+  top: 0;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.65);
+}
+
+.cinematic-letterbox-bottom {
+  bottom: 0;
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.65);
+}
+
+.arrest-fade-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 62;
+  background: #02040a;
+  pointer-events: none;
+  will-change: opacity;
+}
+
+.arrest-result-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  animation: arrestResultFadeIn 0.32s ease-out forwards;
+}
+
+.arrest-result-card {
+  position: relative;
+  width: min(92vw, 430px);
+  padding: 24px 26px 22px;
+  border-radius: 18px;
+  border: 1.5px solid rgba(148, 163, 184, 0.34);
+  background: linear-gradient(
+    165deg,
+    rgba(15, 23, 42, 0.95) 0%,
+    rgba(7, 11, 22, 0.97) 100%
+  );
+  color: #f8fafc;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.78),
+    0 0 0 1px rgba(255, 255, 255, 0.05) inset;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  overflow: hidden;
+}
+
+.arrest-result-siren-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: linear-gradient(
+    90deg,
+    #ef4444 0%,
+    #ef4444 46%,
+    #f8fafc 50%,
+    #3b82f6 54%,
+    #3b82f6 100%
+  );
+  opacity: 0.92;
+}
+
+.arrest-result-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  color: #94a3b8;
+  margin-bottom: 6px;
+}
+
+.arrest-result-title {
+  margin: 0 0 18px;
+  font-size: clamp(20px, 3vw, 24px);
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  color: #f8fafc;
+  text-shadow: 0 2px 12px rgba(239, 68, 68, 0.28);
+}
+
+.arrest-result-rows {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  margin-bottom: 18px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.arrest-result-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.arrest-result-row.is-balance {
+  padding-top: 8px;
+  border-top: 1px solid rgba(148, 163, 184, 0.18);
+  font-size: 13px;
+}
+
+.arrest-result-label {
+  color: #94a3b8;
+  font-weight: 700;
+}
+
+.arrest-result-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #f1f5f9;
+}
+
+.arrest-result-value.is-wanted {
+  color: #fde047;
+}
+
+.arrest-result-stars {
+  letter-spacing: 0.06em;
+  font-size: 15px;
+}
+
+.arrest-result-value.is-fine {
+  font-size: 18px;
+  font-weight: 900;
+  color: #f87171;
+}
+
+.arrest-result-note {
+  font-size: 11px;
+  color: #fca5a5;
+  text-align: right;
+  line-height: 1.35;
+}
+
+.arrest-result-continue-btn {
+  width: 100%;
+  height: 44px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(96, 165, 250, 0.8);
+  background: linear-gradient(135deg, #1d4ed8, #2563eb);
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(37, 99, 235, 0.36);
+  transition: transform 0.12s ease, opacity 0.16s ease;
+}
+
+.arrest-result-continue-btn:active {
+  transform: scale(0.98);
+}
+
+.arrest-result-continue-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.arrest-result-hint {
+  margin-top: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes arrestResultFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 
 

@@ -27,7 +27,7 @@ export interface PedestrianHitCheckResult {
   hitZ: number;
 }
 
-interface LoadedPedestrianTemplate {
+export interface LoadedPedestrianTemplate {
   spec: PedestrianModelSpec;
   scene: THREE.Group;
   animations: THREE.AnimationClip[];
@@ -75,6 +75,20 @@ export class PedestrianManager {
       totalCount: this.configs.length,
       failed: this.failed,
     };
+  }
+
+  /**
+   * PHASE 5-C2: 逮捕連行シネマティックの制服警官 NPC 用に、
+   * ロード済みキャッシュからスーツ男性モデル（suit_male）を優先返却する（追加 GLB ロード不要）。
+   */
+  public getOfficerTemplate(): LoadedPedestrianTemplate | null {
+    if (this.loadedTemplates.length === 0) return null;
+    const suitMale = this.loadedTemplates.find((t) => t.spec.id === 'suit_male');
+    if (suitMale) return suitMale;
+    const casualMale = this.loadedTemplates.find(
+      (t) => t.spec.id === 'casual_male',
+    );
+    return casualMale ?? this.loadedTemplates[0] ?? null;
   }
 
   /** AI交通車両側が横断中の歩行者を検知できるよう、スナップショットを out へ追記（ゼロアロケーション） */

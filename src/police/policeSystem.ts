@@ -220,6 +220,33 @@ export class PoliceSystem {
     return n;
   }
 
+  /** PHASE 5-C2: 確保パトカーを ID 指定で取得する */
+  public getCruiserById(id: string): PoliceCruiser | null {
+    for (let i = 0; i < this.cruisers.length; i += 1) {
+      if (this.cruisers[i].id === id) return this.cruisers[i];
+    }
+    return null;
+  }
+
+  /** PHASE 5-C2: 全プール済みパトカー配列を参照する */
+  public getAllCruisers(): readonly PoliceCruiser[] {
+    return this.cruisers;
+  }
+
+  /**
+   * PHASE 5-C2: シネマティック演出中にシーン常設の軽量 PointLight 1灯（castShadow=false）を
+   * 確保パトカーへ再利用し、路面と周囲を赤青に照らし続ける。
+   */
+  public updateSharedSirenLightForCinematic(
+    cruiser: PoliceCruiser | null,
+    intenseBoost = false,
+  ): void {
+    this.updateSharedSirenLight(cruiser);
+    if (intenseBoost && cruiser && cruiser.isActive()) {
+      this.sharedSirenLight.intensity *= 1.38;
+    }
+  }
+
   public setLightingFactors(nightFactor: number, headlightFactor: number): void {
     this.currentNightFactor = Math.max(0, Math.min(1, nightFactor));
     const clampedHead = Math.max(0, Math.min(1, headlightFactor));
