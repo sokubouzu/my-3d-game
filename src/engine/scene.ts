@@ -37,6 +37,7 @@ import {
   DRIVABLE_VEHICLES,
   VehicleController,
   VehicleDamageEffects,
+  isTwoWheeledVehicle,
   loadHeroVehicle,
   type DriveSpeedMode,
   type LoadedHeroVehicle,
@@ -97,6 +98,7 @@ export interface EngineStatus {
   canExitVehicle: boolean;
   activeVehicleName: string | null;
   activeVehicleType: VehicleType | null;
+  activeVehicleDamageImmune: boolean;
   nearbyVehicleName: string | null;
   vehicleSpeedKmh: number;
   vehicleGear: VehicleGear;
@@ -150,6 +152,7 @@ export interface GameEngineHandle {
   setTouchSprint: (active: boolean) => void;
   triggerJump: () => void;
   triggerInteract: () => void;
+  triggerBicycleBell: () => void;
   setTouchVehicleSteer: (steer: number) => void;
   setTouchVehicleThrottle: (throttle: number) => void;
   setTouchVehicleBrake: (brake: number) => void;
@@ -456,6 +459,7 @@ export function startGameEngine(
       canExitVehicle,
       activeVehicleName: activeVehicle?.getDisplayName() ?? null,
       activeVehicleType: activeVehicle?.getType() ?? null,
+      activeVehicleDamageImmune: activeVehicle?.isDamageImmune() ?? false,
       nearbyVehicleName: nearbyVehicle?.getDisplayName() ?? null,
       vehicleSpeedKmh: vehicleTelemetry?.speedKmh ?? 0,
       vehicleGear: vehicleTelemetry?.gear ?? 'P',
@@ -813,11 +817,11 @@ export function startGameEngine(
       const started = arrestCinematic.start(context, camera, {
         forceDismountPlayer: (standX, standY, standZ, standYaw) => {
           if (controlMode === 'vehicle' && activeVehicle && playerController) {
-            const wasBike = activeVehicle.getType() === 'bike';
+            const wasTwoWheeled = isTwoWheeledVehicle(activeVehicle.getType());
             activeVehicle.setOccupied(false);
             activeVehicle.stopImmediately();
             activeVehicle = null;
-            if (wasBike) {
+            if (wasTwoWheeled) {
               playerController.exitBikeRide(scene, standX, standY, standZ, standYaw);
             } else {
               playerController.teleportTo(standX, standY, standZ, standYaw);
@@ -834,11 +838,11 @@ export function startGameEngine(
         executeSafeRelease: (x, y, z, yaw) => {
           // 暗転中に安全歩道へ徒歩復帰・手配解除・パトカー撤収・カメラ背後復元を一括実行
           if (controlMode === 'vehicle' && activeVehicle) {
-            const wasBike = activeVehicle.getType() === 'bike';
+            const wasTwoWheeled = isTwoWheeledVehicle(activeVehicle.getType());
             activeVehicle.setOccupied(false);
             activeVehicle.stopImmediately();
             activeVehicle = null;
-            if (wasBike && playerController) {
+            if (wasTwoWheeled && playerController) {
               playerController.exitBikeRide(scene, x, y, z, yaw);
             }
           }
@@ -970,7 +974,7 @@ export function startGameEngine(
     tpsCamera.applyLookDelta(input.lookDeltaX, input.lookDeltaY);
     tpsCamera.applyZoomDelta(input.zoomDelta);
 
-    // 2-B3 / 2-C: 徒歩 <-> 運転の乗降・車両乗換（E/F キーまたはタッチボタン）
+    // 2-B3 / 2-C / 5-F1: 徒歩 <-> 運転の乗降・車両乗換（E/F キーまたはタッチボタン）
     if (input.interactPressed && playerController) {
       if (controlMode === 'foot') {
         const nearest = findNearestEnterableVehicle(playerPos);
@@ -979,7 +983,7 @@ export function startGameEngine(
           activeVehicle = nearest;
           nearbyVehicle = null;
           const riderMount = nearest.getRiderMount();
-          if (nearest.getType() === 'bike' && riderMount) {
+          if (isTwoWheeledVehicle(nearest.getType()) && riderMount) {
             playerController.enterBikeRide(
               nearest.getRiderAnchor(),
               riderMount.offsetY,
@@ -1000,10 +1004,10 @@ export function startGameEngine(
         activeVehicle.canExit()
       ) {
         const exit = activeVehicle.computeExitTransform();
-        const wasBike = activeVehicle.getType() === 'bike';
+        const wasTwoWheeled = isTwoWheeledVehicle(activeVehicle.getType());
         activeVehicle.setOccupied(false);
         activeVehicle = null;
-        if (wasBike) {
+        if (wasTwoWheeled) {
           playerController.exitBikeRide(scene, exit.x, exit.y, exit.z, exit.yaw);
         } else {
           playerController.teleportTo(exit.x, exit.y, exit.z, exit.yaw);
@@ -1029,8 +1033,18 @@ export function startGameEngine(
           vc.update(dt, null);
         }
       }
-      const isRidingBike = activeVehicle.getType() === 'bike';
-      if (isRidingBike && playerController) {
+      const isBicycle = activeVehicle.isBicycle();
+      const isTwoWheeled = isTwoWheeledVehicle(activeVehicle.getType());
+      if (isBicycle && input.bellPressed) {
+        soundManager.playBicycleBell();
+      }
+      if (isBicycle && playerController) {
+        playerController.updateBicyclePedaling(
+          dt,
+          activeVehicle.getSpeed(),
+          input.vehicleThrottle,
+        );
+      } else if (isTwoWheeled && playerController) {
         playerController.updateRidingAnimation(dt);
       }
       activeVehicle.getPosition(focusPos);
@@ -1043,7 +1057,7 @@ export function startGameEngine(
         activeVehicle.getSpeed(),
         groundY,
         activeVehicle.getId(),
-        isRidingBike,
+        isTwoWheeled,
       );
 
       const nextCanExit = activeVehicle.canExit();
@@ -1191,6 +1205,7 @@ export function startGameEngine(
               );
               modeOrPromptChanged = true;
             } else if (
+              !vc.isDamageImmune() &&
               (hitId.startsWith('traffic_ai_') ||
                 hitId.startsWith('veh_') ||
                 hitId.startsWith('hero_vehicle_') ||
@@ -1460,6 +1475,16 @@ export function startGameEngine(
     }
     } // end if (!isArrestCinematicActive)
 
+    // 5-F1: さくら中央公園の噴水（水面波紋UVスクロール・水流・しぶきパーティクル）および距離減衰水音を毎フレーム更新
+    const fountainRainAmount = weatherController?.getRainAmount() ?? 0;
+    expandedWorld.update(dt, fountainRainAmount);
+    const fountainCenter = expandedWorld.getFountainCenter();
+    const fountainDist = Math.hypot(
+      focusPos.x - fountainCenter.x,
+      focusPos.z - fountainCenter.z,
+    );
+    soundManager.updateFountainAudio(fountainDist);
+
     // 3-G / 5-A: 天候・時間帯トランジション・雨粒・濡れた路面・街灯・信号・建物窓・車両ライト更新
     if (timeOfDayController) {
       weatherController?.update(dt, camera, timeOfDayController.getNightFactor());
@@ -1495,21 +1520,30 @@ export function startGameEngine(
         const spotMul = activeVehicle.getHeadlightSpotMultiplier();
         if (spotMul > 0.02) {
           const dims = activeVehicle.getDimensions();
+          const isBicycle = activeVehicle.isBicycle();
           const isBike = activeVehicle.getType() === 'bike';
           const bodyGroup = activeVehicle.getBodyGroup();
           bodyGroup.updateMatrixWorld();
 
           headlightOriginScratch.set(
             0,
-            isBike ? dims.height * 0.65 : dims.height * 0.45,
-            isBike ? dims.length * 0.42 : dims.length * 0.49,
+            isBicycle
+              ? dims.height * 0.92
+              : isBike
+                ? dims.height * 0.65
+                : dims.height * 0.45,
+            isBicycle
+              ? dims.length * 0.25
+              : isBike
+                ? dims.length * 0.42
+                : dims.length * 0.49,
           );
           bodyGroup.localToWorld(headlightOriginScratch);
 
           headlightTargetScratch.set(
             0,
             0.25,
-            dims.length * 0.5 + (isBike ? 22 : 28),
+            dims.length * 0.5 + (isBicycle ? 14 : isBike ? 22 : 28),
           );
           bodyGroup.localToWorld(headlightTargetScratch);
 
@@ -1517,7 +1551,7 @@ export function startGameEngine(
           playerHeadlightSpot.target.position.copy(headlightTargetScratch);
           playerHeadlightSpot.target.updateMatrixWorld();
           playerHeadlightSpot.intensity =
-            headlightFactor * spotMul * (isBike ? 68 : 96);
+            headlightFactor * spotMul * (isBicycle ? 32 : isBike ? 68 : 96);
         } else {
           playerHeadlightSpot.intensity = 0;
         }
@@ -1602,6 +1636,9 @@ export function startGameEngine(
     triggerInteract: () => {
       inputManager.triggerInteract();
     },
+    triggerBicycleBell: () => {
+      inputManager.triggerBicycleBell();
+    },
     setTouchVehicleSteer: (steer: number) => {
       inputManager.setTouchVehicleSteer(steer);
     },
@@ -1614,6 +1651,9 @@ export function startGameEngine(
     cycleVehicleSpeedMode: () => {
       if (controlMode !== 'vehicle' || !activeVehicle) {
         return null;
+      }
+      if (activeVehicle.isBicycle()) {
+        return activeVehicle.getSpeedMode();
       }
       const next = activeVehicle.cycleSpeedMode();
       emitStatus();

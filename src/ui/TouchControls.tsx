@@ -20,6 +20,7 @@ export interface TouchControlsProps {
   canEnterVehicle: boolean;
   canExitVehicle: boolean;
   activeVehicleType: VehicleType | null;
+  activeVehicleDamageImmune: boolean;
   nearbyVehicleName: string | null;
   vehicleSpeedKmh: number;
   vehicleGear: VehicleGear;
@@ -36,6 +37,7 @@ export interface TouchControlsProps {
   onVehicleThrottleChange: (throttle: number) => void;
   onVehicleBrakeChange: (brake: number) => void;
   onCycleVehicleSpeedMode: () => void;
+  onRingBicycleBell: () => void;
 }
 
 const STICK_MAX_RADIUS = 46;
@@ -71,6 +73,7 @@ export function TouchControls({
   canEnterVehicle,
   canExitVehicle,
   activeVehicleType,
+  activeVehicleDamageImmune,
   nearbyVehicleName,
   vehicleSpeedKmh,
   vehicleGear,
@@ -87,6 +90,7 @@ export function TouchControls({
   onVehicleThrottleChange,
   onVehicleBrakeChange,
   onCycleVehicleSpeedMode,
+  onRingBicycleBell,
 }: TouchControlsProps) {
   // タッチ対応端末フラグ（常に UI を保持し、マウス/キーボード入力で絶対に非表示にしない）
   const isTouchDeviceRef = useRef<boolean>(isTouchCapableDevice());
@@ -477,6 +481,13 @@ export function TouchControls({
     onCycleVehicleSpeedMode();
   };
 
+  const handleBellDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (controlMode !== 'vehicle') return;
+    event.preventDefault();
+    event.stopPropagation();
+    onRingBicycleBell();
+  };
+
   const handleAccelDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (controlMode !== 'vehicle') return;
     if (accelPointerIdRef.current !== null) return;
@@ -559,6 +570,8 @@ export function TouchControls({
 
   const isFootMode = controlMode === 'foot';
   const isVehicleMode = controlMode === 'vehicle';
+  const isBicycle = activeVehicleType === 'bicycle';
+  const hideDurabilityGauge = activeVehicleDamageImmune || isBicycle;
 
   return (
     <div
@@ -713,31 +726,65 @@ export function TouchControls({
             </span>
           </button>
 
-          {/* 3-F: 乗車中のみスピードメーター付近にワンタップ走行モード（速度リミッター）切替ボタン */}
-          {isVehicleMode && (
-            <button
-              type="button"
-              className={`drive-speed-mode-btn is-mode-${vehicleSpeedMode.toLowerCase()}`}
-              onPointerDown={handleSpeedModeDown}
-              aria-label={`走行モード切替 現在 ${vehicleSpeedMode} ${DRIVE_SPEED_MODE_CONFIGS[vehicleSpeedMode].label} 上限 ${vehicleSpeedLimitKmh}km/h`}
-            >
-              <span className="drive-speed-mode-left">
-                <span className="drive-speed-mode-code">{vehicleSpeedMode}</span>
-                <span className="drive-speed-mode-label">
-                  {DRIVE_SPEED_MODE_CONFIGS[vehicleSpeedMode].label}
+          {/* 3-F / 5-F1: 自転車乗車時はワンタップ「ベル」ボタン、車・バイク時は走行モード（速度リミッター）切替ボタン */}
+          {isVehicleMode &&
+            (isBicycle ? (
+              <button
+                type="button"
+                className="drive-bell-btn"
+                onPointerDown={handleBellDown}
+                aria-label="自転車のベルを鳴らす（チリンチリン）"
+              >
+                <span className="drive-bell-left">
+                  <span className="drive-bell-icon" aria-hidden="true">
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="16"
+                      height="16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                      <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+                    </svg>
+                  </span>
+                  <span className="drive-bell-label">ベル</span>
                 </span>
-              </span>
-              <span className="drive-speed-mode-limit">
-                {vehicleSpeedLimitKmh} km/h
-              </span>
-            </button>
-          )}
+                <span className="drive-bell-key">BELL (H)</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`drive-speed-mode-btn is-mode-${vehicleSpeedMode.toLowerCase()}`}
+                onPointerDown={handleSpeedModeDown}
+                aria-label={`走行モード切替 現在 ${vehicleSpeedMode} ${DRIVE_SPEED_MODE_CONFIGS[vehicleSpeedMode].label} 上限 ${vehicleSpeedLimitKmh}km/h`}
+              >
+                <span className="drive-speed-mode-left">
+                  <span className="drive-speed-mode-code">{vehicleSpeedMode}</span>
+                  <span className="drive-speed-mode-label">
+                    {DRIVE_SPEED_MODE_CONFIGS[vehicleSpeedMode].label}
+                  </span>
+                </span>
+                <span className="drive-speed-mode-limit">
+                  {vehicleSpeedLimitKmh} km/h
+                </span>
+              </button>
+            ))}
 
-          {/* 3-C / 5-B: 乗車中のみ画面右下（ペダルUIの上）にデジタル速度計・ギア・コンパクト車両耐久度インジケーター */}
+          {/* 3-C / 5-B / 5-F1: 乗車中のみ画面右下（ペダルUIの上）にデジタル速度計・ギア・（無敵車両除く）車両耐久度インジケーター */}
           {isVehicleMode && (
             <div
-              className={`drive-speedometer is-health-${vehicleDamageState}`}
-              aria-label={`Speedometer ${vehicleSpeedKmh} km/h, Vehicle durability ${vehicleHp}%`}
+              className={`drive-speedometer${
+                hideDurabilityGauge ? '' : ` is-health-${vehicleDamageState}`
+              }`}
+              aria-label={
+                hideDurabilityGauge
+                  ? `Speedometer ${vehicleSpeedKmh} km/h`
+                  : `Speedometer ${vehicleSpeedKmh} km/h, Vehicle durability ${vehicleHp}%`
+              }
             >
               <div className="drive-speedometer-row">
                 <span
@@ -755,7 +802,11 @@ export function TouchControls({
                     width: `${Math.min(
                       100,
                       Math.round(
-                        (vehicleSpeedKmh / Math.max(45, vehicleSpeedLimitKmh)) *
+                        (vehicleSpeedKmh /
+                          Math.max(
+                            isBicycle ? 28 : 45,
+                            vehicleSpeedLimitKmh,
+                          )) *
                           100,
                       ),
                     )}%`,
@@ -763,68 +814,70 @@ export function TouchControls({
                 />
               </div>
 
-              {/* 5-B: コンパクトな車両耐久度アイコン＆ゲージ */}
-              <div className="drive-health-panel">
-                <div className="drive-health-header">
-                  <span
-                    className={`drive-health-icon is-state-${vehicleDamageState}`}
-                    aria-hidden="true"
-                  >
-                    {activeVehicleType === 'bike' ? (
-                      <svg
-                        viewBox="0 0 24 24"
-                        width="14"
-                        height="14"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2.1"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <circle cx="5.5" cy="17.5" r="3.5" />
-                        <circle cx="18.5" cy="17.5" r="3.5" />
-                        <path d="M15 6h2l2 5.5" />
-                        <path d="M5.5 17.5L10 11h5l3.5 6.5" />
-                        <path d="M10 11l-1.5-3H6" />
-                      </svg>
-                    ) : (
-                      <svg
-                        viewBox="0 0 24 24"
-                        width="14"
-                        height="14"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2.1"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <path d="M5 11l2-5h10l2 5" />
-                        <rect x="3" y="11" width="18" height="6" rx="2" />
-                        <circle cx="7" cy="17" r="1.5" />
-                        <circle cx="17" cy="17" r="1.5" />
-                      </svg>
-                    )}
-                  </span>
-                  <span className="drive-health-status">
-                    {vehicleDamageState === 'burning'
-                      ? '発火危険!'
-                      : vehicleDamageState === 'heavy'
-                        ? vehicleHp <= 30
-                          ? 'エンジン不調'
-                          : '重破'
-                        : vehicleDamageState === 'light'
-                          ? '損傷'
-                          : '良好'}
-                  </span>
-                  <span className="drive-health-pct">{vehicleHp}%</span>
+              {/* 5-B / 5-F1: 自転車（無敵仕様）では耐久ゲージを完全に除外 */}
+              {!hideDurabilityGauge && (
+                <div className="drive-health-panel">
+                  <div className="drive-health-header">
+                    <span
+                      className={`drive-health-icon is-state-${vehicleDamageState}`}
+                      aria-hidden="true"
+                    >
+                      {activeVehicleType === 'bike' ? (
+                        <svg
+                          viewBox="0 0 24 24"
+                          width="14"
+                          height="14"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.1"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <circle cx="5.5" cy="17.5" r="3.5" />
+                          <circle cx="18.5" cy="17.5" r="3.5" />
+                          <path d="M15 6h2l2 5.5" />
+                          <path d="M5.5 17.5L10 11h5l3.5 6.5" />
+                          <path d="M10 11l-1.5-3H6" />
+                        </svg>
+                      ) : (
+                        <svg
+                          viewBox="0 0 24 24"
+                          width="14"
+                          height="14"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.1"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <path d="M5 11l2-5h10l2 5" />
+                          <rect x="3" y="11" width="18" height="6" rx="2" />
+                          <circle cx="7" cy="17" r="1.5" />
+                          <circle cx="17" cy="17" r="1.5" />
+                        </svg>
+                      )}
+                    </span>
+                    <span className="drive-health-status">
+                      {vehicleDamageState === 'burning'
+                        ? '発火危険!'
+                        : vehicleDamageState === 'heavy'
+                          ? vehicleHp <= 30
+                            ? 'エンジン不調'
+                            : '重破'
+                          : vehicleDamageState === 'light'
+                            ? '損傷'
+                            : '良好'}
+                    </span>
+                    <span className="drive-health-pct">{vehicleHp}%</span>
+                  </div>
+                  <div className="drive-health-bar" aria-hidden="true">
+                    <div
+                      className={`drive-health-bar-fill is-state-${vehicleDamageState}`}
+                      style={{ width: `${Math.max(0, Math.min(100, vehicleHp))}%` }}
+                    />
+                  </div>
                 </div>
-                <div className="drive-health-bar" aria-hidden="true">
-                  <div
-                    className={`drive-health-bar-fill is-state-${vehicleDamageState}`}
-                    style={{ width: `${Math.max(0, Math.min(100, vehicleHp))}%` }}
-                  />
-                </div>
-              </div>
+              )}
             </div>
           )}
 
@@ -863,7 +916,9 @@ export function TouchControls({
               <span className="drive-pedal-sub">
                 {accelPressed
                   ? `${Math.round(accelThrottle * 100)}%`
-                  : '上:全開 / 下:弱'}
+                  : isBicycle
+                    ? 'ペダル (上:速/下:弱)'
+                    : '上:全開 / 下:弱'}
               </span>
             </button>
           </div>

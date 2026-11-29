@@ -30,6 +30,7 @@ export interface SteeringWheelRig {
 export interface VehicleRig {
   wheels: Record<WheelSlot, WheelRig | null>;
   steeringWheel: SteeringWheelRig | null;
+  forkSteerPivot: THREE.Group | null;
   boundWheelCount: number;
 }
 
@@ -182,16 +183,16 @@ export async function loadHeroVehicle(
     length: scaledSize.z,
   };
 
-  // 3-G / 5-B2 / 5-Fix2: ヘッドライト・テールランプ発光リグ（bodyGroup にアタッチしてバイクバンクにも追従）
+  // 3-G / 5-B2 / 5-Fix2 / 5-F1: ヘッドライト・テールランプ発光リグ（bodyGroup を渡して forkSteerPivot 配下の自転車ライトレンズも含め検索）
   const lightRig = createVehicleLightRig(
     config.type,
     dimensions,
     config.lightLayout,
-    model,
+    bodyGroup,
   );
   bodyGroup.add(lightRig.group);
 
-  // 5-B: 車体局所デフォーム（凹み）・擦り傷/煤・ライト破損ビジュアル制御
+  // 5-B / 5-F1: 車体局所デフォーム（凹み）・擦り傷/煤・ライト破損の段階的損傷ビジュアル制御（無敵自転車はデフォーム/煤を省略）
   const damageVisuals = new VehicleDamageVisualController(
     bodyGroup,
     model,
@@ -199,15 +200,21 @@ export async function loadHeroVehicle(
     lightRig,
     config.type,
     dimensions,
+    Boolean(config.damageImmune),
   );
 
   const tempSteerQuat = new THREE.Quaternion();
 
   const setSteerAngle = (radians: number): void => {
-    for (const slot of WHEEL_SLOTS) {
-      const wheel = rig.wheels[slot];
-      if (wheel && wheel.steerable) {
-        wheel.steerPivot.rotation.y = radians;
+    if (rig.forkSteerPivot) {
+      // PHASE 5-F1: 自転車はヘッドチューブ軸ピボットでフォーク・ハンドル・カゴ・前輪を一体旋回
+      rig.forkSteerPivot.rotation.y = radians;
+    } else {
+      for (const slot of WHEEL_SLOTS) {
+        const wheel = rig.wheels[slot];
+        if (wheel && wheel.steerable) {
+          wheel.steerPivot.rotation.y = radians;
+        }
       }
     }
     if (rig.steeringWheel) {
@@ -583,9 +590,34 @@ function buildVehicleRig(
     }
   }
 
+  let forkSteerPivot: THREE.Group | null = null;
+  if (config.bicycleForkSteer) {
+    const { pivot, steerNodeNames } = config.bicycleForkSteer;
+    forkSteerPivot = new THREE.Group();
+    forkSteerPivot.name = 'bicycle_fork_steerPivot';
+    forkSteerPivot.position.set(pivot.x, pivot.y, pivot.z);
+    root.add(forkSteerPivot);
+    root.updateMatrixWorld(true);
+
+    for (const nodeName of steerNodeNames) {
+      const found = model.getObjectByName(nodeName);
+      if (found) {
+        forkSteerPivot.attach(found);
+      }
+    }
+    for (const slot of WHEEL_SLOTS) {
+      const wheel = wheels[slot];
+      if (wheel && wheel.steerable) {
+        forkSteerPivot.attach(wheel.steerPivot);
+      }
+    }
+    root.updateMatrixWorld(true);
+  }
+
   return {
     wheels,
     steeringWheel,
+    forkSteerPivot,
     boundWheelCount,
   };
 }

@@ -139,6 +139,7 @@ export class VehicleDamageVisualController {
   private readonly lightRig: VehicleLightRig;
   private readonly vehicleType: VehicleType;
   private readonly dimensions: VehicleDimensions;
+  private readonly damageImmune: boolean;
 
   private readonly deformables: DeformableMeshRecord[] = [];
   private readonly trackedMaterials: TrackedDamageMaterial[] = [];
@@ -165,11 +166,13 @@ export class VehicleDamageVisualController {
     lightRig: VehicleLightRig,
     vehicleType: VehicleType,
     dimensions: VehicleDimensions,
+    damageImmune = false,
   ) {
     this.bodyGroup = bodyGroup;
     this.lightRig = lightRig;
     this.vehicleType = vehicleType;
     this.dimensions = dimensions;
+    this.damageImmune = damageImmune;
 
     // ホイール配下ノードを収集し、回転するタイヤ・リムをデフォーム対象から除外
     const wheelNodeSet = new Set<THREE.Object3D>();
@@ -236,8 +239,8 @@ export class VehicleDamageVisualController {
         }
       }
 
-      // 車輪ノードはデフォーム除外（回転時のガタつき防止）
-      if (wheelNodeSet.has(obj)) return;
+      // 車輪ノードまたは無敵車両（自転車等）はデフォーム除外（回転ガタつき防止＆VRAM/CPU節約）
+      if (this.damageImmune || wheelNodeSet.has(obj)) return;
 
       let geo = obj.geometry;
       if (!(geo instanceof THREE.BufferGeometry)) return;
@@ -293,36 +296,38 @@ export class VehicleDamageVisualController {
       });
     });
 
-    // 衝突箇所に貼る軽量な擦り傷・煤オーバーレイパッチ（プール方式、castShadow=false）
+    // 衝突箇所に貼る軽量な擦り傷・煤オーバーレイパッチ（プール方式、castShadow=false、無敵車両は生成省略）
     this.scuffGroup = new THREE.Group();
     this.scuffGroup.name = 'VehicleScuffPatches';
     this.scuffGeo = new THREE.PlaneGeometry(1, 1);
-    const scuffTex = acquireScuffTexture();
+    if (!this.damageImmune) {
+      const scuffTex = acquireScuffTexture();
 
-    for (let i = 0; i < MAX_SCUFF_PATCHES; i += 1) {
-      const mat = new THREE.MeshBasicMaterial({
-        map: scuffTex,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -3,
-        polygonOffsetUnits: -3,
-        side: THREE.DoubleSide,
-      });
-      const patchMesh = new THREE.Mesh(this.scuffGeo, mat);
-      patchMesh.castShadow = false;
-      patchMesh.receiveShadow = false;
-      patchMesh.visible = false;
-      this.scuffGroup.add(patchMesh);
-      this.scuffPatches.push({
-        mesh: patchMesh,
-        mat,
-        active: false,
-        baseOpacity: 0,
-      });
+      for (let i = 0; i < MAX_SCUFF_PATCHES; i += 1) {
+        const mat = new THREE.MeshBasicMaterial({
+          map: scuffTex,
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -3,
+          polygonOffsetUnits: -3,
+          side: THREE.DoubleSide,
+        });
+        const patchMesh = new THREE.Mesh(this.scuffGeo, mat);
+        patchMesh.castShadow = false;
+        patchMesh.receiveShadow = false;
+        patchMesh.visible = false;
+        this.scuffGroup.add(patchMesh);
+        this.scuffPatches.push({
+          mesh: patchMesh,
+          mat,
+          active: false,
+          baseOpacity: 0,
+        });
+      }
+      this.bodyGroup.add(this.scuffGroup);
     }
-    this.bodyGroup.add(this.scuffGroup);
   }
 
   private isInsideGroup(obj: THREE.Object3D, ancestor: THREE.Object3D): boolean {
@@ -346,6 +351,7 @@ export class VehicleDamageVisualController {
     localPushDirZ: number,
     intensity01: number,
   ): void {
+    if (this.damageImmune) return;
     const clamped = Math.max(0.08, Math.min(1, intensity01));
     const isBike = this.vehicleType === 'bike';
 
@@ -453,6 +459,7 @@ export class VehicleDamageVisualController {
    * 爆発時: 全方向から激しい爆風凹みを加えて大破ボディを演出する。
    */
   public applyExplosionWreckDeformation(): void {
+    if (this.damageImmune) return;
     const hw = this.dimensions.width * 0.45;
     const hh = this.dimensions.height * 0.55;
     const hl = this.dimensions.length * 0.42;
@@ -755,7 +762,9 @@ export class VehicleDamageVisualController {
       p.mat.dispose();
     }
     this.scuffPatches.length = 0;
-    releaseScuffTexture();
+    if (!this.damageImmune) {
+      releaseScuffTexture();
+    }
     this.deformables.length = 0;
     this.trackedMaterials.length = 0;
   }

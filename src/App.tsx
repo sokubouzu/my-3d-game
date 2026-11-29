@@ -27,6 +27,7 @@ const INITIAL_STATUS: EngineStatus = {
   canExitVehicle: false,
   activeVehicleName: null,
   activeVehicleType: null,
+  activeVehicleDamageImmune: false,
   nearbyVehicleName: null,
   vehicleSpeedKmh: 0,
   vehicleGear: 'P',
@@ -59,7 +60,7 @@ const INITIAL_STATUS: EngineStatus = {
   heroVehicleError: null,
   heroVehicleWheels: 0,
   drivableVehicleCount: 0,
-  drivableVehicleTotal: 4,
+  drivableVehicleTotal: 6,
   trafficLoadedCount: 0,
   trafficTotalCount: 4,
   pedestrianLoadedCount: 0,
@@ -174,6 +175,10 @@ export function App() {
     engineRef.current?.cycleVehicleSpeedMode();
   }, []);
 
+  const handleRingBicycleBell = useCallback(() => {
+    engineRef.current?.triggerBicycleBell();
+  }, []);
+
   const handleGetMinimapSnapshot = useCallback((out: MinimapSnapshot) => {
     engineRef.current?.getMinimapSnapshot(out);
   }, []);
@@ -251,7 +256,9 @@ export function App() {
     status.ejectDamageFlashTimeMs > 0 &&
     nowMs - status.ejectDamageFlashTimeMs < 950;
   const isVehicleBurning =
-    status.controlMode === 'vehicle' && status.vehicleDamageState === 'burning';
+    status.controlMode === 'vehicle' &&
+    !status.activeVehicleDamageImmune &&
+    status.vehicleDamageState === 'burning';
   const hasTopVehicleBanner =
     isVehicleBurning || status.vehicleAlertMessage !== null;
   const searchSecondsCeil = Math.max(1, Math.ceil(police.searchRemainingSec));
@@ -290,6 +297,7 @@ export function App() {
         canEnterVehicle={status.canEnterVehicle}
         canExitVehicle={status.canExitVehicle}
         activeVehicleType={status.activeVehicleType}
+        activeVehicleDamageImmune={status.activeVehicleDamageImmune}
         nearbyVehicleName={status.nearbyVehicleName}
         vehicleSpeedKmh={status.vehicleSpeedKmh}
         vehicleGear={status.vehicleGear}
@@ -306,6 +314,7 @@ export function App() {
         onVehicleThrottleChange={handleVehicleThrottleChange}
         onVehicleBrakeChange={handleVehicleBrakeChange}
         onCycleVehicleSpeedMode={handleCycleVehicleSpeedMode}
+        onRingBicycleBell={handleRingBicycleBell}
       />
       <DebugHud status={status} />
 

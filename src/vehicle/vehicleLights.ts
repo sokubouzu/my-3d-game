@@ -217,37 +217,45 @@ export function createVehicleLightRig(
 
   const { width, height, length } = dimensions;
 
-  if (type === 'bike') {
-    // バイク: 前方中央の丸型ヘッドライト + 後方中央のテールランプ
-    const headGeo = new THREE.SphereGeometry(0.085, 12, 10);
+  if (type === 'bike' || type === 'bicycle') {
+    // バイク・自転車: 前方中央の丸型ヘッドライト + 後方中央のテールランプ／リフレクター
+    const isBicycle = type === 'bicycle';
+    const headRadius = isBicycle ? 0.036 : 0.085;
+    const headGeo = new THREE.SphereGeometry(headRadius, 12, 10);
     headGeo.scale(1.0, 1.0, 0.45);
-    const tailGeo = new THREE.BoxGeometry(0.11, 0.055, 0.045);
+    const tailGeo = isBicycle
+      ? new THREE.BoxGeometry(0.05, 0.04, 0.025)
+      : new THREE.BoxGeometry(0.11, 0.055, 0.045);
     geometries.push(headGeo, tailGeo);
 
-    const frontZ = length * 0.36;
-    const frontY = height * 0.65;
+    const frontZ = layout ? layout.frontOffset.z : length * 0.36;
+    const frontY = layout ? layout.frontOffset.y : height * 0.65;
     const headMesh = new THREE.Mesh(headGeo, leftHeadlightMat);
     headMesh.position.set(0, frontY, frontZ);
+    headMesh.visible = !hideMeshWhenOff;
     group.add(headMesh);
     leftHeadMeshes.push(headMesh);
 
+    const headHaloScale = layout?.frontHaloScale ?? (isBicycle ? [0.46, 0.46] : [0.82, 0.82]);
     const headHalo = new THREE.Sprite(leftHeadHaloMat);
-    headHalo.position.set(0, frontY, frontZ + 0.08);
-    headHalo.scale.set(0.82, 0.82, 1);
+    headHalo.position.set(0, frontY, frontZ + (layout?.frontHaloOffsetZ ?? 0.08));
+    headHalo.scale.set(headHaloScale[0], headHaloScale[1], 1);
     headHalo.visible = false;
     group.add(headHalo);
     leftHeadHalos.push(headHalo);
 
-    const rearZ = -length * 0.43;
-    const rearY = height * 0.56;
+    const rearZ = layout ? layout.rearOffset.z : -length * 0.43;
+    const rearY = layout ? layout.rearOffset.y : height * 0.56;
     const tailMesh = new THREE.Mesh(tailGeo, taillightMat);
     tailMesh.position.set(0, rearY, rearZ);
+    tailMesh.visible = !hideMeshWhenOff;
     group.add(tailMesh);
     tailMeshes.push(tailMesh);
 
+    const tailHaloScale = layout?.rearHaloScale ?? (isBicycle ? [0.3, 0.24] : [0.55, 0.42]);
     const tailHalo = new THREE.Sprite(tailHaloMat);
-    tailHalo.position.set(0, rearY, rearZ - 0.06);
-    tailHalo.scale.set(0.55, 0.42, 1);
+    tailHalo.position.set(0, rearY, rearZ + (layout?.rearHaloOffsetZ ?? -0.06));
+    tailHalo.scale.set(tailHaloScale[0], tailHaloScale[1], 1);
     tailHalo.visible = false;
     group.add(tailHalo);
     tailHalos.push(tailHalo);
@@ -390,7 +398,7 @@ export function createVehicleLightRig(
 
   const applyAll = (): void => {
     const f = Math.max(0, Math.min(1, baseFactor));
-    if (type === 'bike') {
+    if (type === 'bike' || type === 'bicycle') {
       const bikeMul = Math.max(0, Math.min(1, (leftMul + rightMul) * 0.5));
       applyHeadChannel(
         leftHeadlightMat,

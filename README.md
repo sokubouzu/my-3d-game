@@ -35,6 +35,7 @@ iPad Air 第5世代（Apple M1 / 8GB RAM）での実プレイをターゲット�
 | Vancouver Police - Cambie St., Vancouver, BC, CA | https://sketchfab.com/3d-models/vancouver-police-cambie-st-vancouver-bc-ca-fcc219322a7148f782d21178c3f18d5a | Brian Trepanier (https://sketchfab.com/CMBC) | `public/assets/buildings/vancouver_police_-_cambie_st._vancouver_bc_ca.glb` |
 | Road pack (not including the road) | https://sketchfab.com/3d-models/road-pack-not-including-the-road-021707f910d04907ab576c856a749628 | drcrazzie (https://sketchfab.com/drcrazzie) | `public/assets/props/road_pack_not_including_the_road.glb` |
 | Retro  bike | https://sketchfab.com/3d-models/retro-bike-d9c4d3b44b2e4e4aa24e360c9830c0a1 | annzep (https://sketchfab.com/annzep) | `public/assets/vehicles/retro__bike.glb` |
+| Retro  bike (Optimized / 5-F1) | https://sketchfab.com/3d-models/retro-bike-d9c4d3b44b2e4e4aa24e360c9830c0a1 | annzep (https://sketchfab.com/annzep) | `public/assets/vehicles/optimized/retro__bike_opt.glb` |
 | Airport | https://sketchfab.com/3d-models/airport-8bd6b3ead394494aaa502f7f96700c40 | SidewalkNZ (https://sketchfab.com/SidewalkNZ) | `public/assets/buildings/airport.glb` |
 | Aqua Park | https://sketchfab.com/3d-models/aqua-park-8ee475d236104cdd98d98f6052882b9a | novusod (https://sketchfab.com/novusod) | `public/assets/buildings/aqua_park.glb` |
 | CCity Building Set 1 | https://sketchfab.com/3d-models/ccity-building-set-1-a2d5c7bfcc2148fb8994864c43dfcc97 | Neberkenezer (https://sketchfab.com/neberkenezer) | `public/assets/buildings/ccity_building_set_1.glb` |

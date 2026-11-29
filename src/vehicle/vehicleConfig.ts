@@ -46,7 +46,12 @@ export interface VehicleHandlingSpec {
   speedSteerHalfMs?: number;
 }
 
-export type VehicleType = 'car' | 'bike';
+export type VehicleType = 'car' | 'bike' | 'bicycle';
+
+/** オートバイ・自転車など跨がり二輪車かどうか */
+export function isTwoWheeledVehicle(type: VehicleType | null | undefined): boolean {
+  return type === 'bike' || type === 'bicycle';
+}
 
 export interface VehicleLeanConfig {
   /** カーブ内側への最大バンク（ロール）角 (rad) */
@@ -68,7 +73,19 @@ export interface BikeRiderMountConfig {
   animationName: string;
 }
 
-export type VehicleAudioProfile = 'standard' | 'sports' | 'supercar' | 'bike';
+export interface BicycleForkSteerConfig {
+  /** ステアリング軸周りで前輪と一緒に旋回するフォーク・ハンドル・カゴ等のノード名一覧 */
+  steerNodeNames: readonly string[];
+  /** ヘッドチューブ中心のステアリング回転ピボット座標（車両ローカル m, +Z 前方 / +Y 上） */
+  pivot: { x: number; y: number; z: number };
+}
+
+export type VehicleAudioProfile =
+  | 'standard'
+  | 'sports'
+  | 'supercar'
+  | 'bike'
+  | 'bicycle';
 
 export interface MergedWheelSplitConfig {
   /**
@@ -276,12 +293,47 @@ export const VEHICLE_ENGINE_AUDIO_PROFILES: Record<
     roadFreqMin: 520,
     roadFreqMax: 1400,
   },
+  bicycle: {
+    // 自転車は SoundManager の専用チェーン＆タイヤ走行音バスで鳴らすためエンジンオシレーターは未使用（型整合用プレースホルダー）
+    osc1Type: 'sine',
+    osc2Type: 'sine',
+    harmonicOscType: 'sine',
+    osc1Gain: 0,
+    osc2Gain: 0,
+    harmonicGain: 0,
+    idleFreq: 40,
+    maxFreq: 80,
+    harmonic2Ratio: 2.0,
+    harmonic3Ratio: 3.0,
+    revExponent: 1.0,
+    throttleBoost: 0,
+    maxRevNorm: 1.0,
+    freqTau: 0.1,
+    idlePulseBaseRate: 1,
+    idlePulseSpeedScale: 1,
+    idlePulseDepth: 0,
+    highpassFreq: 80,
+    filterMin: 200,
+    filterMax: 400,
+    filterQ: 0.7,
+    filterRevWeight: 0.5,
+    filterThrottleWeight: 0.5,
+    midBoostGainDb: 0,
+    engineBaseGain: 0,
+    engineThrottleGain: 0,
+    engineSpeedGain: 0,
+    roadSpeedRefKmh: 28,
+    roadExponent: 1.2,
+    roadGainScale: 0.16,
+    roadFreqMin: 680,
+    roadFreqMax: 1480,
+  },
 };
 
 export interface HeroVehicleConfig {
   /** コライダー・シーン識別子 */
   id: string;
-  /** 車両種別（'car' = 四輪車 / 'bike' = 二輪バイク） */
+  /** 車両種別（'car' = 四輪車 / 'bike' = 二輪バイク / 'bicycle' = 自転車） */
   type: VehicleType;
   /** docs/ASSET_MANIFEST.json の assetId */
   assetId: string;
@@ -289,7 +341,7 @@ export interface HeroVehicleConfig {
   displayName: string;
   /** public/ からの相対 URL */
   url: string;
-  /** 目標全長 (m) — 乗用車の現実的スケール (4.3〜4.8m) / バイク (2.3m) */
+  /** 目標全長 (m) — 乗用車の現実的スケール (4.3〜4.8m) / バイク (2.3m) / 自転車 (1.76m) */
   targetLengthMeters: number;
   /**
    * 元モデルの前方方向を車両標準ローカル前方 (+Z) へ揃えるための Y 軸補正角 (rad)。
@@ -306,15 +358,19 @@ export interface HeroVehicleConfig {
   placeholderDimensions: { width: number; height: number; length: number };
   /** リアルタイムシャドウ投影の有無 */
   castShadow: boolean;
-  /** 3-D / 5-Fix2: エンジン音プロファイル（standard / sports / supercar / bike） */
+  /** PHASE 5-F1: 破損・爆発ダメージ完全除外（無敵・耐久ゲージ非表示・炎上なし） */
+  damageImmune?: boolean;
+  /** 3-D / 5-Fix2 / 5-F1: 走行音プロファイル（standard / sports / supercar / bike / bicycle） */
   audioProfile: VehicleAudioProfile;
   /** 走行・操舵スペック */
   handling: VehicleHandlingSpec;
-  /** バイク用バンク（ロール角傾き）設定 */
+  /** バイク・自転車用バンク（ロール角傾き）設定 */
   lean?: VehicleLeanConfig;
-  /** バイク乗車時のプレイヤー跨がり姿勢設定 */
+  /** バイク・自転車乗車時のプレイヤー跨がり姿勢設定 */
   riderMount?: BikeRiderMountConfig;
-  /** 4輪の独立ノード定義 */
+  /** PHASE 5-F1: 自転車のフロントフォーク＋ハンドル＋カゴ＋前輪一体のヘッドチューブ軸ステアリング設定 */
+  bicycleForkSteer?: BicycleForkSteerConfig;
+  /** 4輪（自転車は frontLeft=前輪 / rearLeft=後輪）の独立ノード定義 */
   wheels: Record<WheelSlot, WheelNodeBinding>;
   /** 5-Fix2: マテリアル単位で結合された4輪メッシュの自動象限分割設定 */
   splitMergedWheelMeshes?: MergedWheelSplitConfig;
@@ -615,10 +671,122 @@ export const SUPERCAR_VEHICLE_CONFIG: HeroVehicleConfig = {
   steeringWheelRatio: 0,
 };
 
-/** 運転可能な全車両リスト（乗用車・ポルシェ911・バイク・マツダ風籟の計4台） */
+/**
+ * 作業ID 5-F1: さくら中央公園（噴水前広場脇）および駅前ロータリー広場へ配置する運転可能レトロ自転車の共通スペック。
+ * - 原本 public/assets/vehicles/retro__bike.glb (370,527 Tris / 1.14MB / EXT_mesh_gpu_instancing + 草花ジオラマ) を
+ *   事前最適化した public/assets/vehicles/optimized/retro__bike_opt.glb (24,333 Tris / 612KB / 全長 1.76m / Y=0接地 / +Z正面) を使用。
+ * - 破損・爆発ダメージ完全除外（damageImmune: true）、castShadow: false、最高速 約 28 km/h (7.8 m/s)、
+ *   軽快な小回り・軽い車体バンク・前後ホイール回転・ヘッドチューブ軸フロントフォーク/ハンドル/カゴ連動ステア対応。
+ */
+function createRetroBicycleConfig(
+  id: string,
+  displayName: string,
+  initialPosition: { x: number; z: number },
+  initialRotationY: number,
+): HeroVehicleConfig {
+  return {
+    id,
+    type: 'bicycle',
+    assetId: 'retro__bike_opt',
+    displayName,
+    url: './assets/vehicles/optimized/retro__bike_opt.glb',
+    targetLengthMeters: 1.76,
+    modelForwardCorrectionY: 0,
+    initialPosition,
+    initialRotationY,
+    colliderShrink: 0.78,
+    placeholderDimensions: { width: 0.56, height: 1.14, length: 1.76 },
+    castShadow: false,
+    damageImmune: true,
+    audioProfile: 'bicycle',
+    lightLayout: {
+      frontShape: 'round',
+      frontOffset: { x: 0, y: 1.055, z: 0.42 },
+      frontSize: { width: 0.06, height: 0.06, depth: 0.02 },
+      frontHaloOffsetZ: 0.06,
+      frontHaloScale: [0.44, 0.44],
+      rearOffset: { x: 0, y: 0.56, z: -0.84 },
+      rearSize: { width: 0.05, height: 0.04, depth: 0.02 },
+      rearHaloOffsetZ: -0.05,
+      rearHaloScale: [0.28, 0.22],
+      hideMeshWhenOff: true,
+      nativeFrontMaterialNames: ['RetroBikeHeadlightLens'],
+    },
+    handling: {
+      maxForwardSpeed: 7.8, // ~28.1 km/h (自転車仕様: 25〜30 km/h)
+      maxReverseSpeed: 1.6, // ~5.8 km/h (足蹴りバック)
+      accelRate: 5.2,
+      reverseAccel: 2.8,
+      brakeDecel: 11.5,
+      handbrakeDecel: 15.0,
+      coastDrag: 0.52, // 軽快な惰性フリーホイール走行
+      maxSteerAngle: 0.62, // 軽快な小回り（最小回転半径 ~1.5m）
+      minHighSpeedSteer: 0.24,
+      steerResponseSpeed: 7.6,
+      wheelbaseMeters: 1.07,
+      steerRampUpRate: 4.2,
+      steerReturnRate: 7.2,
+      steerInputCurveExp: 1.25,
+      speedSteerHalfMs: 5.5,
+    },
+    lean: {
+      maxRollRad: 0.24, // 約 13.7° の軽快な車体バンク
+      speedRefMs: 6.0, // ~21.6 km/h で自然なフルバンク域
+      responseRate: 6.5,
+    },
+    riderMount: {
+      offsetY: 0.48, // Driving 姿勢の Hips(0.46m) を自転車サドル座面(~0.94m)へ自然に合わせる高さ
+      offsetZ: -0.24, // サドル中心 (Z ≈ -0.245m)
+      forwardLeanRad: 0.16, // 約 9° の自然なシティサイクル前傾姿勢
+      animationName: 'Driving',
+    },
+    bicycleForkSteer: {
+      steerNodeNames: ['Bicycle_Steer_Assembly', 'Bicycle_Headlight_Glass'],
+      pivot: { x: 0, y: 0.77, z: 0.39 },
+    },
+    wheels: {
+      frontLeft: {
+        spinNodeNames: ['Bicycle_Wheel_Front'],
+        steerOnlyNodeNames: [],
+        steerable: true,
+      },
+      frontRight: { spinNodeNames: [], steerOnlyNodeNames: [], steerable: true },
+      rearLeft: {
+        spinNodeNames: ['Bicycle_Wheel_Rear'],
+        steerOnlyNodeNames: [],
+        steerable: false,
+      },
+      rearRight: { spinNodeNames: [], steerOnlyNodeNames: [], steerable: false },
+    },
+    steeringWheelNodeName: '',
+    steeringWheelRatio: 0,
+  };
+}
+
+/** さくら中央公園（噴水前広場・西側遊歩道脇）配置のレトロ自転車 */
+export const PARK_BICYCLE_VEHICLE_CONFIG: HeroVehicleConfig =
+  createRetroBicycleConfig(
+    'veh_retro_bicycle_park',
+    'Retro Bicycle',
+    { x: 46.8, z: -100.3 },
+    Math.PI * 0.44,
+  );
+
+/** 中央駅前ロータリー広場（駅エントランス北脇）配置のレトロ自転車 */
+export const STATION_BICYCLE_VEHICLE_CONFIG: HeroVehicleConfig =
+  createRetroBicycleConfig(
+    'veh_retro_bicycle_station',
+    'Retro Bicycle',
+    { x: -25.8, z: 100.6 },
+    Math.PI * 0.12,
+  );
+
+/** 運転可能な全車両リスト（乗用車・ポルシェ911・バイク・マツダ風籟・レトロ自転車2台の計6台） */
 export const DRIVABLE_VEHICLES: readonly HeroVehicleConfig[] = [
   HERO_VEHICLE_CONFIG,
   SPORTS_CAR_VEHICLE_CONFIG,
   BIKE_VEHICLE_CONFIG,
   SUPERCAR_VEHICLE_CONFIG,
+  PARK_BICYCLE_VEHICLE_CONFIG,
+  STATION_BICYCLE_VEHICLE_CONFIG,
 ];

@@ -1,21 +1,21 @@
 {
-  "schemaVersion": "1.14.0",
-  "taskId": "5-C2",
+  "schemaVersion": "1.15.0",
+  "taskId": "5-F1",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
-    "totalAssets": 65,
-    "approvedCount": 42,
+    "totalAssets": 66,
+    "approvedCount": 43,
     "holdCount": 23,
     "dracoCompressedCount": 25,
     "byCategory": {
       "characters": 1,
       "buildings": 29,
-      "vehicles": 12,
+      "vehicles": 13,
       "props": 15,
       "pedestrians": 8
     },
-    "placedApprovedCount": 34,
-    "placedInstanceCount": 47,
+    "placedApprovedCount": 35,
+    "placedInstanceCount": 49,
     "g2EnhancedAssetCount": 5,
     "g2bVegetationEnhancements": {
       "route": "Offline fallback (Poly Haven API unreachable in VM; gardening._park._landscape.13.glb verified unsuitable as merged 17.8m hedge slab) -> Rescued GLB Grass + Procedural High-Res Multi-Layer Alpha Leaf Card Trees & PBR Lawn",
@@ -190,7 +190,7 @@
     "policePursuit5C1": {
       "sharedGlbPath": "public/assets/vehicles/thunderbolt_96_interceptor_-_low_poly_model.glb",
       "sharedAssetId": "thunderbolt_96_interceptor_-_low_poly_model",
-      "sharedWith": "cityBuilder.getSharedTemplate (veh_thunderbolt_west / veh_thunderbolt_south)",
+      "sharedWith": "cityBuilder.getSharedTemplate (on-demand cache)",
       "maxPooledCruisers": 2,
       "spawnCountByWantedLevel": {
         "star1": 1,
@@ -218,6 +218,73 @@
         "playPoliceDeparture"
       ],
       "estimatedNetGlbVramIncreaseMB": 0.0
+    },
+    "bicycleAndFountain5F1": {
+      "bicycle": {
+        "sourceGlbPath": "public/assets/vehicles/retro__bike.glb",
+        "optimizedGlbPath": "public/assets/vehicles/optimized/retro__bike_opt.glb",
+        "originalFileSizeBytes": 1194432,
+        "optimizedFileSizeBytes": 626300,
+        "fileSizeReductionPercent": -47.6,
+        "originalTriangles": 370527,
+        "optimizedTriangles": 24333,
+        "triangleReductionPercent": -93.4,
+        "originalVertices": 361525,
+        "optimizedVertices": 14832,
+        "extMeshGpuInstancingRemoved": true,
+        "dracoCompressionRemoved": true,
+        "dioramaAndKickstandRemoved": true,
+        "normalizedDimensionsMeters": {
+          "width": 0.561,
+          "height": 1.138,
+          "length": 1.76
+        },
+        "groundedMinY": 0.0,
+        "textureCount": 2,
+        "maxTexturePx": 128,
+        "estimatedVramMB": 0.01,
+        "namedNodes": [
+          "Bicycle_Frame_Body",
+          "Bicycle_Wheel_Rear",
+          "Bicycle_Wheel_Front",
+          "Bicycle_Steer_Assembly",
+          "Bicycle_Headlight_Glass"
+        ],
+        "damageImmune": true,
+        "topSpeedKmh": 28,
+        "castShadow": false,
+        "placements": [
+          {
+            "id": "veh_retro_bicycle_park",
+            "location": "さくら中央公園 噴水広場西側",
+            "positionXZ": [46.8, -100.3],
+            "rotationY": 1.382
+          },
+          {
+            "id": "veh_retro_bicycle_station",
+            "location": "中央駅南口ロータリー広場西側",
+            "positionXZ": [-25.8, 100.6],
+            "rotationY": 0.377
+          }
+        ]
+      },
+      "fountainWaterGlbAudit": {
+        "aqua_park.glb": "不採用（3.56MB / 72,983 Tris / EXT_mesh_gpu_instancing、64〜128px単色水色テクスチャ・法線マップ無し・円形噴水パーツ無し）",
+        "ocean_wave.glb": "不採用（19.75MB / 77,803 Tris / 204m×204m頂点アニメ海面、容量過大かつ暗色嵐海JPEGで噴水不適合）"
+      },
+      "parkFountain": {
+        "module": "src/world/parkFountain.ts",
+        "positionXZ": [55.0, -102.0],
+        "colliderSizeMeters": [5.6, 2.85, 5.6],
+        "architecture": "多段石造ボウル（LatheGeometry 縁モールディング・段差台座・外周装飾ピラスター8基 InstancedMesh・青銅風トップフィニアル＆ノズル8基）",
+        "maxTexturePx": 512,
+        "waterMaterial": "MeshPhysicalMaterial (IOR 1.333, clearcoat 1.0, opacity 0.72, envMapIntensity 1.85, 2層反対方向UVスクロール512pxシームレス法線マップ, 水底モザイク透け感＋コースティクス＋着水波紋リング)",
+        "streams": "28本放物線流水結合メッシュ(1 DC)＋中央水柱(1 DC)＋UVスクロール白泡水流テクスチャ",
+        "splashParticles": "固定長160粒再利用プール (THREE.Points, 64px CanvasTexture, 1 DC, ゼロアロケーション)",
+        "nightLightUp": "昼夜切替連動（水中LED6基・加算グロースプライト6基・軽量PointLight 1基 castShadow=false）",
+        "audio": "Web Audio 距離減衰 噴水流水＋しぶき環境音（34m〜3.2m減衰・ミュート/iPadアンロック連動）",
+        "castShadow": false
+      }
     }
   },
   "assets": {
@@ -1724,7 +1791,7 @@
         "animationCount": 0,
         "verification": {
           "rank": "B",
-          "note": "PHASE 5-G1棚卸し・構造検査済み（分類B / 保留(将来拡張)）：新エリア追加枠として保留（導入時にInstancing展開実施）"
+          "note": "PHASE 5-G1棚卸し・構造検査済み（分類B / 保留(将来拡張)）：新エリア追加枠として保留（導入時にInstancing展開実施）。PHASE 5-F1 噴水用水面流用監査で不適合（64〜128px単色水色テクスチャ・法線マップ無し・円形噴水パーツ無し）を確認。"
         }
       },
       {
@@ -2135,7 +2202,7 @@
         "animationCount": 1,
         "verification": {
           "rank": "B",
-          "note": "PHASE 5-G1棚卸し・構造検査済み（分類C / 保留）：18.8MB、海浜エリア未実装のため保留"
+          "note": "PHASE 5-G1棚卸し・構造検査済み（分類C / 保留）：18.8MB、海浜エリア未実装のため保留。PHASE 5-F1 噴水用水面流用監査でも容量過大（19.75MB / 204m×204m暗色嵐海JPEG）により不適合を確認。"
         },
         "holdReason": "18.8MB、海浜エリア未実装のため保留"
       },
@@ -3144,9 +3211,55 @@
         "animationCount": 0,
         "verification": {
           "rank": "B",
-          "note": "PHASE 5-G1棚卸し・構造検査済み（分類C / 保留）：37.1万Tris＋EXT_mesh_gpu_instancingのため保留"
+          "note": "PHASE 5-G1棚卸し・構造検査済み（分類C / 原本保管）：37.1万Tris＋EXT_mesh_gpu_instancing＋87m草原ジオラマ同梱のため原本は未使用保持。PHASE 5-F1 で事前最適化した public/assets/vehicles/optimized/retro__bike_opt.glb（24,333 Tris / 611.6KB）を採用。"
         },
-        "holdReason": "37.1万Tris＋EXT_mesh_gpu_instancingのため保留"
+        "holdReason": "原本保管（PHASE 5-F1 事前最適化版 retro__bike_opt.glb を採用）"
+      },
+      {
+        "id": "retro__bike_opt",
+        "category": "vehicles",
+        "path": "public/assets/vehicles/optimized/retro__bike_opt.glb",
+        "format": "glb",
+        "fileSizeBytes": 626300,
+        "title": "Retro  bike (Optimized / 5-F1)",
+        "author": "annzep (https://sketchfab.com/annzep)",
+        "license": "CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+        "source": "https://sketchfab.com/3d-models/retro-bike-d9c4d3b44b2e4e4aa24e360c9830c0a1",
+        "placementStatus": "approved",
+        "g1Category": "A",
+        "hasDracoCompression": false,
+        "extensionsUsed": [],
+        "geometry": {
+          "vertices": 14832,
+          "triangles": 24333,
+          "bboxDimensionsMeters": {
+            "x": 0.561,
+            "y": 1.138,
+            "z": 1.76,
+            "min": [
+              -0.283,
+              0.0,
+              -0.88
+            ],
+            "max": [
+              0.278,
+              1.138,
+              0.88
+            ]
+          }
+        },
+        "textures": {
+          "imageCount": 2,
+          "maxTexturePx": 128,
+          "resolutions": [
+            "128x4"
+          ]
+        },
+        "animationCount": 0,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-F1 事前最適化・4方向オフスクリーン視覚確認・配置コード統合済み（状態B）：草原ジオラマ＆キックスタンド除去・EXT_mesh_gpu_instancing展開・meshoptimizer Decimate（370,527→24,333 Tris, -93.4% / 1.14MB→611.6KB）・実寸1.76m＆Y=0接地＆5ノード分離。公園(46.8,-100.3)と駅前(-25.8,100.6)の2箇所へ無敵運転可能自転車として配置。実ブラウザ表示（状態C）以降は未検証。"
+        }
       }
     ],
     "props": [

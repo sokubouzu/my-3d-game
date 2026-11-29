@@ -127,6 +127,18 @@ export class SoundManager {
   private sirenGain: GainNode | null = null;
   private sirenPhaseSec = 0;
 
+  // 6. 5-F1: 自転車専用チェーン駆動／フリーホイール空転チキチキ＆軽量タイヤ走行音バス（常設）
+  private bicycleChainSource: AudioBufferSourceNode | null = null;
+  private bicycleChainFilter: BiquadFilterNode | null = null;
+  private bicycleChainGain: GainNode | null = null;
+  private lastBellTimeMs = -1000;
+
+  // 7. 5-F1: さくら中央公園・噴水の水音バス（常設・距離減衰・ゼロアロケーション）
+  private fountainFlowSource: AudioBufferSourceNode | null = null;
+  private fountainSplashSource: AudioBufferSourceNode | null = null;
+  private fountainLfo: OscillatorNode | null = null;
+  private fountainGain: GainNode | null = null;
+
   // 状態管理
   private muted = false;
   private unlocked = false;
@@ -354,10 +366,11 @@ export class SoundManager {
     const now = this.ctx.currentTime;
 
     if (!frame.isDriving) {
-      // 降車時は車・バイク双方のエンジン音・風切り音・走行音・スキッド音を滑らかに減衰停止
+      // 降車時は車・バイク・自転車すべての走行音・風切り音・スキッド音を滑らかに減衰停止
       this.engineGain.gain.setTargetAtTime(0.0001, now, 0.14);
       this.bikeMasterGain?.gain.setTargetAtTime(0.0001, now, 0.14);
       this.bikeWindGain?.gain.setTargetAtTime(0.0001, now, 0.12);
+      this.bicycleChainGain?.gain.setTargetAtTime(0.0001, now, 0.08);
       this.roadGain.gain.setTargetAtTime(0.0001, now, 0.12);
       this.skidGain.gain.setTargetAtTime(0.0001, now, 0.05);
       this.bikeGear = 1;
@@ -368,6 +381,19 @@ export class SoundManager {
       this.bikeLastUpdateTime = -1;
       return;
     }
+
+    if (frame.profile === 'bicycle') {
+      // PHASE 5-F1: 自転車乗車時はエンジン＆バイク排気バスを完全ミュートし、チェーン＆タイヤ走行音バスを駆動
+      this.engineGain.gain.setTargetAtTime(0.0001, now, 0.05);
+      this.bikeMasterGain?.gain.setTargetAtTime(0.0001, now, 0.05);
+      this.bikeWindGain?.gain.setTargetAtTime(0.0001, now, 0.06);
+      this.bikeLastUpdateTime = -1;
+      this.updateBicycleAudio(frame, now);
+      return;
+    }
+
+    // 自転車以外の車両乗車時は自転車チェーンバスをミュート
+    this.bicycleChainGain?.gain.setTargetAtTime(0.0001, now, 0.05);
 
     if (frame.profile === 'bike') {
       // バイク乗車時: 四輪車エンジンバスをミュートし、専用 V ツイン排気＆風切り音バスを駆動
@@ -654,6 +680,151 @@ export class SoundManager {
     } else {
       this.skidGain.gain.setTargetAtTime(0.0001, now, 0.055);
     }
+  }
+
+  /**
+   * PHASE 5-F1: 自転車専用の軽いチェーン駆動／フリーホイール空転チキチキ＆軽量タイヤ走行音（ゼロアロケーション）。
+   */
+  private updateBicycleAudio(frame: VehicleAudioFrame, now: number): void {
+    if (
+      !this.bicycleChainSource ||
+      !this.bicycleChainFilter ||
+      !this.bicycleChainGain ||
+      !this.roadFilter ||
+      !this.roadGain ||
+      !this.skidFilter ||
+      !this.skidGain
+    ) {
+      return;
+    }
+
+    const speedKmh = Math.max(0, frame.speedKmh);
+    const speedNorm = Math.min(1, speedKmh / 28);
+    const throttle = Math.max(0, Math.min(1, frame.throttle));
+    const brake = Math.max(0, Math.min(1, frame.brake));
+
+    // 1. 舗装を軽やかに転がる細身タイヤのロード音（0km/h では完全無音）
+    const targetRoadGain =
+      speedNorm > 0.03 ? Math.pow(speedNorm, 1.15) * 0.15 : 0.0001;
+    const targetRoadFreq = 680 + speedNorm * 820;
+    this.roadFilter.frequency.setTargetAtTime(targetRoadFreq, now, 0.07);
+    this.roadGain.gain.setTargetAtTime(targetRoadGain, now, 0.08);
+
+    // 2. チェーン駆動（ペダル漕ぎ中の軽やかな歯車回転音）＆フリーホイール（惰性走行中のチキチキ音）
+    if (speedKmh > 0.9) {
+      const isCoasting = throttle <= 0.05 && !frame.isReversing;
+      // 速度に応じたチキチキ／チェーン回転レート（0.55x .. 2.85x）
+      const targetRate = 0.55 + speedNorm * 2.3;
+      this.bicycleChainSource.playbackRate.setTargetAtTime(targetRate, now, 0.06);
+
+      // 惰性時はやや明瞭な金属フリーホイールラチェット（2650Hz）、ペダル時は控えめなチェーン駆動（1650Hz）
+      const targetFilterHz = isCoasting
+        ? 2350 + speedNorm * 750
+        : 1450 + speedNorm * 580;
+      const targetFilterQ = isCoasting ? 2.1 : 1.15;
+      const targetChainGain = isCoasting
+        ? 0.055 + speedNorm * 0.13
+        : 0.03 + speedNorm * 0.075 * (0.4 + 0.6 * throttle);
+      this.bicycleChainFilter.frequency.setTargetAtTime(targetFilterHz, now, 0.06);
+      this.bicycleChainFilter.Q.setTargetAtTime(targetFilterQ, now, 0.06);
+      this.bicycleChainGain.gain.setTargetAtTime(targetChainGain, now, 0.06);
+    } else {
+      this.bicycleChainGain.gain.setTargetAtTime(0.0001, now, 0.06);
+    }
+
+    // 3. 自転車ブレーキ時の軽いリム擦れ音（車の激しいスキッド音は鳴らさない）
+    const isBrakingFast = !frame.isReversing && speedKmh >= 10 && (frame.handbrake || brake >= 0.4);
+    if (isBrakingFast) {
+      const brakeIntensity = Math.min(1, (speedKmh - 8) / 20);
+      this.skidFilter.frequency.setTargetAtTime(1650 + brakeIntensity * 450, now, 0.04);
+      this.skidGain.gain.setTargetAtTime(0.035 + brakeIntensity * 0.05, now, 0.04);
+    } else {
+      this.skidGain.gain.setTargetAtTime(0.0001, now, 0.05);
+    }
+  }
+
+  /**
+   * PHASE 5-F1: 自転車の「チリンチリン♪」クラシック真鍮ベル音ワンショット（2連打・倍音合成）。
+   */
+  public playBicycleBell(): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+
+    const nowMs = performance.now();
+    if (nowMs - this.lastBellTimeMs < 240) return;
+    this.lastBellTimeMs = nowMs;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const master = this.masterGain;
+
+    // 2連打の「チリン・チリン♪」（0ms / 118ms、わずかに音程揺らぎを持たせて本物らしい響きに）
+    const strikes: ReadonlyArray<[number, number, number]> = [
+      [0.0, 2280, 0.34],
+      [0.118, 2308, 0.38],
+    ];
+    const partials: ReadonlyArray<[number, number, number]> = [
+      [1.0, 1.0, 0.92], // 基音ドーム響き
+      [2.02, 0.42, 0.56], // 真鍮2次倍音
+      [2.76, 0.24, 0.32], // ベル特有の非整数倍音（金属のキラメキ）
+      [3.98, 0.11, 0.16], // 立ち上がり高域きらめき
+    ];
+
+    for (const [offsetSec, baseHz, strikeGain] of strikes) {
+      const t0 = now + offsetSec;
+      for (const [ratio, relAmp, decaySec] of partials) {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(baseHz * ratio, t0);
+
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(strikeGain * relAmp, t0 + 0.004);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + decaySec);
+
+        osc.connect(g);
+        g.connect(master);
+        osc.start(t0);
+        osc.stop(t0 + decaySec + 0.03);
+      }
+    }
+  }
+
+  /**
+   * PHASE 5-F1: さくら中央公園・噴水の水音（距離減衰付き常設バス、ゼロアロケーション）。
+   * 34m 以遠は無音、近づくにつれて心地よい流水と水しぶき音が立ち上がる。
+   */
+  public updateFountainAudio(distanceMeters: number): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.disposed ||
+      !this.fountainGain
+    ) {
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    const maxHearDist = 34.0;
+    if (distanceMeters >= maxHearDist) {
+      this.fountainGain.gain.setTargetAtTime(0.0001, now, 0.25);
+      return;
+    }
+
+    const norm = Math.max(0, Math.min(1, 1 - (distanceMeters - 3.2) / (maxHearDist - 3.2)));
+    // 滑らかな距離減衰（公園広場内では自然で心地よく、遠ざかるとスッと溶ける）
+    const smoothAtten = norm * norm * (3 - 2 * norm);
+    const targetGain = Math.max(0.0001, smoothAtten * 0.34);
+    this.fountainGain.gain.setTargetAtTime(targetGain, now, 0.14);
   }
 
   /**
@@ -1683,6 +1854,10 @@ export class SoundManager {
     stopSafely(this.rainLfo);
     stopSafely(this.sirenOsc1);
     stopSafely(this.sirenOsc2);
+    stopSafely(this.bicycleChainSource);
+    stopSafely(this.fountainFlowSource);
+    stopSafely(this.fountainSplashSource);
+    stopSafely(this.fountainLfo);
     this.rainBodySource = null;
     this.rainPatterSource = null;
 
@@ -2186,6 +2361,91 @@ export class SoundManager {
     this.sirenHornFilter = sirenHornFilter;
     this.sirenGain = sirenGain;
 
+    // --- 6. 5-F1: 自転車チェーン駆動／フリーホイール空転チキチキ常設バス ---
+    const bicycleChainBuffer = createBicycleChainTickBuffer(ctx);
+    const bicycleChainSource = ctx.createBufferSource();
+    bicycleChainSource.buffer = bicycleChainBuffer;
+    bicycleChainSource.loop = true;
+    bicycleChainSource.playbackRate.setValueAtTime(1.0, now);
+
+    const bicycleChainFilter = ctx.createBiquadFilter();
+    bicycleChainFilter.type = 'bandpass';
+    bicycleChainFilter.frequency.setValueAtTime(2200, now);
+    bicycleChainFilter.Q.setValueAtTime(1.6, now);
+
+    const bicycleChainGain = ctx.createGain();
+    bicycleChainGain.gain.setValueAtTime(0.0001, now);
+
+    bicycleChainSource.connect(bicycleChainFilter);
+    bicycleChainFilter.connect(bicycleChainGain);
+    bicycleChainGain.connect(masterGain);
+    bicycleChainSource.start(now);
+
+    this.bicycleChainSource = bicycleChainSource;
+    this.bicycleChainFilter = bicycleChainFilter;
+    this.bicycleChainGain = bicycleChainGain;
+
+    // --- 7. 5-F1: さくら中央公園・噴水の水音常設バス（距離減衰・ピンクノイズ流水＋ホワイトノイズ飛沫） ---
+    const fountainGain = ctx.createGain();
+    fountainGain.gain.setValueAtTime(0.0001, now);
+    fountainGain.connect(masterGain);
+
+    const fountainFlowSource = ctx.createBufferSource();
+    fountainFlowSource.buffer = this.pinkNoiseBuffer;
+    fountainFlowSource.loop = true;
+
+    const fountainFlowHp = ctx.createBiquadFilter();
+    fountainFlowHp.type = 'highpass';
+    fountainFlowHp.frequency.setValueAtTime(340, now);
+    fountainFlowHp.Q.setValueAtTime(0.65, now);
+
+    const fountainFlowBp = ctx.createBiquadFilter();
+    fountainFlowBp.type = 'bandpass';
+    fountainFlowBp.frequency.setValueAtTime(980, now);
+    fountainFlowBp.Q.setValueAtTime(0.62, now);
+
+    const fountainFlowMix = ctx.createGain();
+    fountainFlowMix.gain.setValueAtTime(0.72, now);
+
+    fountainFlowSource.connect(fountainFlowHp);
+    fountainFlowHp.connect(fountainFlowBp);
+    fountainFlowBp.connect(fountainFlowMix);
+    fountainFlowMix.connect(fountainGain);
+
+    const fountainSplashSource = ctx.createBufferSource();
+    fountainSplashSource.buffer = this.whiteNoiseBuffer;
+    fountainSplashSource.loop = true;
+
+    const fountainSplashBp = ctx.createBiquadFilter();
+    fountainSplashBp.type = 'bandpass';
+    fountainSplashBp.frequency.setValueAtTime(2750, now);
+    fountainSplashBp.Q.setValueAtTime(1.15, now);
+
+    const fountainSplashMix = ctx.createGain();
+    fountainSplashMix.gain.setValueAtTime(0.26, now);
+
+    fountainSplashSource.connect(fountainSplashBp);
+    fountainSplashBp.connect(fountainSplashMix);
+    fountainSplashMix.connect(fountainGain);
+
+    // 緩やかな水勢揺らぎ LFO
+    const fountainLfo = ctx.createOscillator();
+    fountainLfo.type = 'sine';
+    fountainLfo.frequency.setValueAtTime(0.24, now);
+    const fountainLfoDepth = ctx.createGain();
+    fountainLfoDepth.gain.setValueAtTime(190, now);
+    fountainLfo.connect(fountainLfoDepth);
+    fountainLfoDepth.connect(fountainFlowBp.frequency);
+
+    fountainFlowSource.start(now, 0.25);
+    fountainSplashSource.start(now, 0.6);
+    fountainLfo.start(now);
+
+    this.fountainFlowSource = fountainFlowSource;
+    this.fountainSplashSource = fountainSplashSource;
+    this.fountainLfo = fountainLfo;
+    this.fountainGain = fountainGain;
+
     if (this.rainActive) {
       this.syncRainPlayback();
     }
@@ -2433,4 +2693,54 @@ function createExhaustSaturationCurve(samples = 256): Float32Array<ArrayBuffer> 
     curve[i] = Math.max(-1, Math.min(1, shaped));
   }
   return curve;
+}
+
+/**
+ * PHASE 5-F1: 自転車の軽快なフリーホイール（チキチキ）＆チェーンリンク回転用のシームレス循環 AudioBuffer。
+ * 16クリック分を1ループに収め、微小な強弱揺らぎを加えて自然な機械的リズムを再現する。
+ */
+function createBicycleChainTickBuffer(ctx: AudioContext): AudioBuffer {
+  const sampleRate = ctx.sampleRate;
+  const ticksPerLoop = 16;
+  const baseTickHz = 18.0; // playbackRate 1.0 で毎秒18クリック（~12km/h 相当）
+  const tickSamples = Math.max(64, Math.round(sampleRate / baseTickHz));
+  const totalSamples = tickSamples * ticksPerLoop;
+
+  const buffer = ctx.createBuffer(1, totalSamples, sampleRate);
+  const data = buffer.getChannelData(0);
+
+  let rng = 0x39c5a1b7;
+  const nextRand = (): number => {
+    rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+    return (rng / 0xffffffff) * 2 - 1;
+  };
+
+  const clickDurSamples = Math.min(tickSamples, Math.floor(0.011 * sampleRate));
+
+  for (let k = 0; k < ticksPerLoop; k += 1) {
+    const start = k * tickSamples;
+    const amp = 0.82 + 0.32 * (0.5 + 0.5 * nextRand());
+    const ringHz = 2650 + nextRand() * 280;
+    for (let i = 0; i < clickDurSamples; i += 1) {
+      const t = i / sampleRate;
+      const env = Math.exp(-t / 0.0022);
+      const metal =
+        Math.sin(2 * Math.PI * ringHz * t) * 0.58 +
+        Math.sin(2 * Math.PI * ringHz * 1.62 * t) * 0.28 +
+        nextRand() * 0.26 * Math.exp(-t / 0.0011);
+      const idx = (start + i) % totalSamples;
+      data[idx] += metal * env * amp;
+    }
+  }
+
+  let peak = 0.001;
+  for (let i = 0; i < totalSamples; i += 1) {
+    const a = Math.abs(data[i]);
+    if (a > peak) peak = a;
+  }
+  const scale = 0.85 / peak;
+  for (let i = 0; i < totalSamples; i += 1) {
+    data[i] *= scale;
+  }
+  return buffer;
 }

@@ -83,7 +83,7 @@ function strokeRoundedRectPath(
 
 function createEmptySnapshot(): MinimapSnapshot {
   const drivableVehicles: MinimapVehiclePoint[] = [];
-  for (let i = 0; i < 6; i += 1) {
+  for (let i = 0; i < 8; i += 1) {
     drivableVehicles.push({ id: '', x: 0, z: 0, yaw: 0, isActive: false });
   }
   const trafficVehicles: MinimapVehiclePoint[] = [];
@@ -562,7 +562,7 @@ export function Minimap({ getSnapshot }: MinimapProps) {
         ctx.restore();
       }
 
-      // 7. 運転可能車両4台（シアン／ゴールド／バイオレット／ピンクの強調アイコン・発火/残骸状態も区別表示・レーダー外でも端に表示）
+      // 7. 運転可能車両6台（シアン／ゴールド／バイオレット／ピンク／自転車ミントの強調アイコン・発火/残骸状態も区別表示・レーダー外でも端に表示）
       const clampRadius = MINIMAP_HALF_PX - 9;
       for (let i = 0; i < snapshot.drivableCount; i += 1) {
         const dv = snapshot.drivableVehicles[i];
@@ -581,14 +581,17 @@ export function Minimap({ getSnapshot }: MinimapProps) {
 
         const isSupercar = dv.id.includes('furai') || dv.id.includes('mazda');
         const isSports = dv.id.includes('porsche');
-        const isBike = dv.id.includes('bike') || dv.id.includes('harley');
-        const baseFill = isBike
-          ? '#f472b6'
-          : isSupercar
-            ? '#c084fc'
-            : isSports
-              ? '#facc15'
-              : '#38bdf8';
+        const isBicycle = dv.id.includes('bicycle');
+        const isBike = !isBicycle && (dv.id.includes('bike') || dv.id.includes('harley'));
+        const baseFill = isBicycle
+          ? '#2dd4bf'
+          : isBike
+            ? '#f472b6'
+            : isSupercar
+              ? '#c084fc'
+              : isSports
+                ? '#facc15'
+                : '#38bdf8';
         const fill = dv.isWrecked
           ? '#475569'
           : dv.isBurning
@@ -607,7 +610,7 @@ export function Minimap({ getSnapshot }: MinimapProps) {
         }
         if (isClamped) {
           ctx.beginPath();
-          ctx.arc(0, 0, isBike ? 3.2 : 3.6, 0, Math.PI * 2);
+          ctx.arc(0, 0, isBicycle ? 3.0 : isBike ? 3.2 : 3.6, 0, Math.PI * 2);
           ctx.fillStyle = fill;
           ctx.fill();
           ctx.strokeStyle = dv.isWrecked ? '#ef4444' : '#0f172a';
@@ -619,7 +622,10 @@ export function Minimap({ getSnapshot }: MinimapProps) {
           ctx.fillStyle = fill;
           ctx.strokeStyle = dv.isWrecked ? '#94a3b8' : '#ffffff';
           ctx.lineWidth = 1.1;
-          if (isBike) {
+          if (isBicycle) {
+            ctx.fillRect(-3.4, -1.4, 6.8, 2.8);
+            ctx.strokeRect(-3.4, -1.4, 6.8, 2.8);
+          } else if (isBike) {
             ctx.fillRect(-3.8, -1.6, 7.6, 3.2);
             ctx.strokeRect(-3.8, -1.6, 7.6, 3.2);
           } else {

@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import { CITY_METRICS, type CollisionWorld } from './collisionWorld';
 import { createRadialGlowTexture } from './streetLights';
 import { createRealisticLawnPbr } from './vegetationSystem';
+import { buildParkFountain } from './parkFountain';
 
 export interface ExpandedWorldHandle {
   group: THREE.Group;
   grassMaterial: THREE.MeshStandardMaterial;
+  update: (dt: number, rainAmount?: number) => void;
+  getFountainCenter: () => { x: number; z: number };
   setNightFactor: (factor: number) => void;
   setProceduralBenchesVisible: (visible: boolean) => void;
   dispose: () => void;
@@ -52,7 +55,6 @@ interface FenceSegmentSpec {
 
 const WHITE_EMISSIVE = new THREE.Color(0xffffff);
 const WARM_LAMP_EMISSIVE = new THREE.Color(0xffe0a6);
-const FOUNTAIN_GLOW_EMISSIVE = new THREE.Color(0x38bdf8);
 const STATION_GLASS_EMISSIVE = new THREE.Color(0xffdfa8);
 const UNLIT_EMISSIVE = new THREE.Color(0x000000);
 
@@ -341,7 +343,7 @@ export function buildExpandedWorld(
   parkPlaza.receiveShadow = true;
   root.add(parkPlaza);
 
-  // 公園中央の多段石造噴水モニュメント
+  // 共有石材マテリアル（駅前ロータリー中央島縁石・時計塔・駅エントランス台座用）
   const stoneMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xc9c6be,
@@ -356,63 +358,11 @@ export function buildExpandedWorld(
       metalness: 0.08,
     }),
   );
-  const fountainWaterMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x2c7a96,
-      emissive: UNLIT_EMISSIVE.clone(),
-      emissiveIntensity: 0,
-      roughness: 0.14,
-      metalness: 0.25,
-    }),
-  );
 
-  const fountainGroup = new THREE.Group();
-  fountainGroup.position.set(parkCx, 0, parkCz);
-  const outerBasinRim = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(2.75, 2.9, 0.56, 20)),
-    stoneMat,
-  );
-  outerBasinRim.position.y = 0.28;
-  outerBasinRim.receiveShadow = true;
-  fountainGroup.add(outerBasinRim);
+  // PHASE 5-F1: さくら中央公園のリアル多段石造噴水（512px石質PBR・動的法線水面・流水アーチ・しぶきパーティクル・夜間水中ライト）
+  const parkFountain = buildParkFountain(root, parkCx, parkCz, aniso);
 
-  const waterSurface = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(2.42, 2.42, 0.08, 20)),
-    fountainWaterMat,
-  );
-  waterSurface.position.y = 0.52;
-  fountainGroup.add(waterSurface);
-
-  const pedestal = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.45, 0.65, 1.45, 14)),
-    stoneMat,
-  );
-  pedestal.position.y = 0.95;
-  fountainGroup.add(pedestal);
-
-  const midBowl = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(1.15, 0.42, 0.34, 16)),
-    stoneMat,
-  );
-  midBowl.position.y = 1.65;
-  fountainGroup.add(midBowl);
-
-  const upperSpire = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.14, 0.3, 0.85, 12)),
-    darkStoneMat,
-  );
-  upperSpire.position.y = 2.18;
-  fountainGroup.add(upperSpire);
-
-  const topOrb = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.22, 12, 10)),
-    stoneMat,
-  );
-  topOrb.position.y = 2.66;
-  fountainGroup.add(topOrb);
-  root.add(fountainGroup);
-
-  addCollider('park_fountain', parkCx, parkCz, 5.4, 5.4, 0, 0, 2.8);
+  addCollider('park_fountain', parkCx, parkCz, 5.6, 5.6, 0, 0, 2.85);
 
   // 公園外周柵（4方向に幅8mの広い歩行者ゲートを開放、InstancedMesh + OBB コライダー）
   const parkFences: FenceSegmentSpec[] = [
@@ -815,18 +765,16 @@ export function buildExpandedWorld(
     if (isLit) {
       parkLampGlobeMat.emissive.copy(WARM_LAMP_EMISSIVE);
       parkLampGlobeMat.emissiveIntensity = clamped * 1.75;
-      fountainWaterMat.emissive.copy(FOUNTAIN_GLOW_EMISSIVE);
-      fountainWaterMat.emissiveIntensity = clamped * 0.36;
       stationGlassMat.emissive.copy(STATION_GLASS_EMISSIVE);
       stationGlassMat.emissiveIntensity = clamped * 0.78;
     } else {
       parkLampGlobeMat.emissive.copy(UNLIT_EMISSIVE);
       parkLampGlobeMat.emissiveIntensity = 0;
-      fountainWaterMat.emissive.copy(UNLIT_EMISSIVE);
-      fountainWaterMat.emissiveIntensity = 0;
       stationGlassMat.emissive.copy(UNLIT_EMISSIVE);
       stationGlassMat.emissiveIntensity = 0;
     }
+
+    parkFountain.setNightFactor(clamped);
 
     clockFaceMat.emissiveIntensity = 0.05 + clamped * 1.05;
     stationSignMat.emissiveIntensity = 0.06 + clamped * 1.15;
@@ -846,11 +794,16 @@ export function buildExpandedWorld(
   return {
     group: root,
     grassMaterial: grassMat,
+    update: (dt: number, rainAmount = 0) => {
+      parkFountain.update(dt, rainAmount);
+    },
+    getFountainCenter: () => parkFountain.center,
     setNightFactor,
     setProceduralBenchesVisible: (visible: boolean) => {
       proceduralBenchGroup.visible = visible;
     },
     dispose: () => {
+      parkFountain.dispose();
       for (const id of colliderIds) {
         collisionWorld.removeCollider(id);
       }

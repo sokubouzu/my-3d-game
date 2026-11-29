@@ -9,6 +9,8 @@ export interface InputSnapshot {
   jumpPressed: boolean;
   /** 今回のフレームで乗降インタラクト（E/F/タッチボタン）が要求されたか（消費型） */
   interactPressed: boolean;
+  /** PHASE 5-F1: 自転車ベル（H/B キーまたはタッチボタン）が要求されたか（消費型） */
+  bellPressed: boolean;
   /** 車両ステアリング (-1 = 左, +1 = 右) */
   vehicleSteer: number;
   /** 車両アクセル (0..1) */
@@ -49,6 +51,7 @@ export class InputManager {
   private touchSprint = false;
   private jumpQueued = false;
   private interactQueued = false;
+  private bellQueued = false;
   private touchVehicleSteer = 0;
   private touchVehicleThrottle = 0;
   private touchVehicleBrake = 0;
@@ -95,6 +98,12 @@ export class InputManager {
         !this.keysPressed.has(code)
       ) {
         this.interactQueued = true;
+      }
+      if (
+        (code === 'KeyH' || code === 'KeyB') &&
+        !this.keysPressed.has(code)
+      ) {
+        this.bellQueued = true;
       }
       this.keysPressed.add(code);
     };
@@ -202,6 +211,11 @@ export class InputManager {
     this.interactQueued = true;
   }
 
+  /** PHASE 5-F1: 自転車ベル（チリンチリン）ボタン押下を通知 */
+  public triggerBicycleBell(): void {
+    this.bellQueued = true;
+  }
+
   /** 運転タッチUIからのステアリング (-1=左, +1=右) を設定 */
   public setTouchVehicleSteer(steer: number): void {
     this.touchVehicleSteer = Math.max(-1, Math.min(1, steer));
@@ -231,6 +245,7 @@ export class InputManager {
     this.touchSprint = false;
     this.jumpQueued = false;
     this.interactQueued = false;
+    this.bellQueued = false;
     this.touchVehicleSteer = 0;
     this.touchVehicleThrottle = 0;
     this.touchVehicleBrake = 0;
@@ -302,6 +317,7 @@ export class InputManager {
       sprint: this.touchSprint || keySprint,
       jumpPressed: this.jumpQueued,
       interactPressed: this.interactQueued,
+      bellPressed: this.bellQueued,
       vehicleSteer,
       vehicleThrottle,
       vehicleBrake,
@@ -313,6 +329,7 @@ export class InputManager {
 
     this.jumpQueued = false;
     this.interactQueued = false;
+    this.bellQueued = false;
     this.lookDeltaX = 0;
     this.lookDeltaY = 0;
     this.zoomDelta = 0;

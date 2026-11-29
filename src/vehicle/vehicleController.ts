@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import type { CollisionWorld } from '../world/collisionWorld';
-import type {
-  BikeRiderMountConfig,
-  VehicleAudioProfile,
-  VehicleType,
+import {
+  isTwoWheeledVehicle,
+  type BikeRiderMountConfig,
+  type VehicleAudioProfile,
+  type VehicleType,
 } from './vehicleConfig';
 import type { LoadedHeroVehicle } from './vehicleModel';
 import type { VehicleDamageEffects } from './vehicleDamageEffects';
@@ -88,6 +89,7 @@ export interface VehicleTelemetry {
   steerAngleRad: number;
   canExit: boolean;
   hp: number;
+  damageImmune: boolean;
   damageState: VehicleDamageState;
   burnRemainingSec: number;
   respawnRemainingSec: number;
@@ -222,6 +224,14 @@ export class VehicleController {
     return this.hp;
   }
 
+  public isDamageImmune(): boolean {
+    return Boolean(this.vehicle.config.damageImmune);
+  }
+
+  public isBicycle(): boolean {
+    return this.vehicle.config.type === 'bicycle';
+  }
+
   public getDamageState(): VehicleDamageState {
     return this.damageState;
   }
@@ -279,6 +289,9 @@ export class VehicleController {
   /** 現在の走行モードおよび損傷状態（HP30%以下の不調）に応じた実効最高速度 (m/s) */
   public getEffectiveMaxForwardSpeedMs(): number {
     const nativeMax = this.vehicle.config.handling.maxForwardSpeed;
+    if (this.vehicle.config.type === 'bicycle') {
+      return nativeMax;
+    }
     const limitKmh = DRIVE_SPEED_MODE_CONFIGS[this.speedMode].limitKmh;
     const modeMax =
       limitKmh === null ? nativeMax : Math.min(nativeMax, limitKmh / 3.6);
@@ -364,7 +377,7 @@ export class VehicleController {
     const leftX = Math.cos(this.yaw);
     const leftZ = -Math.sin(this.yaw);
 
-    const sideOffset = this.vehicle.config.type === 'bike' ? 0.72 : 0.95;
+    const sideOffset = isTwoWheeledVehicle(this.vehicle.config.type) ? 0.72 : 0.95;
     const candidates: Array<{ x: number; z: number }> = [
       // 1. 車両の左側（歩道側）横
       {
@@ -574,6 +587,7 @@ export class VehicleController {
       steerAngleRad: this.steerAngle,
       canExit: this.canExit(),
       hp: Math.round(this.hp),
+      damageImmune: this.isDamageImmune(),
       damageState: this.damageState,
       burnRemainingSec: this.getBurnRemainingSec(),
       respawnRemainingSec: this.getRespawnRemainingSec(),
@@ -797,11 +811,12 @@ export class VehicleController {
     const nextZ = pos.z + fwdZ * this.speed * clampedDt;
 
     // 4. 建物・ガードレール・街灯・他車両・外周壁との衝突解決
-    const isBike = this.vehicle.config.type === 'bike';
-    const colWidth = isBike
-      ? Math.max(0.45, this.vehicle.dimensions.width * this.vehicle.config.colliderShrink)
+    const isTwoWheeled = isTwoWheeledVehicle(this.vehicle.config.type);
+    const isDamageImmune = this.isDamageImmune();
+    const colWidth = isTwoWheeled
+      ? Math.max(0.42, this.vehicle.dimensions.width * this.vehicle.config.colliderShrink)
       : this.vehicle.dimensions.width;
-    const colLength = isBike
+    const colLength = isTwoWheeled
       ? Math.max(1.2, this.vehicle.dimensions.length * 0.92)
       : this.vehicle.dimensions.length;
 
@@ -832,7 +847,7 @@ export class VehicleController {
           Math.min(1, normalSpeed / Math.max(0.01, absPreSpeed)),
         );
 
-        // 5-Fix3: 実在する障害物との法線方向（めり込み方向）衝突速度成分のみを評価
+        // 5-Fix3 / 5-F1: 実在する障害物との法線方向（めり込み方向）衝突速度成分のみを評価
         if (normalSpeed >= SOFT_CONTACT_MIN_NORMAL_SPEED_MS) {
           this.handleCollisionImpact(
             absPreSpeed,
@@ -846,8 +861,8 @@ export class VehicleController {
           );
         }
 
-        // 衝突方向への突っ込み成分を打ち消し、高速時は軽く反発・浅い擦りは滑らかに減速スライド・低速正面は停止
-        if (normalSpeed >= DAMAGE_DEADZONE_NORMAL_SPEED_MS) {
+        // 衝突方向への突っ込み成分を打ち消し、自転車（無敵）は滑らかに減速スライドまたは静かに停止
+        if (!isDamageImmune && normalSpeed >= DAMAGE_DEADZONE_NORMAL_SPEED_MS) {
           this.speed = -Math.sign(preSpeed) * Math.min(2.4, normalSpeed * 0.22);
         } else if (incidence < 0.45) {
           this.speed = preSpeed * Math.max(0.35, 1 - incidence * 0.9) * 0.86;
@@ -881,9 +896,9 @@ export class VehicleController {
       }
     }
 
-    // 走行距離をオイル漏れトラッキング用に積算（中傷 HP 45% 以下）
+    // 走行距離をオイル漏れトラッキング用に積算（中傷 HP 45% 以下、無敵車両は除外）
     const movedDist = Math.hypot(pos.x - prevX, pos.z - prevZ);
-    if (this.hp <= HEAVY_DAMAGE_HP && movedDist > 0.001) {
+    if (!isDamageImmune && this.hp <= HEAVY_DAMAGE_HP && movedDist > 0.001) {
       this.oilLeakDistanceAccum += movedDist;
     }
 
@@ -900,7 +915,7 @@ export class VehicleController {
 
     this.vehicle.root.rotation.y = this.yaw;
 
-    // 6. バイク専用車体バンク（ロール角）演出：速度と舵角に応じてカーブ内側へ傾き、直進で水平復帰
+    // 6. バイク・自転車専用車体バンク（ロール角）演出：速度と舵角に応じてカーブ内側へ傾き、直進で水平復帰
     const lean = this.vehicle.config.lean;
     if (lean) {
       const forwardSpeed = Math.max(0, this.speed);
@@ -941,6 +956,30 @@ export class VehicleController {
       return;
     }
 
+    // 5-F1: 自転車など破損・爆発ダメージ除外車両（無敵仕様）は HP 減少・凹み・火花・炎上を一切発生させず、
+    // 軽いコツン接触のみを抑制付きで通知する
+    if (this.isDamageImmune()) {
+      if (this.softImpactCooldown > 0) {
+        return;
+      }
+      this.softImpactCooldown = SOFT_CONTACT_COOLDOWN_SEC;
+      const pos = this.vehicle.root.position;
+      const ev = this.impactEventScratch;
+      ev.impactSpeed = impactSpeed;
+      ev.normalSpeed = normalSpeed;
+      ev.incidence = incidence;
+      ev.damage = 0;
+      ev.intensity01 = 0;
+      ev.worldX = contactX;
+      ev.worldY = pos.y + this.vehicle.dimensions.height * 0.5;
+      ev.worldZ = contactZ;
+      ev.normalX = normalX;
+      ev.normalZ = normalZ;
+      ev.hitColliderId = hitColliderId;
+      this.pendingImpact = ev;
+      return;
+    }
+
     const isAboveDeadzone = normalSpeed >= DAMAGE_DEADZONE_NORMAL_SPEED_MS;
     const canApplyDamage = isAboveDeadzone && this.impactCooldown <= 0;
     if (!canApplyDamage) {
@@ -958,7 +997,7 @@ export class VehicleController {
     const pos = this.vehicle.root.position;
     const dims = this.vehicle.dimensions;
     const contactY =
-      pos.y + dims.height * (this.vehicle.config.type === 'bike' ? 0.52 : 0.42);
+      pos.y + dims.height * (isTwoWheeledVehicle(this.vehicle.config.type) ? 0.52 : 0.42);
 
     let damage = 0;
     if (
@@ -1049,8 +1088,9 @@ export class VehicleController {
   }
 
   /**
-   * 5-B / 5-B2: 毎フレームの5段階リアルダメージ演出
+   * 5-B / 5-B2 / 5-F1: 毎フレームの5段階リアルダメージ演出
    * （軽傷白煙 -> 中傷黒煙＆オイル漏れ＆火花 -> 炎上直前2.5秒火柱＆警告音 -> 大爆発＆車体跳ね上がり＆破片飛散 -> 8〜10秒炎上継続＆鎮火フェードアウト＆自動リスポーン）
+   * 自転車など damageImmune 車両は雨濡れ質感更新のみ実行し、ダメージ・発火・爆発・煙・火花・オイル漏れを完全除外する。
    */
   public updateDamageLifecycle(
     dt: number,
@@ -1067,6 +1107,21 @@ export class VehicleController {
     out.wreckLandedNow = false;
     out.readyToRespawn = false;
     out.fireLightIntensity = 0;
+
+    if (this.isDamageImmune()) {
+      this.hp = 100;
+      this.damageState = 'intact';
+      this.vehicle.damageVisuals.update(
+        clampedDt,
+        1.0,
+        false,
+        false,
+        rainAmount,
+        0,
+        1,
+      );
+      return;
+    }
 
     const isBurning = this.damageState === 'burning';
     const isWrecked = this.damageState === 'wrecked';

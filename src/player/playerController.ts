@@ -96,6 +96,14 @@ export class PlayerController {
   private readonly escortDeltaQuat = new THREE.Quaternion();
   private readonly escortDeltaEuler = new THREE.Euler(0, 0, 0, 'XYZ');
 
+  // PHASE 5-F1: 自転車ペダル漕ぎボーンキャッシュ（ゼロアロケーション）
+  private readonly pedalLeftUpLeg: THREE.Object3D | null;
+  private readonly pedalLeftLeg: THREE.Object3D | null;
+  private readonly pedalRightUpLeg: THREE.Object3D | null;
+  private readonly pedalRightLeg: THREE.Object3D | null;
+  private pedalPhaseRad = 0;
+  private pedalBlend = 0;
+
   constructor(
     player: LoadedPlayerModel,
     ground: GroundCollisionProvider = {
@@ -115,6 +123,14 @@ export class PlayerController {
     this.escortRightArm = this.player.model.getObjectByName('mixamorig:RightArm') ?? null;
     this.escortRightForeArm =
       this.player.model.getObjectByName('mixamorig:RightForeArm') ?? null;
+    this.pedalLeftUpLeg =
+      this.player.model.getObjectByName('mixamorig:LeftUpLeg') ?? null;
+    this.pedalLeftLeg =
+      this.player.model.getObjectByName('mixamorig:LeftLeg') ?? null;
+    this.pedalRightUpLeg =
+      this.player.model.getObjectByName('mixamorig:RightUpLeg') ?? null;
+    this.pedalRightLeg =
+      this.player.model.getObjectByName('mixamorig:RightLeg') ?? null;
 
     const initialY = this.ground.getGroundHeight(0, 0);
     this.player.root.position.set(0, initialY, 0);
@@ -186,15 +202,69 @@ export class PlayerController {
     this.isGrounded = true;
     this.isJumping = false;
     this.state = 'idle';
+    this.pedalPhaseRad = 0;
+    this.pedalBlend = 0;
 
     const targetClip = this.player.actions.has(clipName) ? clipName : 'Idle';
     this.transitionToClip(targetClip, true, 0.12);
   }
 
-  /** バイク乗車中のアニメーションミキサーのみを更新 */
+  /** バイク・自転車乗車中のアニメーションミキサーのみを更新 */
   public updateRidingAnimation(dt: number): void {
     const clampedDt = Math.min(dt, 0.05);
     this.player.mixer.update(clampedDt);
+  }
+
+  /**
+   * PHASE 5-F1: 自転車運転中の軽量なペダル漕ぎ脚モーション（ミキサー更新後に左右交互の膝・股関節屈伸を重畳）。
+   * 惰性走行・停車時は滑らかにニュートラル姿勢へ戻る（ゼロアロケーション）。
+   */
+  public updateBicyclePedaling(
+    dt: number,
+    speedMs: number,
+    throttle: number,
+  ): void {
+    const clampedDt = Math.min(dt, 0.05);
+    this.player.mixer.update(clampedDt);
+
+    const absSpeed = Math.abs(speedMs);
+    const isPedaling = throttle > 0.05 && speedMs > 0.15;
+    const targetBlend = isPedaling ? Math.min(1, 0.35 + (absSpeed / 6.0) * 0.65) : 0;
+    const blendRate = isPedaling ? 8.0 : 5.5;
+    this.pedalBlend += (targetBlend - this.pedalBlend) * Math.min(1, blendRate * clampedDt);
+
+    if (isPedaling) {
+      // 実自転車の自然なケイデンス（速度に応じて約 1.1〜2.3 回転/秒）
+      const cadenceRadPerSec = 5.5 + Math.min(9.0, absSpeed * 1.15);
+      this.pedalPhaseRad = (this.pedalPhaseRad + cadenceRadPerSec * clampedDt) % (Math.PI * 2);
+    }
+
+    if (this.pedalBlend < 0.005) return;
+
+    const leftSin = Math.sin(this.pedalPhaseRad);
+    const rightSin = -leftSin;
+    const amp = this.pedalBlend;
+
+    if (this.pedalLeftUpLeg) {
+      this.escortDeltaEuler.set(leftSin * 0.28 * amp, 0, 0);
+      this.escortDeltaQuat.setFromEuler(this.escortDeltaEuler);
+      this.pedalLeftUpLeg.quaternion.multiply(this.escortDeltaQuat);
+    }
+    if (this.pedalLeftLeg) {
+      this.escortDeltaEuler.set((0.14 - leftSin * 0.24) * amp, 0, 0);
+      this.escortDeltaQuat.setFromEuler(this.escortDeltaEuler);
+      this.pedalLeftLeg.quaternion.multiply(this.escortDeltaQuat);
+    }
+    if (this.pedalRightUpLeg) {
+      this.escortDeltaEuler.set(rightSin * 0.28 * amp, 0, 0);
+      this.escortDeltaQuat.setFromEuler(this.escortDeltaEuler);
+      this.pedalRightUpLeg.quaternion.multiply(this.escortDeltaQuat);
+    }
+    if (this.pedalRightLeg) {
+      this.escortDeltaEuler.set((0.14 - rightSin * 0.24) * amp, 0, 0);
+      this.escortDeltaQuat.setFromEuler(this.escortDeltaEuler);
+      this.pedalRightLeg.quaternion.multiply(this.escortDeltaQuat);
+    }
   }
 
   /** バイク降車時: シーンルートへ戻し、前傾・ロール角をリセットして降車位置へ再配置 */

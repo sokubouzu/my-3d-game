@@ -33,7 +33,7 @@ export function DebugHud({ status }: DebugHudProps) {
 
       {expanded && (
         <div className="hud-details">
-          <div className="hud-title">my-3d-game (Phase 5-QA)</div>
+          <div className="hud-title">my-3d-game (Phase 5-F1)</div>
           <div>
             API: {status.isWebGL2 ? 'WebGL2' : 'WebGL1'} | DPR:{' '}
             {status.dpr.toFixed(2)} | Time: {status.timeOfDay.toUpperCase()} |
@@ -51,7 +51,9 @@ export function DebugHud({ status }: DebugHudProps) {
               ? `Driving (${status.activeVehicleName ?? 'Vehicle'})`
               : 'On Foot'}
             {status.controlMode === 'vehicle'
-              ? ` | ${status.vehicleSpeedKmh} km/h (${status.vehicleGear}) | HP ${status.vehicleHp}% (${status.vehicleDamageState.toUpperCase()})`
+              ? status.activeVehicleDamageImmune
+                ? ` | ${status.vehicleSpeedKmh} km/h (${status.vehicleGear}) | 無敵 (破損なし)`
+                : ` | ${status.vehicleSpeedKmh} km/h (${status.vehicleGear}) | HP ${status.vehicleHp}% (${status.vehicleDamageState.toUpperCase()})`
               : ''}
           </div>
           <div>
@@ -106,7 +108,7 @@ export function DebugHud({ status }: DebugHudProps) {
             , {status.position.z.toFixed(1)})
           </div>
           <div className="hud-hint">
-            PC: WASD / Shift / Space(Jump・Brake) / E・F(乗降)
+            PC: WASD / Shift / Space(Jump・Brake) / E・F(乗降) / H・B(自転車ベル)
           </div>
         </div>
       )}
