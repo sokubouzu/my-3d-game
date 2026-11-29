@@ -104,10 +104,15 @@ const BURN_COUNTDOWN_SEC = 2.5; // 秒: 発火から大爆発までの緊急カ�
 const WRECK_FULL_FIRE_SEC = 7.6; // 秒: 爆発後の激しい炎上継続時間
 const WRECK_EXTINGUISH_SEC = 9.5; // 秒: 鎮火完了時刻（7.6〜9.5秒で炎が徐々に縮小・鎮火）
 const WRECK_RESPAWN_SEC = 10.5; // 秒: 鎮火フェードアウト完了〜近接道路自動リスポーン時刻
-const IMPACT_DAMAGE_COOLDOWN_SEC = 0.26; // 秒: 連続衝突の多段ヒット防止
+const IMPACT_DAMAGE_COOLDOWN_SEC = 0.72; // 秒: 5-Fix3 連続ヒット（擦り続け）防止ダメージクールダウン
+const SOFT_CONTACT_COOLDOWN_SEC = 0.45; // 秒: 5-Fix3 デッドゾーン内の軽いコツン接触音クールダウン
+const SOFT_CONTACT_MIN_NORMAL_SPEED_MS = 1.8; // m/s (約 6.5 km/h): 軽いコツン接触イベントの下限
+const DAMAGE_DEADZONE_NORMAL_SPEED_MS = 5.0; // m/s (18.0 km/h): クリーピング〜徐行の完全無傷ゾーン上限
+const DENT_MIN_DAMAGE = 4.0; // HP減少 4% 未満のかすり傷では車体凹み変形を発生させない
+const MAX_SINGLE_IMPACT_DAMAGE = 55.0; // 1回の高速正面衝突あたりの最大ダメージ上限
 
 /**
- * 作業ID 2-B / 2-C / 5-B / 5-B2: 運転可能車両（乗用車・スポーツカー・バイク）の物理・車輪回転・ステアリング・
+ * 作業ID 2-B / 2-C / 5-B / 5-B2 / 5-Fix3: 運転可能車両（乗用車・スポーツカー・バイク）の物理・車輪回転・ステアリング・
  * バイク車体バンク演出・OBB衝突解決・乗降位置計算・5段階ダメージ/発火/爆発跳ね上がり/炎上継続/自動リスポーンを管理するモジュール。
  */
 export class VehicleController {
@@ -132,6 +137,7 @@ export class VehicleController {
   private respawnTimer = 0;
   private wreckElapsed = 0;
   private impactCooldown = 0;
+  private softImpactCooldown = 0;
   private misfireClock = 0;
   private smokeEmitTimer = 0;
   private fireEmitTimer = 0;
@@ -534,6 +540,7 @@ export class VehicleController {
     this.respawnTimer = 0;
     this.wreckElapsed = 0;
     this.impactCooldown = 0;
+    this.softImpactCooldown = 0;
     this.oilLeakDistanceAccum = 0;
     this.pendingImpact = null;
     this.resetBlastTransform();
@@ -575,6 +582,9 @@ export class VehicleController {
     const clampedDt = Math.min(dt, 0.05);
     if (this.impactCooldown > 0) {
       this.impactCooldown = Math.max(0, this.impactCooldown - clampedDt);
+    }
+    if (this.softImpactCooldown > 0) {
+      this.softImpactCooldown = Math.max(0, this.softImpactCooldown - clampedDt);
     }
     this.misfireClock += clampedDt;
 
@@ -762,12 +772,14 @@ export class VehicleController {
     pos.x = col.x;
     pos.z = col.z;
 
-    if (col.collided) {
+    if (col.hitObstacle) {
       const preSpeed = this.speed;
       const absPreSpeed = Math.abs(preSpeed);
       const vx = fwdX * preSpeed;
       const vz = fwdZ * preSpeed;
-      const vn = vx * col.normalX + vz * col.normalZ;
+      const obsNX = col.obstacleNormalX;
+      const obsNZ = col.obstacleNormalZ;
+      const vn = vx * obsNX + vz * obsNZ;
       if (vn < 0) {
         const normalSpeed = -vn;
         const incidence = Math.max(
@@ -775,28 +787,51 @@ export class VehicleController {
           Math.min(1, normalSpeed / Math.max(0.01, absPreSpeed)),
         );
 
-        // 5-B: 衝突速度と入射角から衝撃エネルギー・ダメージを算出
-        if (normalSpeed > 1.2 && this.impactCooldown <= 0) {
+        // 5-Fix3: 実在する障害物との法線方向（めり込み方向）衝突速度成分のみを評価
+        if (normalSpeed >= SOFT_CONTACT_MIN_NORMAL_SPEED_MS) {
           this.handleCollisionImpact(
             absPreSpeed,
             normalSpeed,
             incidence,
-            col.contactX,
-            col.contactZ,
-            col.normalX,
-            col.normalZ,
-            col.hitColliderId,
+            col.obstacleContactX,
+            col.obstacleContactZ,
+            obsNX,
+            obsNZ,
+            col.obstacleColliderId,
           );
         }
 
-        // 衝突方向への突っ込み成分を打ち消し、高速時は軽く反発・低速時は停止
-        if (normalSpeed > 3.0) {
-          this.speed = -Math.sign(preSpeed) * Math.min(2.4, normalSpeed * 0.25);
-        } else {
-          this.speed *= 0.15;
+        // 衝突方向への突っ込み成分を打ち消し、高速時は軽く反発・浅い擦りは滑らかに減速スライド・低速正面は停止
+        if (normalSpeed >= DAMAGE_DEADZONE_NORMAL_SPEED_MS) {
+          this.speed = -Math.sign(preSpeed) * Math.min(2.4, normalSpeed * 0.22);
+        } else if (incidence < 0.45) {
+          this.speed = preSpeed * Math.max(0.35, 1 - incidence * 0.9) * 0.86;
           if (Math.abs(this.speed) < 0.25) {
             this.speed = 0;
           }
+        } else {
+          this.speed *= 0.2;
+          if (Math.abs(this.speed) < 0.25) {
+            this.speed = 0;
+          }
+        }
+      }
+    } else if (col.hitWorldBoundary) {
+      // 5-Fix3: ワールド外周の見えない壁ではダメージ・凹み・火花・衝突音・シェイク・手配を一切発生させず、
+      // 境界沿いに滑らかに減速スライド、または正面進入時は静かに減速停止させる。
+      const preSpeed = this.speed;
+      const vx = fwdX * preSpeed;
+      const vz = fwdZ * preSpeed;
+      const vn = vx * col.boundaryNormalX + vz * col.boundaryNormalZ;
+      if (vn < 0) {
+        const dotFwdNormal =
+          fwdX * col.boundaryNormalX + fwdZ * col.boundaryNormalZ;
+        const tangentFactor = Math.sqrt(
+          Math.max(0, 1 - dotFwdNormal * dotFwdNormal),
+        );
+        this.speed = preSpeed * tangentFactor * 0.88;
+        if (Math.abs(this.speed) < 0.25) {
+          this.speed = 0;
         }
       }
     }
@@ -856,26 +891,57 @@ export class VehicleController {
     normalZ: number,
     hitColliderId: string | null,
   ): void {
-    this.impactCooldown = IMPACT_DAMAGE_COOLDOWN_SEC;
+    // 5-Fix3 二重防御: ワールド外周境界では一切のダメージ・演出・イベントを発火させない
+    if (hitColliderId === 'world_boundary') {
+      return;
+    }
+
+    const isAboveDeadzone = normalSpeed >= DAMAGE_DEADZONE_NORMAL_SPEED_MS;
+    const canApplyDamage = isAboveDeadzone && this.impactCooldown <= 0;
+    if (!canApplyDamage) {
+      // クリーピング〜極低速デッドゾーン（18 km/h 以下）またはダメージクールダウン中:
+      // 無傷・凹みなし・火花なしの軽いコツン接触のみを抑制付きで通知する
+      if (this.softImpactCooldown > 0) {
+        return;
+      }
+      this.softImpactCooldown = SOFT_CONTACT_COOLDOWN_SEC;
+    } else {
+      this.impactCooldown = IMPACT_DAMAGE_COOLDOWN_SEC;
+      this.softImpactCooldown = SOFT_CONTACT_COOLDOWN_SEC;
+    }
 
     const pos = this.vehicle.root.position;
     const dims = this.vehicle.dimensions;
-    const contactY = pos.y + dims.height * (this.vehicle.config.type === 'bike' ? 0.52 : 0.42);
+    const contactY =
+      pos.y + dims.height * (this.vehicle.config.type === 'bike' ? 0.52 : 0.42);
 
     let damage = 0;
-    if (normalSpeed >= 2.1 && this.damageState !== 'burning' && this.damageState !== 'wrecked') {
-      const energy =
-        (normalSpeed - 1.65) *
-        (0.42 + 0.58 * incidence) *
-        (1 + normalSpeed * 0.044);
+    if (
+      canApplyDamage &&
+      this.damageState !== 'burning' &&
+      this.damageState !== 'wrecked'
+    ) {
+      // 5-Fix3: 法線方向（めり込み方向）速度のみを用いた運動エネルギー（速度二乗）寄りの自然なダメージカーブ
+      // 目安（標準車/スポーツカー正面衝突）:
+      //   <= 18 km/h (5.0 m/s): 0%（無傷デッドゾーン）
+      //   20〜45 km/h: 約 2〜7.5%（かすり傷）
+      //   45〜90 km/h: 約 7.5〜25%（中程度の衝撃）
+      //   90〜160+ km/h: 約 25〜55%（高速事故 2〜3 回で黒煙→炎上・爆発）
+      const normalSpeedKmh = normalSpeed * 3.6;
+      const deadzoneKmh = DAMAGE_DEADZONE_NORMAL_SPEED_MS * 3.6;
+      const excessRatio = Math.max(0, normalSpeedKmh - deadzoneKmh) / 100;
+      const baseDamage = 1.8 + 14.0 * excessRatio + 24.0 * excessRatio * excessRatio;
       const profileScale =
         this.vehicle.config.audioProfile === 'bike'
-          ? 1.22
+          ? 1.08
           : this.vehicle.config.audioProfile === 'sports' ||
               this.vehicle.config.audioProfile === 'supercar'
-            ? 1.05
-            : 0.92;
-      damage = Math.min(68, Math.max(2, energy * profileScale * 0.92));
+            ? 1.0
+            : 0.95;
+      damage = Math.min(
+        MAX_SINGLE_IMPACT_DAMAGE,
+        Math.max(1.8, baseDamage * profileScale),
+      );
       this.hp = Math.max(0, this.hp - damage);
 
       // 5-B2: 5段階ダメージ進行（HP70%軽傷 -> HP45%中傷 -> HP15%以下炎上直前2.5秒カウントダウン）
@@ -891,13 +957,16 @@ export class VehicleController {
       }
     }
 
-    const intensity01 = Math.max(
-      0.12,
-      Math.min(1, (normalSpeed - 1.0) / 22.0 * (0.55 + 0.45 * incidence)),
-    );
+    const intensity01 = canApplyDamage
+      ? Math.max(
+          0.08,
+          Math.min(1, (normalSpeed - DAMAGE_DEADZONE_NORMAL_SPEED_MS) / 30.0),
+        )
+      : 0;
 
     // 衝突ポイントおよび押し込み方向を車体ローカル空間 (+X=左, +Z=前) へ変換してボディを凹ませる
-    if (damage >= 2.5) {
+    // 5-Fix3: デッドゾーンおよびごく軽いかすり傷（HP -4% 未満）では凹ませない
+    if (damage >= DENT_MIN_DAMAGE) {
       const cos = Math.cos(this.yaw);
       const sin = Math.sin(this.yaw);
       const dx = contactX - pos.x;
@@ -915,7 +984,7 @@ export class VehicleController {
         localZ,
         localPushX,
         localPushZ,
-        Math.min(1, intensity01 * 0.85 + Math.min(0.4, damage / 65)),
+        Math.min(1, intensity01 * 0.8 + Math.min(0.4, damage / 65)),
       );
     }
 
@@ -994,8 +1063,12 @@ export class VehicleController {
       wreckFadeOpacity,
     );
 
-    // 2. 衝突瞬間の金属火花パーティクル放出
-    if (out.impact && out.impact.normalSpeed > 1.8) {
+    // 2. 衝突瞬間の金属火花パーティクル放出（5-Fix3: 無傷デッドゾーン・境界接触では火花なし）
+    if (
+      out.impact &&
+      out.impact.damage > 0 &&
+      out.impact.normalSpeed >= DAMAGE_DEADZONE_NORMAL_SPEED_MS
+    ) {
       effects.emitImpactSparks(
         out.impact.worldX,
         out.impact.worldY,

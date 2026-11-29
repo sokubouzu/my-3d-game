@@ -761,8 +761,12 @@ export class SoundManager {
     noiseSrc.start(now, offset, 0.135);
   }
 
-  /** 建物・ガードレール・街灯・他車両との金属衝突衝撃音ワンショット（速度・入射角連動） */
-  public playVehicleImpact(impactSpeed: number, incidence = 1.0): void {
+  /** 建物・ガードレール・街灯・他車両との衝突音ワンショット（5-Fix3: 無傷デッドゾーン時は軽いコツン音のみ） */
+  public playVehicleImpact(
+    impactSpeed: number,
+    incidence = 1.0,
+    damage?: number,
+  ): void {
     if (
       !this.ctx ||
       this.ctx.state !== 'running' ||
@@ -781,10 +785,34 @@ export class SoundManager {
 
     const ctx = this.ctx;
     const now = ctx.currentTime;
+
+    // 5-Fix3: クリーピング〜徐行の無傷ゾーン（damage <= 0）は金属クラッシュ音を出さず軽いコツン音のみ
+    if (damage !== undefined && damage <= 0) {
+      const softGainLevel = Math.max(
+        0.06,
+        Math.min(0.16, (impactSpeed / 5.0) * 0.14),
+      );
+      const softOsc = ctx.createOscillator();
+      softOsc.type = 'triangle';
+      softOsc.frequency.setValueAtTime(155, now);
+      softOsc.frequency.exponentialRampToValueAtTime(64, now + 0.085);
+
+      const softGain = ctx.createGain();
+      softGain.gain.setValueAtTime(0.0001, now);
+      softGain.gain.linearRampToValueAtTime(softGainLevel, now + 0.005);
+      softGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.1);
+
+      softOsc.connect(softGain);
+      softGain.connect(this.masterGain);
+      softOsc.start(now);
+      softOsc.stop(now + 0.11);
+      return;
+    }
+
     const clampedInc = Math.max(0.25, Math.min(1, incidence));
     const intensity = Math.max(
       0.22,
-      Math.min(1, (impactSpeed / 18.0) * (0.55 + 0.45 * clampedInc)),
+      Math.min(1, (impactSpeed / 22.0) * (0.55 + 0.45 * clampedInc)),
     );
 
     // 1. ボディの低中音インパクト（240Hz → 72Hz）

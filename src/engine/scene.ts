@@ -1150,18 +1150,18 @@ export function startGameEngine(
         }
       }
 
-      if (damageTickScratch.impact) {
+      if (damageTickScratch.impact && damageTickScratch.impact.hitColliderId !== 'world_boundary') {
         const imp = damageTickScratch.impact;
         const dist = Math.hypot(imp.worldX - focusPos.x, imp.worldZ - focusPos.z);
         if (wasActive || dist < 35) {
-          soundManager.playVehicleImpact(imp.normalSpeed, imp.incidence);
+          soundManager.playVehicleImpact(imp.normalSpeed, imp.incidence, imp.damage);
         }
         if (wasActive) {
-          tpsCamera.addShake(
-            0.14 + imp.intensity01 * 0.68,
-            imp.intensity01 > 0.55 ? 4.8 : 7.8,
-          );
           if (imp.damage > 0) {
+            tpsCamera.addShake(
+              0.08 + imp.intensity01 * 0.68,
+              imp.intensity01 > 0.55 ? 4.8 : 7.8,
+            );
             modeOrPromptChanged = true;
           }
           // 5-C1: 一般車両への激しい衝突またはパトカーへの衝突で手配レベル上昇

@@ -38,6 +38,24 @@ export interface VehicleCollisionResult {
   contactZ: number;
   /** 最も強く衝突したコライダー ID（外周壁の場合は 'world_boundary'、未衝突時は null） */
   hitColliderId: string | null;
+  /** 5-Fix3: ワールド外周の移動可能範囲クランプ（見えない壁）に接触したか */
+  hitWorldBoundary: boolean;
+  /** 5-Fix3: 建物・ガードレール・他車両など実在する OBB 障害物に接触したか */
+  hitObstacle: boolean;
+  /** 5-Fix3: 実在する OBB 障害物のみから算出した押し出し法線 X */
+  obstacleNormalX: number;
+  /** 5-Fix3: 実在する OBB 障害物のみから算出した押し出し法線 Z */
+  obstacleNormalZ: number;
+  /** 5-Fix3: 実在する OBB 障害物との衝突点ワールド座標 X (m) */
+  obstacleContactX: number;
+  /** 5-Fix3: 実在する OBB 障害物との衝突点ワールド座標 Z (m) */
+  obstacleContactZ: number;
+  /** 5-Fix3: 実在する OBB 障害物の中で最も強く衝突したコライダー ID */
+  obstacleColliderId: string | null;
+  /** 5-Fix3: ワールド外周境界の内向き正規化法線 X */
+  boundaryNormalX: number;
+  /** 5-Fix3: ワールド外周境界の内向き正規化法線 Z */
+  boundaryNormalZ: number;
 }
 
 export interface ObbBox2D {
@@ -520,6 +538,18 @@ export class CollisionWorld {
     let contactZ = z;
     let hitColliderId: string | null = null;
 
+    // 5-Fix3: 実在する OBB 障害物とワールド外周境界（見えない壁）を厳密に分離集計
+    let hitWorldBoundary = false;
+    let hitObstacle = false;
+    let obstaclePushX = 0;
+    let obstaclePushZ = 0;
+    let obstacleBestHitWeight = 0;
+    let obstacleContactX = x;
+    let obstacleContactZ = z;
+    let obstacleColliderId: string | null = null;
+    let boundaryPushX = 0;
+    let boundaryPushZ = 0;
+
     const fwdX = Math.sin(yaw);
     const fwdZ = Math.cos(yaw);
     const radius = Math.max(0.45, width * 0.46);
@@ -583,11 +613,24 @@ export class CollisionWorld {
           const pushWorldX = pushLocalX * col.cos + pushLocalZ * col.sin;
           const pushWorldZ = -pushLocalX * col.sin + pushLocalZ * col.cos;
           const pushMag = Math.hypot(pushWorldX, pushWorldZ);
+          const hitWorldX = col.cx + clampedX * col.cos + clampedZ * col.sin;
+          const hitWorldZ = col.cz - clampedX * col.sin + clampedZ * col.cos;
+
+          hitObstacle = true;
+          obstaclePushX += pushWorldX;
+          obstaclePushZ += pushWorldZ;
+          if (pushMag > obstacleBestHitWeight) {
+            obstacleBestHitWeight = pushMag;
+            obstacleContactX = hitWorldX;
+            obstacleContactZ = hitWorldZ;
+            obstacleColliderId = col.id;
+          }
+
           if (pushMag > bestHitWeight) {
             bestHitWeight = pushMag;
             // OBB 上の最近接点をワールド座標へ変換して衝突ポイントとする
-            contactX = col.cx + clampedX * col.cos + clampedZ * col.sin;
-            contactZ = col.cz - clampedX * col.sin + clampedZ * col.cos;
+            contactX = hitWorldX;
+            contactZ = hitWorldZ;
             hitColliderId = col.id;
           }
 
@@ -600,6 +643,8 @@ export class CollisionWorld {
         // 街区外周壁クランプ（非対称拡張境界対応）
         if (sx < minX) {
           const pen = minX - sx;
+          hitWorldBoundary = true;
+          boundaryPushX += pen;
           if (pen > bestHitWeight) {
             bestHitWeight = pen;
             contactX = this.worldBounds.minX;
@@ -610,6 +655,8 @@ export class CollisionWorld {
           sx = minX;
         } else if (sx > maxX) {
           const pen = sx - maxX;
+          hitWorldBoundary = true;
+          boundaryPushX -= pen;
           if (pen > bestHitWeight) {
             bestHitWeight = pen;
             contactX = this.worldBounds.maxX;
@@ -621,6 +668,8 @@ export class CollisionWorld {
         }
         if (sz < minZ) {
           const pen = minZ - sz;
+          hitWorldBoundary = true;
+          boundaryPushZ += pen;
           if (pen > bestHitWeight) {
             bestHitWeight = pen;
             contactX = sx;
@@ -631,6 +680,8 @@ export class CollisionWorld {
           sz = minZ;
         } else if (sz > maxZ) {
           const pen = sz - maxZ;
+          hitWorldBoundary = true;
+          boundaryPushZ -= pen;
           if (pen > bestHitWeight) {
             bestHitWeight = pen;
             contactX = sx;
@@ -678,22 +729,42 @@ export class CollisionWorld {
           vehObb.cz = cz;
           totalPushX += sep.pushX;
           totalPushZ += sep.pushZ;
+          obstaclePushX += sep.pushX;
+          obstaclePushZ += sep.pushZ;
           collided = true;
+          hitObstacle = true;
           separated = true;
+
+          let approxContactX = cx;
+          let approxContactZ = cz;
+          const pLen = Math.hypot(sep.pushX, sep.pushZ);
+          if (pLen > 1e-6) {
+            const nx = sep.pushX / pLen;
+            const nz = sep.pushZ / pLen;
+            const localNX = nx * vehObb.cos - nz * vehObb.sin;
+            const localNZ = nx * vehObb.sin + nz * vehObb.cos;
+            const surfLocalX =
+              -Math.sign(localNX) *
+              Math.min(vehObb.halfW, Math.abs(localNX) * vehObb.halfW * 1.35);
+            const surfLocalZ =
+              -Math.sign(localNZ) *
+              Math.min(vehObb.halfD, Math.abs(localNZ) * vehObb.halfD * 1.35);
+            approxContactX = cx + surfLocalX * vehObb.cos + surfLocalZ * vehObb.sin;
+            approxContactZ = cz - surfLocalX * vehObb.sin + surfLocalZ * vehObb.cos;
+          }
+
+          if (sep.penetration > obstacleBestHitWeight) {
+            obstacleBestHitWeight = sep.penetration;
+            obstacleContactX = approxContactX;
+            obstacleContactZ = approxContactZ;
+            obstacleColliderId = col.id;
+          }
+
           if (sep.penetration > bestHitWeight) {
             bestHitWeight = sep.penetration;
             // 押し出し法線の逆向きにある車体表面近傍を衝突点として近似
-            const pLen = Math.hypot(sep.pushX, sep.pushZ);
-            if (pLen > 1e-6) {
-              const nx = sep.pushX / pLen;
-              const nz = sep.pushZ / pLen;
-              const localNX = nx * vehObb.cos - nz * vehObb.sin;
-              const localNZ = nx * vehObb.sin + nz * vehObb.cos;
-              const surfLocalX = -Math.sign(localNX) * Math.min(vehObb.halfW, Math.abs(localNX) * vehObb.halfW * 1.35);
-              const surfLocalZ = -Math.sign(localNZ) * Math.min(vehObb.halfD, Math.abs(localNZ) * vehObb.halfD * 1.35);
-              contactX = cx + surfLocalX * vehObb.cos + surfLocalZ * vehObb.sin;
-              contactZ = cz - surfLocalX * vehObb.sin + surfLocalZ * vehObb.cos;
-            }
+            contactX = approxContactX;
+            contactZ = approxContactZ;
             hitColliderId = col.id;
           }
         }
@@ -706,6 +777,14 @@ export class CollisionWorld {
     const normalX = pushLen > 1e-6 ? totalPushX / pushLen : 0;
     const normalZ = pushLen > 1e-6 ? totalPushZ / pushLen : 0;
 
+    const obsPushLen = Math.hypot(obstaclePushX, obstaclePushZ);
+    const obstacleNormalX = obsPushLen > 1e-6 ? obstaclePushX / obsPushLen : 0;
+    const obstacleNormalZ = obsPushLen > 1e-6 ? obstaclePushZ / obsPushLen : 0;
+
+    const bndPushLen = Math.hypot(boundaryPushX, boundaryPushZ);
+    const boundaryNormalX = bndPushLen > 1e-6 ? boundaryPushX / bndPushLen : 0;
+    const boundaryNormalZ = bndPushLen > 1e-6 ? boundaryPushZ / bndPushLen : 0;
+
     return {
       x: cx,
       z: cz,
@@ -715,6 +794,15 @@ export class CollisionWorld {
       contactX,
       contactZ,
       hitColliderId,
+      hitWorldBoundary,
+      hitObstacle,
+      obstacleNormalX,
+      obstacleNormalZ,
+      obstacleContactX,
+      obstacleContactZ,
+      obstacleColliderId,
+      boundaryNormalX,
+      boundaryNormalZ,
     };
   }
 
