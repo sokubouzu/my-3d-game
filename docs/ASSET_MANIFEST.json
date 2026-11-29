@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.16.0",
-  "taskId": "5-F2",
+  "schemaVersion": "1.17.0",
+  "taskId": "5-G4a",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 66,
@@ -345,6 +345,59 @@
         "scenicSpotsCount": 8,
         "scenicDiscoveryRewardYen": 300,
         "persistenceKey": "my3dgame.scenicSpots.v1"
+      }
+    },
+    "pbrUnification5G4a": {
+      "sharedTextureModule": "src/world/sharedPbrTextures.ts",
+      "reusedNormalGenerator": "src/world/vegetationSystem.ts::createNormalTextureFromHeight",
+      "sharedTextures": [
+        {
+          "name": "archConcreteNormalMap",
+          "resolution": "512x512",
+          "format": "RGBA8",
+          "estimatedVramWithMipmapsMB": 1.333,
+          "sharedBy": ["westNewTown", "cityBuilder", "environment(curb)", "expandedWorld(parkPath,plazaTile,outskirts)"]
+        },
+        {
+          "name": "groundSurfaceRoughnessMap",
+          "resolution": "512x512",
+          "format": "RG8 (WebGL2)",
+          "estimatedVramWithMipmapsMB": 0.667,
+          "sharedBy": ["environment(curb)", "expandedWorld(parkPath,plazaTile,outskirts)"]
+        },
+        {
+          "name": "curbColorMap",
+          "resolution": "512x128",
+          "format": "RGBA8",
+          "estimatedVramWithMipmapsMB": 0.333,
+          "sharedBy": ["environment(curbMaterial)"]
+        },
+        {
+          "name": "roadMarkingMap",
+          "resolution": "256x256",
+          "format": "RGBA8",
+          "estimatedVramWithMipmapsMB": 0.333,
+          "sharedBy": ["environment", "expandedWorld", "westNewTown", "eastJapanStreet"]
+        },
+        {
+          "name": "roadMarkingRoughnessMap",
+          "resolution": "256x256",
+          "format": "RG8 (WebGL2)",
+          "estimatedVramWithMipmapsMB": 0.167,
+          "sharedBy": ["environment", "expandedWorld", "westNewTown", "eastJapanStreet"]
+        }
+      ],
+      "estimatedNetVramBaseMB": 2.125,
+      "estimatedNetVramWithMipmapsMB": 2.833,
+      "additionalDrawCalls": 0,
+      "additionalCastShadowCount": 0,
+      "weatherOrderingVerified": "Material normalization completes strictly before WeatherController registration callbacks (onRoadMaterialReady / onVegetationMaterialReady)",
+      "areasNormalized": {
+        "eastJapanStreet": "Fixed metalness=1.0 bug on non-mrTex materials (Street m=0.04/r=0.82, Leaves m=0.02/r=0.78, Building_01/05/07 m=0.04/r=0.84, Old_Building m=0.03/r=0.88, wall_* m=0.03/r=0.88); night emissives & 11 lamps preserved",
+        "westNewTown": "Normalized non-glow/non-elise buildings (r=0.76..0.86, m=0.03..0.06, normalScale=0.28..0.35), RoadsGround (r=0.84, m=0.04, normalScale=0.26), CityProps (r=0.58, m=0.26), Basketball (r=0.80, m=0.05); *GLOW & elise preserved",
+        "innerCityBuildings": "Applied shared 512px micro-concrete normalMap (normalScale=0.28) to non-glass/non-metal walls lacking normalMap/roughnessMap; roughness>=0.74 (floor>=0.72), envMapIntensity=0.75..0.90",
+        "roadMarkings": "Applied shared 256px thermoplastic worn paint albedo + RG8 roughness across inner city, outer ring, rotary, and east/west connectors with width/length UV orientation",
+        "curbAndGrounds": "Applied 512px curb concrete PBR (1m joints + lower rain grime, sidewalkHeight=0.12 unchanged) and 512px shared normal/roughness + low-frequency mottling + dual-frequency UVs to parkPathMat, plazaTileMat, outskirtsMat"
       }
     }
   },

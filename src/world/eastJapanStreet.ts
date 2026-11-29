@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { getGltfLoader } from '../engine/loaders';
 import { CITY_METRICS, type CollisionWorld } from './collisionWorld';
+import {
+  isSharedPbrTexture,
+  type SharedPbrTexturePack,
+} from './sharedPbrTextures';
 import { createRadialGlowTexture } from './streetLights';
 
 export interface EastJapanStreetMinimapRect {
@@ -13,6 +17,7 @@ export interface EastJapanStreetMinimapRect {
 }
 
 export interface EastJapanStreetOptions {
+  sharedPbr?: SharedPbrTexturePack;
   onRoadMaterialReady?: (mat: THREE.MeshStandardMaterial) => void;
   onVegetationMaterialReady?: (mat: THREE.MeshStandardMaterial) => void;
   onLoaded?: (summary: {
@@ -238,6 +243,7 @@ export function buildEastJapanStreet(
     trackEmissive,
     nightOnlyObjects,
     nightOpacityMats,
+    options.sharedPbr,
   );
 
   // =========================================================================
@@ -283,7 +289,9 @@ export function buildEastJapanStreet(
       root.add(pivot);
       pivot.updateMatrixWorld(true);
 
-      // 4-A. マテリアル最適化・昼夜発光登録・天候連動
+      // 4-A. マテリアル正規化（PHASE 5-G4a: 金属度100%バグ修正）・昼夜発光登録・天候連動
+      //      天候システム登録 (onRoadMaterialReady / onVegetationMaterialReady) より必ず前に完了させる
+      const normalizedMats = new Set<THREE.MeshStandardMaterial>();
       const seenRoadMats = new Set<THREE.MeshStandardMaterial>();
       const seenVegMats = new Set<THREE.MeshStandardMaterial>();
 
@@ -295,6 +303,9 @@ export function buildEastJapanStreet(
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const mat of mats) {
           if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
+          if (normalizedMats.has(mat)) continue;
+          normalizedMats.add(mat);
+
           mat.fog = true;
           if (mat.map) mat.map.anisotropy = aniso;
           if (mat.normalMap) mat.normalMap.anisotropy = aniso;
@@ -302,9 +313,19 @@ export function buildEastJapanStreet(
           if (mat.emissiveMap) mat.emissiveMap.anisotropy = aniso;
 
           const mn = mat.name.toLowerCase();
+          const hasMetalRoughTex =
+            mat.metalnessMap !== null || mat.roughnessMap !== null;
+
           if (mn === 'street') {
-            // 雨天の濡れ路面質感へ連動
-            mat.roughness = Math.max(mat.roughness, 0.72);
+            // 金属度100%バグ修正 → 雨天濡れ基準値として天候システムへ登録
+            if (!hasMetalRoughTex) {
+              mat.metalness = 0.04;
+              mat.roughness = 0.82;
+            } else {
+              mat.metalness = Math.min(mat.metalness, 0.06);
+              mat.roughness = Math.max(mat.roughness, 0.82);
+            }
+            mat.envMapIntensity = 0.85;
             mat.emissive.copy(UNLIT_COLOR);
             mat.emissiveIntensity = 0;
             if (!seenRoadMats.has(mat)) {
@@ -312,9 +333,17 @@ export function buildEastJapanStreet(
               options.onRoadMaterialReady?.(mat);
             }
           } else if (mn === 'leaves') {
-            // 植生は昼夜無発光・雨天の自然な湿りへ連動
+            // 植生は非金属・自然なマット質感へ正規化してから天候システムへ登録
             mat.alphaTest = 0.38;
             mat.transparent = false;
+            if (!hasMetalRoughTex) {
+              mat.metalness = 0.02;
+              mat.roughness = 0.78;
+            } else {
+              mat.metalness = Math.min(mat.metalness, 0.04);
+              mat.roughness = Math.max(mat.roughness, 0.78);
+            }
+            mat.envMapIntensity = 0.82;
             mat.emissive.copy(UNLIT_COLOR);
             mat.emissiveIntensity = 0;
             if (!seenVegMats.has(mat)) {
@@ -322,12 +351,21 @@ export function buildEastJapanStreet(
               options.onVegetationMaterialReady?.(mat);
             }
           } else if (ENCLOSED_BUILDING_MATERIALS.has(mn)) {
+            const isOld = mn === 'old_building';
+            if (!hasMetalRoughTex) {
+              mat.metalness = isOld ? 0.03 : 0.04;
+              mat.roughness = isOld ? 0.88 : 0.84;
+            } else {
+              mat.metalness = Math.min(mat.metalness, 0.06);
+              mat.roughness = Math.max(mat.roughness, 0.80);
+            }
+            mat.envMapIntensity = isOld ? 0.80 : 0.83;
+
             // 夕方・夜の店舗ファサード＆窓の温かみある点灯（既存 BaseColor テクスチャを再利用、VRAM増分ゼロ）
             if (!mat.emissiveMap && mat.map) {
               mat.emissiveMap = mat.map;
               mat.needsUpdate = true;
             }
-            const isOld = mn === 'old_building';
             const glowColor = isOld
               ? WARM_OLD_BUILDING_EMISSIVE
               : WARM_STOREFRONT_EMISSIVE;
@@ -336,8 +374,24 @@ export function buildEastJapanStreet(
                 ? 0.27
                 : 0.2;
             trackEmissive(mat, glowColor, 0.0, nightStrength);
+          } else if (WALL_STRUCTURE_MATERIALS.has(mn)) {
+            if (!hasMetalRoughTex) {
+              mat.metalness = 0.03;
+              mat.roughness = 0.88;
+            } else {
+              mat.metalness = Math.min(mat.metalness, 0.06);
+              mat.roughness = Math.max(mat.roughness, 0.84);
+            }
+            mat.envMapIntensity = 0.80;
+            mat.emissive.copy(UNLIT_COLOR);
+            mat.emissiveIntensity = 0;
           } else {
-            // 塀 (wall_*)・電柱 (port) は夜間に不自然に光らせない
+            // 電柱 (port) 等のその他マテリアル：mrTex なしは非金属正規化、夜間無発光維持
+            if (!hasMetalRoughTex) {
+              mat.metalness = 0.05;
+              mat.roughness = 0.84;
+            }
+            mat.envMapIntensity = 0.86;
             mat.emissive.copy(UNLIT_COLOR);
             mat.emissiveIntensity = 0;
           }
@@ -629,7 +683,7 @@ export function buildEastJapanStreet(
               std.emissiveMap,
             ];
             for (const tex of maps) {
-              if (tex && !disposedTexs.has(tex)) {
+              if (tex && !isSharedPbrTexture(tex) && !disposedTexs.has(tex)) {
                 disposedTexs.add(tex);
                 tex.dispose();
               }
@@ -677,6 +731,7 @@ function buildEastConnectorAndFrontage(
   ) => void,
   nightOnlyObjects: THREE.Object3D[],
   nightOpacityMats: Array<{ mat: THREE.Material; maxOpacity: number }>,
+  sharedPbr?: SharedPbrTexturePack,
 ): void {
   const m = CITY_METRICS.eastJapanStreet;
   const xWest = m.connectorStartX; // +142.0 (外周東道路外縁と厳密接続)
@@ -734,12 +789,17 @@ function buildEastConnectorAndFrontage(
   frontageMesh.receiveShadow = true;
   parent.add(frontageMesh);
 
-  // 1-D. 道路標示（日本式白破線中央線・白外側線・外周東交差点東側横断歩道）
+  // 1-D. 道路標示（日本式白破線中央線・白外側線・外周東交差点東側横断歩道、PHASE 5-G4a 共有256px擦れペイント）
   const whiteMarkMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xeaecef,
-      roughness: 0.72,
+      map: sharedPbr?.roadMarkingMap ?? null,
+      roughnessMap: sharedPbr?.roadMarkingRoughnessMap ?? null,
+      roughness: sharedPbr ? 1.0 : 0.72,
       metalness: 0.02,
+      envMapIntensity: 0.85,
+      transparent: Boolean(sharedPbr),
+      depthWrite: !sharedPbr,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,

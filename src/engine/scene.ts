@@ -25,6 +25,7 @@ import { buildG2GlbEnhancements } from '../world/g2GlbEnhancements';
 import { buildG2bOptimizedGlbGrass } from '../world/vegetationSystem';
 import { buildWestNewTown } from '../world/westNewTown';
 import { buildEastJapanStreet } from '../world/eastJapanStreet';
+import { createSharedPbrTextures } from '../world/sharedPbrTextures';
 import { DogSystem } from '../world/dogSystem';
 import {
   WildlifeSystem,
@@ -568,12 +569,21 @@ export function startGameEngine(
     });
   };
 
+  // PHASE 5-G4a: 3エリア横断共有 PBR テクスチャパック（512px建築法線・512px地面粗さ・512x128縁石・256px道路標示、合計~2.83MB VRAM）
+  const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
+  const sharedPbr = createSharedPbrTextures(maxAnisotropy);
+
   // 1-E: Poly Haven 1K PBR (asphalt_01 / concrete_pavement / HDRI) + 日本の街区地面・交差点
-  const cityEnv = createCityEnvironment(scene, renderer, (nextEnvStatus) => {
-    envStatus = nextEnvStatus;
-    timeOfDayController?.syncBackgroundVisibility(cityEnv.hasLoadedHdri());
-    emitStatus();
-  });
+  const cityEnv = createCityEnvironment(
+    scene,
+    renderer,
+    (nextEnvStatus) => {
+      envStatus = nextEnvStatus;
+      timeOfDayController?.syncBackgroundVisibility(cityEnv.hasLoadedHdri());
+      emitStatus();
+    },
+    sharedPbr,
+  );
 
   // 3-G: 昼・夕方・夜の時間帯切替コントローラー
   timeOfDayController = new TimeOfDayController(scene, dirLight, hemiLight, {
@@ -590,7 +600,6 @@ export function startGameEngine(
   );
 
   // 1-D: 承認済み単体 GLB モデルの街区配置 & OBB コライダー構築
-  const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
   const cityBuilder = buildJapaneseCity(
     scene,
     collisionWorld,
@@ -602,6 +611,7 @@ export function startGameEngine(
     (vehicleRoot) => {
       weatherController?.registerVehicleObject(vehicleRoot);
     },
+    sharedPbr,
   );
 
   // 5-C1: 警察手配・追跡AI・逃走＆確保システム（既存パトカー GLB のジオメトリ＆マテリアルを cityBuilder と完全共有）
@@ -662,6 +672,7 @@ export function startGameEngine(
     cityEnv.asphaltMaterial,
     cityEnv.pavementMaterial,
     maxAnisotropy,
+    sharedPbr,
   );
   const japaneseProps = buildJapaneseStreetProps(
     scene,
@@ -704,6 +715,7 @@ export function startGameEngine(
     cityEnv.pavementMaterial,
     maxAnisotropy,
     {
+      sharedPbr,
       onRoadMaterialReady: (roadMat) => {
         weatherController?.registerExtraRoadMaterial(roadMat);
       },
@@ -723,6 +735,7 @@ export function startGameEngine(
     cityEnv.pavementMaterial,
     maxAnisotropy,
     {
+      sharedPbr,
       onRoadMaterialReady: (roadMat) => {
         weatherController?.registerExtraRoadMaterial(roadMat);
       },
@@ -2172,6 +2185,7 @@ export function startGameEngine(
       expandedWorld.dispose();
       cityBuilder.dispose();
       cityEnv.dispose();
+      sharedPbr.dispose();
       rendererBundle.dispose();
       disposeLoaders();
     },

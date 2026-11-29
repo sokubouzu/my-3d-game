@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { getGltfLoader } from '../engine/loaders';
 import { CITY_METRICS, type CollisionWorld } from './collisionWorld';
+import {
+  isSharedPbrTexture,
+  type SharedPbrTexturePack,
+} from './sharedPbrTextures';
 import { createRadialGlowTexture } from './streetLights';
 
 export interface WestNewTownMinimapRect {
@@ -12,6 +16,7 @@ export interface WestNewTownMinimapRect {
 }
 
 export interface WestNewTownOptions {
+  sharedPbr?: SharedPbrTexturePack;
   onRoadMaterialReady?: (mat: THREE.MeshStandardMaterial) => void;
   onVehicleObjectReady?: (obj: THREE.Object3D) => void;
   onLoaded?: (summary: {
@@ -288,6 +293,7 @@ export function buildWestNewTown(
     trackEmissive,
     nightOnlyObjects,
     nightOpacityMats,
+    options.sharedPbr,
   );
 
   // =========================================================================
@@ -311,8 +317,25 @@ export function buildWestNewTown(
       root.add(pivot);
       pivot.updateMatrixWorld(true);
 
-      // 4-A. マテリアル最適化・昼夜発光登録・天候連動
+      // 4-A. マテリアル正規化（PHASE 5-G4a: プラスチック光沢適正化＋共有512px建築法線）・昼夜発光・天候連動
+      //      天候システム登録 (onRoadMaterialReady) より必ず前に完了させる
+      const BUILDING_PBR_TUNING: Record<
+        string,
+        { roughness: number; metalness: number; normalScale: number }
+      > = {
+        paramount: { roughness: 0.76, metalness: 0.06, normalScale: 0.28 },
+        clinic: { roughness: 0.78, metalness: 0.05, normalScale: 0.30 },
+        laundrymat: { roughness: 0.80, metalness: 0.04, normalScale: 0.30 },
+        fillerbuildings1: { roughness: 0.82, metalness: 0.04, normalScale: 0.32 },
+        pawnshop: { roughness: 0.83, metalness: 0.04, normalScale: 0.32 },
+        lmprojects: { roughness: 0.85, metalness: 0.03, normalScale: 0.34 },
+        fishfactory: { roughness: 0.86, metalness: 0.05, normalScale: 0.35 },
+      };
+
+      const normalizedMats = new Set<THREE.MeshStandardMaterial>();
       const seenRoadMats = new Set<THREE.MeshStandardMaterial>();
+      const sharedArchNormal = options.sharedPbr?.archConcreteNormalMap ?? null;
+
       model.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh)) return;
         obj.castShadow = false;
@@ -321,6 +344,9 @@ export function buildWestNewTown(
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const mat of mats) {
           if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
+          if (normalizedMats.has(mat)) continue;
+          normalizedMats.add(mat);
+
           mat.fog = true;
           if (mat.map) mat.map.anisotropy = aniso;
           if (mat.normalMap) mat.normalMap.anisotropy = aniso;
@@ -329,6 +355,15 @@ export function buildWestNewTown(
 
           const mn = mat.name.toLowerCase();
           if (mn === 'roadsground') {
+            // 雨天濡れ基準値として正規化してから天候システムへ登録
+            mat.roughness = 0.84;
+            mat.metalness = 0.04;
+            mat.envMapIntensity = 0.85;
+            if (!mat.normalMap && sharedArchNormal) {
+              mat.normalMap = sharedArchNormal;
+              mat.normalScale.set(0.26, 0.26);
+              mat.needsUpdate = true;
+            }
             if (!seenRoadMats.has(mat)) {
               seenRoadMats.add(mat);
               options.onRoadMaterialReady?.(mat);
@@ -336,8 +371,40 @@ export function buildWestNewTown(
           } else if (mn.includes('glow')) {
             configureGlowMaterial(mat, mn, trackEmissive);
           } else if (mn === 'elise') {
+            // 駐車スポーツカーの塗装光沢は維持し夜間自発光のみオフ
             mat.emissive.copy(UNLIT_COLOR);
             mat.emissiveIntensity = 0;
+          } else if (mn === 'tire') {
+            mat.roughness = 0.88;
+            mat.metalness = 0.02;
+            mat.envMapIntensity = 0.76;
+          } else if (mn === 'cityprops') {
+            mat.roughness = 0.58;
+            mat.metalness = 0.26;
+            mat.envMapIntensity = 0.88;
+          } else if (mn === 'basketball') {
+            mat.roughness = 0.80;
+            mat.metalness = 0.05;
+            mat.envMapIntensity = 0.82;
+            if (!mat.normalMap && sharedArchNormal) {
+              mat.normalMap = sharedArchNormal;
+              mat.normalScale.set(0.28, 0.28);
+              mat.needsUpdate = true;
+            }
+          } else {
+            const preset = BUILDING_PBR_TUNING[mn] ?? {
+              roughness: 0.80,
+              metalness: 0.04,
+              normalScale: 0.30,
+            };
+            mat.roughness = preset.roughness;
+            mat.metalness = preset.metalness;
+            mat.envMapIntensity = 0.82;
+            if (!mat.normalMap && sharedArchNormal) {
+              mat.normalMap = sharedArchNormal;
+              mat.normalScale.set(preset.normalScale, preset.normalScale);
+              mat.needsUpdate = true;
+            }
           }
         }
       });
@@ -621,7 +688,7 @@ export function buildWestNewTown(
               std.emissiveMap,
             ];
             for (const tex of maps) {
-              if (tex && !disposedTexs.has(tex)) {
+              if (tex && !isSharedPbrTexture(tex) && !disposedTexs.has(tex)) {
                 disposedTexs.add(tex);
                 tex.dispose();
               }
@@ -668,6 +735,7 @@ function buildWestConnectorRoad(
   ) => void,
   nightOnlyObjects: THREE.Object3D[],
   nightOpacityMats: Array<{ mat: THREE.Material; maxOpacity: number }>,
+  sharedPbr?: SharedPbrTexturePack,
 ): void {
   const m = CITY_METRICS.westNewTown;
   const xEast = m.connectorStartX; // -142.0 (外周西道路外縁と厳密接続)
@@ -708,12 +776,17 @@ function buildWestConnectorRoad(
     parent.add(swMesh);
   }
 
-  // 1-C. 道路標示（オレンジ中央線・白外側線・外周交差点西側横断歩道）
+  // 1-C. 道路標示（オレンジ中央線・白外側線・外周交差点西側横断歩道、PHASE 5-G4a 共有256px擦れペイント）
   const whiteMarkMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xeaecef,
-      roughness: 0.72,
+      map: sharedPbr?.roadMarkingMap ?? null,
+      roughnessMap: sharedPbr?.roadMarkingRoughnessMap ?? null,
+      roughness: sharedPbr ? 1.0 : 0.72,
       metalness: 0.02,
+      envMapIntensity: 0.85,
+      transparent: Boolean(sharedPbr),
+      depthWrite: !sharedPbr,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -722,8 +795,13 @@ function buildWestConnectorRoad(
   const yellowMarkMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xe3a82b,
-      roughness: 0.7,
+      map: sharedPbr?.roadMarkingMap ?? null,
+      roughnessMap: sharedPbr?.roadMarkingRoughnessMap ?? null,
+      roughness: sharedPbr ? 1.0 : 0.7,
       metalness: 0.02,
+      envMapIntensity: 0.85,
+      transparent: Boolean(sharedPbr),
+      depthWrite: !sharedPbr,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,

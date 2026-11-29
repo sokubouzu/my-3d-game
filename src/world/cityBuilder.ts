@@ -5,6 +5,10 @@ import {
   JAPANESE_CITY_PLACEMENTS,
   type CityAssetPlacement,
 } from './cityLayout';
+import {
+  isSharedPbrTexture,
+  type SharedPbrTexturePack,
+} from './sharedPbrTextures';
 
 export interface CityBuildProgress {
   loadedCount: number;
@@ -25,6 +29,9 @@ export interface CityBuilderHandle {
 
 const MAX_CONCURRENT_LOADS = 3;
 const WINDOW_MATERIAL_PATTERN = /(window|glass|cristal|ventana|vitre|shoji)/i;
+const METAL_BUILDING_MATERIAL_PATTERN =
+  /(metal|steel|iron|chrome|alum|pipe|bisagra|manilla|barandilla)/i;
+const FOLIAGE_BUILDING_MATERIAL_PATTERN = /(grass|cesped|leaf|leaves|foliage)/i;
 const WARM_WINDOW_EMISSIVE = new THREE.Color(0xffcc7a);
 const UNLIT_EMISSIVE = new THREE.Color(0x000000);
 
@@ -45,6 +52,7 @@ export function buildJapaneseCity(
   maxAnisotropy: number,
   onProgress?: (progress: CityBuildProgress) => void,
   onVehicleTemplateLoaded?: (root: THREE.Object3D) => void,
+  sharedPbr?: SharedPbrTexturePack,
 ): CityBuilderHandle {
   const cityGroup = new THREE.Group();
   cityGroup.name = 'JapaneseCityRoot';
@@ -128,7 +136,11 @@ export function buildJapaneseCity(
 
     const promise = gltfLoader.loadAsync(url).then((gltf) => {
       const root = gltf.scene;
+      const normalizedBuildingMats = new Set<THREE.Material>();
+      const sharedArchNormal = sharedPbr?.archConcreteNormalMap ?? null;
+
       // テクスチャ異方性とミップマップ設定を M1 iPad Air 向けに最適化 & 夜間窓/看板発光対象を収集
+      // PHASE 5-G4a: 既存市街地建物GLBの非ガラス・非金属壁面へ共有512px微細バンプと粗さ/反射トーン統一を適用
       root.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh)) return;
         const materials = Array.isArray(obj.material)
@@ -143,8 +155,7 @@ export function buildJapaneseCity(
 
           if (
             (category === 'buildings' || category === 'props') &&
-            stdMat instanceof THREE.MeshStandardMaterial &&
-            !trackedMatSet.has(stdMat)
+            stdMat instanceof THREE.MeshStandardMaterial
           ) {
             const hasNativeEmissive =
               stdMat.emissiveMap !== null ||
@@ -153,26 +164,76 @@ export function buildJapaneseCity(
               WINDOW_MATERIAL_PATTERN.test(stdMat.name) ||
               WINDOW_MATERIAL_PATTERN.test(obj.name);
 
-            if (hasNativeEmissive) {
-              trackedMatSet.add(stdMat);
-              const entry: TrackedEmissiveMaterial = {
-                mat: stdMat,
-                kind: 'nativeEmissive',
-                baseEmissive: stdMat.emissive.clone(),
-                baseIntensity: Math.max(0.8, stdMat.emissiveIntensity || 1.0),
-              };
-              trackedEmissives.push(entry);
-              applyNightFactorToMaterial(entry, currentNightFactor);
-            } else if (isWindowMat) {
-              trackedMatSet.add(stdMat);
-              const entry: TrackedEmissiveMaterial = {
-                mat: stdMat,
-                kind: 'window',
-                baseEmissive: UNLIT_EMISSIVE.clone(),
-                baseIntensity: 0,
-              };
-              trackedEmissives.push(entry);
-              applyNightFactorToMaterial(entry, currentNightFactor);
+            if (!trackedMatSet.has(stdMat)) {
+              if (hasNativeEmissive) {
+                trackedMatSet.add(stdMat);
+                const entry: TrackedEmissiveMaterial = {
+                  mat: stdMat,
+                  kind: 'nativeEmissive',
+                  baseEmissive: stdMat.emissive.clone(),
+                  baseIntensity: Math.max(0.8, stdMat.emissiveIntensity || 1.0),
+                };
+                trackedEmissives.push(entry);
+                applyNightFactorToMaterial(entry, currentNightFactor);
+              } else if (isWindowMat) {
+                trackedMatSet.add(stdMat);
+                const entry: TrackedEmissiveMaterial = {
+                  mat: stdMat,
+                  kind: 'window',
+                  baseEmissive: UNLIT_EMISSIVE.clone(),
+                  baseIntensity: 0,
+                };
+                trackedEmissives.push(entry);
+                applyNightFactorToMaterial(entry, currentNightFactor);
+              }
+            }
+
+            if (
+              category === 'buildings' &&
+              !normalizedBuildingMats.has(stdMat)
+            ) {
+              normalizedBuildingMats.add(stdMat);
+              const isTransparentOrCutout =
+                stdMat.transparent ||
+                stdMat.opacity < 0.95 ||
+                stdMat.alphaTest > 0;
+              const isMetallic =
+                stdMat.metalness >= 0.35 ||
+                METAL_BUILDING_MATERIAL_PATTERN.test(stdMat.name);
+              const isFoliage = FOLIAGE_BUILDING_MATERIAL_PATTERN.test(
+                stdMat.name,
+              );
+
+              if (!hasNativeEmissive && !isWindowMat && !isTransparentOrCutout) {
+                if (
+                  !isMetallic &&
+                  !stdMat.normalMap &&
+                  !stdMat.roughnessMap
+                ) {
+                  stdMat.roughness = Math.max(
+                    stdMat.roughness,
+                    isFoliage ? 0.84 : 0.74,
+                  );
+                  stdMat.metalness = Math.min(stdMat.metalness, 0.06);
+                  stdMat.envMapIntensity = isFoliage ? 0.78 : 0.82;
+                  if (!isFoliage && sharedArchNormal) {
+                    stdMat.normalMap = sharedArchNormal;
+                    stdMat.normalScale.set(0.28, 0.28);
+                    stdMat.needsUpdate = true;
+                  }
+                } else if (!isMetallic) {
+                  // 既存の normalMap / roughnessMap を尊重しつつ 3エリア明暗・反射トーンを統一
+                  stdMat.envMapIntensity = Math.max(
+                    0.75,
+                    Math.min(0.90, stdMat.envMapIntensity * 0.85),
+                  );
+                } else {
+                  stdMat.envMapIntensity = Math.min(
+                    stdMat.envMapIntensity,
+                    0.90,
+                  );
+                }
+              }
             }
           }
         }
@@ -279,7 +340,11 @@ export function buildJapaneseCity(
               stdMat.alphaMap,
             ];
             for (const tex of maps) {
-              if (tex && !disposedTextures.has(tex)) {
+              if (
+                tex &&
+                !isSharedPbrTexture(tex) &&
+                !disposedTextures.has(tex)
+              ) {
                 disposedTextures.add(tex);
                 tex.dispose();
               }

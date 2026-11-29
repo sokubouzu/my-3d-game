@@ -48,6 +48,7 @@
 - **シャドウ**: リアルタイムシャドウマップは `1024px` とする。
 - **ライティング / 環境光**: 軽量な HDRI を使用する。
 - **ポストプロセス**: SSR・SSAO・被写界深度（DoF）は初期状態で無効とする。
+- **3エリア横断 PBR 質感・色調統一（PHASE 5-G4a 基準）**: 非金属 GLB の `metalness` 正規化・建物/路面 `roughness` 適正化・`envMapIntensity`（`0.75〜0.90` 目安）統一は必ず天候システム登録（`WeatherController`）より前に完了させ、手続き型 PBR テクスチャ（`256px〜512px`）は `src/world/sharedPbrTextures.ts` で複数マテリアル間共有とし、`castShadow` および不要なドローコールを増やさない。
 
 ---
 

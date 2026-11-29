@@ -50,7 +50,7 @@ function createPrng(initialSeed: number): () => number {
 /**
  * 2D 高さマップ（Float32Array 0..1）からシームレスなタンジェント空間法線マップを生成する。
  */
-function createNormalTextureFromHeight(
+export function createNormalTextureFromHeight(
   heights: Float32Array,
   size: number,
   strength: number,
@@ -119,7 +119,7 @@ function createNormalTextureFromHeight(
 /**
  * 2D 粗さ値（0..1）からグレースケール RoughnessMap を生成する。
  */
-function createRoughnessTextureFromField(
+export function createRoughnessTextureFromField(
   roughnessField: Float32Array,
   size: number,
   anisotropy: number,

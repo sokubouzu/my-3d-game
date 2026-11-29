@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { CITY_METRICS } from './collisionWorld';
+import type { SharedPbrTexturePack } from './sharedPbrTextures';
 
 export type MaterialSourceState = 'procedural' | 'polyhaven-1k';
 
@@ -44,6 +45,7 @@ export function createCityEnvironment(
   scene: THREE.Scene,
   renderer: THREE.WebGLRenderer,
   onStatusChange?: (status: EnvironmentStatus) => void,
+  sharedPbr?: SharedPbrTexturePack,
 ): CityEnvironmentHandle {
   const envGroup = new THREE.Group();
   envGroup.name = 'JapaneseCityEnvironment';
@@ -109,7 +111,7 @@ export function createCityEnvironment(
   const innerHalf = CITY_METRICS.innerCityHalfSize; // 80m
   const innerCitySize = innerHalf * 2; // 160m
   const roadHalf = CITY_METRICS.roadHalfWidth; // 6m
-  const sidewalkH = CITY_METRICS.sidewalkHeight; // 0.12m
+  const sidewalkH = CITY_METRICS.sidewalkHeight; // 0.12m (完全不変)
   const blockSize = innerHalf - roadHalf; // 74m
   const blockCenterOffset = roadHalf + blockSize * 0.5; // 43m
 
@@ -156,14 +158,48 @@ export function createCityEnvironment(
   });
   disposableMaterials.push(pavementMaterial);
 
+  // PHASE 5-G4a: 縁石側面コンクリート PBR（512px共有目地・下部雨垂れ汚れ・法線・粗さ、sidewalkHeight=0.12不変）
   const curbMaterial = new THREE.MeshStandardMaterial({
-    color: 0x9aa0a6,
-    roughness: 0.88,
-    metalness: 0.05,
+    color: sharedPbr ? 0xffffff : 0x9aa0a6,
+    map: sharedPbr?.curbColorMap ?? null,
+    normalMap: sharedPbr?.archConcreteNormalMap ?? null,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
+    roughness: sharedPbr ? 1.0 : 0.88,
+    metalness: 0.03,
+    envMapIntensity: 0.82,
   });
   disposableMaterials.push(curbMaterial);
 
   const blockGeo = new THREE.BoxGeometry(blockSize, sidewalkH, blockSize);
+  // 縁石側面4面 (+X/-X/+Z/-Z: materialIndex 0,1,4,5) のみ U を 2m 周期 (37回) へ調整。
+  // 上面 (+Y: materialIndex 2, pavementMaterial) の UV は一切変更しない。
+  if (sharedPbr) {
+    const indexAttr = blockGeo.getIndex();
+    const uvAttr = blockGeo.getAttribute('uv');
+    if (indexAttr && uvAttr) {
+      const scaledVerts = new Set<number>();
+      const curbRepeatU = blockSize / 2.0; // 74m / 2m = 37 (1mブロック目地×74)
+      for (const grp of blockGeo.groups) {
+        if (
+          grp.materialIndex === 0 ||
+          grp.materialIndex === 1 ||
+          grp.materialIndex === 4 ||
+          grp.materialIndex === 5
+        ) {
+          const end = grp.start + grp.count;
+          for (let i = grp.start; i < end; i += 1) {
+            const vi = indexAttr.getX(i);
+            if (!scaledVerts.has(vi)) {
+              scaledVerts.add(vi);
+              uvAttr.setX(vi, uvAttr.getX(vi) * curbRepeatU);
+            }
+          }
+        }
+      }
+      uvAttr.needsUpdate = true;
+    }
+  }
   disposableGeometries.push(blockGeo);
 
   const quadrants: ReadonlyArray<[number, number]> = [
@@ -194,6 +230,7 @@ export function createCityEnvironment(
     envGroup,
     disposableGeometries,
     disposableMaterials,
+    sharedPbr,
   );
 
   // =========================================================================
@@ -435,19 +472,31 @@ function buildJapaneseRoadMarkings(
   parent: THREE.Group,
   geometries: THREE.BufferGeometry[],
   materials: THREE.Material[],
+  sharedPbr?: SharedPbrTexturePack,
 ): void {
+  // PHASE 5-G4a: 共有256px熱溶着ペイント擦れテクスチャ（微細アスファルト粒透け・端のかすれ・粗さムラ）
   const whiteMat = new THREE.MeshStandardMaterial({
     color: 0xeaecef,
-    roughness: 0.72,
+    map: sharedPbr?.roadMarkingMap ?? null,
+    roughnessMap: sharedPbr?.roadMarkingRoughnessMap ?? null,
+    roughness: sharedPbr ? 1.0 : 0.72,
     metalness: 0.02,
+    envMapIntensity: 0.85,
+    transparent: Boolean(sharedPbr),
+    depthWrite: !sharedPbr,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
   const yellowMat = new THREE.MeshStandardMaterial({
     color: 0xe3a82b,
-    roughness: 0.7,
+    map: sharedPbr?.roadMarkingMap ?? null,
+    roughnessMap: sharedPbr?.roadMarkingRoughnessMap ?? null,
+    roughness: sharedPbr ? 1.0 : 0.7,
     metalness: 0.02,
+    envMapIntensity: 0.85,
+    transparent: Boolean(sharedPbr),
+    depthWrite: !sharedPbr,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
@@ -466,6 +515,23 @@ function buildJapaneseRoadMarkings(
     mat: THREE.Material,
   ) => {
     const geo = new THREE.PlaneGeometry(w, d);
+    // 幅方向へ U∈[0,1]（端のかすれ）、長さ方向へ約2.2m周期の V タイルを割り当て引き伸ばしを防止
+    if (sharedPbr) {
+      const uv = geo.attributes.uv;
+      const longSide = Math.max(w, d);
+      const vTiles = Math.max(1, Math.round(longSide / 2.2));
+      const swapAxes = w > d;
+      for (let i = 0; i < uv.count; i += 1) {
+        const u0 = uv.getX(i);
+        const v0 = uv.getY(i);
+        if (swapAxes) {
+          uv.setXY(i, v0, u0 * vTiles);
+        } else {
+          uv.setXY(i, u0, v0 * vTiles);
+        }
+      }
+      uv.needsUpdate = true;
+    }
     geometries.push(geo);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.rotation.x = -Math.PI / 2;

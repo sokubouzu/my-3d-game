@@ -3,6 +3,10 @@ import { CITY_METRICS, type CollisionWorld } from './collisionWorld';
 import { createRadialGlowTexture } from './streetLights';
 import { createRealisticLawnPbr } from './vegetationSystem';
 import { buildParkFountain } from './parkFountain';
+import {
+  samplePeriodicNoise,
+  type SharedPbrTexturePack,
+} from './sharedPbrTextures';
 
 export interface ExpandedWorldHandle {
   group: THREE.Group;
@@ -71,6 +75,7 @@ export function buildExpandedWorld(
   asphaltMaterial: THREE.MeshStandardMaterial,
   pavementMaterial: THREE.MeshStandardMaterial,
   maxAnisotropy: number,
+  sharedPbr?: SharedPbrTexturePack,
 ): ExpandedWorldHandle {
   const root = new THREE.Group();
   root.name = 'ExpandedWorldRoot';
@@ -119,17 +124,27 @@ export function buildExpandedWorld(
 
   // =========================================================================
   // 1. 拡張エリア基礎地面 (360m x 360m, Y = -0.018 — 物理地面は Y = 0)
+  //    PHASE 5-G4a: 512px共有法線/粗さ + 低周波ムラ + 二重周波数UVでタイリング感を軽減
   // =========================================================================
   const worldSize = CITY_METRICS.cityHalfSize * 2; // 360m
   const outskirtsTex = trackTex(createOutskirtsGroundTexture(aniso));
   const outskirtsMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: outskirtsTex,
-      roughness: 0.94,
+      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
+      normalScale: new THREE.Vector2(0.48, 0.48),
+      roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
+      roughness: sharedPbr ? 1.0 : 0.94,
       metalness: 0.02,
+      envMapIntensity: 0.78,
     }),
   );
   const outskirtsGeo = trackGeo(new THREE.PlaneGeometry(worldSize, worldSize));
+  if (sharedPbr) {
+    // ジオメトリUVを12x12に設定（法線/粗さは30m周期、アルベドrepeat(2,2)は15m周期でタイリング感を緩和）
+    scalePlaneUv(outskirtsGeo, 12, 12);
+    outskirtsTex.repeat.set(2, 2);
+  }
   const outskirtsMesh = new THREE.Mesh(outskirtsGeo, outskirtsMat);
   outskirtsMesh.rotation.x = -Math.PI / 2;
   outskirtsMesh.position.y = -0.018;
@@ -251,7 +266,7 @@ export function buildExpandedWorld(
   root.add(ringOuterSwMesh);
 
   // 2-C. 拡張道路・外周ループ・ロータリーの道路標示（白線・オレンジ中央線・破線・横断歩道）
-  buildExpandedRoadMarkings(root, trackGeo, trackMat);
+  buildExpandedRoadMarkings(root, trackGeo, trackMat, sharedPbr);
 
   // =========================================================================
   // 3. 都市公園エリア（さくら中央公園: x∈[14,96], z∈[-120,-84], Y = 0）
@@ -266,11 +281,16 @@ export function buildExpandedWorld(
   for (const t of lawnPbr.textures) trackTex(t);
   const grassMat = trackMat(lawnPbr.material);
   const parkPathTex = trackTex(createParkPathTexture(aniso, 12, 5));
+  // PHASE 5-G4a: 公園遊歩道へ共有512px法線/粗さマップと低周波ムラを適用
   const parkPathMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: parkPathTex,
-      roughness: 0.88,
+      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
+      roughness: sharedPbr ? 0.96 : 0.88,
       metalness: 0.02,
+      envMapIntensity: 0.80,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -389,22 +409,31 @@ export function buildExpandedWorld(
   const rotOutR = CITY_METRICS.rotaryOuterRoadRadius; // 20.5
   const plazaB = CITY_METRICS.plazaBounds; // x: [-44, 44], z: [82, 122]
 
-  const plazaTileTex = trackTex(createPlazaTileTexture(aniso, 18, 9));
+  const plazaTileTex = trackTex(
+    createPlazaTileTexture(aniso, sharedPbr ? 3 : 18, sharedPbr ? 3 : 9),
+  );
+  // PHASE 5-G4a: 駅前広場タイルへ共有512px法線/粗さマップと二重周波数UVを適用
   const plazaTileMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: plazaTileTex,
-      roughness: 0.82,
-      metalness: 0.05,
+      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
+      normalScale: new THREE.Vector2(0.40, 0.40),
+      roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
+      roughness: sharedPbr ? 0.92 : 0.82,
+      metalness: 0.04,
+      envMapIntensity: 0.84,
     }),
   );
 
   // 広場タイル舗装ベース
   const plazaW = plazaB.maxX - plazaB.minX; // 88
   const plazaD = plazaB.maxZ - plazaB.minZ; // 40
-  const plazaMesh = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(plazaW, plazaD)),
-    plazaTileMat,
-  );
+  const plazaGeo = trackGeo(new THREE.PlaneGeometry(plazaW, plazaD));
+  if (sharedPbr) {
+    // アルベドは 6*3=18 x 3*3=9 (既存同一サイズ)、共有法線/粗さは 6x3 の低周波周期でタイリング感を軽減
+    scalePlaneUv(plazaGeo, 6, 3);
+  }
+  const plazaMesh = new THREE.Mesh(plazaGeo, plazaTileMat);
   plazaMesh.rotation.x = -Math.PI / 2;
   plazaMesh.position.set(
     (plazaB.minX + plazaB.maxX) * 0.5,
@@ -824,6 +853,19 @@ export function buildExpandedWorld(
 // ジオメトリ構築ユーティリティ
 // ===========================================================================
 
+function scalePlaneUv(
+  geo: THREE.BufferGeometry,
+  scaleU: number,
+  scaleV: number,
+): void {
+  const uv = geo.attributes.uv;
+  if (!uv) return;
+  for (let i = 0; i < uv.count; i += 1) {
+    uv.setXY(i, uv.getX(i) * scaleU, uv.getY(i) * scaleV);
+  }
+  uv.needsUpdate = true;
+}
+
 function createWorldUvRectGeometry(
   width: number,
   depth: number,
@@ -909,6 +951,7 @@ function createRoundedLoopStripGeometry(
   y: number,
   arcSegments: number,
   uvPerMeter: number,
+  normalizeAcrossU = false,
 ): THREE.BufferGeometry {
   const samples = sampleRoundedLoopPoints(halfSpan, cornerRadius, arcSegments);
   const count = samples.length;
@@ -948,7 +991,7 @@ function createRoundedLoopStripGeometry(
     uvs[v0 * 2] = 0;
     uvs[v0 * 2 + 1] = p.dist * uvPerMeter;
 
-    uvs[v1 * 2] = stripW * uvPerMeter;
+    uvs[v1 * 2] = normalizeAcrossU ? 1 : stripW * uvPerMeter;
     uvs[v1 * 2 + 1] = p.dist * uvPerMeter;
 
     if (i < count - 1) {
@@ -1019,12 +1062,19 @@ function buildExpandedRoadMarkings(
   parent: THREE.Group,
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
   trackMat: <T extends THREE.Material>(m: T) => T,
+  sharedPbr?: SharedPbrTexturePack,
 ): void {
+  // PHASE 5-G4a: 共有256px熱溶着ペイント擦れテクスチャ（微細アスファルト粒透け・端のかすれ・粗さムラ）
   const whiteMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xeaecef,
-      roughness: 0.72,
+      map: sharedPbr?.roadMarkingMap ?? null,
+      roughnessMap: sharedPbr?.roadMarkingRoughnessMap ?? null,
+      roughness: sharedPbr ? 1.0 : 0.72,
       metalness: 0.02,
+      envMapIntensity: 0.85,
+      transparent: Boolean(sharedPbr),
+      depthWrite: !sharedPbr,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -1033,8 +1083,13 @@ function buildExpandedRoadMarkings(
   const yellowMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xe3a82b,
-      roughness: 0.7,
+      map: sharedPbr?.roadMarkingMap ?? null,
+      roughnessMap: sharedPbr?.roadMarkingRoughnessMap ?? null,
+      roughness: sharedPbr ? 1.0 : 0.7,
       metalness: 0.02,
+      envMapIntensity: 0.85,
+      transparent: Boolean(sharedPbr),
+      depthWrite: !sharedPbr,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -1046,10 +1101,20 @@ function buildExpandedRoadMarkings(
   const ringHalfW = CITY_METRICS.outerRingHalfWidth; // 8.0
   const laneDivOff = ringHalfW * 0.5; // 4.0m (片側2車線の中央)
   const y = 0.018;
+  const lineUvPerMeter = sharedPbr ? 1 / 2.2 : 0.1;
 
   // 外周道路ループの中央線（オレンジ実線）および内側・外側白実線
   const ringCenterGeo = trackGeo(
-    createRoundedLoopStripGeometry(ringSpan, cornerR, -0.11, 0.11, y, 22, 0.1),
+    createRoundedLoopStripGeometry(
+      ringSpan,
+      cornerR,
+      -0.11,
+      0.11,
+      y,
+      22,
+      lineUvPerMeter,
+      Boolean(sharedPbr),
+    ),
   );
   parent.add(new THREE.Mesh(ringCenterGeo, yellowMat));
 
@@ -1061,7 +1126,8 @@ function buildExpandedRoadMarkings(
       -ringHalfW + 0.48,
       y,
       22,
-      0.1,
+      lineUvPerMeter,
+      Boolean(sharedPbr),
     ),
   );
   parent.add(new THREE.Mesh(ringInnerLineGeo, whiteMat));
@@ -1074,7 +1140,8 @@ function buildExpandedRoadMarkings(
       ringHalfW - 0.3,
       y,
       22,
-      0.1,
+      lineUvPerMeter,
+      Boolean(sharedPbr),
     ),
   );
   parent.add(new THREE.Mesh(ringOuterLineGeo, whiteMat));
@@ -1674,20 +1741,40 @@ function createOutskirtsGroundTexture(anisotropy: number): THREE.CanvasTexture {
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = '#757d78';
-    ctx.fillRect(0, 0, size, size);
-    let seed = 9182;
-    const rand = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    };
-    for (let i = 0; i < 9000; i += 1) {
-      const x = rand() * size;
-      const y = rand() * size;
-      const v = Math.floor(104 + (rand() - 0.5) * 28);
-      ctx.fillStyle = `rgb(${v}, ${v + 4}, ${v - 2})`;
-      ctx.fillRect(x, y, 3, 3);
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    // PHASE 5-G4a: シームレス低周波ムラ（砂利・乾いた土・風化コンクリートの自然な帯ムラ）+ 細粒ノイズ
+    for (let y = 0; y < size; y += 1) {
+      const v = y / size;
+      const row = y * size;
+      for (let x = 0; x < size; x += 1) {
+        const u = x / size;
+        const nMacro = samplePeriodicNoise(u, v, 3, 3, 1201);
+        const nPatch = samplePeriodicNoise(u, v, 8, 8, 1237);
+        const nMed = samplePeriodicNoise(u, v, 24, 24, 1277);
+        const nFine = samplePeriodicNoise(u, v, 72, 72, 1303);
+
+        // 微妙な緑味（草混じり路肩）と暖灰（乾燥砂利）の低周波ブレンド
+        const mossTint = samplePeriodicNoise(u, v, 4, 4, 1327);
+        const luma =
+          112 +
+          (nMacro - 0.5) * 26 +
+          (nPatch - 0.5) * 18 +
+          (nMed - 0.5) * 14 +
+          (nFine - 0.5) * 16;
+
+        const r = luma + (1 - mossTint) * 5 - mossTint * 4;
+        const g = luma + 4 + mossTint * 6;
+        const b = luma - 3 - mossTint * 5;
+
+        const idx = (row + x) * 4;
+        data[idx] = Math.max(58, Math.min(168, Math.round(r)));
+        data[idx + 1] = Math.max(62, Math.min(174, Math.round(g)));
+        data[idx + 2] = Math.max(56, Math.min(164, Math.round(b)));
+        data[idx + 3] = 255;
+      }
     }
+    ctx.putImageData(img, 0, 0);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
@@ -1710,7 +1797,7 @@ function createParkPathTexture(
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = '#c9bfae';
+    ctx.fillStyle = '#9c9384';
     ctx.fillRect(0, 0, size, size);
 
     const rows = 8;
@@ -1726,11 +1813,45 @@ function createParkPathTexture(
     for (let r = 0; r < rows; r += 1) {
       const offset = (r % 2) * (cellW * 0.5);
       for (let c = -1; c <= cols; c += 1) {
-        const shade = Math.floor(190 + (rand() - 0.5) * 24);
-        ctx.fillStyle = `rgb(${shade + 8}, ${shade}, ${shade - 12})`;
-        ctx.fillRect(c * cellW + offset + 2, r * cellH + 2, cellW - 4, cellH - 4);
+        const shade = Math.floor(188 + (rand() - 0.5) * 24);
+        const warmShift = Math.floor((rand() - 0.5) * 10);
+        const bx = c * cellW + offset;
+        const by = r * cellH;
+        // インターロッキングブロック本体＋微細な縁面取り陰影
+        ctx.fillStyle = `rgb(${shade + 8 + warmShift}, ${shade + warmShift}, ${shade - 12})`;
+        ctx.fillRect(bx + 2, by + 2, cellW - 4, cellH - 4);
+        ctx.strokeStyle = 'rgba(255, 248, 236, 0.14)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(bx + 3, by + 3, cellW - 6, cellH - 6);
       }
     }
+
+    // PHASE 5-G4a: シームレス低周波ムラ（日焼け・湿り・歩行帯摩耗）+ 砂岩微粒ディテールを合成
+    const img = ctx.getImageData(0, 0, size, size);
+    const data = img.data;
+    for (let y = 0; y < size; y += 1) {
+      const v = y / size;
+      const row = y * size;
+      for (let x = 0; x < size; x += 1) {
+        const u = x / size;
+        const nMacro = samplePeriodicNoise(u, v, 3, 3, 1409);
+        const nMid = samplePeriodicNoise(u, v, 10, 10, 1439);
+        const nFine = samplePeriodicNoise(u, v, 64, 64, 1471);
+        const mul =
+          0.91 + nMacro * 0.13 + (nMid - 0.5) * 0.06 + (nFine - 0.5) * 0.09;
+        const idx = (row + x) * 4;
+        data[idx] = Math.max(70, Math.min(242, Math.round(data[idx] * mul)));
+        data[idx + 1] = Math.max(
+          68,
+          Math.min(238, Math.round(data[idx + 1] * mul)),
+        );
+        data[idx + 2] = Math.max(
+          60,
+          Math.min(228, Math.round(data[idx + 2] * mul)),
+        );
+      }
+    }
+    ctx.putImageData(img, 0, 0);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
@@ -1753,7 +1874,7 @@ function createPlazaTileTexture(
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = '#b9bec4';
+    ctx.fillStyle = '#aeb4bb';
     ctx.fillRect(0, 0, size, size);
     const n = 4;
     const step = size / n;
@@ -1764,13 +1885,16 @@ function createPlazaTileTexture(
     };
     for (let y = 0; y < n; y += 1) {
       for (let x = 0; x < n; x += 1) {
-        const v = Math.floor(182 + (rand() - 0.5) * 16);
+        const v = Math.floor(178 + (rand() - 0.5) * 18);
         const warm = (x + y) % 2 === 0 ? 4 : -4;
         ctx.fillStyle = `rgb(${v + warm}, ${v + warm}, ${v + 2})`;
         ctx.fillRect(x * step + 3, y * step + 3, step - 6, step - 6);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x * step + 4, y * step + 4, step - 8, step - 8);
       }
     }
-    ctx.strokeStyle = 'rgba(85, 92, 102, 0.55)';
+    ctx.strokeStyle = 'rgba(72, 79, 88, 0.62)';
     ctx.lineWidth = 3;
     for (let i = 0; i <= n; i += 1) {
       ctx.beginPath();
@@ -1780,6 +1904,37 @@ function createPlazaTileTexture(
       ctx.lineTo(size, i * step);
       ctx.stroke();
     }
+
+    // PHASE 5-G4a: シームレス低周波ムラ（石材濃淡・歩行摩耗帯）+ 御影石の微細鉱物斑点
+    const img = ctx.getImageData(0, 0, size, size);
+    const data = img.data;
+    for (let y = 0; y < size; y += 1) {
+      const v = y / size;
+      const row = y * size;
+      for (let x = 0; x < size; x += 1) {
+        const u = x / size;
+        const nMacro = samplePeriodicNoise(u, v, 2, 2, 1511);
+        const nMid = samplePeriodicNoise(u, v, 8, 8, 1543);
+        const nGranite = samplePeriodicNoise(u, v, 84, 84, 1579);
+        const speck =
+          nGranite > 0.84 ? 10 : nGranite < 0.16 ? -12 : (nGranite - 0.5) * 10;
+        const mul = 0.92 + nMacro * 0.12 + (nMid - 0.5) * 0.05;
+        const idx = (row + x) * 4;
+        data[idx] = Math.max(
+          58,
+          Math.min(238, Math.round(data[idx] * mul + speck)),
+        );
+        data[idx + 1] = Math.max(
+          60,
+          Math.min(240, Math.round(data[idx + 1] * mul + speck)),
+        );
+        data[idx + 2] = Math.max(
+          64,
+          Math.min(244, Math.round(data[idx + 2] * mul + speck)),
+        );
+      }
+    }
+    ctx.putImageData(img, 0, 0);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
