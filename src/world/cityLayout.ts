@@ -123,6 +123,8 @@ export const JAPANESE_CITY_PLACEMENTS: readonly CityAssetPlacement[] = [
     targetSize: 8.2,
     maxFootprint: 20.0,
     hasCollision: true,
+    rawGroundY: -0.24,
+    groundSurfaceY: 0.12,
     colliderShrink: 0.92,
     placeholderFootprint: { width: 11, depth: 17, height: 8.2 },
     castShadow: true,
@@ -375,47 +377,14 @@ export const JAPANESE_CITY_PLACEMENTS: readonly CityAssetPlacement[] = [
   //    作業ID 2-C にて同一位置のまま運転可能スポーツカー（2台目）へ昇格したため静的配置から除外。
   // ※ veh_mazda_furai_east (2008__mazda_furai.glb / x:18, z:4.35, rotationY:-Math.PI/2) は
   //    作業ID 5-Fix2 にて同一位置のまま運転可能スーパーカー（4台目）へ昇格したため静的配置から除外。
-  //    西側路肩の重複駐車枠は既存のキャッシュ済み車両（thunderbolt_96_interceptor / castShadow: false）へ置換し、
-  //    未操作同型クローンによる誤認と VRAM 二重確保（~22MB）・シャドウ負荷を解消。
-  {
-    instanceId: 'veh_thunderbolt_west',
-    assetId: 'thunderbolt_96_interceptor_-_low_poly_model',
-    category: 'vehicles',
-    url: './assets/vehicles/thunderbolt_96_interceptor_-_low_poly_model.glb',
-    x: -20,
-    z: -4.35,
-    rotationY: Math.PI / 2,
-    fitMode: 'length',
-    targetSize: 4.7,
-    maxFootprint: 4.9,
-    hasCollision: true,
-    colliderShrink: 0.92,
-    placeholderFootprint: { width: 2.0, depth: 4.7, height: 1.6 },
-    castShadow: false,
-    priority: 1,
-  },
-  {
-    instanceId: 'veh_thunderbolt_south',
-    assetId: 'thunderbolt_96_interceptor_-_low_poly_model',
-    category: 'vehicles',
-    url: './assets/vehicles/thunderbolt_96_interceptor_-_low_poly_model.glb',
-    x: -4.35,
-    z: 18,
-    rotationY: Math.PI,
-    fitMode: 'length',
-    targetSize: 4.7,
-    maxFootprint: 4.9,
-    hasCollision: true,
-    colliderShrink: 0.92,
-    placeholderFootprint: { width: 2.0, depth: 4.7, height: 1.6 },
-    castShadow: true,
-    priority: 2,
-  },
+  // ※ PHASE 5-QA: 道路上に動かないまま放置されていた静的パトカー 2 台
+  //    (veh_thunderbolt_west / veh_thunderbolt_south) を撤去し、パトカーは手配追跡中のみ
+  //    PoliceSystem から動的に出動・手配解除後に完全撤収する設計へ統一。
   // ※ veh_harley_bike (harley_custom_bike_v1.2.glb / x:4.75, z:14) は
   //    同一位置のまま運転可能バイク（3台目: type='bike'）へ昇格したため静的配置から除外。
 
   // =========================================================================
-  // 6. 街の小物 (単体モデルのみ、Y = 0 接地)
+  // 6. 街の小物 (単体モデルのみ、内側歩道上は Y = 0.12 厳密接地)
   // =========================================================================
   {
     instanceId: 'prop_vending_nw',
@@ -429,6 +398,7 @@ export const JAPANESE_CITY_PLACEMENTS: readonly CityAssetPlacement[] = [
     targetSize: 1.95,
     maxFootprint: 4.2,
     hasCollision: true,
+    groundSurfaceY: 0.12,
     colliderShrink: 0.92,
     placeholderFootprint: { width: 1.1, depth: 2.4, height: 1.95 },
     castShadow: false,
@@ -446,6 +416,7 @@ export const JAPANESE_CITY_PLACEMENTS: readonly CityAssetPlacement[] = [
     targetSize: 1.95,
     maxFootprint: 4.2,
     hasCollision: true,
+    groundSurfaceY: 0.12,
     colliderShrink: 0.92,
     placeholderFootprint: { width: 1.1, depth: 2.4, height: 1.95 },
     castShadow: false,
@@ -463,6 +434,7 @@ export const JAPANESE_CITY_PLACEMENTS: readonly CityAssetPlacement[] = [
     targetSize: 1.95,
     maxFootprint: 4.2,
     hasCollision: true,
+    groundSurfaceY: 0.12,
     colliderShrink: 0.92,
     placeholderFootprint: { width: 1.1, depth: 2.4, height: 1.95 },
     castShadow: false,
@@ -480,6 +452,7 @@ export const JAPANESE_CITY_PLACEMENTS: readonly CityAssetPlacement[] = [
     targetSize: 0.68,
     maxFootprint: 1.4,
     hasCollision: true,
+    groundSurfaceY: 0.12,
     colliderShrink: 0.85,
     placeholderFootprint: { width: 0.5, depth: 1.2, height: 0.68 },
     castShadow: true,
@@ -521,6 +494,8 @@ export const JAPANESE_CITY_PLACEMENTS: readonly CityAssetPlacement[] = [
     targetSize: 8.2,
     maxFootprint: 18.0,
     hasCollision: true,
+    rawGroundY: -0.24,
+    groundSurfaceY: 0.0,
     colliderShrink: 0.92,
     placeholderFootprint: { width: 11, depth: 17, height: 8.2 },
     castShadow: false,

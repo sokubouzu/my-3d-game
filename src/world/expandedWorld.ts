@@ -28,11 +28,11 @@ export const EXPANDED_BENCH_PLACEMENTS: readonly BenchPlacement[] = [
   { id: 'bench_park_c2', x: PARK_CX + 6.8, z: PARK_CZ - 3.6, yaw: -Math.PI * 0.35 },
   { id: 'bench_park_c3', x: PARK_CX - 6.8, z: PARK_CZ + 3.6, yaw: Math.PI * 0.65 },
   { id: 'bench_park_c4', x: PARK_CX + 6.8, z: PARK_CZ + 3.6, yaw: -Math.PI * 0.65 },
-  // 公園遊歩道沿い6脚
-  { id: 'bench_park_w1', x: 30, z: PARK_CZ - 3.4, yaw: 0 },
-  { id: 'bench_park_w2', x: 38, z: PARK_CZ + 3.4, yaw: Math.PI },
-  { id: 'bench_park_e1', x: 72, z: PARK_CZ - 3.4, yaw: 0 },
-  { id: 'bench_park_e2', x: 80, z: PARK_CZ + 3.4, yaw: Math.PI },
+  // 公園遊歩道沿い6脚（PHASE 5-QA: 実寸大遊具・東屋と完全非干渉の遊歩道縁へ整列）
+  { id: 'bench_park_w1', x: 43.2, z: PARK_CZ - 3.2, yaw: 0 },
+  { id: 'bench_park_w2', x: 41.5, z: PARK_CZ + 3.2, yaw: Math.PI },
+  { id: 'bench_park_e1', x: 66.8, z: PARK_CZ - 3.2, yaw: 0 },
+  { id: 'bench_park_e2', x: 81.5, z: PARK_CZ + 3.2, yaw: Math.PI },
   { id: 'bench_park_n1', x: 40, z: CITY_METRICS.parkBounds.minZ + 3.4, yaw: 0 },
   { id: 'bench_park_s1', x: 70, z: CITY_METRICS.parkBounds.maxZ - 3.4, yaw: Math.PI },
   // 駅前ロータリー広場4脚（西側は駅キャノピー沿いへ整列、東側はバスシェルター下へ収容）
@@ -1523,12 +1523,25 @@ function buildStationEntrancePavilion(
   skylight.position.set(2.5, 5.45, 0);
   g.add(skylight);
 
-  // 前方キャノピー支柱（6本の鋼管柱）
+  // 前方キャノピー支柱（5本の鋼管柱）
+  const colOffsets: readonly number[] = [-10.2, -5.1, 0, 5.1, 10.2];
   const colGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 5.1, 10));
-  for (const zOff of [-10.2, -5.1, 0, 5.1, 10.2]) {
+  for (let i = 0; i < colOffsets.length; i += 1) {
+    const zOff = colOffsets[i];
     const col = new THREE.Mesh(colGeo, steelSilverMat);
     col.position.set(4.8, 2.55, zOff);
     g.add(col);
+    // PHASE 5-QA: 前方キャノピー支柱のすり抜け防止 OBB コライダー（柱間の通路は開放維持）
+    addCollider(
+      `station_pavilion_col_${i}`,
+      cx + 4.8,
+      cz + zOff,
+      0.46,
+      0.46,
+      0,
+      0,
+      5.1,
+    );
   }
 
   // 駅名発光ファサード看板（"中央駅 CHUO STATION"）

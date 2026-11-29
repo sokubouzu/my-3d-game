@@ -556,7 +556,6 @@ export class PoliceCruiser {
   }
 
   public deactivate(): void {
-    if (!this.active) return;
     this.active = false;
     this.speed = 0;
     this.steerAngle = 0;

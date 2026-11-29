@@ -123,6 +123,7 @@ export class VehicleController {
   private yaw: number;
   private speed = 0; // + = 前進 (+Z方向), - = 後退 (-Z方向)
   private steerAngle = 0; // + = 左切れ, - = 右切れ
+  private smoothedSteerInput = 0; // PHASE 5-QA: バイク向けステアリング入力ランプアップ補間 (-1..+1)
   private leanRoll = 0; // バイク用ロール角 (rad, 負 = 左傾き / 正 = 右傾き)
   private speedMode: DriveSpeedMode = 'CITY';
   private reverseHoldTimer = 0;
@@ -300,6 +301,7 @@ export class VehicleController {
       this.speedMode = 'CITY';
     } else {
       this.reverseHoldTimer = 0;
+      this.smoothedSteerInput = 0;
     }
   }
 
@@ -474,6 +476,7 @@ export class VehicleController {
   public respawnAt(x: number, y: number, z: number, yaw: number): void {
     this.speed = 0;
     this.steerAngle = 0;
+    this.smoothedSteerInput = 0;
     this.leanRoll = 0;
     this.reverseHoldTimer = 0;
     this.pendingImpact = null;
@@ -492,6 +495,7 @@ export class VehicleController {
   /** PHASE 5-C1: 確保成立時などに車両を即座に安全停止させる */
   public stopImmediately(): void {
     this.speed = 0;
+    this.smoothedSteerInput = 0;
     this.reverseHoldTimer = 0;
   }
 
@@ -592,6 +596,7 @@ export class VehicleController {
     if (this.damageState === 'wrecked') {
       this.speed = 0;
       this.steerAngle = 0;
+      this.smoothedSteerInput = 0;
       this.reverseHoldTimer = 0;
       this.leanRoll = 0;
 
@@ -713,21 +718,61 @@ export class VehicleController {
       this.applyDeceleration((h.coastDrag + aeroExtra) * clampedDt);
     }
 
-    // 2. ステアリング角補間（高速域では最大切れ角を滑らかに絞って直進安定性を確保）
-    const speedRatio = Math.min(1, Math.abs(this.speed) / h.maxForwardSpeed);
-    const steerCurve = Math.pow(speedRatio, 0.75);
-    const maxSteerNow =
-      h.maxSteerAngle - (h.maxSteerAngle - h.minHighSpeedSteer) * steerCurve;
+    // 2. ステアリング角補間
+    //    PHASE 5-QA: バイク向け（steerRampUpRate / speedSteerHalfMs 指定時）は
+    //    ・左右ボタン押下時の滑らかな入力ランプアップ＆素早いセンタリング復帰＋非線形カーブ
+    //    ・速度上昇に応じた双曲線型の速度感応ステアリング（低速は小回り、中〜高速は安定カーブ）
+    //    を適用し、既存の乗用車・スポーツカー・スーパーカーの操舵フィールは一切変更しない。
+    const absSpeed = Math.abs(this.speed);
+    let effectiveSteerInput = steerInput;
+    if (h.steerRampUpRate !== undefined) {
+      const returnRate = h.steerReturnRate ?? h.steerRampUpRate * 1.8;
+      const isReleasing = Math.abs(steerInput) < 0.01;
+      const isCounterSteering =
+        !isReleasing &&
+        Math.abs(this.smoothedSteerInput) > 0.01 &&
+        Math.sign(steerInput) !== Math.sign(this.smoothedSteerInput);
+      const rate = isReleasing || isCounterSteering ? returnRate : h.steerRampUpRate;
+      const inputDelta = steerInput - this.smoothedSteerInput;
+      const maxInputStep = rate * clampedDt;
+      if (Math.abs(inputDelta) <= maxInputStep) {
+        this.smoothedSteerInput = steerInput;
+      } else {
+        this.smoothedSteerInput += Math.sign(inputDelta) * maxInputStep;
+      }
+      const exp = h.steerInputCurveExp ?? 1.0;
+      effectiveSteerInput =
+        Math.sign(this.smoothedSteerInput) *
+        Math.pow(Math.abs(this.smoothedSteerInput), exp);
+    } else {
+      this.smoothedSteerInput = steerInput;
+    }
+
+    let maxSteerNow: number;
+    if (h.speedSteerHalfMs !== undefined && h.speedSteerHalfMs > 0) {
+      // 双曲線型の速度感応舵角カーブ：低速で最大切れ角を活かし、中〜高速では急旋回を抑制
+      const speedDecay =
+        1 / (1 + Math.pow(absSpeed / h.speedSteerHalfMs, 1.5));
+      maxSteerNow =
+        h.minHighSpeedSteer +
+        (h.maxSteerAngle - h.minHighSpeedSteer) * speedDecay;
+    } else {
+      const speedRatio = Math.min(1, absSpeed / h.maxForwardSpeed);
+      const steerCurve = Math.pow(speedRatio, 0.75);
+      maxSteerNow =
+        h.maxSteerAngle - (h.maxSteerAngle - h.minHighSpeedSteer) * steerCurve;
+    }
+
     // 左入力(-1) -> +Y回転（左旋回）、右入力(+1) -> -Y回転（右旋回）
     const wobbleOffset =
-      isEngineFailing && Math.abs(this.speed) > 1.2
+      isEngineFailing && absSpeed > 1.2
         ? (Math.sin(this.misfireClock * 6.4) * 0.65 +
             Math.sin(this.misfireClock * 13.7) * 0.35) *
           0.052 *
           failSeverity *
-          Math.min(1, Math.abs(this.speed) / 8)
+          Math.min(1, absSpeed / 8)
         : 0;
-    const targetSteerAngle = -steerInput * maxSteerNow + wobbleOffset;
+    const targetSteerAngle = -effectiveSteerInput * maxSteerNow + wobbleOffset;
     const steerDelta = targetSteerAngle - this.steerAngle;
     const maxSteerStep = h.steerResponseSpeed * clampedDt;
     if (Math.abs(steerDelta) <= maxSteerStep) {

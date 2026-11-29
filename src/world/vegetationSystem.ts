@@ -1494,15 +1494,15 @@ function isClearParkGrassSpot(x: number, z: number): boolean {
     }
   }
 
-  // G2 公園遊具・東屋4象限の直下を避ける
-  const facilities: ReadonlyArray<[number, number, number]> = [
-    [32, -108.8, 3.6],
-    [78, -108.8, 4.4],
-    [32, -95.2, 3.0],
-    [78, -95.2, 3.0],
+  // G2 公園遊具・東屋4象限の実寸大フットプリント直下を避ける（PHASE 5-QA）
+  const facilities: ReadonlyArray<[number, number, number, number]> = [
+    [34.5, -108.9, 5.4, 3.8],
+    [77.0, -108.7, 7.2, 4.5],
+    [33.5, -95.2, 3.5, 3.1],
+    [75.0, -95.2, 3.5, 3.1],
   ];
-  for (const [fx, fz, fr] of facilities) {
-    if (Math.hypot(x - fx, z - fz) < fr) return false;
+  for (const [fx, fz, halfW, halfD] of facilities) {
+    if (Math.abs(x - fx) < halfW && Math.abs(z - fz) < halfD) return false;
   }
 
   return true;

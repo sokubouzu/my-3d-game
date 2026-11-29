@@ -200,6 +200,7 @@ export function buildWestNewTown(
   // =========================================================================
   const removeGroundProvider = collisionWorld.addGroundHeightProvider((x, z) => {
     // 1-A. 接続道路の歩道スロープ (X ∈ [-166, -146], Z ∈ [±7.5, ±11.2])
+    //      および新都心東境界 X = -166 外側 (|Z| > 11.2) の 1.5m なめらかスロープ補間
     if (x >= metrics.connectorEndX && x <= -146.0) {
       const az = Math.abs(z);
       if (az <= metrics.avenueHalfWidth) {
@@ -210,6 +211,18 @@ export function buildWestNewTown(
         const tX = Math.max(0, Math.min(1, (-146.0 - x) / 20.0));
         const curbT = Math.max(0, Math.min(1, (az - metrics.avenueHalfWidth) / 0.45));
         return metrics.sidewalkHeight * tX * curbT;
+      }
+      // PHASE 5-QA: X = -166.0 境界 (|Z| > 11.2) で 0.20m の急な段差が発生しないよう
+      // X ∈ [-166.0, -164.5] の 1.5m 区間で RoadsGround 実測高さから Y=0 へ滑らかに補間する
+      if (
+        groundHeightGrid &&
+        x <= metrics.connectorEndX + 1.5 &&
+        z >= metrics.minZ &&
+        z <= metrics.maxZ
+      ) {
+        const edgeH = sampleHeightGridBilinear(groundHeightGrid, metrics.connectorEndX, z);
+        const rampT = Math.max(0, Math.min(1, 1 - (x - metrics.connectorEndX) / 1.5));
+        return edgeH * rampT;
       }
       return 0;
     }
@@ -794,31 +807,43 @@ function buildWestConnectorRoad(
   );
   trackEmissive(reflMat, REFLECTOR_EMISSIVE, 0.0, 1.35);
 
+  // PHASE 5-QA: 接続歩道の傾斜（X=-146 Y=0.003 -> X=-166.2 Y=0.200）へ
+  // ガードレール支柱・ビーム・案内街灯を厳密接地させ、街灯に水平アームを接続する
+  const sidewalkSlopeY = (px: number): number => {
+    const t = Math.max(0, Math.min(1, (swXEast - px) / (swXEast - swXWest)));
+    return 0.003 + (m.sidewalkHeight - 0.003) * t;
+  };
+
   const railLen = 15.0; // X = -148.0 .. -163.0
   const railCx = -155.5;
+  const railEastY = sidewalkSlopeY(-148.0);
+  const railWestY = sidewalkSlopeY(-163.0);
+  const railMidY = (railEastY + railWestY) * 0.5;
+  const railTiltZ = -Math.atan2(railWestY - railEastY, railLen);
   const railBeamGeo = trackGeo(new THREE.BoxGeometry(railLen, 0.13, 0.11));
   const railPostGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.06, 0.78, 6));
   const reflGeo = trackGeo(new THREE.BoxGeometry(0.09, 0.09, 0.09));
 
   for (const side of [-1, 1] as const) {
     const rz = side * (halfWest + 0.45); // ±7.95m
-    const baseY = 0.09;
     for (const hOff of [0.48, 0.68]) {
       const beam = new THREE.Mesh(railBeamGeo, steelMat);
-      beam.position.set(railCx, baseY + hOff, rz);
+      beam.position.set(railCx, railMidY + hOff, rz);
+      beam.rotation.z = railTiltZ;
       beam.castShadow = false;
       beam.receiveShadow = true;
       parent.add(beam);
     }
     for (let k = 0; k < 6; k += 1) {
       const px = -148.0 - k * 3.0;
+      const py = sidewalkSlopeY(px);
       const post = new THREE.Mesh(railPostGeo, postMat);
-      post.position.set(px, baseY + 0.39, rz);
+      post.position.set(px, py + 0.39, rz);
       post.castShadow = false;
       parent.add(post);
       if (k % 2 === 0) {
         const refl = new THREE.Mesh(reflGeo, reflMat);
-        refl.position.set(px, baseY + 0.83, rz);
+        refl.position.set(px, py + 0.83, rz);
         refl.castShadow = false;
         parent.add(refl);
       }
@@ -830,12 +855,12 @@ function buildWestConnectorRoad(
       railLen,
       0.28,
       0,
-      0,
-      0.9,
+      railEastY,
+      railWestY + 0.85,
     );
   }
 
-  // 接続アプローチの街灯2基（X = -155.5, Z = ±8.5）
+  // 接続アプローチの街灯2基（X = -155.5, Z = ±8.55）
   const lampLensMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xdbe3eb,
@@ -869,23 +894,31 @@ function buildWestConnectorRoad(
   nightOpacityMats.push({ mat: haloMat, maxOpacity: 0.56 });
 
   const lampPoleGeo = trackGeo(new THREE.CylinderGeometry(0.06, 0.095, 5.8, 8));
+  const lampArmGeo = trackGeo(new THREE.BoxGeometry(0.1, 0.1, 0.96));
   const lampHeadGeo = trackGeo(new THREE.BoxGeometry(0.32, 0.12, 0.65));
 
   for (const side of [-1, 1] as const) {
     const lx = -155.5;
     const lz = side * (halfWest + 1.05); // ±8.55m
+    const lampBaseY = sidewalkSlopeY(lx);
+
     const pole = new THREE.Mesh(lampPoleGeo, postMat);
-    pole.position.set(lx, 3.0, lz);
+    pole.position.set(lx, lampBaseY + 2.9, lz);
     pole.castShadow = false;
     parent.add(pole);
 
+    const arm = new THREE.Mesh(lampArmGeo, postMat);
+    arm.position.set(lx, lampBaseY + 5.76, lz - side * 0.45);
+    arm.castShadow = false;
+    parent.add(arm);
+
     const head = new THREE.Mesh(lampHeadGeo, lampLensMat);
-    head.position.set(lx, 5.95, lz - side * 0.9);
+    head.position.set(lx, lampBaseY + 5.72, lz - side * 0.9);
     head.castShadow = false;
     parent.add(head);
 
     const halo = new THREE.Sprite(haloMat);
-    halo.position.set(lx, 5.85, lz - side * 0.9);
+    halo.position.set(lx, lampBaseY + 5.62, lz - side * 0.9);
     halo.scale.set(2.5, 2.5, 1);
     halo.visible = false;
     parent.add(halo);
@@ -898,8 +931,8 @@ function buildWestConnectorRoad(
       0.28,
       0.28,
       0,
-      0,
-      6.0,
+      lampBaseY,
+      lampBaseY + 5.9,
     );
   }
 }
@@ -1569,6 +1602,7 @@ function extractBuildingCollidersFromMeshes(
   }
 
   // 極大矩形貪欲分解（密閉ビル群＋屋外構造物フェンス）
+  // PHASE 5-QA: 西側新都心 (558m × 234m / 190棟) で建物コライダーの打ち切り漏れが発生しないよう上限を拡大
   const results: ExtractedBuildingRect[] = [];
   decomposeGridIntoMaximalRects(
     solidEnclosed,
@@ -1579,7 +1613,7 @@ function extractBuildingCollidersFromMeshes(
     minZ,
     cellSize,
     false,
-    92,
+    180,
     results,
   );
 
@@ -1596,7 +1630,7 @@ function extractBuildingCollidersFromMeshes(
     minZ,
     cellSize,
     true,
-    24,
+    40,
     results,
   );
 

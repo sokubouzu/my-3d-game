@@ -246,11 +246,14 @@ export function buildG2GlbEnhancements(
         }
       });
 
-      const extractGroupByPrefix = (prefix: string): THREE.Group | null => {
+      const extractGroupByPrefixes = (prefixes: readonly string[]): THREE.Group | null => {
         const container = new THREE.Group();
         let count = 0;
         template.traverse((obj) => {
-          if (obj instanceof THREE.Mesh && obj.name.startsWith(prefix)) {
+          if (
+            obj instanceof THREE.Mesh &&
+            prefixes.some((prefix) => obj.name.startsWith(prefix))
+          ) {
             const m = new THREE.Mesh(obj.geometry, obj.material);
             m.castShadow = false;
             m.receiveShadow = true;
@@ -273,30 +276,31 @@ export function buildG2GlbEnhancements(
         return pivot;
       };
 
+      // PHASE 5-QA: park_facility_asset.glb はセンチメートル単位（1 unit = 0.01 m）で作成されており、
+      // 従来の maxFootprint クランプでは滑り台・ブランコ・東屋が実寸の約 61〜73% に縮小（ミニチュア化）していた。
+      // 身長 1.7m のプレイヤーと並ぶ実寸大スケール（0.0100〜0.0112）で展開し、スケール後の実測 Box3 で
+      // Y = 0 厳密接地および OBB コリジョン再計算を行う。
       const placeFacility = (
         id: string,
         sourcePivot: THREE.Group | null,
         x: number,
         z: number,
         yaw: number,
-        targetHeight: number,
-        maxFootprint: number,
+        uniformScale: number,
         colliderShrink: number,
       ): void => {
         if (!sourcePivot) return;
         const clone = sourcePivot.clone(true);
+        clone.scale.setScalar(uniformScale);
         clone.updateMatrixWorld(true);
-        const rawBox = new THREE.Box3().setFromObject(clone);
-        const rawSize = new THREE.Vector3();
-        rawBox.getSize(rawSize);
-        if (rawSize.y < 1e-4) return;
 
-        let scale = targetHeight / rawSize.y;
-        const maxHoriz = Math.max(rawSize.x, rawSize.z);
-        if (maxHoriz * scale > maxFootprint) {
-          scale = maxFootprint / maxHoriz;
-        }
-        clone.scale.setScalar(scale);
+        const scaledBox = new THREE.Box3().setFromObject(clone);
+        const scaledSize = new THREE.Vector3();
+        scaledBox.getSize(scaledSize);
+        if (scaledSize.y < 1e-4) return;
+
+        // 念のためスケール後バウンディングの底面を Y = 0 へ厳密スナップ
+        clone.position.y -= scaledBox.min.y;
 
         const wrapper = new THREE.Group();
         wrapper.name = id;
@@ -305,25 +309,25 @@ export function buildG2GlbEnhancements(
         wrapper.add(clone);
         root.add(wrapper);
 
-        const finalW = Math.max(0.4, rawSize.x * scale * colliderShrink);
-        const finalD = Math.max(0.4, rawSize.z * scale * colliderShrink);
-        const finalH = Math.max(0.5, rawSize.y * scale);
+        const finalW = Math.max(0.6, scaledSize.x * colliderShrink);
+        const finalD = Math.max(0.6, scaledSize.z * colliderShrink);
+        const finalH = Math.max(0.8, scaledSize.y);
         registerCollider(id, x, z, finalW, finalD, yaw, 0, finalH);
       };
 
-      const swingPivot = extractGroupByPrefix('swing_D_');
-      const sliderPivot = extractGroupByPrefix('slider_2_');
-      const restPivot = extractGroupByPrefix('rest_2_');
-      const lampPivot = extractGroupByPrefix('Lamp_light_');
+      const swingPivot = extractGroupByPrefixes(['swing_D_']);
+      // Lamp_light_0 は slider_2__0 の公園灯ポール先端に属する電球メッシュのため同グループに統合する
+      const sliderPivot = extractGroupByPrefixes(['slider_2_', 'Lamp_light_']);
+      const restPivot = extractGroupByPrefixes(['rest_2_']);
 
-      // さくら中央公園の芝生4象限（樹木 25/39, 71/85・遊歩道・コイン・噴水と完全非干渉）
-      placeFacility('g2_park_swing_nw', swingPivot, 32, -108.8, 0, 2.7, 6.4, 0.88);
-      placeFacility('g2_park_slider_ne', sliderPivot, 78, -108.8, Math.PI, 2.8, 8.6, 0.88);
-      placeFacility('g2_park_gazebo_sw', restPivot, 32, -95.2, 0, 3.4, 4.8, 0.84);
-      placeFacility('g2_park_gazebo_se', restPivot, 78, -95.2, Math.PI, 3.4, 4.8, 0.84);
-      // 北側ゲート両脇のアクセント公園灯（幅8mゲート x=51..59 の両縁）
-      placeFacility('g2_park_gate_lamp_w', lampPivot, 50.4, -119.0, 0, 3.0, 1.2, 0.75);
-      placeFacility('g2_park_gate_lamp_e', lampPivot, 59.6, -119.0, 0, 3.0, 1.2, 0.75);
+      // さくら中央公園の芝生4象限（遊歩道・中央噴水・ベンチ・樹木・柵・コインと完全非干渉の実寸大配置）
+      // - ブランコ (swing_D_): 10.35m × 4.22m × 7.34m（フレーム高 ~2.44m）
+      // - 大型滑り台＋一体型公園灯 (slider_2_ + Lamp_light_0): 14.00m × 3.73m × 8.73m（デッキ高 ~1.83m）
+      // - 東屋 (rest_2_): 6.54m × 4.86m × 5.73m（軒下クリアランス ~2.93m）
+      placeFacility('g2_park_swing_nw', swingPivot, 34.5, -108.9, 0, 0.0112, 0.86);
+      placeFacility('g2_park_slider_ne', sliderPivot, 77.0, -108.7, Math.PI, 0.0100, 0.88);
+      placeFacility('g2_park_gazebo_sw', restPivot, 33.5, -95.2, 0, 0.0105, 0.86);
+      placeFacility('g2_park_gazebo_se', restPivot, 75.0, -95.2, Math.PI, 0.0105, 0.86);
     } catch (err: unknown) {
       console.warn('[G2] Failed to load park_facility_asset.glb:', err);
     }

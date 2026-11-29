@@ -213,11 +213,11 @@ export function buildEastJapanStreet(
       fog: true,
     }),
   );
-  const skirtGeo = trackGeo(new THREE.PlaneGeometry(180, 360));
+  const skirtGeo = trackGeo(new THREE.PlaneGeometry(188, 360));
   const skirtMesh = new THREE.Mesh(skirtGeo, skirtMat);
   skirtMesh.name = 'EastJapanStreetGroundSkirt';
   skirtMesh.rotation.x = -Math.PI / 2;
-  // 既存 outskirtsMesh (X ∈ [-180, +180], Y=-0.018) の東外縁 X=+180 から +360 まで敷設（Y=-0.024 で Zファイティング回避）
+  // 既存 outskirtsMesh (X ∈ [-180, +180], Y=-0.018) と X=176..180 で 4m 重ねて隙間ゼロを保証（Y=-0.024 で Zファイティング回避）
   skirtMesh.position.set(270, -0.024, 0);
   skirtMesh.castShadow = false;
   skirtMesh.receiveShadow = true;

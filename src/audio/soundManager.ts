@@ -133,6 +133,7 @@ export class SoundManager {
   private unlockChimePlayed = false;
   private lastChimeTimeMs = -1000;
   private disposed = false;
+  private silentUnlockBuffer: AudioBuffer | null = null;
   private onStateChange?: (state: SoundStateSnapshot) => void;
 
   // 足音・衝突クールダウン管理
@@ -142,9 +143,10 @@ export class SoundManager {
   private lastImpactTimeMs = -1000;
   private lastPedestrianAlertTimeMs = -1000;
 
-  // バックグラウンド遷移・AudioContext 状態監視ハンドラ
+  // バックグラウンド遷移・AudioContext 状態監視・グローバル操作アンロックハンドラ
   private readonly handleVisibilityChange: () => void;
   private readonly handleContextStateChange: () => void;
+  private readonly handleGlobalUserGesture: () => void;
 
   constructor(onStateChange?: (state: SoundStateSnapshot) => void) {
     this.onStateChange = onStateChange;
@@ -153,24 +155,50 @@ export class SoundManager {
       this.syncUnlockedState();
     };
 
+    // PHASE 5-QA: タブ非表示／復帰（iPadOS WebKit の 'suspended' / 'interrupted' 含む）時に
+    // 確実に再アンロック待機状態（unlocked = false）へ戻し、次のタップで確実に音声が復帰するようにする
     this.handleVisibilityChange = () => {
-      if (!this.ctx || this.disposed) return;
+      if (this.disposed) return;
       if (document.hidden) {
-        if (this.ctx.state === 'running') {
+        if (this.unlocked) {
+          this.unlocked = false;
+          this.emitState();
+        }
+        if (this.ctx && (this.ctx.state as string) === 'running') {
           void this.ctx.suspend().catch(() => {});
         }
-      } else if (!this.muted && this.ctx.state !== 'running') {
-        void this.ctx
-          .resume()
-          .then(() => {
-            this.syncUnlockedState();
-          })
-          .catch(() => {});
+      } else {
+        // タブ復帰時は必ず再アンロック待機状態へ戻し、次のユーザー操作（pointerdown / touchend /
+        // touchstart / keydown）で同期 resume() ＋ 極小無音バッファ再生を確実に再実行させる
+        if (this.unlocked) {
+          this.unlocked = false;
+          this.emitState();
+        }
+      }
+    };
+
+    // PHASE 5-QA: iPad Safari / Chrome WebKit 向け常設グローバルジェスチャーリスナー
+    // ユーザー操作のたびに AudioContext.state !== 'running' ('suspended' / 'interrupted' / 未生成) を検知し
+    // 同期的に resume() + 極小無音バッファ再生を実行して確実にアンロック・復帰する
+    this.handleGlobalUserGesture = () => {
+      if (this.disposed) return;
+      if (!this.ctx || (this.ctx.state as string) !== 'running' || !this.unlocked) {
+        this.unlock(false);
       }
     };
 
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    }
+    if (typeof window !== 'undefined') {
+      const gestureOpts: AddEventListenerOptions = {
+        capture: true,
+        passive: true,
+      };
+      window.addEventListener('pointerdown', this.handleGlobalUserGesture, gestureOpts);
+      window.addEventListener('touchend', this.handleGlobalUserGesture, gestureOpts);
+      window.addEventListener('touchstart', this.handleGlobalUserGesture, gestureOpts);
+      window.addEventListener('keydown', this.handleGlobalUserGesture, gestureOpts);
     }
   }
 
@@ -179,28 +207,28 @@ export class SoundManager {
   }
 
   public isUnlocked(): boolean {
-    return this.unlocked && this.ctx?.state === 'running';
+    return this.unlocked && this.ctx !== null && (this.ctx.state as string) === 'running';
   }
 
   public getState(): SoundStateSnapshot {
     return {
       muted: this.muted,
-      unlocked: this.unlocked && this.ctx?.state === 'running',
+      unlocked: this.isUnlocked(),
     };
   }
 
   /**
-   * iPadOS Safari の自動再生制限解除。
-   * ユーザーの初回タップ（touchstart / pointerdown / click）・スピーカーボタン押下時の
-   * 同期コールバック内から呼び出し、AudioContext 生成・resume()・短い確認チャイム音の
-   * oscillator.start() を同一同期ブロック内で実行する。
-   * ctx.state === 'running' になるまで再試行するガード付き。
+   * iPadOS Safari / Chrome (WebKit) の自動再生制限解除および interrupted/suspended 復帰。
+   * ユーザー操作の同期コールバック内で AudioContext 生成・resume()・1サンプル無音バッファ再生を一括実行する。
+   * ミュート ON 時は masterGain を 0 に保ったままアンロックのみ行う。
    */
   public unlock(playFeedbackChime = false): boolean {
     if (this.disposed) return false;
 
     const alreadyRunning =
-      this.ctx !== null && this.ctx.state === 'running' && this.unlocked;
+      this.ctx !== null &&
+      (this.ctx.state as string) === 'running' &&
+      this.unlocked;
     if (alreadyRunning) {
       if (playFeedbackChime && !this.muted && this.ctx) {
         this.playConfirmationChime(this.ctx, true, true);
@@ -225,29 +253,42 @@ export class SoundManager {
     const ctx = this.ctx;
     if (!ctx) return false;
 
-    // 2. ctx.state が 'running' でなければ同期的に resume() を発行
-    if (ctx.state !== 'running') {
+    // ミュート状態を確実に反映（ミュート ON 時は音量を 0 に維持）
+    if (this.masterGain) {
+      const now = ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setValueAtTime(
+        this.muted ? 0.0 : MASTER_GAIN_LEVEL,
+        now,
+      );
+    }
+
+    // 2. ctx.state が 'running' 以外（'suspended' / 'interrupted' 等）なら同期的に resume() を発行
+    if ((ctx.state as string) !== 'running') {
       try {
         void ctx
           .resume()
           .then(() => {
             this.syncUnlockedState();
           })
-          .catch(() => {});
+          .catch(() => {
+            this.syncUnlockedState();
+          });
       } catch {
-        // Safari の状態遷移中例外を保護
+        // Safari / WebKit の状態遷移中例外を保護
       }
     }
 
-    // 3. 同一同期ブロック内で短い確認チャイム音（440Hz→660Hz）の oscillator.start() を実行
-    const shouldPlayAudibleChime =
-      !this.muted && (playFeedbackChime || !this.unlockChimePlayed);
-    this.playConfirmationChime(ctx, shouldPlayAudibleChime, playFeedbackChime);
-    if (shouldPlayAudibleChime) {
+    // 3. 同一同期ブロック内で極小無音バッファ（1サンプル）を再生し WebKit オーディオセッションを確実に起動
+    this.playSilentUnlockBuffer(ctx);
+
+    // 4. ミュート OFF かつ初回／明示フィードバック時のみ短い確認チャイム音（440Hz→660Hz）を発音
+    if (!this.muted && (playFeedbackChime || !this.unlockChimePlayed)) {
+      this.playConfirmationChime(ctx, true, playFeedbackChime);
       this.unlockChimePlayed = true;
     }
 
-    // 4. running 状態を同期反映（未達の場合は次回タップで再試行される）
+    // 5. running 状態を同期反映（未達の場合は次回タップで常設リスナーが再試行）
     this.syncUnlockedState();
     return this.isUnlocked();
   }
@@ -266,6 +307,11 @@ export class SoundManager {
       // 確実なアンロック＋短いフィードバック音（440Hz→660Hz）を発音
       this.unlock(wasMuted || !this.unlockChimePlayed);
     } else {
+      if (this.ctx && this.masterGain) {
+        const now = this.ctx.currentTime;
+        this.masterGain.gain.cancelScheduledValues(now);
+        this.masterGain.gain.setValueAtTime(0.0, now);
+      }
       this.applyMasterGain();
     }
 
@@ -1602,6 +1648,13 @@ export class SoundManager {
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pointerdown', this.handleGlobalUserGesture, true);
+      window.removeEventListener('touchend', this.handleGlobalUserGesture, true);
+      window.removeEventListener('touchstart', this.handleGlobalUserGesture, true);
+      window.removeEventListener('keydown', this.handleGlobalUserGesture, true);
+    }
+    this.silentUnlockBuffer = null;
 
     const stopSafely = (node: { stop: () => void } | null) => {
       if (!node) return;
@@ -1642,10 +1695,29 @@ export class SoundManager {
   }
 
   /**
+   * PHASE 5-QA: iPadOS Safari / Chrome (WebKit) 向けの極小無音バッファ（1サンプル）同期再生。
+   * ミュート状態に関わらず音量 0 の無音バッファを destination へ同期再生し、WebKit の
+   * オーディオハードウェアアンロック／interrupted 復帰を確実化する。
+   */
+  private playSilentUnlockBuffer(ctx: AudioContext): void {
+    try {
+      if (!this.silentUnlockBuffer) {
+        const sampleRate = Math.max(8000, Math.min(48000, ctx.sampleRate || 22050));
+        this.silentUnlockBuffer = ctx.createBuffer(1, 1, sampleRate);
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = this.silentUnlockBuffer;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      // 状態遷移中例外を保護
+    }
+  }
+
+  /**
    * iPadOS Safari の同期アンロック兼・短い確認チャイム音（440Hz→660Hz）。
-   * 同一ユーザー操作から touchstart / pointerdown / click が連続発火しても
-   * 重複鳴動しないようデバウンスしつつ、ctx.state !== 'running' の間は
-   * 常に oscillator.start() を実行して確実にロック解除する。
+   * 同一ユーザー操作から touchstart / pointerdown / touchend が連続発火しても
+   * 重複鳴動しないようデバウンスしつつ、ミュート OFF 時のみ確認チャイムを発音する。
    */
   private playConfirmationChime(
     ctx: AudioContext,
@@ -1654,16 +1726,13 @@ export class SoundManager {
   ): void {
     const nowMs = performance.now();
     const withinDebounce = !bypassDebounce && nowMs - this.lastChimeTimeMs < 180;
-    const effectiveAudible = audible && !withinDebounce;
+    const effectiveAudible = audible && !this.muted && !withinDebounce;
 
-    // 既に running かつデバウンス内なら不要
-    if (ctx.state === 'running' && !effectiveAudible) {
+    if (!effectiveAudible) {
       return;
     }
 
-    if (effectiveAudible) {
-      this.lastChimeTimeMs = nowMs;
-    }
+    this.lastChimeTimeMs = nowMs;
 
     try {
       const now = ctx.currentTime;
@@ -1673,22 +1742,13 @@ export class SoundManager {
       osc.frequency.setValueAtTime(440, now);
       osc.frequency.exponentialRampToValueAtTime(660, now + 0.065);
 
-      if (effectiveAudible) {
-        gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.linearRampToValueAtTime(0.24, now + 0.01);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.095);
-        osc.connect(gain);
-        gain.connect(this.masterGain ?? ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.1);
-      } else {
-        // ミュート中や連打デバウンス中でも Safari アンロック用の極小発音を実行
-        gain.gain.setValueAtTime(0.0001, now);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now);
-        osc.stop(now + 0.03);
-      }
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.24, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.095);
+      osc.connect(gain);
+      gain.connect(this.masterGain ?? ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.1);
     } catch {
       // 既に停止済み・例外時は無視
     }
@@ -1696,13 +1756,14 @@ export class SoundManager {
 
   private syncUnlockedState(): void {
     if (this.disposed) return;
-    const isRunning = this.ctx !== null && this.ctx.state === 'running';
-    if (this.unlocked === isRunning) return;
-    this.unlocked = isRunning;
+    const isRunning =
+      this.ctx !== null && (this.ctx.state as string) === 'running';
     if (isRunning) {
       this.applyMasterGain();
       this.syncRainPlayback();
     }
+    if (this.unlocked === isRunning) return;
+    this.unlocked = isRunning;
     this.emitState();
   }
 

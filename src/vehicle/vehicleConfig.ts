@@ -36,6 +36,14 @@ export interface VehicleHandlingSpec {
   steerResponseSpeed: number;
   /** ホイールベース (m) */
   wheelbaseMeters: number;
+  /** 任意: デジタル左右ボタン入力の滑らかな立ち上がり速度 (1/s、バイク向け) */
+  steerRampUpRate?: number;
+  /** 任意: ステアリング離脱時の直進復帰速度 (1/s、バイク向け) */
+  steerReturnRate?: number;
+  /** 任意: 立ち上がり途中の微小入力を繊細にする非線形カーブ指数 (>= 1.0) */
+  steerInputCurveExp?: number;
+  /** 任意: 速度感応ステアリングの半減基準速度 (m/s)。指定時は 1/(1 + v/vHalf) で高速域の最大舵角を緩やかに抑制 */
+  speedSteerHalfMs?: number;
 }
 
 export type VehicleType = 'car' | 'bike';
@@ -495,15 +503,19 @@ export const BIKE_VEHICLE_CONFIG: HeroVehicleConfig = {
     brakeDecel: 28.0,
     handbrakeDecel: 38.0,
     coastDrag: 0.78,
-    maxSteerAngle: 0.64,
-    minHighSpeedSteer: 0.16,
-    steerResponseSpeed: 11.5,
+    maxSteerAngle: 0.46, // 低速では小回り可能（最小回転半径 ~3.4m）
+    minHighSpeedSteer: 0.052, // 100〜135km/h の高速域で安定した緩やかなカーブを維持
+    steerResponseSpeed: 5.5,
     wheelbaseMeters: 1.67,
+    steerRampUpRate: 2.8, // 左右ボタン押下時に滑らかに立ち上がる（ちょん押しで微修正可能）
+    steerReturnRate: 5.4, // ボタンを離すと素直に直進へ復帰
+    steerInputCurveExp: 1.45, // 押し始めは穏やか・長押しで深く切れ込む非線形カーブ
+    speedSteerHalfMs: 6.2, // ~22 km/h 基準の双曲線型・速度感応ステアリング
   },
   lean: {
-    maxRollRad: 0.45, // 約 26° カーブ内側へバンク
-    speedRefMs: 14.0, // 約 50 km/h でフルバンク域へ到達
-    responseRate: 7.5,
+    maxRollRad: 0.42, // 約 24° カーブ内側へ滑らかにバンク
+    speedRefMs: 16.0, // ~58 km/h で自然なフルバンク域へ到達
+    responseRate: 5.6, // ステアリング立ち上がりと連動して滑らかに傾き・復帰
   },
   riderMount: {
     offsetY: 0.34, // Driving 姿勢の Hips(0.46m) をバイクシート座面(~0.74m)へ自然に合わせる高さ

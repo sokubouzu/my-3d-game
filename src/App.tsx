@@ -130,32 +130,9 @@ export function App() {
     const handle = startGameEngine(canvas, setStatus);
     engineRef.current = handle;
 
-    // 3-D: iPadOS Safari 自動再生制限解除（touchstart / pointerdown / click / keydown の同期コールバック内でアンロック＆running まで再試行）
-    const handleFirstGesture = () => {
-      handle.unlockAudio();
-    };
-    window.addEventListener('touchstart', handleFirstGesture, {
-      capture: true,
-      passive: true,
-    });
-    window.addEventListener('pointerdown', handleFirstGesture, {
-      capture: true,
-      passive: true,
-    });
-    window.addEventListener('click', handleFirstGesture, {
-      capture: true,
-      passive: true,
-    });
-    window.addEventListener('keydown', handleFirstGesture, {
-      capture: true,
-      passive: true,
-    });
-
+    // PHASE 5-QA: SoundManager 自身が window に pointerdown/touchend/touchstart/keydown の
+    // 常設グローバルリスナーを登録し、iPad Safari/Chrome WebKit のアンロックおよびタブ復帰を再試行する。
     return () => {
-      window.removeEventListener('touchstart', handleFirstGesture, true);
-      window.removeEventListener('pointerdown', handleFirstGesture, true);
-      window.removeEventListener('click', handleFirstGesture, true);
-      window.removeEventListener('keydown', handleFirstGesture, true);
       engineRef.current = null;
       handle.dispose();
     };

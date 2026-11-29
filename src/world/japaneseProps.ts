@@ -337,7 +337,7 @@ export function buildJapaneseStreetProps(
     { id: 'sign_izakaya_nw', x: -11.4, z: -26.5, yaw: Math.PI / 2, baseY: swY, theme: 'izakaya', style: 'pylon' },
     { id: 'sign_cafe_sw', x: -11.2, z: 30.0, yaw: Math.PI / 2, baseY: swY, theme: 'cafe', style: 'pylon' },
     { id: 'sign_parking_ne', x: 42.0, z: -11.0, yaw: 0, baseY: swY, theme: 'parking', style: 'pylon' },
-    { id: 'sign_konbini_plaza', x: 31.0, z: 85.0, yaw: 0, baseY: 0, theme: 'konbini', style: 'pylon' },
+    { id: 'sign_konbini_plaza', x: 34.5, z: 85.0, yaw: 0, baseY: 0, theme: 'konbini', style: 'pylon' },
     // 店舗ファサード横長看板
     { id: 'facade_konbini_sw', x: -30.0, z: 11.2, yaw: Math.PI, baseY: swY, theme: 'konbini', style: 'facade' },
     { id: 'facade_cafe_ne', x: 28.0, z: -11.2, yaw: 0, baseY: swY, theme: 'cafe', style: 'facade' },
@@ -447,7 +447,11 @@ export function buildJapaneseStreetProps(
       g.add(halo);
       nightGlowMeshes.push(halo);
 
-      addCollider(s.id, s.x, s.z, 0.34, 0.34, 0, s.baseY, s.baseY + 4.6);
+      // PHASE 5-QA: ポール実体 (ローカル z = -0.58) のワールド座標に厳密一致させて
+      // 看板前の見えない当たり判定とポール本体のすり抜けを同時解消する
+      const poleWx = s.x - Math.sin(s.yaw) * 0.58;
+      const poleWz = s.z - Math.cos(s.yaw) * 0.58;
+      addCollider(s.id, poleWx, poleWz, 0.34, 0.34, 0, s.baseY, s.baseY + 4.6);
     } else {
       for (const lx of [-2.0, 2.0]) {
         const leg = new THREE.Mesh(facadeLegGeo, signPoleMat);
@@ -854,9 +858,9 @@ function buildRoadSignLayout(swY: number): RoadSignSpec[] {
     { id: 'rs_spd40_s', x: -6.45, z: 36.0, yaw: Math.PI, baseY: swY, type: 'speed40' },
     { id: 'rs_spd40_w', x: -38.0, z: -6.45, yaw: -Math.PI / 2, baseY: swY, type: 'speed40' },
     { id: 'rs_spd40_e', x: 38.0, z: 6.45, yaw: Math.PI / 2, baseY: swY, type: 'speed40' },
-    // 拡張T字路合流手前の「止まれ」標識（横断歩道 ±123.6m の手前 ±120.5m・縁石 ±6.45m へ整列）
+    // 拡張T字路合流手前の「止まれ」標識（南側はロータリー車道外縁 r=20.5m の外側 z=124.2 へ配置）
     { id: 'rs_stop_n', x: -6.45, z: -120.5, yaw: 0, baseY: 0, type: 'tomare' },
-    { id: 'rs_stop_s', x: 6.45, z: 121.2, yaw: Math.PI, baseY: 0, type: 'tomare' },
+    { id: 'rs_stop_s', x: 6.45, z: 124.2, yaw: Math.PI, baseY: 0, type: 'tomare' },
     { id: 'rs_stop_w', x: -120.5, z: 6.45, yaw: Math.PI / 2, baseY: 0, type: 'tomare' },
     { id: 'rs_stop_e', x: 120.5, z: -6.45, yaw: -Math.PI / 2, baseY: 0, type: 'tomare' },
     // 外周道路の制限速度60標識
@@ -1057,27 +1061,29 @@ function buildTreeLayout(swY: number): VegetationTreePlacement[] {
   }
 
   // 2. 都市公園エリア（さくら中央公園: x∈[14,96], z∈[-120,-84]、公園大樹 broadleaf を中心に混植）
+  //    PHASE 5-QA: 外周遊歩道（z=-114.5 / -89.5, 幅2.8m）への樹木めり込みを解消し、
+  //    実寸大遊具・東屋4象限のフットプリント外周へバランス良く再配置
   const parkTreeCoords: ReadonlyArray<[number, number, number]> = [
-    [19, -116, 1.15],
-    [28, -115, 1.05],
-    [41, -116, 1.2],
-    [69, -116, 1.15],
-    [82, -115, 1.08],
-    [91, -116, 1.18],
-    [19, -88, 1.12],
-    [29, -89, 1.0],
-    [42, -88, 1.18],
-    [68, -88, 1.1],
-    [81, -89, 1.06],
-    [91, -88, 1.16],
-    [25, -109, 0.96],
-    [39, -109, 1.05],
-    [71, -109, 1.08],
-    [85, -109, 0.98],
-    [25, -95, 1.04],
-    [39, -95, 0.95],
-    [71, -95, 1.02],
-    [85, -95, 1.1],
+    [19, -117.6, 1.15],
+    [28, -117.6, 1.05],
+    [41, -117.6, 1.2],
+    [69, -117.6, 1.15],
+    [82, -117.6, 1.08],
+    [91, -117.6, 1.18],
+    [19, -86.4, 1.12],
+    [29, -86.4, 1.0],
+    [42, -86.4, 1.18],
+    [68, -86.4, 1.1],
+    [81, -86.4, 1.06],
+    [91, -86.4, 1.16],
+    [25.5, -110.2, 0.96],
+    [43.5, -110.2, 1.05],
+    [66.5, -110.2, 1.08],
+    [85.6, -110.2, 0.98],
+    [25.5, -95.2, 1.04],
+    [42.5, -95.2, 0.95],
+    [67.0, -95.2, 1.02],
+    [84.5, -95.2, 1.1],
   ];
   for (let i = 0; i < parkTreeCoords.length; i += 1) {
     const [x, z, sc] = parkTreeCoords[i];
