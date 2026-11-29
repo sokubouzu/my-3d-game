@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { getGltfLoader } from '../engine/loaders';
 import { CITY_METRICS, type CollisionWorld } from './collisionWorld';
 import {
+  buildGuardrailInstancedMeshes,
+  type GuardrailSegmentSpec,
+} from './infraGeometry';
+import {
   isSharedPbrTexture,
   type SharedPbrTexturePack,
 } from './sharedPbrTextures';
@@ -288,11 +292,9 @@ export function buildWestNewTown(
     pavementMaterial,
     trackGeo,
     trackMat,
-    trackTex,
+    ownedInstancedMeshes,
     registerCollider,
     trackEmissive,
-    nightOnlyObjects,
-    nightOpacityMats,
     options.sharedPbr,
   );
 
@@ -716,7 +718,7 @@ function buildWestConnectorRoad(
   pavementMaterial: THREE.MeshStandardMaterial,
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
   trackMat: <T extends THREE.Material>(m: T) => T,
-  trackTex: <T extends THREE.Texture>(t: T) => T,
+  ownedInstancedMeshes: THREE.InstancedMesh[],
   registerCollider: (
     id: string,
     cx: number,
@@ -733,8 +735,6 @@ function buildWestConnectorRoad(
     dayIntensity: number,
     nightIntensity: number,
   ) => void,
-  nightOnlyObjects: THREE.Object3D[],
-  nightOpacityMats: Array<{ mat: THREE.Material; maxOpacity: number }>,
   sharedPbr?: SharedPbrTexturePack,
 ): void {
   const m = CITY_METRICS.westNewTown;
@@ -859,34 +859,8 @@ function buildWestConnectorRoad(
   cwInst.instanceMatrix.needsUpdate = true;
   parent.add(cwInst);
 
-  // 1-D. 接続アプローチのガードレール2本＋案内街灯2基（castShadow=false, 夜間点灯）
-  const steelMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xeaf0f6,
-      roughness: 0.38,
-      metalness: 0.48,
-    }),
-  );
-  const postMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x56606b,
-      roughness: 0.44,
-      metalness: 0.66,
-    }),
-  );
-  const reflMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xffb703,
-      emissive: UNLIT_COLOR.clone(),
-      emissiveIntensity: 0,
-      roughness: 0.25,
-      metalness: 0.1,
-    }),
-  );
-  trackEmissive(reflMat, REFLECTOR_EMISSIVE, 0.0, 1.35);
-
-  // PHASE 5-QA: 接続歩道の傾斜（X=-146 Y=0.003 -> X=-166.2 Y=0.200）へ
-  // ガードレール支柱・ビーム・案内街灯を厳密接地させ、街灯に水平アームを接続する
+  // 1-D. 接続アプローチのガードレール2本（PHASE 5-G4c: W型波型断面＋丸み袖ビーム＋共有PBR InstancedMesh 4DC, castShadow=false）
+  // PHASE 5-QA: 接続歩道の傾斜（X=-146 Y=0.003 -> X=-166.2 Y=0.200）へ厳密接地させ、既存 OBB コライダーを完全維持する
   const sidewalkSlopeY = (px: number): number => {
     const t = Math.max(0, Math.min(1, (swXEast - px) / (swXEast - swXWest)));
     return 0.003 + (m.sidewalkHeight - 0.003) * t;
@@ -896,36 +870,21 @@ function buildWestConnectorRoad(
   const railCx = -155.5;
   const railEastY = sidewalkSlopeY(-148.0);
   const railWestY = sidewalkSlopeY(-163.0);
-  const railMidY = (railEastY + railWestY) * 0.5;
-  const railTiltZ = -Math.atan2(railWestY - railEastY, railLen);
-  const railBeamGeo = trackGeo(new THREE.BoxGeometry(railLen, 0.13, 0.11));
-  const railPostGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.06, 0.78, 6));
-  const reflGeo = trackGeo(new THREE.BoxGeometry(0.09, 0.09, 0.09));
 
+  const westRailSegments: GuardrailSegmentSpec[] = [];
   for (const side of [-1, 1] as const) {
     const rz = side * (halfWest + 0.45); // ±7.95m
-    for (const hOff of [0.48, 0.68]) {
-      const beam = new THREE.Mesh(railBeamGeo, steelMat);
-      beam.position.set(railCx, railMidY + hOff, rz);
-      beam.rotation.z = railTiltZ;
-      beam.castShadow = false;
-      beam.receiveShadow = true;
-      parent.add(beam);
-    }
-    for (let k = 0; k < 6; k += 1) {
-      const px = -148.0 - k * 3.0;
-      const py = sidewalkSlopeY(px);
-      const post = new THREE.Mesh(railPostGeo, postMat);
-      post.position.set(px, py + 0.39, rz);
-      post.castShadow = false;
-      parent.add(post);
-      if (k % 2 === 0) {
-        const refl = new THREE.Mesh(reflGeo, reflMat);
-        refl.position.set(px, py + 0.83, rz);
-        refl.castShadow = false;
-        parent.add(refl);
-      }
-    }
+    westRailSegments.push({
+      x0: -148.0,
+      y0: railEastY,
+      z0: rz,
+      x1: -163.0,
+      y1: railWestY,
+      z1: rz,
+      postSpacing: 3.0,
+      hasReflector: true,
+      reflectorStep: 2,
+    });
     registerCollider(
       side < 0 ? 'wnt_conn_guardrail_n' : 'wnt_conn_guardrail_s',
       railCx,
@@ -938,70 +897,27 @@ function buildWestConnectorRoad(
     );
   }
 
-  // 接続アプローチの街灯2基（X = -155.5, Z = ±8.55）
-  const lampLensMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xdbe3eb,
-      emissive: UNLIT_COLOR.clone(),
-      emissiveIntensity: 0,
-      roughness: 0.25,
-      metalness: 0.05,
-    }),
+  const westGuardrails = buildGuardrailInstancedMeshes(
+    parent,
+    westRailSegments,
+    sharedPbr,
+    trackGeo,
+    trackMat,
+    ownedInstancedMeshes,
+    {
+      namePrefix: 'WestConnGuardrail',
+      postColorHex: 0x707a85,
+    },
   );
-  trackEmissive(lampLensMat, LAMP_GLOW_COLOR, 0.0, 1.9);
+  trackEmissive(westGuardrails.reflectorMat, REFLECTOR_EMISSIVE, 0.0, 1.35);
 
-  const haloTex = trackTex(
-    createRadialGlowTexture(
-      128,
-      'rgba(255, 240, 200, 1.0)',
-      'rgba(255, 198, 120, 0.42)',
-      'rgba(255, 160, 64, 0.0)',
-    ),
-  );
-  const haloMat = trackMat(
-    new THREE.SpriteMaterial({
-      map: haloTex,
-      color: 0xffe4b0,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      fog: true,
-    }),
-  );
-  nightOpacityMats.push({ mat: haloMat, maxOpacity: 0.56 });
-
-  const lampPoleGeo = trackGeo(new THREE.CylinderGeometry(0.06, 0.095, 5.8, 8));
-  const lampArmGeo = trackGeo(new THREE.BoxGeometry(0.1, 0.1, 0.96));
-  const lampHeadGeo = trackGeo(new THREE.BoxGeometry(0.32, 0.12, 0.65));
-
+  // 接続アプローチ街灯2基（X = -155.5, Z = ±8.55）
+  // PHASE 5-G4c: 描画は StreetLightSystem の全38基統合 InstancedMesh (4DC) へ一元化し、
+  // ここでは既存 OBB コライダー登録のみをそのまま維持する。
   for (const side of [-1, 1] as const) {
     const lx = -155.5;
     const lz = side * (halfWest + 1.05); // ±8.55m
     const lampBaseY = sidewalkSlopeY(lx);
-
-    const pole = new THREE.Mesh(lampPoleGeo, postMat);
-    pole.position.set(lx, lampBaseY + 2.9, lz);
-    pole.castShadow = false;
-    parent.add(pole);
-
-    const arm = new THREE.Mesh(lampArmGeo, postMat);
-    arm.position.set(lx, lampBaseY + 5.76, lz - side * 0.45);
-    arm.castShadow = false;
-    parent.add(arm);
-
-    const head = new THREE.Mesh(lampHeadGeo, lampLensMat);
-    head.position.set(lx, lampBaseY + 5.72, lz - side * 0.9);
-    head.castShadow = false;
-    parent.add(head);
-
-    const halo = new THREE.Sprite(haloMat);
-    halo.position.set(lx, lampBaseY + 5.62, lz - side * 0.9);
-    halo.scale.set(2.5, 2.5, 1);
-    halo.visible = false;
-    parent.add(halo);
-    nightOnlyObjects.push(halo);
-
     registerCollider(
       side < 0 ? 'wnt_conn_lamp_n' : 'wnt_conn_lamp_s',
       lx,

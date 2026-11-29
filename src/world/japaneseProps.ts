@@ -2,6 +2,16 @@ import * as THREE from 'three';
 import { getGltfLoader } from '../engine/loaders';
 import { CITY_METRICS, type CollisionWorld } from './collisionWorld';
 import { sampleRoundedLoopPoints } from './expandedWorld';
+import {
+  applySharedMetalPbr,
+  buildGuardrailInstancedMeshes,
+  mergeSimpleGeometries,
+  type GuardrailSegmentSpec,
+} from './infraGeometry';
+import {
+  isSharedPbrTexture,
+  type SharedPbrTexturePack,
+} from './sharedPbrTextures';
 import { createRadialGlowTexture } from './streetLights';
 import {
   buildRealisticInstancedTrees,
@@ -88,11 +98,11 @@ const VENDING_GLB_URL = './assets/props/japanese_inspired_vending_machines.glb';
 const VENDING_TARGET_HEIGHT_M = 1.85;
 
 /**
- * PHASE 4-A / 5-G2c: 日本の街並み装飾プロップ一括構築システム（昼夜ライティング連動・InstancedMesh 最適化）。
+ * PHASE 4-A / 5-G2c / 5-G4c: 日本の街並み装飾プロップ一括構築システム（昼夜ライティング連動・InstancedMesh 最適化）。
  * - 自動販売機（5-G2c: 既存 GLB 2種のジオメトリ/マテリアル共有 InstancedMesh 統一・castShadow=false・夕方/夜発光＆足元こぼれ光）
- * - コンビニ・店舗風の光る袖看板／ファサード看板（夕方・夜に点灯）
- * - 白いスチール製ガードレール（歩道境界・外周カーブ、低め OBB コリジョン付き、InstancedMesh）
- * - 日本の道路標識（止まれ・制限速度40/60・横断歩道・カーブシェブロン、InstancedMesh）
+ * - コンビニ・店舗風の光る袖看板／ファサード看板（5-G4c: 共有512px金属PBR＋庇/フランジ枠・InstancedMesh化・夜間点灯維持）
+ * - 日本式W型波型ガードレール（5-G4c: W型押出断面＋丸み袖ビーム＋共有PBR・低め OBB コリジョン完全維持・InstancedMesh）
+ * - 日本の道路標識（5-G4c: 止まれ逆三角形・速度40/60円形・案内角丸矩形へ実形状分離＋裏面アルミ＆取付金具・形状別 InstancedMesh）
  * - 街路樹・公園樹木（樹皮＋多層有機樹冠、InstancedMesh、幹コリジョン付き）
  */
 export function buildJapaneseStreetProps(
@@ -100,6 +110,7 @@ export function buildJapaneseStreetProps(
   collisionWorld: CollisionWorld,
   maxAnisotropy: number,
   sharedVendingTemplatePromise?: Promise<THREE.Group>,
+  sharedPbr?: SharedPbrTexturePack,
 ): JapanesePropsHandle {
   const root = new THREE.Group();
   root.name = 'JapaneseStreetPropsRoot';
@@ -368,18 +379,28 @@ export function buildJapaneseStreetProps(
   ];
 
   const signPoleMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x3a414a,
-      roughness: 0.42,
-      metalness: 0.7,
-    }),
+    applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0x424a54,
+        roughness: sharedPbr ? 0.92 : 0.42,
+        metalness: 0.7,
+      }),
+      sharedPbr,
+      0.44,
+      0.86,
+    ),
   );
   const signFrameMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x22272e,
-      roughness: 0.45,
-      metalness: 0.6,
-    }),
+    applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0x2b323b,
+        roughness: sharedPbr ? 0.9 : 0.45,
+        metalness: 0.58,
+      }),
+      sharedPbr,
+      0.36,
+      0.84,
+    ),
   );
 
   const pylonFaceMats: Record<SignTheme, THREE.MeshStandardMaterial> = {
@@ -428,94 +449,200 @@ export function buildJapaneseStreetProps(
   );
   nightGlowMats.push({ mat: signHaloMat, maxOpacity: 0.32 });
 
-  const pylonPoleGeo = trackGeo(new THREE.CylinderGeometry(0.08, 0.1, 4.6, 8));
-  const pylonBoxGeo = trackGeo(new THREE.BoxGeometry(0.24, 2.2, 0.96));
+  // 5-G4c: 店舗看板の支柱フランジ・取付ブラケット・雨除け庇リップを結合＋InstancedMesh 化（44 DC -> 11 DC）
+  const pylonPoleGeo = trackGeo(createPylonPoleAssemblyGeometry());
+  const pylonBoxGeo = trackGeo(createSignCabinetGeometry(0.24, 2.2, 0.96, true));
   const pylonFaceGeo = trackGeo(new THREE.PlaneGeometry(0.88, 2.1));
 
-  const facadeLegGeo = trackGeo(new THREE.CylinderGeometry(0.075, 0.085, 3.6, 8));
-  const facadeBoxGeo = trackGeo(new THREE.BoxGeometry(4.8, 1.05, 0.28));
+  const facadeLegGeo = trackGeo(createFacadeLegAssemblyGeometry());
+  const facadeBoxGeo = trackGeo(createSignCabinetGeometry(4.8, 1.05, 0.28, false));
   const facadeFaceGeo = trackGeo(new THREE.PlaneGeometry(4.65, 0.94));
 
-  for (const s of shopSigns) {
-    const g = new THREE.Group();
-    g.name = s.id;
-    g.position.set(s.x, s.baseY, s.z);
-    g.rotation.y = s.yaw;
+  const pylonSigns = shopSigns.filter((s) => s.style === 'pylon');
+  const facadeSigns = shopSigns.filter((s) => s.style === 'facade');
 
-    if (s.style === 'pylon') {
-      const pole = new THREE.Mesh(pylonPoleGeo, signPoleMat);
-      pole.position.set(0, 2.3, -0.58);
-      g.add(pole);
+  const pylonPoleInst = new THREE.InstancedMesh(
+    pylonPoleGeo,
+    signPoleMat,
+    pylonSigns.length,
+  );
+  const pylonBoxInst = new THREE.InstancedMesh(
+    pylonBoxGeo,
+    signFrameMat,
+    pylonSigns.length,
+  );
+  const facadeLegInst = new THREE.InstancedMesh(
+    facadeLegGeo,
+    signPoleMat,
+    facadeSigns.length * 2,
+  );
+  const facadeBoxInst = new THREE.InstancedMesh(
+    facadeBoxGeo,
+    signFrameMat,
+    facadeSigns.length,
+  );
 
-      const cabinet = new THREE.Mesh(pylonBoxGeo, signFrameMat);
-      cabinet.position.set(0, 3.5, 0);
-      g.add(cabinet);
+  for (const inst of [pylonPoleInst, pylonBoxInst, facadeLegInst, facadeBoxInst]) {
+    inst.castShadow = false;
+    inst.receiveShadow = true;
+    inst.frustumCulled = false;
+    root.add(inst);
+    sharedInstancedMeshes.push(inst);
+  }
 
-      // 両面発光アクリルパネル
-      const faceR = new THREE.Mesh(pylonFaceGeo, pylonFaceMats[s.theme]);
-      faceR.rotation.y = Math.PI / 2;
-      faceR.position.set(0.125, 3.5, 0);
-      g.add(faceR);
+  const pylonFaceBuckets: Record<SignTheme, THREE.Matrix4[]> = {
+    konbini: [],
+    izakaya: [],
+    cafe: [],
+    parking: [],
+  };
+  const facadeFaceBuckets: Record<SignTheme, THREE.Matrix4[]> = {
+    konbini: [],
+    izakaya: [],
+    cafe: [],
+    parking: [],
+  };
 
-      const faceL = new THREE.Mesh(pylonFaceGeo, pylonFaceMats[s.theme]);
-      faceL.rotation.y = -Math.PI / 2;
-      faceL.position.set(-0.125, 3.5, 0);
-      g.add(faceL);
+  const mSignBase = new THREE.Matrix4();
+  const mSignRot = new THREE.Matrix4();
+  const mSignLocal = new THREE.Matrix4();
+  const mSignOut = new THREE.Matrix4();
+  const signWorldPos = new THREE.Vector3();
 
-      const halo = new THREE.Sprite(signHaloMat);
-      halo.position.set(0, 3.5, 0);
-      halo.scale.set(3.2, 3.2, 1);
-      halo.visible = false;
-      g.add(halo);
-      nightGlowMeshes.push(halo);
+  for (let i = 0; i < pylonSigns.length; i += 1) {
+    const s = pylonSigns[i];
+    mSignBase.makeTranslation(s.x, s.baseY, s.z);
+    mSignRot.makeRotationY(s.yaw);
+    mSignBase.multiply(mSignRot);
 
-      // PHASE 5-QA: ポール実体 (ローカル z = -0.58) のワールド座標に厳密一致させて
-      // 看板前の見えない当たり判定とポール本体のすり抜けを同時解消する
-      const poleWx = s.x - Math.sin(s.yaw) * 0.58;
-      const poleWz = s.z - Math.cos(s.yaw) * 0.58;
-      addCollider(s.id, poleWx, poleWz, 0.34, 0.34, 0, s.baseY, s.baseY + 4.6);
-    } else {
-      for (const lx of [-2.0, 2.0]) {
-        const leg = new THREE.Mesh(facadeLegGeo, signPoleMat);
-        leg.position.set(lx, 1.8, 0);
-        g.add(leg);
-      }
+    // 支柱＋フランジ＋取付ブラケット（底面 Y=0, ローカル z=-0.58）
+    pylonPoleInst.setMatrixAt(i, mSignBase);
 
-      const cabinet = new THREE.Mesh(facadeBoxGeo, signFrameMat);
-      cabinet.position.set(0, 3.45, 0);
-      g.add(cabinet);
+    // 筐体キャビネット＋雨除け庇 (0, 3.5, 0)
+    mSignLocal.makeTranslation(0, 3.5, 0);
+    mSignOut.multiplyMatrices(mSignBase, mSignLocal);
+    pylonBoxInst.setMatrixAt(i, mSignOut);
 
-      const faceF = new THREE.Mesh(facadeFaceGeo, facadeFaceMats[s.theme]);
-      faceF.position.set(0, 3.45, 0.145);
-      g.add(faceF);
+    // 両面発光アクリルパネル
+    const mFaceR = new THREE.Matrix4()
+      .makeTranslation(0.125, 3.5, 0)
+      .multiply(new THREE.Matrix4().makeRotationY(Math.PI / 2));
+    pylonFaceBuckets[s.theme].push(
+      new THREE.Matrix4().multiplyMatrices(mSignBase, mFaceR),
+    );
 
-      const faceB = new THREE.Mesh(facadeFaceGeo, facadeFaceMats[s.theme]);
-      faceB.rotation.y = Math.PI;
-      faceB.position.set(0, 3.45, -0.145);
-      g.add(faceB);
+    const mFaceL = new THREE.Matrix4()
+      .makeTranslation(-0.125, 3.5, 0)
+      .multiply(new THREE.Matrix4().makeRotationY(-Math.PI / 2));
+    pylonFaceBuckets[s.theme].push(
+      new THREE.Matrix4().multiplyMatrices(mSignBase, mFaceL),
+    );
 
-      const halo = new THREE.Sprite(signHaloMat);
-      halo.position.set(0, 3.45, 0);
-      halo.scale.set(4.2, 2.4, 1);
-      halo.visible = false;
-      g.add(halo);
-      nightGlowMeshes.push(halo);
+    signWorldPos.set(0, 3.5, 0).applyMatrix4(mSignBase);
+    const halo = new THREE.Sprite(signHaloMat);
+    halo.position.copy(signWorldPos);
+    halo.scale.set(3.2, 3.2, 1);
+    halo.visible = false;
+    root.add(halo);
+    nightGlowMeshes.push(halo);
 
-      addCollider(s.id, s.x, s.z, 4.4, 0.36, s.yaw, s.baseY, s.baseY + 3.9);
+    // PHASE 5-QA: ポール実体 (ローカル z = -0.58) のワールド座標に厳密一致させて
+    // 看板前の見えない当たり判定とポール本体のすり抜けを同時解消する
+    const poleWx = s.x - Math.sin(s.yaw) * 0.58;
+    const poleWz = s.z - Math.cos(s.yaw) * 0.58;
+    addCollider(s.id, poleWx, poleWz, 0.34, 0.34, 0, s.baseY, s.baseY + 4.6);
+  }
+
+  let facadeLegIdx = 0;
+  for (let i = 0; i < facadeSigns.length; i += 1) {
+    const s = facadeSigns[i];
+    mSignBase.makeTranslation(s.x, s.baseY, s.z);
+    mSignRot.makeRotationY(s.yaw);
+    mSignBase.multiply(mSignRot);
+
+    for (const lx of [-2.0, 2.0]) {
+      mSignLocal.makeTranslation(lx, 0, 0);
+      mSignOut.multiplyMatrices(mSignBase, mSignLocal);
+      facadeLegInst.setMatrixAt(facadeLegIdx, mSignOut);
+      facadeLegIdx += 1;
     }
 
-    root.add(g);
+    mSignLocal.makeTranslation(0, 3.45, 0);
+    mSignOut.multiplyMatrices(mSignBase, mSignLocal);
+    facadeBoxInst.setMatrixAt(i, mSignOut);
+
+    const mFaceF = new THREE.Matrix4().makeTranslation(0, 3.45, 0.145);
+    facadeFaceBuckets[s.theme].push(
+      new THREE.Matrix4().multiplyMatrices(mSignBase, mFaceF),
+    );
+
+    const mFaceB = new THREE.Matrix4()
+      .makeTranslation(0, 3.45, -0.145)
+      .multiply(new THREE.Matrix4().makeRotationY(Math.PI));
+    facadeFaceBuckets[s.theme].push(
+      new THREE.Matrix4().multiplyMatrices(mSignBase, mFaceB),
+    );
+
+    signWorldPos.set(0, 3.45, 0).applyMatrix4(mSignBase);
+    const halo = new THREE.Sprite(signHaloMat);
+    halo.position.copy(signWorldPos);
+    halo.scale.set(4.2, 2.4, 1);
+    halo.visible = false;
+    root.add(halo);
+    nightGlowMeshes.push(halo);
+
+    addCollider(s.id, s.x, s.z, 4.4, 0.36, s.yaw, s.baseY, s.baseY + 3.9);
+  }
+
+  pylonPoleInst.instanceMatrix.needsUpdate = true;
+  pylonBoxInst.instanceMatrix.needsUpdate = true;
+  facadeLegInst.instanceMatrix.needsUpdate = true;
+  facadeBoxInst.instanceMatrix.needsUpdate = true;
+
+  for (const theme of ['konbini', 'izakaya', 'cafe', 'parking'] as const) {
+    const pMats = pylonFaceBuckets[theme];
+    if (pMats.length > 0) {
+      const inst = new THREE.InstancedMesh(
+        pylonFaceGeo,
+        pylonFaceMats[theme],
+        pMats.length,
+      );
+      inst.castShadow = false;
+      inst.receiveShadow = false;
+      inst.frustumCulled = false;
+      for (let i = 0; i < pMats.length; i += 1) inst.setMatrixAt(i, pMats[i]);
+      inst.instanceMatrix.needsUpdate = true;
+      root.add(inst);
+      sharedInstancedMeshes.push(inst);
+    }
+    const fMats = facadeFaceBuckets[theme];
+    if (fMats.length > 0) {
+      const inst = new THREE.InstancedMesh(
+        facadeFaceGeo,
+        facadeFaceMats[theme],
+        fMats.length,
+      );
+      inst.castShadow = false;
+      inst.receiveShadow = false;
+      inst.frustumCulled = false;
+      for (let i = 0; i < fMats.length; i += 1) inst.setMatrixAt(i, fMats[i]);
+      inst.instanceMatrix.needsUpdate = true;
+      root.add(inst);
+      sharedInstancedMeshes.push(inst);
+    }
   }
 
   // =========================================================================
-  // 3. 白いスチール製ガードレール（歩道境界・外周カーブ、InstancedMesh + 低めコリジョン）
+  // 3. 日本式 W 型波型ガードレール（歩道境界・外周カーブ、InstancedMesh + 低めコリジョン）
   // =========================================================================
   const guardrailRuns = buildGuardrailLayout(swY);
   const reflectorMat = buildInstancedGuardrails(
     root,
     guardrailRuns,
+    sharedPbr,
     trackGeo,
     trackMat,
+    sharedInstancedMeshes,
     addCollider,
   );
   emissiveDisplayMats.push({
@@ -525,16 +652,18 @@ export function buildJapaneseStreetProps(
   });
 
   // =========================================================================
-  // 4. 日本の道路標識（止まれ・制限速度40/60・横断歩道・カーブシェブロン）
+  // 4. 日本の道路標識（止まれ逆三角・速度40/60円形・案内角丸矩形、形状別 InstancedMesh）
   // =========================================================================
   const roadSigns = buildRoadSignLayout(swY);
   const chevronMat = buildJapaneseRoadSigns(
     root,
     roadSigns,
     aniso,
+    sharedPbr,
     trackGeo,
     trackMat,
     trackTex,
+    sharedInstancedMeshes,
     addCollider,
   );
   emissiveDisplayMats.push({
@@ -647,7 +776,9 @@ export function buildJapaneseStreetProps(
       sharedInstancedMeshes.length = 0;
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
-      for (const t of textures) t.dispose();
+      for (const t of textures) {
+        if (!isSharedPbrTexture(t)) t.dispose();
+      }
       geometries.length = 0;
       materials.length = 0;
       textures.length = 0;
@@ -768,8 +899,10 @@ function buildGuardrailLayout(swY: number): GuardrailRun[] {
 function buildInstancedGuardrails(
   parent: THREE.Group,
   runs: readonly GuardrailRun[],
+  sharedPbr: SharedPbrTexturePack | undefined,
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
   trackMat: <T extends THREE.Material>(m: T) => T,
+  ownedInstancedMeshes: THREE.InstancedMesh[],
   addCollider: (
     id: string,
     cx: number,
@@ -781,38 +914,7 @@ function buildInstancedGuardrails(
     maxY: number,
   ) => void,
 ): THREE.MeshStandardMaterial {
-  const whiteSteelMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xeef1f5,
-      roughness: 0.36,
-      metalness: 0.48,
-    }),
-  );
-  const postMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xd9dfe6,
-      roughness: 0.44,
-      metalness: 0.56,
-    }),
-  );
-  const reflectorMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xffb703,
-      emissive: REFLECTOR_EMISSIVE.clone(),
-      emissiveIntensity: 0,
-      roughness: 0.25,
-      metalness: 0.1,
-    }),
-  );
-
-  const posts: Array<{ x: number; y: number; z: number; reflector: boolean }> = [];
-  const beams: Array<{
-    x: number;
-    y: number;
-    z: number;
-    len: number;
-    ry: number;
-  }> = [];
+  const segments: GuardrailSegmentSpec[] = [];
 
   for (const r of runs) {
     const dx = r.x1 - r.x0;
@@ -823,82 +925,36 @@ function buildInstancedGuardrails(
     const cx = (r.x0 + r.x1) * 0.5;
     const cz = (r.z0 + r.z1) * 0.5;
 
-    beams.push({ x: cx, y: r.baseY, z: cz, len: len + 0.08, ry });
-
-    // 車両が歩道・路外へ乗り上げすぎない低め OBB コライダー（高さ 0.82m < カメラ遮蔽閾値 1.2m）
+    // 車両が歩道・路外へ乗り上げすぎない低め OBB コライダー（高さ 0.82m < カメラ遮蔽閾値 1.2m）を完全維持
     addCollider(r.id, cx, cz, 0.28, len, ry, r.baseY, r.baseY + 0.82);
 
-    const postSpacing = 3.0;
-    const postCount = Math.max(2, Math.round(len / postSpacing) + 1);
-    for (let i = 0; i < postCount; i += 1) {
-      const t = i / (postCount - 1);
-      posts.push({
-        x: r.x0 + dx * t,
-        y: r.baseY,
-        z: r.z0 + dz * t,
-        reflector: Boolean(r.hasReflector) && i % 2 === 0,
-      });
-    }
+    segments.push({
+      x0: r.x0,
+      y0: r.baseY,
+      z0: r.z0,
+      x1: r.x1,
+      y1: r.baseY,
+      z1: r.z1,
+      postSpacing: 3.0,
+      hasReflector: r.hasReflector,
+      reflectorStep: 2,
+    });
   }
 
-  // 日本式2段波型スチールビーム（上リブ・下リブを2インスタンスで立体表現）
-  const beamGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.13, 1.0));
-  const postGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.06, 0.78, 6));
-  const reflGeo = trackGeo(new THREE.BoxGeometry(0.09, 0.09, 0.09));
-
-  const beamInst = new THREE.InstancedMesh(
-    beamGeo,
-    whiteSteelMat,
-    beams.length * 2,
+  const built = buildGuardrailInstancedMeshes(
+    parent,
+    segments,
+    sharedPbr,
+    trackGeo,
+    trackMat,
+    ownedInstancedMeshes,
+    {
+      namePrefix: 'CityGuardrail',
+      postColorHex: 0xd0d7df,
+      reflectorEmissiveHex: REFLECTOR_EMISSIVE.getHex(),
+    },
   );
-  const postInst = new THREE.InstancedMesh(postGeo, postMat, posts.length);
-  const reflectorPosts = posts.filter((p) => p.reflector);
-  const reflInst = new THREE.InstancedMesh(
-    reflGeo,
-    reflectorMat,
-    Math.max(1, reflectorPosts.length),
-  );
-  beamInst.frustumCulled = false;
-  postInst.frustumCulled = false;
-  reflInst.frustumCulled = false;
-
-  const dummy = new THREE.Object3D();
-  let bIdx = 0;
-  for (const b of beams) {
-    for (const h of [0.48, 0.68]) {
-      dummy.position.set(b.x, b.y + h, b.z);
-      dummy.rotation.set(0, b.ry, 0);
-      dummy.scale.set(1, 1, b.len);
-      dummy.updateMatrix();
-      beamInst.setMatrixAt(bIdx, dummy.matrix);
-      bIdx += 1;
-    }
-  }
-  beamInst.instanceMatrix.needsUpdate = true;
-
-  for (let i = 0; i < posts.length; i += 1) {
-    const p = posts[i];
-    dummy.position.set(p.x, p.y + 0.39, p.z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    postInst.setMatrixAt(i, dummy.matrix);
-  }
-  postInst.instanceMatrix.needsUpdate = true;
-
-  for (let i = 0; i < reflectorPosts.length; i += 1) {
-    const p = reflectorPosts[i];
-    dummy.position.set(p.x, p.y + 0.83, p.z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    reflInst.setMatrixAt(i, dummy.matrix);
-  }
-  reflInst.count = reflectorPosts.length;
-  reflInst.instanceMatrix.needsUpdate = true;
-
-  parent.add(beamInst, postInst, reflInst);
-  return reflectorMat;
+  return built.reflectorMat;
 }
 
 // ===========================================================================
@@ -977,9 +1033,11 @@ function buildJapaneseRoadSigns(
   parent: THREE.Group,
   signs: readonly RoadSignSpec[],
   aniso: number,
+  sharedPbr: SharedPbrTexturePack | undefined,
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
   trackMat: <T extends THREE.Material>(m: T) => T,
   trackTex: <T extends THREE.Texture>(t: T) => T,
+  ownedInstancedMeshes: THREE.InstancedMesh[],
   addCollider: (
     id: string,
     cx: number,
@@ -992,18 +1050,29 @@ function buildJapaneseRoadSigns(
   ) => void,
 ): THREE.MeshStandardMaterial {
   const poleMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xa6aeb8,
-      roughness: 0.42,
-      metalness: 0.68,
-    }),
+    applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0xa4acb6,
+        roughness: sharedPbr ? 0.9 : 0.42,
+        metalness: 0.72,
+      }),
+      sharedPbr,
+      0.46,
+      0.88,
+    ),
   );
+  // 裏面アルミ板＋Uボルト取付金具（共有512px金属PBR）
   const backMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x6c747e,
-      roughness: 0.55,
-      metalness: 0.5,
-    }),
+    applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0xb2bac2,
+        roughness: sharedPbr ? 0.88 : 0.48,
+        metalness: 0.72,
+      }),
+      sharedPbr,
+      0.38,
+      0.88,
+    ),
   );
 
   const tomareMat = createRoadSignPlateMaterial('tomare', aniso, trackTex, trackMat);
@@ -1012,57 +1081,140 @@ function buildJapaneseRoadSigns(
   const crosswalkMat = createRoadSignPlateMaterial('crosswalk', aniso, trackTex, trackMat);
   const chevronMat = createRoadSignPlateMaterial('chevron', aniso, trackTex, trackMat);
 
-  // 全標識の支柱を 1 InstancedMesh で描画
-  const poleGeo = trackGeo(new THREE.CylinderGeometry(0.036, 0.042, 2.75, 6));
+  // 1. 全32基の亜鉛メッキ標識ポール＋頂部キャップ＋根元カラー（1 DC）
+  const poleGeo = trackGeo(createRoadSignPoleGeometry());
   const poleInst = new THREE.InstancedMesh(poleGeo, poleMat, signs.length);
-  const dummy = new THREE.Object3D();
+  poleInst.name = 'RoadSignPoles';
+  poleInst.castShadow = false;
+  poleInst.receiveShadow = true;
+  poleInst.frustumCulled = false;
 
-  const plateBackGeo = trackGeo(new THREE.BoxGeometry(0.68, 0.68, 0.035));
-  const plateFaceGeo = trackGeo(new THREE.PlaneGeometry(0.66, 0.66));
-  const chevBoxGeo = trackGeo(new THREE.BoxGeometry(0.86, 0.64, 0.05));
-  const chevFaceGeo = trackGeo(new THREE.PlaneGeometry(0.84, 0.62));
+  // 2. 形状別シルエット・ジオメトリ（裏面アルミ板＋Uボルト金具 / 正面反射シート面）
+  // 2-A. 「止まれ」逆三角形板（実寸準拠：幅 0.78m × 高 0.68m、角丸 R=0.045m）
+  const triHalfW = 0.39;
+  const triHalfH = 0.34;
+  const triShape = createInvertedTriangleShape(triHalfW, triHalfH, 0.045);
+  const triBackGeo = trackGeo(
+    createShapedSignBackplateGeometry(triShape, triHalfW, triHalfH, [0.16, -0.08]),
+  );
+  const triFaceGeo = trackGeo(
+    createShapedSignFrontGeometry(triShape, triHalfW, triHalfH),
+  );
+
+  // 2-B. 「速度40 / 速度60」円形板（直径 0.68m）
+  const circleR = 0.34;
+  const circleShape = new THREE.Shape();
+  circleShape.absarc(0, 0, circleR, 0, Math.PI * 2, false);
+  const circleBackGeo = trackGeo(
+    createShapedSignBackplateGeometry(circleShape, circleR, circleR, [0.16, -0.16]),
+  );
+  const circleFaceGeo = trackGeo(new THREE.CircleGeometry(circleR - 0.004, 24));
+
+  // 2-C. 「横断歩道」角丸正方案内板（0.66m × 0.66m、角丸 R=0.055m）
+  const cwShape = createRoundedRectShape(0.66, 0.66, 0.055);
+  const cwBackGeo = trackGeo(
+    createShapedSignBackplateGeometry(cwShape, 0.33, 0.33, [0.16, -0.16]),
+  );
+  const cwFaceGeo = trackGeo(createShapedSignFrontGeometry(cwShape, 0.33, 0.33));
+
+  // 2-D. 「カーブシェブロン」角丸横長誘導板（0.86m × 0.64m、角丸 R=0.048m）
+  const chevShape = createRoundedRectShape(0.86, 0.64, 0.048);
+  const chevBackGeo = trackGeo(
+    createShapedSignBackplateGeometry(chevShape, 0.43, 0.32, [0.15, -0.15]),
+  );
+  const chevFaceGeo = trackGeo(
+    createShapedSignFrontGeometry(chevShape, 0.43, 0.32),
+  );
+
+  const triBackMats: THREE.Matrix4[] = [];
+  const circleBackMats: THREE.Matrix4[] = [];
+  const cwBackMats: THREE.Matrix4[] = [];
+  const chevBackMats: THREE.Matrix4[] = [];
+
+  const faceBuckets: Record<RoadSignType, THREE.Matrix4[]> = {
+    tomare: [],
+    speed40: [],
+    speed60: [],
+    crosswalk: [],
+    chevron: [],
+  };
+
+  const dummy = new THREE.Object3D();
+  const mPlateBase = new THREE.Matrix4();
+  const mRotY = new THREE.Matrix4();
+  const mFwdBack = new THREE.Matrix4().makeTranslation(0, 0, 0.052);
+  const mFwdFace = new THREE.Matrix4().makeTranslation(0, 0, 0.062);
 
   for (let i = 0; i < signs.length; i += 1) {
     const s = signs[i];
     const poleH = s.type === 'chevron' ? 1.55 : 2.75;
-    dummy.position.set(s.x, s.baseY + poleH * 0.5, s.z);
-    dummy.rotation.set(0, 0, 0);
+    // 底面 Y=0 の単位ポールを poleH / 2.75 でスケーリング
+    dummy.position.set(s.x, s.baseY, s.z);
+    dummy.rotation.set(0, s.yaw, 0);
     dummy.scale.set(1, poleH / 2.75, 1);
     dummy.updateMatrix();
     poleInst.setMatrixAt(i, dummy.matrix);
 
-    const g = new THREE.Group();
-    g.position.set(s.x, s.baseY + (s.type === 'chevron' ? 1.48 : 2.55), s.z);
-    g.rotation.y = s.yaw;
+    const plateY = s.baseY + (s.type === 'chevron' ? 1.48 : 2.55);
+    mPlateBase.makeTranslation(s.x, plateY, s.z);
+    mRotY.makeRotationY(s.yaw);
+    mPlateBase.multiply(mRotY);
 
-    if (s.type === 'chevron') {
-      const box = new THREE.Mesh(chevBoxGeo, backMat);
-      g.add(box);
-      const face = new THREE.Mesh(chevFaceGeo, chevronMat);
-      face.position.z = 0.028;
-      g.add(face);
+    const backM = new THREE.Matrix4().multiplyMatrices(mPlateBase, mFwdBack);
+    const faceM = new THREE.Matrix4().multiplyMatrices(mPlateBase, mFwdFace);
+
+    if (s.type === 'tomare') {
+      triBackMats.push(backM);
+    } else if (s.type === 'speed40' || s.type === 'speed60') {
+      circleBackMats.push(backM);
+    } else if (s.type === 'crosswalk') {
+      cwBackMats.push(backM);
     } else {
-      const mat =
-        s.type === 'tomare'
-          ? tomareMat
-          : s.type === 'speed40'
-            ? speed40Mat
-            : s.type === 'speed60'
-              ? speed60Mat
-              : crosswalkMat;
-      const box = new THREE.Mesh(plateBackGeo, backMat);
-      g.add(box);
-      const face = new THREE.Mesh(plateFaceGeo, mat);
-      face.position.z = 0.02;
-      g.add(face);
+      chevBackMats.push(backM);
     }
-    parent.add(g);
+    faceBuckets[s.type].push(faceM);
 
     addCollider(s.id, s.x, s.z, 0.18, 0.18, 0, s.baseY, s.baseY + poleH);
   }
 
   poleInst.instanceMatrix.needsUpdate = true;
   parent.add(poleInst);
+  ownedInstancedMeshes.push(poleInst);
+
+  const emitBatch = (
+    name: string,
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    matrices: readonly THREE.Matrix4[],
+    receiveShadow: boolean,
+  ): void => {
+    if (matrices.length === 0) return;
+    const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
+    inst.name = name;
+    inst.castShadow = false;
+    inst.receiveShadow = receiveShadow;
+    inst.frustumCulled = false;
+    for (let i = 0; i < matrices.length; i += 1) {
+      inst.setMatrixAt(i, matrices[i]);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    parent.add(inst);
+    ownedInstancedMeshes.push(inst);
+  };
+
+  // 裏面アルミ板＋取付金具 形状別 InstancedMesh (4 DC)
+  emitBatch('RoadSignBack_Triangle', triBackGeo, backMat, triBackMats, true);
+  emitBatch('RoadSignBack_Circle', circleBackGeo, backMat, circleBackMats, true);
+  emitBatch('RoadSignBack_RoundedSquare', cwBackGeo, backMat, cwBackMats, true);
+  emitBatch('RoadSignBack_ChevronRect', chevBackGeo, backMat, chevBackMats, true);
+
+  // 正面反射シート面 形状・種別 InstancedMesh (5 DC)
+  emitBatch('RoadSignFace_Tomare', triFaceGeo, tomareMat, faceBuckets.tomare, false);
+  emitBatch('RoadSignFace_Speed40', circleFaceGeo, speed40Mat, faceBuckets.speed40, false);
+  emitBatch('RoadSignFace_Speed60', circleFaceGeo, speed60Mat, faceBuckets.speed60, false);
+  emitBatch('RoadSignFace_Crosswalk', cwFaceGeo, crosswalkMat, faceBuckets.crosswalk, false);
+  emitBatch('RoadSignFace_Chevron', chevFaceGeo, chevronMat, faceBuckets.chevron, false);
+
   return chevronMat;
 }
 
@@ -1324,6 +1476,24 @@ function createShopSignMaterial(
       ctx.font = 'bold 52px sans-serif';
       ctx.fillText('24H 空', w * 0.5, h * 0.72);
     }
+
+    // 5-G4c: 枠内側の微細な汚れ影（アクリル盤面が金属フレームに収まる立体感）
+    const edgeGradTop = ctx.createLinearGradient(0, 0, 0, Math.max(14, h * 0.08));
+    edgeGradTop.addColorStop(0, 'rgba(15, 20, 28, 0.24)');
+    edgeGradTop.addColorStop(1, 'rgba(15, 20, 28, 0.0)');
+    ctx.fillStyle = edgeGradTop;
+    ctx.fillRect(0, 0, w, Math.max(14, h * 0.08));
+
+    const edgeGradBot = ctx.createLinearGradient(
+      0,
+      h - Math.max(14, h * 0.08),
+      0,
+      h,
+    );
+    edgeGradBot.addColorStop(0, 'rgba(15, 20, 28, 0.0)');
+    edgeGradBot.addColorStop(1, 'rgba(15, 20, 28, 0.22)');
+    ctx.fillStyle = edgeGradBot;
+    ctx.fillRect(0, h - Math.max(14, h * 0.08), w, Math.max(14, h * 0.08));
   }
 
   const tex = trackTex(new THREE.CanvasTexture(canvas));
@@ -1339,6 +1509,7 @@ function createShopSignMaterial(
       emissiveIntensity: 0.04,
       roughness: 0.28,
       metalness: 0.06,
+      envMapIntensity: 0.85,
     }),
   );
 }
@@ -1358,54 +1529,63 @@ function createRoadSignPlateMaterial(
   if (ctx) {
     const c = size * 0.5;
     if (type === 'tomare') {
-      ctx.fillStyle = '#64748b';
+      // 5-G4c: 逆三角形ジオメトリへ完全フィット（背景全域を赤ブリードにして外縁黒ずみを完全防止）
+      ctx.fillStyle = '#cf1e24';
       ctx.fillRect(0, 0, size, size);
-      // 日本の「止まれ」逆三角形
+
+      // 外縁に沿う白い内枠（逆三角形輪郭の内側へ綺麗にインセット）
       ctx.beginPath();
-      ctx.moveTo(16, 26);
-      ctx.lineTo(size - 16, 26);
-      ctx.lineTo(c, size - 18);
+      ctx.moveTo(22, 16);
+      ctx.lineTo(size - 22, 16);
+      ctx.lineTo(c, size - 24);
       ctx.closePath();
-      ctx.fillStyle = '#dc2626';
-      ctx.fill();
-      ctx.lineWidth = 12;
+      ctx.lineWidth = 11;
+      ctx.lineJoin = 'round';
       ctx.strokeStyle = '#ffffff';
       ctx.stroke();
 
+      // 日本式バイリンガル「止まれ / STOP」
       ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 50px sans-serif';
+      ctx.font = 'bold 46px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('止まれ', c, 94);
+      ctx.fillText('止まれ', c, 78);
+
+      ctx.font = 'bold 28px sans-serif';
+      ctx.fillText('STOP', c, 128);
     } else if (type === 'speed40' || type === 'speed60') {
-      ctx.fillStyle = '#e2e8f0';
+      // 5-G4c: 円形ジオメトリへ完全フィット（外周全面赤ブリード＋白円盤＋濃紺数字）
+      ctx.fillStyle = '#cf1e24';
       ctx.fillRect(0, 0, size, size);
+
       ctx.beginPath();
-      ctx.arc(c, c, 114, 0, Math.PI * 2);
+      ctx.arc(c, c, 126, 0, Math.PI * 2);
       ctx.fillStyle = '#ffffff';
       ctx.fill();
-      ctx.lineWidth = 24;
-      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = 26;
+      ctx.strokeStyle = '#cf1e24';
       ctx.stroke();
 
-      ctx.fillStyle = '#1e3a8a';
-      ctx.font = 'bold 104px sans-serif';
+      ctx.fillStyle = '#16357a';
+      ctx.font = 'bold 108px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(type === 'speed40' ? '40' : '60', c, c + 6);
     } else if (type === 'crosswalk') {
-      ctx.fillStyle = '#1d4ed8';
+      ctx.fillStyle = '#134aa4';
       ctx.fillRect(0, 0, size, size);
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 10;
-      ctx.strokeRect(10, 10, size - 20, size - 20);
+      traceCanvasRoundedRect(ctx, 12, 12, size - 24, size - 24, 16);
+      ctx.stroke();
+
       // 横断歩道ストライプ＋歩行者アイコン
       ctx.fillStyle = '#ffffff';
       for (let i = 0; i < 4; i += 1) {
-        ctx.fillRect(36 + i * 50, 184, 34, 36);
+        ctx.fillRect(36 + i * 50, 184, 34, 34);
       }
       ctx.beginPath();
-      ctx.arc(c, 74, 22, 0, Math.PI * 2);
+      ctx.arc(c, 74, 21, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillRect(c - 14, 100, 28, 52);
       ctx.fillRect(c - 32, 110, 64, 14);
@@ -1413,19 +1593,32 @@ function createRoadSignPlateMaterial(
       ctx.fillRect(c + 8, 148, 14, 32);
     } else {
       // chevron (黒黄カーブ誘導標識)
-      ctx.fillStyle = '#facc15';
+      ctx.fillStyle = '#f6c416';
       ctx.fillRect(0, 0, size, size);
-      ctx.fillStyle = '#111827';
+      ctx.strokeStyle = '#181c22';
+      ctx.lineWidth = 10;
+      traceCanvasRoundedRect(ctx, 6, 6, size - 12, size - 12, 14);
+      ctx.stroke();
+
+      ctx.fillStyle = '#14181e';
       ctx.beginPath();
-      ctx.moveTo(48, 24);
-      ctx.lineTo(132, 24);
+      ctx.moveTo(46, 24);
+      ctx.lineTo(130, 24);
       ctx.lineTo(212, c);
-      ctx.lineTo(132, size - 24);
-      ctx.lineTo(48, size - 24);
-      ctx.lineTo(128, c);
+      ctx.lineTo(130, size - 24);
+      ctx.lineTo(46, size - 24);
+      ctx.lineTo(126, c);
       ctx.closePath();
       ctx.fill();
     }
+
+    // 反射シート特有の微細な上部〜下部の経年トーン勾配（実写馴染み）
+    const weatherGrad = ctx.createLinearGradient(0, 0, 0, size);
+    weatherGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.05)');
+    weatherGrad.addColorStop(0.75, 'rgba(0, 0, 0, 0.0)');
+    weatherGrad.addColorStop(1.0, 'rgba(25, 30, 36, 0.14)');
+    ctx.fillStyle = weatherGrad;
+    ctx.fillRect(0, 0, size, size);
   }
 
   const tex = trackTex(new THREE.CanvasTexture(canvas));
@@ -1439,8 +1632,258 @@ function createRoadSignPlateMaterial(
       emissiveMap: type === 'chevron' ? tex : null,
       emissive: type === 'chevron' ? WHITE_COLOR.clone() : UNLIT_COLOR.clone(),
       emissiveIntensity: 0,
-      roughness: 0.35,
-      metalness: 0.12,
+      roughness: 0.34,
+      metalness: 0.1,
+      envMapIntensity: 0.86,
     }),
   );
+}
+
+// ===========================================================================
+// 5-G4c: 店舗看板フレーム・道路標識実形状シルエット ジオメトリ生成ヘルパー
+// ===========================================================================
+
+function createPylonPoleAssemblyGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  // 主支柱（ローカル z = -0.58, 底面 Y = 0）
+  const pole = new THREE.CylinderGeometry(0.08, 0.1, 4.6, 10);
+  pole.translate(0, 2.3, -0.58);
+  parts.push(pole);
+
+  // 根元アンカーフランジ
+  const basePlate = new THREE.CylinderGeometry(0.18, 0.2, 0.06, 8);
+  basePlate.translate(0, 0.03, -0.58);
+  parts.push(basePlate);
+
+  const collar = new THREE.CylinderGeometry(0.115, 0.15, 0.16, 10);
+  collar.translate(0, 0.13, -0.58);
+  parts.push(collar);
+
+  // 頂部キャップ
+  const cap = new THREE.CylinderGeometry(0.055, 0.088, 0.05, 10);
+  cap.translate(0, 4.62, -0.58);
+  parts.push(cap);
+
+  // 袖看板筐体との接続鋼製ブラケット 2本
+  for (const by of [2.75, 4.25]) {
+    const bracket = new THREE.BoxGeometry(0.1, 0.08, 0.24);
+    bracket.translate(0, by, -0.52);
+    parts.push(bracket);
+  }
+
+  return mergeSimpleGeometries(parts, true);
+}
+
+function createFacadeLegAssemblyGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  // 主脚柱（底面 Y = 0, 高 3.6m）
+  const leg = new THREE.CylinderGeometry(0.075, 0.085, 3.6, 10);
+  leg.translate(0, 1.8, 0);
+  parts.push(leg);
+
+  // 根元ベースフランジ
+  const basePlate = new THREE.CylinderGeometry(0.16, 0.175, 0.055, 8);
+  basePlate.translate(0, 0.0275, 0);
+  parts.push(basePlate);
+
+  const collar = new THREE.CylinderGeometry(0.1, 0.135, 0.14, 10);
+  collar.translate(0, 0.12, 0);
+  parts.push(collar);
+
+  // 上部筐体受けサドル
+  const saddle = new THREE.BoxGeometry(0.18, 0.12, 0.32);
+  saddle.translate(0, 2.94, 0);
+  parts.push(saddle);
+
+  return mergeSimpleGeometries(parts, true);
+}
+
+function createSignCabinetGeometry(
+  w: number,
+  h: number,
+  d: number,
+  isPylon: boolean,
+): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  parts.push(new THREE.BoxGeometry(w, h, d));
+
+  // 上部雨除け庇リップ（看板フレームの立体感）
+  const topLip = new THREE.BoxGeometry(
+    w + (isPylon ? 0.05 : 0.06),
+    0.045,
+    d + (isPylon ? 0.06 : 0.05),
+  );
+  topLip.translate(0, h * 0.5 + 0.02, 0);
+  parts.push(topLip);
+
+  // 下部水切りトリム
+  const botLip = new THREE.BoxGeometry(w + 0.03, 0.032, d + 0.03);
+  botLip.translate(0, -h * 0.5 - 0.014, 0);
+  parts.push(botLip);
+
+  return mergeSimpleGeometries(parts, true);
+}
+
+function createRoadSignPoleGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  // 10角亜鉛メッキ鋼管（底面 Y=0, 基準高 2.75m）
+  const pole = new THREE.CylinderGeometry(0.036, 0.042, 2.75, 10);
+  pole.translate(0, 1.375, 0);
+  parts.push(pole);
+
+  // 根元埋め込みカラー
+  const baseCollar = new THREE.CylinderGeometry(0.054, 0.066, 0.08, 10);
+  baseCollar.translate(0, 0.04, 0);
+  parts.push(baseCollar);
+
+  // 頂部雨除けキャップ
+  const topCap = new THREE.CylinderGeometry(0.024, 0.044, 0.035, 10);
+  topCap.translate(0, 2.765, 0);
+  parts.push(topCap);
+
+  return mergeSimpleGeometries(parts, true);
+}
+
+/**
+ * 角丸逆三角形シェイプ（日本の「止まれ」標識：CCW 巻で +Z が正面）。
+ */
+function createInvertedTriangleShape(
+  halfW: number,
+  halfH: number,
+  cornerR: number,
+): THREE.Shape {
+  const slantLen = Math.hypot(halfW, 2 * halfH);
+  const tSlant = cornerR / slantLen;
+  const dxSlant = halfW * tSlant;
+  const dySlant = 2 * halfH * tSlant;
+
+  const shape = new THREE.Shape();
+  // 右上角の手前（右斜辺上）から開始し反時計回り: TR -> TL -> Bottom
+  shape.moveTo(halfW - dxSlant, halfH - dySlant);
+  shape.quadraticCurveTo(halfW, halfH, halfW - cornerR, halfH);
+  shape.lineTo(-halfW + cornerR, halfH);
+  shape.quadraticCurveTo(-halfW, halfH, -halfW + dxSlant, halfH - dySlant);
+  shape.lineTo(-dxSlant, -halfH + dySlant);
+  shape.quadraticCurveTo(0, -halfH, dxSlant, -halfH + dySlant);
+  shape.closePath();
+  return shape;
+}
+
+/**
+ * 角丸矩形シェイプ（横断歩道・シェブロン誘導標識：CCW 巻で +Z が正面）。
+ */
+function createRoundedRectShape(
+  width: number,
+  height: number,
+  radius: number,
+): THREE.Shape {
+  const hw = width * 0.5;
+  const hh = height * 0.5;
+  const r = Math.min(radius, hw * 0.45, hh * 0.45);
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw + r, -hh);
+  shape.lineTo(hw - r, -hh);
+  shape.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  shape.lineTo(hw, hh - r);
+  shape.quadraticCurveTo(hw, hh, hw - r, hh);
+  shape.lineTo(-hw + r, hh);
+  shape.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  shape.lineTo(-hw, -hh + r);
+  shape.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+  shape.closePath();
+  return shape;
+}
+
+/**
+ * ShapeGeometry / ExtrudeGeometry の生 XY 座標 UV を [0, 1] へ正規化する。
+ */
+function normalizeShapeUvs(
+  geo: THREE.BufferGeometry,
+  halfW: number,
+  halfH: number,
+): void {
+  const pos = geo.getAttribute('position');
+  const uv = geo.getAttribute('uv');
+  if (!pos || !uv) return;
+  const invW = 1 / (halfW * 2);
+  const invH = 1 / (halfH * 2);
+  for (let i = 0; i < pos.count; i += 1) {
+    const u = (pos.getX(i) + halfW) * invW;
+    const v = (pos.getY(i) + halfH) * invH;
+    uv.setXY(i, u, v);
+  }
+  uv.needsUpdate = true;
+}
+
+function createShapedSignFrontGeometry(
+  shape: THREE.Shape,
+  halfW: number,
+  halfH: number,
+): THREE.BufferGeometry {
+  const geo = new THREE.ShapeGeometry(shape, 8);
+  normalizeShapeUvs(geo, halfW, halfH);
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * 形状別の裏面アルミ板＋補強リブ＋Uボルト支柱取付金具を 1 ジオメトリへ結合する。
+ */
+function createShapedSignBackplateGeometry(
+  shape: THREE.Shape,
+  halfW: number,
+  halfH: number,
+  clampYs: readonly number[],
+): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+
+  // 1. アルミ押出板（厚さ 16mm、中心 z=0 -> z ∈ [-0.008, +0.008]）
+  const plate = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.016,
+    bevelEnabled: false,
+    curveSegments: 8,
+  });
+  plate.translate(0, 0, -0.008);
+  normalizeShapeUvs(plate, halfW, halfH);
+  parts.push(plate);
+
+  // 2. 裏面水平補強リブ＆Uボルト支柱取付クランプ（支柱中心 z = -0.052 を抱き込む）
+  for (const cy of clampYs) {
+    const ribW = Math.min(halfW * 1.15, 0.34);
+    const rib = new THREE.BoxGeometry(ribW, 0.036, 0.018);
+    rib.translate(0, cy, -0.017);
+    parts.push(rib);
+
+    const clampBlock = new THREE.BoxGeometry(0.105, 0.044, 0.045);
+    clampBlock.translate(0, cy, -0.034);
+    parts.push(clampBlock);
+
+    const clampBand = new THREE.CylinderGeometry(0.046, 0.046, 0.038, 10);
+    clampBand.translate(0, cy, -0.052);
+    parts.push(clampBand);
+  }
+
+  return mergeSimpleGeometries(parts, true);
+}
+
+function traceCanvasRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
 }

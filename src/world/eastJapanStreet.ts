@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { getGltfLoader } from '../engine/loaders';
 import { CITY_METRICS, type CollisionWorld } from './collisionWorld';
 import {
+  buildGuardrailInstancedMeshes,
+  type GuardrailSegmentSpec,
+} from './infraGeometry';
+import {
   isSharedPbrTexture,
   type SharedPbrTexturePack,
 } from './sharedPbrTextures';
@@ -72,7 +76,6 @@ const EAST_JAPAN_STREET_GLB_URL =
 const UNLIT_COLOR = new THREE.Color(0x000000);
 const WARM_STOREFRONT_EMISSIVE = new THREE.Color(0xffbe72);
 const WARM_OLD_BUILDING_EMISSIVE = new THREE.Color(0xffc784);
-const LAMP_GLOW_COLOR = new THREE.Color(0xffe6b3);
 const LANTERN_RED_EMISSIVE = new THREE.Color(0xff5a36);
 const LANTERN_WARM_EMISSIVE = new THREE.Color(0xffd288);
 const SIGN_GLOW_COLOR = new THREE.Color(0xffe9bf);
@@ -237,12 +240,9 @@ export function buildEastJapanStreet(
     pavementMaterial,
     trackGeo,
     trackMat,
-    trackTex,
     ownedInstancedMeshes,
     registerCollider,
     trackEmissive,
-    nightOnlyObjects,
-    nightOpacityMats,
     options.sharedPbr,
   );
 
@@ -711,7 +711,6 @@ function buildEastConnectorAndFrontage(
   pavementMaterial: THREE.MeshStandardMaterial,
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
   trackMat: <T extends THREE.Material>(m: T) => T,
-  trackTex: <T extends THREE.Texture>(t: T) => T,
   ownedInstancedMeshes: THREE.InstancedMesh[],
   registerCollider: (
     id: string,
@@ -729,8 +728,6 @@ function buildEastConnectorAndFrontage(
     dayIntensity: number,
     nightIntensity: number,
   ) => void,
-  nightOnlyObjects: THREE.Object3D[],
-  nightOpacityMats: Array<{ mat: THREE.Material; maxOpacity: number }>,
   sharedPbr?: SharedPbrTexturePack,
 ): void {
   const m = CITY_METRICS.eastJapanStreet;
@@ -868,59 +865,24 @@ function buildEastConnectorAndFrontage(
   parent.add(cwInst);
 
   // 1-E. 接続アプローチ用ガードレール（X = +147.8 .. +155.4、西側連絡通り X=+157.25 の手前まで）
-  const railMetalMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xd4dae0,
-      roughness: 0.42,
-      metalness: 0.65,
-    }),
-  );
-  const railPostMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x646e78,
-      roughness: 0.55,
-      metalness: 0.58,
-    }),
-  );
-  const reflectorMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xffc83d,
-      roughness: 0.3,
-      metalness: 0.1,
-      emissive: UNLIT_COLOR.clone(),
-      emissiveIntensity: 0,
-    }),
-  );
-  trackEmissive(reflectorMat, REFLECTOR_EMISSIVE, 0.05, 0.85);
-
+  // PHASE 5-G4c: W型波型断面＋丸み袖ビーム＋共有PBR InstancedMesh (4DC, castShadow=false)、既存 OBB 完全維持
   const railLen = 7.6; // X = +147.8 .. +155.4
   const railMidX = 151.6;
-  const railBeamGeo = trackGeo(new THREE.BoxGeometry(railLen, 0.26, 0.08));
-  const railPostGeo = trackGeo(new THREE.BoxGeometry(0.09, 0.72, 0.09));
-  const reflectorGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.1, 0.04));
+  const eastRailSegments: GuardrailSegmentSpec[] = [];
 
   for (const side of [-1, 1] as const) {
     const rz = side * 6.05;
-    const beam = new THREE.Mesh(railBeamGeo, railMetalMat);
-    beam.position.set(railMidX, 0.54, rz);
-    beam.castShadow = false;
-    beam.receiveShadow = true;
-    parent.add(beam);
-
-    for (let k = 0; k < 4; k += 1) {
-      const px = 148.0 + k * 2.4;
-      const post = new THREE.Mesh(railPostGeo, railPostMat);
-      post.position.set(px, 0.36, rz);
-      post.castShadow = false;
-      post.receiveShadow = true;
-      parent.add(post);
-
-      const refl = new THREE.Mesh(reflectorGeo, reflectorMat);
-      refl.position.set(px, 0.62, rz - side * 0.055);
-      refl.castShadow = false;
-      parent.add(refl);
-    }
-
+    eastRailSegments.push({
+      x0: 147.8,
+      y0: 0,
+      z0: rz,
+      x1: 155.4,
+      y1: 0,
+      z1: rz,
+      postSpacing: 2.5,
+      hasReflector: true,
+      reflectorStep: 1,
+    });
     registerCollider(
       side < 0 ? 'ejs_conn_guardrail_n' : 'ejs_conn_guardrail_s',
       railMidX,
@@ -933,83 +895,26 @@ function buildEastConnectorAndFrontage(
     );
   }
 
+  const eastGuardrails = buildGuardrailInstancedMeshes(
+    parent,
+    eastRailSegments,
+    sharedPbr,
+    trackGeo,
+    trackMat,
+    ownedInstancedMeshes,
+    {
+      namePrefix: 'EastConnGuardrail',
+      postColorHex: 0x76808b,
+    },
+  );
+  trackEmissive(eastGuardrails.reflectorMat, REFLECTOR_EMISSIVE, 0.05, 0.85);
+
   // 1-F. 接続アプローチ街灯2基（X = +153.5, Z = ±6.75）
-  const poleMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x5c646d,
-      roughness: 0.44,
-      metalness: 0.68,
-    }),
-  );
-  const lampLensMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xe6edf4,
-      emissive: UNLIT_COLOR.clone(),
-      emissiveIntensity: 0,
-      roughness: 0.25,
-      metalness: 0.05,
-    }),
-  );
-  trackEmissive(lampLensMat, LAMP_GLOW_COLOR, 0.0, 2.2);
-
-  const poolTex = trackTex(
-    createRadialGlowTexture(
-      128,
-      'rgba(255, 224, 168, 0.72)',
-      'rgba(255, 196, 118, 0.25)',
-      'rgba(255, 165, 80, 0.0)',
-    ),
-  );
-  const connPoolMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      map: poolTex,
-      color: 0xffd596,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    }),
-  );
-  nightOpacityMats.push({ mat: connPoolMat, maxOpacity: 0.42 });
-
-  const lampPoleGeo = trackGeo(new THREE.CylinderGeometry(0.07, 0.1, 6.2, 8));
-  const lampArmGeo = trackGeo(new THREE.CylinderGeometry(0.04, 0.05, 1.8, 6));
-  const lampHeadGeo = trackGeo(new THREE.BoxGeometry(0.32, 0.12, 0.7));
-  const poolPlaneGeo = trackGeo(new THREE.PlaneGeometry(11.5, 11.5));
-  poolPlaneGeo.rotateX(-Math.PI / 2);
-
+  // PHASE 5-G4c: 描画は StreetLightSystem の全38基統合 InstancedMesh (4DC) へ一元化し、
+  // ここでは既存 OBB コライダー登録のみをそのまま維持する。
   for (const side of [-1, 1] as const) {
     const lx = 153.5;
     const lz = side * 6.75;
-    const grp = new THREE.Group();
-    grp.position.set(lx, 0, lz);
-
-    const pole = new THREE.Mesh(lampPoleGeo, poleMat);
-    pole.position.y = 3.1;
-    pole.castShadow = false;
-    grp.add(pole);
-
-    const arm = new THREE.Mesh(lampArmGeo, poleMat);
-    arm.rotation.x = Math.PI / 2;
-    arm.position.set(0, 6.05, -side * 0.85);
-    arm.castShadow = false;
-    grp.add(arm);
-
-    const head = new THREE.Mesh(lampHeadGeo, lampLensMat);
-    head.position.set(0, 5.98, -side * 1.65);
-    head.castShadow = false;
-    grp.add(head);
-
-    const pool = new THREE.Mesh(poolPlaneGeo, connPoolMat);
-    pool.position.set(0, 0.024, -side * 1.9);
-    pool.visible = false;
-    nightOnlyObjects.push(pool);
-    grp.add(pool);
-
-    parent.add(grp);
     registerCollider(
       side < 0 ? 'ejs_conn_lamp_n' : 'ejs_conn_lamp_s',
       lx,

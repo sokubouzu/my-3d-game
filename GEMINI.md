@@ -50,6 +50,7 @@
 - **ポストプロセス**: SSR・SSAO・被写界深度（DoF）は初期状態で無効とする。
 - **3エリア横断 PBR 質感・色調統一（PHASE 5-G4a 基準）**: 非金属 GLB の `metalness` 正規化・建物/路面 `roughness` 適正化・`envMapIntensity`（`0.75〜0.90` 目安）統一は必ず天候システム登録（`WeatherController`）より前に完了させ、手続き型 PBR テクスチャ（`256px〜512px`）は `src/world/sharedPbrTextures.ts` で複数マテリアル間共有とし、`castShadow` および不要なドローコールを増やさない。
 - **ベイク接地影＆路面・歩道ディテール（PHASE 5-G4b 基準）**: 接地影（AOデカール）・L字側溝＋グレーチング・日本式マンホール・黄色点字ブロックはすべて `src/world/groundDetails.ts` の純粋な視覚レイヤー（コライダーなし・`castShadow = false`）として `InstancedMesh` バッチ化（計 6 DC 以下・追加 VRAM 2MB 以下・128px〜512px 手続き型テクスチャ共有）し、`polygonOffset` と既存路面/道路標示と干渉しない Y 階層設計で Z ファイティングを防止する。AO デカールは `MeshBasicMaterial`（`depthWrite: false`, `transparent: true`）かつ昼/夕/夜・雨天連動の控えめな透過度で黒潰れ・白浮きを防ぐ。
+- **道路インフラ PBR ＆ シルエット最適化（PHASE 5-G4c 基準）**: 街灯（38基）・交差点信号機（4基12灯器）・W型波型ガードレール（131ラン）・実形状道路標識（32基）・店舗看板（10基）は、`src/world/sharedPbrTextures.ts` の共有 512px 亜鉛メッキ鋼/塗装金属 PBR および 512px W型波型ガードレール PBR と `src/world/infraGeometry.ts` の共通ジオメトリ／`InstancedMesh` バッチ化を適用し、`castShadow = false`・既存 OBB コライダー・信号制御・夜間発光・5-G4b 接地影を完全維持しつつドローコールを大幅削減する（追加 VRAM 正味 3MB 以下）。
 
 ---
 

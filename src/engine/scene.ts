@@ -316,11 +316,19 @@ export function startGameEngine(
   const allVehicleObstacles: TrafficObstacle[] = [];
   const tempVehiclePos = new THREE.Vector3();
 
-  // 3-B: 日本式交差点信号機（4隅設置・青/黄/赤サイクル制御）
-  const trafficLights = new TrafficLightController(scene, collisionWorld);
+  // PHASE 5-G4a / 5-G4c: 3エリア横断共有 PBR テクスチャパック（建築/地面/道路標示＋亜鉛メッキ鋼/ガードレール波型PBR）
+  const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
+  const sharedPbr = createSharedPbrTextures(maxAnisotropy);
 
-  // 3-G: 街灯システム（14基＋中央交差点代表光源1基、castShadow=false）
-  const streetLights = new StreetLightSystem(scene, collisionWorld);
+  // 3-B / 5-G4c: 日本式交差点信号機（4隅設置・青/黄/赤サイクル制御・LEDドット＆人型ピクト＆交差点名プレート）
+  const trafficLights = new TrafficLightController(
+    scene,
+    collisionWorld,
+    sharedPbr,
+  );
+
+  // 3-G / 5-G4c: 街灯システム（計38基統合 InstancedMesh 4DC ＋ 中央交差点代表光源1基、castShadow=false）
+  const streetLights = new StreetLightSystem(scene, collisionWorld, sharedPbr);
 
   // 4-B: ゴールドコイン収集システム（38枚・InstancedMesh 2ドローコール）& タイムアタックシステム（8ゲート）
   const coinSystem = new CoinCollectibleSystem(scene, collisionWorld);
@@ -573,10 +581,6 @@ export function startGameEngine(
     });
   };
 
-  // PHASE 5-G4a: 3エリア横断共有 PBR テクスチャパック（512px建築法線・512px地面粗さ・512x128縁石・256px道路標示、合計~2.83MB VRAM）
-  const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
-  const sharedPbr = createSharedPbrTextures(maxAnisotropy);
-
   // 1-E: Poly Haven 1K PBR (asphalt_01 / concrete_pavement / HDRI) + 日本の街区地面・交差点
   const cityEnv = createCityEnvironment(
     scene,
@@ -692,6 +696,7 @@ export function startGameEngine(
       './assets/props/japanese_inspired_vending_machines.glb',
       'props',
     ),
+    sharedPbr,
   );
   // 5-G4b: ベイク接地影（AOデカール）＋L字側溝＋日本式マンホール＋黄色点字ブロック（5 DC / castShadow 0 / コライダー 0）
   groundDetails = buildGroundDetails(scene, maxAnisotropy, {

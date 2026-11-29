@@ -1,14 +1,24 @@
 import * as THREE from 'three';
 import { CITY_METRICS, type CollisionWorld } from './collisionWorld';
+import {
+  applySharedMetalPbr,
+  mergeSimpleGeometries,
+} from './infraGeometry';
+import {
+  isSharedPbrTexture,
+  type SharedPbrTexturePack,
+} from './sharedPbrTextures';
 
 export interface StreetLightPlacement {
   id: string;
   x: number;
   z: number;
-  /** 設置地面高さ (内側歩道 0.12m / 外周道路 0m) */
+  /** 設置地面高さ (内側歩道 0.12m / 外周道路 0m / 西接続歩道スロープ) */
   baseY: number;
   /** アーム（+Xローカル方向）を車道中心へ向ける Y 軸回転 (rad) */
   yaw: number;
+  /** 既存エリア側でコライダー管理済みの接続アプローチ街灯は false */
+  skipCollider?: boolean;
 }
 
 const SW_Y = CITY_METRICS.sidewalkHeight;
@@ -22,9 +32,18 @@ const RING_CORNER_POST =
     Math.SQRT1_2;
 
 /**
+ * 西側新都心接続歩道（X=-146 Y=0.003 -> X=-166.2 Y=0.200）の厳密スロープ高さを算出する。
+ */
+function westConnectorSidewalkY(px: number): number {
+  const swXEast = -146.0;
+  const swXWest = CITY_METRICS.westNewTown.connectorEndX - 0.2;
+  const t = Math.max(0, Math.min(1, (swXEast - px) / (swXEast - swXWest)));
+  return 0.003 + (CITY_METRICS.westNewTown.sidewalkHeight - 0.003) * t;
+}
+
+/**
  * 内側市街地（14基・歩道 Y=0.12）＋ 外周道路ループ（20基・Y=0）の計34基の街灯。
- * 支柱・ベース・アーム・灯具・発光レンズ・路面ライトプールを InstancedMesh で一括描画し、
- * M1 iPad Air で 60FPS を維持したまま外周ループ夜間走行を美しく照らす。
+ * PHASE 5-G4b の接地影 (AOデカール) 単一ソースと完全一致させるため 34 基構成を維持する。
  */
 export const STREET_LIGHT_PLACEMENTS: readonly StreetLightPlacement[] = [
   // 内側市街地：北側通り (Z < 0)
@@ -73,15 +92,59 @@ export const STREET_LIGHT_PLACEMENTS: readonly StreetLightPlacement[] = [
   { id: 'street_light_rc_nw', x: -RING_CORNER_POST, z: -RING_CORNER_POST, baseY: 0, yaw: -Math.PI / 4 },
 ];
 
+/**
+ * PHASE 5-G4c: 東西接続アプローチ街灯4基（西新都心接続2基＋東商店街接続2基）を
+ * StreetLightSystem の共有 InstancedMesh（4 DC）へ統合し、追加VRAMゼロで昼夜点灯・路面ライトプール・
+ * 512px亜鉛メッキ鋼PBR・LEDスリット灯具を全38基で完全統一する。
+ * ※ コライダーは既存 westNewTown.ts / eastJapanStreet.ts 側の登録をそのまま保護する。
+ */
+export const CONNECTOR_STREET_LIGHT_PLACEMENTS: readonly StreetLightPlacement[] = [
+  // 西側「新都心」接続アプローチ街灯2基 (X=-155.5, Z=±8.55)
+  {
+    id: 'wnt_conn_lamp_n',
+    x: -155.5,
+    z: -(CITY_METRICS.westNewTown.avenueHalfWidth + 1.05),
+    baseY: westConnectorSidewalkY(-155.5),
+    yaw: -Math.PI / 2,
+    skipCollider: true,
+  },
+  {
+    id: 'wnt_conn_lamp_s',
+    x: -155.5,
+    z: CITY_METRICS.westNewTown.avenueHalfWidth + 1.05,
+    baseY: westConnectorSidewalkY(-155.5),
+    yaw: Math.PI / 2,
+    skipCollider: true,
+  },
+  // 東側「日本商店街」接続アプローチ街灯2基 (X=+153.5, Z=±6.75)
+  {
+    id: 'ejs_conn_lamp_n',
+    x: 153.5,
+    z: -6.75,
+    baseY: 0,
+    yaw: -Math.PI / 2,
+    skipCollider: true,
+  },
+  {
+    id: 'ejs_conn_lamp_s',
+    x: 153.5,
+    z: 6.75,
+    baseY: 0,
+    yaw: Math.PI / 2,
+    skipCollider: true,
+  },
+];
+
 const LAMP_DAY_COLOR = new THREE.Color(0xdbe3eb);
 const LAMP_NIGHT_EMISSIVE = new THREE.Color(0xffdfa6);
 const LAMP_UNLIT_EMISSIVE = new THREE.Color(0x000000);
 
 /**
- * 3-G / 4-A: M1 iPad Air 60FPS 維持設計の街灯（ストリートライト）システム。
- * - 内側14基＋外周20基（計34基）を InstancedMesh で一括描画。
- * - 街灯ごとの PointLight 大量配置を避け、中央交差点の代表光源1基（castShadow = false）
- *   ＋ 発光マテリアル ＋ 加算ブレンドハロー＆Instanced路面ライトプールで夜道を演出する。
+ * 3-G / 4-A / PHASE 5-G4c: M1 iPad Air 60FPS 維持設計の街灯（ストリートライト）システム。
+ * - 内側14基＋外周20基＋東西接続アプローチ4基（計38基）をわずか 4 InstancedMesh (4 DC) で一括描画。
+ * - 共有512px亜鉛メッキ鋼PBR・根元アンカーフランジ/点検口ディテール・ヒートシンク付きLED灯具・
+ *   256x64 LEDスリット配列テクスチャを適用（castShadow = false）。
+ * - 中央交差点の代表光源1基（castShadow = false）＋発光マテリアル＋加算ハロー＆路面ライトプールで夜道を演出。
  */
 export class StreetLightSystem {
   private readonly scene: THREE.Scene;
@@ -91,6 +154,7 @@ export class StreetLightSystem {
   private readonly geometries: THREE.BufferGeometry[] = [];
   private readonly materials: THREE.Material[] = [];
   private readonly textures: THREE.Texture[] = [];
+  private readonly instancedMeshes: THREE.InstancedMesh[] = [];
   private readonly colliderIds: string[] = [];
 
   private readonly lampLensMat: THREE.MeshStandardMaterial;
@@ -104,28 +168,48 @@ export class StreetLightSystem {
 
   private lastNightFactor = -1;
 
-  constructor(scene: THREE.Scene, collisionWorld: CollisionWorld) {
+  constructor(
+    scene: THREE.Scene,
+    collisionWorld: CollisionWorld,
+    sharedPbr?: SharedPbrTexturePack,
+  ) {
     this.scene = scene;
     this.collisionWorld = collisionWorld;
     this.root = new THREE.Group();
     this.root.name = 'JapaneseStreetLights';
 
-    const poleMat = new THREE.MeshStandardMaterial({
-      color: 0x5c646d,
-      roughness: 0.44,
-      metalness: 0.68,
-    });
-    const housingMat = new THREE.MeshStandardMaterial({
-      color: 0x3b4148,
-      roughness: 0.5,
-      metalness: 0.52,
-    });
+    const poleMat = applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0x67707a,
+        roughness: sharedPbr ? 0.92 : 0.44,
+        metalness: 0.72,
+      }),
+      sharedPbr,
+      0.48,
+      0.88,
+    );
+    const housingMat = applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0x3f464e,
+        roughness: sharedPbr ? 0.94 : 0.5,
+        metalness: 0.56,
+      }),
+      sharedPbr,
+      0.34,
+      0.84,
+    );
+
+    // 5-G4c: LED灯具下面のスリット配列テクスチャ (256x64)
+    const ledSlitTex = createStreetLampLedSlitTexture(256, 64);
     this.lampLensMat = new THREE.MeshStandardMaterial({
       color: LAMP_DAY_COLOR.clone(),
+      map: ledSlitTex,
       emissive: LAMP_UNLIT_EMISSIVE.clone(),
+      emissiveMap: ledSlitTex,
       emissiveIntensity: 0,
-      roughness: 0.25,
-      metalness: 0.05,
+      roughness: 0.24,
+      metalness: 0.08,
+      envMapIntensity: 0.88,
     });
 
     const haloTex = createRadialGlowTexture(
@@ -140,7 +224,7 @@ export class StreetLightSystem {
       'rgba(255, 196, 118, 0.25)',
       'rgba(255, 165, 80, 0.0)',
     );
-    this.textures.push(haloTex, poolTex);
+    this.textures.push(ledSlitTex, haloTex, poolTex);
 
     this.haloSpriteMat = new THREE.SpriteMaterial({
       map: haloTex,
@@ -173,69 +257,83 @@ export class StreetLightSystem {
     );
 
     const poleH = 5.6;
-    const poleGeo = new THREE.CylinderGeometry(0.06, 0.095, poleH, 8);
-    const baseGeo = new THREE.CylinderGeometry(0.14, 0.17, 0.24, 8);
-    const armGeo = new THREE.CylinderGeometry(0.038, 0.048, 1.75, 6);
-    const headGeo = new THREE.BoxGeometry(0.62, 0.1, 0.28);
-    const lensGeo = new THREE.PlaneGeometry(0.52, 0.22);
+
+    // 1. 支柱＋根元アンカーフランジ＆ボルト＋点検カバー＋アーム＋取付ガセットを 1 ジオメトリへ統合 (1 DC)
+    const poleAssemblyGeo = createStreetLampPoleAssemblyGeometry(poleH);
+    // 2. ヒートシンクフィン付き日本式薄型LED灯具フード (1 DC)
+    const headGeo = createStreetLampHeadGeometry();
+    // 3. 発光LEDスリット下面パネル (1 DC)
+    const lensGeo = new THREE.PlaneGeometry(0.54, 0.23);
     lensGeo.rotateX(Math.PI / 2);
-    const poolGeo = new THREE.PlaneGeometry(7.6, 7.6);
+    // 4. 路面ライトプール (1 DC)
+    const poolGeo = new THREE.PlaneGeometry(7.8, 7.8);
     poolGeo.rotateX(-Math.PI / 2);
 
-    this.geometries.push(poleGeo, baseGeo, armGeo, headGeo, lensGeo, poolGeo);
+    this.geometries.push(poleAssemblyGeo, headGeo, lensGeo, poolGeo);
 
-    const count = STREET_LIGHT_PLACEMENTS.length;
-    const poleInst = new THREE.InstancedMesh(poleGeo, poleMat, count);
-    const baseInst = new THREE.InstancedMesh(baseGeo, poleMat, count);
-    const armInst = new THREE.InstancedMesh(armGeo, poleMat, count);
+    const allPlacements: readonly StreetLightPlacement[] = [
+      ...STREET_LIGHT_PLACEMENTS,
+      ...CONNECTOR_STREET_LIGHT_PLACEMENTS,
+    ];
+    const count = allPlacements.length; // 34 + 4 = 38 基
+
+    const poleAssemblyInst = new THREE.InstancedMesh(
+      poleAssemblyGeo,
+      poleMat,
+      count,
+    );
+    poleAssemblyInst.name = 'StreetLampPolesAndArms';
+    poleAssemblyInst.castShadow = false;
+    poleAssemblyInst.receiveShadow = true;
+    poleAssemblyInst.frustumCulled = false;
+
     const headInst = new THREE.InstancedMesh(headGeo, housingMat, count);
+    headInst.name = 'StreetLampLedHeads';
+    headInst.castShadow = false;
+    headInst.receiveShadow = true;
+    headInst.frustumCulled = false;
+
     const lensInst = new THREE.InstancedMesh(lensGeo, this.lampLensMat, count);
+    lensInst.name = 'StreetLampLedLenses';
+    lensInst.castShadow = false;
+    lensInst.receiveShadow = false;
+    lensInst.frustumCulled = false;
+
     this.groundPoolInst = new THREE.InstancedMesh(
       poolGeo,
       this.groundPoolMat,
       count,
     );
+    this.groundPoolInst.name = 'StreetLampGroundPools';
+    this.groundPoolInst.castShadow = false;
+    this.groundPoolInst.receiveShadow = false;
+    this.groundPoolInst.frustumCulled = false;
     this.groundPoolInst.visible = false;
+
+    this.instancedMeshes.push(
+      poleAssemblyInst,
+      headInst,
+      lensInst,
+      this.groundPoolInst,
+    );
 
     const dummy = new THREE.Object3D();
     const yAxis = new THREE.Vector3(0, 1, 0);
-    const zAxis = new THREE.Vector3(0, 0, 1);
     const baseQuat = new THREE.Quaternion();
-    const armTiltQuat = new THREE.Quaternion().setFromAxisAngle(
-      zAxis,
-      -Math.PI * 0.43,
-    );
     const localOffset = new THREE.Vector3();
 
     for (let i = 0; i < count; i += 1) {
-      const spec = STREET_LIGHT_PLACEMENTS[i];
+      const spec = allPlacements[i];
       baseQuat.setFromAxisAngle(yAxis, spec.yaw);
 
-      // 支柱
-      dummy.position.set(spec.x, spec.baseY + poleH * 0.5, spec.z);
+      // 支柱＋根元フランジ＋アーム一式（ローカル Y=0 が接地底面）
+      dummy.position.set(spec.x, spec.baseY, spec.z);
       dummy.quaternion.copy(baseQuat);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      poleInst.setMatrixAt(i, dummy.matrix);
+      poleAssemblyInst.setMatrixAt(i, dummy.matrix);
 
-      // ベース
-      dummy.position.set(spec.x, spec.baseY + 0.12, spec.z);
-      dummy.quaternion.copy(baseQuat);
-      dummy.updateMatrix();
-      baseInst.setMatrixAt(i, dummy.matrix);
-
-      // アーム
-      localOffset.set(0.82, poleH + 0.16, 0).applyQuaternion(baseQuat);
-      dummy.position.set(
-        spec.x + localOffset.x,
-        spec.baseY + localOffset.y,
-        spec.z + localOffset.z,
-      );
-      dummy.quaternion.copy(baseQuat).multiply(armTiltQuat);
-      dummy.updateMatrix();
-      armInst.setMatrixAt(i, dummy.matrix);
-
-      // 灯具フード
+      // LED 灯具フード（アーム先端）
       localOffset.set(1.66, poleH + 0.34, 0).applyQuaternion(baseQuat);
       dummy.position.set(
         spec.x + localOffset.x,
@@ -246,8 +344,8 @@ export class StreetLightSystem {
       dummy.updateMatrix();
       headInst.setMatrixAt(i, dummy.matrix);
 
-      // 発光ディフューザー
-      localOffset.set(1.66, poleH + 0.285, 0).applyQuaternion(baseQuat);
+      // LED 発光ディフューザー下面（灯具底面 poleH+0.306 の直下 4mm に面一配置）
+      localOffset.set(1.66, poleH + 0.302, 0).applyQuaternion(baseQuat);
       dummy.position.set(
         spec.x + localOffset.x,
         spec.baseY + localOffset.y,
@@ -257,7 +355,7 @@ export class StreetLightSystem {
       dummy.updateMatrix();
       lensInst.setMatrixAt(i, dummy.matrix);
 
-      // 疑似光彩ハロー（加算ブレンドスプライト）
+      // 疑似光彩ハロー（加算ブレンドスプライト・夜間のみ可視）
       localOffset.set(1.66, poleH + 0.24, 0).applyQuaternion(baseQuat);
       const halo = new THREE.Sprite(this.haloSpriteMat);
       halo.position.set(
@@ -281,31 +379,29 @@ export class StreetLightSystem {
       dummy.updateMatrix();
       this.groundPoolInst.setMatrixAt(i, dummy.matrix);
 
-      // 支柱の当たり判定登録
-      this.collisionWorld.upsertCollider(
-        spec.id,
-        spec.x,
-        spec.z,
-        0.26,
-        0.26,
-        0,
-        spec.baseY,
-        spec.baseY + poleH,
-      );
-      this.colliderIds.push(spec.id);
+      // 支柱の当たり判定登録（既存34基分を完全維持。接続4基は東西モジュール側で登録）
+      if (!spec.skipCollider) {
+        this.collisionWorld.upsertCollider(
+          spec.id,
+          spec.x,
+          spec.z,
+          0.26,
+          0.26,
+          0,
+          spec.baseY,
+          spec.baseY + poleH,
+        );
+        this.colliderIds.push(spec.id);
+      }
     }
 
-    poleInst.instanceMatrix.needsUpdate = true;
-    baseInst.instanceMatrix.needsUpdate = true;
-    armInst.instanceMatrix.needsUpdate = true;
+    poleAssemblyInst.instanceMatrix.needsUpdate = true;
     headInst.instanceMatrix.needsUpdate = true;
     lensInst.instanceMatrix.needsUpdate = true;
     this.groundPoolInst.instanceMatrix.needsUpdate = true;
 
     this.root.add(
-      poleInst,
-      baseInst,
-      armInst,
+      poleAssemblyInst,
       headInst,
       lensInst,
       this.groundPoolInst,
@@ -330,7 +426,7 @@ export class StreetLightSystem {
 
     if (isLit) {
       this.lampLensMat.emissive.copy(LAMP_NIGHT_EMISSIVE);
-      this.lampLensMat.emissiveIntensity = clamped * 1.9;
+      this.lampLensMat.emissiveIntensity = clamped * 2.05;
     } else {
       this.lampLensMat.emissive.copy(LAMP_UNLIT_EMISSIVE);
       this.lampLensMat.emissiveIntensity = 0;
@@ -353,14 +449,180 @@ export class StreetLightSystem {
     }
     this.colliderIds.length = 0;
     this.scene.remove(this.root);
+    for (const inst of this.instancedMeshes) inst.dispose();
+    this.instancedMeshes.length = 0;
     for (const geo of this.geometries) geo.dispose();
     for (const mat of this.materials) mat.dispose();
-    for (const tex of this.textures) tex.dispose();
+    for (const tex of this.textures) {
+      if (!isSharedPbrTexture(tex)) tex.dispose();
+    }
     this.geometries.length = 0;
     this.materials.length = 0;
     this.textures.length = 0;
     this.haloSprites.length = 0;
   }
+}
+
+/**
+ * 街灯の支柱・根元フランジ＆アンカーボルト・点検蓋・テーパーアーム・補強ガセットを
+ * 1 ジオメトリへ結合する（底面 Y=0、アームは +X 方向）。
+ */
+function createStreetLampPoleAssemblyGeometry(
+  poleH: number,
+): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+
+  // テーパー亜鉛メッキ鋼管支柱（10角）
+  const pole = new THREE.CylinderGeometry(0.058, 0.095, poleH, 10);
+  pole.translate(0, poleH * 0.5, 0);
+  parts.push(pole);
+
+  // 根元アンカーベースプレート（八角フランジ）
+  const anchorPlate = new THREE.CylinderGeometry(0.19, 0.205, 0.04, 8);
+  anchorPlate.translate(0, 0.02, 0);
+  parts.push(anchorPlate);
+
+  // 4本アンカーボルト頭
+  for (const [bx, bz] of [
+    [0.135, 0.135],
+    [-0.135, 0.135],
+    [0.135, -0.135],
+    [-0.135, -0.135],
+  ]) {
+    const bolt = new THREE.CylinderGeometry(0.018, 0.018, 0.045, 6);
+    bolt.translate(bx, 0.048, bz);
+    parts.push(bolt);
+  }
+
+  // テーパー根元補強カバー（日本式道路照明の根巻きカバー）
+  const baseCollar = new THREE.CylinderGeometry(0.115, 0.165, 0.24, 10);
+  baseCollar.translate(0, 0.15, 0);
+  parts.push(baseCollar);
+
+  // 安定器点検口プレート（地上 0.72m 付近の微細な張り出し蓋）
+  const hatch = new THREE.BoxGeometry(0.025, 0.3, 0.09);
+  hatch.translate(-0.088, 0.72, 0);
+  parts.push(hatch);
+
+  // 支柱頂部キャップ＋アーム取付カラー
+  const topCollar = new THREE.CylinderGeometry(0.072, 0.074, 0.16, 10);
+  topCollar.translate(0, poleH - 0.04, 0);
+  parts.push(topCollar);
+
+  const topCap = new THREE.CylinderGeometry(0.042, 0.072, 0.055, 10);
+  topCap.translate(0, poleH + 0.06, 0);
+  parts.push(topCap);
+
+  // 車道張り出しテーパーアーム（+X 方向、わずかな仰角）
+  const arm = new THREE.CylinderGeometry(0.036, 0.05, 1.75, 8);
+  arm.rotateZ(-Math.PI * 0.43);
+  arm.translate(0.82, poleH + 0.16, 0);
+  parts.push(arm);
+
+  // アーム根元ガセット補強リブ
+  const gusset = new THREE.BoxGeometry(0.26, 0.09, 0.032);
+  gusset.rotateZ(0.24);
+  gusset.translate(0.16, poleH - 0.02, 0);
+  parts.push(gusset);
+
+  return mergeSimpleGeometries(parts, true);
+}
+
+/**
+ * 日本式薄型 LED 街灯フード（コブラヘッド形状＋上面放熱ヒートシンクフィン＋後部ナックル）。
+ */
+function createStreetLampHeadGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+
+  // 主灯具本体（薄型テーパー）
+  const mainBody = new THREE.BoxGeometry(0.62, 0.078, 0.28);
+  mainBody.translate(0, 0.005, 0);
+  parts.push(mainBody);
+
+  // 上面カウル（流線型カバー）
+  const topCrown = new THREE.BoxGeometry(0.52, 0.034, 0.22);
+  topCrown.translate(-0.02, 0.052, 0);
+  parts.push(topCrown);
+
+  // 放熱ヒートシンクフィン 3本
+  for (const fz of [-0.07, 0, 0.07]) {
+    const fin = new THREE.BoxGeometry(0.42, 0.018, 0.018);
+    fin.translate(-0.03, 0.074, fz);
+    parts.push(fin);
+  }
+
+  // 後部アーム接続ナックル
+  const knuckle = new THREE.CylinderGeometry(0.044, 0.048, 0.14, 8);
+  knuckle.rotateZ(Math.PI / 2);
+  knuckle.translate(-0.34, -0.005, 0);
+  parts.push(knuckle);
+
+  return mergeSimpleGeometries(parts, true);
+}
+
+/**
+ * 5-G4c: LED 街灯下面の光学スリット・モジュール配列テクスチャ (256x64)。
+ * 昼間はアルミ放熱枠とレンズスリットが見え、夜間は emissiveMap により LED 配列が立体的に点灯する。
+ */
+function createStreetLampLedSlitTexture(
+  width: number,
+  height: number,
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    // 暗灰色のアルミガスケット枠
+    ctx.fillStyle = '#2c323a';
+    ctx.fillRect(0, 0, width, height);
+
+    // 内側リフレクター盤
+    ctx.fillStyle = '#5c6670';
+    ctx.fillRect(6, 5, width - 12, height - 10);
+
+    // 2行 × 6列の LED 光学レンズスリットモジュール
+    const cols = 6;
+    const rows = 2;
+    const padX = 12;
+    const padY = 9;
+    const gapX = 6;
+    const gapY = 6;
+    const cellW = (width - padX * 2 - gapX * (cols - 1)) / cols;
+    const cellH = (height - padY * 2 - gapY * (rows - 1)) / rows;
+
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const cx = padX + c * (cellW + gapX);
+        const cy = padY + r * (cellH + gapY);
+
+        // モジュール凹枠
+        ctx.fillStyle = '#39414a';
+        ctx.fillRect(cx - 1, cy - 1, cellW + 2, cellH + 2);
+
+        // 発光スリット本体（中央が明るいレンズグラデーション）
+        const grad = ctx.createLinearGradient(cx, cy, cx, cy + cellH);
+        grad.addColorStop(0.0, '#d8dee6');
+        grad.addColorStop(0.5, '#ffffff');
+        grad.addColorStop(1.0, '#d8dee6');
+        ctx.fillStyle = grad;
+        ctx.fillRect(cx + 1, cy + 1, cellW - 2, cellH - 2);
+
+        // モジュール内の 3 連マイクロレンズ区切りスリット
+        ctx.fillStyle = 'rgba(42, 48, 56, 0.42)';
+        const subW = (cellW - 2) / 3;
+        ctx.fillRect(cx + 1 + subW, cy + 1, 1.5, cellH - 2);
+        ctx.fillRect(cx + 1 + subW * 2, cy + 1, 1.5, cellH - 2);
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 2;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 export function createRadialGlowTexture(

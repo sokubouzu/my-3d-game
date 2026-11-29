@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.18.0",
-  "taskId": "5-G4b",
+  "schemaVersion": "1.19.0",
+  "taskId": "5-G4c",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 66,
@@ -444,6 +444,106 @@
           "breakdown": "110 warning dot (点状) instances + 172 guiding line (線状) instances switched in 1 InstancedMesh via InstancedBufferAttribute aTactileHalf",
           "textures": "256x256 RGBA8 JIS T 9251 dot/line atlas (0.333 MB w/ mip) + 256x256 RGBA8 normalMap (0.333 MB w/ mip) + 128x128 RG8 roughnessMap (0.042 MB w/ mip)",
           "placement": "Central 4 crosswalks + 4 corner lead-ins (Y=0.126), outer 4 T-junctions + rotary north + W/E connector crosswalks (Y=0.010), continuous station entrance -> west/north plaza promenade -> east north/south bus shelter boarding pads (Y=0.010)"
+        }
+      }
+    },
+    "roadInfra5G4c": {
+      "modules": [
+        "src/world/sharedPbrTextures.ts",
+        "src/world/infraGeometry.ts",
+        "src/traffic/trafficLights.ts",
+        "src/world/streetLights.ts",
+        "src/world/japaneseProps.ts",
+        "src/world/westNewTown.ts",
+        "src/world/eastJapanStreet.ts",
+        "src/engine/scene.ts"
+      ],
+      "additionalCastShadowCount": 0,
+      "additionalColliders": 0,
+      "drawCallsBefore": 264,
+      "drawCallsAfter": 56,
+      "drawCallsDelta": -208,
+      "estimatedNetVramBaseMB": 2.13,
+      "estimatedNetVramWithMipmapsMB": 2.83,
+      "sharedTexturesAdded": [
+        {
+          "name": "galvanizedMetalNormalMap",
+          "resolution": "512x512",
+          "format": "RGBA8 CanvasTexture",
+          "estimatedVramWithMipmapsMB": 1.333,
+          "sharedBy": ["streetLights", "trafficLights", "guardrailPosts", "roadSigns", "shopSigns"]
+        },
+        {
+          "name": "galvanizedMetalRoughnessMap",
+          "resolution": "512x512",
+          "format": "RG8 (WebGL2)",
+          "estimatedVramWithMipmapsMB": 0.667,
+          "sharedBy": ["streetLights", "trafficLights", "guardrailPosts", "roadSigns", "shopSigns"]
+        },
+        {
+          "name": "guardrailWaveColorMap",
+          "resolution": "512x128",
+          "format": "RGBA8 CanvasTexture",
+          "estimatedVramWithMipmapsMB": 0.333,
+          "sharedBy": ["japaneseProps", "westNewTown", "eastJapanStreet"]
+        },
+        {
+          "name": "guardrailWaveNormalMap",
+          "resolution": "512x64",
+          "format": "RGBA8 CanvasTexture",
+          "estimatedVramWithMipmapsMB": 0.167,
+          "sharedBy": ["japaneseProps", "westNewTown", "eastJapanStreet"]
+        },
+        {
+          "name": "guardrailWaveRoughnessMap",
+          "resolution": "512x64",
+          "format": "RG8 (WebGL2)",
+          "estimatedVramWithMipmapsMB": 0.083,
+          "sharedBy": ["japaneseProps", "westNewTown", "eastJapanStreet"]
+        },
+        {
+          "name": "trafficSignalAndStreetLampMaps",
+          "resolution": "3x 128x128 + 2x 256x64",
+          "format": "RGBA8 CanvasTexture",
+          "estimatedVramWithMipmapsMB": 0.417,
+          "note": "Vehicle LED dot matrix, pedestrian stop/walk pictograms, Sakura Chuo intersection plate, street lamp LED optical slit array; offset by -0.167 MB from removing 2 duplicate connector 128px glow textures"
+        }
+      ],
+      "infrastructureUpgrades": {
+        "guardrails": {
+          "totalRuns": 131,
+          "breakdown": "127 inner/outer ring runs + 2 west sloped connector runs + 2 east connector runs",
+          "drawCallsBefore": 43,
+          "drawCallsAfter": 12,
+          "details": "9-station extruded W-beam profile (36 tris) + InstancedBufferAttribute aBeamLen 2m splice tiling + rounded bullnose end sleeves on open ends + capped galvanized posts + amber disk delineators; all low OBB colliders preserved"
+        },
+        "trafficLights": {
+          "poles": 4,
+          "signalHeads": 12,
+          "drawCallsBefore": 92,
+          "drawCallsAfter": 19,
+          "details": "Shared 512px metal PBR on poles/arms/housings/visors/control boxes, 128px hexagonal LED dot matrix vehicle lenses, 128px standing-red & walking-green LED pedestrian pictograms, 256x64 Sakura Chuo intersection name plates on all 4 arms; signal timing & AI traffic unchanged"
+        },
+        "streetLights": {
+          "totalPoles": 38,
+          "breakdown": "34 inner/outer ring + 2 west connector + 2 east connector unified into StreetLightSystem (existing 4 G2 StreetLampDouble GLB landmarks retained separately)",
+          "drawCallsBefore": 20,
+          "drawCallsAfter": 4,
+          "details": "Merged tapered galvanized pole + octagonal bolted base flange + inspection hatch + arm, heatsink-fin LED cobra head, 256x64 LED optical slit underside texture, night halos & ground light pools synchronized; all 38 colliders & 5-G4b AO decals preserved"
+        },
+        "roadSigns": {
+          "totalSigns": 32,
+          "breakdown": "4 tomare (rounded inverted triangle), 8 speed40/speed60 (circular), 4 crosswalk (rounded square), 16 chevron (rounded rectangle)",
+          "drawCallsBefore": 65,
+          "drawCallsAfter": 10,
+          "details": "True physical silhouettes with extruded aluminum rear plates + stiffener ribs + U-bolt pole clamp brackets, shape-batched InstancedMesh, shared 512px metal PBR; chevron night glow & 32 OBB colliders preserved"
+        },
+        "shopSigns": {
+          "totalSigns": 10,
+          "breakdown": "6 pylon + 4 facade",
+          "drawCallsBefore": 44,
+          "drawCallsAfter": 11,
+          "details": "Shared 512px weathered painted-metal PBR, bolted pole flanges, cabinet weather overhang lips, subtle inner bezel weathering, InstancedMesh batched; night emissive & halos & colliders preserved"
         }
       }
     }
