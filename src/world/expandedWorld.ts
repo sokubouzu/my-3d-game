@@ -7,6 +7,16 @@ import {
   samplePeriodicNoise,
   type SharedPbrTexturePack,
 } from './sharedPbrTextures';
+import {
+  buildClassicalGlobeLamps,
+  buildDetailedClockTower,
+  buildDetailedParkFences,
+  buildDetailedPlazaBollards,
+  buildDetailedStationPavilion,
+  buildInstancedBusShelters,
+  createPlazaParkMaterials,
+  type FenceSegmentSpec,
+} from './plazaParkStructures';
 
 export interface ExpandedWorldHandle {
   group: THREE.Group;
@@ -76,17 +86,8 @@ export const EXPANDED_LAMP_PLACEMENTS: readonly ExpandedLampPlacement[] = [
   { x: 34, z: 86, surfaceY: 0.002 },
 ];
 
-interface FenceSegmentSpec {
-  id: string;
-  x0: number;
-  z0: number;
-  x1: number;
-  z1: number;
-}
-
-const WHITE_EMISSIVE = new THREE.Color(0xffffff);
 const WARM_LAMP_EMISSIVE = new THREE.Color(0xffe0a6);
-const STATION_GLASS_EMISSIVE = new THREE.Color(0xffdfa8);
+const STATION_CONCOURSE_EMISSIVE = new THREE.Color(0xfff4e0);
 const UNLIT_EMISSIVE = new THREE.Color(0x000000);
 
 /**
@@ -390,21 +391,9 @@ export function buildExpandedWorld(
   parkPlaza.receiveShadow = true;
   root.add(parkPlaza);
 
-  // 共有石材マテリアル（駅前ロータリー中央島縁石・時計塔・駅エントランス台座用）
-  const stoneMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xc9c6be,
-      roughness: 0.78,
-      metalness: 0.06,
-    }),
-  );
-  const darkStoneMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x7b8085,
-      roughness: 0.82,
-      metalness: 0.08,
-    }),
-  );
+  // PHASE 5-G4d: 共有石材・金属マテリアル（5-G4a 512px建築法線/粗さ ＋ 5-G4c 512px共有金属PBR を再利用・追加 VRAM 0）
+  const plazaMats = createPlazaParkMaterials(sharedPbr, trackMat);
+  const { stoneMat, steelDarkMat } = plazaMats;
 
   // PHASE 5-F1: さくら中央公園のリアル多段石造噴水（512px石質PBR・動的法線水面・流水アーチ・しぶきパーティクル・夜間水中ライト）
   const parkFountain = buildParkFountain(root, parkCx, parkCz, aniso);
@@ -426,7 +415,8 @@ export function buildExpandedWorld(
     { id: 'park_fence_e1', x0: 96, z0: -120, x1: 96, z1: -106 },
     { id: 'park_fence_e2', x0: 96, z0: -98, x1: 96, z1: -84 },
   ];
-  buildInstancedParkFences(root, parkFences, trackGeo, trackMat, addCollider);
+  // PHASE 5-G4d: 基礎コンクリート帯＋キャップ付支柱＋縦格子パネル（3 DC）
+  buildDetailedParkFences(root, parkFences, sharedPbr, trackGeo, trackMat, addCollider);
 
   // =========================================================================
   // 4. 駅前ロータリー風の広場エリア (中央駅南口ロータリー: center=(0, 104), Y = 0)
@@ -519,75 +509,16 @@ export function buildExpandedWorld(
   shrubRing.position.y = 0.55;
   islandGroup.add(shrubRing);
 
-  // 中央駅時計塔モニュメント（4面発光時計文字盤付き）
-  const steelDarkMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x2f3640,
-      roughness: 0.42,
-      metalness: 0.72,
-    }),
+  // PHASE 5-G4d: 中央駅時計塔モニュメント（LatheGeometry 段差石材台座・モールディング柱身・装飾時計枠・夜間微発光文字盤）
+  const clockFaceMat = buildDetailedClockTower(
+    islandGroup,
+    plazaMats,
+    sharedPbr,
+    aniso,
+    trackGeo,
+    trackMat,
+    trackTex,
   );
-  const steelSilverMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x9aa4b0,
-      roughness: 0.36,
-      metalness: 0.78,
-    }),
-  );
-  const clockFaceTex = trackTex(createClockFaceTexture());
-  const clockFaceMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      map: clockFaceTex,
-      emissiveMap: clockFaceTex,
-      emissive: WHITE_EMISSIVE.clone(),
-      emissiveIntensity: 0.1,
-      roughness: 0.28,
-      metalness: 0.05,
-    }),
-  );
-
-  const clockBase = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(1.45, 1.85, 0.85, 8)),
-    darkStoneMat,
-  );
-  clockBase.position.y = 0.65;
-  islandGroup.add(clockBase);
-
-  const clockShaft = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.46, 0.62, 5.1, 8)),
-    steelDarkMat,
-  );
-  clockShaft.position.y = 3.55;
-  islandGroup.add(clockShaft);
-
-  const clockHead = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.55, 1.55, 1.55)),
-    steelDarkMat,
-  );
-  clockHead.position.y = 6.55;
-  islandGroup.add(clockHead);
-
-  const clockDialGeo = trackGeo(new THREE.CircleGeometry(0.62, 24));
-  const dialOffsets: ReadonlyArray<[number, number, number]> = [
-    [0, 0.785, 0],
-    [0, -0.785, Math.PI],
-    [0.785, 0, Math.PI / 2],
-    [-0.785, 0, -Math.PI / 2],
-  ];
-  for (const [ox, oz, ry] of dialOffsets) {
-    const dial = new THREE.Mesh(clockDialGeo, clockFaceMat);
-    dial.position.set(ox, 6.55, oz);
-    dial.rotation.y = ry;
-    islandGroup.add(dial);
-  }
-
-  const clockCrown = new THREE.Mesh(
-    trackGeo(new THREE.ConeGeometry(1.18, 0.8, 4)),
-    steelSilverMat,
-  );
-  clockCrown.rotation.y = Math.PI / 4;
-  clockCrown.position.y = 7.72;
-  islandGroup.add(clockCrown);
   root.add(islandGroup);
 
   // ロータリー中央島の近似円形コリジョン（2つの45度回転OBBで八角形カバー）
@@ -603,94 +534,45 @@ export function buildExpandedWorld(
     2.2,
   );
 
-  // 駅前エントランスキャノピー（西側 x=-33, z=104、中央駅南口）
-  const stationSignTex = trackTex(createStationSignTexture());
-  const stationSignMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      map: stationSignTex,
-      emissiveMap: stationSignTex,
-      emissive: WHITE_EMISSIVE.clone(),
-      emissiveIntensity: 0.12,
-      roughness: 0.3,
-      metalness: 0.08,
-    }),
-  );
-  const stationGlassMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x6f98b8,
-      emissive: UNLIT_EMISSIVE.clone(),
-      emissiveIntensity: 0,
-      roughness: 0.18,
-      metalness: 0.35,
-    }),
-  );
-  const canopyGlassMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x9cc7e0,
-      roughness: 0.18,
-      metalness: 0.25,
-      transparent: true,
-      opacity: 0.62,
-    }),
-  );
-
-  buildStationEntrancePavilion(
+  // PHASE 5-G4d: 駅前エントランスキャノピー（西側 x=-33.5, z=104、中央駅南口：512pxコンコース奥行きガラス＋夜間内照）
+  const { stationGlassMat, stationSignMat } = buildDetailedStationPavilion(
     root,
     -33.5,
     rotC.z,
-    steelDarkMat,
-    steelSilverMat,
-    stoneMat,
-    stationGlassMat,
-    canopyGlassMat,
-    stationSignMat,
+    plazaMats,
+    aniso,
     trackGeo,
+    trackMat,
+    trackTex,
     addCollider,
   );
 
-  // 東側バス・タクシー乗降シェルター × 2基
-  const busSignTex = trackTex(createBusStopSignTexture());
-  const busSignMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      map: busSignTex,
-      emissiveMap: busSignTex,
-      emissive: WHITE_EMISSIVE.clone(),
-      emissiveIntensity: 0.08,
-      roughness: 0.35,
-      metalness: 0.05,
-    }),
-  );
-  buildBusShelter(
+  // PHASE 5-G4d: 東側バス・タクシー乗降シェルター × 2基（512px共有アトラス看板・InstancedMesh 4 DC）
+  const busSignMat = buildInstancedBusShelters(
     root,
-    'plaza_bus_shelter_n',
-    26.5,
-    95.5,
-    steelDarkMat,
-    canopyGlassMat,
-    busSignMat,
+    [
+      { id: 'plaza_bus_shelter_n', x: 26.5, z: 95.5 },
+      { id: 'plaza_bus_shelter_s', x: 26.5, z: 112.5 },
+    ],
+    plazaMats,
+    aniso,
     trackGeo,
-    addCollider,
-  );
-  buildBusShelter(
-    root,
-    'plaza_bus_shelter_s',
-    26.5,
-    112.5,
-    steelDarkMat,
-    canopyGlassMat,
-    busSignMat,
-    trackGeo,
+    trackMat,
+    trackTex,
     addCollider,
   );
 
-  // ロータリー広場ボラード（InstancedMesh）
-  buildInstancedPlazaBollards(
+  // PHASE 5-G4d: ロータリー広場ボラード（丸頭 LatheGeometry＋ヘアラインステンレス＆反射帯、InstancedMesh 1 DC）
+  buildDetailedPlazaBollards(
     root,
     rotC.x,
     rotC.z,
     rotOutR + 0.9,
-    steelSilverMat,
+    sharedPbr,
+    aniso,
     trackGeo,
+    trackMat,
+    trackTex,
     addCollider,
   );
 
@@ -739,45 +621,16 @@ export function buildExpandedWorld(
       fog: true,
     }),
   );
-  const lampHalos: THREE.Sprite[] = [];
-
-  const parkLampPoleGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.075, 3.2, 8));
-  const parkLampGlobeGeo = trackGeo(new THREE.SphereGeometry(0.24, 12, 10));
-  const poleInst = new THREE.InstancedMesh(
-    parkLampPoleGeo,
+  // PHASE 5-G4d: LatheGeometry 装飾ベース・首飾り・傘付きクラシカル街灯（2 DC 維持）
+  const lampHalos: THREE.Sprite[] = buildClassicalGlobeLamps(
+    root,
+    EXPANDED_LAMP_PLACEMENTS,
     steelDarkMat,
-    EXPANDED_LAMP_PLACEMENTS.length,
-  );
-  const globeInst = new THREE.InstancedMesh(
-    parkLampGlobeGeo,
     parkLampGlobeMat,
-    EXPANDED_LAMP_PLACEMENTS.length,
+    lampHaloMat,
+    trackGeo,
+    addCollider,
   );
-  const dummy = new THREE.Object3D();
-  for (let i = 0; i < EXPANDED_LAMP_PLACEMENTS.length; i += 1) {
-    const { x: lx, z: lz } = EXPANDED_LAMP_PLACEMENTS[i];
-    dummy.position.set(lx, 1.6, lz);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    poleInst.setMatrixAt(i, dummy.matrix);
-
-    dummy.position.set(lx, 3.35, lz);
-    dummy.updateMatrix();
-    globeInst.setMatrixAt(i, dummy.matrix);
-
-    const halo = new THREE.Sprite(lampHaloMat);
-    halo.position.set(lx, 3.35, lz);
-    halo.scale.set(2.1, 2.1, 1);
-    halo.visible = false;
-    root.add(halo);
-    lampHalos.push(halo);
-
-    addCollider(`park_plaza_lamp_${i}`, lx, lz, 0.24, 0.24, 0, 0, 3.5);
-  }
-  poleInst.instanceMatrix.needsUpdate = true;
-  globeInst.instanceMatrix.needsUpdate = true;
-  root.add(poleInst, globeInst);
 
   // =========================================================================
   // 7. 拡張エリアの代表光源 2基のみ（castShadow = false、M1 iPad Air 60FPS 維持）
@@ -803,8 +656,9 @@ export function buildExpandedWorld(
     if (isLit) {
       parkLampGlobeMat.emissive.copy(WARM_LAMP_EMISSIVE);
       parkLampGlobeMat.emissiveIntensity = clamped * 1.75;
-      stationGlassMat.emissive.copy(STATION_GLASS_EMISSIVE);
-      stationGlassMat.emissiveIntensity = clamped * 0.78;
+      // PHASE 5-G4d: コンコース内照は emissiveMap（室内照明・案内サイン・改札）で局所発光
+      stationGlassMat.emissive.copy(STATION_CONCOURSE_EMISSIVE);
+      stationGlassMat.emissiveIntensity = clamped * 1.15;
     } else {
       parkLampGlobeMat.emissive.copy(UNLIT_EMISSIVE);
       parkLampGlobeMat.emissiveIntensity = 0;
@@ -814,7 +668,7 @@ export function buildExpandedWorld(
 
     parkFountain.setNightFactor(clamped);
 
-    clockFaceMat.emissiveIntensity = 0.05 + clamped * 1.05;
+    clockFaceMat.emissiveIntensity = 0.04 + clamped * 0.72;
     stationSignMat.emissiveIntensity = 0.06 + clamped * 1.15;
     busSignMat.emissiveIntensity = 0.05 + clamped * 1.0;
 
@@ -1308,97 +1162,6 @@ function buildExpandedRoadMarkings(
   parent.add(yellowInst);
 }
 
-/** 都市公園の外周スチール柵 (InstancedMesh + 連続区間ごとの OBB コライダー) */
-function buildInstancedParkFences(
-  parent: THREE.Group,
-  segments: readonly FenceSegmentSpec[],
-  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
-  trackMat: <T extends THREE.Material>(m: T) => T,
-  addCollider: (
-    id: string,
-    cx: number,
-    cz: number,
-    width: number,
-    depth: number,
-    rotationY: number,
-    minY: number,
-    maxY: number,
-  ) => void,
-): void {
-  const fenceMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x3b444b,
-      roughness: 0.45,
-      metalness: 0.65,
-    }),
-  );
-
-  const postPositions: Array<{ x: number; z: number }> = [];
-  const railSpans: Array<{ x: number; z: number; len: number; ry: number }> = [];
-
-  for (const seg of segments) {
-    const dx = seg.x1 - seg.x0;
-    const dz = seg.z1 - seg.z0;
-    const len = Math.hypot(dx, dz);
-    const ry = Math.atan2(dx, dz);
-    const cx = (seg.x0 + seg.x1) * 0.5;
-    const cz = (seg.z0 + seg.z1) * 0.5;
-
-    railSpans.push({ x: cx, z: cz, len, ry });
-    addCollider(seg.id, cx, cz, 0.24, len, ry, 0, 0.96);
-
-    const postCount = Math.max(2, Math.round(len / 2.5) + 1);
-    for (let i = 0; i < postCount; i += 1) {
-      const t = i / (postCount - 1);
-      postPositions.push({
-        x: seg.x0 + dx * t,
-        z: seg.z0 + dz * t,
-      });
-    }
-  }
-
-  const postGeo = trackGeo(new THREE.CylinderGeometry(0.036, 0.04, 0.96, 6));
-  const railGeo = trackGeo(new THREE.BoxGeometry(0.055, 0.055, 1.0));
-
-  const postInst = new THREE.InstancedMesh(
-    postGeo,
-    fenceMat,
-    postPositions.length,
-  );
-  const railInst = new THREE.InstancedMesh(
-    railGeo,
-    fenceMat,
-    railSpans.length * 2,
-  );
-  postInst.frustumCulled = false;
-  railInst.frustumCulled = false;
-  const dummy = new THREE.Object3D();
-
-  for (let i = 0; i < postPositions.length; i += 1) {
-    dummy.position.set(postPositions[i].x, 0.48, postPositions[i].z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    postInst.setMatrixAt(i, dummy.matrix);
-  }
-  postInst.instanceMatrix.needsUpdate = true;
-
-  let railIdx = 0;
-  for (const r of railSpans) {
-    for (const h of [0.34, 0.88]) {
-      dummy.position.set(r.x, h, r.z);
-      dummy.rotation.set(0, r.ry, 0);
-      dummy.scale.set(1, 1, r.len);
-      dummy.updateMatrix();
-      railInst.setMatrixAt(railIdx, dummy.matrix);
-      railIdx += 1;
-    }
-  }
-  railInst.instanceMatrix.needsUpdate = true;
-
-  parent.add(postInst, railInst);
-}
-
 /** 公園・駅前広場の木製スラット＋鋳鉄フレームベンチ (InstancedMesh) */
 function buildInstancedBenches(
   parent: THREE.Group,
@@ -1486,257 +1249,6 @@ function buildInstancedBenches(
   slatInst.instanceMatrix.needsUpdate = true;
   legInst.instanceMatrix.needsUpdate = true;
   parent.add(slatInst, legInst);
-}
-
-/** 駅前ロータリー西側の現代的な駅エントランスキャノピー（中央駅南口） */
-function buildStationEntrancePavilion(
-  parent: THREE.Group,
-  cx: number,
-  cz: number,
-  steelDarkMat: THREE.Material,
-  steelSilverMat: THREE.Material,
-  stoneMat: THREE.Material,
-  stationGlassMat: THREE.Material,
-  canopyGlassMat: THREE.Material,
-  stationSignMat: THREE.Material,
-  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
-  addCollider: (
-    id: string,
-    cx: number,
-    cz: number,
-    width: number,
-    depth: number,
-    rotationY: number,
-    minY: number,
-    maxY: number,
-  ) => void,
-): void {
-  const g = new THREE.Group();
-  g.position.set(cx, 0, cz);
-
-  // 奥側ガラスコンコースファサード（幅 22m × 高さ 5.4m × 奥行 5.2m）
-  const plinth = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(5.4, 0.5, 22.4)),
-    stoneMat,
-  );
-  plinth.position.set(-2.2, 0.25, 0);
-  g.add(plinth);
-
-  const glassWall = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(4.8, 4.5, 21.4)),
-    stationGlassMat,
-  );
-  glassWall.position.set(-2.2, 2.75, 0);
-  g.add(glassWall);
-
-  // 縦マリオン（ガラス枠支柱）
-  const mullionGeo = trackGeo(new THREE.BoxGeometry(0.22, 4.6, 0.18));
-  for (let i = -4; i <= 4; i += 1) {
-    const m = new THREE.Mesh(mullionGeo, steelDarkMat);
-    m.position.set(0.22, 2.8, i * 2.55);
-    g.add(m);
-  }
-
-  // 張り出し大庇（キャノピーフレーム＋ガラス天窓）
-  const roofFrame = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(10.6, 0.36, 23.6)),
-    steelDarkMat,
-  );
-  roofFrame.position.set(0.3, 5.25, 0);
-  g.add(roofFrame);
-
-  const skylight = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(4.4, 0.08, 19.6)),
-    canopyGlassMat,
-  );
-  skylight.position.set(2.5, 5.45, 0);
-  g.add(skylight);
-
-  // 前方キャノピー支柱（5本の鋼管柱）
-  const colOffsets: readonly number[] = [-10.2, -5.1, 0, 5.1, 10.2];
-  const colGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 5.1, 10));
-  for (let i = 0; i < colOffsets.length; i += 1) {
-    const zOff = colOffsets[i];
-    const col = new THREE.Mesh(colGeo, steelSilverMat);
-    col.position.set(4.8, 2.55, zOff);
-    g.add(col);
-    // PHASE 5-QA: 前方キャノピー支柱のすり抜け防止 OBB コライダー（柱間の通路は開放維持）
-    addCollider(
-      `station_pavilion_col_${i}`,
-      cx + 4.8,
-      cz + zOff,
-      0.46,
-      0.46,
-      0,
-      0,
-      5.1,
-    );
-  }
-
-  // 駅名発光ファサード看板（"中央駅 CHUO STATION"）
-  const signBacking = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.28, 1.35, 11.4)),
-    steelDarkMat,
-  );
-  signBacking.position.set(5.45, 5.95, 0);
-  g.add(signBacking);
-
-  const signFace = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(11.0, 1.12)),
-    stationSignMat,
-  );
-  signFace.rotation.y = Math.PI / 2;
-  signFace.position.set(5.62, 5.95, 0);
-  g.add(signFace);
-
-  parent.add(g);
-
-  // コンコース建物本体のコリジョン（手前の柱間は歩けるように奥側を主コリジョン）
-  addCollider('station_pavilion_main', cx - 2.2, cz, 5.6, 22.6, 0, 0, 5.6);
-}
-
-/** 駅前ロータリー東側のバス・タクシー乗降シェルター */
-function buildBusShelter(
-  parent: THREE.Group,
-  id: string,
-  x: number,
-  z: number,
-  steelDarkMat: THREE.Material,
-  canopyGlassMat: THREE.Material,
-  busSignMat: THREE.Material,
-  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
-  addCollider: (
-    id: string,
-    cx: number,
-    cz: number,
-    width: number,
-    depth: number,
-    rotationY: number,
-    minY: number,
-    maxY: number,
-  ) => void,
-): void {
-  const g = new THREE.Group();
-  g.position.set(x, 0, z);
-
-  const postGeo = trackGeo(new THREE.CylinderGeometry(0.06, 0.065, 2.65, 8));
-  for (const pz of [-2.4, 2.4]) {
-    const p = new THREE.Mesh(postGeo, steelDarkMat);
-    p.position.set(0.8, 1.325, pz);
-    g.add(p);
-  }
-  const backGlass = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.08, 2.1, 4.7)),
-    canopyGlassMat,
-  );
-  backGlass.position.set(0.85, 1.25, 0);
-  g.add(backGlass);
-
-  const roof = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(2.3, 0.1, 5.4)),
-    steelDarkMat,
-  );
-  roof.position.set(-0.05, 2.68, 0);
-  g.add(roof);
-
-  // バス停ポール＆時刻表発光サイン
-  const pole = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.035, 0.04, 2.4, 8)),
-    steelDarkMat,
-  );
-  pole.position.set(-0.95, 1.2, -2.9);
-  g.add(pole);
-
-  const disc = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.28, 0.28, 0.06, 16)),
-    busSignMat,
-  );
-  disc.rotation.z = Math.PI / 2;
-  disc.position.set(-0.95, 2.35, -2.9);
-  g.add(disc);
-
-  parent.add(g);
-  addCollider(id, x + 0.75, z, 0.5, 5.2, 0, 0, 2.7);
-}
-
-/** 駅前ロータリー外周ボラード（InstancedMesh） */
-function buildInstancedPlazaBollards(
-  parent: THREE.Group,
-  cx: number,
-  cz: number,
-  radius: number,
-  metalMat: THREE.Material,
-  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
-  addCollider: (
-    id: string,
-    cx: number,
-    cz: number,
-    width: number,
-    depth: number,
-    rotationY: number,
-    minY: number,
-    maxY: number,
-  ) => void,
-): void {
-  const coords: Array<{ x: number; z: number }> = [];
-  // 東・西の歩道円弧（北・南の車道接続開口部＋駅エントランス/バス停前の東西歩行者出入口を開放）
-  const arcRanges: ReadonlyArray<[number, number]> = [
-    [-Math.PI * 0.34, -Math.PI * 0.09], // 東北側円弧
-    [Math.PI * 0.09, Math.PI * 0.34], // 東南側円弧
-    [Math.PI * 0.66, Math.PI * 0.91], // 西南側円弧
-    [Math.PI * 1.09, Math.PI * 1.34], // 西北側円弧
-  ];
-  for (const [aStart, aEnd] of arcRanges) {
-    const steps = 4;
-    for (let i = 0; i <= steps; i += 1) {
-      const a = aStart + ((aEnd - aStart) * i) / steps;
-      coords.push({
-        x: cx + Math.cos(a) * radius,
-        z: cz + Math.sin(a) * radius,
-      });
-    }
-  }
-
-  const geo = trackGeo(new THREE.CylinderGeometry(0.085, 0.095, 0.78, 8));
-  const inst = new THREE.InstancedMesh(geo, metalMat, coords.length);
-  const dummy = new THREE.Object3D();
-  for (let i = 0; i < coords.length; i += 1) {
-    dummy.position.set(coords[i].x, 0.39, coords[i].z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    inst.setMatrixAt(i, dummy.matrix);
-  }
-  inst.instanceMatrix.needsUpdate = true;
-  parent.add(inst);
-
-  // 各サブ弧を2本の低めコリジョンセグメントで近似（車両の広場乗り上げ防止しつつ歩行者出入口を確保）
-  for (let rIdx = 0; rIdx < arcRanges.length; rIdx += 1) {
-    const [aStart, aEnd] = arcRanges[rIdx];
-    const segs = 2;
-    for (let i = 0; i < segs; i += 1) {
-      const a0 = aStart + ((aEnd - aStart) * i) / segs;
-      const a1 = aStart + ((aEnd - aStart) * (i + 1)) / segs;
-      const x0 = cx + Math.cos(a0) * radius;
-      const z0 = cz + Math.sin(a0) * radius;
-      const x1 = cx + Math.cos(a1) * radius;
-      const z1 = cz + Math.sin(a1) * radius;
-      const mx = (x0 + x1) * 0.5;
-      const mz = (z0 + z1) * 0.5;
-      const len = Math.hypot(x1 - x0, z1 - z0);
-      const ry = Math.atan2(x1 - x0, z1 - z0);
-      addCollider(
-        `plaza_bollard_arc_${rIdx}_${i}`,
-        mx,
-        mz,
-        0.24,
-        len,
-        ry,
-        0,
-        0.8,
-      );
-    }
-  }
 }
 
 // ===========================================================================
@@ -1950,111 +1462,6 @@ function createPlazaTileTexture(
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
   tex.anisotropy = anisotropy;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function createClockFaceTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const c = size * 0.5;
-    ctx.fillStyle = '#f8f5ec';
-    ctx.beginPath();
-    ctx.arc(c, c, c - 4, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = 8;
-    ctx.stroke();
-
-    for (let i = 0; i < 12; i += 1) {
-      const a = (i / 12) * Math.PI * 2;
-      const inner = i % 3 === 0 ? c - 36 : c - 24;
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = i % 3 === 0 ? 6 : 3;
-      ctx.beginPath();
-      ctx.moveTo(c + Math.cos(a) * inner, c + Math.sin(a) * inner);
-      ctx.lineTo(c + Math.cos(a) * (c - 12), c + Math.sin(a) * (c - 12));
-      ctx.stroke();
-    }
-
-    // 10時10分の針
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 8;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(c, c);
-    ctx.lineTo(c - 44, c - 28);
-    ctx.stroke();
-
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(c, c);
-    ctx.lineTo(c + 58, c - 42);
-    ctx.stroke();
-
-    ctx.fillStyle = '#0f172a';
-    ctx.beginPath();
-    ctx.arc(c, c, 7, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function createStationSignTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = '#14294a';
-    ctx.fillRect(0, 0, 1024, 128);
-    // 駅カラーライン（JR風の緑＆シアン帯）
-    ctx.fillStyle = '#22c55e';
-    ctx.fillRect(0, 106, 1024, 22);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 58px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('中 央 駅  南 口    CHUO STATION', 512, 56);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function createBusStopSignTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const c = size * 0.5;
-    ctx.fillStyle = '#1d4ed8';
-    ctx.fillRect(0, 0, size, size);
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(c, c, 108, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#1d4ed8';
-    ctx.fillRect(16, c - 36, size - 32, 72);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 46px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('BUS', c, c);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;

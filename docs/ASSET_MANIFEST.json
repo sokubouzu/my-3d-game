@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.19.0",
-  "taskId": "5-G4c",
+  "schemaVersion": "1.20.0",
+  "taskId": "5-G4d",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 66,
@@ -546,6 +546,18 @@
           "details": "Shared 512px weathered painted-metal PBR, bolted pole flanges, cabinet weather overhang lips, subtle inner bezel weathering, InstancedMesh batched; night emissive & halos & colliders preserved"
         }
       }
+    },
+    "plazaPark5G4d": {
+      "module": "src/world/plazaParkStructures.ts",
+      "structures": ["stationEntranceCanopy x1", "clockTower x1", "busShelter x2", "classicalGlobeLamp x14", "parkFence x8 segments", "stainlessBollard x20"],
+      "textures": {"concourseGlassColor": "512x512", "concourseRoughness": "256x128", "concourseEmissive": "256x128", "stationSign": "512x128", "clockFace": "256x256", "busTimetableAtlas": "512x512", "bollardHairline": "256x512"},
+      "sharedPbrReused": ["archConcreteNormalMap", "groundSurfaceRoughnessMap", "curbColorMap", "galvanizedMetal*"],
+      "drawCalls": {"before": 44, "after": 20, "delta": -24},
+      "castShadowAdded": 0,
+      "collidersChanged": 0,
+      "netVramMB": 2.8,
+      "license": "procedural CanvasTexture (no external assets)",
+      "verificationRank": "B"
     }
   },
   "assets": {
