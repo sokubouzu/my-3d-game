@@ -905,7 +905,7 @@ export class VehicleController {
     // 5. 地面接地（車道 Y = 0 基準、歩道乗り上げ時も埋まり防止で滑らか追従）
     const targetGroundY = Math.max(
       0,
-      this.collisionWorld.getGroundHeight(pos.x, pos.z),
+      this.collisionWorld.getGroundHeight(pos.x, pos.z, { forVehicle: true }),
     );
     const yBlend = 1 - Math.exp(-14 * clampedDt);
     pos.y += (targetGroundY - pos.y) * yBlend;
@@ -1242,7 +1242,9 @@ export class VehicleController {
         const oilPos = this.computeOilLeakWorldPosition(this.oilPosScratch);
         const groundY = Math.max(
           0,
-          this.collisionWorld.getGroundHeight(oilPos.x, oilPos.z),
+          this.collisionWorld.getGroundHeight(oilPos.x, oilPos.z, {
+            forVehicle: true,
+          }),
         );
         const dropScale = isBike ? 0.46 : 0.7;
         effects.stampOilDrop(oilPos.x, groundY, oilPos.z, dropScale, false);
@@ -1311,7 +1313,9 @@ export class VehicleController {
         const pos = this.vehicle.root.position;
         const groundY = Math.max(
           0,
-          this.collisionWorld.getGroundHeight(pos.x, pos.z),
+          this.collisionWorld.getGroundHeight(pos.x, pos.z, {
+            forVehicle: true,
+          }),
         );
         this.hp = 0;
         this.damageState = 'wrecked';

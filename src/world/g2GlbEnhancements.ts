@@ -609,7 +609,8 @@ export function buildG2GlbEnhancements(
             holder.rotation.y = spot.yaw;
             holder.add(inst);
             root.add(holder);
-            registerCollider(spot.id, spot.x, spot.z, 0.7, 0.7, spot.yaw, 0, 7.4);
+            // PHASE 5-FIX4b: 駅前ゲート等の大型ダブル街灯支柱 OBB を実寸支柱径に合わせ 0.70m -> 0.38m へ適正化
+            registerCollider(spot.id, spot.x, spot.z, 0.38, 0.38, spot.yaw, 0, 7.4);
           }
         }
       }

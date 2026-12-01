@@ -591,7 +591,30 @@ export function buildJapaneseStreetProps(
     root.add(halo);
     nightGlowMeshes.push(halo);
 
-    addCollider(s.id, s.x, s.z, 4.4, 0.36, s.yaw, s.baseY, s.baseY + 3.9);
+    // PHASE 5-FIX4b: 2本脚ファサード看板（脚間隔 4.0m・上部看板下端 Y=2.93m）の横長1枚OBBを廃止し、
+    // 左右の脚柱（実寸径 0.17〜0.35m）ごとに個別コライダー（0.30m × 0.30m）へ分割して脚間（有効幅 3.70m）を通行可能化
+    const cosY = Math.cos(s.yaw);
+    const sinY = Math.sin(s.yaw);
+    addCollider(
+      `${s.id}_leg_l`,
+      s.x - 2.0 * cosY,
+      s.z + 2.0 * sinY,
+      0.3,
+      0.3,
+      s.yaw,
+      s.baseY,
+      s.baseY + 3.6,
+    );
+    addCollider(
+      `${s.id}_leg_r`,
+      s.x + 2.0 * cosY,
+      s.z - 2.0 * sinY,
+      0.3,
+      0.3,
+      s.yaw,
+      s.baseY,
+      s.baseY + 3.6,
+    );
   }
 
   pylonPoleInst.instanceMatrix.needsUpdate = true;

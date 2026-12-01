@@ -1512,32 +1512,19 @@ export function buildDetailedPlazaBollards(
   inst.instanceMatrix.needsUpdate = true;
   parent.add(inst);
 
-  // 既存 8 区間 OBB コライダー完全不変
-  for (let rIdx = 0; rIdx < arcRanges.length; rIdx += 1) {
-    const [aStart, aEnd] = arcRanges[rIdx];
-    const segs = 2;
-    for (let i = 0; i < segs; i += 1) {
-      const a0 = aStart + ((aEnd - aStart) * i) / segs;
-      const a1 = aStart + ((aEnd - aStart) * (i + 1)) / segs;
-      const x0 = cx + Math.cos(a0) * radius;
-      const z0 = cz + Math.sin(a0) * radius;
-      const x1 = cx + Math.cos(a1) * radius;
-      const z1 = cz + Math.sin(a1) * radius;
-      const mx = (x0 + x1) * 0.5;
-      const mz = (z0 + z1) * 0.5;
-      const len = Math.hypot(x1 - x0, z1 - z0);
-      const ry = Math.atan2(x1 - x0, z1 - z0);
-      addCollider(
-        `plaza_bollard_arc_${rIdx}_${i}`,
-        mx,
-        mz,
-        0.24,
-        len,
-        ry,
-        0,
-        0.8,
-      );
-    }
+  // PHASE 5-FIX4b: 横バーの無いボラード列（20本）を1本ごとの実寸径（根元フランジ径 0.244m 準拠: 0.26m × 0.26m）へ個別分割し、
+  // ポール間の空間（中心間隔 約4.20m / 有効通過幅 約3.94m）を徒歩プレイヤーが自然に通り抜けられるようにする。
+  for (let i = 0; i < coords.length; i += 1) {
+    addCollider(
+      `plaza_bollard_${i}`,
+      coords[i].x,
+      coords[i].z,
+      0.26,
+      0.26,
+      -coords[i].angle,
+      0,
+      0.82,
+    );
   }
 }
 

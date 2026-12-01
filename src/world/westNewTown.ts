@@ -505,6 +505,7 @@ export function buildWestNewTown(
       }
 
       // 4-E. 信号柱・大通り街灯柱 (33基) の細い支柱コライダー＋夜間路面ライトプール (1DC)
+      // PHASE 5-FIX4b: 歩道上の支柱回り通過幅を確保するため 0.56m -> 0.36m（半径 0.18m）へ適正化
       let propColliderCount = 0;
       for (let i = 0; i < lampPoleWorldBases.length; i += 1) {
         const pole = lampPoleWorldBases[i];
@@ -512,8 +513,8 @@ export function buildWestNewTown(
           `wnt_pole_${i}`,
           pole.x,
           pole.z,
-          0.56,
-          0.56,
+          0.36,
+          0.36,
           0,
           0.2,
           11.2,

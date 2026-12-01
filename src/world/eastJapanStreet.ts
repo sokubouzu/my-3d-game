@@ -920,6 +920,7 @@ function buildEastConnectorAndFrontage(
   // 1-F. 接続アプローチ街灯2基（X = +153.5, Z = ±6.75）
   // PHASE 5-G4c: 描画は StreetLightSystem の全38基統合 InstancedMesh (4DC) へ一元化し、
   // ここでは既存 OBB コライダー登録のみをそのまま維持する。
+  // PHASE 5-FIX4b: 実寸支柱径（StreetLightSystem ベースフランジ径 0.30m）に合わせて 0.52m -> 0.28m へ適正化
   for (const side of [-1, 1] as const) {
     const lx = 153.5;
     const lz = side * 6.75;
@@ -927,8 +928,8 @@ function buildEastConnectorAndFrontage(
       side < 0 ? 'ejs_conn_lamp_n' : 'ejs_conn_lamp_s',
       lx,
       lz,
-      0.52,
-      0.52,
+      0.28,
+      0.28,
       0,
       0,
       6.2,

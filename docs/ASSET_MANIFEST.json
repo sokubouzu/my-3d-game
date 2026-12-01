@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.22.0",
-  "taskId": "5-FIX4a",
+  "schemaVersion": "1.23.0",
+  "taskId": "5-FIX4b",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 66,
@@ -678,6 +678,110 @@
       "estimatedNetVramBaseMB": 1.02,
       "estimatedNetVramWithMipmapsMB": 1.35,
       "license": "procedural CanvasTexture (no external assets)",
+      "verificationRank": "B"
+    },
+    "walkableSurfacesAndPoles5Fix4b": {
+      "modules": [
+        "src/world/collisionWorld.ts",
+        "src/world/cityLayout.ts",
+        "src/world/cityBuilder.ts",
+        "src/player/playerController.ts",
+        "src/vehicle/vehicleController.ts",
+        "src/world/plazaParkStructures.ts",
+        "src/world/japaneseProps.ts",
+        "src/world/eastJapanStreet.ts",
+        "src/world/westNewTown.ts",
+        "src/world/g2GlbEnhancements.ts"
+      ],
+      "residentialWalkableSurfaces": {
+        "method": "Load-time measured oriented 2D OBB flat surfaces & linear stair slopes in CollisionWorld (zero per-frame mesh raycasting, zero GC allocations)",
+        "totalRegisteredSurfaces": 36,
+        "flatSurfaceCount": 26,
+        "slopeStairCount": 10,
+        "byGlb": [
+          {
+            "assetId": "tokyo_japanese_house__casa_japonesa_low_poly",
+            "instances": 2,
+            "flatPerInstance": 5,
+            "slopesPerInstance": 5,
+            "totalSurfaces": 20,
+            "worldYRangeMeters": [0.126, 1.341],
+            "extraUpdates": "Opened recessed front door porch alcove (Puerta Z=256), added front planter Maceta OBB, added 2 vehicleOnly stair-entry guards per instance"
+          },
+          {
+            "assetId": "buster_brown_shoe_store",
+            "instances": 2,
+            "flatPerInstance": 4,
+            "slopesPerInstance": 0,
+            "totalSurfaces": 8,
+            "worldYRangeMeters": [0.02, 0.368]
+          },
+          {
+            "assetId": "japanese_house",
+            "instances": 6,
+            "flatPerInstance": 1,
+            "slopesPerInstance": 0,
+            "totalSurfaces": 6,
+            "worldYRangeMeters": [0.078, 0.196]
+          },
+          {
+            "assetId": "japanese_restaurant_inakaya",
+            "instances": 2,
+            "flatPerInstance": 1,
+            "slopesPerInstance": 0,
+            "totalSurfaces": 2,
+            "worldYRangeMeters": [0.166, 0.286]
+          },
+          {
+            "assetId": "dae_final_assignment_milestone_house",
+            "instances": 4,
+            "flatPerInstance": 0,
+            "slopesPerInstance": 0,
+            "totalSurfaces": 0,
+            "auditNote": "Verified flush at groundSurfaceY outside body OBB"
+          },
+          {
+            "assetId": "psx_japanese_house",
+            "instances": 4,
+            "flatPerInstance": 0,
+            "slopesPerInstance": 0,
+            "totalSurfaces": 0,
+            "auditNote": "Verified flush at groundSurfaceY outside body OBB"
+          }
+        ],
+        "playerStepOffsetMeters": 0.36
+      },
+      "poleAndBollardColliders": {
+        "splitMergedBarriers": [
+          {
+            "location": "Station Rotary Plaza Stainless Bollards (plazaParkStructures.ts)",
+            "before": "8 merged arc-wall OBBs (0.24m x ~8.4m) blocking all 16 gaps",
+            "after": "20 individual bollard OBBs (0.26m x 0.26m, radius 0.13m)",
+            "centerSpacingMeters": 4.195,
+            "clearPassableWidthMeters": 3.935
+          },
+          {
+            "location": "Two-Legged Facade Shop Signs (japaneseProps.ts)",
+            "before": "4 merged wall OBBs (4.4m x 0.36m x 3.9m) blocking open ground between legs",
+            "after": "8 individual leg OBBs (0.30m x 0.30m, radius 0.15m)",
+            "centerSpacingMeters": 4.0,
+            "clearPassableWidthMeters": 3.7
+          }
+        ],
+        "tightenedOversizedPoles": [
+          { "location": "East Japan Street connector lamps (eastJapanStreet.ts)", "count": 2, "beforeM": 0.52, "afterM": 0.28 },
+          { "location": "West New Town signal & avenue lamp poles (westNewTown.ts)", "count": 33, "beforeM": 0.56, "afterM": 0.36 },
+          { "location": "G2 double street lamps (g2GlbEnhancements.ts)", "count": 4, "beforeM": 0.7, "afterM": 0.38 }
+        ],
+        "preservedSolidBarriers": [
+          "Continuous W-beam guardrails (131 runs)",
+          "Sakura Central Park perimeter fences (8 segments; 4 entrances 8.0m open)"
+        ]
+      },
+      "drawCallsDelta": 0,
+      "castShadowAdded": 0,
+      "estimatedNetVramBaseMB": 0.0,
+      "estimatedNetVramWithMipmapsMB": 0.0,
       "verificationRank": "B"
     }
   },

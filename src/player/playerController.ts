@@ -47,7 +47,7 @@ const IDLE_SPEED_THRESHOLD = 0.15;
 const RUN_SPEED_THRESHOLD = 3.0;
 const CROSS_FADE_DURATION = 0.22;
 const COYOTE_TIME = 0.12; // 秒: 接地判定の微小な猶予時間
-const STEP_OFFSET = 0.24; // m: 内側(0.12m)・西側新都心(0.20m)の歩道縁石を接地維持のまま滑らかに吸収する最大高さ
+const STEP_OFFSET = 0.36; // m: 歩道縁石(0.12〜0.20m)および住宅外階段スロープの下り走行を接地維持のまま滑らかに吸収する最大高さ
 
 /**
  * 1-C: 徒歩移動・加減速・Idle/Walk/Run/Jump スムーズ切替・基本地面衝突を管理する独立モジュール。

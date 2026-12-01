@@ -16,6 +16,36 @@ export interface ObbCollider {
   minY: number;
   /** 上端 Y (m) */
   maxY: number;
+  /** true の場合は車両衝突のみ有効（徒歩プレイヤー・カメラ遮蔽は通過可能） */
+  vehicleOnly?: boolean;
+}
+
+export type WalkableSlopeAxis = 'none' | 'localX' | 'localZ';
+
+export interface WalkableSurface {
+  id: string;
+  /** 中心 X (m) */
+  cx: number;
+  /** 中心 Z (m) */
+  cz: number;
+  /** ローカル X 方向の半幅 (m) */
+  halfW: number;
+  /** ローカル Z 方向の半奥行 (m) */
+  halfD: number;
+  /** cos(rotationY) */
+  cos: number;
+  /** sin(rotationY) */
+  sin: number;
+  /** ブロードフェーズ用外接半径 (m) */
+  boundRadius: number;
+  /** 傾斜方向（'none'=水平床, 'localX'=ローカルXスロープ, 'localZ'=ローカルZスロープ） */
+  slopeAxis: WalkableSlopeAxis;
+  /** 開始側上面高さ Y (m) */
+  startY: number;
+  /** 終端側上面高さ Y (m) */
+  endY: number;
+  /** 車両タイヤ高さを追従させるか（true=車道/駐車場/低段差床、false=階段/高床ポーチ） */
+  allowVehicle: boolean;
 }
 
 export interface HorizontalCollisionResult {
@@ -287,6 +317,7 @@ export const CITY_METRICS = {
  */
 export class CollisionWorld {
   private readonly colliders = new Map<string, ObbCollider>();
+  private readonly walkableSurfaces = new Map<string, WalkableSurface>();
   private readonly externalGroundProviders: ExternalGroundHeightProvider[] = [];
   public readonly worldHalfExtent: number;
   public readonly worldBounds: WorldBounds;
@@ -343,6 +374,7 @@ export class CollisionWorld {
     rotationY: number,
     minY: number,
     maxY: number,
+    vehicleOnly = false,
   ): void {
     const halfW = Math.max(0.1, width * 0.5);
     const halfD = Math.max(0.1, depth * 0.5);
@@ -356,6 +388,7 @@ export class CollisionWorld {
       sin: Math.sin(rotationY),
       minY,
       maxY,
+      vehicleOnly,
     });
   }
 
@@ -370,11 +403,60 @@ export class CollisionWorld {
   }
 
   /**
+   * PHASE 5-FIX4b: 住宅敷地床・玄関ポーチ・外階段スロープ等の軽量歩行可能サーフェスを登録または更新。
+   * 毎フレームのメッシュレイキャストを行わず、ロード時実測データから O(1) 近傍判定で高さを返す。
+   */
+  public upsertWalkableSurface(
+    id: string,
+    cx: number,
+    cz: number,
+    width: number,
+    depth: number,
+    rotationY: number,
+    slopeAxis: WalkableSlopeAxis,
+    startY: number,
+    endY: number,
+    allowVehicle = false,
+  ): void {
+    const halfW = Math.max(0.05, width * 0.5);
+    const halfD = Math.max(0.05, depth * 0.5);
+    this.walkableSurfaces.set(id, {
+      id,
+      cx,
+      cz,
+      halfW,
+      halfD,
+      cos: Math.cos(rotationY),
+      sin: Math.sin(rotationY),
+      boundRadius: Math.hypot(halfW, halfD),
+      slopeAxis,
+      startY,
+      endY: slopeAxis === 'none' ? startY : endY,
+      allowVehicle,
+    });
+  }
+
+  /** 歩行可能サーフェスを削除 */
+  public removeWalkableSurface(id: string): void {
+    this.walkableSurfaces.delete(id);
+  }
+
+  /** 登録済み歩行可能サーフェス数 */
+  public getWalkableSurfaceCount(): number {
+    return this.walkableSurfaces.size;
+  }
+
+  /**
    * 指定 (x, z) における地面の高さを返す。
    * - 内側コア市街地の4街区（6 < |x| < 80 かつ 6 < |z| < 80）は Y = 0.12 の歩道高とし、縁石付近を滑らかに補間する。
    * - 外側拡張エリアでは登録済み外部プロバイダ（西側新都心の車道 Y=0 / 歩道 Y=0.20 等）を参照し、該当外は Y = 0。
+   * - さらに登録済み歩行可能サーフェス（住宅敷地床・玄関ポーチ・外階段スロープ等）の最大上面高を統合する。
    */
-  public getGroundHeight(x: number, z: number): number {
+  public getGroundHeight(
+    x: number,
+    z: number,
+    options?: { forVehicle?: boolean },
+  ): number {
     const ax = Math.abs(x);
     const az = Math.abs(z);
     const roadEdge = CITY_METRICS.roadHalfWidth;
@@ -382,6 +464,7 @@ export class CollisionWorld {
     const slope = CITY_METRICS.curbSlopeWidth;
     const h = CITY_METRICS.sidewalkHeight;
 
+    let baseY = 0;
     if (
       ax <= roadEdge ||
       az <= roadEdge ||
@@ -391,19 +474,61 @@ export class CollisionWorld {
       for (let i = 0; i < this.externalGroundProviders.length; i += 1) {
         const extY = this.externalGroundProviders[i](x, z);
         if (extY !== null) {
-          return extY;
+          baseY = extY;
+          break;
         }
       }
-      return 0;
+    } else {
+      const distFromRoad = Math.min(ax - roadEdge, az - roadEdge);
+      const distFromOuter = Math.min(innerOuterEdge - ax, innerOuterEdge - az);
+      const edgeDist = Math.min(distFromRoad, distFromOuter);
+      baseY = edgeDist >= slope ? h : h * (edgeDist / slope);
     }
 
-    const distFromRoad = Math.min(ax - roadEdge, az - roadEdge);
-    const distFromOuter = Math.min(innerOuterEdge - ax, innerOuterEdge - az);
-    const edgeDist = Math.min(distFromRoad, distFromOuter);
-    if (edgeDist >= slope) {
-      return h;
+    if (this.walkableSurfaces.size === 0) {
+      return baseY;
     }
-    return h * (edgeDist / slope);
+
+    const forVehicle = options?.forVehicle === true;
+    let bestY = baseY;
+
+    for (const surf of this.walkableSurfaces.values()) {
+      if (forVehicle && !surf.allowVehicle) continue;
+
+      const dx = x - surf.cx;
+      const dz = z - surf.cz;
+      if (dx * dx + dz * dz > surf.boundRadius * surf.boundRadius) {
+        continue;
+      }
+
+      // ワールド -> サーフェスローカル座標変換 (rotationY の逆回転)
+      const localX = dx * surf.cos - dz * surf.sin;
+      const localZ = dx * surf.sin + dz * surf.cos;
+      if (Math.abs(localX) > surf.halfW || Math.abs(localZ) > surf.halfD) {
+        continue;
+      }
+
+      let surfY = surf.startY;
+      if (surf.slopeAxis === 'localX') {
+        const t = Math.max(
+          0,
+          Math.min(1, (localX + surf.halfW) / (surf.halfW * 2)),
+        );
+        surfY = surf.startY + (surf.endY - surf.startY) * t;
+      } else if (surf.slopeAxis === 'localZ') {
+        const t = Math.max(
+          0,
+          Math.min(1, (localZ + surf.halfD) / (surf.halfD * 2)),
+        );
+        surfY = surf.startY + (surf.endY - surf.startY) * t;
+      }
+
+      if (surfY > bestY) {
+        bestY = surfY;
+      }
+    }
+
+    return bestY;
   }
 
   /**
@@ -428,6 +553,7 @@ export class CollisionWorld {
       let movedThisIter = false;
 
       for (const col of this.colliders.values()) {
+        if (col.vehicleOnly) continue;
         // 垂直方向の重なり判定
         if (playerTop <= col.minY + 0.05 || y >= col.maxY - stepAllowance) {
           continue;
@@ -825,6 +951,7 @@ export class CollisionWorld {
     }
 
     for (const col of this.colliders.values()) {
+      if (col.vehicleOnly) continue;
       if (ignoreId && col.id === ignoreId) continue;
       if (col.maxY < 0.28) continue;
 
@@ -875,6 +1002,7 @@ export class CollisionWorld {
 
     // 1. 登録済み OBB コライダー（建物・駐車車両・自販機等）との 3D スラブ交差判定
     for (const col of this.colliders.values()) {
+      if (col.vehicleOnly) continue;
       if (ignoreId && col.id === ignoreId) continue;
       if (col.maxY < minObstacleHeight) continue;
 

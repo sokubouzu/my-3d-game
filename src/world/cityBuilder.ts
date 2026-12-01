@@ -86,6 +86,7 @@ export function buildJapaneseCity(
   const trackedEmissives: TrackedEmissiveMaterial[] = [];
   const trackedMatSet = new Set<THREE.Material>();
   const registeredColliderIds = new Set<string>();
+  const registeredSurfaceIds = new Set<string>();
   let currentNightFactor = 0;
 
   const applyNightFactorToMaterial = (
@@ -276,6 +277,7 @@ export function buildJapaneseCity(
         cityGroup,
         collisionWorld,
         registeredColliderIds,
+        registeredSurfaceIds,
         onAssetPlaced,
       );
       loadedCount += 1;
@@ -326,6 +328,10 @@ export function buildJapaneseCity(
         collisionWorld.removeCollider(id);
       }
       registeredColliderIds.clear();
+      for (const id of registeredSurfaceIds) {
+        collisionWorld.removeWalkableSurface(id);
+      }
+      registeredSurfaceIds.clear();
       scene.remove(cityGroup);
 
       const disposedGeometries = new Set<THREE.BufferGeometry>();
@@ -392,6 +398,7 @@ function normalizeAndAttachModel(
   parentGroup: THREE.Group,
   collisionWorld: CollisionWorld,
   registeredColliderIds: Set<string>,
+  registeredSurfaceIds: Set<string>,
   onAssetPlaced?: (footprint: PlacedAssetFootprint) => void,
 ): void {
   model.position.set(0, 0, 0);
@@ -494,6 +501,8 @@ function normalizeAndAttachModel(
   let primaryCz = placement.z;
   let primaryW = scaledSize.x;
   let primaryD = scaledSize.z;
+  const cosY = Math.cos(placement.rotationY);
+  const sinY = Math.sin(placement.rotationY);
 
   if (placement.hasCollision) {
     if (placement.localColliders && placement.localColliders.length > 0) {
@@ -501,8 +510,6 @@ function normalizeAndAttachModel(
       collisionWorld.removeCollider(placement.instanceId);
       registeredColliderIds.delete(placement.instanceId);
 
-      const cosY = Math.cos(placement.rotationY);
-      const sinY = Math.sin(placement.rotationY);
       const minColY = Math.max(0, targetGroundY - 0.1);
 
       for (let i = 0; i < placement.localColliders.length; i += 1) {
@@ -529,6 +536,7 @@ function normalizeAndAttachModel(
           placement.rotationY,
           minColY,
           maxColY,
+          lc.vehicleOnly === true,
         );
         registeredColliderIds.add(subId);
 
@@ -552,6 +560,37 @@ function normalizeAndAttachModel(
         Math.max(0.5, finalWorldBox.max.y),
       );
       registeredColliderIds.add(placement.instanceId);
+    }
+  }
+
+  // PHASE 5-FIX4b: 敷地床・玄関ポーチ・外階段スロープの実測歩行可能サーフェスを登録
+  if (placement.walkableSurfaces && placement.walkableSurfaces.length > 0) {
+    for (let i = 0; i < placement.walkableSurfaces.length; i += 1) {
+      const ws = placement.walkableSurfaces[i];
+      const rcx = (ws.minX + ws.maxX) * 0.5;
+      const rcz = (ws.minZ + ws.maxZ) * 0.5;
+      const lx = rcx * scale - scaledCenter.x;
+      const lz = rcz * scale - scaledCenter.z;
+      const wx = placement.x + lx * cosY + lz * sinY;
+      const wz = placement.z - lx * sinY + lz * cosY;
+      const w = Math.max(0.15, (ws.maxX - ws.minX) * scale);
+      const d = Math.max(0.15, (ws.maxZ - ws.minZ) * scale);
+      const startY = ws.startY * scale + modelPosY;
+      const endY = ws.endY * scale + modelPosY;
+      const surfId = `${placement.instanceId}__surf_${ws.suffix}`;
+      collisionWorld.upsertWalkableSurface(
+        surfId,
+        wx,
+        wz,
+        w,
+        d,
+        placement.rotationY,
+        ws.slopeAxis,
+        startY,
+        endY,
+        ws.allowVehicle === true,
+      );
+      registeredSurfaceIds.add(surfId);
     }
   }
 
