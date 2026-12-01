@@ -1716,10 +1716,12 @@ export function buildG2bOptimizedGlbGrass(
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const mat of mats) {
           if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
-          mat.alphaTest = 0.36;
+          mat.alphaTest = 0.42;
           mat.transparent = false;
           mat.depthWrite = true;
           mat.side = THREE.DoubleSide;
+          mat.roughness = Math.max(mat.roughness, 0.86);
+          mat.metalness = 0.0;
           mat.emissive.setHex(0x000000);
           mat.emissiveIntensity = 0;
           if (mat.map) mat.map.anisotropy = aniso;

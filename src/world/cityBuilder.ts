@@ -40,10 +40,12 @@ export interface CityBuilderHandle {
 
 const MAX_CONCURRENT_LOADS = 3;
 const WINDOW_MATERIAL_PATTERN = /(window|glass|cristal|ventana|vitre|shoji)/i;
+const WINDOW_FRAME_EXCLUDE_PATTERN =
+  /(frame|mullion|sill|trim|shutter|marco|^ventana$)/i;
 const METAL_BUILDING_MATERIAL_PATTERN =
   /(metal|steel|iron|chrome|alum|pipe|bisagra|manilla|barandilla)/i;
 const FOLIAGE_BUILDING_MATERIAL_PATTERN = /(grass|cesped|leaf|leaves|foliage)/i;
-const WARM_WINDOW_EMISSIVE = new THREE.Color(0xffcc7a);
+const WARM_WINDOW_EMISSIVE = new THREE.Color(0xffe8c2);
 const UNLIT_EMISSIVE = new THREE.Color(0x000000);
 
 interface TrackedEmissiveMaterial {
@@ -93,7 +95,7 @@ export function buildJapaneseCity(
     if (entry.kind === 'window') {
       if (factor > 0.03) {
         entry.mat.emissive.copy(WARM_WINDOW_EMISSIVE);
-        entry.mat.emissiveIntensity = factor * 0.78;
+        entry.mat.emissiveIntensity = factor * 0.68;
       } else {
         entry.mat.emissive.copy(UNLIT_EMISSIVE);
         entry.mat.emissiveIntensity = 0;
@@ -173,8 +175,9 @@ export function buildJapaneseCity(
               stdMat.emissiveMap !== null ||
               stdMat.emissive.r + stdMat.emissive.g + stdMat.emissive.b > 0.05;
             const isWindowMat =
-              WINDOW_MATERIAL_PATTERN.test(stdMat.name) ||
-              WINDOW_MATERIAL_PATTERN.test(obj.name);
+              (WINDOW_MATERIAL_PATTERN.test(stdMat.name) ||
+                WINDOW_MATERIAL_PATTERN.test(obj.name)) &&
+              !WINDOW_FRAME_EXCLUDE_PATTERN.test(stdMat.name);
 
             if (!trackedMatSet.has(stdMat)) {
               if (hasNativeEmissive) {

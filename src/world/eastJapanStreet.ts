@@ -361,19 +361,27 @@ export function buildEastJapanStreet(
             }
             mat.envMapIntensity = isOld ? 0.80 : 0.83;
 
-            // 夕方・夜の店舗ファサード＆窓の温かみある点灯（既存 BaseColor テクスチャを再利用、VRAM増分ゼロ）
-            if (!mat.emissiveMap && mat.map) {
-              mat.emissiveMap = mat.map;
+            // PHASE 5-FIX4a: 外壁全体が黄色く光らないよう、共有 512px 窓専用エミッシブマスクを適用
+            const windowMask = options.sharedPbr?.buildingWindowEmissiveMap;
+            if (!mat.emissiveMap && windowMask) {
+              mat.emissiveMap = windowMask;
               mat.needsUpdate = true;
             }
-            const glowColor = isOld
-              ? WARM_OLD_BUILDING_EMISSIVE
-              : WARM_STOREFRONT_EMISSIVE;
-            const nightStrength =
-              mn === 'building_01' || mn === 'building_04' || mn === 'building_05'
-                ? 0.27
-                : 0.2;
-            trackEmissive(mat, glowColor, 0.0, nightStrength);
+            if (mat.emissiveMap) {
+              const glowColor = isOld
+                ? WARM_OLD_BUILDING_EMISSIVE
+                : WARM_STOREFRONT_EMISSIVE;
+              const nightStrength =
+                mn === 'building_01' || mn === 'building_04' || mn === 'building_05'
+                  ? 0.54
+                  : isOld
+                    ? 0.38
+                    : 0.46;
+              trackEmissive(mat, glowColor, 0.0, nightStrength);
+            } else {
+              mat.emissive.copy(UNLIT_COLOR);
+              mat.emissiveIntensity = 0;
+            }
           } else if (WALL_STRUCTURE_MATERIALS.has(mn)) {
             if (!hasMetalRoughTex) {
               mat.metalness = 0.03;

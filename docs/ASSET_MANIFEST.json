@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.21.0",
-  "taskId": "5-G4e",
+  "schemaVersion": "1.22.0",
+  "taskId": "5-FIX4a",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 66,
@@ -625,6 +625,58 @@
       "additionalColliders": 0,
       "estimatedNetVramBaseMB": 1.25,
       "estimatedNetVramWithMipmapsMB": 1.67,
+      "license": "procedural CanvasTexture (no external assets)",
+      "verificationRank": "B"
+    },
+    "visualFix5Fix4a": {
+      "modules": [
+        "src/world/sharedPbrTextures.ts",
+        "src/world/g2GlbEnhancements.ts",
+        "src/world/eastJapanStreet.ts",
+        "src/world/cityBuilder.ts",
+        "src/world/westNewTown.ts",
+        "src/world/timeOfDay.ts",
+        "src/world/expandedWorld.ts",
+        "src/world/vegetationSystem.ts",
+        "src/engine/scene.ts"
+      ],
+      "fixes": {
+        "nightBuildingWindowEmissive": {
+          "rootCause": "Horizon skyline (g2GlbEnhancements.ts) applied uniform yellow emissive without emissiveMap; eastJapanStreet buildings reused full bright BaseColor mat.map as emissiveMap; cityBuilder matched window frame materials (WindowFrame_01_tex, Ventana); westNewTown *1GLOW nightIntensity slightly over-saturated.",
+          "solution": "Shared 512x512 procedural buildingWindowEmissiveMap (pure black outer walls, warm-white/pale-yellow/cool-office/unlit random window panes with interior gradient) applied to skyline facades & eastJapanStreet buildings; empty skyline overlay unlit; window frames excluded in cityBuilder; westNewTown *1GLOW tuned to 0.96-1.18."
+        },
+        "circularNightStarfield": {
+          "rootCause": "timeOfDay.ts SKY_FRAGMENT_SHADER rendered stars via floor() grid cells and step(), producing square blocks.",
+          "solution": "Removed square shader stars and added 540-star THREE.Points dome under skyDome using 64x64 procedural radial circular gradient CanvasTexture, vertexColors (white/blue-white/warm), power-law brightness, horizon fade, transparent/depthWrite=false/alphaTest=0.02/AdditiveBlending (0 DC day/cloudy, +1 DC clear night)."
+        },
+        "outskirtsGroundBlurryGreenPatches": {
+          "rootCause": "expandedWorld.ts outskirtsMesh (360m x 360m) used low-frequency 4x4 green mossTint noise stretched to 15m x 15m per 512px tile, creating ~4m blurry green blotches across urban ground.",
+          "solution": "Removed mossTint and replaced createOutskirtsGroundTexture with neutral 512px weathered concrete/gravel shoulder texture at 6m x 6m UV tiling (20x20 geo UV x 3x3 repeat); tightened simple_grass_chunks_opt.glb alphaTest to 0.42 and roughness >= 0.86."
+        }
+      },
+      "texturesAdded": [
+        {
+          "name": "buildingWindowEmissiveMap",
+          "resolution": "512x512",
+          "format": "RGBA8 CanvasTexture",
+          "estimatedVramBaseMB": 1.0,
+          "estimatedVramWithMipmapsMB": 1.333,
+          "sharedBy": ["G2HorizonSkyline facades", "EastJapanStreet enclosed buildings"]
+        },
+        {
+          "name": "nightStarSpriteTexture",
+          "resolution": "64x64",
+          "format": "RGBA8 CanvasTexture",
+          "estimatedVramBaseMB": 0.016,
+          "estimatedVramWithMipmapsMB": 0.021,
+          "sharedBy": ["TimeOfDayStarField (THREE.Points)"]
+        }
+      ],
+      "drawCallsDelta": "0 DC (day/cloudy/rain/fog), +1 DC (clear night starfield)",
+      "castShadowAdded": 0,
+      "additionalColliders": 0,
+      "estimatedNetVramBaseMB": 1.02,
+      "estimatedNetVramWithMipmapsMB": 1.35,
       "license": "procedural CanvasTexture (no external assets)",
       "verificationRank": "B"
     }

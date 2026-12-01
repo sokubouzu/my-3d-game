@@ -727,6 +727,7 @@ export function startGameEngine(
     collisionWorld,
     maxAnisotropy,
     {
+      sharedPbr,
       onParkBenchesLoaded: () => {
         expandedWorld.setProceduralBenchesVisible(false);
       },

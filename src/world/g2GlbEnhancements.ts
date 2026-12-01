@@ -2,10 +2,16 @@ import * as THREE from 'three';
 import { getGltfLoader } from '../engine/loaders';
 import type { CollisionWorld } from './collisionWorld';
 import { EXPANDED_BENCH_PLACEMENTS } from './expandedWorld';
+import {
+  isSharedPbrTexture,
+  type SharedPbrTexturePack,
+} from './sharedPbrTextures';
 
 export interface G2EnhancementsOptions {
   /** park_bench.glb の差し替え構築完了時に呼ばれる（簡易ベンチ非表示化） */
   onParkBenchesLoaded?: () => void;
+  /** PHASE 5-FIX4a: 共有夜間ビル窓専用エミッシブマスク供給用 */
+  sharedPbr?: SharedPbrTexturePack;
 }
 
 export interface G2EnhancementsHandle {
@@ -22,7 +28,7 @@ interface TrackedEmissive {
 }
 
 const UNLIT_COLOR = new THREE.Color(0x000000);
-const SKYLINE_NIGHT_GLOW = new THREE.Color(0xffd28c);
+const SKYLINE_NIGHT_GLOW = new THREE.Color(0xfff3de);
 
 const BENCH_URL = './assets/props/park_bench.glb';
 const PARK_FACILITY_URL = './assets/props/park_facility_asset.glb';
@@ -458,15 +464,29 @@ export function buildG2GlbEnhancements(
       template.updateMatrixWorld(true);
       optimizeObjectMaterials(template, false);
 
-      // 遠景ビル群の窓ファサードを夜間にほんのり発光させ、夜景の奥行きを演出
+      // PHASE 5-FIX4a: 遠景ビル群の外壁全体が黄色く発光する不具合を修正し、
+      // 共有 512px 窓専用エミッシブマスクで窓のみを温白・淡黄・淡青白に点灯させる
+      const skylineWindowMask = options.sharedPbr?.buildingWindowEmissiveMap;
       template.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh)) return;
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const mat of mats) {
           if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
           const mn = mat.name.toLowerCase();
-          if (mn.includes('facade') || mn.includes('night') || mn === 'empty') {
-            trackEmissive(mat, SKYLINE_NIGHT_GLOW, 0.0, 0.34);
+          if (mn.includes('facade') || mn.includes('night')) {
+            if (!mat.emissiveMap && skylineWindowMask) {
+              mat.emissiveMap = skylineWindowMask;
+              mat.needsUpdate = true;
+            }
+            if (mat.emissiveMap) {
+              trackEmissive(mat, SKYLINE_NIGHT_GLOW, 0.0, 0.85);
+            } else {
+              mat.emissive.copy(UNLIT_COLOR);
+              mat.emissiveIntensity = 0;
+            }
+          } else {
+            mat.emissive.copy(UNLIT_COLOR);
+            mat.emissiveIntensity = 0;
           }
         }
       });
@@ -666,7 +686,7 @@ export function buildG2GlbEnhancements(
               std.emissiveMap,
             ];
             for (const tex of maps) {
-              if (tex && !disposedTexs.has(tex)) {
+              if (tex && !isSharedPbrTexture(tex) && !disposedTexs.has(tex)) {
                 disposedTexs.add(tex);
                 tex.dispose();
               }

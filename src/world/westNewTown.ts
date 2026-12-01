@@ -1025,20 +1025,20 @@ function configureGlowMaterial(
   }
   if (lowerName === 'cityprops1glow') {
     if (!mat.emissiveMap && mat.map) mat.emissiveMap = mat.map;
-    trackEmissive(mat, NEON_GLOW_COLOR, 0.04, 1.38);
+    trackEmissive(mat, NEON_GLOW_COLOR, 0.04, 1.05);
     return;
   }
   if (lowerName === 'lmprojects1glow') {
     if (!mat.emissiveMap && mat.map) mat.emissiveMap = mat.map;
-    trackEmissive(mat, WARM_GLOW_COLOR, 0.0, 1.38);
+    trackEmissive(mat, WARM_GLOW_COLOR, 0.0, 0.96);
     return;
   }
   // Paramount1GLOW, FillerBuildings1GLOW, FishFactory1GLOW, Pawnshop1GLOW
   if (!mat.emissiveMap && mat.map) mat.emissiveMap = mat.map;
   const nightInt =
     lowerName.includes('paramount') || lowerName.includes('pawnshop')
-      ? 1.58
-      : 1.45;
+      ? 1.18
+      : 1.02;
   trackEmissive(mat, NEON_GLOW_COLOR, 0.0, nightInt);
 }
 

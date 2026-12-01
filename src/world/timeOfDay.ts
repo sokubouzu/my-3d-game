@@ -146,14 +146,7 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uSunDir;
   uniform vec3 uSunColor;
   uniform float uSunStrength;
-  uniform float uStarStrength;
   varying vec3 vLocalDir;
-
-  float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-  }
 
   void main() {
     vec3 dir = normalize(vLocalDir);
@@ -174,19 +167,107 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     float sunCore = smoothstep(0.9965, 0.9992, sunDot) * 1.1 * uSunStrength;
     col += uSunColor * (sunGlow + sunCore);
 
-    // 夜間かつ晴天寄りのときのみ控えめな星空を表示
-    if (uStarStrength > 0.01 && h > 0.08) {
-      vec2 grid = floor(dir.xz / (dir.y + 0.35) * 95.0);
-      float n = hash21(grid);
-      float star = step(0.994, n) * smoothstep(0.08, 0.45, h) * uStarStrength;
-      col += vec3(0.82, 0.9, 1.0) * star * 0.75;
-    }
-
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
 `;
+
+/**
+ * PHASE 5-FIX4a: 夜空の星用 64x64 放射状ソフト円形グラデーション＋中心輝点テクスチャ。
+ * 四角いブロック星を廃止し、丸く自然な点光源の瞬きを表現する（約 21KB VRAM）。
+ */
+function createStarSpriteTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    const half = size * 0.5;
+    const grad = ctx.createRadialGradient(half, half, 0, half, half, half - 1);
+    grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+    grad.addColorStop(0.16, 'rgba(255, 255, 255, 0.94)');
+    grad.addColorStop(0.36, 'rgba(232, 242, 255, 0.42)');
+    grad.addColorStop(0.65, 'rgba(190, 214, 255, 0.10)');
+    grad.addColorStop(1.0, 'rgba(160, 195, 255, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * PHASE 5-FIX4a: 上半球に自然な色温度・等級ばらつきを持つ星空ジオメトリを生成する。
+ */
+function createStarFieldGeometry(starCount: number, radius: number): THREE.BufferGeometry {
+  const positions = new Float32Array(starCount * 3);
+  const colors = new Float32Array(starCount * 3);
+
+  // 決定論的 LCG で毎起動安定した美しい星空配置を生成
+  let seed = 48271;
+  const nextRand = (): number => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  // 自然な恒星色パレット（純白・淡青白・微暖色）
+  const palette: ReadonlyArray<[number, number, number]> = [
+    [1.0, 1.0, 1.0], // 純白
+    [0.86, 0.93, 1.0], // 淡青白 (B/A型)
+    [0.78, 0.88, 1.0], // 青白
+    [1.0, 0.96, 0.88], // 淡黄白 (F/G型)
+    [1.0, 0.89, 0.74], // 微暖色 (K型)
+  ];
+
+  for (let i = 0; i < starCount; i += 1) {
+    // 地平線付近 (y < 0.09) を避け、上半球へ面積一様分布
+    const sinElev = 0.09 + nextRand() * 0.905;
+    const cosElev = Math.sqrt(Math.max(0, 1 - sinElev * sinElev));
+    const azimuth = nextRand() * Math.PI * 2;
+
+    const x = Math.cos(azimuth) * cosElev * radius;
+    const y = sinElev * radius;
+    const z = Math.sin(azimuth) * cosElev * radius;
+    positions[i * 3] = x;
+    positions[i * 3 + 1] = y;
+    positions[i * 3 + 2] = z;
+
+    // 低高度は地平もやで自然に減衰 + べき乗分布で1等星〜微光星の輝度差を演出
+    const horizonFade = THREE.MathUtils.smoothstep(sinElev, 0.09, 0.36);
+    const magRoll = nextRand();
+    const brightness = (0.28 + Math.pow(magRoll, 2.3) * 0.72) * horizonFade;
+
+    const tintRoll = nextRand();
+    const tintIdx =
+      tintRoll < 0.42
+        ? 0
+        : tintRoll < 0.68
+          ? 1
+          : tintRoll < 0.80
+            ? 2
+            : tintRoll < 0.93
+              ? 3
+              : 4;
+    const [tr, tg, tb] = palette[tintIdx];
+
+    colors[i * 3] = tr * brightness;
+    colors[i * 3 + 1] = tg * brightness;
+    colors[i * 3 + 2] = tb * brightness;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
 
 export interface TimeOfDayCallbacks {
   setDayHdriBackgroundVisible: (visible: boolean) => boolean;
@@ -206,6 +287,10 @@ export class TimeOfDayController {
   private readonly skyDome: THREE.Mesh;
   private readonly skyGeo: THREE.SphereGeometry;
   private readonly skyMat: THREE.ShaderMaterial;
+  private readonly starField: THREE.Points;
+  private readonly starGeo: THREE.BufferGeometry;
+  private readonly starMat: THREE.PointsMaterial;
+  private readonly starTex: THREE.CanvasTexture;
 
   private mode: TimeOfDayMode = 'day';
   private isTransitioning = false;
@@ -274,7 +359,6 @@ export class TimeOfDayController {
         uSunDir: { value: this.curSunDir },
         uSunColor: { value: this.curSunDisc },
         uSunStrength: { value: this.curSunDiscStrength },
-        uStarStrength: { value: this.curStarStrength },
       },
       side: THREE.BackSide,
       depthWrite: false,
@@ -286,6 +370,31 @@ export class TimeOfDayController {
     this.skyDome.name = 'TimeOfDaySkyDome';
     this.skyDome.renderOrder = -10;
     this.skyDome.frustumCulled = false;
+
+    // PHASE 5-FIX4a: 64px 放射状円形グラデーション＋中心輝点の軽量星空 Points（昼/曇天時は非表示 0 DC）
+    this.starTex = createStarSpriteTexture();
+    this.starGeo = createStarFieldGeometry(540, 620);
+    this.starMat = new THREE.PointsMaterial({
+      map: this.starTex,
+      size: 4.6,
+      sizeAttenuation: false,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      alphaTest: 0.02,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+      toneMapped: true,
+    });
+    this.starField = new THREE.Points(this.starGeo, this.starMat);
+    this.starField.name = 'TimeOfDayStarField';
+    this.starField.renderOrder = -9;
+    this.starField.frustumCulled = false;
+    this.starField.castShadow = false;
+    this.starField.visible = false;
+    this.skyDome.add(this.starField);
+
     this.scene.add(this.skyDome);
 
     this.applyCurrentState(null);
@@ -476,7 +585,10 @@ export class TimeOfDayController {
     this.curSunDir.copy(this.curSunOffset).normalize();
     this.skyMat.uniforms.uSunStrength.value =
       this.curSunDiscStrength * sunDiscScale;
-    this.skyMat.uniforms.uStarStrength.value = this.curStarStrength * starScale;
+
+    const effectiveStarStrength = this.curStarStrength * starScale;
+    this.starMat.opacity = effectiveStarStrength;
+    this.starField.visible = effectiveStarStrength > 0.01;
 
     // 昼かつ晴天かつ完全収束時のみ HDRI 背景を許可（曇り/雨/霧や遷移中はシェーダスカイドームを使用）
     const useDayHdriBg =
@@ -538,6 +650,10 @@ export class TimeOfDayController {
   }
 
   public dispose(): void {
+    this.skyDome.remove(this.starField);
+    this.starGeo.dispose();
+    this.starMat.dispose();
+    this.starTex.dispose();
     this.scene.remove(this.skyDome);
     this.skyGeo.dispose();
     this.skyMat.dispose();

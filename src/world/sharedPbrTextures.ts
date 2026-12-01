@@ -19,6 +19,8 @@ const SHARED_PBR_TAG = '__phase5G4aSharedPbr';
  * - guardrailWaveColorMap      : 512x128 RGBA8 CanvasTexture (+Mip) ≈ 0.333 MB
  * - guardrailWaveNormalMap     : 512x64  RGBA8 CanvasTexture (+Mip) ≈ 0.167 MB
  * - guardrailWaveRoughnessMap  : 512x64  RG8   DataTexture   (+Mip) ≈ 0.083 MB
+ * [5-FIX4a 夜間ビル窓専用エミッシブマスク]
+ * - buildingWindowEmissiveMap  : 512x512 RGBA8 CanvasTexture (+Mip) ≈ 1.333 MB
  * 5-G4c 共有テクスチャ小計（ミップマップ込み）: 約 2.58 MB（ベース 1.94 MB）
  * 追加ドローコール: 0 / 追加 castShadow: 0
  */
@@ -43,6 +45,8 @@ export interface SharedPbrTexturePack {
   guardrailWaveNormalMap: THREE.CanvasTexture;
   /** 5-G4c: 512x64 共有日本式W型ガードレール粗さマップ（半艶焼付白鋼〜下部汚れ高粗さ、RG8 省VRAM） */
   guardrailWaveRoughnessMap: THREE.DataTexture;
+  /** 5-FIX4a: 512px 共有夜間ビル窓専用エミッシブマスク（外壁黒・窓のみ温白/淡黄/淡青/消灯ランダム） */
+  buildingWindowEmissiveMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -830,6 +834,110 @@ function buildSharedGuardrailWaveMaps(anisotropy: number): {
 }
 
 /**
+ * PHASE 5-FIX4a: 512x512 夜間ビル窓専用エミッシブマスク（共有 1 枚）。
+ * 外壁・柱・スラブ帯を完全黒 (#000000) に保ち、窓枠の内側だけを温白・淡黄・淡青白・一部消灯の
+ * 自然なランダムパターンと微細なブラインド/室内グラデーションで描画する。
+ * 遠景スカイラインおよび東側商店街建物の外壁全体が黄色く発光する不具合を根本解消する。
+ */
+function buildSharedBuildingWindowEmissiveMap(
+  anisotropy: number,
+): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // 外壁・スラブ・縦柱は完全黒（夜間も一切発光させない）
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, size, size);
+
+    const cols = 16;
+    const rows = 16;
+    const cellW = size / cols; // 32px
+    const cellH = size / rows; // 32px
+
+    let seed = 918273;
+    const rand = (): number => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    // 温白・淡黄・淡青白（オフィス蛍光灯）・控えめな電球色のパレット
+    const litPalette: ReadonlyArray<[number, number, number]> = [
+      [255, 238, 206], // 温白 (リビング/店舗)
+      [255, 226, 174], // 淡黄白
+      [226, 240, 255], // 淡青白 (オフィス蛍光灯)
+      [246, 248, 255], // 白昼色
+      [255, 212, 148], // 控えめな電球色
+    ];
+
+    for (let r = 0; r < rows; r += 1) {
+      // 階ごとの点灯率に自然なばらつきを付与（完全に均一な格子に見えないようにする）
+      const floorActivity = 0.42 + rand() * 0.30;
+      for (let c = 0; c < cols; c += 1) {
+        if (rand() > floorActivity) continue; // 約 40% は消灯（完全黒）
+
+        // 窓開口部のみをセル中央に配置（外壁・サッシ・階間スラブ分の余白をしっかり確保）
+        const padX = 7;
+        const padTop = 7;
+        const padBot = 9;
+        const wx = c * cellW + padX;
+        const wy = r * cellH + padTop;
+        const ww = cellW - padX * 2; // 18px
+        const wh = cellH - padTop - padBot; // 16px
+
+        const tintRoll = rand();
+        const tintIdx =
+          tintRoll < 0.40
+            ? 0
+            : tintRoll < 0.68
+              ? 1
+              : tintRoll < 0.84
+                ? 2
+                : tintRoll < 0.92
+                  ? 3
+                  : 4;
+        const [cr, cg, cb] = litPalette[tintIdx];
+        const lum = 0.48 + rand() * 0.52;
+
+        // 上部がやや明るく下部が少し落ち着く室内照明グラデーション
+        const grad = ctx.createLinearGradient(wx, wy, wx, wy + wh);
+        const topR = Math.min(255, Math.round(cr * lum));
+        const topG = Math.min(255, Math.round(cg * lum));
+        const topB = Math.min(255, Math.round(cb * lum));
+        const botR = Math.round(topR * 0.72);
+        const botG = Math.round(topG * 0.72);
+        const botB = Math.round(topB * 0.72);
+        grad.addColorStop(0.0, `rgb(${topR},${topG},${topB})`);
+        grad.addColorStop(1.0, `rgb(${botR},${botG},${botB})`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(wx, wy, ww, wh);
+
+        // 一部の窓へ薄い中央サッシ線・半開ブラインドのニュアンスを付与
+        if (rand() < 0.45) {
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+          ctx.fillRect(wx + Math.floor(ww * 0.5) - 1, wy, 2, wh);
+        }
+        if (rand() < 0.25) {
+          const blindH = Math.floor(wh * (0.28 + rand() * 0.25));
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+          ctx.fillRect(wx, wy, ww, blindH);
+        }
+      }
+    }
+  }
+
+  const tex = markShared(new THREE.CanvasTexture(canvas));
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = anisotropy;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
  * 3エリア横断共有 PBR テクスチャパックを生成する（エンジン起動につき1回のみ生成）。
  */
 export function createSharedPbrTextures(
@@ -842,6 +950,7 @@ export function createSharedPbrTextures(
   const roadMarkingMaps = buildSharedRoadMarkingMaps(aniso);
   const galvanizedMetalMaps = buildSharedGalvanizedMetalMaps(aniso);
   const guardrailWaveMaps = buildSharedGuardrailWaveMaps(aniso);
+  const buildingWindowEmissiveMap = buildSharedBuildingWindowEmissiveMap(aniso);
 
   const allTextures: THREE.Texture[] = [
     archMaps.normalMap,
@@ -854,6 +963,7 @@ export function createSharedPbrTextures(
     guardrailWaveMaps.colorMap,
     guardrailWaveMaps.normalMap,
     guardrailWaveMaps.roughnessMap,
+    buildingWindowEmissiveMap,
   ];
 
   let disposed = false;
@@ -869,6 +979,7 @@ export function createSharedPbrTextures(
     guardrailWaveColorMap: guardrailWaveMaps.colorMap,
     guardrailWaveNormalMap: guardrailWaveMaps.normalMap,
     guardrailWaveRoughnessMap: guardrailWaveMaps.roughnessMap,
+    buildingWindowEmissiveMap,
     dispose: () => {
       if (disposed) return;
       disposed = true;

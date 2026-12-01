@@ -169,9 +169,10 @@ export function buildExpandedWorld(
   );
   const outskirtsGeo = trackGeo(new THREE.PlaneGeometry(worldSize, worldSize));
   if (sharedPbr) {
-    // ジオメトリUVを12x12に設定（法線/粗さは30m周期、アルベドrepeat(2,2)は15m周期でタイリング感を緩和）
-    scalePlaneUv(outskirtsGeo, 12, 12);
-    outskirtsTex.repeat.set(2, 2);
+    // PHASE 5-FIX4a: ジオメトリUVを20x20（法線/粗さ18m周期）・アルベドrepeat(3,3)（6m周期）へ引き締め、
+    // 15m引き伸ばしによるぼやけを解消
+    scalePlaneUv(outskirtsGeo, 20, 20);
+    outskirtsTex.repeat.set(3, 3);
   }
   const outskirtsMesh = new THREE.Mesh(outskirtsGeo, outskirtsMat);
   outskirtsMesh.rotation.x = -Math.PI / 2;
@@ -1264,43 +1265,62 @@ function createOutskirtsGroundTexture(anisotropy: number): THREE.CanvasTexture {
   if (ctx) {
     const img = ctx.createImageData(size, size);
     const data = img.data;
-    // PHASE 5-G4a: シームレス低周波ムラ（砂利・乾いた土・風化コンクリートの自然な帯ムラ）+ 細粒ノイズ
+    // PHASE 5-FIX4a: ぼやけた低周波緑パッチ（mossTint）を完全廃止し、
+    // 日本市街地の歩道・アスファルトと自然に馴染むニュートラルな風化コンクリート＋細粒砕石路肩へ刷新
     for (let y = 0; y < size; y += 1) {
       const v = y / size;
       const row = y * size;
       for (let x = 0; x < size; x += 1) {
         const u = x / size;
         const nMacro = samplePeriodicNoise(u, v, 3, 3, 1201);
-        const nPatch = samplePeriodicNoise(u, v, 8, 8, 1237);
-        const nMed = samplePeriodicNoise(u, v, 24, 24, 1277);
-        const nFine = samplePeriodicNoise(u, v, 72, 72, 1303);
+        const nPatch = samplePeriodicNoise(u, v, 9, 9, 1237);
+        const nMed = samplePeriodicNoise(u, v, 28, 28, 1277);
+        const nFine = samplePeriodicNoise(u, v, 84, 84, 1303);
+        const nGrit = samplePeriodicNoise(u, v, 160, 160, 1361);
 
-        // 微妙な緑味（草混じり路肩）と暖灰（乾燥砂利）の低周波ブレンド
-        const mossTint = samplePeriodicNoise(u, v, 4, 4, 1327);
+        // ニュートラルな暖灰〜冷灰の微小色調差のみ（緑味ゼロ）
+        const warmShift = (samplePeriodicNoise(u, v, 6, 6, 1327) - 0.5) * 6;
         const luma =
-          112 +
-          (nMacro - 0.5) * 26 +
-          (nPatch - 0.5) * 18 +
+          110 +
+          (nMacro - 0.5) * 14 +
+          (nPatch - 0.5) * 12 +
           (nMed - 0.5) * 14 +
-          (nFine - 0.5) * 16;
+          (nFine - 0.5) * 18 +
+          (nGrit - 0.5) * 14;
 
-        const r = luma + (1 - mossTint) * 5 - mossTint * 4;
-        const g = luma + 4 + mossTint * 6;
-        const b = luma - 3 - mossTint * 5;
+        const r = luma + warmShift + 1.5;
+        const g = luma + warmShift * 0.65 + 1.0;
+        const b = luma - warmShift * 0.45 + 0.5;
 
         const idx = (row + x) * 4;
-        data[idx] = Math.max(58, Math.min(168, Math.round(r)));
-        data[idx + 1] = Math.max(62, Math.min(174, Math.round(g)));
-        data[idx + 2] = Math.max(56, Math.min(164, Math.round(b)));
+        data[idx] = Math.max(62, Math.min(162, Math.round(r)));
+        data[idx + 1] = Math.max(62, Math.min(162, Math.round(g)));
+        data[idx + 2] = Math.max(60, Math.min(160, Math.round(b)));
         data[idx + 3] = 255;
       }
     }
     ctx.putImageData(img, 0, 0);
+
+    // 細粒の砕石・アスファルト骨材粒を重ねて近距離でもぼやけを防止
+    let seed = 41771;
+    const rand = (): number => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let i = 0; i < 2400; i += 1) {
+      const px = rand() * size;
+      const py = rand() * size;
+      const rad = 0.6 + rand() * 1.3;
+      const bright = rand() > 0.48;
+      const v = bright ? Math.floor(136 + rand() * 34) : Math.floor(64 + rand() * 26);
+      ctx.fillStyle = `rgba(${v},${v},${v - 2},0.34)`;
+      ctx.fillRect(px, py, rad, rad);
+    }
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(36, 36);
+  tex.repeat.set(60, 60);
   tex.anisotropy = anisotropy;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
