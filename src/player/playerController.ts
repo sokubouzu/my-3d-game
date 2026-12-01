@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import type { InputSnapshot } from '../input/inputManager';
+import type { BicycleRideState } from '../vehicle/vehicleController';
+import { BicycleRiderPoseController } from './bicycleRiderPose';
 import type { LoadedPlayerModel } from './playerModel';
 
 export type PlayerLocomotionState = 'idle' | 'walk' | 'run' | 'jump' | 'fall';
@@ -96,13 +98,8 @@ export class PlayerController {
   private readonly escortDeltaQuat = new THREE.Quaternion();
   private readonly escortDeltaEuler = new THREE.Euler(0, 0, 0, 'XYZ');
 
-  // PHASE 5-F1: 自転車ペダル漕ぎボーンキャッシュ（ゼロアロケーション）
-  private readonly pedalLeftUpLeg: THREE.Object3D | null;
-  private readonly pedalLeftLeg: THREE.Object3D | null;
-  private readonly pedalRightUpLeg: THREE.Object3D | null;
-  private readonly pedalRightLeg: THREE.Object3D | null;
-  private pedalPhaseRad = 0;
-  private pedalBlend = 0;
+  // PHASE 5-F3b: 自転車のリアル乗車姿勢・2関節IKペダリング・停止片足つき制御モジュール
+  private readonly bicyclePose: BicycleRiderPoseController;
 
   // PHASE 5-F2: 自販機ドリンクバフ倍率 & ベンチ休憩着座経過時間
   private speedMultiplier = 1.0;
@@ -127,14 +124,7 @@ export class PlayerController {
     this.escortRightArm = this.player.model.getObjectByName('mixamorig:RightArm') ?? null;
     this.escortRightForeArm =
       this.player.model.getObjectByName('mixamorig:RightForeArm') ?? null;
-    this.pedalLeftUpLeg =
-      this.player.model.getObjectByName('mixamorig:LeftUpLeg') ?? null;
-    this.pedalLeftLeg =
-      this.player.model.getObjectByName('mixamorig:LeftLeg') ?? null;
-    this.pedalRightUpLeg =
-      this.player.model.getObjectByName('mixamorig:RightUpLeg') ?? null;
-    this.pedalRightLeg =
-      this.player.model.getObjectByName('mixamorig:RightLeg') ?? null;
+    this.bicyclePose = new BicycleRiderPoseController(this.player.model);
 
     const initialY = this.ground.getGroundHeight(0, 0);
     this.player.root.position.set(0, initialY, 0);
@@ -195,9 +185,12 @@ export class PlayerController {
     forwardLeanRad: number,
     clipName = 'Driving',
   ): void {
+    this.bicyclePose.reset();
     anchor.add(this.player.root);
     this.player.root.position.set(0, offsetY, offsetZ);
+    this.player.root.rotation.order = 'XYZ';
     this.player.root.rotation.set(forwardLeanRad, 0, 0);
+    this.player.root.scale.set(1, 1, 1);
     this.player.root.visible = true;
     this.velocity.set(0, 0, 0);
     this.verticalVelocity = 0;
@@ -206,72 +199,53 @@ export class PlayerController {
     this.isGrounded = true;
     this.isJumping = false;
     this.state = 'idle';
-    this.pedalPhaseRad = 0;
-    this.pedalBlend = 0;
 
     const targetClip = this.player.actions.has(clipName) ? clipName : 'Idle';
     this.transitionToClip(targetClip, true, 0.12);
   }
 
-  /** バイク・自転車乗車中のアニメーションミキサーのみを更新 */
+  /**
+   * PHASE 5-F3b: 自転車乗車時: player.root を riderAnchor (bodyGroup 空間) の原点へ一致させてアタッチし、
+   * Driving クリップの指握り込み姿勢を維持したまま BicycleRiderPoseController で全身 IK 制御を行う。
+   */
+  public enterBicycleRide(anchor: THREE.Group, clipName = 'Driving'): void {
+    this.bicyclePose.reset();
+    anchor.add(this.player.root);
+    this.player.root.position.set(0, 0, 0);
+    this.player.root.rotation.order = 'XYZ';
+    this.player.root.rotation.set(0, 0, 0);
+    this.player.root.scale.set(1, 1, 1);
+    this.player.root.visible = true;
+    this.velocity.set(0, 0, 0);
+    this.verticalVelocity = 0;
+    this.pendingLandingSpeed = 0;
+    this.ejectStunTimer = 0;
+    this.isGrounded = true;
+    this.isJumping = false;
+    this.state = 'idle';
+
+    const targetClip = this.player.actions.has(clipName) ? clipName : 'Idle';
+    this.transitionToClip(targetClip, true, 0.08);
+  }
+
+  /** バイク乗車中のアニメーションミキサーのみを更新 */
   public updateRidingAnimation(dt: number): void {
     const clampedDt = Math.min(dt, 0.05);
     this.player.mixer.update(clampedDt);
   }
 
   /**
-   * PHASE 5-F1: 自転車運転中の軽量なペダル漕ぎ脚モーション（ミキサー更新後に左右交互の膝・股関節屈伸を重畳）。
-   * 惰性走行・停車時は滑らかにニュートラル姿勢へ戻る（ゼロアロケーション）。
+   * PHASE 5-F3b: 自転車運転中のリアルな乗車姿勢＆ペダリング制御。
+   * AnimationMixer.update() 直後に 2関節解析 IK（左右脚→ペダル/地面、左右腕→ステアリング連動グリップ、
+   * 上体・腰のペダリング微動・視線追従）を適用するため既存アニメに上書きされない（ゼロアロケーション）。
    */
-  public updateBicyclePedaling(
-    dt: number,
-    speedMs: number,
-    throttle: number,
-  ): void {
-    const clampedDt = Math.min(dt, 0.05);
+  public updateBicycleRide(dt: number, state: BicycleRideState): void {
+    const clampedDt = Math.min(Math.max(dt, 0), 0.05);
     this.player.mixer.update(clampedDt);
-
-    const absSpeed = Math.abs(speedMs);
-    const isPedaling = throttle > 0.05 && speedMs > 0.15;
-    const targetBlend = isPedaling ? Math.min(1, 0.35 + (absSpeed / 6.0) * 0.65) : 0;
-    const blendRate = isPedaling ? 8.0 : 5.5;
-    this.pedalBlend += (targetBlend - this.pedalBlend) * Math.min(1, blendRate * clampedDt);
-
-    if (isPedaling) {
-      // 実自転車の自然なケイデンス（速度に応じて約 1.1〜2.3 回転/秒）
-      const cadenceRadPerSec = 5.5 + Math.min(9.0, absSpeed * 1.15);
-      this.pedalPhaseRad = (this.pedalPhaseRad + cadenceRadPerSec * clampedDt) % (Math.PI * 2);
-    }
-
-    if (this.pedalBlend < 0.005) return;
-
-    const leftSin = Math.sin(this.pedalPhaseRad);
-    const rightSin = -leftSin;
-    const amp = this.pedalBlend;
-
-    if (this.pedalLeftUpLeg) {
-      this.escortDeltaEuler.set(leftSin * 0.28 * amp, 0, 0);
-      this.escortDeltaQuat.setFromEuler(this.escortDeltaEuler);
-      this.pedalLeftUpLeg.quaternion.multiply(this.escortDeltaQuat);
-    }
-    if (this.pedalLeftLeg) {
-      this.escortDeltaEuler.set((0.14 - leftSin * 0.24) * amp, 0, 0);
-      this.escortDeltaQuat.setFromEuler(this.escortDeltaEuler);
-      this.pedalLeftLeg.quaternion.multiply(this.escortDeltaQuat);
-    }
-    if (this.pedalRightUpLeg) {
-      this.escortDeltaEuler.set(rightSin * 0.28 * amp, 0, 0);
-      this.escortDeltaQuat.setFromEuler(this.escortDeltaEuler);
-      this.pedalRightUpLeg.quaternion.multiply(this.escortDeltaQuat);
-    }
-    if (this.pedalRightLeg) {
-      this.escortDeltaEuler.set((0.14 - rightSin * 0.24) * amp, 0, 0);
-      this.escortDeltaQuat.setFromEuler(this.escortDeltaEuler);
-      this.pedalRightLeg.quaternion.multiply(this.escortDeltaQuat);
-    }
+    this.bicyclePose.apply(state, clampedDt);
   }
 
-  /** バイク降車時: シーンルートへ戻し、前傾・ロール角をリセットして降車位置へ再配置 */
+  /** バイク・自転車降車時: ボーン・ルート姿勢・AnimationMixer を 100% 徒歩状態へ完全復元し降車位置へ再配置 */
   public exitBikeRide(
     sceneRoot: THREE.Object3D,
     x: number,
@@ -279,9 +253,11 @@ export class PlayerController {
     z: number,
     yaw: number,
   ): void {
+    this.bicyclePose.reset();
     if (this.player.root.parent !== sceneRoot) {
       sceneRoot.add(this.player.root);
     }
+    this.player.root.rotation.order = 'XYZ';
     this.player.root.rotation.set(0, 0, 0);
     this.teleportTo(x, y, z, yaw);
     this.player.root.visible = true;
@@ -299,12 +275,14 @@ export class PlayerController {
     dirX: number,
     dirZ: number,
   ): void {
+    this.bicyclePose.reset();
     if (this.player.root.parent !== sceneRoot) {
       sceneRoot.add(this.player.root);
     }
     this.player.root.visible = true;
     this.yaw = normalizeAngle(yaw);
     this.player.root.position.set(x, y + 0.35, z);
+    this.player.root.rotation.order = 'XYZ';
     this.player.root.rotation.set(0, this.yaw, 0);
 
     const len = Math.hypot(dirX, dirZ);
@@ -321,10 +299,12 @@ export class PlayerController {
     this.transitionToClip('FallingToLanding', false, 0.06);
   }
 
-  /** 降車時等にプレイヤーを指定位置・向きへ安全に再配置する */
+  /** 降車時等にプレイヤーを指定位置・向き・正規骨格姿勢へ安全に再配置する */
   public teleportTo(x: number, y: number, z: number, yaw?: number): void {
+    this.bicyclePose.reset();
     this.player.root.position.set(x, y, z);
     this.player.root.scale.set(1, 1, 1);
+    this.player.root.rotation.order = 'XYZ';
     if (yaw !== undefined) {
       this.yaw = normalizeAngle(yaw);
       this.player.root.rotation.set(0, this.yaw, 0);
@@ -340,6 +320,8 @@ export class PlayerController {
     this.ejectStunTimer = 0;
     this.state = 'idle';
     this.transitionToClip('Idle', true, 0.0);
+    // 降車・ワープ直後の同一フレームで全83ボーンへ正規 Idle 姿勢を即時反映
+    this.player.mixer.update(0);
   }
 
   /**

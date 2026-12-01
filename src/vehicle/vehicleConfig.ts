@@ -80,6 +80,23 @@ export interface BicycleForkSteerConfig {
   pivot: { x: number; y: number; z: number };
 }
 
+export interface BicycleCrankConfig {
+  /** クランク・チェーンリング・左右ペダルが結合されているフレームメッシュ名 */
+  sourceMeshName: string;
+  /** ボトムブラケット（クランク回転軸）の車両ローカル座標 (m) */
+  bottomBracket: { x: number; y: number; z: number };
+  /** 初期 GLB 状態での左ペダル軸位置（車両ローカル座標 m） */
+  initialLeftPedal: { x: number; y: number; z: number };
+  /** 初期 GLB 状態での右ペダル軸位置（車両ローカル座標 m） */
+  initialRightPedal: { x: number; y: number; z: number };
+  /** 元 GLB ペダルの傾きを水平へ補正する X 軸オフセット角 (rad) */
+  pedalLevelOffsetX: number;
+  /** 直進時の左ハンドルグリップ中心座標（車両ローカル座標 m） */
+  leftGrip: { x: number; y: number; z: number };
+  /** 直進時の右ハンドルグリップ中心座標（車両ローカル座標 m） */
+  rightGrip: { x: number; y: number; z: number };
+}
+
 export type VehicleAudioProfile =
   | 'standard'
   | 'sports'
@@ -370,6 +387,8 @@ export interface HeroVehicleConfig {
   riderMount?: BikeRiderMountConfig;
   /** PHASE 5-F1: 自転車のフロントフォーク＋ハンドル＋カゴ＋前輪一体のヘッドチューブ軸ステアリング設定 */
   bicycleForkSteer?: BicycleForkSteerConfig;
+  /** PHASE 5-F3b: 自転車クランク・ペダル独立分離＆ハンドルグリップ IK アンカー設定 */
+  bicycleCrank?: BicycleCrankConfig;
   /** 4輪（自転車は frontLeft=前輪 / rearLeft=後輪）の独立ノード定義 */
   wheels: Record<WheelSlot, WheelNodeBinding>;
   /** 5-Fix2: マテリアル単位で結合された4輪メッシュの自動象限分割設定 */
@@ -743,6 +762,15 @@ function createRetroBicycleConfig(
     bicycleForkSteer: {
       steerNodeNames: ['Bicycle_Steer_Assembly', 'Bicycle_Headlight_Glass'],
       pivot: { x: 0, y: 0.77, z: 0.39 },
+    },
+    bicycleCrank: {
+      sourceMeshName: 'Bicycle_Frame_Body',
+      bottomBracket: { x: 0, y: 0.254, z: -0.0785 },
+      initialLeftPedal: { x: 0.122, y: 0.364, z: -0.16 },
+      initialRightPedal: { x: -0.122, y: 0.144, z: 0.003 },
+      pedalLevelOffsetX: 0.637,
+      leftGrip: { x: 0.248, y: 1.098, z: 0.223 },
+      rightGrip: { x: -0.248, y: 1.095, z: 0.22 },
     },
     wheels: {
       frontLeft: {

@@ -7,6 +7,7 @@ export {
   STATION_BICYCLE_VEHICLE_CONFIG,
   SUPERCAR_VEHICLE_CONFIG,
   isTwoWheeledVehicle,
+  type BicycleCrankConfig,
   type BicycleForkSteerConfig,
   type BikeRiderMountConfig,
   type HeroVehicleConfig,
@@ -20,6 +21,7 @@ export {
 } from './vehicleConfig';
 export {
   loadHeroVehicle,
+  type BicycleCrankRig,
   type LoadedHeroVehicle,
   type SteeringWheelRig,
   type VehicleDimensions,
@@ -30,6 +32,7 @@ export {
   DRIVE_SPEED_MODE_CONFIGS,
   DRIVE_SPEED_MODE_ORDER,
   VehicleController,
+  type BicycleRideState,
   type DriveSpeedMode,
   type DriveSpeedModeConfig,
   type VehicleControlInput,

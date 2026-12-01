@@ -58,6 +58,7 @@ import {
   VehicleDamageEffects,
   isTwoWheeledVehicle,
   loadHeroVehicle,
+  type BicycleRideState,
   type DriveSpeedMode,
   type LoadedHeroVehicle,
   type VehicleDamageState,
@@ -442,6 +443,18 @@ export function startGameEngine(
     handbrake: false,
     isReversing: false,
     profile: 'standard',
+  };
+  const bicycleRideStateScratch: BicycleRideState = {
+    speedMs: 0,
+    throttle: 0,
+    steerAngleRad: 0,
+    leanRollRad: 0,
+    crankAngleRad: 0,
+    isPedaling: false,
+    stopFootBlend: 0,
+    reverseBlend: 0,
+    reverseCycleRad: 0,
+    crankRig: null,
   };
   let audioMuted = false;
   let audioUnlocked = false;
@@ -1192,8 +1205,19 @@ export function startGameEngine(
           controlMode = 'vehicle';
           activeVehicle = nearest;
           nearbyVehicle = null;
+          activeVehicle.setOccupied(true);
           const riderMount = nearest.getRiderMount();
-          if (isTwoWheeledVehicle(nearest.getType()) && riderMount) {
+          if (nearest.isBicycle()) {
+            playerController.enterBicycleRide(
+              nearest.getRiderAnchor(),
+              riderMount?.animationName ?? 'Driving',
+            );
+            // 乗車直後の最初のフレームから即座に自然な片足つき乗車姿勢を適用
+            playerController.updateBicycleRide(
+              0,
+              nearest.getBicycleRideState(bicycleRideStateScratch),
+            );
+          } else if (isTwoWheeledVehicle(nearest.getType()) && riderMount) {
             playerController.enterBikeRide(
               nearest.getRiderAnchor(),
               riderMount.offsetY,
@@ -1204,7 +1228,6 @@ export function startGameEngine(
           } else {
             playerController.setVisible(false);
           }
-          activeVehicle.setOccupied(true);
           tpsCamera.alignBehind(activeVehicle.getYaw());
           modeOrPromptChanged = true;
         }
@@ -1264,11 +1287,8 @@ export function startGameEngine(
         }
       }
       if (isBicycle && playerController) {
-        playerController.updateBicyclePedaling(
-          dt,
-          activeVehicle.getSpeed(),
-          input.vehicleThrottle,
-        );
+        activeVehicle.getBicycleRideState(bicycleRideStateScratch);
+        playerController.updateBicycleRide(dt, bicycleRideStateScratch);
       } else if (isTwoWheeled && playerController) {
         playerController.updateRidingAnimation(dt);
       }
@@ -1283,6 +1303,7 @@ export function startGameEngine(
         groundY,
         activeVehicle.getId(),
         isTwoWheeled,
+        isBicycle,
       );
 
       const nextCanExit = activeVehicle.canExit();

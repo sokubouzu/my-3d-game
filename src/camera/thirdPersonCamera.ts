@@ -202,6 +202,7 @@ export class ThirdPersonCamera {
     groundHeight = 0,
     ignoreColliderId?: string,
     isBike = false,
+    isBicycle = false,
   ): void {
     const clampedDt = Math.min(dt, 0.05);
     this.manualLookIdleTime += clampedDt;
@@ -214,20 +215,25 @@ export class ThirdPersonCamera {
       this.yaw = normalizeAngle(this.yaw + deltaYaw * yawAlpha);
 
       const pitchAlpha = 1 - Math.exp(-2.5 * clampedDt);
-      this.pitch += (0.24 - this.pitch) * pitchAlpha;
+      const idealPitch = isBicycle ? 0.21 : 0.24;
+      this.pitch += (idealPitch - this.pitch) * pitchAlpha;
     }
 
-    // 高速域では視界確保のためわずかにカメラを引く（バイク時は跨がり姿勢とバンクが見やすい近め距離）
-    const speedPullback = Math.min(
-      isBike ? 1.15 : 1.4,
-      Math.abs(vehicleSpeed) * (isBike ? 0.028 : 0.032),
-    );
-    const drivingDistance = isBike
-      ? Math.max(4.0, Math.min(6.6, this.distance + 0.4 + speedPullback))
-      : Math.max(5.6, Math.min(9.6, this.distance + 2.0 + speedPullback));
+    // 高速域では視界確保のためわずかにカメラを引く（自転車時はペダリング・脚・ハンドルがよく見える近め距離）
+    const speedPullback = isBicycle
+      ? Math.min(0.65, Math.abs(vehicleSpeed) * 0.065)
+      : Math.min(
+          isBike ? 1.15 : 1.4,
+          Math.abs(vehicleSpeed) * (isBike ? 0.028 : 0.032),
+        );
+    const drivingDistance = isBicycle
+      ? Math.max(3.35, Math.min(5.2, this.distance - 0.35 + speedPullback))
+      : isBike
+        ? Math.max(4.0, Math.min(6.6, this.distance + 0.4 + speedPullback))
+        : Math.max(5.6, Math.min(9.6, this.distance + 2.0 + speedPullback));
     this.desiredTarget.set(
       vehiclePosition.x,
-      vehiclePosition.y + (isBike ? 1.32 : 1.55),
+      vehiclePosition.y + (isBicycle ? 1.15 : isBike ? 1.32 : 1.55),
       vehiclePosition.z,
     );
 
@@ -240,12 +246,12 @@ export class ThirdPersonCamera {
       this.currentTarget.lerp(this.desiredTarget, alpha);
     }
 
-    const minCamY = groundHeight + (isBike ? 0.45 : 0.55);
+    const minCamY = groundHeight + (isBicycle ? 0.4 : isBike ? 0.45 : 0.55);
     this.applyCameraWithOcclusion(
       clampedDt,
       drivingDistance,
       minCamY,
-      isBike ? 1.35 : 1.85,
+      isBicycle ? 1.15 : isBike ? 1.35 : 1.85,
       ignoreColliderId,
     );
   }

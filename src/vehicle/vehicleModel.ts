@@ -27,10 +27,34 @@ export interface SteeringWheelRig {
   ratio: number;
 }
 
+export interface BicycleCrankRig {
+  /** ボトムブラケット中心で X 軸回転するクランク＋チェーンリングピボット（bodyGroup の子） */
+  crankPivot: THREE.Group;
+  /** 左ペダル軸ピボット（crankPivot の子、逆回転で地面と水平維持） */
+  leftPedalPivot: THREE.Group;
+  /** 右ペダル軸ピボット（crankPivot の子、逆回転で地面と水平維持） */
+  rightPedalPivot: THREE.Group;
+  /** ボトムブラケット中心（bodyGroup ローカル m） */
+  bottomBracket: THREE.Vector3;
+  /** クランク角 0 時の左ペダル軸オフセット（BB 基準 m） */
+  initialLeftOffset: THREE.Vector3;
+  /** クランク角 0 時の右ペダル軸オフセット（BB 基準 m） */
+  initialRightOffset: THREE.Vector3;
+  /** 元 GLB ペダルの水平補正角 (rad) */
+  pedalLevelOffsetX: number;
+  /** 直進時の左ハンドルグリップ中心（bodyGroup ローカル m） */
+  leftGrip: THREE.Vector3;
+  /** 直進時の右ハンドルグリップ中心（bodyGroup ローカル m） */
+  rightGrip: THREE.Vector3;
+  /** フロントフォーク旋回ピボット（bodyGroup ローカル m） */
+  forkPivot: THREE.Vector3;
+}
+
 export interface VehicleRig {
   wheels: Record<WheelSlot, WheelRig | null>;
   steeringWheel: SteeringWheelRig | null;
   forkSteerPivot: THREE.Group | null;
+  bicycleCrank: BicycleCrankRig | null;
   boundWheelCount: number;
 }
 
@@ -58,6 +82,8 @@ export interface LoadedHeroVehicle {
   setSteerAngle: (radians: number) => void;
   /** 全4輪の回転角を加算更新（rad, 前進=+）（2-B用フック） */
   addWheelSpin: (deltaRadians: number) => void;
+  /** PHASE 5-F3b: 自転車クランクの回転角（rad, 前進=+）と左右ペダルの水平逆回転を更新 */
+  setCrankAngle: (radians: number) => void;
   /** 車体のロール角（バンク演出、rad: 負=左傾き / 正=右傾き）を更新 */
   setLeanRoll: (radians: number) => void;
   /** ヘッドライト・テールランプの発光強度を更新（0=消灯, 0.8=夕方, 1.0=夜） */
@@ -237,6 +263,17 @@ export async function loadHeroVehicle(
     }
   };
 
+  const setCrankAngle = (radians: number): void => {
+    const crank = rig.bicycleCrank;
+    if (!crank) return;
+    crank.crankPivot.rotation.x = radians;
+    const pedalCounterRot = crank.pedalLevelOffsetX - radians;
+    crank.leftPedalPivot.rotation.x = pedalCounterRot;
+    crank.rightPedalPivot.rotation.x = pedalCounterRot;
+  };
+  // 初期駐輪状態でもペダル面を地面と水平に揃える
+  setCrankAngle(0);
+
   const setLeanRoll = (radians: number): void => {
     bodyGroup.rotation.z = radians;
   };
@@ -295,6 +332,7 @@ export async function loadHeroVehicle(
     dimensions,
     setSteerAngle,
     addWheelSpin,
+    setCrankAngle,
     setLeanRoll,
     setLightsIntensity,
     dispose,
@@ -614,10 +652,281 @@ function buildVehicleRig(
     root.updateMatrixWorld(true);
   }
 
+  const bicycleCrank = buildBicycleCrankRig(root, model, config);
+
   return {
     wheels,
     steeringWheel,
     forkSteerPivot,
+    bicycleCrank,
     boundWheelCount,
+  };
+}
+
+/**
+ * PHASE 5-F3b: 自転車フレームメッシュ内の独立した連結メッシュ島（左右クランクアーム・チェーンリング＆歯・
+ * 左右ペダル本体＆スピンドル）をロード時に自動分離し、ボトムブラケット軸回転＆ペダル水平逆回転ピボットを構築する。
+ * 元の共有マテリアルをそのまま再利用するため追加テクスチャ・追加 VRAM はゼロ（castShadow は config 準拠で false）。
+ */
+function buildBicycleCrankRig(
+  bodyGroup: THREE.Group,
+  model: THREE.Object3D,
+  config: HeroVehicleConfig,
+): BicycleCrankRig | null {
+  const crankCfg = config.bicycleCrank;
+  if (!crankCfg) return null;
+
+  const bb = new THREE.Vector3(
+    crankCfg.bottomBracket.x,
+    crankCfg.bottomBracket.y,
+    crankCfg.bottomBracket.z,
+  );
+  const initL = new THREE.Vector3(
+    crankCfg.initialLeftPedal.x,
+    crankCfg.initialLeftPedal.y,
+    crankCfg.initialLeftPedal.z,
+  );
+  const initR = new THREE.Vector3(
+    crankCfg.initialRightPedal.x,
+    crankCfg.initialRightPedal.y,
+    crankCfg.initialRightPedal.z,
+  );
+  const leftGrip = new THREE.Vector3(
+    crankCfg.leftGrip.x,
+    crankCfg.leftGrip.y,
+    crankCfg.leftGrip.z,
+  );
+  const rightGrip = new THREE.Vector3(
+    crankCfg.rightGrip.x,
+    crankCfg.rightGrip.y,
+    crankCfg.rightGrip.z,
+  );
+  const forkPivot = config.bicycleForkSteer
+    ? new THREE.Vector3(
+        config.bicycleForkSteer.pivot.x,
+        config.bicycleForkSteer.pivot.y,
+        config.bicycleForkSteer.pivot.z,
+      )
+    : new THREE.Vector3(0, 0.77, 0.39);
+
+  const crankPivot = new THREE.Group();
+  crankPivot.name = 'bicycle_crank_pivot';
+  crankPivot.position.copy(bb);
+  bodyGroup.add(crankPivot);
+
+  const leftPedalPivot = new THREE.Group();
+  leftPedalPivot.name = 'bicycle_left_pedal_pivot';
+  leftPedalPivot.position.subVectors(initL, bb);
+  crankPivot.add(leftPedalPivot);
+
+  const rightPedalPivot = new THREE.Group();
+  rightPedalPivot.name = 'bicycle_right_pedal_pivot';
+  rightPedalPivot.position.subVectors(initR, bb);
+  crankPivot.add(rightPedalPivot);
+
+  bodyGroup.updateMatrixWorld(true);
+
+  const sourceObj = model.getObjectByName(crankCfg.sourceMeshName);
+  if (
+    sourceObj instanceof THREE.Mesh &&
+    sourceObj.parent &&
+    sourceObj.geometry instanceof THREE.BufferGeometry
+  ) {
+    const geo = sourceObj.geometry;
+    const posAttr = geo.getAttribute('position');
+    if (posAttr && posAttr.count > 0) {
+      const nVerts = posAttr.count;
+      const indexAttr = geo.getIndex();
+      const triCount = indexAttr
+        ? Math.floor(indexAttr.count / 3)
+        : Math.floor(nVerts / 3);
+
+      // Union-Find で連結コンポーネント（メッシュ島）を抽出
+      const ufParent = new Int32Array(nVerts);
+      for (let i = 0; i < nVerts; i += 1) ufParent[i] = i;
+      const ufFind = (a: number): number => {
+        let cur = a;
+        while (ufParent[cur] !== cur) {
+          ufParent[cur] = ufParent[ufParent[cur]];
+          cur = ufParent[cur];
+        }
+        return cur;
+      };
+      const ufUnite = (a: number, b: number): void => {
+        const ra = ufFind(a);
+        const rb = ufFind(b);
+        if (ra !== rb) ufParent[ra] = rb;
+      };
+
+      for (let t = 0; t < triCount; t += 1) {
+        const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+        const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+        ufUnite(i0, i1);
+        ufUnite(i1, i2);
+      }
+
+      // 各島の bodyGroup ローカル空間バウンディングボックスを計測
+      const worldMat = sourceObj.matrixWorld;
+      const vTmp = new THREE.Vector3();
+      interface IslandBounds {
+        minX: number;
+        minY: number;
+        minZ: number;
+        maxX: number;
+        maxY: number;
+        maxZ: number;
+      }
+      const islands = new Map<number, IslandBounds>();
+      for (let i = 0; i < nVerts; i += 1) {
+        const rootIdx = ufFind(i);
+        vTmp.fromBufferAttribute(posAttr, i).applyMatrix4(worldMat);
+        let b = islands.get(rootIdx);
+        if (!b) {
+          b = {
+            minX: vTmp.x,
+            minY: vTmp.y,
+            minZ: vTmp.z,
+            maxX: vTmp.x,
+            maxY: vTmp.y,
+            maxZ: vTmp.z,
+          };
+          islands.set(rootIdx, b);
+        } else {
+          if (vTmp.x < b.minX) b.minX = vTmp.x;
+          if (vTmp.y < b.minY) b.minY = vTmp.y;
+          if (vTmp.z < b.minZ) b.minZ = vTmp.z;
+          if (vTmp.x > b.maxX) b.maxX = vTmp.x;
+          if (vTmp.y > b.maxY) b.maxY = vTmp.y;
+          if (vTmp.z > b.maxZ) b.maxZ = vTmp.z;
+        }
+      }
+
+      // 各島を frame(0) / crank(1) / leftPedal(2) / rightPedal(3) へ分類
+      const islandRole = new Map<number, number>();
+      for (const [rootIdx, b] of islands) {
+        const cx = (b.minX + b.maxX) * 0.5;
+        const cy = (b.minY + b.maxY) * 0.5;
+        const cz = (b.minZ + b.maxZ) * 0.5;
+        const sx = b.maxX - b.minX;
+        const sy = b.maxY - b.minY;
+        const sz = b.maxZ - b.minZ;
+        const distBB = Math.hypot(cy - bb.y, cz - bb.z);
+
+        let role = 0;
+        if (
+          b.minX > 0.05 &&
+          b.maxX > 0.14 &&
+          Math.hypot(cy - initL.y, cz - initL.z) < 0.045
+        ) {
+          role = 2; // leftPedal (本体＋スピンドル)
+        } else if (
+          b.maxX < -0.05 &&
+          b.minX < -0.14 &&
+          Math.hypot(cy - initR.y, cz - initR.z) < 0.045
+        ) {
+          role = 3; // rightPedal (本体＋スピンドル)
+        } else if (
+          b.minX > 0.05 &&
+          b.maxX < 0.08 &&
+          sy > 0.08 &&
+          sz > 0.06 &&
+          cy > 0.22 &&
+          cy < 0.38
+        ) {
+          role = 1; // left crank arm
+        } else if (
+          b.minX > -0.08 &&
+          b.maxX < -0.05 &&
+          sy > 0.08 &&
+          sz > 0.06 &&
+          cy > 0.12 &&
+          cy < 0.28
+        ) {
+          role = 1; // right crank arm
+        } else if (
+          cx > -0.0465 &&
+          cx < -0.0425 &&
+          sx <= 0.0052 &&
+          distBB < 0.088 &&
+          sy < 0.16 &&
+          sz < 0.16
+        ) {
+          role = 1; // chainring + 5 spider arms + hub + teeth
+        }
+        islandRole.set(rootIdx, role);
+      }
+
+      const frameTris: number[] = [];
+      const crankTris: number[] = [];
+      const leftPedalTris: number[] = [];
+      const rightPedalTris: number[] = [];
+
+      for (let t = 0; t < triCount; t += 1) {
+        const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+        const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+        const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+        const role = islandRole.get(ufFind(i0)) ?? 0;
+        if (role === 1) {
+          crankTris.push(i0, i1, i2);
+        } else if (role === 2) {
+          leftPedalTris.push(i0, i1, i2);
+        } else if (role === 3) {
+          rightPedalTris.push(i0, i1, i2);
+        } else {
+          frameTris.push(i0, i1, i2);
+        }
+      }
+
+      if (crankTris.length > 0 && leftPedalTris.length > 0 && rightPedalTris.length > 0) {
+        const parent = sourceObj.parent;
+        const makeSubMesh = (tris: number[], name: string): THREE.Mesh => {
+          const subGeo = buildCompactedSubGeometry(geo, tris);
+          const mesh = new THREE.Mesh(subGeo, sourceObj.material);
+          mesh.name = name;
+          mesh.position.copy(sourceObj.position);
+          mesh.quaternion.copy(sourceObj.quaternion);
+          mesh.scale.copy(sourceObj.scale);
+          mesh.castShadow = sourceObj.castShadow;
+          mesh.receiveShadow = sourceObj.receiveShadow;
+          parent.add(mesh);
+          return mesh;
+        };
+
+        const frameMesh = makeSubMesh(frameTris, sourceObj.name);
+        const crankMesh = makeSubMesh(crankTris, `${sourceObj.name}__crank`);
+        const leftPedalMesh = makeSubMesh(
+          leftPedalTris,
+          `${sourceObj.name}__leftPedal`,
+        );
+        const rightPedalMesh = makeSubMesh(
+          rightPedalTris,
+          `${sourceObj.name}__rightPedal`,
+        );
+        void frameMesh;
+
+        bodyGroup.updateMatrixWorld(true);
+        crankPivot.attach(crankMesh);
+        leftPedalPivot.attach(leftPedalMesh);
+        rightPedalPivot.attach(rightPedalMesh);
+
+        parent.remove(sourceObj);
+        geo.dispose();
+        bodyGroup.updateMatrixWorld(true);
+      }
+    }
+  }
+
+  return {
+    crankPivot,
+    leftPedalPivot,
+    rightPedalPivot,
+    bottomBracket: bb,
+    initialLeftOffset: new THREE.Vector3().subVectors(initL, bb),
+    initialRightOffset: new THREE.Vector3().subVectors(initR, bb),
+    pedalLevelOffsetX: crankCfg.pedalLevelOffsetX,
+    leftGrip,
+    rightGrip,
+    forkPivot,
   };
 }

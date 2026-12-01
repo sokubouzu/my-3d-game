@@ -6,8 +6,31 @@ import {
   type VehicleAudioProfile,
   type VehicleType,
 } from './vehicleConfig';
-import type { LoadedHeroVehicle } from './vehicleModel';
+import type { BicycleCrankRig, LoadedHeroVehicle } from './vehicleModel';
 import type { VehicleDamageEffects } from './vehicleDamageEffects';
+
+export interface BicycleRideState {
+  /** 現在の進行速度 (m/s, +=前進, -=後退) */
+  speedMs: number;
+  /** 現在のアクセル入力 (0..1) */
+  throttle: number;
+  /** 現在の前輪／ハンドル切れ角 (rad, +=左, -=右) */
+  steerAngleRad: number;
+  /** 現在の車体ロール（バンク／停止左傾き）角 (rad, 負=左傾き, 正=右傾き) */
+  leanRollRad: number;
+  /** 現在のクランク回転角（GLB初期姿勢からの X 軸回転 rad, 前進=+） */
+  crankAngleRad: number;
+  /** アクセル前進による能動ペダリング中かどうか */
+  isPedaling: boolean;
+  /** 0=通常走行/ペダリング姿勢, 1=停止・極低速時の片足つき（または後退）腰下げ姿勢 */
+  stopFootBlend: number;
+  /** 0=非後退, 1=足蹴り後退姿勢 */
+  reverseBlend: number;
+  /** 後退時の足蹴りサイクル位相 (rad) */
+  reverseCycleRad: number;
+  /** 自転車クランク・ペダル・ハンドルグリップのローカル座標リグ */
+  crankRig: BicycleCrankRig | null;
+}
 
 export type VehicleGear = 'P' | 'N' | 'D' | 'R';
 
@@ -131,6 +154,14 @@ export class VehicleController {
   private reverseHoldTimer = 0;
   private isOccupied = false;
 
+  // PHASE 5-F3b: 自転車クランク回転・惰性水平静止・停止片足つき・足蹴り後退状態（ゼロアロケーション）
+  private crankAngle = -0.68; // 初期駐輪時は右ペダルやや前・水平寄りで自然に待機
+  private isPedalingActive = false;
+  private stopFootBlend = 0;
+  private reverseBlend = 0;
+  private reverseCycleRad = 0;
+  private lastThrottle = 0;
+
   // 5-B / 5-B2: 耐久度・5段階ダメージ演出・爆発跳ね上がり物理＆自動リスポーン状態
   private hp = 100;
   private damageState: VehicleDamageState = 'intact';
@@ -185,6 +216,9 @@ export class VehicleController {
 
     const fl = vehicle.rig.wheels.frontLeft;
     this.wheelRadius = fl ? fl.radiusMeters : 0.32;
+    if (vehicle.config.type === 'bicycle') {
+      this.vehicle.setCrankAngle(this.crankAngle);
+    }
     this.syncCollider();
   }
 
@@ -312,10 +346,34 @@ export class VehicleController {
     if (occupied) {
       // 乗車時の初期状態は街中で扱いやすい CITY (45km/h) に設定
       this.speedMode = 'CITY';
+      if (this.vehicle.config.type === 'bicycle') {
+        this.isPedalingActive = false;
+        this.reverseBlend = 0;
+        this.stopFootBlend = Math.abs(this.speed) < 0.35 ? 1 : 0;
+        this.lastThrottle = 0;
+      }
     } else {
       this.reverseHoldTimer = 0;
       this.smoothedSteerInput = 0;
+      this.isPedalingActive = false;
+      this.reverseBlend = 0;
+      this.lastThrottle = 0;
     }
+  }
+
+  /** PHASE 5-F3b: 自転車乗車中のペダル・クランク・停止片足・後退状態をゼロアロケーションで取得 */
+  public getBicycleRideState(out: BicycleRideState): BicycleRideState {
+    out.speedMs = this.speed;
+    out.throttle = this.lastThrottle;
+    out.steerAngleRad = this.steerAngle;
+    out.leanRollRad = this.leanRoll;
+    out.crankAngleRad = this.crankAngle;
+    out.isPedaling = this.isPedalingActive;
+    out.stopFootBlend = this.stopFootBlend;
+    out.reverseBlend = this.reverseBlend;
+    out.reverseCycleRad = this.reverseCycleRad;
+    out.crankRig = this.vehicle.rig.bicycleCrank;
+    return out;
   }
 
   public getPosition(target: THREE.Vector3): THREE.Vector3 {
@@ -501,6 +559,15 @@ export class VehicleController {
     this.vehicle.setSteerAngle(0);
     if (this.vehicle.config.lean) {
       this.vehicle.setLeanRoll(0);
+    }
+    if (this.vehicle.config.type === 'bicycle') {
+      this.isPedalingActive = false;
+      this.reverseBlend = 0;
+      this.reverseCycleRad = 0;
+      this.stopFootBlend = this.isOccupied ? 1 : 0;
+      this.lastThrottle = 0;
+      this.crankAngle = -0.68;
+      this.vehicle.setCrankAngle(this.crankAngle);
     }
     this.syncCollider();
   }
@@ -915,13 +982,95 @@ export class VehicleController {
 
     this.vehicle.root.rotation.y = this.yaw;
 
+    // 5.5 PHASE 5-F3b: 自転車専用クランク回転・惰性フリーホイール・停止片足つき・足蹴り後退状態更新
+    if (this.vehicle.config.type === 'bicycle') {
+      this.lastThrottle = throttle;
+      const isPedaling =
+        this.isOccupied &&
+        throttle > 0.05 &&
+        brake <= 0.05 &&
+        !activeInput.handbrake &&
+        this.speed >= -0.05;
+      const isReversing = this.isOccupied && this.speed < -0.08;
+      this.isPedalingActive = isPedaling;
+
+      let stopTarget = 0;
+      if (this.isOccupied) {
+        if (isReversing) {
+          stopTarget = 1;
+        } else if (!isPedaling && this.speed >= -0.08) {
+          // 停車・極低速域（~0.55 m/s 以下）で滑らかに左足を地面へ下ろす
+          stopTarget = Math.max(0, Math.min(1, 1 - (this.speed - 0.12) / 0.45));
+        }
+      }
+      const stopRate = stopTarget > this.stopFootBlend ? 6.2 : 8.2;
+      this.stopFootBlend +=
+        (stopTarget - this.stopFootBlend) * Math.min(1, stopRate * clampedDt);
+      if (this.stopFootBlend < 0.002 && stopTarget === 0) {
+        this.stopFootBlend = 0;
+      } else if (this.stopFootBlend > 0.998 && stopTarget === 1) {
+        this.stopFootBlend = 1;
+      }
+
+      const revTarget = isReversing
+        ? Math.max(0, Math.min(1, (-this.speed - 0.05) / 0.45))
+        : 0;
+      this.reverseBlend +=
+        (revTarget - this.reverseBlend) * Math.min(1, 8.0 * clampedDt);
+      if (this.reverseBlend < 0.002 && revTarget === 0) {
+        this.reverseBlend = 0;
+      }
+      if (isReversing) {
+        this.reverseCycleRad =
+          (this.reverseCycleRad + -this.speed * 4.4 * clampedDt) % (Math.PI * 2);
+      }
+
+      if (isPedaling) {
+        // 車速比例＋踏み込み感の自然なケイデンス（発信時は即座に踏み出し、28km/h で約 108rpm）
+        const cadenceRadPerSec =
+          (3.6 + Math.min(7.8, Math.max(0, this.speed) * 1.0)) *
+          (0.65 + 0.35 * throttle);
+        this.crankAngle = normalizeAngle(
+          this.crankAngle + cadenceRadPerSec * clampedDt,
+        );
+      } else if (this.isOccupied && this.speed > 0.35) {
+        // 惰性走行（フリーホイール）：回転を止め、最寄りの自然な水平ペダル角（左前 +2.21 / 右前 -0.93）へ緩やかに整える
+        const diffA = normalizeAngle(2.208 - this.crankAngle);
+        const diffB = normalizeAngle(-0.933 - this.crankAngle);
+        const bestDiff = Math.abs(diffA) <= Math.abs(diffB) ? diffA : diffB;
+        const maxSettle = 1.9 * clampedDt;
+        const step =
+          Math.abs(bestDiff) <= maxSettle
+            ? bestDiff
+            : Math.sign(bestDiff) * maxSettle;
+        this.crankAngle = normalizeAngle(this.crankAngle + step * 0.65);
+      } else if (this.isOccupied && (this.stopFootBlend > 0.15 || isReversing)) {
+        // 停止片足つき／後退時：右ペダルが前寄りで足を乗せやすく、左ペダルが左脚と干渉しない角度 (-0.68 rad) へ緩やかに整列
+        const diffReady = normalizeAngle(-0.68 - this.crankAngle);
+        const maxStep = 2.6 * clampedDt;
+        const step =
+          Math.abs(diffReady) <= maxStep
+            ? diffReady
+            : Math.sign(diffReady) * maxStep;
+        this.crankAngle = normalizeAngle(this.crankAngle + step * 0.75);
+      }
+
+      this.vehicle.setCrankAngle(this.crankAngle);
+    }
+
     // 6. バイク・自転車専用車体バンク（ロール角）演出：速度と舵角に応じてカーブ内側へ傾き、直進で水平復帰
     const lean = this.vehicle.config.lean;
     if (lean) {
       const forwardSpeed = Math.max(0, this.speed);
       const speedFactor = Math.min(1, forwardSpeed / lean.speedRefMs);
       const normalizedSteer = maxSteerNow > 0.001 ? this.steerAngle / maxSteerNow : 0;
-      const targetRoll = -normalizedSteer * speedFactor * lean.maxRollRad;
+      const cornerRoll = -normalizedSteer * speedFactor * lean.maxRollRad;
+      // 自転車の停止片足つき時は、左足で車体を支える自然な微小左傾き（約 -6°）を重畳（降車・後退時は垂直へ復帰）
+      const stopTiltRoll =
+        this.vehicle.config.type === 'bicycle' && this.isOccupied
+          ? -0.105 * this.stopFootBlend * (1 - this.reverseBlend)
+          : 0;
+      const targetRoll = cornerRoll + stopTiltRoll;
       const rollBlend = 1 - Math.exp(-lean.responseRate * clampedDt);
       this.leanRoll += (targetRoll - this.leanRoll) * rollBlend;
       if (Math.abs(this.leanRoll) < 0.0005 && Math.abs(targetRoll) < 0.0005) {

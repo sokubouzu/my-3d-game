@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.24.0",
-  "taskId": "5-F3a",
+  "schemaVersion": "1.25.0",
+  "taskId": "5-F3b",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 66,
@@ -910,6 +910,79 @@
       "estimatedNetVramBaseMB": 2.27,
       "estimatedNetVramWithMipmapsMB": 3.02,
       "license": "procedural CanvasTexture (no external assets)",
+      "verificationRank": "B"
+    },
+    "bicycleRidingAction5F3b": {
+      "modules": [
+        "src/player/bicycleRiderPose.ts",
+        "src/vehicle/vehicleConfig.ts",
+        "src/vehicle/vehicleModel.ts",
+        "src/vehicle/vehicleController.ts",
+        "src/vehicle/index.ts",
+        "src/player/playerController.ts",
+        "src/camera/thirdPersonCamera.ts",
+        "src/engine/scene.ts"
+      ],
+      "inspectedGlbs": {
+        "bicycle": {
+          "path": "public/assets/vehicles/optimized/retro__bike_opt.glb",
+          "nodes": [
+            "Bicycle_Frame_Body",
+            "Bicycle_Wheel_Rear",
+            "Bicycle_Wheel_Front",
+            "Bicycle_Steer_Assembly",
+            "Bicycle_Headlight_Glass"
+          ],
+          "frameBodyIslandSplit": {
+            "method": "Load-time Union-Find connected-island extraction reusing RetroBikePalette material (0 extra textures/VRAM, castShadow=false)",
+            "crankAndChainringIslands": 48,
+            "crankAndChainringVerts": 479,
+            "leftPedalIslands": 2,
+            "leftPedalVerts": 117,
+            "rightPedalIslands": 2,
+            "rightPedalVerts": 117,
+            "remainingFrameIslands": 148,
+            "remainingFrameVerts": 2837
+          },
+          "measuredLocalCoordsMeters": {
+            "bottomBracket": [0.0, 0.254, -0.0785],
+            "crankRadius": 0.137,
+            "initialLeftPedal": [0.122, 0.364, -0.16],
+            "initialRightPedal": [-0.122, 0.144, 0.003],
+            "pedalLevelOffsetXRad": 0.637,
+            "saddleTopY": 0.953,
+            "saddleCenterZ": -0.245,
+            "leftGrip": [0.248, 1.098, 0.223],
+            "rightGrip": [-0.248, 1.095, 0.22],
+            "forkSteerPivot": [0.0, 0.77, 0.39]
+          }
+        },
+        "player": {
+          "path": "public/assets/characters/player.glb",
+          "jointCount": 83,
+          "heightMeters": 1.7,
+          "segmentLengthsMeters": {
+            "thigh": 0.2974,
+            "shin": 0.2994,
+            "ankleToSole": 0.124,
+            "upperArm": 0.2014,
+            "foreArm": 0.2102
+          }
+        }
+      },
+      "riderAnimationModes": [
+        "Speed-proportional forward pedaling (3.6..11.4 rad/s cadence) with 2-bone analytical leg IK, ankle plantarflexion cycle, and subtle pelvic/torso rock",
+        "Freewheel coasting (crank stops and settles gently to nearest level pedal angle +2.208 / -0.933 rad)",
+        "Stopped / near-stop one-foot-down (hips drop smoothly to Y=0.745, subtle -6deg left lean, left shoe sole planted at Y_world=0.002m, right foot resting on right pedal)",
+        "Reverse alternating ground foot-push (no reverse pedaling)",
+        "2-bone analytical arm IK tracking head-tube-rotated handlebar grips with steering torso twist, shoulder reach, and gaze look-into-turn",
+        "Exact dismount reset (restores all modified bones + immediate mixer.update(0) on Idle clip; verified 0.0 max diff across all 83 joints)"
+      ],
+      "drawCallsDelta": "+3 DC per bicycle (native split crank + leftPedal + rightPedal sharing RetroBikePalette; 2 parked ~200m apart -> 0..+3 DC typically visible)",
+      "castShadowAdded": 0,
+      "additionalColliders": 0,
+      "estimatedNetVramMB": 0.0,
+      "perFrameHeapAllocations": 0,
       "verificationRank": "B"
     }
   },
