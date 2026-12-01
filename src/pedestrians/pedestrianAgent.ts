@@ -2,8 +2,16 @@ import * as THREE from 'three';
 import type { TrafficLightController } from '../traffic/trafficLights';
 import type { TrafficObstacle } from '../traffic/trafficVehicle';
 import type { CollisionWorld } from '../world/collisionWorld';
+import { isPositionUnderRoof } from '../world/rainShelter';
 import { attachPedestrianAccessories } from './pedestrianAccessories';
 import type { PedestrianVariation } from './pedestrianCatalog';
+import {
+  assignPedestrianRainBehavior,
+  type PedestrianRainBehavior,
+  type PedestrianRainGearRenderer,
+  type RaincoatPoseInput,
+  type UmbrellaPoseInput,
+} from './pedestrianRainGear';
 import type { PedestrianConfig } from './pedestrianRoutes';
 
 const BASE_PED_RADIUS = 0.34;
@@ -70,8 +78,11 @@ export class PedestrianAgent {
 
   // PHASE 5-F2: 生活感のある自然な振る舞い（横断歩道左右確認・店舗/ベンチ前スマホ確認＆見回し・急接近/クラクション驚き回避）
   private readonly headBone: THREE.Object3D | null;
+  private readonly torsoBone: THREE.Object3D | null;
   private readonly rightUpperArmBone: THREE.Object3D | null;
   private readonly rightLowerArmBone: THREE.Object3D | null;
+  private readonly rightHandBone: THREE.Object3D | null;
+  private readonly headwearAccessoryGroup: THREE.Object3D | null;
   private readonly phonePropGroup: THREE.Group | null;
   private readonly tempEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly tempQuat = new THREE.Quaternion();
@@ -91,6 +102,54 @@ export class PedestrianAgent {
   private startleDirX = 0;
   private startleDirZ = 0;
   private startleLookYaw = 0;
+
+  // PHASE 5-F3a: 個体ID固定の雨天反応（傘50%・カッパ20%・傘なし急ぎ足30%）＆濡れ質感キャッシュ
+  public readonly rainBehavior: PedestrianRainBehavior;
+  private rainGearBlend = 0;
+  private rainWetness = 0;
+  private rainForwardLean = 0;
+  private lastAppliedRainVisual = -1;
+  private readonly trackedRainMaterials: Array<{
+    mat: THREE.MeshStandardMaterial;
+    category: 'hair' | 'top' | 'bottom' | 'skin' | 'other';
+    baseColor: THREE.Color;
+    baseRoughness: number;
+    baseEnvMapIntensity: number;
+  }> = [];
+  private readonly raincoatTintColor = new THREE.Color();
+  private readonly wetColorScratch = new THREE.Color();
+  private readonly worldPosScratch = new THREE.Vector3();
+  private readonly worldHeadPosScratch = new THREE.Vector3();
+  private readonly worldHeadQuatScratch = new THREE.Quaternion();
+  private readonly umbrellaPoseScratch: UmbrellaPoseInput = {
+    visible: false,
+    handX: 0,
+    handY: 0,
+    handZ: 0,
+    yaw: 0,
+    pitchTilt: 0,
+    rollTilt: 0,
+    scale: 1,
+    colorHex: 0xffffff,
+    isTranslucent: false,
+  };
+  private readonly raincoatPoseScratch: RaincoatPoseInput = {
+    visible: false,
+    torsoX: 0,
+    torsoY: 0,
+    torsoZ: 0,
+    torsoYaw: 0,
+    torsoScaleX: 1,
+    torsoScaleY: 1,
+    torsoScaleZ: 1,
+    headX: 0,
+    headY: 0,
+    headZ: 0,
+    headQuat: new THREE.Quaternion(),
+    headScale: 1,
+    colorHex: 0xffffff,
+    isTranslucent: false,
+  };
 
   private readonly obstacleSnapshot: TrafficObstacle;
 
@@ -159,6 +218,8 @@ export class PedestrianAgent {
     this.cruiseSpeedMs = config.walkSpeedMs * variation.speedFactor;
     this.cadenceFactor = variation.cadenceFactor;
     this.pacePhaseOffset = Math.random() * Math.PI * 2;
+    this.rainBehavior = assignPedestrianRainBehavior(config.id);
+    this.raincoatTintColor.setHex(this.rainBehavior.gearColorHex);
     this.pedRadius =
       BASE_PED_RADIUS *
       Math.max(0.84, variation.widthScale) *
@@ -190,24 +251,49 @@ export class PedestrianAgent {
         node.castShadow = false;
         node.receiveShadow = true;
 
-        const applyMat = (mat: THREE.Material): THREE.Material =>
-          variation.modelSpec.rigKind === 'quaternius'
-            ? this.cloneQuaterniusMaterial(
-                mat,
-                skinColor,
-                hairColor,
-                topColor,
-                bottomColor,
-                accentColor,
-              )
-            : this.cloneMixamoFallbackMaterial(
-                mat,
-                skinColor,
-                topColor,
-                bottomColor,
-                hairColor,
-                variation,
-              );
+        const applyMat = (mat: THREE.Material): THREE.Material => {
+          const result =
+            variation.modelSpec.rigKind === 'quaternius'
+              ? this.cloneQuaterniusMaterial(
+                  mat,
+                  skinColor,
+                  hairColor,
+                  topColor,
+                  bottomColor,
+                  accentColor,
+                )
+              : this.cloneMixamoFallbackMaterial(
+                  mat,
+                  skinColor,
+                  topColor,
+                  bottomColor,
+                  hairColor,
+                  variation,
+                );
+          if (result instanceof THREE.MeshStandardMaterial) {
+            const lname = result.name.toLowerCase();
+            if (lname !== 'face' && !lname.includes('eye') && !result.transparent) {
+              const category: 'hair' | 'top' | 'bottom' | 'skin' | 'other' =
+                lname.includes('hair') || lname.includes('brow')
+                  ? 'hair'
+                  : lname.includes('skin')
+                    ? 'skin'
+                    : lname.includes('shirt') || lname === 'black' || lname.includes('vest')
+                      ? 'top'
+                      : lname.includes('pants') || lname.includes('legs')
+                        ? 'bottom'
+                        : 'other';
+              this.trackedRainMaterials.push({
+                mat: result,
+                category,
+                baseColor: result.color.clone(),
+                baseRoughness: result.roughness,
+                baseEnvMapIntensity: result.envMapIntensity,
+              });
+            }
+          }
+          return result;
+        };
 
         if (Array.isArray(node.material)) {
           node.material = node.material.map(applyMat);
@@ -228,22 +314,36 @@ export class PedestrianAgent {
       this.clonedMaterials.push(attached.materials[i]);
     }
 
-    // PHASE 5-F2: 左右確認・スマホ操作ポーズ用ボーンキャッシュ＆軽量スマホプロップ装着
+    // PHASE 5-F2 / 5-F3a: 左右確認・スマホ・雨具ポーズ用ボーンキャッシュ＆軽量スマホプロップ装着
     const isQuat = variation.modelSpec.rigKind === 'quaternius';
     let headB: THREE.Object3D | null = null;
+    let torsoB: THREE.Object3D | null = null;
     let rUpperB: THREE.Object3D | null = null;
     let rLowerB: THREE.Object3D | null = null;
     let rHandB: THREE.Object3D | null = null;
+    let headwearGrp: THREE.Object3D | null = null;
     clonedModel.traverse((obj) => {
       const n = obj.name;
       if (!headB && (n === 'Head' || n === 'mixamorig:Head')) headB = obj;
+      if (
+        !torsoB &&
+        (n === 'Torso' || n === 'Chest' || n === 'mixamorig:Spine2' || n === 'mixamorig:Spine1')
+      ) {
+        torsoB = obj;
+      }
       if (!rUpperB && (n === 'UpperArm.R' || n === 'mixamorig:RightArm')) rUpperB = obj;
       if (!rLowerB && (n === 'LowerArm.R' || n === 'mixamorig:RightForeArm')) rLowerB = obj;
       if (!rHandB && (n === 'Fist.R' || n === 'mixamorig:RightHand')) rHandB = obj;
+      if (!headwearGrp && (n === 'PedAccessory_cap' || n === 'PedAccessory_beanie')) {
+        headwearGrp = obj;
+      }
     });
     this.headBone = headB;
+    this.torsoBone = torsoB;
     this.rightUpperArmBone = rUpperB;
     this.rightLowerArmBone = rLowerB;
+    this.rightHandBone = rHandB;
+    this.headwearAccessoryGroup = headwearGrp;
     if (rHandB) {
       const phone = PedestrianAgent.createLightweightPhoneProp(isQuat);
       (rHandB as THREE.Object3D).add(phone);
@@ -625,10 +725,12 @@ uniform vec3 uPedStrengths;`,
       const focusDistSq = fdx * fdx + fdz * fdz;
       if (focusDistSq > 145 * 145) {
         this.root.visible = false;
+        this.updateRainVisualState(dt, rainAmount, false);
         return;
       }
       this.root.visible = true;
       if (focusDistSq > 105 * 105) {
+        this.updateRainVisualState(dt, rainAmount, !isPositionUnderRoof(this.x, this.z));
         return;
       }
     } else {
@@ -636,6 +738,7 @@ uniform vec3 uPedStrengths;`,
     }
 
     if (this.reactionKind !== 'none') {
+      this.updateRainVisualState(dt, 0, false);
       this.updateImpactReaction(dt);
       return;
     }
@@ -736,10 +839,13 @@ uniform vec3 uPedStrengths;`,
       }
     }
 
-    // 3. 個体ごとの自然な速度揺らぎ＋雨天時の早足＋驚き回避
+    // 3. 個体ごとの自然な速度揺らぎ＋雨天タイプ別歩調（傘・カッパは通常歩調、傘なしは1.2〜1.3倍の急ぎ足）
+    const underRoofNow = rainAmount > 0.02 && isPositionUnderRoof(this.x, this.z);
+    const exposedRain = underRoofNow ? 0 : Math.max(0, Math.min(1, rainAmount));
     const naturalPaceWave =
       1.0 + Math.sin(this.lifeTimeSec * 0.42 + this.pacePhaseOffset) * 0.075;
-    const rainBrisk = 1.0 + Math.max(0, Math.min(1, rainAmount)) * 0.14;
+    const rainBrisk =
+      1.0 + (this.rainBehavior.rainSpeedMultiplier - 1.0) * exposedRain;
     const effectiveCruise = this.cruiseSpeedMs * naturalPaceWave * rainBrisk;
 
     let desiredSpeed =
@@ -946,23 +1052,152 @@ uniform vec3 uPedStrengths;`,
       this.walkAction.timeScale = Math.max(0.58, Math.min(1.68, rawRate));
     }
 
+    this.updateRainVisualState(dt, rainAmount, !underRoofNow);
     this.mixer.update(dt);
     this.applyNaturalBoneExpressions(dt, waitingForSignal, isLingering);
     this.syncTransform();
   }
 
   /**
-   * PHASE 5-F2: ミキサー更新後に頭部・右腕ボーンへ自然な日常動作をゼロアロケーションで重畳する。
+   * PHASE 5-F3a: 雨天時の雨具展開（傘・カッパ）・急ぎ足前傾・マテリアル濡れ光沢を滑らかに更新し、
+   * 晴・曇・霧や屋根下では完全に原状（キャッシュ済み元の色・roughness・envMapIntensity・帽子表示）へ復元する。
+   */
+  private updateRainVisualState(
+    dt: number,
+    rainAmount: number,
+    isExposedToRain: boolean,
+  ): void {
+    const activeRain = isExposedToRain ? Math.max(0, Math.min(1, rainAmount)) : 0;
+    const targetGear = activeRain > 0.08 ? activeRain : 0;
+    const gearAlpha = 1 - Math.exp(-dt * (targetGear > this.rainGearBlend ? 4.8 : 5.5));
+    this.rainGearBlend += (targetGear - this.rainGearBlend) * gearAlpha;
+    if (this.rainGearBlend < 0.002 && targetGear === 0) {
+      this.rainGearBlend = 0;
+    }
+
+    // 濡れ度（傘なしは素早くしっかり濡れ、傘/カッパは控えめ、晴天・屋根下で自然に乾燥）
+    const wetnessCap =
+      this.rainBehavior.kind === 'hurrying_wet'
+        ? 1.0
+        : this.rainBehavior.kind === 'raincoat'
+          ? 0.35
+          : 0.28;
+    const targetWet = activeRain * wetnessCap;
+    const wetRate = targetWet > this.rainWetness ? 0.16 : 0.24;
+    if (this.rainWetness < targetWet) {
+      this.rainWetness = Math.min(targetWet, this.rainWetness + dt * wetRate);
+    } else if (this.rainWetness > targetWet) {
+      this.rainWetness = Math.max(targetWet, this.rainWetness - dt * wetRate);
+    }
+    if (this.rainWetness < 0.002 && targetWet === 0) {
+      this.rainWetness = 0;
+    }
+
+    // 傘なし急ぎ足歩行者のわずかな前傾姿勢
+    const targetLean =
+      this.rainBehavior.kind === 'hurrying_wet' &&
+      this.reactionKind === 'none' &&
+      this.startleTimer <= 0 &&
+      this.currentSpeed > 0.25
+        ? activeRain * 0.095
+        : 0;
+    this.rainForwardLean += (targetLean - this.rainForwardLean) * Math.min(1, dt * 6.0);
+
+    // カッパフード展開中のみ帽子アクセサリを一時非表示（貫通防止・乾燥で完全復元）
+    if (this.headwearAccessoryGroup && this.rainBehavior.kind === 'raincoat') {
+      this.headwearAccessoryGroup.visible = this.rainGearBlend < 0.28;
+    }
+
+    // マテリアル濡れ光沢 & カッパ袖カラー同期（変化がないフレームはスキップして CPU 負荷ゼロ）
+    const visualSignature =
+      this.rainWetness +
+      (this.rainBehavior.kind === 'raincoat' ? this.rainGearBlend * 2.0 : 0);
+    if (Math.abs(visualSignature - this.lastAppliedRainVisual) < 0.004) {
+      return;
+    }
+    this.lastAppliedRainVisual = visualSignature;
+
+    const wet = this.rainWetness;
+    const coatBlend =
+      this.rainBehavior.kind === 'raincoat' ? this.rainGearBlend : 0;
+
+    for (let i = 0; i < this.trackedRainMaterials.length; i += 1) {
+      const entry = this.trackedRainMaterials[i];
+      const mat = entry.mat;
+
+      if (wet <= 0.001 && coatBlend <= 0.001) {
+        mat.color.copy(entry.baseColor);
+        mat.roughness = entry.baseRoughness;
+        mat.envMapIntensity = entry.baseEnvMapIntensity;
+        continue;
+      }
+
+      if (coatBlend > 0.01 && entry.category === 'top') {
+        // カッパ着用時は袖部分もカッパ同色の防水ツヤ質感へ自然になじませる
+        this.wetColorScratch.copy(entry.baseColor).lerp(this.raincoatTintColor, coatBlend * 0.88);
+        mat.color.copy(this.wetColorScratch);
+        mat.roughness =
+          entry.baseRoughness + (0.24 - entry.baseRoughness) * coatBlend;
+        mat.envMapIntensity =
+          entry.baseEnvMapIntensity + (1.4 - entry.baseEnvMapIntensity) * coatBlend;
+        continue;
+      }
+
+      // 傘なし急ぎ足は全身しっかり濡れ光沢、傘・カッパ保持者は足元・裾中心に控えめな湿り
+      const partMul =
+        this.rainBehavior.kind === 'hurrying_wet'
+          ? entry.category === 'hair'
+            ? 1.0
+            : entry.category === 'skin'
+              ? 0.55
+              : 0.92
+          : entry.category === 'bottom'
+            ? 0.85
+            : 0.25;
+      const w = Math.min(1, wet * partMul);
+      const darken =
+        entry.category === 'skin'
+          ? 1.0 - w * 0.04
+          : entry.category === 'hair'
+            ? 1.0 - w * 0.24
+            : 1.0 - w * 0.2;
+      const targetRough =
+        entry.category === 'hair'
+          ? 0.22
+          : entry.category === 'skin'
+            ? 0.36
+            : 0.38;
+      const targetEnv =
+        entry.category === 'hair' ? 1.38 : entry.category === 'skin' ? 1.05 : 1.24;
+
+      mat.color.copy(entry.baseColor).multiplyScalar(darken);
+      mat.roughness =
+        entry.baseRoughness + (targetRough - entry.baseRoughness) * w;
+      mat.envMapIntensity =
+        entry.baseEnvMapIntensity + (targetEnv - entry.baseEnvMapIntensity) * w;
+    }
+  }
+
+  /**
+   * PHASE 5-F2 / 5-F3a: ミキサー更新後に頭部・右腕ボーンへ自然な日常動作および雨天保持ポーズを
+   * ゼロアロケーションで重畳する。
    * - 信号待ち・横断前: 左右をしっかり見回す
-   * - スマホ確認: 顔を少し伏せ、右腕を上げて軽量スマホを眺める
+   * - スマホ確認: 顔を少し伏せ、右腕を上げて軽量スマホを眺める（雨天傘保持時は抑制）
    * - 店舗・公園見回し: 周囲をゆったり眺める
    * - 驚き回避: 音源方向へ素早く首を振り、軽く身を引く
+   * - 雨天・傘保持: 右腕を自然な位置に上げて傘の柄を握る
+   * - 雨天・傘なし急ぎ足: 少し俯きつつ右腕を額付近へかざして雨をしのぐ仕草
    */
   private applyNaturalBoneExpressions(
     dt: number,
     waitingForSignal: boolean,
     isLingering: boolean,
   ): void {
+    const holdingUmbrella =
+      this.rainBehavior.kind === 'umbrella' && this.rainGearBlend > 0.02;
+    const hurryingInRain =
+      this.rainBehavior.kind === 'hurrying_wet' && this.rainGearBlend > 0.02;
+
     let targetHeadYaw = 0;
     let targetHeadPitch = 0;
     let targetPhoneBlend = 0;
@@ -978,13 +1213,17 @@ uniform vec3 uPedStrengths;`,
       // 横断歩道・信号前で左右を安全確認（右→左→正面の自然なリズム）
       targetHeadYaw = Math.sin(this.lifeTimeSec * 2.15 + this.pacePhaseOffset) * 0.56;
       targetHeadPitch = 0.04;
-    } else if (isLingering && this.lingerKind === 'phone') {
+    } else if (isLingering && this.lingerKind === 'phone' && !holdingUmbrella && !hurryingInRain) {
       targetHeadYaw = Math.sin(this.lingerTimer * 0.9) * 0.08;
       targetHeadPitch = 0.38;
       targetPhoneBlend = 1.0;
     } else if (isLingering && this.lingerKind === 'gaze') {
       targetHeadYaw = Math.sin(this.lingerTimer * 1.15) * 0.44;
       targetHeadPitch = -0.06 + Math.cos(this.lingerTimer * 0.8) * 0.06;
+    } else if (hurryingInRain) {
+      // 傘なし急ぎ足：雨粒を避けてわずかに俯き気味
+      targetHeadYaw = Math.sin(this.lifeTimeSec * 0.9 + this.pacePhaseOffset) * 0.09;
+      targetHeadPitch = 0.16 * this.rainGearBlend;
     } else {
       // 通常歩行中もわずかに周囲へ視線を動かす
       targetHeadYaw = Math.sin(this.lifeTimeSec * 0.65 + this.pacePhaseOffset) * 0.14;
@@ -1005,7 +1244,33 @@ uniform vec3 uPedStrengths;`,
       this.headBone.quaternion.multiply(this.tempQuat);
     }
 
-    if (this.phonePoseBlend > 0.01) {
+    if (holdingUmbrella) {
+      // 片手で傘を自然に差し上げる保持姿勢（右肩を前へ起こし肘を曲げて柄を握る）
+      const b = this.rainGearBlend;
+      if (this.rightUpperArmBone) {
+        this.tempEuler.set(-0.92 * b, -0.14 * b, 0.18 * b, 'YXZ');
+        this.tempQuat.setFromEuler(this.tempEuler);
+        this.rightUpperArmBone.quaternion.multiply(this.tempQuat);
+      }
+      if (this.rightLowerArmBone) {
+        this.tempEuler.set(-0.82 * b, 0.12 * b, 0, 'YXZ');
+        this.tempQuat.setFromEuler(this.tempEuler);
+        this.rightLowerArmBone.quaternion.multiply(this.tempQuat);
+      }
+    } else if (hurryingInRain && this.startleTimer <= 0) {
+      // 傘なしで頭を軽くかばう仕草（右腕を額・こめかみ側へ持ち上げる）
+      const b = this.rainGearBlend;
+      if (this.rightUpperArmBone) {
+        this.tempEuler.set(-1.38 * b, -0.26 * b, 0.34 * b, 'YXZ');
+        this.tempQuat.setFromEuler(this.tempEuler);
+        this.rightUpperArmBone.quaternion.multiply(this.tempQuat);
+      }
+      if (this.rightLowerArmBone) {
+        this.tempEuler.set(-1.12 * b, 0.32 * b, 0, 'YXZ');
+        this.tempQuat.setFromEuler(this.tempEuler);
+        this.rightLowerArmBone.quaternion.multiply(this.tempQuat);
+      }
+    } else if (this.phonePoseBlend > 0.01) {
       const b = this.phonePoseBlend;
       if (this.rightUpperArmBone) {
         this.tempEuler.set(-0.62 * b, -0.22 * b, 0.16 * b, 'YXZ');
@@ -1020,7 +1285,119 @@ uniform vec3 uPedStrengths;`,
     }
 
     if (this.phonePropGroup) {
-      this.phonePropGroup.visible = this.phonePoseBlend > 0.28;
+      this.phonePropGroup.visible =
+        this.phonePoseBlend > 0.28 && !holdingUmbrella && !hurryingInRain;
+    }
+  }
+
+  /**
+   * PHASE 5-F3a: 共有 InstancedMesh 雨具レンダラーへ傘・カッパの最新ワールド姿勢を登録（ゼロアロケーション）。
+   */
+  public emitRainGearPose(renderer: PedestrianRainGearRenderer): void {
+    if (
+      !this.root.visible ||
+      this.reactionKind !== 'none' ||
+      this.rainGearBlend <= 0.02
+    ) {
+      return;
+    }
+
+    const kind = this.rainBehavior.kind;
+    if (kind === 'hurrying_wet') return;
+
+    const hRatio = this.heightMeters / 1.7;
+    const smooth =
+      this.rainGearBlend * this.rainGearBlend * (3 - 2 * this.rainGearBlend);
+    const cosY = Math.cos(this.yaw);
+    const sinY = Math.sin(this.yaw);
+    // ローカル +Z (前方) = (sinY, 0, cosY), ローカル -X (右手側) = (-cosY, 0, sinY)
+
+    if (kind === 'umbrella') {
+      const anchorX =
+        this.x - cosY * (0.24 * this.variation.widthScale * hRatio) + sinY * (0.27 * hRatio);
+      const anchorY = this.y + this.heightMeters * 0.72;
+      const anchorZ =
+        this.z + sinY * (0.24 * this.variation.widthScale * hRatio) + cosY * (0.27 * hRatio);
+
+      let hx = anchorX;
+      let hy = anchorY;
+      let hz = anchorZ;
+      if (this.rightHandBone) {
+        this.root.updateMatrixWorld(true);
+        this.rightHandBone.getWorldPosition(this.worldPosScratch);
+        // 手ボーンと肩前方アンカーを穏やかにブレンドし歩行腕振りの過度なブレを抑えつつ手元へ密着
+        hx = anchorX * 0.58 + this.worldPosScratch.x * 0.42;
+        hy = Math.max(
+          this.y + this.heightMeters * 0.66,
+          anchorY * 0.52 + this.worldPosScratch.y * 0.48,
+        );
+        hz = anchorZ * 0.58 + this.worldPosScratch.z * 0.42;
+      }
+
+      const walkBob =
+        this.currentSpeed > 0.15
+          ? Math.sin(this.lifeTimeSec * 7.2 + this.rainBehavior.swayPhase) * 0.018
+          : 0;
+      const sway = Math.sin(this.lifeTimeSec * 1.9 + this.rainBehavior.swayPhase);
+
+      const u = this.umbrellaPoseScratch;
+      u.visible = true;
+      u.handX = hx;
+      u.handY = hy + walkBob;
+      u.handZ = hz;
+      u.yaw = this.yaw;
+      u.pitchTilt = 0.075 + sway * 0.025;
+      u.rollTilt = -0.045 + Math.cos(this.lifeTimeSec * 1.5 + this.rainBehavior.swayPhase) * 0.022;
+      u.scale = Math.max(0.76, Math.min(1.06, hRatio)) * smooth;
+      u.colorHex = this.rainBehavior.gearColorHex;
+      u.isTranslucent = this.rainBehavior.isTranslucent;
+      renderer.pushUmbrella(u);
+      return;
+    }
+
+    if (kind === 'raincoat') {
+      this.root.updateMatrixWorld(true);
+      let torsoX = this.x;
+      let torsoY = this.y + this.heightMeters * 0.59;
+      let torsoZ = this.z;
+      if (this.torsoBone) {
+        this.torsoBone.getWorldPosition(this.worldPosScratch);
+        torsoX = this.x * 0.45 + this.worldPosScratch.x * 0.55;
+        torsoY = this.worldPosScratch.y - 0.03 * hRatio;
+        torsoZ = this.z * 0.45 + this.worldPosScratch.z * 0.55;
+      }
+
+      let headX = this.x;
+      let headY = this.y + this.heightMeters * 0.89;
+      let headZ = this.z;
+      if (this.headBone) {
+        this.headBone.getWorldPosition(this.worldHeadPosScratch);
+        this.headBone.getWorldQuaternion(this.worldHeadQuatScratch);
+        headX = this.worldHeadPosScratch.x;
+        headY = this.worldHeadPosScratch.y + 0.095 * hRatio;
+        headZ = this.worldHeadPosScratch.z;
+      } else {
+        this.tempEuler.set(0, this.yaw, 0, 'YXZ');
+        this.worldHeadQuatScratch.setFromEuler(this.tempEuler);
+      }
+
+      const r = this.raincoatPoseScratch;
+      r.visible = true;
+      r.torsoX = torsoX;
+      r.torsoY = torsoY;
+      r.torsoZ = torsoZ;
+      r.torsoYaw = this.yaw;
+      r.torsoScaleX = hRatio * this.variation.widthScale * smooth;
+      r.torsoScaleY = hRatio * smooth;
+      r.torsoScaleZ = hRatio * this.variation.depthScale * smooth;
+      r.headX = headX;
+      r.headY = headY;
+      r.headZ = headZ;
+      r.headQuat.copy(this.worldHeadQuatScratch);
+      r.headScale = hRatio * smooth;
+      r.colorHex = this.rainBehavior.gearColorHex;
+      r.isTranslucent = this.rainBehavior.isTranslucent;
+      renderer.pushRaincoat(r);
     }
   }
 
@@ -1090,8 +1467,10 @@ uniform vec3 uPedStrengths;`,
       this.startleTimer > 0.72
         ? Math.sin(((1.05 - this.startleTimer) / 0.33) * Math.PI) * 0.11
         : 0;
+    const pitchX =
+      this.reactionKind !== 'none' ? this.reactionTiltX : this.rainForwardLean;
     this.root.position.set(this.x, this.y + this.reactionHopY + startleHop, this.z);
-    this.root.rotation.set(this.reactionTiltX, this.yaw, 0);
+    this.root.rotation.set(pitchX, this.yaw, 0);
   }
 
   public dispose(): void {
@@ -1100,6 +1479,7 @@ uniform vec3 uPedStrengths;`,
     if (this.phonePropGroup) {
       this.phonePropGroup.removeFromParent();
     }
+    this.trackedRainMaterials.length = 0;
     for (const mat of this.clonedMaterials) {
       mat.dispose();
     }

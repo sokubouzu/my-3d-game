@@ -4,6 +4,7 @@ import { createWebGL2Renderer, type RendererBundle } from './renderer';
 import { getGltfLoader, disposeLoaders } from './loaders';
 import { InputManager } from '../input/inputManager';
 import { loadPlayerModel, type LoadedPlayerModel } from '../player/playerModel';
+import { PlayerWetnessController } from '../player/playerWetness';
 import {
   PlayerController,
   type PlayerLocomotionState,
@@ -47,6 +48,10 @@ import {
   WeatherController,
   type WeatherMode,
 } from '../world/weather';
+import {
+  RainPuddleSystem,
+  type PuddleSampleResult,
+} from '../world/rainPuddles';
 import {
   DRIVABLE_VEHICLES,
   VehicleController,
@@ -281,6 +286,7 @@ export function startGameEngine(
   let controlMode: ControlMode = 'foot';
   let loadedPlayer: LoadedPlayerModel | null = null;
   let playerController: PlayerController | null = null;
+  let playerWetnessController: PlayerWetnessController | null = null;
   let playerError: string | null = null;
 
   const loadedVehicles: LoadedHeroVehicle[] = [];
@@ -610,6 +616,13 @@ export function startGameEngine(
     cityEnv.asphaltMaterial,
     cityEnv.pavementMaterial,
   );
+  // 5-F3a: リアルな地面の水たまり（36箇所・1 DC InstancedMesh・鏡面反射・GPU波紋・足元/タイヤ水しぶき）
+  const rainPuddles = new RainPuddleSystem(scene, maxAnisotropy);
+  const puddleSampleScratch: PuddleSampleResult = {
+    inPuddle: false,
+    depth01: 0,
+    surfaceY: 0,
+  };
 
   // 5-G4b: ベイク接地影（AOデカール）＆路面・歩道ディテール（L字側溝・マンホール・点字ブロック）参照
   let groundDetails: GroundDetailsHandle | null = null;
@@ -1047,6 +1060,11 @@ export function startGameEngine(
       }
       loadedPlayer = playerModel;
       scene.add(playerModel.root);
+      playerWetnessController = new PlayerWetnessController(
+        scene,
+        playerModel,
+        rainPuddles.getSharedDropletTexture(),
+      );
       playerController = new PlayerController(playerModel, {
         getGroundHeight: (x, z) => collisionWorld.getGroundHeight(x, z),
         worldHalfExtent: collisionWorld.worldHalfExtent,
@@ -1291,6 +1309,26 @@ export function startGameEngine(
       vehicleAudioFrame.profile = activeVehicle.getAudioProfile();
       soundManager.updateVehicleAudio(vehicleAudioFrame);
       soundManager.updateFootsteps(dt, false, 0, false);
+
+      // 5-F3a: 車・バイク・自転車の水たまり通過時タイヤ水しぶき＆水はね音（シャーッ）
+      if (Math.abs(vSpeedMs) > 0.85 && rainPuddles.getPuddleLevel() > 0.18) {
+        const dims = activeVehicle.getDimensions();
+        if (
+          rainPuddles.emitVehicleWheelSplashes(
+            focusPos.x,
+            focusPos.z,
+            activeVehicle.getYaw(),
+            dims.width * 0.5,
+            dims.length * 0.5,
+            vSpeedMs,
+            isTwoWheeled,
+            dt,
+            true,
+          )
+        ) {
+          soundManager.playTirePuddleSplash(Math.abs(vSpeedMs) * 3.6, isTwoWheeled);
+        }
+      }
     } else if (
       playerController &&
       streetLifeSystem.isSittingOnBench()
@@ -1374,13 +1412,44 @@ export function startGameEngine(
         const landingSpeed = playerController.consumeLandingSpeed();
         if (landingSpeed > 0) {
           soundManager.playLanding(landingSpeed);
+          if (rainPuddles.samplePuddleAt(playerPos.x, playerPos.z, puddleSampleScratch)) {
+            rainPuddles.emitFootSplash(
+              playerPos.x,
+              puddleSampleScratch.surfaceY,
+              playerPos.z,
+              Math.max(2.4, landingSpeed * 0.6),
+              true,
+            );
+            soundManager.playFootPuddleSplash(
+              Math.min(1, landingSpeed / 7.2),
+              true,
+            );
+          }
         }
-        soundManager.updateFootsteps(
+        const footSpeed = playerController.getHorizontalSpeed();
+        const isRunningNow = playerController.getLocomotionState() === 'run';
+        const steppedNow = soundManager.updateFootsteps(
           dt,
           playerController.getIsGrounded(),
-          playerController.getHorizontalSpeed(),
-          playerController.getLocomotionState() === 'run',
+          footSpeed,
+          isRunningNow,
         );
+        if (
+          steppedNow &&
+          rainPuddles.samplePuddleAt(playerPos.x, playerPos.z, puddleSampleScratch)
+        ) {
+          rainPuddles.emitFootSplash(
+            playerPos.x,
+            puddleSampleScratch.surfaceY,
+            playerPos.z,
+            footSpeed,
+            false,
+          );
+          soundManager.playFootPuddleSplash(
+            0.55 + puddleSampleScratch.depth01 * 0.45,
+            isRunningNow,
+          );
+        }
       }
     }
 
@@ -1814,6 +1883,32 @@ export function startGameEngine(
       );
       const nightFactor = timeOfDayController.getNightFactor();
       const headlightFactor = timeOfDayController.getHeadlightFactor();
+      const currentRainAmount = weatherController?.getRainAmount() ?? 0;
+      const sunsetFactor =
+        timeOfDayController.getMode() === 'sunset' ? Math.max(0, 1 - nightFactor) : 0;
+
+      // 5-F3a: 地面の水たまり（広がり・乾燥・鏡面反射・GPU雨粒波紋・水しぶき更新）
+      rainPuddles.update(dt, currentRainAmount, nightFactor, sunsetFactor);
+      // 5-F3a: プレイヤー濡れ表現（屋外/二輪雨天で濡れ上昇、晴/曇/霧・屋根下・四輪車内で乾燥＋しずく）
+      if (playerWetnessController) {
+        const isClosedCar =
+          controlMode === 'vehicle' &&
+          activeVehicle !== null &&
+          !isTwoWheeledVehicle(activeVehicle.getType());
+        const isPlayerVisible =
+          controlMode === 'foot' ||
+          (controlMode === 'vehicle' &&
+            activeVehicle !== null &&
+            isTwoWheeledVehicle(activeVehicle.getType()));
+        playerWetnessController.update(
+          dt,
+          currentRainAmount,
+          controlMode === 'vehicle' ? focusPos : playerPos,
+          isClosedCar,
+          isPlayerVisible,
+          nightFactor,
+        );
+      }
 
       streetLights.setNightFactor(nightFactor);
       trafficLights.setNightFactor(nightFactor);
@@ -1822,7 +1917,7 @@ export function startGameEngine(
       japaneseProps.setNightFactor(nightFactor);
       groundDetails?.setLightingState(
         nightFactor,
-        weatherController?.getRainAmount() ?? 0,
+        currentRainAmount,
       );
       g2Enhancements.setNightFactor(nightFactor);
       westNewTown.setNightFactor(nightFactor);
@@ -2178,6 +2273,8 @@ export function startGameEngine(
       inputManager.dispose();
       soundManager.dispose();
 
+      playerWetnessController?.dispose();
+      playerWetnessController = null;
       if (loadedPlayer) {
         loadedPlayer.root.removeFromParent();
         loadedPlayer.dispose();
@@ -2200,6 +2297,7 @@ export function startGameEngine(
       trafficManager.dispose();
       trafficLights.dispose();
       streetLights.dispose();
+      rainPuddles.dispose();
       weatherController?.dispose();
       weatherController = null;
       timeOfDayController?.dispose();

@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.23.0",
-  "taskId": "5-FIX4b",
+  "schemaVersion": "1.24.0",
+  "taskId": "5-F3a",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 66,
@@ -782,6 +782,134 @@
       "castShadowAdded": 0,
       "estimatedNetVramBaseMB": 0.0,
       "estimatedNetVramWithMipmapsMB": 0.0,
+      "verificationRank": "B"
+    },
+    "rainRealism5F3a": {
+      "modules": [
+        "src/world/rainShelter.ts",
+        "src/pedestrians/pedestrianRainGear.ts",
+        "src/pedestrians/pedestrianAgent.ts",
+        "src/pedestrians/pedestrianManager.ts",
+        "src/player/playerWetness.ts",
+        "src/world/rainPuddles.ts",
+        "src/world/parkFountain.ts",
+        "src/audio/soundManager.ts",
+        "src/engine/scene.ts"
+      ],
+      "pedestrianRainReactions": {
+        "assignmentMethod": "Deterministic fixed per-ID assignment (10 configured pedestrians; FNV-1a fallback 50/23/27 for any future IDs)",
+        "umbrella": {
+          "count": 5,
+          "ratioPercent": 50,
+          "ids": [
+            "ped_loop_cw (translucent vinyl)",
+            "ped_west_ns (navy)",
+            "ped_north_ew (black)",
+            "ped_north_promenade (beige)",
+            "ped_station_plaza (deep crimson)"
+          ],
+          "geometry": "8-panel LatheGeometry dome + merged shaft/ribs/J-handle InstancedMesh",
+          "drawCallsWhenRaining": 2,
+          "drawCallsWhenDry": 0
+        },
+        "raincoat": {
+          "count": 2,
+          "ratioPercent": 20,
+          "ids": [
+            "ped_loop_ccw (safety yellow)",
+            "ped_south_ew (waterproof navy)"
+          ],
+          "geometry": "Sculpted A-line LatheGeometry coat shell + head-bone-tracked open-face hood InstancedMesh + waterproof sleeve material sync",
+          "drawCallsWhenRaining": 2,
+          "drawCallsWhenDry": 0
+        },
+        "hurryingWet": {
+          "count": 3,
+          "ratioPercent": 30,
+          "ids": [
+            "ped_east_ns (1.24x)",
+            "ped_south_promenade (1.28x)",
+            "ped_park_stroll (1.22x)"
+          ],
+          "behavior": "1.22x-1.28x brisk walking speed, subtle forward lean, head-shielding right-arm posture, darkened glossy wet cloth/hair materials"
+        }
+      },
+      "playerWetness": {
+        "inspectedGlb": "public/assets/characters/player.glb",
+        "meshes": [
+          "Boy01_Body_Geo (Boy01_Body_MAT1, 4889 verts, unified hair/skin/clothes/shoes)",
+          "Boy01_Eyes_Geo (Boy01_Eyes_MAT2)",
+          "Boy01_Mouth_Geo (Boy01_Mouth_MAT2)",
+          "Boy01_Brows_Geo (Boy01_Brows_MAT2)"
+        ],
+        "hasGlassesMesh": false,
+        "appliedEffects": [
+          "Bind-pose region-aware onBeforeCompile shader on Boy01_Body_MAT1 (hair dark+glossy roughness->0.17, face/skin hydrated sheen roughness->0.28, clothes water-absorbed dark+sheen roughness->0.42, shoes splash-damp roughness->0.25; 0 extra DC, 0 extra textures)",
+          "Wet gloss on Boy01_Eyes_MAT2 and Boy01_Brows_MAT2",
+          "28-particle fixed-pool dripping droplets from hair tips and shoulders (THREE.Points, 1 DC when wet, 0 DC when dry, shares 64px droplet texture)",
+          "O(1) roof shelter drying (Station Canopy, 2 Bus Shelters, Gas Station Canopy, 2 Park Gazebos) and closed 4-wheeled car drying; exact dry restoration"
+        ]
+      },
+      "groundPuddles": {
+        "waterAssetRoute": "Audited existing GLBs (aqua_park/ocean_wave unsuitable) and checked Poly Haven API (unreachable in VM sandbox); reused 5-F1 parkFountain.ts 512px procedural seamless multi-wave water normal + 64px droplet texture with new 512px 4-shape organic puddle mask atlas + GPU dual-layer raindrop ripple normal shader",
+        "puddleCount": 36,
+        "distribution": {
+          "innerRoads": 10,
+          "innerSidewalks": 6,
+          "outerRingRoads": 6,
+          "stationRotaryPlazaAndRoad": 5,
+          "sakuraParkWalkways": 4,
+          "eastJapanStreet": 3,
+          "westNewTownAvenue": 2
+        },
+        "drawCallsWhenRaining": 2,
+        "drawCallsWhenDry": 0,
+        "splashParticlePoolCount": 160,
+        "proceduralSplashAudio": [
+          "SoundManager.playFootPuddleSplash",
+          "SoundManager.playTirePuddleSplash"
+        ]
+      },
+      "texturesAdded": [
+        {
+          "name": "puddleOrganicMaskAtlas",
+          "resolution": "512x512",
+          "format": "RGBA8 CanvasTexture",
+          "estimatedVramBaseMB": 1.0,
+          "estimatedVramWithMipmapsMB": 1.333,
+          "license": "procedural CanvasTexture (no external assets)"
+        },
+        {
+          "name": "puddleWaterNormalMap",
+          "resolution": "512x512",
+          "format": "RGBA8 CanvasTexture (reused 5-F1 createSeamlessWaterNormalTexture)",
+          "estimatedVramBaseMB": 1.0,
+          "estimatedVramWithMipmapsMB": 1.333,
+          "license": "procedural CanvasTexture (no external assets)"
+        },
+        {
+          "name": "umbrellaCanopyRibMap",
+          "resolution": "256x256",
+          "format": "RGBA8 CanvasTexture",
+          "estimatedVramBaseMB": 0.25,
+          "estimatedVramWithMipmapsMB": 0.333,
+          "license": "procedural CanvasTexture (no external assets)"
+        },
+        {
+          "name": "sharedRainDropletTexture",
+          "resolution": "64x64",
+          "format": "RGBA8 CanvasTexture (reused 5-F1 createWaterDropletParticleTexture, shared by puddles & player drips)",
+          "estimatedVramBaseMB": 0.016,
+          "estimatedVramWithMipmapsMB": 0.021,
+          "license": "procedural CanvasTexture (no external assets)"
+        }
+      ],
+      "drawCallsDelta": "+0 DC (sunny/cloudy/fog), up to +7 DC (active rain: umbrella 2 + raincoat 2 + player drips 1 + puddles 1 + splashes 1)",
+      "castShadowAdded": 0,
+      "additionalColliders": 0,
+      "estimatedNetVramBaseMB": 2.27,
+      "estimatedNetVramWithMipmapsMB": 3.02,
+      "license": "procedural CanvasTexture (no external assets)",
       "verificationRank": "B"
     }
   },

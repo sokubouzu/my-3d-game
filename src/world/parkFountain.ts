@@ -1089,7 +1089,7 @@ function createBasinFloorTexture(maxAniso: number): THREE.CanvasTexture {
  * 完全シームレス・タイル可能な水面波紋法線マップ（512px）。
  * 整数周期の多方向正弦波干渉から厳密に微分算出するため、UV スクロール時の継ぎ目が一切生じない。
  */
-function createSeamlessWaterNormalTexture(
+export function createSeamlessWaterNormalTexture(
   size: number,
   maxAniso: number,
   variant: 1 | 2,
@@ -1300,7 +1300,7 @@ function createUnderwaterCausticTexture(maxAniso: number): THREE.CanvasTexture {
 /**
  * 水しぶきパーティクル用ソフト水滴 CanvasTexture（64x64）
  */
-function createWaterDropletParticleTexture(): THREE.CanvasTexture {
+export function createWaterDropletParticleTexture(): THREE.CanvasTexture {
   const size = 64;
   const canvas = document.createElement('canvas');
   canvas.width = size;

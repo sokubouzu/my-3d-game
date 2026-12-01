@@ -156,12 +156,14 @@ export class SoundManager {
   private silentUnlockBuffer: AudioBuffer | null = null;
   private onStateChange?: (state: SoundStateSnapshot) => void;
 
-  // 足音・衝突クールダウン管理
+  // 足音・衝突・水はねクールダウン管理
   private footstepTimer = 0;
   private wasMovingOnFoot = false;
   private footstepAlternate = false;
   private lastImpactTimeMs = -1000;
   private lastPedestrianAlertTimeMs = -1000;
+  private lastFootSplashTimeMs = -1000;
+  private lastTireSplashTimeMs = -1000;
 
   // バックグラウンド遷移・AudioContext 状態監視・グローバル操作アンロックハンドラ
   private readonly handleVisibilityChange: () => void;
@@ -1365,17 +1367,18 @@ export class SoundManager {
 
   /**
    * 徒歩移動中の足音テンポを更新し、Walk (~0.50s) / Run (~0.32s) 間隔で足音を鳴らす。
+   * 足音が発生したフレームは true を返す（水たまり水しぶき同期用）。
    */
   public updateFootsteps(
     dt: number,
     isGrounded: boolean,
     horizontalSpeed: number,
     isRunning: boolean,
-  ): void {
+  ): boolean {
     if (!isGrounded || horizontalSpeed < 0.35) {
       this.wasMovingOnFoot = false;
       this.footstepTimer = 0;
-      return;
+      return false;
     }
 
     const interval = isRunning ? 0.32 : 0.5;
@@ -1390,7 +1393,9 @@ export class SoundManager {
     if (this.footstepTimer >= interval) {
       this.footstepTimer -= interval;
       this.playFootstep(isRunning);
+      return true;
     }
+    return false;
   }
 
   /** 足音ワンショット（アスファルト／歩道を踏む靴音、iPad スピーカー中音域最適化） */
@@ -1456,6 +1461,146 @@ export class SoundManager {
     thudGain.connect(this.masterGain);
     thudOsc.start(now);
     thudOsc.stop(now + 0.064);
+  }
+
+  /**
+   * PHASE 5-F3a: 水たまりを踏んだときの自然な水はね音（ピチャッ／バシャッ）。
+   * 共有ホワイトノイズの周波数スイープ＋極短水泡チャープで構成。
+   */
+  public playFootPuddleSplash(intensity01 = 0.7, isRunning = false): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    if (!this.whiteNoiseBuffer) return;
+
+    const nowMs = performance.now();
+    if (nowMs - this.lastFootSplashTimeMs < 155) return;
+    this.lastFootSplashTimeMs = nowMs;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const clamped = Math.max(0.25, Math.min(1.0, intensity01));
+    const jitter = 0.9 + Math.random() * 0.2;
+
+    // 1. 水膜の飛沫ノイズ（1.2kHz -> 2.7kHz へ立ち上がりつつ減衰する「ピチャッ」）
+    const noiseSrc = ctx.createBufferSource();
+    noiseSrc.buffer = this.whiteNoiseBuffer;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime((isRunning ? 1450 : 1180) * jitter, now);
+    bp.frequency.exponentialRampToValueAtTime((isRunning ? 2900 : 2350) * jitter, now + 0.065);
+    bp.frequency.exponentialRampToValueAtTime(1100, now + 0.16);
+    bp.Q.setValueAtTime(1.4, now);
+
+    const nGain = ctx.createGain();
+    const peak = (isRunning ? 0.34 : 0.24) * clamped;
+    nGain.gain.setValueAtTime(0.0001, now);
+    nGain.gain.linearRampToValueAtTime(peak, now + 0.012);
+    nGain.gain.exponentialRampToValueAtTime(0.0001, now + (isRunning ? 0.19 : 0.145));
+
+    noiseSrc.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(this.masterGain);
+    const offset = Math.random() * Math.max(0.1, this.whiteNoiseBuffer.duration - 0.25);
+    noiseSrc.start(now, offset, 0.21);
+
+    // 2. 水面の小さな泡跳ねチャープ（420Hz -> 920Hz）
+    const dropOsc = ctx.createOscillator();
+    dropOsc.type = 'sine';
+    dropOsc.frequency.setValueAtTime(420 * jitter, now);
+    dropOsc.frequency.exponentialRampToValueAtTime(920 * jitter, now + 0.055);
+
+    const dropGain = ctx.createGain();
+    dropGain.gain.setValueAtTime(0.0001, now);
+    dropGain.gain.linearRampToValueAtTime(0.11 * clamped, now + 0.008);
+    dropGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.062);
+
+    dropOsc.connect(dropGain);
+    dropGain.connect(this.masterGain);
+    dropOsc.start(now);
+    dropOsc.stop(now + 0.07);
+  }
+
+  /**
+   * PHASE 5-F3a: 車・バイク・自転車が水たまりを通過したときのタイヤ水はね音（シャーッ／ザバーッ）。
+   */
+  public playTirePuddleSplash(speedKmh: number, isTwoWheeled = false): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    if (!this.pinkNoiseBuffer || !this.whiteNoiseBuffer) return;
+
+    const nowMs = performance.now();
+    if (nowMs - this.lastTireSplashTimeMs < 230) return;
+    this.lastTireSplashTimeMs = nowMs;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const speedNorm = Math.max(0.15, Math.min(1.0, Math.abs(speedKmh) / 75.0));
+    const dur = 0.22 + (1.0 - speedNorm) * 0.14;
+    const jitter = 0.92 + Math.random() * 0.16;
+
+    // 1. 水幕を切るハイドロ・スプラッシュ（バンドパス・ホワイトノイズ「シャーッ」）
+    const spraySrc = ctx.createBufferSource();
+    spraySrc.buffer = this.whiteNoiseBuffer;
+
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime((isTwoWheeled ? 1650 : 1250) * jitter, now);
+    hp.frequency.exponentialRampToValueAtTime(
+      (isTwoWheeled ? 2600 : 2150) * jitter + speedNorm * 650,
+      now + dur * 0.35,
+    );
+    hp.frequency.exponentialRampToValueAtTime(860, now + dur);
+    hp.Q.setValueAtTime(0.85, now);
+
+    const sprayGain = ctx.createGain();
+    const peak = (isTwoWheeled ? 0.24 : 0.36) * (0.35 + speedNorm * 0.65);
+    sprayGain.gain.setValueAtTime(0.0001, now);
+    sprayGain.gain.linearRampToValueAtTime(peak, now + 0.028);
+    sprayGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    spraySrc.connect(hp);
+    hp.connect(sprayGain);
+    sprayGain.connect(this.masterGain);
+    const offW = Math.random() * Math.max(0.1, this.whiteNoiseBuffer.duration - 0.45);
+    spraySrc.start(now, offW, dur + 0.04);
+
+    // 2. 四輪車の厚みある水圧ザバーッ成分（ピンクノイズ中低域）
+    if (!isTwoWheeled) {
+      const bodySrc = ctx.createBufferSource();
+      bodySrc.buffer = this.pinkNoiseBuffer;
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(720 + speedNorm * 520, now);
+
+      const bGain = ctx.createGain();
+      bGain.gain.setValueAtTime(0.0001, now);
+      bGain.gain.linearRampToValueAtTime(0.26 * (0.35 + speedNorm * 0.65), now + 0.032);
+      bGain.gain.exponentialRampToValueAtTime(0.0001, now + dur * 0.95);
+
+      bodySrc.connect(lp);
+      lp.connect(bGain);
+      bGain.connect(this.masterGain);
+      const offP = Math.random() * Math.max(0.1, this.pinkNoiseBuffer.duration - 0.45);
+      bodySrc.start(now, offP, dur + 0.04);
+    }
   }
 
   /** ジャンプ着地音ワンショット */

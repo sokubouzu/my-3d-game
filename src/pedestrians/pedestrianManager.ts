@@ -12,6 +12,7 @@ import {
   PEDESTRIAN_MODEL_SPECS,
   type PedestrianModelSpec,
 } from './pedestrianCatalog';
+import { PedestrianRainGearRenderer } from './pedestrianRainGear';
 import { PEDESTRIAN_CONFIGS, type PedestrianConfig } from './pedestrianRoutes';
 
 export interface PedestrianStatus {
@@ -50,6 +51,7 @@ export class PedestrianManager {
 
   private readonly agents: PedestrianAgent[] = [];
   private readonly loadedTemplates: LoadedPedestrianTemplate[] = [];
+  private readonly rainGearRenderer: PedestrianRainGearRenderer;
   private failed = false;
   private isDisposed = false;
 
@@ -65,6 +67,11 @@ export class PedestrianManager {
     this.maxAnisotropy = maxAnisotropy;
     this.configs = configs;
     this.onStatusChange = onStatusChange;
+    this.rainGearRenderer = new PedestrianRainGearRenderer(
+      scene,
+      Math.max(10, configs.length),
+      maxAnisotropy,
+    );
 
     this.startLoading();
   }
@@ -257,8 +264,10 @@ export class PedestrianManager {
   ): void {
     if (this.isDisposed || this.agents.length === 0) return;
 
+    this.rainGearRenderer.beginFrame();
     for (let i = 0; i < this.agents.length; i += 1) {
-      this.agents[i].update(
+      const agent = this.agents[i];
+      agent.update(
         dt,
         playerPos,
         vehicleObstacles,
@@ -268,7 +277,9 @@ export class PedestrianManager {
         rainAmount,
         cameraFocusPos,
       );
+      agent.emitRainGearPose(this.rainGearRenderer);
     }
+    this.rainGearRenderer.endFrame();
   }
 
   /**
@@ -364,6 +375,7 @@ export class PedestrianManager {
 
   public dispose(): void {
     this.isDisposed = true;
+    this.rainGearRenderer.dispose();
 
     for (let i = 0; i < this.agents.length; i += 1) {
       const agent = this.agents[i];
