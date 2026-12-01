@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.20.0",
-  "taskId": "5-G4d",
+  "schemaVersion": "1.21.0",
+  "taskId": "5-G4e",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 66,
@@ -556,6 +556,75 @@
       "castShadowAdded": 0,
       "collidersChanged": 0,
       "netVramMB": 2.8,
+      "license": "procedural CanvasTexture (no external assets)",
+      "verificationRank": "B"
+    },
+    "livingProps5G4e": {
+      "modules": [
+        "src/world/livingStreetProps.ts",
+        "src/world/eastJapanStreet.ts",
+        "src/engine/scene.ts"
+      ],
+      "items": {
+        "acOutdoorUnits": {
+          "count": 28,
+          "buildingsCovered": 20,
+          "drawCalls": 1,
+          "placement": "Flush to side/rear walls of residential & shop GLBs, dynamically synced via cityBuilder onAssetPlaced (zero sidewalk protrusion, zero colliders)"
+        },
+        "vendingRecycleBins": {
+          "count": 13,
+          "breakdown": "3 paired inner-city GLB vending machines + 10 shared GLB vending machines",
+          "drawCalls": 1,
+          "placement": "Flush beside each vending machine facing same yaw with 2-hole PET/CAN hood (preserves drink interaction range & sidewalk flow)"
+        },
+        "parkWalkwayStoneEdging": {
+          "segments": 32,
+          "instances": 236,
+          "totalLengthMeters": 475.0,
+          "drawCalls": 1,
+          "placement": "Straight lawn-to-walkway borders in Sakura Central Park (baseY=0.004, topY=0.056, polygonOffset -1/-1, WeatherController wettable, zero colliders)"
+        },
+        "shotengaiWashiLanterns": {
+          "count": 18,
+          "breakdown": "10 red + 8 warm chouchin lanterns",
+          "drawCallsBefore": 2,
+          "drawCallsAfter": 2,
+          "drawCallsDelta": 0,
+          "geometry": "LatheGeometry (14 radial segs, 24 profile pts) with top/bottom black lacquer caps and 7-rib bamboo accordion profile",
+          "nightLighting": "Preserves InstancedMesh & setNightFactor emissive via shared 256x256 washi map+emissiveMap"
+        }
+      },
+      "texturesAdded": [
+        {
+          "name": "livingPropsSharedAtlas",
+          "resolution": "512x512",
+          "format": "RGBA8 CanvasTexture",
+          "estimatedVramBaseMB": 1.0,
+          "estimatedVramWithMipmapsMB": 1.333,
+          "sharedBy": ["acOutdoorUnits", "vendingRecycleBins"]
+        },
+        {
+          "name": "shotengaiWashiLanternMap",
+          "resolution": "256x256",
+          "format": "RGBA8 CanvasTexture",
+          "estimatedVramBaseMB": 0.25,
+          "estimatedVramWithMipmapsMB": 0.333,
+          "sharedBy": ["ShotengaiRedLanterns (map+emissiveMap)", "ShotengaiWarmLanterns (map+emissiveMap)"]
+        }
+      ],
+      "sharedPbrReused": [
+        "galvanizedMetalNormalMap",
+        "galvanizedMetalRoughnessMap",
+        "curbColorMap",
+        "archConcreteNormalMap",
+        "groundSurfaceRoughnessMap"
+      ],
+      "additionalDrawCalls": 3,
+      "castShadowAdded": 0,
+      "additionalColliders": 0,
+      "estimatedNetVramBaseMB": 1.25,
+      "estimatedNetVramWithMipmapsMB": 1.67,
       "license": "procedural CanvasTexture (no external assets)",
       "verificationRank": "B"
     }

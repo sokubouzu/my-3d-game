@@ -30,6 +30,10 @@ import {
   buildGroundDetails,
   type GroundDetailsHandle,
 } from '../world/groundDetails';
+import {
+  buildLivingStreetProps,
+  type LivingStreetPropsHandle,
+} from '../world/livingStreetProps';
 import { DogSystem } from '../world/dogSystem';
 import {
   WildlifeSystem,
@@ -609,6 +613,8 @@ export function startGameEngine(
 
   // 5-G4b: ベイク接地影（AOデカール）＆路面・歩道ディテール（L字側溝・マンホール・点字ブロック）参照
   let groundDetails: GroundDetailsHandle | null = null;
+  // 5-G4e: 日本らしい生活感小物（室外機・自販機横ゴミ箱・公園見切り縁石）参照
+  let livingStreetProps: LivingStreetPropsHandle | null = null;
 
   // 1-D: 承認済み単体 GLB モデルの街区配置 & OBB コライダー構築
   const cityBuilder = buildJapaneseCity(
@@ -625,6 +631,7 @@ export function startGameEngine(
     sharedPbr,
     (footprint) => {
       groundDetails?.updateDynamicAo(footprint);
+      livingStreetProps?.syncAssetFootprint(footprint);
     },
   );
 
@@ -705,6 +712,14 @@ export function startGameEngine(
   });
   for (const roadDetailMat of groundDetails.getWettableMaterials()) {
     weatherController.registerExtraRoadMaterial(roadDetailMat);
+  }
+  // 5-G4e: 日本らしい生活感小物（室外機28台・自販機横ゴミ箱13基・公園見切り縁石 / 3 DC / castShadow 0 / コライダー 0）
+  livingStreetProps = buildLivingStreetProps(scene, maxAnisotropy, {
+    sharedPbr,
+    propAoAnchors: japaneseProps.getPropAoAnchors(),
+  });
+  for (const stoneEdgingMat of livingStreetProps.getWettableMaterials()) {
+    weatherController.registerExtraRoadMaterial(stoneEdgingMat);
   }
   // 5-G2: 既存エリアのGLB差し替え＆景観リアル化（ベンチ・公園遊具・ガソリンスタンド・遠景ビル群・道路小物抜粋）
   const g2Enhancements = buildG2GlbEnhancements(
@@ -2208,6 +2223,8 @@ export function startGameEngine(
       westNewTown.dispose();
       g2bGrass.dispose();
       g2Enhancements.dispose();
+      livingStreetProps?.dispose();
+      livingStreetProps = null;
       groundDetails?.dispose();
       groundDetails = null;
       japaneseProps.dispose();

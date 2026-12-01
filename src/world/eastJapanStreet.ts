@@ -1010,32 +1010,38 @@ function buildShotengaiNightDecor(
     [195.18, 3.65, 11.5],
   ];
 
-  const lanternGeo = trackGeo(new THREE.SphereGeometry(0.24, 10, 8));
-  lanternGeo.scale(0.85, 1.35, 0.85);
+  // PHASE 5-G4e: 引き伸ばし球体を廃止し、上下黒口金＋蛇腹リブの LatheGeometry ＆ 256px和紙テクスチャ（文字・透けムラ）へ刷新
+  // 既存 InstancedMesh 2 DC 構成および夜間 setNightFactor 連動発光を完全維持
+  const lanternGeo = trackGeo(createWashiChouchinGeometry());
+  const lanternWashiTex = createWashiLanternTexture(aniso, trackTex);
 
   const redLanternMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xc93b2b,
-      roughness: 0.55,
+      color: 0xd94532,
+      map: lanternWashiTex,
+      emissiveMap: lanternWashiTex,
+      roughness: 0.68,
       metalness: 0.02,
       emissive: UNLIT_COLOR.clone(),
       emissiveIntensity: 0,
       fog: true,
     }),
   );
-  trackEmissive(redLanternMat, LANTERN_RED_EMISSIVE, 0.0, 1.65);
+  trackEmissive(redLanternMat, LANTERN_RED_EMISSIVE, 0.0, 1.75);
 
   const warmLanternMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xf0e4ce,
-      roughness: 0.52,
+      color: 0xf6ebd6,
+      map: lanternWashiTex,
+      emissiveMap: lanternWashiTex,
+      roughness: 0.66,
       metalness: 0.02,
       emissive: UNLIT_COLOR.clone(),
       emissiveIntensity: 0,
       fog: true,
     }),
   );
-  trackEmissive(warmLanternMat, LANTERN_WARM_EMISSIVE, 0.0, 1.55);
+  trackEmissive(warmLanternMat, LANTERN_WARM_EMISSIVE, 0.0, 1.62);
 
   const dummy = new THREE.Object3D();
 
@@ -1051,7 +1057,8 @@ function buildShotengaiNightDecor(
   for (let i = 0; i < redLanternCoords.length; i += 1) {
     const [x, y, z] = redLanternCoords[i];
     dummy.position.set(x, y, z);
-    dummy.rotation.set(0, 0, 0);
+    // 商店街通り側へ筆文字面が正対するよう微調整
+    dummy.rotation.set(0, x < 192.3 ? Math.PI * 0.5 : -Math.PI * 0.5, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     redInst.setMatrixAt(i, dummy.matrix);
@@ -1072,7 +1079,7 @@ function buildShotengaiNightDecor(
   for (let i = 0; i < warmLanternCoords.length; i += 1) {
     const [x, y, z] = warmLanternCoords[i];
     dummy.position.set(x, y, z);
-    dummy.rotation.set(0, 0, 0);
+    dummy.rotation.set(0, x < 192.3 ? Math.PI * 0.5 : -Math.PI * 0.5, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     warmInst.setMatrixAt(i, dummy.matrix);
@@ -1164,6 +1171,124 @@ function buildShotengaiNightDecor(
   }
   nightOnlyObjects.push(haloGroup);
   parent.add(haloGroup);
+}
+
+/**
+ * PHASE 5-G4e: 上下黒口金＋竹蛇腹リブを備えた日本式長提灯 LatheGeometry。
+ * 14放射分割・24プロファイル点で近景シルエットと軽量性を両立（castShadow=false）。
+ */
+function createWashiChouchinGeometry(): THREE.LatheGeometry {
+  const pts: THREE.Vector2[] = [
+    // 下部黒口金（v ≈ 0.00..0.13）
+    new THREE.Vector2(0.004, -0.35),
+    new THREE.Vector2(0.092, -0.345),
+    new THREE.Vector2(0.112, -0.315),
+    new THREE.Vector2(0.106, -0.285),
+  ];
+
+  // 和紙胴体（7本蛇腹リブの微細な凹凸プロファイル、v ≈ 0.13..0.87）
+  const bodySteps = 16;
+  for (let i = 0; i <= bodySteps; i += 1) {
+    const t = i / bodySteps;
+    const y = -0.275 + t * 0.55;
+    // 楕円ベース半径（中央最大 0.215m、上下端 0.118m）
+    const oval = Math.sin(t * Math.PI);
+    const baseR = 0.118 + 0.097 * Math.pow(Math.max(0, oval), 0.58);
+    // 蛇腹竹ひごリブ（7段）
+    const rib = Math.sin(t * 7 * Math.PI * 2) * 0.0085 * (0.45 + 0.55 * oval);
+    pts.push(new THREE.Vector2(baseR + rib, y));
+  }
+
+  // 上部黒口金＆吊り金具（v ≈ 0.87..1.00）
+  pts.push(
+    new THREE.Vector2(0.106, 0.285),
+    new THREE.Vector2(0.114, 0.315),
+    new THREE.Vector2(0.092, 0.345),
+    new THREE.Vector2(0.032, 0.362),
+    new THREE.Vector2(0.004, 0.37),
+  );
+
+  const geo = new THREE.LatheGeometry(pts, 14);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * PHASE 5-G4e: 256×256 和紙提灯 CanvasTexture（上下黒口金・蛇腹陰影・和紙繊維透けムラ・筆文字）。
+ * map と emissiveMap で共用することで、夜間点灯時も上下黒口金と筆文字が暗く引き締まり和紙部のみ温かく透過発光する。
+ */
+function createWashiLanternTexture(
+  aniso: number,
+  trackTex: <T extends THREE.Texture>(t: T) => T,
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    // 1. 和紙ベース（中央がわずかに明るく、上下へ向かって自然に減衰する透けムラ）
+    const washiGrad = ctx.createLinearGradient(0, 32, 0, 224);
+    washiGrad.addColorStop(0.0, '#d8ccb8');
+    washiGrad.addColorStop(0.22, '#f5ecd9');
+    washiGrad.addColorStop(0.5, '#fffaf0');
+    washiGrad.addColorStop(0.78, '#f4ead6');
+    washiGrad.addColorStop(1.0, '#d2c5b0');
+    ctx.fillStyle = washiGrad;
+    ctx.fillRect(0, 0, 256, 256);
+
+    // 2. 和紙繊維の微細な透けムラ（有機的な縦横繊維ストローク）
+    for (let i = 0; i < 110; i += 1) {
+      const fx = (i * 53) % 256;
+      const fy = 34 + ((i * 37) % 188);
+      const fw = 10 + (i % 24);
+      const fh = 1 + (i % 3);
+      ctx.fillStyle =
+        i % 2 === 0
+          ? 'rgba(255, 252, 244, 0.22)'
+          : 'rgba(148, 126, 98, 0.11)';
+      ctx.fillRect(fx, fy, fw, fh);
+    }
+
+    // 3. 7段の竹ひご蛇腹リブの影ライン
+    for (let r = 0; r < 8; r += 1) {
+      const ry = 42 + r * 24.5;
+      ctx.fillStyle = 'rgba(72, 46, 32, 0.34)';
+      ctx.fillRect(0, ry, 256, 2.2);
+      ctx.fillStyle = 'rgba(255, 250, 238, 0.24)';
+      ctx.fillRect(0, ry + 2.2, 256, 1.4);
+    }
+
+    // 4. 商店街筆文字（表裏 2 面 x=64, 192 へ縦書き配置）
+    ctx.fillStyle = '#1c1512';
+    ctx.font = 'bold 34px serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const frontChars = ['味', '処', '酒'];
+    for (const cx of [64, 192]) {
+      for (let i = 0; i < frontChars.length; i += 1) {
+        ctx.fillText(frontChars[i], cx, 78 + i * 48);
+      }
+    }
+
+    // 5. 上下黒漆塗り口金（LatheGeometry の V=0.87..1.00 / V=0.00..0.13 に対応）
+    ctx.fillStyle = '#141110';
+    ctx.fillRect(0, 0, 256, 34);
+    ctx.fillRect(0, 222, 256, 34);
+
+    // 口金エッジのほのかな金・真鍮縁ライン
+    ctx.fillStyle = '#4a3c2a';
+    ctx.fillRect(0, 32, 256, 3);
+    ctx.fillRect(0, 221, 256, 3);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = aniso;
+  tex.needsUpdate = true;
+  return trackTex(tex);
 }
 
 function createShotengaiSignTexture(
