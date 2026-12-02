@@ -736,9 +736,9 @@ export class ParkPlaygroundPlaySystem {
     }
 
     // 3. すべり台（お城型複合すべり台・大型コンクリートすべり台 共通状態遷移）
-    if (this.slideState && this.slideState.anchor.slide) {
-      const st = this.slideState;
-      const sl = st.anchor.slide;
+    const st = this.slideState;
+    const sl = st?.anchor.slide;
+    if (st && sl) {
       const prevPhase = st.phase;
       const boostInput =
         input.actionHeld || input.actionPressed || input.moveY > 0.25 ? 1 : 0;
