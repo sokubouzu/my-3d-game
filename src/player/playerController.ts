@@ -101,8 +101,13 @@ export class PlayerController {
 
   // PHASE 5-F3b: 自転車のリアル乗車姿勢・2関節IKペダリング・停止片足つき制御モジュール
   private readonly bicyclePose: BicycleRiderPoseController;
-  // PHASE 5-F3c-2: さくら中央公園の遊具プレイ専用姿勢制御モジュール
+  // PHASE 5-F3c-2 / 5-F3c-FIX1: さくら中央公園の遊具プレイ専用姿勢制御モジュール＆ゼロアロケーション変換バッファ
   private readonly playgroundPose: PlaygroundPoseController;
+  private readonly playgroundRootInvMat = new THREE.Matrix4();
+  private readonly swingLeftGripLocal = new THREE.Vector3();
+  private readonly swingRightGripLocal = new THREE.Vector3();
+  private readonly swingLeftAxisLocal = new THREE.Vector3(0, 1, 0);
+  private readonly swingRightAxisLocal = new THREE.Vector3(0, 1, 0);
 
   // PHASE 5-F2: 自販機ドリンクバフ倍率 & ベンチ休憩着座経過時間
   private speedMultiplier = 1.0;
@@ -480,7 +485,7 @@ export class PlayerController {
     this.transitionToClip(targetClip, true, 0.1);
   }
 
-  /** PHASE 5-F3c-2: バスケットブランコ乗車＆こぎフレーム更新（ゼロアロケーション） */
+  /** PHASE 5-F3c-2 / 5-F3c-FIX1: バスケットブランコ乗車＆こぎフレーム更新（ゼロアロケーション・実ロープ完全同期） */
   public updatePlaygroundSwing(
     dt: number,
     x: number,
@@ -491,12 +496,17 @@ export class PlayerController {
     swingAngleRad: number,
     swingVelRadSec: number,
     pumpSignal: number,
+    leftGripWorld?: THREE.Vector3,
+    rightGripWorld?: THREE.Vector3,
+    leftRopeAxisWorld?: THREE.Vector3,
+    rightRopeAxisWorld?: THREE.Vector3,
   ): void {
     const clampedDt = Math.min(Math.max(dt, 0), 0.05);
     this.yaw = normalizeAngle(yaw);
     this.player.root.position.set(x, y, z);
     this.player.root.rotation.order = 'YXZ';
     this.player.root.rotation.set(swingPitchRad, this.yaw, 0);
+    this.player.root.updateMatrixWorld();
     this.state = 'idle';
 
     const clip = this.player.actions.has('Driving') ? 'Driving' : 'Idle';
@@ -505,7 +515,41 @@ export class PlayerController {
       this.activeAction.timeScale = 0.7;
     }
     this.player.mixer.update(clampedDt);
-    this.playgroundPose.applySwingPose(swingAngleRad, swingVelRadSec, pumpSignal);
+
+    if (leftGripWorld && rightGripWorld) {
+      this.playgroundRootInvMat.copy(this.player.root.matrixWorld).invert();
+      this.swingLeftGripLocal
+        .copy(leftGripWorld)
+        .applyMatrix4(this.playgroundRootInvMat);
+      this.swingRightGripLocal
+        .copy(rightGripWorld)
+        .applyMatrix4(this.playgroundRootInvMat);
+      if (leftRopeAxisWorld && leftRopeAxisWorld.lengthSq() > 1e-6) {
+        this.swingLeftAxisLocal
+          .copy(leftRopeAxisWorld)
+          .transformDirection(this.playgroundRootInvMat);
+      } else {
+        this.swingLeftAxisLocal.set(0, 1, 0);
+      }
+      if (rightRopeAxisWorld && rightRopeAxisWorld.lengthSq() > 1e-6) {
+        this.swingRightAxisLocal
+          .copy(rightRopeAxisWorld)
+          .transformDirection(this.playgroundRootInvMat);
+      } else {
+        this.swingRightAxisLocal.set(0, 1, 0);
+      }
+      this.playgroundPose.applySwingPose(
+        swingAngleRad,
+        swingVelRadSec,
+        pumpSignal,
+        this.swingLeftGripLocal,
+        this.swingRightGripLocal,
+        this.swingLeftAxisLocal,
+        this.swingRightAxisLocal,
+      );
+    } else {
+      this.playgroundPose.applySwingPose(swingAngleRad, swingVelRadSec, pumpSignal);
+    }
   }
 
   /** PHASE 5-F3c-2: すべり台の階段接近・昇り・踊り場移動・着地立ち上がり更新（ゼロアロケーション） */
@@ -541,7 +585,7 @@ export class PlayerController {
     }
   }
 
-  /** PHASE 5-F3c-2: すべり台滑走中の座りポーズ更新（ゼロアロケーション） */
+  /** PHASE 5-F3c-2 / 5-F3c-FIX1: すべり台着座補間・滑走・着地立ち上がりポーズ更新（ゼロアロケーション） */
   public updatePlaygroundSlideDown(
     dt: number,
     x: number,
@@ -551,6 +595,7 @@ export class PlayerController {
     chutePitchRad: number,
     boost01: number,
     speedNorm: number,
+    sitBlend = 1,
   ): void {
     const clampedDt = Math.min(Math.max(dt, 0), 0.05);
     this.yaw = normalizeAngle(yaw);
@@ -559,13 +604,13 @@ export class PlayerController {
     this.player.root.rotation.set(chutePitchRad, this.yaw, 0);
     this.state = 'idle';
 
-    const clip = this.player.actions.has('Driving') ? 'Driving' : 'Idle';
-    this.transitionToClip(clip, true, 0.1);
+    // 立位⇔座位の全身ボーン補間をシームレスに行うため Idle を基準ポーズとする
+    this.transitionToClip('Idle', true, 0.1);
     if (this.activeAction) {
-      this.activeAction.timeScale = 0.6;
+      this.activeAction.timeScale = 0.65;
     }
     this.player.mixer.update(clampedDt);
-    this.playgroundPose.applySlideDownPose(boost01, speedNorm);
+    this.playgroundPose.applySlideDownPose(boost01, speedNorm, chutePitchRad, sitBlend);
   }
 
   /** PHASE 5-F3c-2: スプリング木馬乗車＆ゆらし更新（ゼロアロケーション） */

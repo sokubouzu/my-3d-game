@@ -8,11 +8,33 @@ interface BoneRestState {
 
 const BIND_FOOT_PITCH_RAD = Math.atan2(0.74, 0.67); // ~0.835 rad (足裏水平時の Mixamo Foot +Y 傾き)
 
+interface FingerChainBones {
+  readonly thumb1: THREE.Object3D | null;
+  readonly thumb2: THREE.Object3D | null;
+  readonly thumb3: THREE.Object3D | null;
+  readonly index1: THREE.Object3D | null;
+  readonly index2: THREE.Object3D | null;
+  readonly index3: THREE.Object3D | null;
+  readonly middle1: THREE.Object3D | null;
+  readonly middle2: THREE.Object3D | null;
+  readonly middle3: THREE.Object3D | null;
+  readonly ring1: THREE.Object3D | null;
+  readonly ring2: THREE.Object3D | null;
+  readonly ring3: THREE.Object3D | null;
+  readonly pinky1: THREE.Object3D | null;
+  readonly pinky2: THREE.Object3D | null;
+  readonly pinky3: THREE.Object3D | null;
+}
+
+const PALM_CENTER_LOCAL_Y = 0.068;
+const PALM_CENTER_LOCAL_Z = 0.022;
+
 /**
- * PHASE 5-F3c-2: さくら中央公園の遊具プレイ時におけるプレイヤー（player.glb）専用姿勢制御モジュール。
- * - AnimationMixer.update() 直後に適用し、ブランコこぎ・すべり台登り＆滑走・スプリング木馬乗りの
+ * PHASE 5-F3c-2 / 5-F3c-FIX1: さくら中央公園の遊具プレイ時におけるプレイヤー（player.glb）専用姿勢制御モジュール。
+ * - AnimationMixer.update() 直後に適用し、ブランコ実ロープ両手握り（掌中心オフセット逆算＋指ボーン握り込み）・
+ *   すべり台階段実踏面接地＆立位→座位全身ボーン補間＆実シュート密着滑走・スプリング木馬乗りの
  *   全身ポーズをゼロアロケーション（毎フレーム GC 確保 0）の 2関節解析 IK で精密制御する。
- * - 終了時は reset() により全制御ボーンをバインド状態へ 100% 復元し、徒歩状態へ一切の副作用を残さない。
+ * - 終了時は reset() により指ボーン含む全制御ボーンをバインド状態へ 100% 復元し、徒歩状態へ一切の副作用を残さない。
  */
 export class PlaygroundPoseController {
   private readonly hips: THREE.Object3D | null;
@@ -32,12 +54,19 @@ export class PlaygroundPoseController {
   private readonly leftUpLeg: THREE.Object3D | null;
   private readonly leftLeg: THREE.Object3D | null;
   private readonly leftFoot: THREE.Object3D | null;
+  private readonly leftToeBase: THREE.Object3D | null;
   private readonly rightUpLeg: THREE.Object3D | null;
   private readonly rightLeg: THREE.Object3D | null;
   private readonly rightFoot: THREE.Object3D | null;
+  private readonly rightToeBase: THREE.Object3D | null;
+  private readonly leftFingers: FingerChainBones;
+  private readonly rightFingers: FingerChainBones;
 
   private readonly restStates: BoneRestState[] = [];
   private readonly restQuatMap = new Map<THREE.Object3D, THREE.Quaternion>();
+  // 立位⇔座位の全身ボーン補間用スナップショット（起動時1回確保・毎フレーム GC 0）
+  private readonly blendSrcHipsPos = new THREE.Vector3();
+  private readonly blendSrcQuats: THREE.Quaternion[] = [];
 
   private readonly leftThighLen: number;
   private readonly leftShinLen: number;
@@ -63,6 +92,11 @@ export class PlaygroundPoseController {
   private readonly vRightTarget = new THREE.Vector3();
   private readonly vLeftHandTarget = new THREE.Vector3();
   private readonly vRightHandTarget = new THREE.Vector3();
+  private readonly vLeftRopeAxis = new THREE.Vector3(0, 1, 0);
+  private readonly vRightRopeAxis = new THREE.Vector3(0, 1, 0);
+  private readonly vPalmOffset = new THREE.Vector3();
+  private readonly vWristTarget = new THREE.Vector3();
+  private readonly vChainPos = new THREE.Vector3();
 
   private readonly qHips = new THREE.Quaternion();
   private readonly qSpine = new THREE.Quaternion();
@@ -74,7 +108,9 @@ export class PlaygroundPoseController {
   private readonly qRightShoulder = new THREE.Quaternion();
   private readonly qParentInv = new THREE.Quaternion();
   private readonly qTargetWorld = new THREE.Quaternion();
+  private readonly qHandTarget = new THREE.Quaternion();
   private readonly qDelta = new THREE.Quaternion();
+  private readonly qChain = new THREE.Quaternion();
   private readonly eScratch = new THREE.Euler(0, 0, 0, 'YXZ');
 
   private readonly vToTarget = new THREE.Vector3();
@@ -108,9 +144,39 @@ export class PlaygroundPoseController {
     this.leftUpLeg = model.getObjectByName('mixamorig:LeftUpLeg') ?? null;
     this.leftLeg = model.getObjectByName('mixamorig:LeftLeg') ?? null;
     this.leftFoot = model.getObjectByName('mixamorig:LeftFoot') ?? null;
+    this.leftToeBase = model.getObjectByName('mixamorig:LeftToeBase') ?? null;
     this.rightUpLeg = model.getObjectByName('mixamorig:RightUpLeg') ?? null;
     this.rightLeg = model.getObjectByName('mixamorig:RightLeg') ?? null;
     this.rightFoot = model.getObjectByName('mixamorig:RightFoot') ?? null;
+    this.rightToeBase = model.getObjectByName('mixamorig:RightToeBase') ?? null;
+
+    const getFingers = (side: 'Left' | 'Right'): FingerChainBones => ({
+      thumb1: model.getObjectByName(`mixamorig:${side}HandThumb1`) ?? null,
+      thumb2: model.getObjectByName(`mixamorig:${side}HandThumb2`) ?? null,
+      thumb3: model.getObjectByName(`mixamorig:${side}HandThumb3`) ?? null,
+      index1: model.getObjectByName(`mixamorig:${side}HandIndex1`) ?? null,
+      index2: model.getObjectByName(`mixamorig:${side}HandIndex2`) ?? null,
+      index3: model.getObjectByName(`mixamorig:${side}HandIndex3`) ?? null,
+      middle1: model.getObjectByName(`mixamorig:${side}HandMiddle1`) ?? null,
+      middle2: model.getObjectByName(`mixamorig:${side}HandMiddle2`) ?? null,
+      middle3: model.getObjectByName(`mixamorig:${side}HandMiddle3`) ?? null,
+      ring1: model.getObjectByName(`mixamorig:${side}HandRing1`) ?? null,
+      ring2: model.getObjectByName(`mixamorig:${side}HandRing2`) ?? null,
+      ring3: model.getObjectByName(`mixamorig:${side}HandRing3`) ?? null,
+      pinky1: model.getObjectByName(`mixamorig:${side}HandPinky1`) ?? null,
+      pinky2: model.getObjectByName(`mixamorig:${side}HandPinky2`) ?? null,
+      pinky3: model.getObjectByName(`mixamorig:${side}HandPinky3`) ?? null,
+    });
+    this.leftFingers = getFingers('Left');
+    this.rightFingers = getFingers('Right');
+
+    const collectFingers = (f: FingerChainBones): Array<THREE.Object3D | null> => [
+      f.thumb1, f.thumb2, f.thumb3,
+      f.index1, f.index2, f.index3,
+      f.middle1, f.middle2, f.middle3,
+      f.ring1, f.ring2, f.ring3,
+      f.pinky1, f.pinky2, f.pinky3,
+    ];
 
     const allBones: Array<THREE.Object3D | null> = [
       this.hips,
@@ -133,6 +199,8 @@ export class PlaygroundPoseController {
       this.rightUpLeg,
       this.rightLeg,
       this.rightFoot,
+      ...collectFingers(this.leftFingers),
+      ...collectFingers(this.rightFingers),
     ];
     for (const bone of allBones) {
       if (!bone) continue;
@@ -143,6 +211,7 @@ export class PlaygroundPoseController {
         restQuat,
       });
       this.restQuatMap.set(bone, restQuat);
+      this.blendSrcQuats.push(new THREE.Quaternion());
     }
 
     this.leftThighLen = this.leftLeg ? Math.max(0.18, this.leftLeg.position.length()) : 0.2974;
@@ -155,7 +224,7 @@ export class PlaygroundPoseController {
     this.rightForeArmLen = this.rightHand ? Math.max(0.14, this.rightHand.position.length()) : 0.2102;
   }
 
-  /** 遊具プレイ終了時・強制解除時に全制御ボーンをバインド状態へ 100% 復元する */
+  /** 遊具プレイ終了時・強制解除時に指ボーン含む全制御ボーンをバインド状態へ 100% 復元する */
   public reset(): void {
     for (let i = 0; i < this.restStates.length; i += 1) {
       const entry = this.restStates[i];
@@ -165,17 +234,44 @@ export class PlaygroundPoseController {
   }
 
   /**
-   * バスケットブランコ乗車＆こぎ姿勢（座面中央に着座・左右ロープ握り・前後に合わせた脚伸ばし＆上体傾け）。
-   * @param swingAngleRad 振り子角 (+前方スイング / -後方スイング)
-   * @param swingVelRadSec 振り子角速度 (rad/s)
-   * @param pumpSignal プレイヤーのこぎ入力 (-1..+1)
+   * PHASE 5-F3c-FIX1: バスケットブランコ乗車＆こぎ姿勢
+   * - 毎フレーム swingPivot.matrixWorld から player.root ローカル空間へ変換された実ロープ左右把持点・
+   *   ロープ軸を受け取り、掌中心オフセット (0, +0.068, +0.022) 逆算＋2関節解析IK＋左右指ボーン握り込みで
+   *   全振れ角・こぎ動作中も両手が実ロープから一切外れない姿勢を維持する。
+   * - リーチ限界を超えないよう上体後傾を自動制限する。
    */
   public applySwingPose(
     swingAngleRad: number,
     swingVelRadSec: number,
     pumpSignal: number,
+    leftGripLocal?: THREE.Vector3,
+    rightGripLocal?: THREE.Vector3,
+    leftRopeAxisLocal?: THREE.Vector3,
+    rightRopeAxisLocal?: THREE.Vector3,
   ): void {
     if (!this.hips) return;
+
+    if (leftGripLocal) {
+      this.vLeftHandTarget.copy(leftGripLocal);
+    } else {
+      this.vLeftHandTarget.set(0.32, 0.67, 0.14);
+    }
+    if (rightGripLocal) {
+      this.vRightHandTarget.copy(rightGripLocal);
+    } else {
+      this.vRightHandTarget.set(-0.32, 0.67, 0.14);
+    }
+
+    if (leftRopeAxisLocal && leftRopeAxisLocal.lengthSq() > 1e-6) {
+      this.vLeftRopeAxis.copy(leftRopeAxisLocal).normalize();
+    } else {
+      this.vLeftRopeAxis.set(0, 1, 0);
+    }
+    if (rightRopeAxisLocal && rightRopeAxisLocal.lengthSq() > 1e-6) {
+      this.vRightRopeAxis.copy(rightRopeAxisLocal).normalize();
+    } else {
+      this.vRightRopeAxis.set(0, 1, 0);
+    }
 
     // 前方スイング・前方こぎ時に脚を前へ伸ばし上体をやや後傾、後方スイング時に脚を畳み上体を前傾
     const forwardPhase = clamp(
@@ -184,17 +280,66 @@ export class PlaygroundPoseController {
       1,
     );
 
-    const hipsY = 0.235;
-    const hipsZ = -0.055 - forwardPhase * 0.025;
-    const hipsPitch = -0.08 - forwardPhase * 0.14;
-    this.vHipsPos.set(0, hipsY, hipsZ);
-    this.eScratch.set(hipsPitch, 0, 0, 'YXZ');
-    this.qHips.setFromEuler(this.eScratch);
-    this.hips.position.copy(this.vHipsPos);
-    this.hips.quaternion.copy(this.qHips);
+    const hipsY = 0.225;
+    let hipsZ = -0.055 - forwardPhase * 0.025;
+    let hipsPitch = -0.08 - forwardPhase * 0.14;
+    let torsoLean = -0.1 - forwardPhase * 0.22;
 
-    const torsoLean = -0.1 - forwardPhase * 0.22;
-    this.applyTorsoChain(torsoLean, 0, 0, -torsoLean * 0.55 - hipsPitch * 0.5, 0, 0);
+    const ropeMidZ = (this.vLeftHandTarget.z + this.vRightHandTarget.z) * 0.5;
+    const maxArmReach =
+      Math.min(
+        this.leftUpperArmLen + this.leftForeArmLen,
+        this.rightUpperArmLen + this.rightForeArmLen,
+      ) * 0.965;
+
+    // リーチ超過を防ぐ上体後傾自動制限（最大5回軽量反復・ゼロアロケーション）
+    for (let iter = 0; iter < 5; iter += 1) {
+      this.vHipsPos.set(0, hipsY, hipsZ);
+      this.eScratch.set(hipsPitch, 0, 0, 'YXZ');
+      this.qHips.setFromEuler(this.eScratch);
+      this.hips.position.copy(this.vHipsPos);
+      this.hips.quaternion.copy(this.qHips);
+
+      this.applyTorsoChain(
+        torsoLean,
+        0,
+        0,
+        -torsoLean * 0.55 - hipsPitch * 0.5,
+        0,
+        0,
+      );
+
+      const leftDist = this.estimateShoulderToWristDist(
+        this.leftShoulder,
+        this.leftArm,
+        this.vLeftHandTarget,
+        this.vLeftRopeAxis,
+        false,
+        this.vLeftShoulderPos,
+        this.qLeftShoulder,
+        this.vLeftArmPos,
+      );
+      const rightDist = this.estimateShoulderToWristDist(
+        this.rightShoulder,
+        this.rightArm,
+        this.vRightHandTarget,
+        this.vRightRopeAxis,
+        true,
+        this.vRightShoulderPos,
+        this.qRightShoulder,
+        this.vRightArmPos,
+      );
+      const worstDist = Math.max(leftDist, rightDist);
+      if (worstDist <= maxArmReach) {
+        break;
+      }
+
+      const excess = worstDist - maxArmReach;
+      torsoLean = clamp(torsoLean + excess * 1.45 + 0.05, -0.35, 0.36);
+      hipsPitch = clamp(hipsPitch + excess * 0.75 + 0.025, -0.25, 0.22);
+      const targetHipsZ = clamp(ropeMidZ - 0.16, -0.09, 0.08);
+      hipsZ = hipsZ + (targetHipsZ - hipsZ) * 0.35;
+    }
 
     // 両脚：前方スイング時は膝を伸ばして前上方へ、後方スイング時は軽く畳む
     const legExt = (forwardPhase + 1) * 0.5; // 0 (tuck) .. 1 (extend)
@@ -234,10 +379,8 @@ export class PlaygroundPoseController {
       -0.06,
     );
 
-    // 両腕：バスケット左右の吊りロープをしっかり握る
-    this.vLeftHandTarget.set(0.32, 0.62, 0.14);
-    this.vRightHandTarget.set(-0.32, 0.62, 0.14);
-    this.solveArmWithShoulder(
+    // 両腕：実ロープ把持点（掌中心オフセット逆算）＋肘ポール(±0.62,-0.74,-0.26)＋ロープ軸整列
+    this.solveArmForRopeGrip(
       this.leftShoulder,
       this.leftArm,
       this.leftForeArm,
@@ -245,12 +388,13 @@ export class PlaygroundPoseController {
       this.leftUpperArmLen,
       this.leftForeArmLen,
       this.vLeftHandTarget,
+      this.vLeftRopeAxis,
       false,
       this.vLeftShoulderPos,
       this.qLeftShoulder,
       this.vLeftArmPos,
     );
-    this.solveArmWithShoulder(
+    this.solveArmForRopeGrip(
       this.rightShoulder,
       this.rightArm,
       this.rightForeArm,
@@ -258,64 +402,96 @@ export class PlaygroundPoseController {
       this.rightUpperArmLen,
       this.rightForeArmLen,
       this.vRightHandTarget,
+      this.vRightRopeAxis,
       true,
       this.vRightShoulderPos,
       this.qRightShoulder,
       this.vRightArmPos,
     );
+
+    // 左右指ボーン（Thumb〜Pinky）を実ロープ径に合わせてしっかり握り込む
+    this.applyRopeGripFingers(this.leftFingers, 1);
+    this.applyRopeGripFingers(this.rightFingers, -1);
   }
 
   /**
-   * すべり台階段登り中の Hips ルート高さ安定化（RunningUpStairs クリップの +0.34m 周期ジャンプを打ち消す）。
+   * PHASE 5-F3c-FIX1: すべり台階段登り中の Hips ルート高さ＆足裏接地補正。
+   * RunningUpStairs クリップの +0.34m 周期上昇を打ち消しつつ、実骨格の最低足裏位置を計測して
+   * つま先・踵の踏面めり込み（旧 hipsY=0.72 での -7.4cm 沈み込み）をゼロ化する。
    */
   public applySlideClimbPose(): void {
     if (!this.hips) return;
-    // RunningUpStairs は 0.6s で Hips.y が 0.71 -> 1.05 へ上昇するルートモーションを含むため一定高さへ安定化
-    this.hips.position.y = 0.72;
     this.hips.position.z = 0.0;
+    const lowestFootY = this.computeCurrentLowestSoleY();
+    if (Number.isFinite(lowestFootY)) {
+      const adjustedY = this.hips.position.y - lowestFootY;
+      this.hips.position.y = clamp(adjustedY, 0.69, 0.86);
+    } else {
+      this.hips.position.y = 0.78;
+    }
     if (this.spine1) {
-      this.eScratch.set(0.14, 0, 0, 'YXZ');
+      this.eScratch.set(0.12, 0, 0, 'YXZ');
       this.qDelta.setFromEuler(this.eScratch);
       this.spine1.quaternion.multiply(this.qDelta);
     }
   }
 
   /**
-   * すべり台滑走中の座りポーズ（両脚を前方へ伸ばし、両腕でバランスを取りながら楽しく滑走）。
-   * @param boost01 加速入力 (0..1)
-   * @param speedNorm 滑走速度正規化 (0..1)
+   * PHASE 5-F3c-FIX1: すべり台滑走・着座・立ち上がり共通ポーズ（実シュート表面密着＆全身ボーン補間対応）。
+   * - `sitBlend < 1` のときは AnimationMixer 直後の立位ボーン姿勢をスナップショットし、
+   *   滑らかな全身ボーン補間（slide_sit_down: 0->1 / slide_land: 1->0）でワープ・瞬間切替を根絶する。
+   * - `hipsY=0.105, hipsZ=-0.04, ankleY=0.098, ankleZ=0.515, solePitch=-1.25` により
+   *   お尻とかかとが実シュート表面へ浮かず貫通せず密着する。
    */
-  public applySlideDownPose(boost01: number, speedNorm: number): void {
+  public applySlideDownPose(
+    boost01: number,
+    speedNorm: number,
+    slopeRad = 0,
+    sitBlend = 1,
+  ): void {
     if (!this.hips) return;
+
+    const blend = clamp(sitBlend, 0, 1);
+    if (blend <= 0.001) return;
+
+    // 補間中は現在のミキサー立位姿勢（Hips位置＋全制御ボーン回転）を事前確保バッファへ退避
+    const useBlend = blend < 0.999;
+    if (useBlend) {
+      this.blendSrcHipsPos.copy(this.hips.position);
+      for (let i = 0; i < this.restStates.length; i += 1) {
+        this.blendSrcQuats[i].copy(this.restStates[i].bone.quaternion);
+      }
+    }
 
     const b = clamp(boost01, 0, 1);
     const spd = clamp(speedNorm, 0, 1);
+    const slope = clamp(slopeRad, 0, 0.75);
 
-    const hipsY = 0.19;
+    const hipsY = 0.105;
     const hipsZ = -0.04;
-    const hipsPitch = -0.14 + b * 0.12;
+    const hipsPitch = -0.10 - slope * 0.14 + b * 0.10;
     this.vHipsPos.set(0, hipsY, hipsZ);
     this.eScratch.set(hipsPitch, 0, 0, 'YXZ');
     this.qHips.setFromEuler(this.eScratch);
     this.hips.position.copy(this.vHipsPos);
     this.hips.quaternion.copy(this.qHips);
 
-    // 通常はやや後傾でリラックス、加速時はわずかに前傾エアロ姿勢
-    const torsoLean = -0.16 + b * 0.24 - spd * 0.06;
+    // ルートが実斜面の slopeRad 分だけ前傾するのに合わせ、上体を自然に起こしてリラックスバランス
+    const torsoLean = -0.14 - slope * 0.44 + b * 0.22 - spd * 0.05;
     this.applyTorsoChain(
       torsoLean,
       0,
       0,
-      -torsoLean * 0.5 + 0.14,
+      -(hipsPitch + torsoLean) * 0.45 + 0.08,
       0,
       0,
     );
 
-    // 両脚を滑走面へ沿わせて前方へまっすぐ伸ばす
+    // 両脚を実シュート表面へ密着（かかと接地・つま先上向き solePitch = -1.25）
     this.computeHipPositions();
-    this.vLeftTarget.set(0.105, 0.12, 0.54);
-    this.vRightTarget.set(-0.105, 0.12, 0.54);
-    this.vPole.set(0.12, 0.55, 0.82).normalize();
+    this.vLeftTarget.set(0.105, 0.098, 0.515);
+    this.vRightTarget.set(-0.105, 0.098, 0.515);
+    this.vPole.set(0.10, 0.65, 0.75).normalize();
     this.solveLegIK(
       this.leftUpLeg,
       this.leftLeg,
@@ -326,10 +502,10 @@ export class PlaygroundPoseController {
       this.leftShinLen,
       this.qHips,
       this.vPole,
-      0.24,
-      0.05,
+      -1.25,
+      0.04,
     );
-    this.vPole.set(-0.12, 0.55, 0.82).normalize();
+    this.vPole.set(-0.10, 0.65, 0.75).normalize();
     this.solveLegIK(
       this.rightUpLeg,
       this.rightLeg,
@@ -340,14 +516,14 @@ export class PlaygroundPoseController {
       this.rightShinLen,
       this.qHips,
       this.vPole,
-      0.24,
-      -0.05,
+      -1.25,
+      -0.04,
     );
 
-    // 両腕：滑走スピードに合わせて少し広げてバランス（加速時はコンパクトに抱える）
-    const armSpread = 0.34 + spd * 0.1 - b * 0.14;
-    const armLiftY = 0.44 + spd * 0.1 - b * 0.06;
-    const armFwdZ = 0.16 + b * 0.14;
+    // 両腕：滑走スピードに合わせて自然にバランス（加速時はコンパクトに抱える）
+    const armSpread = 0.30 + spd * 0.11 - b * 0.12;
+    const armLiftY = 0.36 + spd * 0.09 - b * 0.05;
+    const armFwdZ = 0.15 + b * 0.14;
     this.vLeftHandTarget.set(armSpread, armLiftY, armFwdZ);
     this.vRightHandTarget.set(-armSpread, armLiftY, armFwdZ);
     this.solveArmWithShoulder(
@@ -376,6 +552,20 @@ export class PlaygroundPoseController {
       this.qRightShoulder,
       this.vRightArmPos,
     );
+
+    // 指ボーンはリラックス状態へ戻す（ブランコ握り込みの残留防止）
+    this.restoreRelaxedFingers(this.leftFingers);
+    this.restoreRelaxedFingers(this.rightFingers);
+
+    // 立位⇔座位の滑らかな全身ボーン補間
+    if (useBlend) {
+      this.hips.position.lerpVectors(this.blendSrcHipsPos, this.vHipsPos, blend);
+      for (let i = 0; i < this.restStates.length; i += 1) {
+        const bone = this.restStates[i].bone;
+        this.qDelta.copy(bone.quaternion);
+        bone.quaternion.copy(this.blendSrcQuats[i]).slerp(this.qDelta, blend);
+      }
+    }
   }
 
   /**
@@ -779,6 +969,300 @@ export class PlaygroundPoseController {
       this.qParentInv.copy(foreArmWorldQuat).invert();
       hand.quaternion.copy(this.qParentInv).multiply(this.qTargetWorld);
     }
+  }
+
+  /**
+   * PHASE 5-F3c-FIX1: 実ロープ軸に沿った自然な握り手首回転と、
+   * 掌中心オフセット (0, +0.068, +0.022) 逆算による手首IK目標位置を算出する。
+   * - player.glb の Hand 座標系: +Y=手首→指先、+Z=掌法線、左手 -X=親指側 / 右手 +X=親指側
+   */
+  private computeHandTargetForRope(
+    armPos: THREE.Vector3,
+    gripPos: THREE.Vector3,
+    ropeAxis: THREE.Vector3,
+    isRight: boolean,
+    outHandQuat: THREE.Quaternion,
+    outWristTarget: THREE.Vector3,
+  ): void {
+    const sideSign = isRight ? -1 : 1;
+    // 左手は -X が親指側（上向きロープ軸へ）、右手は +X が親指側（上向きロープ軸へ）
+    this.vXAxis.copy(ropeAxis).multiplyScalar(isRight ? 1 : -1).normalize();
+
+    // 手首→指先 (+Y) は肩→ロープ把持点方向をロープ軸直交面へ射影（掌がロープへ自然に巻き付く向き）
+    this.vYAxis.subVectors(gripPos, armPos);
+    const dotA = this.vYAxis.dot(ropeAxis);
+    this.vYAxis.addScaledVector(ropeAxis, -dotA);
+    if (this.vYAxis.lengthSq() < 1e-5) {
+      this.vYAxis.set(sideSign * 0.25, 0, 1);
+      const d2 = this.vYAxis.dot(ropeAxis);
+      this.vYAxis.addScaledVector(ropeAxis, -d2);
+    }
+    this.vYAxis.normalize();
+
+    // Z軸（掌の向き）= X × Y が体幹側（内側）を向くことを保証
+    this.vZAxis.crossVectors(this.vXAxis, this.vYAxis);
+    if (this.vZAxis.lengthSq() < 1e-5) {
+      this.vZAxis.set(-sideSign, 0, 0);
+    } else {
+      this.vZAxis.normalize();
+    }
+    if (this.vZAxis.x * -sideSign < -0.2) {
+      // 掌が外側を向きすぎる場合は前方をブレンドして内向き握りへ安定化
+      this.vYAxis.set(sideSign * 0.18, 0, 0.98);
+      const d3 = this.vYAxis.dot(ropeAxis);
+      this.vYAxis.addScaledVector(ropeAxis, -d3).normalize();
+      this.vZAxis.crossVectors(this.vXAxis, this.vYAxis).normalize();
+    }
+    // 厳密直交基底を再構成
+    this.vYAxis.crossVectors(this.vZAxis, this.vXAxis).normalize();
+    this.mBasis.makeBasis(this.vXAxis, this.vYAxis, this.vZAxis);
+    outHandQuat.setFromRotationMatrix(this.mBasis);
+
+    // 掌中心 (0, +0.068, +0.022) が実ロープ把持点 gripPos と厳密一致するよう手首位置を逆算
+    this.vPalmOffset
+      .set(0, PALM_CENTER_LOCAL_Y, PALM_CENTER_LOCAL_Z)
+      .applyQuaternion(outHandQuat);
+    outWristTarget.subVectors(gripPos, this.vPalmOffset);
+  }
+
+  private estimateShoulderToWristDist(
+    shoulder: THREE.Object3D | null,
+    arm: THREE.Object3D | null,
+    gripPos: THREE.Vector3,
+    ropeAxis: THREE.Vector3,
+    isRight: boolean,
+    outShoulderPos: THREE.Vector3,
+    outShoulderQuat: THREE.Quaternion,
+    outArmPos: THREE.Vector3,
+  ): number {
+    if (!shoulder || !arm) return 0;
+    const restQ = this.restQuatMap.get(shoulder);
+    const sideSign = isRight ? -1 : 1;
+    // ロープ把持時は肩を軽く前上方へ送ってリーチを自然に確保
+    this.eScratch.set(0.08, sideSign * 0.08, sideSign * 0.1, 'XYZ');
+    this.qDelta.setFromEuler(this.eScratch);
+    if (restQ) {
+      shoulder.quaternion.copy(restQ).multiply(this.qDelta);
+    }
+    outShoulderPos
+      .copy(shoulder.position)
+      .applyQuaternion(this.qSpine2)
+      .add(this.vSpine2Pos);
+    outShoulderQuat.copy(this.qSpine2).multiply(shoulder.quaternion);
+    outArmPos
+      .copy(arm.position)
+      .applyQuaternion(outShoulderQuat)
+      .add(outShoulderPos);
+
+    this.computeHandTargetForRope(
+      outArmPos,
+      gripPos,
+      ropeAxis,
+      isRight,
+      this.qHandTarget,
+      this.vWristTarget,
+    );
+    return outArmPos.distanceTo(this.vWristTarget);
+  }
+
+  /**
+   * PHASE 5-F3c-FIX1: ブランコ実ロープ把持専用 2関節解析 IK。
+   * - 掌中心オフセット (0, +0.068, +0.022) 逆算＋肘ポールベクトル (±0.62, -0.74, -0.26)
+   */
+  private solveArmForRopeGrip(
+    shoulder: THREE.Object3D | null,
+    arm: THREE.Object3D | null,
+    foreArm: THREE.Object3D | null,
+    hand: THREE.Object3D | null,
+    upperLen: number,
+    foreLen: number,
+    gripPos: THREE.Vector3,
+    ropeAxis: THREE.Vector3,
+    isRight: boolean,
+    outShoulderPos: THREE.Vector3,
+    outShoulderQuat: THREE.Quaternion,
+    outArmPos: THREE.Vector3,
+  ): void {
+    if (!shoulder || !arm || !foreArm) return;
+
+    const restQ = this.restQuatMap.get(shoulder);
+    const sideSign = isRight ? -1 : 1;
+    this.eScratch.set(0.08, sideSign * 0.08, sideSign * 0.1, 'XYZ');
+    this.qDelta.setFromEuler(this.eScratch);
+    if (restQ) {
+      shoulder.quaternion.copy(restQ).multiply(this.qDelta);
+    }
+
+    outShoulderPos
+      .copy(shoulder.position)
+      .applyQuaternion(this.qSpine2)
+      .add(this.vSpine2Pos);
+    outShoulderQuat.copy(this.qSpine2).multiply(shoulder.quaternion);
+    outArmPos
+      .copy(arm.position)
+      .applyQuaternion(outShoulderQuat)
+      .add(outShoulderPos);
+
+    this.computeHandTargetForRope(
+      outArmPos,
+      gripPos,
+      ropeAxis,
+      isRight,
+      this.qHandTarget,
+      this.vWristTarget,
+    );
+
+    this.vPole.set(sideSign * 0.62, -0.74, -0.26).normalize();
+    if (
+      !this.solveTwoBoneGeometry(
+        outArmPos,
+        this.vWristTarget,
+        upperLen,
+        foreLen,
+        this.vPole,
+      )
+    ) {
+      return;
+    }
+
+    const hingeSign = isRight ? 1 : -1;
+
+    this.vYAxis.subVectors(this.vMidPos, outArmPos).normalize();
+    this.vZAxis.copy(this.vHingeAxis).multiplyScalar(hingeSign);
+    this.vXAxis.crossVectors(this.vYAxis, this.vZAxis).normalize();
+    this.mBasis.makeBasis(this.vXAxis, this.vYAxis, this.vZAxis);
+    this.qTargetWorld.setFromRotationMatrix(this.mBasis);
+
+    this.qParentInv.copy(outShoulderQuat).invert();
+    arm.quaternion.copy(this.qParentInv).multiply(this.qTargetWorld);
+
+    const upperArmWorldQuat = this.qDelta.copy(this.qTargetWorld);
+    this.vYAxis.subVectors(this.vEndPos, this.vMidPos).normalize();
+    this.vZAxis.copy(this.vHingeAxis).multiplyScalar(hingeSign);
+    this.vXAxis.crossVectors(this.vYAxis, this.vZAxis).normalize();
+    this.mBasis.makeBasis(this.vXAxis, this.vYAxis, this.vZAxis);
+    this.qTargetWorld.setFromRotationMatrix(this.mBasis);
+
+    this.qParentInv.copy(upperArmWorldQuat).invert();
+    foreArm.quaternion.copy(this.qParentInv).multiply(this.qTargetWorld);
+
+    if (hand) {
+      const foreArmWorldQuat = this.qDelta.copy(this.qTargetWorld);
+      this.qParentInv.copy(foreArmWorldQuat).invert();
+      hand.quaternion.copy(this.qParentInv).multiply(this.qHandTarget);
+    }
+  }
+
+  /** PHASE 5-F3c-FIX1: 左右指ボーン（Thumb〜Pinky）をロープへしっかり握り込ませる */
+  private applyRopeGripFingers(fingers: FingerChainBones, sideSign: 1 | -1): void {
+    const applyCurl = (
+      bone: THREE.Object3D | null,
+      rx: number,
+      ry: number,
+      rz: number,
+    ): void => {
+      if (!bone) return;
+      const restQ = this.restQuatMap.get(bone);
+      this.eScratch.set(rx, ry, rz, 'XYZ');
+      this.qDelta.setFromEuler(this.eScratch);
+      if (restQ) {
+        bone.quaternion.copy(restQ).multiply(this.qDelta);
+      } else {
+        bone.quaternion.copy(this.qDelta);
+      }
+    };
+
+    // 親指：反対側からロープを抱え込む対向握り（Driving クリップ実測符号準拠）
+    applyCurl(fingers.thumb1, 0.36, sideSign * 0.24, sideSign * 0.22);
+    applyCurl(fingers.thumb2, 0.26, -sideSign * 0.16, -sideSign * 0.88);
+    applyCurl(fingers.thumb3, 0.14, -sideSign * 0.1, -sideSign * 0.56);
+
+    // 人差し指〜小指：+X 回転で掌側 (+Z) へしっかり巻き付ける
+    const curl4 = (
+      b1: THREE.Object3D | null,
+      b2: THREE.Object3D | null,
+      b3: THREE.Object3D | null,
+      splayZ: number,
+    ): void => {
+      applyCurl(b1, 1.24, 0, splayZ);
+      applyCurl(b2, 1.32, 0, splayZ * 0.5);
+      applyCurl(b3, 0.86, 0, 0);
+    };
+    curl4(fingers.index1, fingers.index2, fingers.index3, -sideSign * 0.08);
+    curl4(fingers.middle1, fingers.middle2, fingers.middle3, -sideSign * 0.05);
+    curl4(fingers.ring1, fingers.ring2, fingers.ring3, -sideSign * 0.03);
+    curl4(fingers.pinky1, fingers.pinky2, fingers.pinky3, -sideSign * 0.06);
+  }
+
+  private restoreRelaxedFingers(fingers: FingerChainBones): void {
+    const restoreOne = (bone: THREE.Object3D | null): void => {
+      if (!bone) return;
+      const restQ = this.restQuatMap.get(bone);
+      if (restQ) bone.quaternion.copy(restQ);
+    };
+    restoreOne(fingers.thumb1);
+    restoreOne(fingers.thumb2);
+    restoreOne(fingers.thumb3);
+    restoreOne(fingers.index1);
+    restoreOne(fingers.index2);
+    restoreOne(fingers.index3);
+    restoreOne(fingers.middle1);
+    restoreOne(fingers.middle2);
+    restoreOne(fingers.middle3);
+    restoreOne(fingers.ring1);
+    restoreOne(fingers.ring2);
+    restoreOne(fingers.ring3);
+    restoreOne(fingers.pinky1);
+    restoreOne(fingers.pinky2);
+    restoreOne(fingers.pinky3);
+  }
+
+  /**
+   * 階段登り時の現在アニメフレームにおける左右足裏の最低 Y（player.root ローカル）を
+   * ゼロアロケーション FK で算出する。
+   */
+  private computeCurrentLowestSoleY(): number {
+    if (!this.hips) return NaN;
+    let lowestY = Infinity;
+
+    const evalLeg = (
+      upLeg: THREE.Object3D | null,
+      leg: THREE.Object3D | null,
+      foot: THREE.Object3D | null,
+      toe: THREE.Object3D | null,
+    ): void => {
+      if (!upLeg || !leg || !foot || !this.hips) return;
+      this.vChainPos.copy(this.hips.position);
+      this.qChain.copy(this.hips.quaternion);
+
+      this.vTmp.copy(upLeg.position).applyQuaternion(this.qChain);
+      this.vChainPos.add(this.vTmp);
+      this.qChain.multiply(upLeg.quaternion);
+
+      this.vTmp.copy(leg.position).applyQuaternion(this.qChain);
+      this.vChainPos.add(this.vTmp);
+      this.qChain.multiply(leg.quaternion);
+
+      this.vTmp.copy(foot.position).applyQuaternion(this.qChain);
+      this.vChainPos.add(this.vTmp);
+      this.qChain.multiply(foot.quaternion);
+
+      // 踵底面目安（足首より約 0.118m 下）
+      const heelBottomY = this.vChainPos.y - 0.118;
+      if (heelBottomY < lowestY) lowestY = heelBottomY;
+
+      if (toe) {
+        this.vTmp.copy(toe.position).applyQuaternion(this.qChain);
+        this.vChainPos.add(this.vTmp);
+        // つま先底面目安
+        const toeBottomY = this.vChainPos.y - 0.008;
+        if (toeBottomY < lowestY) lowestY = toeBottomY;
+      }
+    };
+
+    evalLeg(this.leftUpLeg, this.leftLeg, this.leftFoot, this.leftToeBase);
+    evalLeg(this.rightUpLeg, this.rightLeg, this.rightFoot, this.rightToeBase);
+    return lowestY;
   }
 }
 

@@ -47,7 +47,7 @@ export interface ParkPlaygroundAnchor {
   /** PHASE 5-F3c-2 インタラクト推奨アプローチ座標 */
   readonly interactPoint: WorldPoint3;
   readonly interactRadius: number;
-  /** バスケットブランコ専用アンカー（揺れ可動ノード参照含む） */
+  /** バスケットブランコ専用アンカー（揺れ可動ノード参照＋実ロープ把持座標含む） */
   readonly swing?: {
     readonly pivotWorld: WorldPoint3;
     readonly seatWorld: WorldPoint3;
@@ -55,13 +55,38 @@ export interface ParkPlaygroundAnchor {
     readonly swingLocalAxis: 'x' | 'z';
     readonly swingForwardDir: WorldPoint3;
     readonly swingPivot: THREE.Object3D;
+    /** PHASE 5-F3c-FIX1: swingPivot ローカル空間での実ロープ左右把持点（ロード時1回計測） */
+    readonly leftGripLocalInPivot: WorldPoint3;
+    readonly rightGripLocalInPivot: WorldPoint3;
+    /** PHASE 5-F3c-FIX1: swingPivot ローカル空間での上向き実ロープ軸方向（単位ベクトル） */
+    readonly leftRopeAxisLocalInPivot: WorldPoint3;
+    readonly rightRopeAxisLocalInPivot: WorldPoint3;
   };
-  /** すべり台専用アンカー（階段昇り口・踊り場・滑走開始・着地） */
+  /** すべり台専用アンカー（階段昇り口・踊り場・滑走開始・着地＋実メッシュサンプリング表面キャッシュ） */
   readonly slide?: {
     readonly stairStartWorld: WorldPoint3;
     readonly landingWorld: WorldPoint3;
     readonly slideStartWorld: WorldPoint3;
     readonly slideEndWorld: WorldPoint3;
+    /** PHASE 5-F3c-FIX1: 階段入口手前の開けた地上スペース（OBB外・すり抜け防止発動トリガー中心） */
+    readonly stairTriggerWorld: WorldPoint3;
+    /** PHASE 5-F3c-FIX1: 実階段の登り方向（水平単位ベクトル） */
+    readonly stairDirWorld: WorldPoint3;
+    /** PHASE 5-F3c-FIX1: 手すり・屋根を除外した踊り場の実歩行床 Y (m) */
+    readonly landingFloorY: number;
+    /** PHASE 5-F3c-FIX1: 滑走口直前の踊り場立ち待機点（ここから sit_down で着座） */
+    readonly slideEntryWaitWorld: WorldPoint3;
+    /** PHASE 5-F3c-FIX1: 実滑走シュートの下り方向（水平単位ベクトル） */
+    readonly slideDirWorld: WorldPoint3;
+    /** PHASE 5-F3c-FIX1: ロード時1回キャッシュした実階段踏面プロファイル（下端→踊り場） */
+    readonly stairSamples: ReadonlyArray<WorldPoint3>;
+    /** PHASE 5-F3c-FIX1: ロード時1回キャッシュした実シュート中央表面Y＆実傾斜角（滑走開始→下端） */
+    readonly chuteSamples: ReadonlyArray<{
+      readonly x: number;
+      readonly y: number;
+      readonly z: number;
+      readonly slopeRad: number;
+    }>;
   };
   /** スプリング遊具（木馬）専用アンカー */
   readonly springRiders?: ReadonlyArray<{
@@ -266,6 +291,13 @@ interface CmPoint {
   z: number;
 }
 
+interface ChuteSampleCm {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly slopeRad: number;
+}
+
 interface BuiltUnitLocal {
   readonly container: THREE.Group;
   readonly swingPivot?: THREE.Group;
@@ -273,11 +305,21 @@ interface BuiltUnitLocal {
   readonly swingSeatCm?: CmPoint;
   readonly swingRopeLenCm?: number;
   readonly swingLocalAxis?: 'x' | 'z';
+  readonly swingLeftGripCm?: CmPoint;
+  readonly swingRightGripCm?: CmPoint;
+  readonly swingLeftRopeAxisCm?: CmPoint;
+  readonly swingRightRopeAxisCm?: CmPoint;
   readonly slideAnchorsCm?: {
     readonly stairStart: CmPoint;
+    readonly stairDirLocal: CmPoint;
     readonly landing: CmPoint;
+    readonly landingFloorYCm: number;
+    readonly slideEntryWait: CmPoint;
     readonly slideStart: CmPoint;
     readonly slideEnd: CmPoint;
+    readonly slideDirLocal: CmPoint;
+    readonly stairSamples: ReadonlyArray<CmPoint>;
+    readonly chuteSamples: ReadonlyArray<ChuteSampleCm>;
   };
   readonly springRiderSeatsCm?: ReadonlyArray<{
     readonly seat: CmPoint;
@@ -779,6 +821,919 @@ function pruneStrayFloatingFragments(buckets: UnitSourceBucket[]): void {
 }
 
 // ---------------------------------------------------------------------------
+// PHASE 5-F3c-FIX1: ロード時1回のみ実行する実メッシュ表面・ロープ把持サンプリング群
+// （毎フレームのレイキャスト・ヒープ確保を一切行わず、実ジオメトリ基準値をキャッシュ）
+// ---------------------------------------------------------------------------
+
+interface XZPoint {
+  x: number;
+  z: number;
+}
+
+interface XZCluster {
+  x: number;
+  z: number;
+  count: number;
+}
+
+interface TriFaceInfo {
+  nx: number;
+  ny: number;
+  nz: number;
+  area: number;
+  cx: number;
+  cy: number;
+  cz: number;
+}
+
+function computeTriFaceInfo(tri: BakedTriangle): TriFaceInfo | null {
+  const e1x = tri.x1 - tri.x0;
+  const e1y = tri.y1 - tri.y0;
+  const e1z = tri.z1 - tri.z0;
+  const e2x = tri.x2 - tri.x0;
+  const e2y = tri.y2 - tri.y0;
+  const e2z = tri.z2 - tri.z0;
+  const cxN = e1y * e2z - e1z * e2y;
+  const cyN = e1z * e2x - e1x * e2z;
+  const czN = e1x * e2y - e1y * e2x;
+  const len = Math.hypot(cxN, cyN, czN);
+  const area = len * 0.5;
+  if (area < 0.2 || len < 1e-6) return null;
+  return {
+    nx: cxN / len,
+    ny: cyN / len,
+    nz: czN / len,
+    area,
+    cx: (tri.x0 + tri.x1 + tri.x2) / 3,
+    cy: (tri.y0 + tri.y1 + tri.y2) / 3,
+    cz: (tri.z0 + tri.z1 + tri.z2) / 3,
+  };
+}
+
+/** 2D XZ 平面上のバリセントリック座標で三角形上の厳密な Y を評価する（外部なら null） */
+function evalTriYAtXZ(tri: BakedTriangle, px: number, pz: number): number | null {
+  const v0x = tri.x2 - tri.x0;
+  const v0z = tri.z2 - tri.z0;
+  const v1x = tri.x1 - tri.x0;
+  const v1z = tri.z1 - tri.z0;
+  const v2x = px - tri.x0;
+  const v2z = pz - tri.z0;
+
+  const dot00 = v0x * v0x + v0z * v0z;
+  const dot01 = v0x * v1x + v0z * v1z;
+  const dot02 = v0x * v2x + v0z * v2z;
+  const dot11 = v1x * v1x + v1z * v1z;
+  const dot12 = v1x * v2x + v1z * v2z;
+
+  const denom = dot00 * dot11 - dot01 * dot01;
+  if (Math.abs(denom) < 1e-6) return null;
+  const invDenom = 1 / denom;
+  const u = (dot11 * dot02 - dot01 * dot12) * invDenom;
+  const v = (dot00 * dot12 - dot01 * dot02) * invDenom;
+  if (u < -0.002 || v < -0.002 || u + v > 1.002) return null;
+  return tri.y0 + u * (tri.y2 - tri.y0) + v * (tri.y1 - tri.y0);
+}
+
+/** 水平面 y = sliceY で三角形群をスライスし、交点（ロープ断面点）を抽出する */
+function sliceTrisAtY(tris: readonly BakedTriangle[], sliceY: number): XZPoint[] {
+  const pts: XZPoint[] = [];
+  for (let i = 0; i < tris.length; i += 1) {
+    const t = tris[i];
+    const minY = Math.min(t.y0, t.y1, t.y2);
+    const maxY = Math.max(t.y0, t.y1, t.y2);
+    if (sliceY < minY || sliceY > maxY || maxY - minY < 1e-4) continue;
+
+    let hitCnt = 0;
+    let hx0 = 0;
+    let hz0 = 0;
+    let hx1 = 0;
+    let hz1 = 0;
+
+    const edges: readonly [number, number, number, number, number, number][] = [
+      [t.x0, t.y0, t.z0, t.x1, t.y1, t.z1],
+      [t.x1, t.y1, t.z1, t.x2, t.y2, t.z2],
+      [t.x2, t.y2, t.z2, t.x0, t.y0, t.z0],
+    ];
+    for (let e = 0; e < 3; e += 1) {
+      const [ax, ay, az, bx, by, bz] = edges[e];
+      if ((ay <= sliceY && by > sliceY) || (by <= sliceY && ay > sliceY)) {
+        const f = (sliceY - ay) / (by - ay);
+        const ix = ax + (bx - ax) * f;
+        const iz = az + (bz - az) * f;
+        if (hitCnt === 0) {
+          hx0 = ix;
+          hz0 = iz;
+          hitCnt = 1;
+        } else {
+          hx1 = ix;
+          hz1 = iz;
+          hitCnt = 2;
+          break;
+        }
+      }
+    }
+    if (hitCnt === 2) {
+      pts.push({ x: (hx0 + hx1) * 0.5, z: (hz0 + hz1) * 0.5 });
+    } else if (hitCnt === 1) {
+      pts.push({ x: hx0, z: hz0 });
+    }
+  }
+  return pts;
+}
+
+/** XZ 空間の点群を radiusCm 以内でクラスタリングし、各実ロープ断面の独立重心を返す（V字2本ロープの空中平均を防止） */
+function clusterPointsXZ(pts: readonly XZPoint[], radiusCm: number): XZCluster[] {
+  const rSq = radiusCm * radiusCm;
+  const visited = new Uint8Array(pts.length);
+  const clusters: XZCluster[] = [];
+
+  for (let i = 0; i < pts.length; i += 1) {
+    if (visited[i]) continue;
+    visited[i] = 1;
+    const queue = [i];
+    let sx = 0;
+    let sz = 0;
+    let cnt = 0;
+    for (let q = 0; q < queue.length; q += 1) {
+      const cur = pts[queue[q]];
+      sx += cur.x;
+      sz += cur.z;
+      cnt += 1;
+      for (let j = 0; j < pts.length; j += 1) {
+        if (visited[j]) continue;
+        const dx = pts[j].x - cur.x;
+        const dz = pts[j].z - cur.z;
+        if (dx * dx + dz * dz <= rSq) {
+          visited[j] = 1;
+          queue.push(j);
+        }
+      }
+    }
+    if (cnt > 0) {
+      clusters.push({ x: sx / cnt, z: sz / cnt, count: cnt });
+    }
+  }
+  return clusters;
+}
+
+interface SwingRopeGripSampleCm {
+  readonly leftGrip: CmPoint;
+  readonly rightGrip: CmPoint;
+  readonly leftAxis: CmPoint;
+  readonly rightAxis: CmPoint;
+}
+
+/**
+ * PHASE 5-F3c-FIX1: ブランコ可動ロープ実メッシュ（swing_D_metal_0）から
+ * 座ったプレイヤーの肩〜胸高さ（目標 Y≈0.67m / cm換算 ~62cm・リーチ圏内）にある
+ * 左右の正確な実ロープ把持点と上向きロープ軸を1回だけ算出する。
+ * V字2本ロープ構造でも各ロープ断面をクラスタ分離し、空中平均ではなく実ロープ軸上を拾う。
+ */
+function sampleSwingRopeGripsCm(
+  ropeTris: readonly BakedTriangle[],
+  seatCenterX: number,
+  seatSurfaceY: number,
+  seatCenterZ: number,
+  barAlongX: boolean,
+  ropeBounds: CmBounds,
+): SwingRopeGripSampleCm {
+  // プレイヤー正面方向と左手側方向（Three.js Y-up: 正面 +Z なら左は +X、正面 +X なら左は -Z）
+  const fwdX = barAlongX ? 0 : 1;
+  const fwdZ = barAlongX ? 1 : 0;
+  const leftX = barAlongX ? 1 : 0;
+  const leftZ = barAlongX ? 0 : -1;
+
+  const fallbackLeft: CmPoint = {
+    x: seatCenterX + leftX * 31 + fwdX * 11,
+    y: seatSurfaceY + 62,
+    z: seatCenterZ + leftZ * 31 + fwdZ * 11,
+  };
+  const fallbackRight: CmPoint = {
+    x: seatCenterX - leftX * 31 + fwdX * 11,
+    y: seatSurfaceY + 62,
+    z: seatCenterZ - leftZ * 31 + fwdZ * 11,
+  };
+  const upAxis: CmPoint = { x: 0, y: 1, z: 0 };
+
+  if (ropeTris.length === 0 || ropeBounds.count === 0) {
+    return {
+      leftGrip: fallbackLeft,
+      rightGrip: fallbackRight,
+      leftAxis: upAxis,
+      rightAxis: upAxis,
+    };
+  }
+
+  // 座面基準の目標把持高さ候補（0.67m / 0.0108 ≈ 62cm を中心にリーチ最良の実ロープ断面を探索）
+  const minSliceY = ropeBounds.minY + 14;
+  const maxSliceY = ropeBounds.maxY - 18;
+  const candidateOffsets = [62, 66, 58, 70, 54, 74];
+
+  const pickSideGrip = (sideSign: 1 | -1, fallback: CmPoint): { grip: CmPoint; axis: CmPoint } => {
+    // 座位プレイヤーの肩中心目安（cm 空間: 側面 ±13cm, 高さ +55cm, 前後 -3cm）
+    const shLat = sideSign * 13;
+    const shRelY = 55;
+    const shFwd = -3;
+
+    let bestGrip: CmPoint | null = null;
+    let bestScore = Infinity;
+
+    for (let c = 0; c < candidateOffsets.length; c += 1) {
+      const relY = candidateOffsets[c];
+      const sliceY = Math.max(minSliceY, Math.min(maxSliceY, seatSurfaceY + relY));
+      const slicePts = sliceTrisAtY(ropeTris, sliceY);
+      if (slicePts.length === 0) continue;
+
+      const sidePts: XZPoint[] = [];
+      for (let i = 0; i < slicePts.length; i += 1) {
+        const p = slicePts[i];
+        const lat = (p.x - seatCenterX) * leftX + (p.z - seatCenterZ) * leftZ;
+        if (lat * sideSign > 8) {
+          sidePts.push(p);
+        }
+      }
+      if (sidePts.length === 0) continue;
+
+      const clusters = clusterPointsXZ(sidePts, 7.5);
+      for (let k = 0; k < clusters.length; k += 1) {
+        const cl = clusters[k];
+        const lat = (cl.x - seatCenterX) * leftX + (cl.z - seatCenterZ) * leftZ;
+        const fwd = (cl.x - seatCenterX) * fwdX + (cl.z - seatCenterZ) * fwdZ;
+        const shoulderDist = Math.hypot(lat - shLat, relY - shRelY, fwd - shFwd);
+
+        // リーチ圏内（~41cm ≈ 0.44m）かつ正面〜やや前方にある実ロープ断面を強く優先
+        const overReachPenalty = shoulderDist > 38 ? (shoulderDist - 38) * 14 : 0;
+        const behindPenalty = fwd < -4 ? (-4 - fwd) * 4.5 : 0;
+        const heightPenalty = Math.abs(relY - 62) * 0.55;
+        const fwdIdealPenalty = Math.abs(fwd - 10) * 0.7;
+        const score = overReachPenalty + behindPenalty + heightPenalty + fwdIdealPenalty + shoulderDist * 0.25;
+
+        if (score < bestScore) {
+          bestScore = score;
+          bestGrip = { x: cl.x, y: sliceY, z: cl.z };
+        }
+      }
+    }
+
+    if (!bestGrip) {
+      return { grip: fallback, axis: upAxis };
+    }
+
+    // 選んだ実ロープ断面の上下 ±15cm で同一ロープ鎖の断面を拾い、厳密な上向きロープ軸を算出
+    const probeStrandAt = (probeY: number): XZCluster | null => {
+      const clampedY = Math.max(ropeBounds.minY + 4, Math.min(ropeBounds.maxY - 4, probeY));
+      const pts = sliceTrisAtY(ropeTris, clampedY);
+      const cls = clusterPointsXZ(pts, 7.5);
+      let nearest: XZCluster | null = null;
+      let nearestDSq = 18 * 18;
+      for (let i = 0; i < cls.length; i += 1) {
+        const dx = cls[i].x - bestGrip!.x;
+        const dz = cls[i].z - bestGrip!.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < nearestDSq) {
+          nearestDSq = dSq;
+          nearest = cls[i];
+        }
+      }
+      return nearest;
+    };
+
+    const upperY = Math.min(ropeBounds.maxY - 4, bestGrip.y + 16);
+    const lowerY = Math.max(ropeBounds.minY + 4, bestGrip.y - 16);
+    const upperCl = probeStrandAt(upperY);
+    const lowerCl = probeStrandAt(lowerY);
+
+    let ax = 0;
+    let ay = 1;
+    let az = 0;
+    if (upperCl && lowerCl && upperY - lowerY > 4) {
+      ax = upperCl.x - lowerCl.x;
+      ay = upperY - lowerY;
+      az = upperCl.z - lowerCl.z;
+    } else if (upperCl && upperY - bestGrip.y > 4) {
+      ax = upperCl.x - bestGrip.x;
+      ay = upperY - bestGrip.y;
+      az = upperCl.z - bestGrip.z;
+    } else if (lowerCl && bestGrip.y - lowerY > 4) {
+      ax = bestGrip.x - lowerCl.x;
+      ay = bestGrip.y - lowerCl.y;
+      az = bestGrip.z - lowerCl.z;
+    }
+    const aLen = Math.hypot(ax, ay, az) || 1;
+    return {
+      grip: bestGrip,
+      axis: { x: ax / aLen, y: ay / aLen, z: az / aLen },
+    };
+  };
+
+  const leftRes = pickSideGrip(1, fallbackLeft);
+  const rightRes = pickSideGrip(-1, fallbackRight);
+
+  return {
+    leftGrip: leftRes.grip,
+    rightGrip: rightRes.grip,
+    leftAxis: leftRes.axis,
+    rightAxis: rightRes.axis,
+  };
+}
+
+interface AnalyzedStairCm {
+  readonly alongZ: boolean;
+  readonly ascendPos: boolean;
+  readonly dir: 1 | -1;
+  readonly entryCoord: number;
+  readonly topCoord: number;
+  readonly stairCx: number;
+  readonly stairCz: number;
+  readonly stairTopY: number;
+  readonly bounds: CmBounds;
+  readonly samplesCm: CmPoint[];
+}
+
+/**
+ * PHASE 5-F3c-FIX1: 実階段メッシュから上向き踏面プロファイルを16分割サンプリングし、
+ * 最小二乗傾きから登り方向（昇り口→最上段）と実踏面軌跡を逆転不能に決定する。
+ */
+function analyzeStairProfileCm(
+  stairTris: readonly BakedTriangle[],
+  unitMinY: number,
+  deckRefBounds?: CmBounds,
+): AnalyzedStairCm | null {
+  const sb = computeTrisBounds(stairTris);
+  if (sb.count === 0) return null;
+
+  const alongZ = sb.maxZ - sb.minZ >= sb.maxX - sb.minX;
+  const cMin = alongZ ? sb.minZ : sb.minX;
+  const cMax = alongZ ? sb.maxZ : sb.maxX;
+  const span = Math.max(10, cMax - cMin);
+
+  const BIN_COUNT = 16;
+  const binMaxY = new Float64Array(BIN_COUNT).fill(-Infinity);
+  const binCount = new Int32Array(BIN_COUNT);
+
+  const collectBins = (strictUp: boolean): number => {
+    binMaxY.fill(-Infinity);
+    binCount.fill(0);
+    let total = 0;
+    for (let i = 0; i < stairTris.length; i += 1) {
+      const tri = stairTris[i];
+      const info = computeTriFaceInfo(tri);
+      if (!info) continue;
+      const nyCheck = strictUp ? info.ny > 0.35 : Math.abs(info.ny) > 0.35;
+      if (!nyCheck) continue;
+      // 各踏面の頂点も反映し、段の天端高さを正確に拾う
+      const samples: readonly [number, number, number][] = [
+        [info.cx, info.cy, info.cz],
+        [tri.x0, tri.y0, tri.z0],
+        [tri.x1, tri.y1, tri.z1],
+        [tri.x2, tri.y2, tri.z2],
+      ];
+      for (let s = 0; s < samples.length; s += 1) {
+        const coord = alongZ ? samples[s][2] : samples[s][0];
+        const py = samples[s][1];
+        const bIdx = Math.max(
+          0,
+          Math.min(BIN_COUNT - 1, Math.floor(((coord - cMin) / span) * BIN_COUNT)),
+        );
+        if (py > binMaxY[bIdx]) binMaxY[bIdx] = py;
+        binCount[bIdx] += 1;
+        total += 1;
+      }
+    }
+    return total;
+  };
+
+  if (collectBins(true) < 8) {
+    collectBins(false);
+  }
+
+  // 有効ビンの線形回帰傾き dy/dc で登り方向を厳密判定
+  let sumC = 0;
+  let sumY = 0;
+  let sumCC = 0;
+  let sumCY = 0;
+  let validN = 0;
+  for (let b = 0; b < BIN_COUNT; b += 1) {
+    if (binCount[b] === 0 || !Number.isFinite(binMaxY[b])) continue;
+    const bc = cMin + ((b + 0.5) / BIN_COUNT) * span;
+    const by = binMaxY[b];
+    sumC += bc;
+    sumY += by;
+    sumCC += bc * bc;
+    sumCY += bc * by;
+    validN += 1;
+  }
+
+  let ascendPos = true;
+  if (validN >= 2) {
+    const denom = validN * sumCC - sumC * sumC;
+    if (Math.abs(denom) > 1e-4) {
+      const slope = (validN * sumCY - sumC * sumY) / denom;
+      ascendPos = slope >= 0;
+    }
+  } else if (deckRefBounds && deckRefBounds.count > 0) {
+    const deckMid = alongZ
+      ? (deckRefBounds.minZ + deckRefBounds.maxZ) * 0.5
+      : (deckRefBounds.minX + deckRefBounds.maxX) * 0.5;
+    ascendPos = deckMid >= (cMin + cMax) * 0.5;
+  }
+
+  const dir: 1 | -1 = ascendPos ? 1 : -1;
+  const entryCoord = ascendPos ? cMin : cMax;
+  const topCoord = ascendPos ? cMax : cMin;
+  const stairCx = (sb.minX + sb.maxX) * 0.5;
+  const stairCz = (sb.minZ + sb.maxZ) * 0.5;
+
+  // 実踏面の単調増加サンプルプロファイル（下端→最上段、12点）を構築
+  const rawProfile: number[] = [];
+  for (let i = 0; i < BIN_COUNT; i += 1) {
+    const bIdx = ascendPos ? i : BIN_COUNT - 1 - i;
+    rawProfile.push(binCount[bIdx] > 0 && Number.isFinite(binMaxY[bIdx]) ? binMaxY[bIdx] : NaN);
+  }
+  // 欠損ビンを前後から線形補間
+  for (let i = 0; i < BIN_COUNT; i += 1) {
+    if (Number.isFinite(rawProfile[i])) continue;
+    let prev = i - 1;
+    while (prev >= 0 && !Number.isFinite(rawProfile[prev])) prev -= 1;
+    let next = i + 1;
+    while (next < BIN_COUNT && !Number.isFinite(rawProfile[next])) next += 1;
+    if (prev >= 0 && next < BIN_COUNT) {
+      const f = (i - prev) / (next - prev);
+      rawProfile[i] = rawProfile[prev] + (rawProfile[next] - rawProfile[prev]) * f;
+    } else if (prev >= 0) {
+      rawProfile[i] = rawProfile[prev];
+    } else if (next < BIN_COUNT) {
+      rawProfile[i] = rawProfile[next];
+    } else {
+      rawProfile[i] = unitMinY + ((i + 0.5) / BIN_COUNT) * Math.max(20, sb.maxY - unitMinY);
+    }
+  }
+  // 単調非減少を保証
+  let runningY = Math.max(unitMinY, rawProfile[0]);
+  for (let i = 0; i < BIN_COUNT; i += 1) {
+    if (rawProfile[i] < runningY) rawProfile[i] = runningY;
+    else runningY = rawProfile[i];
+  }
+  const stairTopY = Math.max(rawProfile[BIN_COUNT - 1], sb.maxY - 6);
+
+  const SAMPLE_COUNT = 12;
+  const samplesCm: CmPoint[] = [];
+  for (let k = 0; k < SAMPLE_COUNT; k += 1) {
+    const u = k / (SAMPLE_COUNT - 1);
+    const coord = entryCoord + (topCoord - entryCoord) * u;
+    const fIdx = u * (BIN_COUNT - 1);
+    const i0 = Math.floor(fIdx);
+    const i1 = Math.min(BIN_COUNT - 1, i0 + 1);
+    const frac = fIdx - i0;
+    const py =
+      k === 0
+        ? unitMinY
+        : rawProfile[i0] + (rawProfile[i1] - rawProfile[i0]) * frac;
+    samplesCm.push(
+      alongZ ? { x: stairCx, y: py, z: coord } : { x: coord, y: py, z: stairCz },
+    );
+  }
+
+  return {
+    alongZ,
+    ascendPos,
+    dir,
+    entryCoord,
+    topCoord,
+    stairCx,
+    stairCz,
+    stairTopY,
+    bounds: sb,
+    samplesCm,
+  };
+}
+
+/**
+ * PHASE 5-F3c-FIX1: 水平上向き面（ny > 0.88）の面積加重ヒストグラムから、
+ * 屋根・手すり・側壁を除外した真の踊り場歩行床 Y (cm) を実測する。
+ */
+function findLandingFloorYCm(
+  buckets: readonly UnitSourceBucket[],
+  excludeBuckets: ReadonlySet<UnitSourceBucket>,
+  centerX: number,
+  centerZ: number,
+  searchRadiusCm: number,
+  minY: number,
+  maxY: number,
+  preferredBucket?: UnitSourceBucket,
+): number | null {
+  const BIN_STEP = 4; // 4cm 刻み
+  const rSq = searchRadiusCm * searchRadiusCm;
+
+  const scan = (targetBuckets: readonly UnitSourceBucket[]): number | null => {
+    const hist = new Map<number, { area: number; sumY: number }>();
+    for (let b = 0; b < targetBuckets.length; b += 1) {
+      const bucket = targetBuckets[b];
+      if (excludeBuckets.has(bucket)) continue;
+      for (let i = 0; i < bucket.tris.length; i += 1) {
+        const info = computeTriFaceInfo(bucket.tris[i]);
+        if (!info) continue;
+        if (info.ny < 0.88 || info.area < 12) continue;
+        if (info.cy < minY || info.cy > maxY) continue;
+        const dx = info.cx - centerX;
+        const dz = info.cz - centerZ;
+        if (dx * dx + dz * dz > rSq) continue;
+        const key = Math.round(info.cy / BIN_STEP);
+        const cur = hist.get(key);
+        if (cur) {
+          cur.area += info.area;
+          cur.sumY += info.cy * info.area;
+        } else {
+          hist.set(key, { area: info.area, sumY: info.cy * info.area });
+        }
+      }
+    }
+    let bestArea = 0;
+    let bestY: number | null = null;
+    for (const [key, entry] of hist.entries()) {
+      // 隣接 ±1 ビン（±4cm）の面積も合算して真の広い床スラブを優先
+      const prev = hist.get(key - 1);
+      const next = hist.get(key + 1);
+      const totalArea = entry.area + (prev?.area ?? 0) + (next?.area ?? 0);
+      if (totalArea > bestArea) {
+        bestArea = totalArea;
+        const totalSumY = entry.sumY + (prev?.sumY ?? 0) + (next?.sumY ?? 0);
+        bestY = totalSumY / totalArea;
+      }
+    }
+    return bestArea >= 80 ? bestY : null;
+  };
+
+  if (preferredBucket) {
+    const pref = scan([preferredBucket]);
+    if (pref !== null) return pref;
+  }
+  return scan(buckets);
+}
+
+interface AnalyzedChuteCm {
+  readonly slideDirLocal: CmPoint;
+  readonly slideEntryWait: CmPoint;
+  readonly slideStart: CmPoint;
+  readonly slideEnd: CmPoint;
+  readonly chuteSamples: ChuteSampleCm[];
+}
+
+/**
+ * PHASE 5-F3c-FIX1: 実メッシュの下り斜面三角形（0.42 <= ny <= 0.94）のみを抽出・レーン分離し、
+ * 側壁・手すり・階段を完全除外した真の滑走レーン中央の実表面 Y と実傾斜角 slopeRad を算出する。
+ * 階段の向きに依存せず実シュートの物理的な下り方向を独立決定するため、階段⇔滑走の逆転を根絶する。
+ */
+function analyzeRealSlideChutesCm(
+  buckets: readonly UnitSourceBucket[],
+  excludeBuckets: ReadonlySet<UnitSourceBucket>,
+  unitMinY: number,
+  landingFloorY: number,
+  stairBounds: CmBounds | null,
+  preferredBucket?: UnitSourceBucket,
+): AnalyzedChuteCm | null {
+  interface SlopedTriEntry {
+    readonly tri: BakedTriangle;
+    readonly info: TriFaceInfo;
+    readonly minX: number;
+    readonly maxX: number;
+    readonly minZ: number;
+    readonly maxZ: number;
+    readonly downX: number;
+    readonly downZ: number;
+    readonly isPreferred: boolean;
+  }
+
+  const slopedEntries: SlopedTriEntry[] = [];
+  const allUpwardByPref: { tri: BakedTriangle; info: TriFaceInfo; isPreferred: boolean }[] = [];
+
+  for (let b = 0; b < buckets.length; b += 1) {
+    const bucket = buckets[b];
+    if (excludeBuckets.has(bucket)) continue;
+    const isPreferred = preferredBucket ? bucket === preferredBucket : true;
+    for (let i = 0; i < bucket.tris.length; i += 1) {
+      const tri = bucket.tris[i];
+      const info = computeTriFaceInfo(tri);
+      if (!info) continue;
+      if (info.ny < 0.35 || info.area < 3) continue;
+      if (info.cy < unitMinY + 3 || info.cy > landingFloorY + 24) continue;
+
+      // 階段フットプリント内の三角形を除外（階段側を誤ってシュートと認識しない）
+      if (
+        stairBounds &&
+        stairBounds.count > 0 &&
+        info.cx >= stairBounds.minX - 10 &&
+        info.cx <= stairBounds.maxX + 10 &&
+        info.cz >= stairBounds.minZ - 10 &&
+        info.cz <= stairBounds.maxZ + 10
+      ) {
+        continue;
+      }
+
+      allUpwardByPref.push({ tri, info, isPreferred });
+
+      // 滑走床面の条件：傾斜角 ~20°..65°（側壁 ny<0.35 と平坦床 ny>0.95 を除外）
+      if (info.ny >= 0.42 && info.ny <= 0.94 && info.cy >= unitMinY + 6) {
+        const hLen = Math.hypot(info.nx, info.nz);
+        if (hLen > 0.15) {
+          slopedEntries.push({
+            tri,
+            info,
+            minX: Math.min(tri.x0, tri.x1, tri.x2),
+            maxX: Math.max(tri.x0, tri.x1, tri.x2),
+            minZ: Math.min(tri.z0, tri.z1, tri.z2),
+            maxZ: Math.max(tri.z0, tri.z1, tri.z2),
+            downX: info.nx / hLen,
+            downZ: info.nz / hLen,
+            isPreferred,
+          });
+        }
+      }
+    }
+  }
+
+  if (slopedEntries.length < 1) return null;
+
+  // 下り方向が一致（cos > 0.72）かつ XZ AABB 隙間が 22cm 以内の斜面三角形を独立レーンへクラスタリング
+  // （大型クワッド2枚構成のコンクリートシュートでも確実に同一レーンとして結合し、隔壁越し別レーンは分離）
+  const visited = new Uint8Array(slopedEntries.length);
+  const gapMaxSq = 22 * 22;
+
+  interface ChuteLane {
+    entries: SlopedTriEntry[];
+    totalArea: number;
+    prefArea: number;
+    downX: number;
+    downZ: number;
+    minY: number;
+    maxY: number;
+    length: number;
+    width: number;
+    laneLatCenter: number;
+    laneHalfW: number;
+    sMin: number;
+    sMax: number;
+  }
+
+  const lanes: ChuteLane[] = [];
+  for (let i = 0; i < slopedEntries.length; i += 1) {
+    if (visited[i]) continue;
+    visited[i] = 1;
+    const queue = [i];
+    const cluster: SlopedTriEntry[] = [];
+    let areaSum = 0;
+    let prefArea = 0;
+    let dxSum = 0;
+    let dzSum = 0;
+
+    for (let q = 0; q < queue.length; q += 1) {
+      const cur = slopedEntries[queue[q]];
+      cluster.push(cur);
+      areaSum += cur.info.area;
+      if (cur.isPreferred) prefArea += cur.info.area;
+      dxSum += cur.downX * cur.info.area;
+      dzSum += cur.downZ * cur.info.area;
+
+      for (let j = 0; j < slopedEntries.length; j += 1) {
+        if (visited[j]) continue;
+        const cand = slopedEntries[j];
+        const dirDot = cur.downX * cand.downX + cur.downZ * cand.downZ;
+        if (dirDot < 0.72) continue;
+        const gx = Math.max(cur.minX - cand.maxX, cand.minX - cur.maxX, 0);
+        const gz = Math.max(cur.minZ - cand.maxZ, cand.minZ - cur.maxZ, 0);
+        if (gx * gx + gz * gz <= gapMaxSq) {
+          visited[j] = 1;
+          queue.push(j);
+        }
+      }
+    }
+
+    const dLen = Math.hypot(dxSum, dzSum);
+    if (dLen < 1e-4 || areaSum < 600) continue;
+    // 主軸へ軽くスナップ（ほぼ軸平行な遊具シュートの数値ブレを防止）
+    let downX = dxSum / dLen;
+    let downZ = dzSum / dLen;
+    if (Math.abs(downX) > 0.94) {
+      downX = Math.sign(downX);
+      downZ = 0;
+    } else if (Math.abs(downZ) > 0.94) {
+      downX = 0;
+      downZ = Math.sign(downZ);
+    }
+    const latX = -downZ;
+    const latZ = downX;
+
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let sMin = Infinity;
+    let sMax = -Infinity;
+    let latMin = Infinity;
+    let latMax = -Infinity;
+
+    for (let k = 0; k < cluster.length; k += 1) {
+      const e = cluster[k];
+      const t = e.tri;
+      const verts: readonly [number, number, number][] = [
+        [t.x0, t.y0, t.z0],
+        [t.x1, t.y1, t.z1],
+        [t.x2, t.y2, t.z2],
+      ];
+      for (let v = 0; v < 3; v += 1) {
+        const [vx, vy, vz] = verts[v];
+        if (vy < minY) minY = vy;
+        if (vy > maxY) maxY = vy;
+        const s = vx * downX + vz * downZ;
+        const l = vx * latX + vz * latZ;
+        if (s < sMin) sMin = s;
+        if (s > sMax) sMax = s;
+        if (l < latMin) latMin = l;
+        if (l > latMax) latMax = l;
+      }
+    }
+
+    const length = sMax - sMin;
+    const width = latMax - latMin;
+    const ySpan = maxY - minY;
+    if (ySpan < 45 || length < 75 || width < 24) continue;
+
+    lanes.push({
+      entries: cluster,
+      totalArea: areaSum,
+      prefArea,
+      downX,
+      downZ,
+      minY,
+      maxY,
+      length,
+      width,
+      laneLatCenter: (latMin + latMax) * 0.5,
+      laneHalfW: width * 0.5,
+      sMin,
+      sMax,
+    });
+  }
+
+  if (lanes.length === 0) return null;
+
+  // 優先バケット（concrete_slide なら slider_2_gray_0）かつ最大面積（幅広シュート）を選択
+  lanes.sort((a, b) => {
+    const aHasPref = a.prefArea > a.totalArea * 0.4 ? 1 : 0;
+    const bHasPref = b.prefArea > b.totalArea * 0.4 ? 1 : 0;
+    if (aHasPref !== bHasPref) return bHasPref - aHasPref;
+    return b.totalArea - a.totalArea;
+  });
+
+  const best = lanes[0];
+  const dx = best.downX;
+  const dz = best.downZ;
+  const lx = -dz;
+  const lz = dx;
+  const centerLat = best.laneLatCenter;
+  const centralBandHalfW = Math.max(12, best.laneHalfW * 0.62);
+
+  // 中央60%帯の上向き実表面三角形（斜面本体＋上下端フレア/リップ）を抽出（側壁を完全除外）
+  const surfaceTris: BakedTriangle[] = [];
+  for (let i = 0; i < allUpwardByPref.length; i += 1) {
+    const item = allUpwardByPref[i];
+    const s = item.info.cx * dx + item.info.cz * dz;
+    const l = item.info.cx * lx + item.info.cz * lz;
+    if (
+      s >= best.sMin - 24 &&
+      s <= best.sMax + 24 &&
+      Math.abs(l - centerLat) <= centralBandHalfW + 10 &&
+      item.info.cy <= landingFloorY + 14
+    ) {
+      surfaceTris.push(item.tri);
+    }
+  }
+  for (let i = 0; i < best.entries.length; i += 1) {
+    surfaceTris.push(best.entries[i].tri);
+  }
+
+  // 滑走開始（上端）〜下端まで 17 ステーションで実表面 Y をバリセントリック計測
+  const STATIONS = 17;
+  const sStart = best.sMin + 6;
+  const sEnd = best.sMax - 2;
+  const sSpan = Math.max(40, sEnd - sStart);
+  const lateralProbes = [0, 3, -3, 6, -6, 10, -10];
+
+  const sampledY = new Float64Array(STATIONS);
+  const hasSample = new Uint8Array(STATIONS);
+
+  for (let k = 0; k < STATIONS; k += 1) {
+    const u = k / (STATIONS - 1);
+    const s = sStart + sSpan * u;
+    const hits: number[] = [];
+
+    for (let p = 0; p < lateralProbes.length; p += 1) {
+      const lat = centerLat + lateralProbes[p];
+      if (Math.abs(lateralProbes[p]) > centralBandHalfW) continue;
+      const px = s * dx + lat * lx;
+      const pz = s * dz + lat * lz;
+
+      for (let t = 0; t < surfaceTris.length; t += 1) {
+        const yHit = evalTriYAtXZ(surfaceTris[t], px, pz);
+        if (yHit !== null && yHit >= unitMinY - 2 && yHit <= landingFloorY + 12) {
+          hits.push(yHit);
+        }
+      }
+      if (hits.length > 0 && p === 0) break;
+    }
+
+    if (hits.length > 0) {
+      hits.sort((a, b) => a - b);
+      // 複数ヒット時は中央値（二重面やわずかな継ぎ目・手すり飛び出しの影響を排除）
+      sampledY[k] = hits[Math.floor(hits.length * 0.5)];
+      hasSample[k] = 1;
+    }
+  }
+
+  // 欠損ステーションを前後有効点から線形補間
+  for (let k = 0; k < STATIONS; k += 1) {
+    if (hasSample[k]) continue;
+    let prev = k - 1;
+    while (prev >= 0 && !hasSample[prev]) prev -= 1;
+    let next = k + 1;
+    while (next < STATIONS && !hasSample[next]) next += 1;
+    if (prev >= 0 && next < STATIONS) {
+      const f = (k - prev) / (next - prev);
+      sampledY[k] = sampledY[prev] + (sampledY[next] - sampledY[prev]) * f;
+    } else if (prev >= 0) {
+      sampledY[k] = sampledY[prev];
+    } else if (next < STATIONS) {
+      sampledY[k] = sampledY[next];
+    } else {
+      const u = k / (STATIONS - 1);
+      sampledY[k] = landingFloorY * (1 - u) + Math.max(unitMinY + 12, best.minY) * u;
+    }
+  }
+
+  // 上端が下端より高いことを最終検証（万一逆転があれば補正）
+  if (sampledY[0] < sampledY[STATIONS - 1]) {
+    return null;
+  }
+
+  // 単調非増加を保証（滑走途中の逆段差を防止）
+  for (let k = 1; k < STATIONS; k += 1) {
+    if (sampledY[k] > sampledY[k - 1]) {
+      sampledY[k] = sampledY[k - 1];
+    }
+  }
+
+  // 3点軽量スムージング（始点・終点は実測値を厳密維持）
+  const smoothY = new Float64Array(sampledY);
+  for (let k = 1; k < STATIONS - 1; k += 1) {
+    smoothY[k] = sampledY[k - 1] * 0.22 + sampledY[k] * 0.56 + sampledY[k + 1] * 0.22;
+  }
+
+  const rawSlopes = new Float64Array(STATIONS);
+  const ds = sSpan / (STATIONS - 1);
+  for (let k = 0; k < STATIONS; k += 1) {
+    const iPrev = Math.max(0, k - 1);
+    const iNext = Math.min(STATIONS - 1, k + 1);
+    const dy = smoothY[iPrev] - smoothY[iNext];
+    const distS = Math.max(1e-3, (iNext - iPrev) * ds);
+    rawSlopes[k] = Math.max(0, Math.min(0.78, Math.atan2(dy, distS)));
+  }
+
+  const chuteSamples: ChuteSampleCm[] = [];
+  for (let k = 0; k < STATIONS; k += 1) {
+    const u = k / (STATIONS - 1);
+    const s = sStart + sSpan * u;
+    const px = s * dx + centerLat * lx;
+    const pz = s * dz + centerLat * lz;
+    const slopeSmoothed =
+      k === 0
+        ? rawSlopes[0] * 0.7 + rawSlopes[1] * 0.3
+        : k === STATIONS - 1
+          ? rawSlopes[STATIONS - 1] * 0.7 + rawSlopes[STATIONS - 2] * 0.3
+          : rawSlopes[k - 1] * 0.25 + rawSlopes[k] * 0.5 + rawSlopes[k + 1] * 0.25;
+    chuteSamples.push({
+      x: px,
+      y: smoothY[k],
+      z: pz,
+      slopeRad: slopeSmoothed,
+    });
+  }
+
+  const first = chuteSamples[0];
+  const last = chuteSamples[STATIONS - 1];
+  const slideEntryWait: CmPoint = {
+    x: first.x - dx * 24,
+    y: landingFloorY,
+    z: first.z - dz * 24,
+  };
+
+  return {
+    slideDirLocal: { x: dx, y: 0, z: dz },
+    slideEntryWait,
+    slideStart: { x: first.x, y: first.y, z: first.z },
+    slideEnd: { x: last.x, y: last.y, z: last.z },
+    chuteSamples,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // 4遊具ユニット別の再統合・構造補修ビルダー
 // ---------------------------------------------------------------------------
 
@@ -991,6 +1946,18 @@ function buildBasketSwingUnit(
   container.add(swingPivot);
 
   const ropeLengthCm = Math.max(80, pivotCm.y - seatSurfaceY);
+  const ropeTris =
+    ropeBucket && ropeBucket.tris.length > 0
+      ? ropeBucket.tris
+      : swingBuckets.flatMap((b) => b.tris);
+  const ropeGrips = sampleSwingRopeGripsCm(
+    ropeTris,
+    seatCenterX,
+    seatSurfaceY,
+    seatCenterZ,
+    barAlongX,
+    ropeBounds,
+  );
 
   return {
     container,
@@ -999,6 +1966,10 @@ function buildBasketSwingUnit(
     swingSeatCm: { x: seatCenterX, y: seatSurfaceY, z: seatCenterZ },
     swingRopeLenCm: ropeLengthCm,
     swingLocalAxis: barAlongX ? 'x' : 'z',
+    swingLeftGripCm: ropeGrips.leftGrip,
+    swingRightGripCm: ropeGrips.rightGrip,
+    swingLeftRopeAxisCm: ropeGrips.leftAxis,
+    swingRightRopeAxisCm: ropeGrips.rightAxis,
     cmOrigin,
   };
 }
@@ -1117,9 +2088,10 @@ function buildCastleSlideUnit(
   const deckCenterX = (deckRef.minX + deckRef.maxX) * 0.5;
   const deckCenterZ = (deckRef.minZ + deckRef.maxZ) * 0.5;
 
+  let landingFloorYCm = unitMinY + 135;
   let landingCm: CmPoint = {
     x: deckCenterX,
-    y: unitMinY + 135,
+    y: landingFloorYCm,
     z: deckCenterZ,
   };
   let stairStartCm: CmPoint = {
@@ -1127,9 +2099,16 @@ function buildCastleSlideUnit(
     y: unitMinY,
     z: allBounds.maxZ,
   };
+  let stairDirLocal: CmPoint = { x: 0, y: 0, z: -1 };
+  let stairSamplesCm: CmPoint[] = [];
   let slideStartCm: CmPoint = {
     x: deckCenterX,
-    y: unitMinY + 135,
+    y: landingFloorYCm,
+    z: deckCenterZ,
+  };
+  let slideEntryWaitCm: CmPoint = {
+    x: deckCenterX,
+    y: landingFloorYCm,
     z: deckCenterZ,
   };
   let slideEndCm: CmPoint = {
@@ -1137,52 +2116,21 @@ function buildCastleSlideUnit(
     y: unitMinY,
     z: allBounds.minZ,
   };
+  let slideDirLocal: CmPoint = { x: 0, y: 0, z: -1 };
+  let chuteSamplesCm: ChuteSampleCm[] = [];
 
-  if (stairIsland) {
-    // 階段の低い端（昇り口）と高い端（最上段）を頂点平均Yから判定
-    const alongZ =
-      stairIsland.maxZ - stairIsland.minZ >= stairIsland.maxX - stairIsland.minX;
-    let sumLow = 0;
-    let cntLow = 0;
-    let sumHigh = 0;
-    let cntHigh = 0;
-    const midCoord = alongZ ? stairIsland.cz : stairIsland.cx;
-    for (const tri of stairIsland.tris) {
-      forEachTriVertex(tri, (x, y, z) => {
-        const c = alongZ ? z : x;
-        if (c < midCoord) {
-          sumLow += y;
-          cntLow += 1;
-        } else {
-          sumHigh += y;
-          cntHigh += 1;
-        }
-      });
-    }
-    const ascendPositive =
-      cntHigh > 0 && cntLow > 0 ? sumHigh / cntHigh >= sumLow / cntLow : true;
+  const analyzedStair = stairIsland
+    ? analyzeStairProfileCm(stairIsland.tris, unitMinY, deckRef)
+    : null;
 
-    const entryCoord = alongZ
-      ? ascendPositive
-        ? stairIsland.minZ
-        : stairIsland.maxZ
-      : ascendPositive
-        ? stairIsland.minX
-        : stairIsland.maxX;
-    const topCoord = alongZ
-      ? ascendPositive
-        ? stairIsland.maxZ
-        : stairIsland.minZ
-      : ascendPositive
-        ? stairIsland.maxX
-        : stairIsland.minX;
-    const dir = ascendPositive ? 1 : -1;
-
+  if (stairIsland && analyzedStair) {
+    const { alongZ, dir, entryCoord, topCoord, stairTopY } = analyzedStair;
+    stairDirLocal = alongZ ? { x: 0, y: 0, z: dir } : { x: dir, y: 0, z: 0 };
     stairStartCm = alongZ
-      ? { x: stairIsland.cx, y: unitMinY, z: entryCoord - dir * 32 }
-      : { x: entryCoord - dir * 32, y: unitMinY, z: stairIsland.cz };
+      ? { x: stairIsland.cx, y: unitMinY, z: entryCoord - dir * 34 }
+      : { x: entryCoord - dir * 34, y: unitMinY, z: stairIsland.cz };
 
-    // 最上段の先にある踊り場デッキ高・端座標を実測
+    // 最上段の先にある踊り場デッキ端座標と真の水平床 Y（屋根・手すりを除外）を実測
     const nearDeck = createEmptyBounds();
     for (const bucket of buckets) {
       for (const tri of bucket.tris) {
@@ -1206,6 +2154,16 @@ function buildCastleSlideUnit(
       }
     }
 
+    const sampledFloorY = findLandingFloorYCm(
+      buckets,
+      new Set<UnitSourceBucket>(),
+      deckCenterX,
+      deckCenterZ,
+      190,
+      Math.max(unitMinY + 50, stairTopY - 25),
+      stairTopY + 42,
+    );
+
     if (nearDeck.count > 0) {
       const deckEdge = alongZ
         ? dir > 0
@@ -1215,12 +2173,16 @@ function buildCastleSlideUnit(
           ? nearDeck.minX
           : nearDeck.maxX;
       const horizGap = (deckEdge - topCoord) * dir;
-      const deckSurfaceY = nearDeck.minY + (nearDeck.maxY - nearDeck.minY) * 0.55;
+      const deckSurfaceY =
+        sampledFloorY !== null
+          ? sampledFloorY
+          : nearDeck.minY + (nearDeck.maxY - nearDeck.minY) * 0.55;
       const vertGap = deckSurfaceY - stairIsland.maxY;
+      landingFloorYCm = Math.max(stairTopY - 4, deckSurfaceY);
 
       landingCm = alongZ
-        ? { x: stairIsland.cx, y: Math.max(stairIsland.maxY, deckSurfaceY), z: deckEdge + dir * 24 }
-        : { x: deckEdge + dir * 24, y: Math.max(stairIsland.maxY, deckSurfaceY), z: stairIsland.cz };
+        ? { x: stairIsland.cx, y: landingFloorYCm, z: deckEdge + dir * 26 }
+        : { x: deckEdge + dir * 26, y: landingFloorYCm, z: stairIsland.cz };
 
       // 水平隙間 > 2.5cm または垂直段差 > 3cm（45cm未満）なら自然な接続板を補完
       if (
@@ -1279,13 +2241,49 @@ function buildCastleSlideUnit(
         }
       }
     } else {
+      landingFloorYCm = sampledFloorY !== null ? sampledFloorY : stairTopY;
       landingCm = alongZ
-        ? { x: stairIsland.cx, y: stairIsland.maxY, z: topCoord + dir * 20 }
-        : { x: topCoord + dir * 20, y: stairIsland.maxY, z: stairIsland.cz };
+        ? { x: stairIsland.cx, y: landingFloorYCm, z: topCoord + dir * 22 }
+        : { x: topCoord + dir * 22, y: landingFloorYCm, z: stairIsland.cz };
     }
+
+    stairSamplesCm = [stairStartCm, ...analyzedStair.samplesCm, landingCm];
   }
 
-  if (chuteIsland) {
+  // PHASE 5-F3c-FIX1: 実シュート三角形（側壁・手すり除外）から滑走レーン中央の実表面 Y と傾斜角をキャッシュ
+  const castleChuteBucket: UnitSourceBucket[] = chuteIsland
+    ? [
+        {
+          sourceName: chuteIsland.sourceName,
+          material: chuteIsland.material,
+          hasUv: chuteIsland.hasUv,
+          tris: chuteIsland.tris,
+          islands: [chuteIsland],
+        },
+      ]
+    : yellowBucket
+      ? [yellowBucket]
+      : [...buckets];
+
+  const analyzedChute = analyzeRealSlideChutesCm(
+    castleChuteBucket,
+    new Set<UnitSourceBucket>(),
+    unitMinY,
+    landingFloorYCm,
+    analyzedStair?.bounds ?? null,
+  );
+
+  if (analyzedChute) {
+    slideDirLocal = analyzedChute.slideDirLocal;
+    slideEntryWaitCm = analyzedChute.slideEntryWait;
+    slideStartCm = analyzedChute.slideStart;
+    slideEndCm = analyzedChute.slideEnd;
+    chuteSamplesCm = analyzedChute.chuteSamples;
+    if (!stairIsland) {
+      landingFloorYCm = analyzedChute.slideStart.y;
+      landingCm = { ...analyzedChute.slideEntryWait };
+    }
+  } else if (chuteIsland) {
     const alongZ =
       chuteIsland.maxZ - chuteIsland.minZ >= chuteIsland.maxX - chuteIsland.minX;
     let sumNeg = 0;
@@ -1322,21 +2320,33 @@ function buildCastleSlideUnit(
         ? chuteIsland.minX
         : chuteIsland.maxX;
     const exitDir = topIsPos ? -1 : 1;
+    slideDirLocal = alongZ ? { x: 0, y: 0, z: exitDir } : { x: exitDir, y: 0, z: 0 };
 
     slideStartCm = alongZ
-      ? { x: chuteIsland.cx, y: chuteIsland.maxY - 12, z: topCoord }
-      : { x: topCoord, y: chuteIsland.maxY - 12, z: chuteIsland.cz };
+      ? { x: chuteIsland.cx, y: landingFloorYCm, z: topCoord }
+      : { x: topCoord, y: landingFloorYCm, z: chuteIsland.cz };
     slideEndCm = alongZ
-      ? { x: chuteIsland.cx, y: unitMinY, z: botCoord + exitDir * 35 }
-      : { x: botCoord + exitDir * 35, y: unitMinY, z: chuteIsland.cz };
+      ? { x: chuteIsland.cx, y: unitMinY + 18, z: botCoord }
+      : { x: botCoord, y: unitMinY + 18, z: chuteIsland.cz };
+    slideEntryWaitCm = {
+      x: slideStartCm.x - slideDirLocal.x * 24,
+      y: landingFloorYCm,
+      z: slideStartCm.z - slideDirLocal.z * 24,
+    };
+  }
 
-    if (!stairIsland) {
-      landingCm = {
-        x: slideStartCm.x,
-        y: slideStartCm.y,
-        z: slideStartCm.z,
-      };
-    }
+  if (stairSamplesCm.length < 2) {
+    stairSamplesCm = [stairStartCm, landingCm];
+  }
+  if (chuteSamplesCm.length < 2) {
+    const fallbackSlope = Math.atan2(
+      Math.max(10, slideStartCm.y - slideEndCm.y),
+      Math.max(40, Math.hypot(slideEndCm.x - slideStartCm.x, slideEndCm.z - slideStartCm.z)),
+    );
+    chuteSamplesCm = [
+      { ...slideStartCm, slopeRad: fallbackSlope * 0.7 },
+      { ...slideEndCm, slopeRad: fallbackSlope * 0.35 },
+    ];
   }
 
   // 支柱の浮きを検査して接地フーチング補完
@@ -1383,9 +2393,15 @@ function buildCastleSlideUnit(
     container,
     slideAnchorsCm: {
       stairStart: stairStartCm,
+      stairDirLocal,
       landing: landingCm,
+      landingFloorYCm,
+      slideEntryWait: slideEntryWaitCm,
       slideStart: slideStartCm,
       slideEnd: slideEndCm,
+      slideDirLocal,
+      stairSamples: stairSamplesCm,
+      chuteSamples: chuteSamplesCm,
     },
     cmOrigin,
   };
@@ -1437,70 +2453,59 @@ function buildConcreteSlideUnit(
   const stairsBucket = buckets.find((b) =>
     b.sourceName.includes('concrete.1'),
   );
+  const brownBucket = buckets.find((b) => b.sourceName.includes('brown'));
+  const grayBucket = buckets.find((b) => b.sourceName === 'slider_2_gray_0') ??
+    buckets.find((b) => b.sourceName.includes('gray'));
+  const deckBox =
+    brownBucket && brownBucket.tris.length > 0
+      ? computeTrisBounds(brownBucket.tris)
+      : allBounds;
+
   const repairParts: THREE.BufferGeometry[] = [];
 
+  let landingFloorYCm = unitMinY + 150;
   let stairStartCm: CmPoint = {
     x: cmOrigin.x,
     y: unitMinY,
     z: allBounds.minZ - 25,
   };
+  let stairDirLocal: CmPoint = { x: 0, y: 0, z: 1 };
+  let stairSamplesCm: CmPoint[] = [];
   let landingCm: CmPoint = {
     x: cmOrigin.x,
-    y: unitMinY + 150,
+    y: landingFloorYCm,
     z: cmOrigin.z,
   };
   let slideStartCm: CmPoint = {
     x: cmOrigin.x,
-    y: unitMinY + 150,
+    y: landingFloorYCm,
     z: cmOrigin.z + 40,
+  };
+  let slideEntryWaitCm: CmPoint = {
+    x: cmOrigin.x,
+    y: landingFloorYCm,
+    z: cmOrigin.z + 16,
   };
   let slideEndCm: CmPoint = {
     x: cmOrigin.x,
     y: unitMinY,
     z: allBounds.maxZ + 30,
   };
+  let slideDirLocal: CmPoint = { x: 0, y: 0, z: 1 };
+  let chuteSamplesCm: ChuteSampleCm[] = [];
 
-  if (stairsBucket && stairsBucket.tris.length > 0) {
-    const sb = computeTrisBounds(stairsBucket.tris);
-    const alongZ = sb.maxZ - sb.minZ >= sb.maxX - sb.minX;
-    const midCoord = alongZ ? (sb.minZ + sb.maxZ) * 0.5 : (sb.minX + sb.maxX) * 0.5;
-    let sumNeg = 0;
-    let cntNeg = 0;
-    let sumPos = 0;
-    let cntPos = 0;
-    for (const tri of stairsBucket.tris) {
-      forEachTriVertex(tri, (x, y, z) => {
-        const c = alongZ ? z : x;
-        if (c < midCoord) {
-          sumNeg += y;
-          cntNeg += 1;
-        } else {
-          sumPos += y;
-          cntPos += 1;
-        }
-      });
-    }
-    const ascendPos =
-      cntPos > 0 && cntNeg > 0 ? sumPos / cntPos >= sumNeg / cntNeg : true;
-    const dir = ascendPos ? 1 : -1;
-    const lowCoord = alongZ
-      ? ascendPos
-        ? sb.minZ
-        : sb.maxZ
-      : ascendPos
-        ? sb.minX
-        : sb.maxX;
-    const highCoord = alongZ
-      ? ascendPos
-        ? sb.maxZ
-        : sb.minZ
-      : ascendPos
-        ? sb.maxX
-        : sb.minX;
-    const stairCx = (sb.minX + sb.maxX) * 0.5;
-    const stairCz = (sb.minZ + sb.maxZ) * 0.5;
+  const analyzedStair =
+    stairsBucket && stairsBucket.tris.length > 0
+      ? analyzeStairProfileCm(stairsBucket.tris, unitMinY, deckBox)
+      : null;
 
-    // 1. 階段下の浮き（約13cm）を完全接地する基礎台座＋1段目アプローチステップ
+  if (stairsBucket && stairsBucket.tris.length > 0 && analyzedStair) {
+    const sb = analyzedStair.bounds;
+    const { alongZ, dir, entryCoord: lowCoord, topCoord: highCoord, stairCx, stairCz, stairTopY } =
+      analyzedStair;
+    stairDirLocal = alongZ ? { x: 0, y: 0, z: dir } : { x: dir, y: 0, z: 0 };
+
+    // 1. 階段下の浮き（約13cm）を完全接地する基礎台座＋1段目アプローチステップ（5-F3c-1 外観完全保護）
     const bottomFloat = sb.minY - unitMinY;
     if (bottomFloat > 1.5 && bottomFloat < 45) {
       const plinth = makeTranslatedBoxCm(
@@ -1539,9 +2544,10 @@ function buildConcreteSlideUnit(
       if (entryStep) repairParts.push(entryStep);
     }
 
+    // 実階段の1段目アプローチステップ（-28cm）より外側の開けた地上へ昇り口を設定
     stairStartCm = alongZ
-      ? { x: stairCx, y: unitMinY, z: lowCoord - dir * 45 }
-      : { x: lowCoord - dir * 45, y: unitMinY, z: stairCz };
+      ? { x: stairCx, y: unitMinY, z: lowCoord - dir * 48 }
+      : { x: lowCoord - dir * 48, y: unitMinY, z: stairCz };
 
     // 2. 階段最上段から踊り場・上部デッキまでの隙間を実測し、途切れがあればコンクリート踊り場スラブで自然に接続
     const deckProbe = createEmptyBounds();
@@ -1561,7 +2567,19 @@ function buildConcreteSlideUnit(
       }
     }
 
-    let deckY = sb.maxY;
+    // 屋根・手すりを除外した真の踊り場水平床 Y を slider_2_brown_0 優先で実測
+    const sampledFloorY = findLandingFloorYCm(
+      buckets,
+      new Set<UnitSourceBucket>([stairsBucket]),
+      (deckBox.minX + deckBox.maxX) * 0.5,
+      (deckBox.minZ + deckBox.maxZ) * 0.5,
+      260,
+      Math.max(unitMinY + 60, stairTopY - 35),
+      stairTopY + 50,
+      brownBucket,
+    );
+
+    let deckY = sampledFloorY !== null ? sampledFloorY : sb.maxY;
     if (deckProbe.count > 0) {
       const deckEdge = alongZ
         ? dir > 0
@@ -1571,7 +2589,12 @@ function buildConcreteSlideUnit(
           ? deckProbe.minX
           : deckProbe.maxX;
       const gapForward = (deckEdge - highCoord) * dir;
-      deckY = Math.max(sb.maxY, Math.min(sb.maxY + 35, deckProbe.minY + (deckProbe.maxY - deckProbe.minY) * 0.5));
+      if (sampledFloorY === null) {
+        deckY = Math.max(
+          sb.maxY,
+          Math.min(sb.maxY + 35, deckProbe.minY + (deckProbe.maxY - deckProbe.minY) * 0.5),
+        );
+      }
 
       if (gapForward > 2.0 && gapForward < 160) {
         const spanA = highCoord - dir * 8;
@@ -1625,91 +2648,90 @@ function buildConcreteSlideUnit(
         }
       }
 
+      landingFloorYCm = deckY;
       landingCm = alongZ
-        ? { x: stairCx, y: deckY, z: deckEdge + dir * 32 }
-        : { x: deckEdge + dir * 32, y: deckY, z: stairCz };
+        ? { x: stairCx, y: landingFloorYCm, z: deckEdge + dir * 32 }
+        : { x: deckEdge + dir * 32, y: landingFloorYCm, z: stairCz };
     } else {
+      landingFloorYCm = deckY;
       landingCm = alongZ
-        ? { x: stairCx, y: sb.maxY, z: highCoord + dir * 24 }
-        : { x: highCoord + dir * 24, y: sb.maxY, z: stairCz };
+        ? { x: stairCx, y: landingFloorYCm, z: highCoord + dir * 26 }
+        : { x: highCoord + dir * 26, y: landingFloorYCm, z: stairCz };
     }
 
-    // 滑走開始点・着地エンドをコンクリート本体＆実斜路三角形から実測推定
-    const brownBucket = buckets.find((b) => b.sourceName.includes('brown'));
-    const deckBox =
-      brownBucket && brownBucket.tris.length > 0
-        ? computeTrisBounds(brownBucket.tris)
-        : allBounds;
-    const deckOutEdge = alongZ
-      ? dir > 0
-        ? deckBox.maxZ
-        : deckBox.minZ
-      : dir > 0
-        ? deckBox.maxX
-        : deckBox.minX;
+    // 階段踏面サンプル（1段目アプローチ→実踏面→踊り場着地）
+    stairSamplesCm = [stairStartCm, ...analyzedStair.samplesCm, landingCm];
 
-    // デッキの先へ伸びる斜路（コンクリート本体/手すり）をサンプリングして滑走レーン中心を合わせる
-    const chuteProbe = createEmptyBounds();
-    for (const bucket of buckets) {
-      if (bucket === stairsBucket || bucket === brownBucket) continue;
-      for (const tri of bucket.tris) {
-        const tx = (tri.x0 + tri.x1 + tri.x2) / 3;
-        const ty = (tri.y0 + tri.y1 + tri.y2) / 3;
-        const tz = (tri.z0 + tri.z1 + tri.z2) / 3;
-        const forward = ((alongZ ? tz : tx) - deckOutEdge) * dir;
-        if (forward > 8 && ty > unitMinY + 8 && ty < deckY + 30) {
-          expandBoundsPoint(chuteProbe, tx, ty, tz);
-        }
-      }
+    // 3. PHASE 5-F3c-FIX1: 実滑走シュート（slider_2_gray_0 の幅広シュート優先）を
+    //    階段の向きに依存せず実斜面三角形から独立抽出し、階段⇔滑走ルート逆転を根絶
+    const chuteExclude = new Set<UnitSourceBucket>([stairsBucket]);
+    if (brownBucket) chuteExclude.add(brownBucket);
+    const analyzedChute = analyzeRealSlideChutesCm(
+      buckets,
+      chuteExclude,
+      unitMinY,
+      landingFloorYCm,
+      sb,
+      grayBucket,
+    );
+
+    if (analyzedChute) {
+      slideDirLocal = analyzedChute.slideDirLocal;
+      slideStartCm = analyzedChute.slideStart;
+      slideEndCm = analyzedChute.slideEnd;
+      chuteSamplesCm = analyzedChute.chuteSamples;
+      // 滑走口手前の立ち待機点を踊り場デッキ実床高さに配置
+      slideEntryWaitCm = {
+        x: analyzedChute.slideEntryWait.x,
+        y: landingFloorYCm,
+        z: analyzedChute.slideEntryWait.z,
+      };
+    } else {
+      // 安全フォールバック（万一実斜面抽出不能時も階段と逆側デッキ端から滑走）
+      const deckOutEdge = alongZ
+        ? dir > 0
+          ? deckBox.maxZ
+          : deckBox.minZ
+        : dir > 0
+          ? deckBox.maxX
+          : deckBox.minX;
+      const chuteCenterLat = alongZ
+        ? (deckBox.minX + deckBox.maxX) * 0.5
+        : (deckBox.minZ + deckBox.maxZ) * 0.5;
+      const chuteEndCoord = alongZ
+        ? dir > 0
+          ? allBounds.maxZ
+          : allBounds.minZ
+        : dir > 0
+          ? allBounds.maxX
+          : allBounds.minX;
+      slideDirLocal = alongZ ? { x: 0, y: 0, z: dir } : { x: dir, y: 0, z: 0 };
+      slideStartCm = alongZ
+        ? { x: chuteCenterLat, y: landingFloorYCm, z: deckOutEdge }
+        : { x: deckOutEdge, y: landingFloorYCm, z: chuteCenterLat };
+      slideEndCm = alongZ
+        ? { x: slideStartCm.x, y: unitMinY + 18, z: chuteEndCoord }
+        : { x: chuteEndCoord, y: unitMinY + 18, z: slideStartCm.z };
+      slideEntryWaitCm = {
+        x: slideStartCm.x - slideDirLocal.x * 24,
+        y: landingFloorYCm,
+        z: slideStartCm.z - slideDirLocal.z * 24,
+      };
     }
+  }
 
-    const chuteCenterLat =
-      chuteProbe.count > 20
-        ? alongZ
-          ? (chuteProbe.minX + chuteProbe.maxX) * 0.5
-          : (chuteProbe.minZ + chuteProbe.maxZ) * 0.5
-        : alongZ
-          ? (deckBox.minX + deckBox.maxX) * 0.5
-          : (deckBox.minZ + deckBox.maxZ) * 0.5;
-    const chuteEndCoord =
-      chuteProbe.count > 20
-        ? alongZ
-          ? dir > 0
-            ? chuteProbe.maxZ + 35
-            : chuteProbe.minZ - 35
-          : dir > 0
-            ? chuteProbe.maxX + 35
-            : chuteProbe.minX - 35
-        : alongZ
-          ? dir > 0
-            ? allBounds.maxZ + 35
-            : allBounds.minZ - 35
-          : dir > 0
-            ? allBounds.maxX + 35
-            : allBounds.minX - 35;
-
-    slideStartCm = alongZ
-      ? {
-          x: chuteCenterLat,
-          y: Math.max(deckY, deckBox.maxY - 14),
-          z: deckOutEdge,
-        }
-      : {
-          x: deckOutEdge,
-          y: Math.max(deckY, deckBox.maxY - 14),
-          z: chuteCenterLat,
-        };
-    slideEndCm = alongZ
-      ? {
-          x: slideStartCm.x,
-          y: unitMinY,
-          z: chuteEndCoord,
-        }
-      : {
-          x: chuteEndCoord,
-          y: unitMinY,
-          z: slideStartCm.z,
-        };
+  if (stairSamplesCm.length < 2) {
+    stairSamplesCm = [stairStartCm, landingCm];
+  }
+  if (chuteSamplesCm.length < 2) {
+    const fallbackSlope = Math.atan2(
+      Math.max(10, slideStartCm.y - slideEndCm.y),
+      Math.max(40, Math.hypot(slideEndCm.x - slideStartCm.x, slideEndCm.z - slideStartCm.z)),
+    );
+    chuteSamplesCm = [
+      { ...slideStartCm, slopeRad: fallbackSlope * 0.7 },
+      { ...slideEndCm, slopeRad: fallbackSlope * 0.35 },
+    ];
   }
 
   if (repairParts.length > 0) {
@@ -1730,9 +2752,15 @@ function buildConcreteSlideUnit(
     container,
     slideAnchorsCm: {
       stairStart: stairStartCm,
+      stairDirLocal,
       landing: landingCm,
+      landingFloorYCm,
+      slideEntryWait: slideEntryWaitCm,
       slideStart: slideStartCm,
       slideEnd: slideEndCm,
+      slideDirLocal,
+      stairSamples: stairSamplesCm,
+      chuteSamples: chuteSamplesCm,
     },
     cmOrigin,
   };
@@ -2377,6 +3405,19 @@ export function buildParkPlaygroundFacilities(
         swingLocalAxis === 'x'
           ? localDirToWorld(0, 1)
           : localDirToWorld(1, 0);
+      const pCm = built.swingPivotCm;
+      const lgCm = built.swingLeftGripCm ?? {
+        x: built.swingSeatCm.x + (swingLocalAxis === 'x' ? 31 : 11),
+        y: built.swingSeatCm.y + 62,
+        z: built.swingSeatCm.z + (swingLocalAxis === 'x' ? 11 : -31),
+      };
+      const rgCm = built.swingRightGripCm ?? {
+        x: built.swingSeatCm.x + (swingLocalAxis === 'x' ? -31 : 11),
+        y: built.swingSeatCm.y + 62,
+        z: built.swingSeatCm.z + (swingLocalAxis === 'x' ? 11 : 31),
+      };
+      const leftRopeAxisLocalInPivot = built.swingLeftRopeAxisCm ?? { x: 0, y: 1, z: 0 };
+      const rightRopeAxisLocalInPivot = built.swingRightRopeAxisCm ?? { x: 0, y: 1, z: 0 };
       swingAnchor = {
         pivotWorld,
         seatWorld,
@@ -2384,6 +3425,18 @@ export function buildParkPlaygroundFacilities(
         swingLocalAxis,
         swingForwardDir,
         swingPivot: built.swingPivot,
+        leftGripLocalInPivot: {
+          x: lgCm.x - pCm.x,
+          y: lgCm.y - pCm.y,
+          z: lgCm.z - pCm.z,
+        },
+        rightGripLocalInPivot: {
+          x: rgCm.x - pCm.x,
+          y: rgCm.y - pCm.y,
+          z: rgCm.z - pCm.z,
+        },
+        leftRopeAxisLocalInPivot,
+        rightRopeAxisLocalInPivot,
       };
       interactPoint = {
         x: seatWorld.x + swingForwardDir.x * 1.45,
@@ -2398,18 +3451,81 @@ export function buildParkPlaygroundFacilities(
       (spec.unitKey === 'castle_slide' || spec.unitKey === 'concrete_slide') &&
       built.slideAnchorsCm
     ) {
-      const stairStartWorld = cmToWorld(built.slideAnchorsCm.stairStart);
-      const landingWorld = cmToWorld(built.slideAnchorsCm.landing);
-      const slideStartWorld = cmToWorld(built.slideAnchorsCm.slideStart);
-      const slideEndWorld = cmToWorld(built.slideAnchorsCm.slideEnd);
-      slideAnchor = {
-        stairStartWorld: { x: stairStartWorld.x, y: 0, z: stairStartWorld.z },
-        landingWorld,
-        slideStartWorld,
-        slideEndWorld: { x: slideEndWorld.x, y: 0, z: slideEndWorld.z },
+      const sa = built.slideAnchorsCm;
+      const stairStartWorldRaw = cmToWorld(sa.stairStart);
+      const stairStartWorld: WorldPoint3 = {
+        x: stairStartWorldRaw.x,
+        y: 0,
+        z: stairStartWorldRaw.z,
       };
-      interactPoint = { x: stairStartWorld.x, y: 0, z: stairStartWorld.z };
-      interactRadius = 3.6;
+      const landingWorld = cmToWorld(sa.landing);
+      const landingFloorY = cmToWorld({
+        x: sa.landing.x,
+        y: sa.landingFloorYCm,
+        z: sa.landing.z,
+      }).y;
+      const slideEntryWaitRaw = cmToWorld(sa.slideEntryWait);
+      const slideEntryWaitWorld: WorldPoint3 = {
+        x: slideEntryWaitRaw.x,
+        y: landingFloorY,
+        z: slideEntryWaitRaw.z,
+      };
+      const slideStartWorld = cmToWorld(sa.slideStart);
+      const slideEndWorld = cmToWorld(sa.slideEnd);
+      const stairDirWorld = localDirToWorld(sa.stairDirLocal.x, sa.stairDirLocal.z);
+      const slideDirWorld = localDirToWorld(sa.slideDirLocal.x, sa.slideDirLocal.z);
+
+      // 階段入口手前の OBB 外側クリアランス地上座標を算出（開始時の本体すり抜けを構造的に防止）
+      const cosInv = Math.cos(-spec.yaw);
+      const sinInv = Math.sin(-spec.yaw);
+      const obbHalfW = finalW * 0.5 + 0.62;
+      const obbHalfD = finalD * 0.5 + 0.62;
+      let trigX = stairStartWorld.x - stairDirWorld.x * 0.4;
+      let trigZ = stairStartWorld.z - stairDirWorld.z * 0.4;
+      for (let step = 0; step < 12; step += 1) {
+        const dxW = trigX - spec.x;
+        const dzW = trigZ - spec.z;
+        const lx = dxW * cosInv + dzW * sinInv;
+        const lz = -dxW * sinInv + dzW * cosInv;
+        if (Math.abs(lx) >= obbHalfW || Math.abs(lz) >= obbHalfD) {
+          break;
+        }
+        trigX -= stairDirWorld.x * 0.18;
+        trigZ -= stairDirWorld.z * 0.18;
+      }
+      const stairTriggerWorld: WorldPoint3 = { x: trigX, y: 0, z: trigZ };
+
+      const stairSamples: WorldPoint3[] = sa.stairSamples.map((pt, idx) => {
+        const w = cmToWorld(pt);
+        return idx === 0
+          ? { x: w.x, y: 0, z: w.z }
+          : { x: w.x, y: Math.max(0, w.y), z: w.z };
+      });
+      const chuteSamples = sa.chuteSamples.map((s) => {
+        const w = cmToWorld(s);
+        return {
+          x: w.x,
+          y: Math.max(0.02, w.y),
+          z: w.z,
+          slopeRad: s.slopeRad,
+        };
+      });
+
+      slideAnchor = {
+        stairStartWorld,
+        landingWorld: { x: landingWorld.x, y: landingFloorY, z: landingWorld.z },
+        slideStartWorld,
+        slideEndWorld,
+        stairTriggerWorld,
+        stairDirWorld,
+        landingFloorY,
+        slideEntryWaitWorld,
+        slideDirWorld,
+        stairSamples,
+        chuteSamples,
+      };
+      interactPoint = stairTriggerWorld;
+      interactRadius = 2.4;
     }
 
     let springRidersAnchor: ParkPlaygroundAnchor['springRiders'];

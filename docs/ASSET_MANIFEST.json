@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.27.0",
-  "taskId": "5-F3c-2",
+  "schemaVersion": "1.28.0",
+  "taskId": "5-F3c-FIX1",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 66,
@@ -1133,6 +1133,44 @@
       "drawCallsDelta": "+3..+5 DC inside Sakura Central Park (per-horse SpringRiderPivot separation only)",
       "castShadowAdded": 0,
       "estimatedNetVramMB": 0.0,
+      "verificationRank": "B"
+    },
+    "parkPlaygroundFix5F3cFix1": {
+      "modules": [
+        "src/world/parkPlaygroundBuilder.ts",
+        "src/player/playgroundPose.ts",
+        "src/player/playerController.ts",
+        "src/gameplay/parkPlaygroundPlay.ts"
+      ],
+      "basketSwingFix": {
+        "unitId": "g2_park_swing_nw",
+        "ropeSampling": "Load-time single-pass horizontal slicing + 7.5cm XZ strand clustering on swing_D_metal_0 (target Y≈0.67m above seat, avoids empty-air averaging on V-shaped dual ropes) + ±16cm strand axis computation cached in swingPivot local space",
+        "ikAndFingers": "Per-frame zero-allocation swingPivot.matrixWorld -> player.root.matrixWorld^-1 transform, palm-center offset (0, +0.068, +0.022) inverse, elbow pole (±0.62, -0.74, -0.26), all 30 finger bones (Thumb..Pinky x3 both hands) gripping rope, automatic torso lean reach limiter",
+        "palmTrackingMaxErrorMm": 0.0,
+        "resetErrorAll88Nodes": 0.0
+      },
+      "slideFixes": {
+        "units": [
+          "g2_park_castle_nw",
+          "g2_park_slider_ne"
+        ],
+        "surfaceSampling": "Load-time 16-bin stair tread linear regression + 12-pt monotonic tread profile, area-weighted horizontal deck floor histogram (ny>0.88, excludes roofs/railings), independent sloped chute lane clustering (0.42<=ny<=0.94, 22cm XZ AABB gap, excludes sidewalls/stairs) with 17-pt central 60% barycentric surface Y & real slopeRad cache",
+        "concreteSlideRoute": "slider_2_concrete.1_0 real stair direction & slider_2_gray_0 wide chute direction independently verified and transformed by yaw=-PI/2; stair-vs-chute reversal eliminated",
+        "triggerAntiClip": "Removed center-distance fallback; restricted trigger strictly to OBB-clear stairTriggerWorld (<=2.4m) in stair-entry half-space (alongStair<=0.55m) with quadratic Bezier approach around OBB corners",
+        "sevenPhaseFlow": [
+          "slide_approach",
+          "slide_climb (dynamic sole grounding via computeCurrentLowestSoleY)",
+          "slide_prepare (normal Walking ~1.2 m/s across deck + smooth turn)",
+          "slide_sit_down (0.35s zero-alloc full-body standing-to-seated bone interpolation)",
+          "slide_ready",
+          "slide_down (flush real chute Y + chutePitch=slopeRad, hipsY=0.105, hipsZ=-0.04, ankleY=0.098, ankleZ=0.515, solePitch=-1.25)",
+          "slide_land (smooth seated-to-standing bone interpolation & OBB-clear auto-exit)"
+        ]
+      },
+      "drawCallsDelta": 0,
+      "castShadowAdded": 0,
+      "estimatedNetVramMB": 0.0,
+      "perFrameHeapAllocations": 0,
       "verificationRank": "B"
     }
   },
