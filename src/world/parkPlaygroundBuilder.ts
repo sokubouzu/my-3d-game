@@ -1116,7 +1116,7 @@ function sampleSwingRopeGripsCm(
       az = upperCl.z - bestGrip.z;
     } else if (lowerCl && bestGrip.y - lowerY > 4) {
       ax = bestGrip.x - lowerCl.x;
-      ay = bestGrip.y - lowerCl.y;
+      ay = bestGrip.y - lowerY;
       az = bestGrip.z - lowerCl.z;
     }
     const aLen = Math.hypot(ax, ay, az) || 1;
