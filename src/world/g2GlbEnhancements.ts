@@ -6,17 +6,43 @@ import {
   isSharedPbrTexture,
   type SharedPbrTexturePack,
 } from './sharedPbrTextures';
+import {
+  buildParkPlaygroundFacilities,
+  PARK_FACILITY_PLACEMENTS,
+  type ParkFacilityFootprint,
+  type ParkFacilityPlacementSpec,
+  type ParkFacilityUnitKey,
+  type ParkPlaygroundAnchor,
+  type ParkPlaygroundKind,
+  type WorldPoint3,
+} from './parkPlaygroundBuilder';
+
+export {
+  PARK_FACILITY_PLACEMENTS,
+  type ParkFacilityFootprint,
+  type ParkFacilityPlacementSpec,
+  type ParkFacilityUnitKey,
+  type ParkPlaygroundAnchor,
+  type ParkPlaygroundKind,
+  type WorldPoint3,
+};
 
 export interface G2EnhancementsOptions {
   /** park_bench.glb の差し替え構築完了時に呼ばれる（簡易ベンチ非表示化） */
   onParkBenchesLoaded?: () => void;
   /** PHASE 5-FIX4a: 共有夜間ビル窓専用エミッシブマスク供給用 */
   sharedPbr?: SharedPbrTexturePack;
+  /** PHASE 5-F3c-1: 公園遊具・東屋の実測フットプリント確定時コールバック（5-G4b AO同期用） */
+  onParkFacilityPlaced?: (footprint: ParkFacilityFootprint) => void;
+  /** PHASE 5-F3c-1/2: さくら中央公園遊具アンカー構築完了時コールバック */
+  onParkPlaygroundsReady?: (anchors: readonly ParkPlaygroundAnchor[]) => void;
 }
 
 export interface G2EnhancementsHandle {
   group: THREE.Group;
   setNightFactor: (factor: number) => void;
+  /** PHASE 5-F3c-2 向け：再統合・配置済みの公園遊具アンカー一覧を取得 */
+  getParkPlaygroundAnchors: () => readonly ParkPlaygroundAnchor[];
   dispose: () => void;
 }
 
@@ -37,10 +63,11 @@ const SKYLINE_URL = './assets/buildings/super_low-poly_background_buildings.glb'
 const ROAD_PACK_URL = './assets/props/road_pack_not_including_the_road.glb';
 
 /**
- * PHASE 5-G2: 既存エリアの GLB 差し替え＆景観リアル化システム。
+ * PHASE 5-G2 / 5-F3c-1: 既存エリアの GLB 差し替え＆景観リアル化システム。
  * - M1 iPad Air (8GB) 最適化: 全5素材ともテクスチャ <= 512px、castShadow = false、
  *   EXT_mesh_gpu_instancing 除去済み、ベンチは InstancedMesh 2ドローコール化。
- * - 既存の昼夜切替（setNightFactor）および OBB コリジョン／カメラ遮蔽に完全連動。
+ * - 公園遊具（park_facility_asset.glb）は空間領域ベースで再統合し、宙浮き・階段ズレを根本修正。
+ * - 既存の昼夜切替（setNightFactor）および OBB コリジョン／カメラ遮蔽／5-G4b AO に完全連動。
  */
 export function buildG2GlbEnhancements(
   scene: THREE.Scene,
@@ -60,9 +87,11 @@ export function buildG2GlbEnhancements(
 
   const colliderIds: string[] = [];
   const ownedGeometries: THREE.BufferGeometry[] = [];
+  const ownedMaterials: THREE.Material[] = [];
   const loadedRoots: THREE.Object3D[] = [];
   const trackedEmissives: TrackedEmissive[] = [];
   const trackedMatSet = new Set<THREE.Material>();
+  let parkPlaygroundAnchors: readonly ParkPlaygroundAnchor[] = [];
 
   // ガソリンスタンド・キャノピー下代表光源（1基のみ・castShadow = false）
   const gasStationLight = new THREE.PointLight(0xfff0d4, 0, 36, 1.45);
@@ -224,7 +253,9 @@ export function buildG2GlbEnhancements(
   };
 
   // =========================================================================
-  // 2. さくら中央公園の遊具・東屋・公園灯 (park_facility_asset.glb)
+  // 2. さくら中央公園の遊具・東屋 (park_facility_asset.glb)
+  //    PHASE 5-F3c-1: ノード名プレフィックス分割を廃止し、GLB ワールド cm 空間での
+  //    連結島＋空間領域ベース切り出しにより 4遊具ユニット＋東屋2基へ完全再統合する。
   // =========================================================================
   const loadParkFacilities = async (): Promise<void> => {
     try {
@@ -236,104 +267,23 @@ export function buildG2GlbEnhancements(
       template.updateMatrixWorld(true);
       optimizeObjectMaterials(template, true);
 
-      // 照明ノードのマテリアルを夜間発光へ連動
-      template.traverse((obj) => {
-        if (!(obj instanceof THREE.Mesh)) return;
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        for (const mat of mats) {
-          if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
-          const isLight =
-            mat.name.toLowerCase() === 'light' ||
-            mat.emissiveMap !== null ||
-            mat.emissive.r + mat.emissive.g + mat.emissive.b > 0.2;
-          if (isLight) {
-            trackEmissive(mat, new THREE.Color(0xffe6b3), 0.08, 1.8);
-          }
-        }
+      const built = buildParkPlaygroundFacilities({
+        template,
+        sharedPbr: options.sharedPbr,
+        registerCollider,
+        onFacilityPlaced: options.onParkFacilityPlaced,
       });
 
-      const extractGroupByPrefixes = (prefixes: readonly string[]): THREE.Group | null => {
-        const container = new THREE.Group();
-        let count = 0;
-        template.traverse((obj) => {
-          if (
-            obj instanceof THREE.Mesh &&
-            prefixes.some((prefix) => obj.name.startsWith(prefix))
-          ) {
-            const m = new THREE.Mesh(obj.geometry, obj.material);
-            m.castShadow = false;
-            m.receiveShadow = true;
-            m.applyMatrix4(obj.matrixWorld);
-            container.add(m);
-            count += 1;
-          }
-        });
-        if (count === 0) return null;
+      root.add(built.group);
+      for (const g of built.ownedGeometries) {
+        ownedGeometries.push(g);
+      }
+      for (const m of built.ownedMaterials) {
+        ownedMaterials.push(m);
+      }
 
-        container.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(container);
-        const center = new THREE.Vector3();
-        box.getCenter(center);
-
-        const pivot = new THREE.Group();
-        container.position.set(-center.x, -box.min.y, -center.z);
-        pivot.add(container);
-        pivot.updateMatrixWorld(true);
-        return pivot;
-      };
-
-      // PHASE 5-QA: park_facility_asset.glb はセンチメートル単位（1 unit = 0.01 m）で作成されており、
-      // 従来の maxFootprint クランプでは滑り台・ブランコ・東屋が実寸の約 61〜73% に縮小（ミニチュア化）していた。
-      // 身長 1.7m のプレイヤーと並ぶ実寸大スケール（0.0100〜0.0112）で展開し、スケール後の実測 Box3 で
-      // Y = 0 厳密接地および OBB コリジョン再計算を行う。
-      const placeFacility = (
-        id: string,
-        sourcePivot: THREE.Group | null,
-        x: number,
-        z: number,
-        yaw: number,
-        uniformScale: number,
-        colliderShrink: number,
-      ): void => {
-        if (!sourcePivot) return;
-        const clone = sourcePivot.clone(true);
-        clone.scale.setScalar(uniformScale);
-        clone.updateMatrixWorld(true);
-
-        const scaledBox = new THREE.Box3().setFromObject(clone);
-        const scaledSize = new THREE.Vector3();
-        scaledBox.getSize(scaledSize);
-        if (scaledSize.y < 1e-4) return;
-
-        // 念のためスケール後バウンディングの底面を Y = 0 へ厳密スナップ
-        clone.position.y -= scaledBox.min.y;
-
-        const wrapper = new THREE.Group();
-        wrapper.name = id;
-        wrapper.position.set(x, 0, z);
-        wrapper.rotation.y = yaw;
-        wrapper.add(clone);
-        root.add(wrapper);
-
-        const finalW = Math.max(0.6, scaledSize.x * colliderShrink);
-        const finalD = Math.max(0.6, scaledSize.z * colliderShrink);
-        const finalH = Math.max(0.8, scaledSize.y);
-        registerCollider(id, x, z, finalW, finalD, yaw, 0, finalH);
-      };
-
-      const swingPivot = extractGroupByPrefixes(['swing_D_']);
-      // Lamp_light_0 は slider_2__0 の公園灯ポール先端に属する電球メッシュのため同グループに統合する
-      const sliderPivot = extractGroupByPrefixes(['slider_2_', 'Lamp_light_']);
-      const restPivot = extractGroupByPrefixes(['rest_2_']);
-
-      // さくら中央公園の芝生4象限（遊歩道・中央噴水・ベンチ・樹木・柵・コインと完全非干渉の実寸大配置）
-      // - ブランコ (swing_D_): 10.35m × 4.22m × 7.34m（フレーム高 ~2.44m）
-      // - 大型滑り台＋一体型公園灯 (slider_2_ + Lamp_light_0): 14.00m × 3.73m × 8.73m（デッキ高 ~1.83m）
-      // - 東屋 (rest_2_): 6.54m × 4.86m × 5.73m（軒下クリアランス ~2.93m）
-      placeFacility('g2_park_swing_nw', swingPivot, 34.5, -108.9, 0, 0.0112, 0.86);
-      placeFacility('g2_park_slider_ne', sliderPivot, 77.0, -108.7, Math.PI, 0.0100, 0.88);
-      placeFacility('g2_park_gazebo_sw', restPivot, 33.5, -95.2, 0, 0.0105, 0.86);
-      placeFacility('g2_park_gazebo_se', restPivot, 75.0, -95.2, Math.PI, 0.0105, 0.86);
+      parkPlaygroundAnchors = built.anchors;
+      options.onParkPlaygroundsReady?.(built.anchors);
     } catch (err: unknown) {
       console.warn('[G2] Failed to load park_facility_asset.glb:', err);
     }
@@ -644,8 +594,10 @@ export function buildG2GlbEnhancements(
   return {
     group: root,
     setNightFactor,
+    getParkPlaygroundAnchors: () => parkPlaygroundAnchors,
     dispose: () => {
       isDisposed = true;
+      parkPlaygroundAnchors = [];
       for (const id of colliderIds) {
         collisionWorld.removeCollider(id);
       }
@@ -665,6 +617,14 @@ export function buildG2GlbEnhancements(
         }
       }
       ownedGeometries.length = 0;
+
+      for (const m of ownedMaterials) {
+        if (!disposedMats.has(m)) {
+          disposedMats.add(m);
+          m.dispose();
+        }
+      }
+      ownedMaterials.length = 0;
 
       const disposeTree = (node: THREE.Object3D) => {
         node.traverse((obj) => {

@@ -13,6 +13,10 @@ import {
 } from './sharedPbrTextures';
 import type { PropAoAnchorSpecs } from './japaneseProps';
 import type { PlacedAssetFootprint } from './cityBuilder';
+import {
+  PARK_FACILITY_PLACEMENTS,
+  type ParkFacilityFootprint,
+} from './parkPlaygroundBuilder';
 
 export interface GroundDetailsOptions {
   sharedPbr?: SharedPbrTexturePack;
@@ -35,6 +39,8 @@ export interface GroundDetailsHandle {
   group: THREE.Group;
   /** cityBuilder の GLB ロード完了時に建物・自販機の実測フットプリントへ AO デカールを精密同期 */
   updateDynamicAo: (footprint: PlacedAssetFootprint) => void;
+  /** PHASE 5-F3c-1: さくら中央公園遊具・東屋の実測フットプリントへ芝生上 AO デカールを精密同期 */
+  updateParkFacilityAo: (footprint: ParkFacilityFootprint) => void;
   /** 昼・夕・夜および雨天に合わせて AO デカールの透過度を滑らかに調整（黒潰れ・白浮き防止） */
   setLightingState: (nightFactor: number, rainAmount: number) => void;
   /** WeatherController.registerExtraRoadMaterial へ登録する不透明路面ディテールマテリアル群 */
@@ -505,6 +511,22 @@ attribute float aTactileHalf;`,
     aoRectInst.instanceMatrix.needsUpdate = true;
   };
 
+  const updateParkFacilityAo = (footprint: ParkFacilityFootprint): void => {
+    if (isDisposed) return;
+    const slot = dynamicAoSlotById.get(footprint.id);
+    if (slot === undefined) return;
+
+    const padX = Math.min(1.05, Math.max(0.55, footprint.width * 0.14));
+    const padZ = Math.min(1.05, Math.max(0.55, footprint.depth * 0.14));
+
+    dummy.position.set(footprint.cx, PARK_LAWN_AO_Y, footprint.cz);
+    dummy.rotation.set(0, footprint.rotationY, 0);
+    dummy.scale.set(footprint.width + padX, 1, footprint.depth + padZ);
+    dummy.updateMatrix();
+    aoRectInst.setMatrixAt(slot, dummy.matrix);
+    aoRectInst.instanceMatrix.needsUpdate = true;
+  };
+
   setLightingState(0, 0);
 
   const wettableMaterials: readonly THREE.MeshStandardMaterial[] = [
@@ -528,6 +550,7 @@ attribute float aTactileHalf;`,
   return {
     group: root,
     updateDynamicAo,
+    updateParkFacilityAo,
     setLightingState,
     getWettableMaterials: () => wettableMaterials,
     getStats: () => stats,
@@ -617,16 +640,21 @@ function collectRectAoEntries(
     });
   }
 
-  // 1-D. さくら中央公園の実寸大遊具・東屋 4基（g2GlbEnhancements.ts、芝生 Y=0.007 -> AO Y=0.013）
-  out.push(
-    // ブランコ (10.35m × 7.34m)
-    { x: 34.5, y: PARK_LAWN_AO_Y, z: -108.9, w: 11.4, d: 8.2, yaw: 0 },
-    // 大型滑り台＋一体型公園灯 (14.00m × 8.73m)
-    { x: 77.0, y: PARK_LAWN_AO_Y, z: -108.7, w: 15.0, d: 9.6, yaw: Math.PI },
-    // 東屋 西・東 (6.54m × 5.73m)
-    { x: 33.5, y: PARK_LAWN_AO_Y, z: -95.2, w: 7.4, d: 6.5, yaw: 0 },
-    { x: 75.0, y: PARK_LAWN_AO_Y, z: -95.2, w: 7.4, d: 6.5, yaw: Math.PI },
-  );
+  // 1-D. さくら中央公園の空間再統合遊具4ユニット＋東屋2基（PHASE 5-F3c-1、芝生 Y=0.007 -> AO Y=0.013）
+  //      初期は PARK_FACILITY_PLACEMENTS の目安実寸で配置し、GLBロード後に updateParkFacilityAo で精密同期
+  for (const pf of PARK_FACILITY_PLACEMENTS) {
+    const padX = Math.min(1.05, Math.max(0.55, pf.initialWidth * 0.14));
+    const padZ = Math.min(1.05, Math.max(0.55, pf.initialDepth * 0.14));
+    out.push({
+      id: pf.id,
+      x: pf.x,
+      y: PARK_LAWN_AO_Y,
+      z: pf.z,
+      w: pf.initialWidth + padX,
+      d: pf.initialDepth + padZ,
+      yaw: pf.yaw,
+    });
+  }
 
   // 1-E. 中央駅エントランスコンコース＆東側バスシェルター 2基（駅前広場タイル Y=0.002 -> AO Y=0.008）
   const rotCz = CITY_METRICS.rotaryCenter.z; // 104

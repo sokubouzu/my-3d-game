@@ -747,7 +747,7 @@ export function startGameEngine(
   for (const stoneEdgingMat of livingStreetProps.getWettableMaterials()) {
     weatherController.registerExtraRoadMaterial(stoneEdgingMat);
   }
-  // 5-G2: 既存エリアのGLB差し替え＆景観リアル化（ベンチ・公園遊具・ガソリンスタンド・遠景ビル群・道路小物抜粋）
+  // 5-G2 / 5-F3c-1: 既存エリアのGLB差し替え＆景観リアル化（ベンチ・公園遊具空間再統合・ガソリンスタンド・遠景ビル群・道路小物抜粋）
   const g2Enhancements = buildG2GlbEnhancements(
     scene,
     collisionWorld,
@@ -756,6 +756,9 @@ export function startGameEngine(
       sharedPbr,
       onParkBenchesLoaded: () => {
         expandedWorld.setProceduralBenchesVisible(false);
+      },
+      onParkFacilityPlaced: (footprint) => {
+        groundDetails?.updateParkFacilityAo(footprint);
       },
     },
   );

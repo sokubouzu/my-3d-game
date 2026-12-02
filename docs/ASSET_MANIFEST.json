@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.25.0",
-  "taskId": "5-F3b",
+  "schemaVersion": "1.26.0",
+  "taskId": "5-F3c-1",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 66,
@@ -983,6 +983,92 @@
       "additionalColliders": 0,
       "estimatedNetVramMB": 0.0,
       "perFrameHeapAllocations": 0,
+      "verificationRank": "B"
+    },
+    "parkPlaygroundFix5F3c1": {
+      "sourceGlbPath": "public/assets/props/park_facility_asset.glb",
+      "sourceGlbModified": false,
+      "modules": [
+        "src/world/parkPlaygroundBuilder.ts",
+        "src/world/g2GlbEnhancements.ts",
+        "src/world/groundDetails.ts",
+        "src/world/vegetationSystem.ts",
+        "src/engine/scene.ts"
+      ],
+      "reintegrationMethod": "Runtime GLB cm-space 0.5cm welded Union-Find connected-island extraction + spatial region classification (with oversized-island per-triangle fallback) replacing broken node-prefix splitting",
+      "excludedStrayParts": [
+        "Lamp_light_0 (isolated bulb at X≈290, Z≈-512)",
+        "Stray lamp pole/hood islands in swing_D_metal_0 & slider_2__0 (X∈[248,365], Z∈[-580,-430])",
+        "Isolated small high-floating debris islands (<80 tris, >55cm above core minY, >110cm outside core)"
+      ],
+      "unitsPlaced": [
+        {
+          "id": "g2_park_swing_nw",
+          "unitKey": "basket_swing",
+          "worldPos": [30.5, 0.0, -108.6],
+          "yaw": 0,
+          "uniformScale": 0.0108,
+          "groundedMinY": 0.0,
+          "movableNode": "BasketSwingPivot (swingPivot exported in ParkPlaygroundAnchor.swing)",
+          "fixes": "Re-unified blue basket ring + ropes with A-frame legs/crossbar/footings, added crossbar clamps & shackle hangers, verified 4-leg grounding"
+        },
+        {
+          "id": "g2_park_castle_nw",
+          "unitKey": "castle_slide",
+          "worldPos": [38.0, 0.0, -108.6],
+          "yaw": 0,
+          "uniformScale": 0.0102,
+          "groundedMinY": 0.0,
+          "movableNode": null,
+          "fixes": "Re-unified yellow slide/3-step/red roof with gray pillars, stair handrails & horizontal bars, grounded +3.4cm floating step base, bridged stair-top to landing gap"
+        },
+        {
+          "id": "g2_park_spring_ne",
+          "unitKey": "spring_riders",
+          "worldPos": [70.2, 0.0, -108.65],
+          "yaw": 0,
+          "uniformScale": 0.0108,
+          "groundedMinY": 0.0,
+          "movableNode": "Group wrapper (riderPivot + 3 seatWorld anchors exported)",
+          "fixes": "Re-unified 3 white/red/blue/yellow spring riders with coil springs & footings, verified individual grounding"
+        },
+        {
+          "id": "g2_park_slider_ne",
+          "unitKey": "concrete_slide",
+          "worldPos": [78.0, 0.0, -108.65],
+          "yaw": -1.570796,
+          "uniformScale": 0.01,
+          "groundedMinY": 0.0,
+          "movableNode": null,
+          "fixes": "Grounded slider_2_concrete.1_0 (+10.1cm float -> 0cm with foundation plinth & entry step), bridged stair-top to upper deck landing, excluded stray lamp"
+        },
+        {
+          "id": "g2_park_gazebo_sw",
+          "unitKey": "gazebo",
+          "worldPos": [33.5, 0.0, -95.2],
+          "yaw": 0,
+          "uniformScale": 0.0105,
+          "groundedMinY": 0.0,
+          "fixes": "Preserved rainShelter coordinates and verified strict Y=0.0 grounding"
+        },
+        {
+          "id": "g2_park_gazebo_se",
+          "unitKey": "gazebo",
+          "worldPos": [75.0, 0.0, -95.2],
+          "yaw": 3.141593,
+          "uniformScale": 0.0105,
+          "groundedMinY": 0.0,
+          "fixes": "Preserved rainShelter coordinates and verified strict Y=0.0 grounding"
+        }
+      ],
+      "phase5F3c2Exports": [
+        "ParkPlaygroundAnchor[] via g2Enhancements.getParkPlaygroundAnchors() and options.onParkPlaygroundsReady",
+        "PARK_FACILITY_PLACEMENTS single-source placement config"
+      ],
+      "aoAndColliderSync": "OBB colliders, 5-G4b Phase5G4b_AoRectDecals (6 entries with runtime updateParkFacilityAo), and vegetationSystem grass exclusions all synced to PARK_FACILITY_PLACEMENTS (+0 AO DC)",
+      "drawCallsDelta": "+10..+12 DC inside Sakura Central Park (15 DC -> ~25..27 DC across 4 full playground units + 2 gazebos; +0 DC for AO decals)",
+      "castShadowAdded": 0,
+      "estimatedNetVramMB": 0.0,
       "verificationRank": "B"
     }
   },
