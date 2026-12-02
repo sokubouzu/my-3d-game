@@ -2122,3 +2122,141 @@ body,
   white-space: nowrap;
   pointer-events: none;
 }
+
+/* =====================================================================
+ * PHASE 5-F3c-2: さくら中央公園 遊具インタラクト＆プレイ専用タッチUI
+ * ===================================================================== */
+.playground-interact-btn,
+.playground-exit-btn {
+  position: absolute;
+  right: calc(env(safe-area-inset-right, 0px) + 32px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 132px);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 148px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  border: 2px solid rgba(56, 189, 248, 0.92);
+  background: rgba(15, 23, 42, 0.84);
+  color: #f0f9ff;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
+  transition: transform 0.08s ease, background-color 0.12s ease;
+  z-index: 3;
+}
+.playground-interact-btn:active,
+.playground-exit-btn:active {
+  transform: scale(0.94);
+}
+.playground-interact-btn.is-stacked-1 {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 204px);
+}
+.playground-interact-btn.is-stacked-2 {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 276px);
+}
+.playground-interact-btn.is-kind-basket_swing {
+  border-color: rgba(96, 165, 250, 0.94);
+  color: #eff6ff;
+}
+.playground-interact-btn.is-kind-castle_slide,
+.playground-interact-btn.is-kind-concrete_slide {
+  border-color: rgba(250, 204, 21, 0.94);
+  color: #fefce8;
+}
+.playground-interact-btn.is-kind-spring_riders {
+  border-color: rgba(244, 114, 182, 0.94);
+  color: #fdf2f8;
+}
+.playground-exit-btn {
+  border-color: rgba(248, 113, 113, 0.92);
+  background: rgba(69, 10, 10, 0.82);
+  color: #fef2f2;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 140px);
+}
+
+.playground-action-wrap {
+  position: absolute;
+  right: calc(env(safe-area-inset-right, 0px) + 32px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 28px);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.playground-action-btn {
+  width: 96px;
+  height: 96px;
+  border-radius: 999px;
+  border: 2.5px solid rgba(56, 189, 248, 0.95);
+  background: radial-gradient(
+    circle at 32% 28%,
+    rgba(56, 189, 248, 0.42),
+    rgba(15, 23, 42, 0.88) 72%
+  );
+  color: #f0f9ff;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+  transition: transform 0.07s ease, background-color 0.1s ease;
+}
+.playground-action-btn.is-pressed,
+.playground-action-btn:active {
+  transform: scale(0.92);
+  border-color: rgba(125, 211, 252, 1);
+  background: radial-gradient(
+    circle at 32% 28%,
+    rgba(56, 189, 248, 0.72),
+    rgba(14, 116, 144, 0.92) 72%
+  );
+}
+.playground-action-main {
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+.playground-action-sub {
+  font-size: 9.5px;
+  font-weight: 700;
+  opacity: 0.84;
+  pointer-events: none;
+}
+
+.playground-play-banner {
+  position: fixed;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 20px);
+  transform: translateX(-50%);
+  z-index: 25;
+  max-width: min(640px, calc(100vw - 290px));
+  padding: 7px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.65);
+  background: rgba(12, 34, 58, 0.78);
+  color: #e0f2fe;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+

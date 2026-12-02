@@ -3,6 +3,7 @@ import type { InputSnapshot } from '../input/inputManager';
 import type { BicycleRideState } from '../vehicle/vehicleController';
 import { BicycleRiderPoseController } from './bicycleRiderPose';
 import type { LoadedPlayerModel } from './playerModel';
+import { PlaygroundPoseController } from './playgroundPose';
 
 export type PlayerLocomotionState = 'idle' | 'walk' | 'run' | 'jump' | 'fall';
 
@@ -100,6 +101,8 @@ export class PlayerController {
 
   // PHASE 5-F3b: 自転車のリアル乗車姿勢・2関節IKペダリング・停止片足つき制御モジュール
   private readonly bicyclePose: BicycleRiderPoseController;
+  // PHASE 5-F3c-2: さくら中央公園の遊具プレイ専用姿勢制御モジュール
+  private readonly playgroundPose: PlaygroundPoseController;
 
   // PHASE 5-F2: 自販機ドリンクバフ倍率 & ベンチ休憩着座経過時間
   private speedMultiplier = 1.0;
@@ -125,6 +128,7 @@ export class PlayerController {
     this.escortRightForeArm =
       this.player.model.getObjectByName('mixamorig:RightForeArm') ?? null;
     this.bicyclePose = new BicycleRiderPoseController(this.player.model);
+    this.playgroundPose = new PlaygroundPoseController(this.player.model);
 
     const initialY = this.ground.getGroundHeight(0, 0);
     this.player.root.position.set(0, initialY, 0);
@@ -186,6 +190,7 @@ export class PlayerController {
     clipName = 'Driving',
   ): void {
     this.bicyclePose.reset();
+    this.playgroundPose.reset();
     anchor.add(this.player.root);
     this.player.root.position.set(0, offsetY, offsetZ);
     this.player.root.rotation.order = 'XYZ';
@@ -210,6 +215,7 @@ export class PlayerController {
    */
   public enterBicycleRide(anchor: THREE.Group, clipName = 'Driving'): void {
     this.bicyclePose.reset();
+    this.playgroundPose.reset();
     anchor.add(this.player.root);
     this.player.root.position.set(0, 0, 0);
     this.player.root.rotation.order = 'XYZ';
@@ -254,6 +260,7 @@ export class PlayerController {
     yaw: number,
   ): void {
     this.bicyclePose.reset();
+    this.playgroundPose.reset();
     if (this.player.root.parent !== sceneRoot) {
       sceneRoot.add(this.player.root);
     }
@@ -276,6 +283,7 @@ export class PlayerController {
     dirZ: number,
   ): void {
     this.bicyclePose.reset();
+    this.playgroundPose.reset();
     if (this.player.root.parent !== sceneRoot) {
       sceneRoot.add(this.player.root);
     }
@@ -302,6 +310,7 @@ export class PlayerController {
   /** 降車時等にプレイヤーを指定位置・向き・正規骨格姿勢へ安全に再配置する */
   public teleportTo(x: number, y: number, z: number, yaw?: number): void {
     this.bicyclePose.reset();
+    this.playgroundPose.reset();
     this.player.root.position.set(x, y, z);
     this.player.root.scale.set(1, 1, 1);
     this.player.root.rotation.order = 'XYZ';
@@ -451,6 +460,153 @@ export class PlayerController {
       this.escortDeltaQuat.setFromEuler(this.escortDeltaEuler);
       this.escortHead.quaternion.multiply(this.escortDeltaQuat);
     }
+  }
+
+  /** PHASE 5-F3c-2: 公園遊具プレイモードへ遷移する */
+  public enterPlaygroundMode(clipName = 'Driving'): void {
+    this.bicyclePose.reset();
+    this.playgroundPose.reset();
+    this.player.root.visible = true;
+    this.player.root.scale.set(1, 1, 1);
+    this.velocity.set(0, 0, 0);
+    this.verticalVelocity = 0;
+    this.pendingLandingSpeed = 0;
+    this.ejectStunTimer = 0;
+    this.isGrounded = true;
+    this.isJumping = false;
+    this.state = 'idle';
+
+    const targetClip = this.player.actions.has(clipName) ? clipName : 'Idle';
+    this.transitionToClip(targetClip, true, 0.1);
+  }
+
+  /** PHASE 5-F3c-2: バスケットブランコ乗車＆こぎフレーム更新（ゼロアロケーション） */
+  public updatePlaygroundSwing(
+    dt: number,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    swingPitchRad: number,
+    swingAngleRad: number,
+    swingVelRadSec: number,
+    pumpSignal: number,
+  ): void {
+    const clampedDt = Math.min(Math.max(dt, 0), 0.05);
+    this.yaw = normalizeAngle(yaw);
+    this.player.root.position.set(x, y, z);
+    this.player.root.rotation.order = 'YXZ';
+    this.player.root.rotation.set(swingPitchRad, this.yaw, 0);
+    this.state = 'idle';
+
+    const clip = this.player.actions.has('Driving') ? 'Driving' : 'Idle';
+    this.transitionToClip(clip, true, 0.12);
+    if (this.activeAction) {
+      this.activeAction.timeScale = 0.7;
+    }
+    this.player.mixer.update(clampedDt);
+    this.playgroundPose.applySwingPose(swingAngleRad, swingVelRadSec, pumpSignal);
+  }
+
+  /** PHASE 5-F3c-2: すべり台の階段接近・昇り・踊り場移動・着地立ち上がり更新（ゼロアロケーション） */
+  public updatePlaygroundWalkOrClimb(
+    dt: number,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    clipName: 'Walking' | 'RunningUpStairs' | 'Idle',
+    timeScale: number,
+    stabilizeStairsHips: boolean,
+  ): void {
+    const clampedDt = Math.min(Math.max(dt, 0), 0.05);
+    this.yaw = normalizeAngle(yaw);
+    this.player.root.position.set(x, y, z);
+    this.player.root.rotation.order = 'XYZ';
+    this.player.root.rotation.set(0, this.yaw, 0);
+    this.state = clipName === 'Idle' ? 'idle' : 'walk';
+
+    const resolvedClip = this.player.actions.has(clipName)
+      ? clipName
+      : clipName === 'RunningUpStairs' && this.player.actions.has('Walking')
+        ? 'Walking'
+        : 'Idle';
+    this.transitionToClip(resolvedClip, true, 0.12);
+    if (this.activeAction) {
+      this.activeAction.timeScale = timeScale;
+    }
+    this.player.mixer.update(clampedDt);
+    if (stabilizeStairsHips && resolvedClip === 'RunningUpStairs') {
+      this.playgroundPose.applySlideClimbPose();
+    }
+  }
+
+  /** PHASE 5-F3c-2: すべり台滑走中の座りポーズ更新（ゼロアロケーション） */
+  public updatePlaygroundSlideDown(
+    dt: number,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    chutePitchRad: number,
+    boost01: number,
+    speedNorm: number,
+  ): void {
+    const clampedDt = Math.min(Math.max(dt, 0), 0.05);
+    this.yaw = normalizeAngle(yaw);
+    this.player.root.position.set(x, y, z);
+    this.player.root.rotation.order = 'YXZ';
+    this.player.root.rotation.set(chutePitchRad, this.yaw, 0);
+    this.state = 'idle';
+
+    const clip = this.player.actions.has('Driving') ? 'Driving' : 'Idle';
+    this.transitionToClip(clip, true, 0.1);
+    if (this.activeAction) {
+      this.activeAction.timeScale = 0.6;
+    }
+    this.player.mixer.update(clampedDt);
+    this.playgroundPose.applySlideDownPose(boost01, speedNorm);
+  }
+
+  /** PHASE 5-F3c-2: スプリング木馬乗車＆ゆらし更新（ゼロアロケーション） */
+  public updatePlaygroundSpringRider(
+    dt: number,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    rockAngleRad: number,
+    rockVelRadSec: number,
+    sideSwayRad: number,
+    pumpSignal: number,
+  ): void {
+    const clampedDt = Math.min(Math.max(dt, 0), 0.05);
+    this.yaw = normalizeAngle(yaw);
+    this.player.root.position.set(x, y, z);
+    this.player.root.rotation.order = 'YXZ';
+    this.player.root.rotation.set(rockAngleRad, this.yaw, sideSwayRad);
+    this.state = 'idle';
+
+    const clip = this.player.actions.has('Driving') ? 'Driving' : 'Idle';
+    this.transitionToClip(clip, true, 0.1);
+    if (this.activeAction) {
+      this.activeAction.timeScale = 0.65;
+    }
+    this.player.mixer.update(clampedDt);
+    this.playgroundPose.applySpringRiderPose(
+      rockAngleRad,
+      rockVelRadSec,
+      sideSwayRad,
+      pumpSignal,
+    );
+  }
+
+  /** PHASE 5-F3c-2: 公園遊具プレイ終了時、全83ボーン・位置・回転・AnimationMixer を徒歩状態へ 100% 即時完全復元 */
+  public exitPlaygroundMode(x: number, y: number, z: number, yaw: number): void {
+    this.playgroundPose.reset();
+    this.bicyclePose.reset();
+    this.teleportTo(x, y, z, yaw);
+    this.player.root.visible = true;
   }
 
   /** 現在の状態スナップショットを取得 */

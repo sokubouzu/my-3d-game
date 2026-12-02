@@ -49,9 +49,11 @@ export function DebugHud({ status }: DebugHudProps) {
             Mode:{' '}
             {status.controlMode === 'vehicle'
               ? `Driving (${status.activeVehicleName ?? 'Vehicle'})`
-              : status.streetLife.isSittingOnBench
-                ? `Bench Scenic (${status.streetLife.activeBenchLabel ?? 'Bench'})`
-                : 'On Foot'}
+              : status.playground.isPlaying
+                ? `Playground (${status.playground.activeLabel ?? 'Play'} / ${status.playground.activePhase})`
+                : status.streetLife.isSittingOnBench
+                  ? `Bench Scenic (${status.streetLife.activeBenchLabel ?? 'Bench'})`
+                  : 'On Foot'}
             {status.controlMode === 'vehicle'
               ? status.activeVehicleDamageImmune
                 ? ` | ${status.vehicleSpeedKmh} km/h (${status.vehicleGear}) | 無敵 (破損なし)`

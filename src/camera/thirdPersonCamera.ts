@@ -304,6 +304,53 @@ export class ThirdPersonCamera {
   }
 
   /**
+   * PHASE 5-F3c-2: 公園遊具プレイ中の三人称カメラ。
+   * 右スワイプ／マウスドラッグでいつでも360度自由に回転でき、未操作時のみ見やすい3/4アングルへ緩やかに整列する。
+   */
+  public updatePlayground(
+    dt: number,
+    focusX: number,
+    focusY: number,
+    focusZ: number,
+    preferredYaw: number,
+    preferredDistance: number,
+    preferredPitch: number,
+    groundHeight = 0,
+    ignoreColliderId?: string,
+  ): void {
+    const clampedDt = Math.min(dt, 0.05);
+    this.manualLookIdleTime += clampedDt;
+
+    if (this.manualLookIdleTime > 2.2) {
+      const yawDiff = normalizeAngle(preferredYaw - this.yaw);
+      this.yaw = normalizeAngle(
+        this.yaw + yawDiff * (1 - Math.exp(-2.1 * clampedDt)),
+      );
+      this.pitch +=
+        (preferredPitch - this.pitch) * (1 - Math.exp(-2.2 * clampedDt));
+    }
+
+    this.desiredTarget.set(focusX, focusY, focusZ);
+    if (!this.initialized) {
+      this.currentTarget.copy(this.desiredTarget);
+      this.currentActualDistance = preferredDistance;
+      this.initialized = true;
+    } else {
+      const alpha = 1 - Math.exp(-8.5 * clampedDt);
+      this.currentTarget.lerp(this.desiredTarget, alpha);
+    }
+
+    const minCamY = groundHeight + 0.45;
+    this.applyCameraWithOcclusion(
+      clampedDt,
+      preferredDistance,
+      minCamY,
+      1.35,
+      ignoreColliderId,
+    );
+  }
+
+  /**
    * 注視点から理想カメラ位置へ向けてレイキャストし、
    * 障害物がある場合は手前まで素早く縮め、離れたら滑らかに元の距離へ戻す。
    */

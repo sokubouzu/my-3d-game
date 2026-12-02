@@ -96,6 +96,7 @@ import {
 } from '../audio/soundManager';
 import {
   CoinCollectibleSystem,
+  ParkPlaygroundPlaySystem,
   SCENIC_DISCOVERY_REWARD_YEN,
   StreetLifeSystem,
   TIME_ATTACK_RETRY_POSE,
@@ -105,6 +106,9 @@ import {
   findNearestSafeRoadPose,
   formatYen,
   type CoinStatusSnapshot,
+  type PlaygroundAudioCallbacks,
+  type PlaygroundFrameInput,
+  type PlaygroundStatusSnapshot,
   type StreetLifeStatusSnapshot,
   type TimeAttackStatusSnapshot,
   type WalletStatusSnapshot,
@@ -173,6 +177,7 @@ export interface EngineStatus {
   policeAlertTone: 'wanted' | 'arrest' | 'escape' | 'info';
   arrestCinematic: ArrestCinematicStatusSnapshot;
   streetLife: StreetLifeStatusSnapshot;
+  playground: PlaygroundStatusSnapshot;
 }
 
 export interface GameEngineHandle {
@@ -182,6 +187,8 @@ export interface GameEngineHandle {
   triggerJump: () => void;
   triggerInteract: () => void;
   triggerStreetInteract: () => void;
+  triggerPlaygroundInteract: () => void;
+  setTouchPlaygroundAction: (active: boolean) => void;
   triggerBicycleBell: () => void;
   triggerHorn: () => void;
   setTouchVehicleSteer: (steer: number) => void;
@@ -349,6 +356,14 @@ export function startGameEngine(
   const walletSystem = new WalletSystem(coinSystem.getStatus().totalCollected);
   // 5-F2: 街歩き寄り道要素（自販機バフ・ベンチ休憩・景観スポット発見）・犬AI・空の鳥＆公園ハト
   const streetLifeSystem = new StreetLifeSystem();
+  // 5-F3c-2: さくら中央公園の遊具操作アクションシステム（ブランコ・すべり台2種・スプリング木馬3基）
+  const playgroundPlaySystem = new ParkPlaygroundPlaySystem();
+  const playgroundInputScratch: PlaygroundFrameInput = {
+    moveX: 0,
+    moveY: 0,
+    actionPressed: false,
+    actionHeld: false,
+  };
   let dogSystem: DogSystem | null = null;
   let wildlifeSystem: WildlifeSystem | null = null;
   const wildlifeTickScratch: WildlifeTickResult = { pigeonsFlushedCount: 0 };
@@ -463,6 +478,14 @@ export function startGameEngine(
     audioUnlocked = audioState.unlocked;
     emitStatus();
   });
+  const playgroundAudioCallbacks: PlaygroundAudioCallbacks = {
+    onSwingCreak: (lvl) => soundManager.playSwingCreak(lvl),
+    onSwingWhoosh: (lvl) => soundManager.playSwingWhoosh(lvl),
+    onSlideStep: () => soundManager.playFootstep(false),
+    onSlideWhoosh: (dur, isConcrete) => soundManager.playSlideWhoosh(dur, isConcrete),
+    onSlideLand: (impact) => soundManager.playLanding(impact),
+    onSpringBounce: (lvl) => soundManager.playSpringBounce(lvl),
+  };
 
   let rafId = 0;
   let frameCount = 0;
@@ -537,9 +560,11 @@ export function startGameEngine(
       animationName:
         controlMode === 'vehicle'
           ? `Driving ${activeVehicle?.getDisplayName() ?? ''} (${vehicleTelemetry?.gear ?? 'P'})`
-          : streetLifeSystem.isSittingOnBench()
-            ? 'Sitting (Bench Scenic)'
-            : (telemetry?.animationName ?? 'Loading...'),
+          : playgroundPlaySystem.isPlaying()
+            ? `Playground (${playgroundPlaySystem.getActiveLabel() ?? ''})`
+            : streetLifeSystem.isSittingOnBench()
+              ? 'Sitting (Bench Scenic)'
+              : (telemetry?.animationName ?? 'Loading...'),
       speed:
         controlMode === 'vehicle'
           ? Math.abs(vehicleTelemetry?.speedMs ?? 0)
@@ -601,6 +626,7 @@ export function startGameEngine(
             context: null,
           },
       streetLife: streetLifeSystem.getStatus(),
+      playground: playgroundPlaySystem.getStatus(),
     });
   };
 
@@ -760,8 +786,15 @@ export function startGameEngine(
       onParkFacilityPlaced: (footprint) => {
         groundDetails?.updateParkFacilityAo(footprint);
       },
+      onParkPlaygroundsReady: (anchors) => {
+        playgroundPlaySystem.setAnchors(anchors);
+      },
     },
   );
+  const initialPlaygroundAnchors = g2Enhancements.getParkPlaygroundAnchors();
+  if (initialPlaygroundAnchors.length > 0) {
+    playgroundPlaySystem.setAnchors(initialPlaygroundAnchors);
+  }
   // 5-G2b: 公園芝生PBR・多層アルファ葉カード樹木・最適化草GLBの天候連動およびInstanced配置
   weatherController.registerVegetationMaterial(expandedWorld.grassMaterial);
   for (const vegMat of japaneseProps.getVegetationMaterials()) {
@@ -982,6 +1015,9 @@ export function startGameEngine(
 
       // エッジケース保護: 入力クリア・タイムアタック中断・車両発火鎮火＆完全停止・既存バナー消去
       inputManager.clearAllInputs();
+      if (playgroundPlaySystem.isPlaying()) {
+        playgroundPlaySystem.forceExit(playerController, collisionWorld);
+      }
       if (streetLifeSystem.isSittingOnBench()) {
         standUpFromBench();
       }
@@ -1168,9 +1204,23 @@ export function startGameEngine(
     tpsCamera.applyLookDelta(input.lookDeltaX, input.lookDeltaY);
     tpsCamera.applyZoomDelta(input.zoomDelta);
 
-    // 5-F2: ベンチ着座中は移動スティック/WASD・ジャンプ・E/F・ストリートボタンで即座に立ち上がる
+    // 5-F3c-2: 降車後のブランコ・スプリング木馬は常に自然な減衰振動で静止状態へ戻す
+    playgroundPlaySystem.updatePassiveDamping(dt);
+
+    // 5-F2 / 5-F3c-2: ベンチ着座中・公園遊具プレイ中の排他入力処理
     let streetInputConsumed = false;
-    if (controlMode === 'foot' && streetLifeSystem.isSittingOnBench()) {
+    if (controlMode === 'foot' && playgroundPlaySystem.isPlaying() && playerController) {
+      if (input.playgroundInteractPressed || input.interactPressed) {
+        if (playgroundPlaySystem.exitPlay(playerController, collisionWorld, false)) {
+          playerController.getPosition(playerPos);
+          focusPos.copy(playerPos);
+          tpsCamera.alignBehind(playerController.getYaw());
+          inputManager.setTouchPlaygroundAction(false);
+          streetInputConsumed = true;
+          modeOrPromptChanged = true;
+        }
+      }
+    } else if (controlMode === 'foot' && streetLifeSystem.isSittingOnBench()) {
       if (
         Math.hypot(input.moveX, input.moveY) > 0.16 ||
         input.jumpPressed ||
@@ -1183,11 +1233,31 @@ export function startGameEngine(
       }
     }
 
+    // 5-F3c-2: 公園遊具の開始（専用タッチボタン：徒歩・接地・非ベンチ・非乗車のみ許可）
+    if (
+      !streetInputConsumed &&
+      input.playgroundInteractPressed &&
+      controlMode === 'foot' &&
+      playerController &&
+      playerController.getIsGrounded() &&
+      !streetLifeSystem.isSittingOnBench() &&
+      !playgroundPlaySystem.isPlaying()
+    ) {
+      if (playgroundPlaySystem.startFromPrompt(playerController, playerPos, collisionWorld)) {
+        playerController.getPosition(playerPos);
+        focusPos.copy(playerPos);
+        soundManager.updateFootsteps(0, false, 0, false);
+        modeOrPromptChanged = true;
+      }
+      streetInputConsumed = true;
+    }
+
     // 5-F2: 犬なで・自販機購入・ベンチ着座（専用タッチボタン）
     if (
       !streetInputConsumed &&
       input.streetInteractPressed &&
-      controlMode === 'foot'
+      controlMode === 'foot' &&
+      !playgroundPlaySystem.isPlaying()
     ) {
       if (handleStreetLifeAction()) {
         modeOrPromptChanged = true;
@@ -1195,11 +1265,31 @@ export function startGameEngine(
       streetInputConsumed = true;
     }
 
-    // 2-B3 / 2-C / 5-F1: 徒歩 <-> 運転の乗降・車両乗換（E/F キーまたはタッチボタン）
+    // 2-B3 / 2-C / 5-F1 / 5-F3c-2: 徒歩 <-> 運転の乗降・遊具・街歩きインタラクト（E/F キーまたはタッチボタン）
     if (input.interactPressed && playerController && !streetInputConsumed) {
       if (controlMode === 'foot') {
         const nearest = findNearestEnterableVehicle(playerPos);
-        if (!nearest && streetLifeSystem.getPromptKind() !== 'none') {
+        if (
+          !nearest &&
+          playgroundPlaySystem.hasPrompt() &&
+          playerController.getIsGrounded() &&
+          !streetLifeSystem.isSittingOnBench() &&
+          (streetLifeSystem.getPromptKind() === 'none' ||
+            playgroundPlaySystem.getPromptDistance() <= 2.35)
+        ) {
+          if (
+            playgroundPlaySystem.startFromPrompt(
+              playerController,
+              playerPos,
+              collisionWorld,
+            )
+          ) {
+            playerController.getPosition(playerPos);
+            focusPos.copy(playerPos);
+            soundManager.updateFootsteps(0, false, 0, false);
+            modeOrPromptChanged = true;
+          }
+        } else if (!nearest && streetLifeSystem.getPromptKind() !== 'none') {
           // 5-F2: 乗車可能な車両が近くに無ければ E/F で街歩きアクションを実行
           if (handleStreetLifeAction()) {
             modeOrPromptChanged = true;
@@ -1376,6 +1466,68 @@ export function startGameEngine(
           streetLifeSystem.getBenchElapsedSec(),
         );
       }
+      if (canEnterVehicle || canExitVehicle || nearbyVehicle !== null) {
+        canEnterVehicle = false;
+        canExitVehicle = false;
+        nearbyVehicle = null;
+        modeOrPromptChanged = true;
+      }
+      vehicleAudioFrame.isDriving = false;
+      vehicleAudioFrame.speedKmh = 0;
+      vehicleAudioFrame.throttle = 0;
+      vehicleAudioFrame.brake = 0;
+      vehicleAudioFrame.handbrake = false;
+      vehicleAudioFrame.isReversing = false;
+      soundManager.updateVehicleAudio(vehicleAudioFrame);
+      soundManager.updateFootsteps(dt, false, 0, false);
+    } else if (playerController && playgroundPlaySystem.isPlaying()) {
+      // 5-F3c-2: さくら中央公園 遊具プレイ中（ブランコこぎ・すべり台登り＆滑走・木馬ゆらし）
+      for (const vc of vehicleControllers) {
+        vc.update(dt, null);
+      }
+      playgroundInputScratch.moveX = input.moveX;
+      playgroundInputScratch.moveY = input.moveY;
+      playgroundInputScratch.actionPressed = input.playgroundActionPressed;
+      playgroundInputScratch.actionHeld = input.playgroundActionHeld;
+      const playTick = playgroundPlaySystem.updateActivePlay(
+        dt,
+        playgroundInputScratch,
+        playerController,
+        collisionWorld,
+        playgroundAudioCallbacks,
+      );
+      playerController.getPosition(playerPos);
+      focusPos.copy(playerPos);
+
+      if (playTick.exited) {
+        tpsCamera.alignBehind(playerController.getYaw());
+        inputManager.setTouchPlaygroundAction(false);
+        const groundY = collisionWorld.getGroundHeight(playerPos.x, playerPos.z);
+        tpsCamera.update(dt, playerPos, groundY);
+        modeOrPromptChanged = true;
+      } else {
+        const camTarget = playgroundPlaySystem.getCameraTarget(playerPos);
+        const groundY = collisionWorld.getGroundHeight(playerPos.x, playerPos.z);
+        if (camTarget) {
+          tpsCamera.updatePlayground(
+            dt,
+            camTarget.focusX,
+            camTarget.focusY,
+            camTarget.focusZ,
+            camTarget.preferredYaw,
+            camTarget.preferredDistance,
+            camTarget.preferredPitch,
+            groundY,
+            camTarget.ignoreColliderId,
+          );
+        } else {
+          tpsCamera.update(dt, playerPos, groundY);
+        }
+        if (playTick.stateChanged) {
+          modeOrPromptChanged = true;
+        }
+      }
+
       if (canEnterVehicle || canExitVehicle || nearbyVehicle !== null) {
         canEnterVehicle = false;
         canExitVehicle = false;
@@ -1829,8 +1981,25 @@ export function startGameEngine(
       }
     }
 
-    // 5-F2: 街歩き寄り道（犬なで/自販機/ベンチのプロンプト・ドリンクバフ・景観スポット発見）
-    const isOnFootNow = controlMode === 'foot' && playerController !== null;
+    // 5-F2 / 5-F3c-2: 街歩き寄り道（犬なで/自販機/ベンチ）＆さくら公園遊具のプロンプト・排他更新
+    const isPlayingPlaygroundNow = playgroundPlaySystem.isPlaying();
+    const isOnFootNow =
+      controlMode === 'foot' && playerController !== null && !isPlayingPlaygroundNow;
+    const canTriggerPlayground =
+      isOnFootNow &&
+      playerController !== null &&
+      playerController.getIsGrounded() &&
+      !streetLifeSystem.isSittingOnBench();
+    if (
+      playgroundPlaySystem.updateProximity(
+        canTriggerPlayground,
+        playerPos.x,
+        playerPos.z,
+      )
+    ) {
+      modeOrPromptChanged = true;
+    }
+
     const nearestDog =
       isOnFootNow && dogSystem && !streetLifeSystem.isSittingOnBench()
         ? dogSystem.findPettableDog(playerPos.x, playerPos.z)
@@ -2084,6 +2253,12 @@ export function startGameEngine(
     triggerStreetInteract: () => {
       inputManager.triggerStreetInteract();
     },
+    triggerPlaygroundInteract: () => {
+      inputManager.triggerPlaygroundInteract();
+    },
+    setTouchPlaygroundAction: (active: boolean) => {
+      inputManager.setTouchPlaygroundAction(active);
+    },
     triggerHorn: () => {
       inputManager.triggerHorn();
     },
@@ -2130,6 +2305,9 @@ export function startGameEngine(
       emitStatus();
     },
     retryTimeAttack: () => {
+      if (playgroundPlaySystem.isPlaying()) {
+        playgroundPlaySystem.forceExit(playerController, collisionWorld);
+      }
       timeAttackSystem.resetForRetry();
       if (controlMode === 'vehicle' && activeVehicle) {
         const dims = activeVehicle.getDimensions();
@@ -2342,6 +2520,7 @@ export function startGameEngine(
       activeVehicle = null;
       nearbyVehicle = null;
 
+      playgroundPlaySystem.dispose();
       eastJapanStreet.dispose();
       westNewTown.dispose();
       g2bGrass.dispose();

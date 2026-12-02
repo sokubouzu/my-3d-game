@@ -137,6 +137,21 @@ const INITIAL_STATUS: EngineStatus = {
     toastSubText: null,
     toastTone: 'spot',
   },
+  playground: {
+    isPlaying: false,
+    activeKind: null,
+    activeLabel: null,
+    activePhase: 'idle',
+    actionButtonLabel: '',
+    actionButtonSub: '',
+    canExitNow: false,
+    bannerText: null,
+    promptKind: null,
+    promptLabel: '',
+    promptSubLabel: '',
+    promptAnchorId: null,
+    promptDistance: Infinity,
+  },
 };
 
 export function App() {
@@ -200,6 +215,14 @@ export function App() {
 
   const handleStreetInteract = useCallback(() => {
     engineRef.current?.triggerStreetInteract();
+  }, []);
+
+  const handlePlaygroundInteract = useCallback(() => {
+    engineRef.current?.triggerPlaygroundInteract();
+  }, []);
+
+  const handlePlaygroundActionChange = useCallback((active: boolean) => {
+    engineRef.current?.setTouchPlaygroundAction(active);
   }, []);
 
   const handleHorn = useCallback(() => {
@@ -359,6 +382,9 @@ export function App() {
         onRingBicycleBell={handleRingBicycleBell}
         streetLife={streetLife}
         onStreetInteract={handleStreetInteract}
+        playground={status.playground}
+        onPlaygroundInteract={handlePlaygroundInteract}
+        onPlaygroundActionChange={handlePlaygroundActionChange}
         onHorn={handleHorn}
       />
       <DebugHud status={status} />
@@ -422,6 +448,13 @@ export function App() {
       {streetLife.isSittingOnBench && (
         <div className="bench-rest-banner" role="status" aria-live="polite">
           🪑 {streetLife.activeBenchLabel ?? 'ベンチ'}で休憩中 — 街眺めモード（移動またはボタンで立つ）
+        </div>
+      )}
+
+      {/* 5-F3c-2: さくら中央公園 遊具プレイ中の下部ヒントバナー */}
+      {status.playground.isPlaying && status.playground.bannerText && (
+        <div className="playground-play-banner" role="status" aria-live="polite">
+          {status.playground.bannerText}
         </div>
       )}
 

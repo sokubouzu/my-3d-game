@@ -2480,6 +2480,165 @@ export class SoundManager {
     }
   }
 
+  /** PHASE 5-F3c-2: ブランコ吊り金具の控えめな金属きしみ音ワンショット */
+  public playSwingCreak(intensity01 = 0.6): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const lvl = Math.max(0.15, Math.min(1, intensity01));
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    const baseHz = 820 + Math.random() * 140;
+    osc.frequency.setValueAtTime(baseHz, now);
+    osc.frequency.exponentialRampToValueAtTime(baseHz * 1.18, now + 0.065);
+    osc.frequency.exponentialRampToValueAtTime(baseHz * 0.92, now + 0.14);
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(baseHz * 1.05, now);
+    bp.Q.setValueAtTime(6.0, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.055 * lvl, now + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+
+    osc.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  /** PHASE 5-F3c-2: ブランコ最下点通過時の爽やかな風切り音ワンショット */
+  public playSwingWhoosh(intensity01 = 0.6): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed ||
+      !this.pinkNoiseBuffer
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const lvl = Math.max(0.2, Math.min(1, intensity01));
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.pinkNoiseBuffer;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(320, now);
+    bp.frequency.exponentialRampToValueAtTime(760 + lvl * 280, now + 0.14);
+    bp.frequency.exponentialRampToValueAtTime(260, now + 0.34);
+    bp.Q.setValueAtTime(1.1, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.14 * lvl, now + 0.11);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.35);
+
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.masterGain);
+    const off = Math.random() * Math.max(0.1, this.pinkNoiseBuffer.duration - 0.5);
+    src.start(now, off, 0.38);
+  }
+
+  /** PHASE 5-F3c-2: すべり台滑走時のシューッという滑走音ワンショット */
+  public playSlideWhoosh(durationSec = 1.25, isConcrete = false): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed ||
+      !this.pinkNoiseBuffer
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const dur = Math.max(0.65, Math.min(2.2, durationSec));
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.pinkNoiseBuffer;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    const startHz = isConcrete ? 620 : 880;
+    const peakHz = isConcrete ? 1080 : 1420;
+    bp.frequency.setValueAtTime(startHz, now);
+    bp.frequency.exponentialRampToValueAtTime(peakHz, now + dur * 0.45);
+    bp.frequency.exponentialRampToValueAtTime(380, now + dur);
+    bp.Q.setValueAtTime(1.25, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.18, now + 0.12);
+    gain.gain.linearRampToValueAtTime(0.16, now + dur * 0.72);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.masterGain);
+    const off = Math.random() * Math.max(0.1, this.pinkNoiseBuffer.duration - dur - 0.2);
+    src.start(now, off, dur + 0.05);
+  }
+
+  /** PHASE 5-F3c-2: スプリング木馬のコイルばね弾み音ワンショット */
+  public playSpringBounce(intensity01 = 0.65): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const lvl = Math.max(0.2, Math.min(1, intensity01));
+
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(135 + lvl * 35, now);
+    osc.frequency.exponentialRampToValueAtTime(225 + lvl * 55, now + 0.065);
+    osc.frequency.exponentialRampToValueAtTime(122, now + 0.19);
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(680, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.16 * lvl, now + 0.014);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
+
+    osc.connect(lp);
+    lp.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.21);
+  }
+
   /**
    * 5-A: 雨天（RAIN）の間だけノイズフィルタによる軽量な雨音をループ再生し、
    * 他の天候に切り替わったら滑らかにフェードアウトして完全停止する。

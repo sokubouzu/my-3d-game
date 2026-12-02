@@ -7,7 +7,10 @@ import {
 } from 'react';
 import type { ControlMode } from '../engine/scene';
 import { isTouchCapableDevice } from '../input/inputManager';
-import type { StreetLifeStatusSnapshot } from '../gameplay';
+import type {
+  PlaygroundStatusSnapshot,
+  StreetLifeStatusSnapshot,
+} from '../gameplay';
 import {
   DRIVE_SPEED_MODE_CONFIGS,
   type DriveSpeedMode,
@@ -42,6 +45,10 @@ export interface TouchControlsProps {
   /** 5-F2: 犬なで・自販機・ベンチのコンテキスト状態 */
   streetLife: StreetLifeStatusSnapshot;
   onStreetInteract: () => void;
+  /** 5-F3c-2: さくら中央公園 遊具プレイのコンテキスト＆アクション状態 */
+  playground: PlaygroundStatusSnapshot;
+  onPlaygroundInteract: () => void;
+  onPlaygroundActionChange: (active: boolean) => void;
   onHorn: () => void;
 }
 
@@ -98,6 +105,9 @@ export function TouchControls({
   onRingBicycleBell,
   streetLife,
   onStreetInteract,
+  playground,
+  onPlaygroundInteract,
+  onPlaygroundActionChange,
   onHorn,
 }: TouchControlsProps) {
   // タッチ対応端末フラグ（常に UI を保持し、マウス/キーボード入力で絶対に非表示にしない）
@@ -118,6 +128,10 @@ export function TouchControls({
   const sprintPointerIdRef = useRef<number | null>(null);
   const [sprintPressed, setSprintPressed] = useState(false);
   const [jumpPressed, setJumpPressed] = useState(false);
+
+  // 5-F3c-2: 公園遊具アクションボタン（こぐ/ゆらす/加速）ポインタ管理
+  const playgroundActionPointerIdRef = useRef<number | null>(null);
+  const [playgroundActionPressed, setPlaygroundActionPressed] = useState(false);
 
   // 運転モード用ポインタ管理（マルチタッチ同時押し対応）
   const steerLeftPointerIdRef = useRef<number | null>(null);
@@ -160,6 +174,10 @@ export function TouchControls({
     onSprintChange(false);
     setJumpPressed(false);
 
+    playgroundActionPointerIdRef.current = null;
+    setPlaygroundActionPressed(false);
+    onPlaygroundActionChange(false);
+
     steerLeftPointerIdRef.current = null;
     steerRightPointerIdRef.current = null;
     setSteerLeftPressed(false);
@@ -177,6 +195,7 @@ export function TouchControls({
   }, [
     resetStick,
     onSprintChange,
+    onPlaygroundActionChange,
     onVehicleSteerChange,
     onVehicleThrottleChange,
     onVehicleBrakeChange,
@@ -186,6 +205,15 @@ export function TouchControls({
   useEffect(() => {
     resetAllActivePointers();
   }, [controlMode, resetAllActivePointers]);
+
+  // 5-F3c-2: 遊具プレイ終了時にアクションボタン押下状態を確実に解除
+  useEffect(() => {
+    if (!playground.isPlaying) {
+      playgroundActionPointerIdRef.current = null;
+      setPlaygroundActionPressed(false);
+      onPlaygroundActionChange(false);
+    }
+  }, [playground.isPlaying, onPlaygroundActionChange]);
 
   // マルチタッチ・touchcancel・pointercancel・Safari ジェスチャー割り込みに対する保護
   useEffect(() => {
@@ -200,6 +228,11 @@ export function TouchControls({
         sprintPointerIdRef.current = null;
         setSprintPressed(false);
         onSprintChange(false);
+      }
+      if (playgroundActionPointerIdRef.current === pointerId) {
+        playgroundActionPointerIdRef.current = null;
+        setPlaygroundActionPressed(false);
+        onPlaygroundActionChange(false);
       }
       if (steerLeftPointerIdRef.current === pointerId) {
         steerLeftPointerIdRef.current = null;
@@ -280,6 +313,7 @@ export function TouchControls({
     resetAllActivePointers,
     emitSteerState,
     onSprintChange,
+    onPlaygroundActionChange,
     onVehicleThrottleChange,
     onVehicleBrakeChange,
   ]);
@@ -505,6 +539,48 @@ export function TouchControls({
     onStreetInteract();
   };
 
+  const handlePlaygroundInteractDown = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => {
+    if (controlMode !== 'foot') return;
+    event.preventDefault();
+    event.stopPropagation();
+    onPlaygroundInteract();
+  };
+
+  const handlePlaygroundActionDown = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => {
+    if (controlMode !== 'foot' || !playground.isPlaying) return;
+    if (playgroundActionPointerIdRef.current !== null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    playgroundActionPointerIdRef.current = event.pointerId;
+    setPlaygroundActionPressed(true);
+    onPlaygroundActionChange(true);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handlePlaygroundActionUp = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => {
+    if (playgroundActionPointerIdRef.current !== event.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    playgroundActionPointerIdRef.current = null;
+    setPlaygroundActionPressed(false);
+    onPlaygroundActionChange(false);
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
   const handleHornDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (controlMode !== 'vehicle') return;
     event.preventDefault();
@@ -648,7 +724,7 @@ export function TouchControls({
         </div>
 
         {/* 徒歩: 車両近接時の乗車ボタン */}
-        {isFootMode && canEnterVehicle && (
+        {isFootMode && !playground.isPlaying && canEnterVehicle && (
           <button
             type="button"
             className="interact-btn interact-btn-enter"
@@ -663,7 +739,7 @@ export function TouchControls({
         )}
 
         {/* 5-F2: 徒歩 犬なで / 自販機購入 / ベンチ座る・立つ コンテキストボタン（乗るボタンと重ならないよう段違い配置） */}
-        {isFootMode && streetLife.promptKind !== 'none' && (
+        {isFootMode && !playground.isPlaying && streetLife.promptKind !== 'none' && (
           <button
             type="button"
             className={`street-interact-btn is-kind-${streetLife.promptKind}${
@@ -679,33 +755,96 @@ export function TouchControls({
           </button>
         )}
 
-        {/* 徒歩: 画面右下 ダッシュ・ジャンプボタン */}
-        <div
-          className={`action-buttons${streetLife.isSittingOnBench ? ' is-dimmed' : ''}`}
-        >
+        {/* 5-F3c-2: 公園遊具 近接インタラクトボタン（ブランコ・すべり台・スプリング木馬） */}
+        {isFootMode && !playground.isPlaying && playground.promptKind !== null && (
           <button
             type="button"
-            className={`action-btn action-btn-sprint${sprintPressed ? ' is-pressed' : ''}`}
-            onPointerDown={handleSprintDown}
-            onPointerUp={handleSprintUp}
-            onPointerCancel={handleSprintUp}
-            onLostPointerCapture={handleSprintUp}
-            aria-label="Dash"
+            className={`playground-interact-btn is-kind-${playground.promptKind}${
+              canEnterVehicle && streetLife.promptKind !== 'none'
+                ? ' is-stacked-2'
+                : canEnterVehicle || streetLife.promptKind !== 'none'
+                  ? ' is-stacked-1'
+                  : ''
+            }`}
+            onPointerDown={handlePlaygroundInteractDown}
+            aria-label={playground.promptLabel}
           >
-            <span className="action-btn-label">DASH</span>
+            <span className="street-interact-main">{playground.promptLabel}</span>
+            {playground.promptSubLabel && (
+              <span className="street-interact-sub">{playground.promptSubLabel}</span>
+            )}
           </button>
+        )}
 
-          <button
-            type="button"
-            className={`action-btn action-btn-jump${jumpPressed ? ' is-pressed' : ''}`}
-            onPointerDown={handleJumpDown}
-            onPointerUp={handleJumpUp}
-            onPointerCancel={handleJumpUp}
-            aria-label="Jump"
+        {/* 5-F3c-2: 公園遊具プレイ中の「おりる」ボタン＆専用操作ボタン（こぐ/ゆらす/加速） */}
+        {isFootMode && playground.isPlaying ? (
+          <>
+            <button
+              type="button"
+              className="playground-exit-btn"
+              onPointerDown={handlePlaygroundInteractDown}
+              aria-label="遊具からおりる"
+            >
+              <span className="street-interact-main">おりる</span>
+              <span className="street-interact-sub">
+                {playground.activeLabel ? `${playground.activeLabel} (E/F)` : 'E / F'}
+              </span>
+            </button>
+
+            {playground.actionButtonLabel && (
+              <div className="playground-action-wrap">
+                <button
+                  type="button"
+                  className={`playground-action-btn${
+                    playgroundActionPressed ? ' is-pressed' : ''
+                  }`}
+                  onPointerDown={handlePlaygroundActionDown}
+                  onPointerUp={handlePlaygroundActionUp}
+                  onPointerCancel={handlePlaygroundActionUp}
+                  onLostPointerCapture={handlePlaygroundActionUp}
+                  aria-label={playground.actionButtonLabel}
+                >
+                  <span className="playground-action-main">
+                    {playground.actionButtonLabel}
+                  </span>
+                  {playground.actionButtonSub && (
+                    <span className="playground-action-sub">
+                      {playground.actionButtonSub}
+                    </span>
+                  )}
+                </button>
+              </div>
+            )}
+          </>
+        ) : (
+          /* 徒歩: 画面右下 ダッシュ・ジャンプボタン */
+          <div
+            className={`action-buttons${streetLife.isSittingOnBench ? ' is-dimmed' : ''}`}
           >
-            <span className="action-btn-label">JUMP</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              className={`action-btn action-btn-sprint${sprintPressed ? ' is-pressed' : ''}`}
+              onPointerDown={handleSprintDown}
+              onPointerUp={handleSprintUp}
+              onPointerCancel={handleSprintUp}
+              onLostPointerCapture={handleSprintUp}
+              aria-label="Dash"
+            >
+              <span className="action-btn-label">DASH</span>
+            </button>
+
+            <button
+              type="button"
+              className={`action-btn action-btn-jump${jumpPressed ? ' is-pressed' : ''}`}
+              onPointerDown={handleJumpDown}
+              onPointerUp={handleJumpUp}
+              onPointerCancel={handleJumpUp}
+              aria-label="Jump"
+            >
+              <span className="action-btn-label">JUMP</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 運転モード UI（常時マウント・opacity:0 廃止・左右ステアリング固定表示） */}

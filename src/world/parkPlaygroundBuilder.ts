@@ -67,6 +67,7 @@ export interface ParkPlaygroundAnchor {
   readonly springRiders?: ReadonlyArray<{
     readonly index: number;
     readonly seatWorld: WorldPoint3;
+    readonly pivotWorld?: WorldPoint3;
     readonly facingDir: WorldPoint3;
     readonly riderPivot: THREE.Object3D | null;
   }>;
@@ -280,7 +281,9 @@ interface BuiltUnitLocal {
   };
   readonly springRiderSeatsCm?: ReadonlyArray<{
     readonly seat: CmPoint;
+    readonly pivot: CmPoint;
     readonly facingLocal: CmPoint;
+    readonly riderPivot: THREE.Group | null;
   }>;
   /** container へ収める前の基準原点 (centerX, minY, centerZ) in cm */
   readonly cmOrigin: CmPoint;
@@ -1631,31 +1634,79 @@ function buildConcreteSlideUnit(
         : { x: highCoord + dir * 24, y: sb.maxY, z: stairCz };
     }
 
-    // 滑走開始点・着地エンドをコンクリート本体から推定
+    // 滑走開始点・着地エンドをコンクリート本体＆実斜路三角形から実測推定
     const brownBucket = buckets.find((b) => b.sourceName.includes('brown'));
     const deckBox =
       brownBucket && brownBucket.tris.length > 0
         ? computeTrisBounds(brownBucket.tris)
         : allBounds;
+    const deckOutEdge = alongZ
+      ? dir > 0
+        ? deckBox.maxZ
+        : deckBox.minZ
+      : dir > 0
+        ? deckBox.maxX
+        : deckBox.minX;
+
+    // デッキの先へ伸びる斜路（コンクリート本体/手すり）をサンプリングして滑走レーン中心を合わせる
+    const chuteProbe = createEmptyBounds();
+    for (const bucket of buckets) {
+      if (bucket === stairsBucket || bucket === brownBucket) continue;
+      for (const tri of bucket.tris) {
+        const tx = (tri.x0 + tri.x1 + tri.x2) / 3;
+        const ty = (tri.y0 + tri.y1 + tri.y2) / 3;
+        const tz = (tri.z0 + tri.z1 + tri.z2) / 3;
+        const forward = ((alongZ ? tz : tx) - deckOutEdge) * dir;
+        if (forward > 8 && ty > unitMinY + 8 && ty < deckY + 30) {
+          expandBoundsPoint(chuteProbe, tx, ty, tz);
+        }
+      }
+    }
+
+    const chuteCenterLat =
+      chuteProbe.count > 20
+        ? alongZ
+          ? (chuteProbe.minX + chuteProbe.maxX) * 0.5
+          : (chuteProbe.minZ + chuteProbe.maxZ) * 0.5
+        : alongZ
+          ? (deckBox.minX + deckBox.maxX) * 0.5
+          : (deckBox.minZ + deckBox.maxZ) * 0.5;
+    const chuteEndCoord =
+      chuteProbe.count > 20
+        ? alongZ
+          ? dir > 0
+            ? chuteProbe.maxZ + 35
+            : chuteProbe.minZ - 35
+          : dir > 0
+            ? chuteProbe.maxX + 35
+            : chuteProbe.minX - 35
+        : alongZ
+          ? dir > 0
+            ? allBounds.maxZ + 35
+            : allBounds.minZ - 35
+          : dir > 0
+            ? allBounds.maxX + 35
+            : allBounds.minX - 35;
+
     slideStartCm = alongZ
       ? {
-          x: (deckBox.minX + deckBox.maxX) * 0.5,
-          y: Math.max(deckY, deckBox.maxY - 12),
-          z: dir > 0 ? deckBox.maxZ : deckBox.minZ,
+          x: chuteCenterLat,
+          y: Math.max(deckY, deckBox.maxY - 14),
+          z: deckOutEdge,
         }
       : {
-          x: dir > 0 ? deckBox.maxX : deckBox.minX,
-          y: Math.max(deckY, deckBox.maxY - 12),
-          z: (deckBox.minZ + deckBox.maxZ) * 0.5,
+          x: deckOutEdge,
+          y: Math.max(deckY, deckBox.maxY - 14),
+          z: chuteCenterLat,
         };
     slideEndCm = alongZ
       ? {
           x: slideStartCm.x,
           y: unitMinY,
-          z: dir > 0 ? allBounds.maxZ + 35 : allBounds.minZ - 35,
+          z: chuteEndCoord,
         }
       : {
-          x: dir > 0 ? allBounds.maxX + 35 : allBounds.minX - 35,
+          x: chuteEndCoord,
           y: unitMinY,
           z: slideStartCm.z,
         };
@@ -1713,34 +1764,131 @@ function buildSpringRidersUnit(
   const container = new THREE.Group();
   container.name = 'SpringRidersLocal';
 
-  for (const bucket of buckets) {
-    if (bucket.tris.length === 0) continue;
-    const geo = buildGeometryFromTris(
-      bucket.tris,
-      bucket.hasUv,
-      cmOrigin.x,
-      cmOrigin.y,
-      cmOrigin.z,
-    );
-    ownedGeometries.push(geo);
-    const mesh = new THREE.Mesh(geo, bucket.material);
-    mesh.name = `spring_riders_${bucket.sourceName}`;
-    mesh.castShadow = false;
-    mesh.receiveShadow = true;
-    container.add(mesh);
-  }
-
-  // 白い木馬本体島（3基）を X 順に検出し、各木馬の接地チェック＆座面アンカー抽出
+  // 白い木馬本体島（3基）を X 順に検出し、各木馬の接地チェック＆個別可動ピボット＆座面アンカー抽出
   const whiteBucket = buckets.find((b) => b.sourceName.includes('white'));
   const horseIslands = (whiteBucket?.islands ?? [])
     .filter((isl) => isl.tris.length >= 120)
     .sort((a, b) => a.cx - b.cx);
 
   const baseRepairParts: THREE.BufferGeometry[] = [];
-  const seats: Array<{ seat: CmPoint; facingLocal: CmPoint }> = [];
+  const seats: Array<{
+    seat: CmPoint;
+    pivot: CmPoint;
+    facingLocal: CmPoint;
+    riderPivot: THREE.Group | null;
+  }> = [];
 
   if (horseIslands.length > 0) {
-    for (const horse of horseIslands) {
+    // 各木馬の個別揺れピボット（コイルスプリング中部 Y = unitMinY + 18cm、静止時の頂点位置は 0.0mm 完全一致）
+    const horsePivotCms: CmPoint[] = [];
+    const horsePivots: THREE.Group[] = [];
+
+    for (let idx = 0; idx < horseIslands.length; idx += 1) {
+      const horse = horseIslands[idx];
+      const pivotCm: CmPoint = {
+        x: horse.cx,
+        y: Math.min(horse.minY, unitMinY + 18),
+        z: horse.cz,
+      };
+      horsePivotCms.push(pivotCm);
+
+      const pivotGroup = new THREE.Group();
+      pivotGroup.name = `SpringRiderPivot_${idx}`;
+      pivotGroup.position.set(
+        pivotCm.x - cmOrigin.x,
+        pivotCm.y - cmOrigin.y,
+        pivotCm.z - cmOrigin.z,
+      );
+      container.add(pivotGroup);
+      horsePivots.push(pivotGroup);
+    }
+
+    // 地面ベース・コンクリート基礎は静的、各木馬の上部本体（ty >= unitMinY + 14cm）は個別ピボット配下へ振り分け
+    for (const bucket of buckets) {
+      if (bucket.tris.length === 0) continue;
+      const isAlwaysStatic =
+        bucket.sourceName.includes('concrete') || bucket.sourceName.includes('gray');
+      if (isAlwaysStatic) {
+        const geo = buildGeometryFromTris(
+          bucket.tris,
+          bucket.hasUv,
+          cmOrigin.x,
+          cmOrigin.y,
+          cmOrigin.z,
+        );
+        ownedGeometries.push(geo);
+        const mesh = new THREE.Mesh(geo, bucket.material);
+        mesh.name = `spring_riders_static_${bucket.sourceName}`;
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        container.add(mesh);
+        continue;
+      }
+
+      const staticTris: BakedTriangle[] = [];
+      const perHorseTris: BakedTriangle[][] = horseIslands.map(() => []);
+
+      for (let t = 0; t < bucket.tris.length; t += 1) {
+        const tri = bucket.tris[t];
+        const tx = (tri.x0 + tri.x1 + tri.x2) / 3;
+        const ty = (tri.y0 + tri.y1 + tri.y2) / 3;
+        const tz = (tri.z0 + tri.z1 + tri.z2) / 3;
+
+        if (ty < unitMinY + 14) {
+          staticTris.push(tri);
+          continue;
+        }
+
+        let bestIdx = -1;
+        let bestDistSq = 75 * 75;
+        for (let h = 0; h < horseIslands.length; h += 1) {
+          const dx = tx - horseIslands[h].cx;
+          const dz = tz - horseIslands[h].cz;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestIdx = h;
+          }
+        }
+        if (bestIdx >= 0) {
+          perHorseTris[bestIdx].push(tri);
+        } else {
+          staticTris.push(tri);
+        }
+      }
+
+      if (staticTris.length > 0) {
+        const geo = buildGeometryFromTris(
+          staticTris,
+          bucket.hasUv,
+          cmOrigin.x,
+          cmOrigin.y,
+          cmOrigin.z,
+        );
+        ownedGeometries.push(geo);
+        const mesh = new THREE.Mesh(geo, bucket.material);
+        mesh.name = `spring_riders_base_${bucket.sourceName}`;
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        container.add(mesh);
+      }
+
+      for (let h = 0; h < horseIslands.length; h += 1) {
+        const hTris = perHorseTris[h];
+        if (hTris.length === 0) continue;
+        const pCm = horsePivotCms[h];
+        const geo = buildGeometryFromTris(hTris, bucket.hasUv, pCm.x, pCm.y, pCm.z);
+        ownedGeometries.push(geo);
+        const mesh = new THREE.Mesh(geo, bucket.material);
+        mesh.name = `spring_rider_${h}_${bucket.sourceName}`;
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        horsePivots[h].add(mesh);
+      }
+    }
+
+    for (let idx = 0; idx < horseIslands.length; idx += 1) {
+      const horse = horseIslands[idx];
       let localMinY = Infinity;
       for (const bucket of buckets) {
         for (const tri of bucket.tris) {
@@ -1781,23 +1929,77 @@ function buildSpringRidersUnit(
       }
 
       const longerZ = horse.maxZ - horse.minZ >= horse.maxX - horse.minX;
+      // 頭部（最上部 20cm バンド）の重心から木馬の正面向きを自動判定
+      const headBandY = horse.maxY - 20;
+      let headCoordSum = 0;
+      let headCoordCnt = 0;
+      for (const tri of horse.tris) {
+        forEachTriVertex(tri, (x, y, z) => {
+          if (y >= headBandY) {
+            headCoordSum += longerZ ? z : x;
+            headCoordCnt += 1;
+          }
+        });
+      }
+      const centerAxis = longerZ ? horse.cz : horse.cx;
+      const headDir =
+        headCoordCnt > 0 && headCoordSum / headCoordCnt < centerAxis ? -1 : 1;
+
+      // 鞍（サドル）中央ゾーンの実高さを計測し、頭部ではなく鞍面へ自然に着座させる
+      const spanY = Math.max(20, horse.maxY - horse.minY);
+      let saddleTopY = -Infinity;
+      for (const tri of horse.tris) {
+        forEachTriVertex(tri, (x, y, z) => {
+          const along = ((longerZ ? z : x) - centerAxis) * headDir;
+          if (along >= -28 && along <= 12) {
+            if (y > saddleTopY) saddleTopY = y;
+          }
+        });
+      }
+      const clampedSaddleY = Number.isFinite(saddleTopY)
+        ? Math.max(
+            horse.minY + spanY * 0.36,
+            Math.min(horse.maxY - spanY * 0.24, saddleTopY),
+          )
+        : horse.minY + spanY * 0.56;
+
       seats.push({
-        seat: {
-          x: horse.cx,
-          y: horse.maxY - Math.min(18, (horse.maxY - horse.minY) * 0.28),
-          z: horse.cz,
-        },
-        facingLocal: longerZ ? { x: 0, y: 0, z: 1 } : { x: 1, y: 0, z: 0 },
+        seat: longerZ
+          ? { x: horse.cx, y: clampedSaddleY, z: horse.cz - headDir * 6 }
+          : { x: horse.cx - headDir * 6, y: clampedSaddleY, z: horse.cz },
+        pivot: horsePivotCms[idx],
+        facingLocal: longerZ
+          ? { x: 0, y: 0, z: headDir }
+          : { x: headDir, y: 0, z: 0 },
+        riderPivot: horsePivots[idx],
       });
     }
   } else {
+    for (const bucket of buckets) {
+      if (bucket.tris.length === 0) continue;
+      const geo = buildGeometryFromTris(
+        bucket.tris,
+        bucket.hasUv,
+        cmOrigin.x,
+        cmOrigin.y,
+        cmOrigin.z,
+      );
+      ownedGeometries.push(geo);
+      const mesh = new THREE.Mesh(geo, bucket.material);
+      mesh.name = `spring_riders_${bucket.sourceName}`;
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      container.add(mesh);
+    }
     seats.push({
       seat: {
         x: cmOrigin.x,
-        y: allBounds.maxY - 16,
+        y: allBounds.maxY - 22,
         z: cmOrigin.z,
       },
+      pivot: { x: cmOrigin.x, y: unitMinY + 18, z: cmOrigin.z },
       facingLocal: { x: 0, y: 0, z: 1 },
+      riderPivot: null,
     });
   }
 
@@ -2215,8 +2417,9 @@ export function buildParkPlaygroundFacilities(
       springRidersAnchor = built.springRiderSeatsCm.map((entry, idx) => ({
         index: idx,
         seatWorld: cmToWorld(entry.seat),
+        pivotWorld: cmToWorld(entry.pivot),
         facingDir: localDirToWorld(entry.facingLocal.x, entry.facingLocal.z),
-        riderPivot: wrapper,
+        riderPivot: entry.riderPivot ?? wrapper,
       }));
       const midRider =
         springRidersAnchor[Math.floor(springRidersAnchor.length * 0.5)];

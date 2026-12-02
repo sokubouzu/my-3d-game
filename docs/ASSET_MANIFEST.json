@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.26.0",
-  "taskId": "5-F3c-1",
+  "schemaVersion": "1.27.0",
+  "taskId": "5-F3c-2",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 66,
@@ -1067,6 +1067,70 @@
       ],
       "aoAndColliderSync": "OBB colliders, 5-G4b Phase5G4b_AoRectDecals (6 entries with runtime updateParkFacilityAo), and vegetationSystem grass exclusions all synced to PARK_FACILITY_PLACEMENTS (+0 AO DC)",
       "drawCallsDelta": "+10..+12 DC inside Sakura Central Park (15 DC -> ~25..27 DC across 4 full playground units + 2 gazebos; +0 DC for AO decals)",
+      "castShadowAdded": 0,
+      "estimatedNetVramMB": 0.0,
+      "verificationRank": "B"
+    },
+    "parkPlaygroundPlay5F3c2": {
+      "modules": [
+        "src/player/playgroundPose.ts",
+        "src/gameplay/parkPlaygroundPlay.ts",
+        "src/world/parkPlaygroundBuilder.ts",
+        "src/player/playerController.ts",
+        "src/camera/thirdPersonCamera.ts",
+        "src/audio/soundManager.ts",
+        "src/input/inputManager.ts",
+        "src/engine/scene.ts",
+        "src/ui/TouchControls.tsx",
+        "src/ui/DebugHud.tsx",
+        "src/App.tsx",
+        "src/index.css"
+      ],
+      "playableUnits": [
+        {
+          "id": "g2_park_swing_nw",
+          "kind": "basket_swing",
+          "controls": "Left stick up/down (W/S) + dedicated Pump button (Space), right swipe 360 camera, Exit button (E/F)",
+          "physics": "Nonlinear pendulum on BasketSwingPivot (max ±0.86 rad) + passive damped settling (c=0.85) after exit",
+          "pose": "2-bone analytic IK holding side ropes + rhythmic leg extension/tuck & torso counter-lean"
+        },
+        {
+          "id": "g2_park_castle_nw",
+          "kind": "castle_slide",
+          "controls": "Context Enter (E/F), optional Boost/Hurry (Space/W), Exit cancel anytime (E/F)",
+          "physics": "approach -> RunningUpStairs climb (stabilized Hips Y) -> landing prepare -> S-curve chute descent -> OBB-clear landing & auto-exit",
+          "pose": "Stair climb + seated legs-extended balance slide pose"
+        },
+        {
+          "id": "g2_park_slider_ne",
+          "kind": "concrete_slide",
+          "controls": "Context Enter (E/F), optional Boost/Hurry (Space/W), Exit cancel anytime (E/F)",
+          "physics": "Runtime chute-triangle center probing + full climb/slide/auto-exit pipeline",
+          "pose": "Stair climb + seated legs-extended balance slide pose"
+        },
+        {
+          "id": "g2_park_spring_ne",
+          "kind": "spring_riders",
+          "controls": "Auto-selects nearest of 3 horses; stick forward/back/side (WASD) + Rock button (Space), Exit (E/F)",
+          "physics": "Individual SpringRiderPivot_0..2 per horse (k=28 pitch, k=24 roll, subtle coil compression) with 0.0mm rest delta & passive damped settling",
+          "pose": "Straddle legs + front handlebar grip + rhythmic body lean"
+        }
+      ],
+      "exclusivityGuards": [
+        "Disabled while driving cars/bikes/bicycles",
+        "Disabled while sitting on park/plaza bench",
+        "Disabled while airborne/jumping",
+        "Force-exited cleanly on police arrest cinematic or Time Attack retry"
+      ],
+      "proceduralSfxAdded": [
+        "playSwingCreak",
+        "playSwingWhoosh",
+        "playSlideWhoosh",
+        "playSpringBounce"
+      ],
+      "boneRestoreError": 0.0,
+      "perFrameHeapAllocations": 0,
+      "drawCallsDelta": "+3..+5 DC inside Sakura Central Park (per-horse SpringRiderPivot separation only)",
       "castShadowAdded": 0,
       "estimatedNetVramMB": 0.0,
       "verificationRank": "B"

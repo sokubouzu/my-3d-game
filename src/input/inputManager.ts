@@ -11,6 +11,12 @@ export interface InputSnapshot {
   interactPressed: boolean;
   /** PHASE 5-F2: 街歩き寄り道インタラクト（犬なで・自販機購入・ベンチ着座/起立タッチボタン）が要求されたか（消費型） */
   streetInteractPressed: boolean;
+  /** PHASE 5-F3c-2: 公園遊具の乗車・開始・終了タッチボタンが要求されたか（消費型） */
+  playgroundInteractPressed: boolean;
+  /** PHASE 5-F3c-2: 公園遊具プレイ中のこぐ/ゆらす/加速アクションが押されたか（消費型） */
+  playgroundActionPressed: boolean;
+  /** PHASE 5-F3c-2: 公園遊具プレイ中のこぐ/ゆらす/加速アクションが押し続けられているか */
+  playgroundActionHeld: boolean;
   /** PHASE 5-F1 / 5-F2: 自転車ベル・車両クラクション（H/B キーまたはタッチボタン）が要求されたか（消費型） */
   bellPressed: boolean;
   /** PHASE 5-F2: 車両クラクション（H キーまたは運転中クラクションボタン）が要求されたか（消費型） */
@@ -56,6 +62,9 @@ export class InputManager {
   private jumpQueued = false;
   private interactQueued = false;
   private streetInteractQueued = false;
+  private playgroundInteractQueued = false;
+  private playgroundActionQueued = false;
+  private touchPlaygroundActionHeld = false;
   private bellQueued = false;
   private hornQueued = false;
   private touchVehicleSteer = 0;
@@ -127,6 +136,7 @@ export class InputManager {
       this.touchMoveX = 0;
       this.touchMoveY = 0;
       this.touchSprint = false;
+      this.touchPlaygroundActionHeld = false;
       this.touchVehicleSteer = 0;
       this.touchVehicleThrottle = 0;
       this.touchVehicleBrake = 0;
@@ -225,6 +235,19 @@ export class InputManager {
     this.streetInteractQueued = true;
   }
 
+  /** PHASE 5-F3c-2: 公園遊具ボタン（のる・あそぶ・おりる）押下を通知 */
+  public triggerPlaygroundInteract(): void {
+    this.playgroundInteractQueued = true;
+  }
+
+  /** PHASE 5-F3c-2: 公園遊具アクションボタン（こぐ・ゆらす・かそく）の押下／ホールドを設定 */
+  public setTouchPlaygroundAction(active: boolean): void {
+    if (active && !this.touchPlaygroundActionHeld) {
+      this.playgroundActionQueued = true;
+    }
+    this.touchPlaygroundActionHeld = active;
+  }
+
   /** PHASE 5-F1: 自転車ベル（チリンチリン）ボタン押下を通知 */
   public triggerBicycleBell(): void {
     this.bellQueued = true;
@@ -265,6 +288,9 @@ export class InputManager {
     this.jumpQueued = false;
     this.interactQueued = false;
     this.streetInteractQueued = false;
+    this.playgroundInteractQueued = false;
+    this.playgroundActionQueued = false;
+    this.touchPlaygroundActionHeld = false;
     this.bellQueued = false;
     this.hornQueued = false;
     this.touchVehicleSteer = 0;
@@ -339,6 +365,10 @@ export class InputManager {
       jumpPressed: this.jumpQueued,
       interactPressed: this.interactQueued,
       streetInteractPressed: this.streetInteractQueued,
+      playgroundInteractPressed: this.playgroundInteractQueued,
+      playgroundActionPressed: this.playgroundActionQueued || this.jumpQueued,
+      playgroundActionHeld:
+        this.touchPlaygroundActionHeld || this.keysPressed.has('Space'),
       bellPressed: this.bellQueued,
       hornPressed: this.hornQueued,
       vehicleSteer,
@@ -353,6 +383,8 @@ export class InputManager {
     this.jumpQueued = false;
     this.interactQueued = false;
     this.streetInteractQueued = false;
+    this.playgroundInteractQueued = false;
+    this.playgroundActionQueued = false;
     this.bellQueued = false;
     this.hornQueued = false;
     this.lookDeltaX = 0;

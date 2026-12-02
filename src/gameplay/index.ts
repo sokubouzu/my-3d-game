@@ -51,4 +51,13 @@ export {
   type VendingInteractPoint,
 } from './streetLife';
 
+export {
+  ParkPlaygroundPlaySystem,
+  type PlaygroundAudioCallbacks,
+  type PlaygroundCameraTarget,
+  type PlaygroundFrameInput,
+  type PlaygroundPhase,
+  type PlaygroundStatusSnapshot,
+} from './parkPlaygroundPlay';
+
 
