@@ -78,24 +78,19 @@ export function cloneSharedVehicleScene(
 
   if (cloneMaterials) {
     const matMap = new Map<THREE.Material, THREE.Material>();
+    const cloneOrReuse = (mat: THREE.Material): THREE.Material => {
+      const existing = matMap.get(mat);
+      if (existing) return existing;
+      const clonedMat = mat.clone();
+      matMap.set(mat, clonedMat);
+      return clonedMat;
+    };
     cloned.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       if (Array.isArray(obj.material)) {
-        obj.material = obj.material.map((m) => {
-          let dup = matMap.get(m);
-          if (!dup) {
-            dup = m.clone();
-            matMap.set(m, dup);
-          }
-          return dup;
-        });
+        obj.material = obj.material.map((m) => cloneOrReuse(m));
       } else if (obj.material) {
-        let dup = matMap.get(obj.material);
-        if (!dup) {
-          dup = obj.material.clone();
-          matMap.set(obj.material, dup);
-        }
-        obj.material = dup;
+        obj.material = cloneOrReuse(obj.material);
       }
     });
   }
