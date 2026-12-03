@@ -640,7 +640,7 @@ export class PoliceSystem {
   ): void {
     const allowShow =
       this.wantedLevel > 0 &&
-      (this.phase === 'pursuing' || this.phase === 'arresting');
+      (this.phase === 'chasing' || this.phase === 'arresting');
     if (!allowShow) {
       for (let i = 0; i < this.pursuitSwatOfficers.length; i += 1) {
         this.pursuitSwatOfficers[i].setVisible(false);
