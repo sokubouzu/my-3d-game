@@ -108,6 +108,11 @@ interface SlideRunState {
   phaseDuration: number;
   startPos: THREE.Vector3;
   approachViaTrigger: boolean;
+  approachSeg1Len: number;
+  approachTotalLen: number;
+  approachWalkDur: number;
+  deckWalkLen: number;
+  deckWalkDur: number;
   currentYaw: number;
   slideU: number;
   slideVelU: number;
@@ -125,11 +130,13 @@ interface SlideRunState {
 const MAX_SWING_ANGLE_RAD = 0.86; // ~49度（安全クリアランス内で爽快な振れ幅）
 const MAX_SPRING_PITCH_RAD = 0.34; // ~19.5度
 const MAX_SPRING_ROLL_RAD = 0.14;
+const LANDING_WALK_SPEED_MPS = 1.2; // PHASE 5-FIX5b: 踊り場上の一定歩行速度 (1.1〜1.3 m/s)
+const APPROACH_WALK_SPEED_MPS = 1.55; // PHASE 5-FIX5b: 階段入口への自然なアプローチ歩行速度
 
 /**
- * PHASE 5-F3c-2 / 5-F3c-FIX1: さくら中央公園の遊具インタラクト・物理・状態管理システム。
- * - `5-F3c-1` / `5-F3c-FIX1` でエクスポートされた `ParkPlaygroundAnchor[]` と実ロープ把持座標・
- *   実階段踏面＆実シュート表面プロファイル・可動ノード（`swingPivot` / 各木馬 `riderPivot`）を利用し、
+ * PHASE 5-F3c-2 / 5-F3c-FIX1 / 5-FIX5b: さくら中央公園の遊具インタラクト・物理・状態管理システム。
+ * - `5-F3c-1` / `5-F3c-FIX1` / `5-FIX5b` でエクスポートされた `ParkPlaygroundAnchor[]` と実ロープ把持座標・
+ *   実階段踏面・踊り場連続ウェイポイント・実シュート表面プロファイル・可動ノード（`swingPivot` / 各木馬 `riderPivot`）を利用し、
  *   バスケットブランコこぎ・すべり台2種の連続7段階遷移・スプリング木馬3基ゆらしを提供する。
  * - 降車後もブランコ・木馬の揺れを減衰振動で自然に静止位置（0）へ収束させる。
  * - 毎フレームのヒープ確保ゼロ（スクラッチ事前確保）。
@@ -160,6 +167,7 @@ export class ParkPlaygroundPlaySystem {
   // ゼロアロケーション用スクラッチ群
   private readonly tmpVecA = new THREE.Vector3();
   private readonly tmpVecB = new THREE.Vector3();
+  private readonly tmpTan = new THREE.Vector3();
   private readonly tmpSlideStart = new THREE.Vector3();
   private readonly tmpLeftGripW = new THREE.Vector3();
   private readonly tmpRightGripW = new THREE.Vector3();
@@ -349,11 +357,36 @@ export class ParkPlaygroundPlaySystem {
             playerX - sl.stairTriggerWorld.x,
             playerZ - sl.stairTriggerWorld.z,
           );
-          // 階段入口より手前の開けた地上側半空間のみ発動を許可（本体裏側・側面・出口側からのすり抜け開始を完全遮断）
-          const alongStair =
-            (playerX - sl.stairStartWorld.x) * sl.stairDirWorld.x +
-            (playerZ - sl.stairStartWorld.z) * sl.stairDirWorld.z;
-          if (distTrig <= 2.4 && alongStair <= 0.55 && distTrig < bestDist) {
+          // PHASE 5-FIX5b: 階段入口の真正面〜手前の開けた地上（OBB外側）のみ発動を許可し、
+          // 滑り台裏側・側面・シュート出口側・構造物貫通線からの開始を完全遮断する
+          const relX = playerX - sl.stairStartWorld.x;
+          const relZ = playerZ - sl.stairStartWorld.z;
+          const alongStair = relX * sl.stairDirWorld.x + relZ * sl.stairDirWorld.z;
+          const lateralStair = Math.abs(
+            relX * -sl.stairDirWorld.z + relZ * sl.stairDirWorld.x,
+          );
+          const outsideObb = !isPointInsideSlideObb(
+            playerX,
+            playerZ,
+            sl.colliderObb,
+            0.12,
+          );
+          const clearToTrigger = !doesSegmentHitSlideObb(
+            playerX,
+            playerZ,
+            sl.stairTriggerWorld.x,
+            sl.stairTriggerWorld.z,
+            sl.colliderObb,
+            0.08,
+          );
+          if (
+            distTrig <= 2.15 &&
+            alongStair <= 0.15 &&
+            lateralStair <= 1.15 &&
+            outsideObb &&
+            clearToTrigger &&
+            distTrig < bestDist
+          ) {
             bestDist = distTrig;
             nextAnchor = anchor;
             nextHorseIndex = 0;
@@ -465,8 +498,8 @@ export class ParkPlaygroundPlaySystem {
       anchor.slide
     ) {
       const sl = anchor.slide;
-      const stairYaw = Math.atan2(sl.stairDirWorld.x, sl.stairDirWorld.z);
-      const slideYaw = Math.atan2(sl.slideDirWorld.x, sl.slideDirWorld.z);
+      const stairYaw = directionToPlayerYaw(sl.stairDirWorld.x, sl.stairDirWorld.z);
+      const slideYaw = directionToPlayerYaw(sl.slideDirWorld.x, sl.slideDirWorld.z);
       const slideDx = sl.slideEndWorld.x - sl.slideStartWorld.x;
       const slideDz = sl.slideEndWorld.z - sl.slideStartWorld.z;
       const chuteLenHoriz = Math.max(1.2, Math.hypot(slideDx, slideDz));
@@ -483,19 +516,35 @@ export class ParkPlaygroundPlaySystem {
       );
 
       this.tmpSlideStart.copy(playerPos);
-      // 階段正面から横方向にズレて開始した場合は stairTriggerWorld 経由の滑らかな2次ベジェ曲線でOBB角を回避
+      // PHASE 5-FIX5b: 階段正面から横方向にズレているか直線が OBB に接近する場合は
+      // startPos -> stairTriggerWorld -> stairStartWorld の2区間折れ線で構造物すり抜けをゼロ化
       const relX = playerPos.x - sl.stairStartWorld.x;
       const relZ = playerPos.z - sl.stairStartWorld.z;
       const lateralOffset = Math.abs(
         relX * -sl.stairDirWorld.z + relZ * sl.stairDirWorld.x,
       );
-      const approachViaTrigger = lateralOffset > 0.55;
-      const approachDist = approachViaTrigger
+      const alongFromTrigger =
+        (playerPos.x - sl.stairTriggerWorld.x) * sl.stairDirWorld.x +
+        (playerPos.z - sl.stairTriggerWorld.z) * sl.stairDirWorld.z;
+      const directHitsObb = doesSegmentHitSlideObb(
+        playerPos.x,
+        playerPos.z,
+        sl.stairStartWorld.x,
+        sl.stairStartWorld.z,
+        sl.colliderObb,
+        0.15,
+      );
+      const approachViaTrigger =
+        lateralOffset > 0.32 || alongFromTrigger > 0.12 || directHitsObb;
+
+      const approachSeg1Len = approachViaTrigger
         ? Math.hypot(
             sl.stairTriggerWorld.x - playerPos.x,
             sl.stairTriggerWorld.z - playerPos.z,
-          ) +
-          Math.hypot(
+          )
+        : 0;
+      const approachSeg2Len = approachViaTrigger
+        ? Math.hypot(
             sl.stairStartWorld.x - sl.stairTriggerWorld.x,
             sl.stairStartWorld.z - sl.stairTriggerWorld.z,
           )
@@ -503,7 +552,32 @@ export class ParkPlaygroundPlaySystem {
             sl.stairStartWorld.x - playerPos.x,
             sl.stairStartWorld.z - playerPos.z,
           );
-      const approachDur = Math.max(0.2, Math.min(1.15, approachDist / 1.75));
+      const approachTotalLen = approachSeg1Len + approachSeg2Len;
+      const approachWalkDur =
+        approachTotalLen > 0.04 ? approachTotalLen / APPROACH_WALK_SPEED_MPS : 0;
+
+      // 階段1歩目を踏み出す前に必ず stairYaw（真正面）へ向き切り終える旋回猶予を確保
+      const initYaw = playerController.getYaw();
+      const arrivalApproachYaw =
+        approachSeg2Len > 0.06
+          ? directionToPlayerYaw(
+              sl.stairStartWorld.x -
+                (approachViaTrigger ? sl.stairTriggerWorld.x : playerPos.x),
+              sl.stairStartWorld.z -
+                (approachViaTrigger ? sl.stairTriggerWorld.z : playerPos.z),
+              stairYaw,
+            )
+          : initYaw;
+      const approachTurnDiff = Math.abs(normalizeAngle(stairYaw - arrivalApproachYaw));
+      const initialTurnDiff =
+        approachTotalLen <= 0.04
+          ? Math.abs(normalizeAngle(stairYaw - initYaw))
+          : approachTurnDiff;
+      const approachTurnTailDur = Math.max(0.12, initialTurnDiff / 6.5);
+      const approachDur = Math.max(0.22, Math.min(1.65, approachWalkDur + approachTurnTailDur));
+
+      const deckWalkLen = computePolylineLengthXZ(sl.landingWaypoints);
+      const deckWalkDur = deckWalkLen > 0.05 ? deckWalkLen / LANDING_WALK_SPEED_MPS : 0;
 
       this.slideState = {
         anchor,
@@ -512,7 +586,12 @@ export class ParkPlaygroundPlaySystem {
         phaseDuration: approachDur,
         startPos: this.tmpSlideStart.clone(),
         approachViaTrigger,
-        currentYaw: playerController.getYaw(),
+        approachSeg1Len,
+        approachTotalLen,
+        approachWalkDur,
+        deckWalkLen,
+        deckWalkDur,
+        currentYaw: initYaw,
         slideU: 0,
         slideVelU: 0,
         stepTimer: 0,
@@ -799,60 +878,79 @@ export class ParkPlaygroundPlaySystem {
       if (st.phase === 'slide_approach') {
         st.phaseTimer += clampedDt;
         const u = Math.min(1, st.phaseTimer / st.phaseDuration);
-        const smoothU = u * u * (3 - 2 * u);
+        const isWalkingApproach =
+          st.approachTotalLen > 0.04 && st.phaseTimer < st.approachWalkDur;
 
         let px: number;
         let pz: number;
         let tanX: number;
         let tanZ: number;
-        if (st.approachViaTrigger) {
-          // 2次ベジェ曲線（startPos -> stairTriggerWorld -> stairStartWorld）で OBB 角を安全回避
-          const omt = 1 - smoothU;
-          px =
-            omt * omt * st.startPos.x +
-            2 * omt * smoothU * sl.stairTriggerWorld.x +
-            smoothU * smoothU * sl.stairStartWorld.x;
-          pz =
-            omt * omt * st.startPos.z +
-            2 * omt * smoothU * sl.stairTriggerWorld.z +
-            smoothU * smoothU * sl.stairStartWorld.z;
-          tanX =
-            2 * omt * (sl.stairTriggerWorld.x - st.startPos.x) +
-            2 * smoothU * (sl.stairStartWorld.x - sl.stairTriggerWorld.x);
-          tanZ =
-            2 * omt * (sl.stairTriggerWorld.z - st.startPos.z) +
-            2 * smoothU * (sl.stairStartWorld.z - sl.stairTriggerWorld.z);
+        if (st.approachTotalLen <= 0.04 || !isWalkingApproach) {
+          px = sl.stairStartWorld.x;
+          pz = sl.stairStartWorld.z;
+          tanX = sl.stairDirWorld.x;
+          tanZ = sl.stairDirWorld.z;
         } else {
-          px = st.startPos.x + (sl.stairStartWorld.x - st.startPos.x) * smoothU;
-          pz = st.startPos.z + (sl.stairStartWorld.z - st.startPos.z) * smoothU;
-          tanX = sl.stairStartWorld.x - st.startPos.x;
-          tanZ = sl.stairStartWorld.z - st.startPos.z;
+          const walkDist = Math.min(
+            st.approachTotalLen,
+            st.phaseTimer * APPROACH_WALK_SPEED_MPS,
+          );
+          if (st.approachViaTrigger && st.approachSeg1Len > 1e-4) {
+            if (walkDist <= st.approachSeg1Len) {
+              const f = walkDist / st.approachSeg1Len;
+              px = st.startPos.x + (sl.stairTriggerWorld.x - st.startPos.x) * f;
+              pz = st.startPos.z + (sl.stairTriggerWorld.z - st.startPos.z) * f;
+              tanX = sl.stairTriggerWorld.x - st.startPos.x;
+              tanZ = sl.stairTriggerWorld.z - st.startPos.z;
+            } else {
+              const seg2Len = Math.max(1e-4, st.approachTotalLen - st.approachSeg1Len);
+              const f = clamp((walkDist - st.approachSeg1Len) / seg2Len, 0, 1);
+              px =
+                sl.stairTriggerWorld.x +
+                (sl.stairStartWorld.x - sl.stairTriggerWorld.x) * f;
+              pz =
+                sl.stairTriggerWorld.z +
+                (sl.stairStartWorld.z - sl.stairTriggerWorld.z) * f;
+              tanX = sl.stairStartWorld.x - sl.stairTriggerWorld.x;
+              tanZ = sl.stairStartWorld.z - sl.stairTriggerWorld.z;
+            }
+          } else {
+            const f = clamp(walkDist / Math.max(1e-4, st.approachTotalLen), 0, 1);
+            px = st.startPos.x + (sl.stairStartWorld.x - st.startPos.x) * f;
+            pz = st.startPos.z + (sl.stairStartWorld.z - st.startPos.z) * f;
+            tanX = sl.stairStartWorld.x - st.startPos.x;
+            tanZ = sl.stairStartWorld.z - st.startPos.z;
+          }
         }
         const py = Math.max(0, collisionWorld.getGroundHeight(px, pz));
-        const targetYaw =
-          u > 0.72 || Math.hypot(tanX, tanZ) <= 0.12
-            ? st.stairYaw
-            : Math.atan2(tanX, tanZ);
-        st.currentYaw = moveAngleTowards(st.currentYaw, targetYaw, 6.2 * clampedDt);
+        const targetYaw = isWalkingApproach
+          ? directionToPlayerYaw(tanX, tanZ, st.stairYaw)
+          : st.stairYaw;
+        st.currentYaw = moveAngleTowards(
+          st.currentYaw,
+          targetYaw,
+          (isWalkingApproach ? 7.8 : 9.5) * clampedDt,
+        );
+        const remainTurn = Math.abs(normalizeAngle(st.stairYaw - st.currentYaw));
         playerController.updatePlaygroundWalkOrClimb(
           clampedDt,
           px,
           py,
           pz,
           st.currentYaw,
-          'Walking',
-          1.08,
+          isWalkingApproach || remainTurn > 0.22 ? 'Walking' : 'Idle',
+          isWalkingApproach ? 1.02 : 0.55,
           false,
         );
         if (u >= 1) {
+          st.currentYaw = st.stairYaw;
           st.phase = 'slide_climb';
           st.phaseTimer = 0;
-          const climbDist = Math.hypot(
-            sl.landingWorld.x - sl.stairStartWorld.x,
-            sl.landingWorld.y - sl.stairStartWorld.y,
-            sl.landingWorld.z - sl.stairStartWorld.z,
+          const climbDist = Math.max(
+            0.8,
+            computePolylineLength3D(sl.stairSamples, sl.stairStartWorld, sl.landingWorld),
           );
-          st.phaseDuration = Math.max(1.1, Math.min(2.15, climbDist / 1.42));
+          st.phaseDuration = Math.max(1.1, Math.min(2.2, climbDist / 1.42));
           st.stepTimer = 0;
           this.activePhase = 'slide_climb';
         }
@@ -865,8 +963,22 @@ export class ParkPlaygroundPlaySystem {
           audio?.onSlideStep?.();
         }
         const u = Math.min(1, st.phaseTimer / st.phaseDuration);
-        sampleStairPolyline(sl.stairSamples, sl.stairStartWorld, sl.landingWorld, u, this.tmpVecA);
-        st.currentYaw = moveAngleTowards(st.currentYaw, st.stairYaw, 6.5 * clampedDt);
+        sampleStairPolylineWithTangent(
+          sl.stairSamples,
+          sl.stairStartWorld,
+          sl.landingWorld,
+          u,
+          this.tmpVecA,
+          this.tmpTan,
+        );
+        // 階段登り中は常に登る先（実軌跡接線＝stairDirWorld と同符号）へ顔と胸を向ける
+        const forwardDot =
+          this.tmpTan.x * sl.stairDirWorld.x + this.tmpTan.z * sl.stairDirWorld.z;
+        const climbYaw =
+          forwardDot > 0.05
+            ? directionToPlayerYaw(this.tmpTan.x, this.tmpTan.z, st.stairYaw)
+            : st.stairYaw;
+        st.currentYaw = moveAngleTowards(st.currentYaw, climbYaw, 10.0 * clampedDt);
         playerController.updatePlaygroundWalkOrClimb(
           clampedDt,
           this.tmpVecA.x,
@@ -881,56 +993,92 @@ export class ParkPlaygroundPlaySystem {
           st.phase = 'slide_prepare';
           st.phaseTimer = 0;
           st.stepTimer = 0;
-          const deckDist = Math.hypot(
-            sl.slideEntryWaitWorld.x - sl.landingWorld.x,
-            sl.slideEntryWaitWorld.z - sl.landingWorld.z,
-          );
-          // 踊り場を通常歩行速度 約 1.2 m/s で一歩ずつ滑走口手前まで歩く（ワープ完全解消）
-          const turnAngle = Math.abs(normalizeAngle(st.slideYaw - st.currentYaw));
-          const minTurnDur = Math.max(0.28, turnAngle / 4.2);
-          st.phaseDuration = Math.max(minTurnDur, Math.min(2.6, deckDist / 1.2 + 0.16));
+          // PHASE 5-FIX5b: 実踊り場床の連続ウェイポイント列を 1.2 m/s で一歩ずつ歩いた後、滑走口正面へ自然旋回
+          let arrivalYaw = st.currentYaw;
+          const wps = sl.landingWaypoints;
+          if (st.deckWalkLen > 0.05 && wps.length >= 2) {
+            for (let k = wps.length - 1; k >= 1; k -= 1) {
+              const sdx = wps[k].x - wps[k - 1].x;
+              const sdz = wps[k].z - wps[k - 1].z;
+              if (sdx * sdx + sdz * sdz > 1e-4) {
+                arrivalYaw = directionToPlayerYaw(sdx, sdz, st.slideYaw);
+                break;
+              }
+            }
+          }
+          const turnAngle = Math.abs(normalizeAngle(st.slideYaw - arrivalYaw));
+          const turnDur = Math.max(0.18, turnAngle / 4.8);
+          st.phaseDuration = Math.max(0.24, st.deckWalkDur + turnDur);
           this.activePhase = 'slide_prepare';
         }
       } else if (st.phase === 'slide_prepare') {
         st.phaseTimer += clampedDt;
         const u = Math.min(1, st.phaseTimer / st.phaseDuration);
-        // 最初 85% で一定歩調に近い滑らかな歩行移動、残り 15% で滑走口向きへ自然整列
-        const walkU = Math.min(1, u / 0.88);
-        const easedWalkU = walkU * 0.72 + walkU * walkU * (3 - 2 * walkU) * 0.28;
-        const px =
-          sl.landingWorld.x +
-          (sl.slideEntryWaitWorld.x - sl.landingWorld.x) * easedWalkU;
-        const pz =
-          sl.landingWorld.z +
-          (sl.slideEntryWaitWorld.z - sl.landingWorld.z) * easedWalkU;
-        const py = sl.landingFloorY;
+        const isWalkingOnDeck =
+          st.deckWalkLen > 0.05 && st.phaseTimer < st.deckWalkDur;
 
-        const deckDx = sl.slideEntryWaitWorld.x - sl.landingWorld.x;
-        const deckDz = sl.slideEntryWaitWorld.z - sl.landingWorld.z;
-        const deckDist = Math.hypot(deckDx, deckDz);
-        const moveYaw = deckDist > 0.14 ? Math.atan2(deckDx, deckDz) : st.slideYaw;
-        const targetYaw = u < 0.65 && deckDist > 0.14 ? moveYaw : st.slideYaw;
-        st.currentYaw = moveAngleTowards(st.currentYaw, targetYaw, 5.2 * clampedDt);
-
-        const isMovingOnDeck = walkU < 0.98 && deckDist > 0.08;
-        if (isMovingOnDeck) {
+        let targetYaw = st.slideYaw;
+        if (isWalkingOnDeck) {
+          const walkDist = Math.min(
+            st.deckWalkLen,
+            st.phaseTimer * LANDING_WALK_SPEED_MPS,
+          );
+          samplePolylineAtDistanceXZ(
+            sl.landingWaypoints,
+            sl.landingWorld,
+            sl.slideEntryWaitWorld,
+            walkDist,
+            this.tmpVecA,
+            this.tmpTan,
+          );
+          // 少し先（+0.22m）を先読みして曲線へ自然に体を向けながら歩行（角での横歩き・遅れを防止）
+          const lookDist = Math.min(st.deckWalkLen, walkDist + 0.22);
+          samplePolylineAtDistanceXZ(
+            sl.landingWaypoints,
+            sl.landingWorld,
+            sl.slideEntryWaitWorld,
+            lookDist,
+            this.tmpVecB,
+            this.tmpSlideStart,
+          );
+          const lookDx = this.tmpVecB.x - this.tmpVecA.x;
+          const lookDz = this.tmpVecB.z - this.tmpVecA.z;
+          targetYaw =
+            lookDx * lookDx + lookDz * lookDz > 0.0025
+              ? directionToPlayerYaw(lookDx, lookDz, st.slideYaw)
+              : directionToPlayerYaw(this.tmpTan.x, this.tmpTan.z, st.slideYaw);
+          st.currentYaw = moveAngleTowards(st.currentYaw, targetYaw, 9.5 * clampedDt);
           st.stepTimer += clampedDt;
           if (st.stepTimer >= 0.36) {
             st.stepTimer -= 0.36;
             audio?.onSlideStep?.();
           }
+        } else {
+          this.tmpVecA.set(
+            sl.slideEntryWaitWorld.x,
+            sl.landingFloorY,
+            sl.slideEntryWaitWorld.z,
+          );
+          st.currentYaw = moveAngleTowards(st.currentYaw, st.slideYaw, 6.2 * clampedDt);
         }
+
+        const remainTurn = Math.abs(normalizeAngle(st.slideYaw - st.currentYaw));
+        const clipName: 'Walking' | 'Idle' =
+          isWalkingOnDeck || remainTurn > 0.22 ? 'Walking' : 'Idle';
+        const clipScale = isWalkingOnDeck ? 0.96 : remainTurn > 0.22 ? 0.55 : 1.0;
+
         playerController.updatePlaygroundWalkOrClimb(
           clampedDt,
-          px,
-          py,
-          pz,
+          this.tmpVecA.x,
+          sl.landingFloorY,
+          this.tmpVecA.z,
           st.currentYaw,
-          isMovingOnDeck ? 'Walking' : 'Idle',
-          isMovingOnDeck ? 0.96 : 1.0,
+          clipName,
+          clipScale,
           false,
         );
         if (u >= 1) {
+          st.currentYaw = st.slideYaw;
           st.phase = 'slide_sit_down';
           st.phaseTimer = 0;
           st.phaseDuration = 0.35; // 約 0.35s の滑らかな立位→座位 全身ボーン補間
@@ -1397,35 +1545,241 @@ export class ParkPlaygroundPlaySystem {
   }
 }
 
-/** ロード時キャッシュ済み実階段踏面プロファイルからゼロアロケーション補間する */
-function sampleStairPolyline(
+/**
+ * PHASE 5-FIX5b: PlayerController.update (line 742) と完全統一された進行方向 yaw 算出。
+ * player.glb は +Z が顔・胸正面（Boy01_Eyes_Geo Z∈[+0.13,+0.22]）のため Math.atan2(dx, dz) で常に前向きになる。
+ */
+function directionToPlayerYaw(dx: number, dz: number, fallbackYaw = 0): number {
+  if (dx * dx + dz * dz < 1e-8) return fallbackYaw;
+  return Math.atan2(dx, dz);
+}
+
+interface SlideObb2D {
+  readonly cx: number;
+  readonly cz: number;
+  readonly halfW: number;
+  readonly halfD: number;
+  readonly yaw: number;
+}
+
+/** 点 (x, z) が滑り台 OBB（+margin）の内側にあるかをゼロアロケーション判定 */
+function isPointInsideSlideObb(
+  x: number,
+  z: number,
+  obb: SlideObb2D,
+  margin: number,
+): boolean {
+  const dx = x - obb.cx;
+  const dz = z - obb.cz;
+  const cos = Math.cos(-obb.yaw);
+  const sin = Math.sin(-obb.yaw);
+  const lx = dx * cos + dz * sin;
+  const lz = -dx * sin + dz * cos;
+  return (
+    Math.abs(lx) < obb.halfW + margin && Math.abs(lz) < obb.halfD + margin
+  );
+}
+
+/** 線分 (ax,az)->(bx,bz) が滑り台 OBB（+margin）と交差するかをスラブ法でゼロアロケーション判定 */
+function doesSegmentHitSlideObb(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  obb: SlideObb2D,
+  margin: number,
+): boolean {
+  const cos = Math.cos(-obb.yaw);
+  const sin = Math.sin(-obb.yaw);
+  const dax = ax - obb.cx;
+  const daz = az - obb.cz;
+  const dbx = bx - obb.cx;
+  const dbz = bz - obb.cz;
+
+  const lax = dax * cos + daz * sin;
+  const laz = -dax * sin + daz * cos;
+  const lbx = dbx * cos + dbz * sin;
+  const lbz = -dbx * sin + dbz * cos;
+
+  const hx = obb.halfW + margin;
+  const hz = obb.halfD + margin;
+  const dx = lbx - lax;
+  const dz = lbz - laz;
+
+  let tMin = 0;
+  let tMax = 1;
+
+  if (Math.abs(dx) < 1e-7) {
+    if (lax < -hx || lax > hx) return false;
+  } else {
+    const inv = 1 / dx;
+    let t1 = (-hx - lax) * inv;
+    let t2 = (hx - lax) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return false;
+  }
+
+  if (Math.abs(dz) < 1e-7) {
+    if (laz < -hz || laz > hz) return false;
+  } else {
+    const inv = 1 / dz;
+    let t1 = (-hz - laz) * inv;
+    let t2 = (hz - laz) * inv;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return false;
+  }
+
+  return tMax >= tMin && tMax >= 0 && tMin <= 1;
+}
+
+/** 踊り場ウェイポイント列の XZ 水平総歩行距離（m）を算出 */
+function computePolylineLengthXZ(
+  points: ReadonlyArray<{ readonly x: number; readonly z: number }>,
+): number {
+  let total = 0;
+  for (let i = 1; i < points.length; i += 1) {
+    total += Math.hypot(points[i].x - points[i - 1].x, points[i].z - points[i - 1].z);
+  }
+  return total;
+}
+
+/** 階段踏面プロファイルの 3D 総移動距離（m）を算出 */
+function computePolylineLength3D(
+  points: ReadonlyArray<{ readonly x: number; readonly y: number; readonly z: number }>,
+  fallbackStart: { readonly x: number; readonly y: number; readonly z: number },
+  fallbackEnd: { readonly x: number; readonly y: number; readonly z: number },
+): number {
+  if (points.length < 2) {
+    return Math.hypot(
+      fallbackEnd.x - fallbackStart.x,
+      fallbackEnd.y - fallbackStart.y,
+      fallbackEnd.z - fallbackStart.z,
+    );
+  }
+  let total = 0;
+  for (let i = 1; i < points.length; i += 1) {
+    total += Math.hypot(
+      points[i].x - points[i - 1].x,
+      points[i].y - points[i - 1].y,
+      points[i].z - points[i - 1].z,
+    );
+  }
+  return total;
+}
+
+/** 踊り場ウェイポイント列を弧長 distMeters でゼロアロケーション補間し位置＋前進接線を返す */
+function samplePolylineAtDistanceXZ(
+  points: ReadonlyArray<{ readonly x: number; readonly y: number; readonly z: number }>,
+  fallbackStart: { readonly x: number; readonly y: number; readonly z: number },
+  fallbackEnd: { readonly x: number; readonly y: number; readonly z: number },
+  distMeters: number,
+  outPos: THREE.Vector3,
+  outTan: THREE.Vector3,
+): void {
+  const n = points.length;
+  if (n < 2) {
+    const dx = fallbackEnd.x - fallbackStart.x;
+    const dz = fallbackEnd.z - fallbackStart.z;
+    const len = Math.hypot(dx, dz);
+    const f = len > 1e-5 ? clamp(distMeters / len, 0, 1) : 1;
+    outPos.set(
+      fallbackStart.x + dx * f,
+      fallbackStart.y + (fallbackEnd.y - fallbackStart.y) * f,
+      fallbackStart.z + dz * f,
+    );
+    outTan.set(dx, 0, dz);
+    return;
+  }
+
+  let remaining = Math.max(0, distMeters);
+  for (let i = 1; i < n; i += 1) {
+    const a = points[i - 1];
+    const b = points[i];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const segLen = Math.hypot(dx, dz);
+    if (segLen < 1e-5) continue;
+    if (remaining <= segLen || i === n - 1) {
+      const f = clamp(remaining / segLen, 0, 1);
+      outPos.set(a.x + dx * f, a.y + (b.y - a.y) * f, a.z + dz * f);
+      outTan.set(dx / segLen, 0, dz / segLen);
+      return;
+    }
+    remaining -= segLen;
+  }
+
+  const last = points[n - 1];
+  const prev = points[n - 2];
+  outPos.set(last.x, last.y, last.z);
+  outTan.set(last.x - prev.x, 0, last.z - prev.z);
+}
+
+/** ロード時キャッシュ済み実階段踏面プロファイルを弧長比率 u∈[0,1] で補間し位置＋登り接線を返す（ゼロアロケーション） */
+function sampleStairPolylineWithTangent(
   samples: ReadonlyArray<{ readonly x: number; readonly y: number; readonly z: number }>,
   fallbackStart: { readonly x: number; readonly y: number; readonly z: number },
   fallbackEnd: { readonly x: number; readonly y: number; readonly z: number },
   u: number,
-  out: THREE.Vector3,
+  outPos: THREE.Vector3,
+  outTan: THREE.Vector3,
 ): void {
   const t = clamp(u, 0, 1);
   const n = samples.length;
   if (n < 2) {
-    out.set(
-      fallbackStart.x + (fallbackEnd.x - fallbackStart.x) * t,
-      fallbackStart.y + (fallbackEnd.y - fallbackStart.y) * t,
-      fallbackStart.z + (fallbackEnd.z - fallbackStart.z) * t,
+    const dx = fallbackEnd.x - fallbackStart.x;
+    const dy = fallbackEnd.y - fallbackStart.y;
+    const dz = fallbackEnd.z - fallbackStart.z;
+    outPos.set(
+      fallbackStart.x + dx * t,
+      fallbackStart.y + dy * t,
+      fallbackStart.z + dz * t,
     );
+    outTan.set(dx, 0, dz);
     return;
   }
-  const f = t * (n - 1);
-  const i0 = Math.min(n - 2, Math.floor(f));
-  const i1 = i0 + 1;
-  const frac = f - i0;
-  const a = samples[i0];
-  const b = samples[i1];
-  out.set(
-    a.x + (b.x - a.x) * frac,
-    a.y + (b.y - a.y) * frac,
-    a.z + (b.z - a.z) * frac,
-  );
+
+  const totalLen = computePolylineLength3D(samples, fallbackStart, fallbackEnd);
+  if (totalLen < 1e-5) {
+    const first = samples[0];
+    outPos.set(first.x, first.y, first.z);
+    outTan.set(fallbackEnd.x - fallbackStart.x, 0, fallbackEnd.z - fallbackStart.z);
+    return;
+  }
+
+  let remaining = t * totalLen;
+  for (let i = 1; i < n; i += 1) {
+    const a = samples[i - 1];
+    const b = samples[i];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const dz = b.z - a.z;
+    const segLen = Math.hypot(dx, dy, dz);
+    if (segLen < 1e-5) continue;
+    if (remaining <= segLen || i === n - 1) {
+      const f = clamp(remaining / segLen, 0, 1);
+      outPos.set(a.x + dx * f, a.y + dy * f, a.z + dz * f);
+      outTan.set(dx, 0, dz);
+      return;
+    }
+    remaining -= segLen;
+  }
+
+  const last = samples[n - 1];
+  const prev = samples[n - 2];
+  outPos.set(last.x, last.y, last.z);
+  outTan.set(last.x - prev.x, 0, last.z - prev.z);
 }
 
 /** ロード時キャッシュ済み実シュート中央表面プロファイル（位置＋実傾斜角）をゼロアロケーション補間する */

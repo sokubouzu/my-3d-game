@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.29.0",
-  "taskId": "5-FIX5a",
+  "schemaVersion": "1.30.0",
+  "taskId": "5-FIX5b",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 66,
@@ -1192,6 +1192,34 @@
       "swingSafetyFallback": "Validates finite/sided grip targets and clamps out-of-reach targets along rope axis (zero-alloc) so hands always raise and grip ropes",
       "slideSeatedGuarantee": "Finite guards on sitBlend/boost/speed/slope; slide_ready & slide_down reliably apply hipsY=0.105 seated IK after Idle mixer update",
       "buildBadge": "BUILD: 5-FIX5a (fixed bottom-left corner, 9.5px monospace, semi-transparent, pointer-events: none)",
+      "drawCallsDelta": 0,
+      "castShadowAdded": 0,
+      "estimatedNetVramMB": 0.0,
+      "perFrameHeapAllocations": 0,
+      "verificationRank": "B"
+    },
+    "slideRouteFix5b": {
+      "modules": [
+        "src/world/parkPlaygroundBuilder.ts",
+        "src/gameplay/parkPlaygroundPlay.ts",
+        "src/App.tsx",
+        "src/ui/DebugHud.tsx"
+      ],
+      "concreteSlideUTurnRoute": {
+        "unitId": "g2_park_slider_ne",
+        "excludedRegions": "Back jungle gym & curved ladder (Z > +120) and left narrow chute (X < 500)",
+        "stairs": "slider_2_concrete.1_0 (X∈[415.3,495.3], Z∈[-271.2,-88.0], +Z climb -> world (-1,0,0), yaw=-90deg)",
+        "landingUTurn": "6-waypoint smooth right-hand arc across top landing (Z∈[-40,+20]), total 2.072m @ 1.2 m/s (1.73s)",
+        "wideChute": "slider_2_gray_0 right wide chute (X∈[503,704], Z∈[-336,-85], -Z slide -> world (+1,0,0), yaw=+90deg)",
+        "matrixConversion": "Strictly unitNode.localToWorld & wrapper.worldToLocal after wrapper.updateMatrixWorld(true)"
+      },
+      "castleSlideFixes": {
+        "unitId": "g2_park_castle_nw",
+        "backwardClimbFix": "Chute-first analysis + multi-island stair clustering (supports 1-island & 3-split-plank steps) + dual-axis X/Z area-weighted tread regression + unified directionToPlayerYaw(dx, dz)=Math.atan2(dx, dz) + pre-climb turn completion",
+        "landingWarpFix": "Continuous arc-length 1.2 m/s landingWaypoints walk with +0.22m look-ahead curve heading and 0.0mm stair->deck->sit endpoint continuity",
+        "antiClipTriggerAndApproach": "Strict OBB-outside front-of-stairs trigger corridor (distTrig<=2.15, alongStair<=0.15, lateralStair<=1.15, outsideObb, clearToTrigger) + non-clipping 2-segment piecewise approach (startPos->stairTriggerWorld->stairStartWorld)"
+      },
+      "buildBadge": "BUILD: 5-FIX5b",
       "drawCallsDelta": 0,
       "castShadowAdded": 0,
       "estimatedNetVramMB": 0.0,
