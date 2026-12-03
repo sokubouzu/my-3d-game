@@ -4,6 +4,7 @@ import {
   isTwoWheeledVehicle,
   type BikeRiderMountConfig,
   type VehicleAudioProfile,
+  type VehicleCameraProfile,
   type VehicleType,
 } from './vehicleConfig';
 import type { BicycleCrankRig, LoadedHeroVehicle } from './vehicleModel';
@@ -208,6 +209,8 @@ export class VehicleController {
   private readonly enginePosScratch = new THREE.Vector3();
   private readonly oilPosScratch = new THREE.Vector3();
   private readonly wreckSpotScratch = new THREE.Vector3();
+  private readonly localExitScratch = new THREE.Vector3();
+  private readonly originWorldScratch = new THREE.Vector3();
 
   constructor(vehicle: LoadedHeroVehicle, collisionWorld: CollisionWorld) {
     this.vehicle = vehicle;
@@ -236,6 +239,10 @@ export class VehicleController {
 
   public getAudioProfile(): VehicleAudioProfile {
     return this.vehicle.config.audioProfile;
+  }
+
+  public getCameraProfile(): VehicleCameraProfile | null {
+    return this.vehicle.config.cameraProfile ?? null;
   }
 
   public getRiderAnchor(): THREE.Group {
@@ -358,6 +365,7 @@ export class VehicleController {
       this.isPedalingActive = false;
       this.reverseBlend = 0;
       this.lastThrottle = 0;
+      this.vehicle.setBrakeLight(false);
     }
   }
 
@@ -424,56 +432,66 @@ export class VehicleController {
 
   /**
    * 降車時の安全なスポーン座標を返す。
-   * 日本の歩道側（車の左側 = ローカル +X）を最優先し、塞がっている場合は右側・後方へフォールバック。
+   * 実 Object3D の変換行列（updateMatrixWorld + localToWorld）で日本の歩道側（ローカル +X）を最優先評価し、
+   * バスなど大型車でも車体幅に合わせてめり込まない安全なオフセットへ配置する。
    */
   public computeExitTransform(): { x: number; y: number; z: number; yaw: number } {
-    const pos = this.vehicle.root.position;
+    this.vehicle.root.updateMatrixWorld(true);
     const halfW = this.vehicle.dimensions.width * 0.5;
     const halfL = this.vehicle.dimensions.length * 0.5;
-    const fwdX = Math.sin(this.yaw);
-    const fwdZ = Math.cos(this.yaw);
-    const leftX = Math.cos(this.yaw);
-    const leftZ = -Math.sin(this.yaw);
+    const isLargeBus = this.vehicle.dimensions.length >= 7.0;
+    const sideOffset = isTwoWheeledVehicle(this.vehicle.config.type)
+      ? 0.72
+      : isLargeBus
+        ? 1.18
+        : 0.98;
+    const doorZFront = isLargeBus ? halfL * 0.48 : 0.15;
+    const doorZMid = isLargeBus ? -0.35 : -0.85;
 
-    const sideOffset = isTwoWheeledVehicle(this.vehicle.config.type) ? 0.72 : 0.95;
-    const candidates: Array<{ x: number; z: number }> = [
-      // 1. 車両の左側（歩道側）横
-      {
-        x: pos.x + leftX * (halfW + sideOffset) + fwdX * 0.15,
-        z: pos.z + leftZ * (halfW + sideOffset) + fwdZ * 0.15,
-      },
-      // 2. 車両の左側やや後方
-      {
-        x: pos.x + leftX * (halfW + sideOffset + 0.15) - fwdX * 0.85,
-        z: pos.z + leftZ * (halfW + sideOffset + 0.15) - fwdZ * 0.85,
-      },
+    const localCandidates: ReadonlyArray<readonly [number, number]> = [
+      // 1. 車両の左側（歩道側）ドア横
+      [halfW + sideOffset, doorZFront],
+      // 2. 車両の左側中央〜後方ドア横
+      [halfW + sideOffset + 0.12, doorZMid],
       // 3. 車両の右側
-      {
-        x: pos.x - leftX * (halfW + sideOffset) + fwdX * 0.15,
-        z: pos.z - leftZ * (halfW + sideOffset) + fwdZ * 0.15,
-      },
-      // 4. 車両の後方
-      {
-        x: pos.x - fwdX * (halfL + 1.05),
-        z: pos.z - fwdZ * (halfL + 1.05),
-      },
+      [-(halfW + sideOffset), doorZFront],
+      // 4. 車両の右側後方
+      [-(halfW + sideOffset + 0.12), doorZMid],
+      // 5. 車両の後方
+      [0, -(halfL + 1.15)],
+      // 6. 車両の前方
+      [0, halfL + 1.15],
     ];
 
-    const playerRadius = 0.42;
-    for (const c of candidates) {
-      if (this.collisionWorld.isPointClear(c.x, c.z, playerRadius, this.vehicle.config.id)) {
-        const groundY = this.collisionWorld.getGroundHeight(c.x, c.z);
-        return { x: c.x, y: groundY, z: c.z, yaw: this.yaw };
+    const playerRadius = 0.44;
+    for (let i = 0; i < localCandidates.length; i += 1) {
+      const [lx, lz] = localCandidates[i];
+      this.localExitScratch.set(lx, 0, lz);
+      this.vehicle.root.localToWorld(this.localExitScratch);
+      const cx = this.localExitScratch.x;
+      const cz = this.localExitScratch.z;
+      if (this.collisionWorld.isPointClear(cx, cz, playerRadius, this.vehicle.config.id)) {
+        const groundY = this.collisionWorld.getGroundHeight(cx, cz);
+        return { x: cx, y: groundY, z: cz, yaw: this.yaw };
       }
     }
 
-    const fallback = candidates[0];
-    const groundY = this.collisionWorld.getGroundHeight(fallback.x, fallback.z);
-    return { x: fallback.x, y: groundY, z: fallback.z, yaw: this.yaw };
+    this.localExitScratch.set(halfW + sideOffset + 0.25, 0, doorZFront);
+    this.vehicle.root.localToWorld(this.localExitScratch);
+    const groundY = this.collisionWorld.getGroundHeight(
+      this.localExitScratch.x,
+      this.localExitScratch.z,
+    );
+    return {
+      x: this.localExitScratch.x,
+      y: groundY,
+      z: this.localExitScratch.z,
+      yaw: this.yaw,
+    };
   }
 
   /**
-   * 5-B: 爆発瞬間の自動緊急脱出用スポーン座標と爆風ノックバック方向を計算する。
+   * 5-B / 5-VEH1: 爆発瞬間の自動緊急脱出用スポーン座標と爆風ノックバック方向を実変換行列から計算する。
    */
   public computeEmergencyEjectTransform(): {
     x: number;
@@ -483,61 +501,54 @@ export class VehicleController {
     dirX: number;
     dirZ: number;
   } {
-    const pos = this.vehicle.root.position;
+    this.vehicle.root.updateMatrixWorld(true);
+    this.originWorldScratch.set(0, 0, 0);
+    this.vehicle.root.localToWorld(this.originWorldScratch);
+    const ox = this.originWorldScratch.x;
+    const oz = this.originWorldScratch.z;
+
     const halfW = this.vehicle.dimensions.width * 0.5;
     const halfL = this.vehicle.dimensions.length * 0.5;
-    const fwdX = Math.sin(this.yaw);
-    const fwdZ = Math.cos(this.yaw);
-    const leftX = Math.cos(this.yaw);
-    const leftZ = -Math.sin(this.yaw);
-
-    const candidates: Array<{ x: number; z: number; dx: number; dz: number }> = [
-      {
-        x: pos.x + leftX * (halfW + 1.9),
-        z: pos.z + leftZ * (halfW + 1.9),
-        dx: leftX,
-        dz: leftZ,
-      },
-      {
-        x: pos.x - leftX * (halfW + 1.9),
-        z: pos.z - leftZ * (halfW + 1.9),
-        dx: -leftX,
-        dz: -leftZ,
-      },
-      {
-        x: pos.x - fwdX * (halfL + 2.0),
-        z: pos.z - fwdZ * (halfL + 2.0),
-        dx: -fwdX,
-        dz: -fwdZ,
-      },
-      {
-        x: pos.x + fwdX * (halfL + 2.0),
-        z: pos.z + fwdZ * (halfL + 2.0),
-        dx: fwdX,
-        dz: fwdZ,
-      },
+    const localCandidates: ReadonlyArray<readonly [number, number]> = [
+      [halfW + 2.0, 0],
+      [-(halfW + 2.0), 0],
+      [0, -(halfL + 2.1)],
+      [0, halfL + 2.1],
     ];
 
-    const playerRadius = 0.44;
-    for (const c of candidates) {
-      if (this.collisionWorld.isPointClear(c.x, c.z, playerRadius, this.vehicle.config.id)) {
-        const groundY = this.collisionWorld.getGroundHeight(c.x, c.z);
+    const playerRadius = 0.46;
+    for (let i = 0; i < localCandidates.length; i += 1) {
+      const [lx, lz] = localCandidates[i];
+      this.localExitScratch.set(lx, 0, lz);
+      this.vehicle.root.localToWorld(this.localExitScratch);
+      const cx = this.localExitScratch.x;
+      const cz = this.localExitScratch.z;
+      if (this.collisionWorld.isPointClear(cx, cz, playerRadius, this.vehicle.config.id)) {
+        const dxRaw = cx - ox;
+        const dzRaw = cz - oz;
+        const dLen = Math.max(1e-4, Math.hypot(dxRaw, dzRaw));
+        const dx = dxRaw / dLen;
+        const dz = dzRaw / dLen;
+        const groundY = this.collisionWorld.getGroundHeight(cx, cz);
         return {
-          x: c.x,
+          x: cx,
           y: groundY,
-          z: c.z,
-          yaw: Math.atan2(c.dx, c.dz),
-          dirX: c.dx,
-          dirZ: c.dz,
+          z: cz,
+          yaw: Math.atan2(dx, dz),
+          dirX: dx,
+          dirZ: dz,
         };
       }
     }
 
     const fb = this.computeExitTransform();
+    const dxRaw = fb.x - ox;
+    const dzRaw = fb.z - oz;
+    const dLen = Math.max(1e-4, Math.hypot(dxRaw, dzRaw));
     return {
       ...fb,
-      dirX: leftX,
-      dirZ: leftZ,
+      dirX: dxRaw / dLen,
+      dirZ: dzRaw / dLen,
     };
   }
 
@@ -1079,8 +1090,13 @@ export class VehicleController {
       this.vehicle.setLeanRoll(this.leanRoll);
     }
 
-    // 7. 車輪回転・前輪ステアリング・車内ハンドルのビジュアル反映
+    // 7. 車輪回転・前輪ステアリング・車内ハンドル・ブレーキ灯のビジュアル反映
     this.vehicle.setSteerAngle(this.steerAngle);
+    const isBrakingNow =
+      this.isOccupied &&
+      !isBurning &&
+      (activeInput.handbrake || (brake > 0.08 && this.speed >= -0.05));
+    this.vehicle.setBrakeLight(isBrakingNow);
     if (Math.abs(this.speed) > 0.005) {
       const deltaSpin = (this.speed * clampedDt) / this.wheelRadius;
       this.vehicle.addWheelSpin(deltaSpin);

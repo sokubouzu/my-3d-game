@@ -23,6 +23,7 @@ export interface TouchControlsProps {
   controlMode: ControlMode;
   canEnterVehicle: boolean;
   canExitVehicle: boolean;
+  activeVehicleName: string | null;
   activeVehicleType: VehicleType | null;
   activeVehicleDamageImmune: boolean;
   nearbyVehicleName: string | null;
@@ -84,6 +85,7 @@ export function TouchControls({
   controlMode,
   canEnterVehicle,
   canExitVehicle,
+  activeVehicleName,
   activeVehicleType,
   activeVehicleDamageImmune,
   nearbyVehicleName,
@@ -978,10 +980,15 @@ export function TouchControls({
               }`}
               aria-label={
                 hideDurabilityGauge
-                  ? `Speedometer ${vehicleSpeedKmh} km/h`
-                  : `Speedometer ${vehicleSpeedKmh} km/h, Vehicle durability ${vehicleHp}%`
+                  ? `${activeVehicleName ?? 'Vehicle'} Speedometer ${vehicleSpeedKmh} km/h`
+                  : `${activeVehicleName ?? 'Vehicle'} Speedometer ${vehicleSpeedKmh} km/h, Vehicle durability ${vehicleHp}%`
               }
             >
+              {activeVehicleName && (
+                <div className="drive-vehicle-name" title={activeVehicleName}>
+                  {activeVehicleName}
+                </div>
+              )}
               <div className="drive-speedometer-row">
                 <span
                   className={`drive-gear drive-gear-${vehicleGear.toLowerCase()}`}

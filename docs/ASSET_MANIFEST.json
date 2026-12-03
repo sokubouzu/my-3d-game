@@ -1,21 +1,21 @@
 {
-  "schemaVersion": "1.32.0",
-  "taskId": "5-NPC1",
+  "schemaVersion": "1.33.0",
+  "taskId": "5-VEH1",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
-    "totalAssets": 73,
-    "approvedCount": 50,
+    "totalAssets": 77,
+    "approvedCount": 54,
     "holdCount": 23,
     "dracoCompressedCount": 25,
     "byCategory": {
       "characters": 8,
       "buildings": 29,
-      "vehicles": 13,
+      "vehicles": 17,
       "props": 15,
       "pedestrians": 8
     },
-    "placedApprovedCount": 35,
-    "placedInstanceCount": 49,
+    "placedApprovedCount": 39,
+    "placedInstanceCount": 55,
     "g2EnhancedAssetCount": 5,
     "g2bVegetationEnhancements": {
       "route": "Offline fallback (Poly Haven API unreachable in VM; gardening._park._landscape.13.glb verified unsuitable as merged 17.8m hedge slab) -> Rescued GLB Grass + Procedural High-Res Multi-Layer Alpha Leaf Card Trees & PBR Lawn",
@@ -1466,6 +1466,88 @@
       "castShadowAdded": 0,
       "maxTexturePx": 512,
       "verificationRank": "B (リモートCIビルド検証対象 / iPad Air 第5世代実機未検証)"
+    },
+    "newVehicles5Veh1": {
+      "drivableVehiclesAdded": 4,
+      "drivableVehiclesTotal": 10,
+      "aiTrafficBusesAdded": 2,
+      "aiTrafficVehiclesTotal": 6,
+      "sharedTemplateCacheModule": "src/vehicle/vehicleAssetCache.ts",
+      "sharedGroundAoDecalTexturePx": 128,
+      "sharedGroundAoDecalVramMB": 0.08,
+      "castShadowAdded": 0,
+      "supercarPbrConvertedFromSpecularGlossiness": true,
+      "vehicles": [
+        {
+          "id": "veh_city_bus_station",
+          "displayName": "路線バス",
+          "path": "public/assets/vehicles/city_bus_-_rigged__-5236.glb",
+          "normalizedSizeMeters": {
+            "w": 2.42,
+            "h": 3.04,
+            "l": 10.2
+          },
+          "forwardCorrectionYRad": 3.141593,
+          "placementXZ": [
+            17.4,
+            104.0
+          ],
+          "aiInstances": 2,
+          "aiRoutes": [
+            "BUS_W_IN -> Central Signal -> North Outer Ring CCW",
+            "BUS_CW_S -> Outer Ring Boulevard CW"
+          ],
+          "sharedWithAiTraffic": true
+        },
+        {
+          "id": "veh_tourist_bus_station",
+          "displayName": "観光バス",
+          "path": "public/assets/vehicles/hcr_tourist_bus.glb",
+          "normalizedSizeMeters": {
+            "w": 2.45,
+            "h": 3.36,
+            "l": 8.6
+          },
+          "forwardCorrectionYRad": 0,
+          "placementXZ": [
+            -17.4,
+            104.0
+          ],
+          "aiInstances": 0
+        },
+        {
+          "id": "veh_supercar_v12_goblin",
+          "displayName": "スーパーカー",
+          "path": "public/assets/vehicles/fictional_supercar_-_v12_goblin.glb",
+          "normalizedSizeMeters": {
+            "w": 2.03,
+            "h": 1.17,
+            "l": 4.6
+          },
+          "forwardCorrectionYRad": 3.141593,
+          "placementXZ": [
+            -4.35,
+            18.5
+          ],
+          "aiInstances": 0
+        },
+        {
+          "id": "veh_classic_vairogs",
+          "displayName": "クラシックカー",
+          "path": "public/assets/vehicles/free_193839_vairogs_v.2_new_version.glb",
+          "normalizedSizeMeters": {
+            "w": 1.81,
+            "h": 1.62,
+            "l": 4.6
+          },
+          "forwardCorrectionYRad": 0,
+          "placementXZ": [
+            4.35,
+            -102.0
+          ],
+          "aiInstances": 0
+        }
+      ]
     }
   },
   "assets": {
@@ -4738,6 +4820,203 @@
         "verification": {
           "rank": "B",
           "note": "PHASE 5-F1 事前最適化・4方向オフスクリーン視覚確認・配置コード統合済み（状態B）：草原ジオラマ＆キックスタンド除去・EXT_mesh_gpu_instancing展開・meshoptimizer Decimate（370,527→24,333 Tris, -93.4% / 1.14MB→611.6KB）・実寸1.76m＆Y=0接地＆5ノード分離。公園(46.8,-100.3)と駅前(-25.8,100.6)の2箇所へ無敵運転可能自転車として配置。実ブラウザ表示（状態C）以降は未検証。"
+        }
+      },
+      {
+        "id": "city_bus_-_rigged__-5236",
+        "category": "vehicles",
+        "path": "public/assets/vehicles/city_bus_-_rigged__-5236.glb",
+        "format": "glb",
+        "fileSizeBytes": 3867620,
+        "title": "City Bus - rigged | РоАЗ-5236",
+        "author": "Yo.Ri (https://sketchfab.com/grox777)",
+        "license": "CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+        "source": "https://sketchfab.com/3d-models/city-bus-rigged-5236-36646fcf41da498ca24a02f4b6fb1d95",
+        "placementStatus": "approved",
+        "g1Category": "A",
+        "hasDracoCompression": false,
+        "extensionsUsed": [
+          "KHR_materials_emissive_strength",
+          "KHR_materials_specular",
+          "KHR_materials_transmission"
+        ],
+        "geometry": {
+          "vertices": 5488,
+          "triangles": 5561,
+          "bboxDimensionsMeters": {
+            "x": 2.42,
+            "y": 3.04,
+            "z": 10.2,
+            "min": [
+              -1.21,
+              0,
+              -5.1
+            ],
+            "max": [
+              1.21,
+              3.04,
+              5.1
+            ]
+          }
+        },
+        "textures": {
+          "imageCount": 8,
+          "maxTexturePx": 1024,
+          "resolutions": [
+            "512x512",
+            "1024x1024"
+          ]
+        },
+        "animationCount": 0,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-VEH1 導入（状態B）：ShadowPlane除外・-Z→+Z回転補正(Math.PI)・実寸10.20m×2.42m×3.04m・Y=0接地・独立4輪(Wheel_FL/FR/RL/RR)回転＆操舵対応・transmission無効化＆BLEND depthWrite補正。駅前ロータリー東側(17.4, 104.0)へ運転用1台配置＋大通り＆外周大通りAIバス2台とテンプレート共有（追加VRAM 0・castShadow 0）。"
+        }
+      },
+      {
+        "id": "hcr_tourist_bus",
+        "category": "vehicles",
+        "path": "public/assets/vehicles/hcr_tourist_bus.glb",
+        "format": "glb",
+        "fileSizeBytes": 1651740,
+        "title": "HCR Tourist Bus",
+        "author": "oakar258 (https://sketchfab.com/oakar258)",
+        "license": "CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+        "source": "https://sketchfab.com/3d-models/hcr-tourist-bus-cc460912bb194c7cad0a80c21cff0050",
+        "placementStatus": "approved",
+        "g1Category": "A",
+        "hasDracoCompression": false,
+        "extensionsUsed": [
+          "KHR_materials_transmission"
+        ],
+        "geometry": {
+          "vertices": 36820,
+          "triangles": 38435,
+          "bboxDimensionsMeters": {
+            "x": 2.45,
+            "y": 3.36,
+            "z": 8.6,
+            "min": [
+              -1.225,
+              0,
+              -4.3
+            ],
+            "max": [
+              1.225,
+              3.36,
+              4.3
+            ]
+          }
+        },
+        "textures": {
+          "imageCount": 5,
+          "maxTexturePx": 1024,
+          "resolutions": [
+            "512x512",
+            "1024x1024"
+          ]
+        },
+        "animationCount": 0,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-VEH1 導入（状態B）：+Z正面・実寸8.60m×2.45m×3.36m・Y=0接地・独立4輪(HCR_TBus_FL/FR/RL/RR_Wheel)真円補正付き回転＆操舵・ステアリング連動・ガラスtransmission無効化。駅前ロータリー西側(-17.4, 104.0)へ運転用1台配置（castShadow 0）。"
+        }
+      },
+      {
+        "id": "fictional_supercar_-_v12_goblin",
+        "category": "vehicles",
+        "path": "public/assets/vehicles/fictional_supercar_-_v12_goblin.glb",
+        "format": "glb",
+        "fileSizeBytes": 5220244,
+        "title": "Fictional supercar - V12 Goblin",
+        "author": "ollitei (https://sketchfab.com/ollitei)",
+        "license": "CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+        "source": "https://sketchfab.com/3d-models/fictional-supercar-v12-goblin-0a20e49ad5774d778567cb5c3f345786",
+        "placementStatus": "approved",
+        "g1Category": "A",
+        "hasDracoCompression": false,
+        "extensionsUsed": [],
+        "geometry": {
+          "vertices": 60240,
+          "triangles": 86623,
+          "bboxDimensionsMeters": {
+            "x": 2.03,
+            "y": 1.17,
+            "z": 4.6,
+            "min": [
+              -1.015,
+              0,
+              -2.3
+            ],
+            "max": [
+              1.015,
+              1.17,
+              2.3
+            ]
+          }
+        },
+        "textures": {
+          "imageCount": 12,
+          "maxTexturePx": 1024,
+          "resolutions": [
+            "512x512",
+            "1024x512"
+          ]
+        },
+        "animationCount": 0,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-VEH1 導入（状態B）：Three.js 0.170 非対応の KHR_materials_pbrSpecularGlossiness を Khronos 準拠の標準 pbrMetallicRoughness へ変換済み。car_shadow除外・約1/40スケール＆-Z正面(Math.PI)を4.60m×2.03m×1.17m・Y=0接地へ正規化・独立4輪＋ブレーキキャリパー連動。中央南大通り西側路肩(-4.35, 18.5)へ街全体1台限定配置（AI量産なし・castShadow 0）。"
+        }
+      },
+      {
+        "id": "free_193839_vairogs_v.2_new_version",
+        "category": "vehicles",
+        "path": "public/assets/vehicles/free_193839_vairogs_v.2_new_version.glb",
+        "format": "glb",
+        "fileSizeBytes": 6487504,
+        "title": "FREE 1938/39 Vairogs v.2 (new version)",
+        "author": "Libau Media (https://sketchfab.com/robinmikart)",
+        "license": "CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+        "source": "https://sketchfab.com/3d-models/free-193839-vairogs-v2-new-version-e3a9b187643c4bbb84c485b1dd2a53a3",
+        "placementStatus": "approved",
+        "g1Category": "A",
+        "hasDracoCompression": false,
+        "extensionsUsed": [
+          "EXT_texture_webp",
+          "KHR_materials_transmission"
+        ],
+        "geometry": {
+          "vertices": 54900,
+          "triangles": 79324,
+          "bboxDimensionsMeters": {
+            "x": 1.81,
+            "y": 1.62,
+            "z": 4.6,
+            "min": [
+              -0.905,
+              0,
+              -2.3
+            ],
+            "max": [
+              0.905,
+              1.62,
+              2.3
+            ]
+          }
+        },
+        "textures": {
+          "imageCount": 23,
+          "maxTexturePx": 1024,
+          "resolutions": [
+            "512x512",
+            "1024x1024"
+          ]
+        },
+        "animationCount": 0,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-VEH1 導入（状態B）：+Z正面・実寸4.60m×1.81m×1.62m・Y=0接地・前輪初期ステア角(+22.0°)を initialYawCorrection=-0.3837 rad で完全直進補正・独立4輪回転＆操舵＋ベークライトハンドル連動・前後レンズtransmission無効化＆発光同期。さくら中央公園西入口路肩(4.35, -102.0)へ街全体1台限定配置（AI量産なし・castShadow 0）。"
         }
       }
     ],

@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import { getGltfLoader } from '../engine/loaders';
+import {
+  cloneSharedVehicleScene,
+  loadSharedVehicleTemplate,
+} from '../vehicle/vehicleAssetCache';
 import {
   computeObbObbSeparation,
   type CollisionWorld,
@@ -21,8 +24,8 @@ export interface TrafficStatus {
 }
 
 /**
- * 3-A / 3-B: 街区の AI 交通車両（4台）のロード・自動走行・信号停止・衝突回避・OBB分離・破棄を統括するマネージャー。
- * - 同一 GLB は URL ごとに1回だけロードして clone(true) することで M1 iPad Air のメモリを最適化。
+ * 3-A / 3-B / 5-VEH1: 街区の AI 交通車両（乗用車4台＋路線バス2台）のロード・自動走行・信号停止・衝突回避・OBB分離・破棄を統括するマネージャー。
+ * - プレイヤー車両と共通の vehicleAssetCache を参照し、同一 GLB のジオメトリ・テクスチャを完全共有（VRAM 浪費ゼロ）。
  */
 export class TrafficManager {
   private readonly scene: THREE.Scene;
@@ -33,8 +36,6 @@ export class TrafficManager {
   private readonly onStatusChange?: (status: TrafficStatus) => void;
   private readonly onVehicleLoaded?: (root: THREE.Object3D) => void;
 
-  private readonly templateCache = new Map<string, THREE.Object3D>();
-  private readonly loadingPromises = new Map<string, Promise<THREE.Object3D>>();
   private readonly vehicles: TrafficVehicle[] = [];
   private readonly obstacleBuffer: TrafficObstacle[] = [];
   private readonly playerObstacle: TrafficObstacle = {
@@ -122,30 +123,14 @@ export class TrafficManager {
     }
   }
 
-  private loadTemplate(url: string): Promise<THREE.Object3D> {
-    const cached = this.templateCache.get(url);
-    if (cached) return Promise.resolve(cached);
-
-    const inflight = this.loadingPromises.get(url);
-    if (inflight) return inflight;
-
-    const gltfLoader = getGltfLoader();
-    const promise = gltfLoader.loadAsync(url).then((gltf) => {
-      this.templateCache.set(url, gltf.scene);
-      this.loadingPromises.delete(url);
-      return gltf.scene;
-    });
-    this.loadingPromises.set(url, promise);
-    return promise;
-  }
-
   private startLoadingAll(): void {
     this.emitStatus();
     this.configs.forEach((config, index) => {
-      this.loadTemplate(config.url)
-        .then((template) => {
+      loadSharedVehicleTemplate(config.url)
+        .then((templateEntry) => {
           if (this.isDisposed) return;
-          const cloned = template.clone(true);
+          // ジオメトリ・テクスチャ・マテリアルを共有テンプレートから安全複製（SkinnedMesh は SkeletonUtils.clone）
+          const cloned = cloneSharedVehicleScene(templateEntry, false);
           const vehicle = new TrafficVehicle(
             config,
             index,
@@ -275,46 +260,5 @@ export class TrafficManager {
       this.scene.remove(tv.root);
     }
     this.vehicles.length = 0;
-
-    // テンプレート共有ジオメトリ・マテリアル・テクスチャを1回ずつ破棄
-    const disposedGeometries = new Set<THREE.BufferGeometry>();
-    const disposedMaterials = new Set<THREE.Material>();
-    const disposedTextures = new Set<THREE.Texture>();
-
-    for (const template of this.templateCache.values()) {
-      template.traverse((obj) => {
-        if (!(obj instanceof THREE.Mesh)) return;
-        if (obj.geometry && !disposedGeometries.has(obj.geometry)) {
-          disposedGeometries.add(obj.geometry);
-          obj.geometry.dispose();
-        }
-        const mats = Array.isArray(obj.material)
-          ? obj.material
-          : [obj.material];
-        for (const mat of mats) {
-          if (!mat || disposedMaterials.has(mat)) continue;
-          disposedMaterials.add(mat);
-          const stdMat = mat as THREE.MeshStandardMaterial;
-          const maps: Array<THREE.Texture | null | undefined> = [
-            stdMat.map,
-            stdMat.normalMap,
-            stdMat.roughnessMap,
-            stdMat.metalnessMap,
-            stdMat.emissiveMap,
-            stdMat.aoMap,
-            stdMat.alphaMap,
-          ];
-          for (const tex of maps) {
-            if (tex && !disposedTextures.has(tex)) {
-              disposedTextures.add(tex);
-              tex.dispose();
-            }
-          }
-          mat.dispose();
-        }
-      });
-    }
-    this.templateCache.clear();
-    this.loadingPromises.clear();
   }
 }

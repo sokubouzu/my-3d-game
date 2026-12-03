@@ -1,4 +1,6 @@
+import type { VehicleMaterialSanitizeProfile } from '../vehicle/vehicleAssetCache';
 import type { WheelNodeBinding, WheelSlot } from '../vehicle/vehicleConfig';
+import type { VehicleLightLayout } from '../vehicle/vehicleLights';
 
 export interface TrafficVehicleConfig {
   /** コライダー・識別用固有 ID */
@@ -29,6 +31,18 @@ export interface TrafficVehicleConfig {
   castShadow: boolean;
   /** 4輪の独立ノード定義 */
   wheels: Record<WheelSlot, WheelNodeBinding>;
+  /** PHASE 5-VEH1: BBox 計測前に除外する不要ノード名（GLB内蔵影プレーン等） */
+  excludeNodeNames?: readonly string[];
+  /** PHASE 5-VEH1: 全長正規化後の幅・高さ微調整倍率（独立車輪は真円補正） */
+  scaleMultiplier?: { x: number; y: number; z: number };
+  /** PHASE 5-VEH1: ミラー張り出し除外用の実車体幅 (m) */
+  colliderWidthOverride?: number;
+  /** PHASE 5-VEH1: 車体実効高さ (m) */
+  bodyHeightOverrideMeters?: number;
+  /** PHASE 5-VEH1: マテリアル正規化プロファイル */
+  materialSanitizeProfile?: VehicleMaterialSanitizeProfile;
+  /** PHASE 5-VEH1: ヘッドライト・テールランプ配置レイアウト */
+  lightLayout?: VehicleLightLayout;
 }
 
 const INNOVA_WHEELS: Record<WheelSlot, WheelNodeBinding> = {
@@ -77,11 +91,50 @@ const THUNDERBOLT_WHEELS: Record<WheelSlot, WheelNodeBinding> = {
   },
 };
 
+const CITY_BUS_WHEELS: Record<WheelSlot, WheelNodeBinding> = {
+  frontLeft: {
+    spinNodeNames: ['Wheel_FL'],
+    steerOnlyNodeNames: [],
+    steerable: true,
+  },
+  frontRight: {
+    spinNodeNames: ['Wheel_FR'],
+    steerOnlyNodeNames: [],
+    steerable: true,
+  },
+  rearLeft: {
+    spinNodeNames: ['Wheel_RL'],
+    steerOnlyNodeNames: [],
+    steerable: false,
+  },
+  rearRight: {
+    spinNodeNames: ['Wheel_RR'],
+    steerOnlyNodeNames: [],
+    steerable: false,
+  },
+};
+
+const CITY_BUS_LIGHT_LAYOUT: VehicleLightLayout = {
+  frontShape: 'box',
+  frontOffset: { x: 0.86, y: 0.84, z: 5.02 },
+  frontSize: { width: 0.28, height: 0.14, depth: 0.04 },
+  frontHaloOffsetZ: 0.12,
+  frontHaloScale: [1.15, 0.86],
+  rearOffset: { x: 0.88, y: 0.96, z: -5.02 },
+  rearSize: { width: 0.24, height: 0.22, depth: 0.04 },
+  rearHaloOffsetZ: -0.1,
+  rearHaloScale: [0.95, 0.72],
+  hideMeshWhenOff: true,
+  nativeFrontMaterialNames: ['RoAZ_5236'],
+};
+
 /**
- * 3-A: 承認済み実車 GLB を用いた 4 台の一般 AI 交通車両定義。
- * - Toyota Kijang Innova 2.0 G × 2台 + Thunderbolt 96 Interceptor × 2台
- * - 全車 4 輪独立回転＆前輪ステアリング対応、約 32〜38 km/h で左側通行自動走行。
- * - 同一 GLB はテンプレートキャッシュからクローンし、M1 iPad Air のメモリ消費を抑制。
+ * 3-A / 5-VEH1: 承認済み実車 GLB を用いた 6 台の一般 AI 交通車両定義。
+ * - 既存4台: Toyota Kijang Innova 2.0 G × 2台 + Thunderbolt 96 Interceptor × 2台（変更なし）
+ * - PHASE 5-VEH1 追加2台: 超軽量路線バス City Bus（5,561 tris）× 2台
+ *   （プレイヤー用路線バスと同一 GLB テンプレート・テクスチャを完全共有し追加 VRAM 0・castShadow 0）
+ *   1) 大通り信号交差点 ↔ 北外周公園ルート（左側通行・信号停止・車間維持）
+ *   2) 外周環状大通り・駅前南〜西新都心〜公園〜東商店街ループ
  */
 export const TRAFFIC_VEHICLE_CONFIGS: readonly TrafficVehicleConfig[] = [
   {
@@ -147,5 +200,49 @@ export const TRAFFIC_VEHICLE_CONFIGS: readonly TrafficVehicleConfig[] = [
     placeholderDimensions: { width: 1.95, height: 1.5, length: 4.7 },
     castShadow: false,
     wheels: THUNDERBOLT_WHEELS,
+  },
+  {
+    id: 'traffic_ai_city_bus_main',
+    assetId: 'city_bus_-_rigged__-5236',
+    displayName: '路線バス AI #1（大通り循環）',
+    url: './assets/vehicles/city_bus_-_rigged__-5236.glb',
+    targetLengthMeters: 10.2,
+    modelForwardCorrectionY: Math.PI,
+    scaleMultiplier: { x: 1.04, y: 1.21, z: 1.0 },
+    colliderWidthOverride: 2.42,
+    bodyHeightOverrideMeters: 3.04,
+    excludeNodeNames: ['ShadowPlane', 'ShadowPlane_RoAZ_5236_Shadow_0'],
+    materialSanitizeProfile: 'city_bus',
+    lightLayout: CITY_BUS_LIGHT_LAYOUT,
+    cruiseSpeedMs: 8.1, // ~29 km/h
+    startSegmentId: 'BUS_W_IN',
+    startDistance: 20.0, // x = -96, z = -1.65 (既存 Innova から十分な車間を確保)
+    turnPattern: [0],
+    colliderShrink: 0.94,
+    placeholderDimensions: { width: 2.42, height: 3.04, length: 10.2 },
+    castShadow: false,
+    wheels: CITY_BUS_WHEELS,
+  },
+  {
+    id: 'traffic_ai_city_bus_ring',
+    assetId: 'city_bus_-_rigged__-5236',
+    displayName: '路線バス AI #2（駅前・外周大通り）',
+    url: './assets/vehicles/city_bus_-_rigged__-5236.glb',
+    targetLengthMeters: 10.2,
+    modelForwardCorrectionY: Math.PI,
+    scaleMultiplier: { x: 1.04, y: 1.21, z: 1.0 },
+    colliderWidthOverride: 2.42,
+    bodyHeightOverrideMeters: 3.04,
+    excludeNodeNames: ['ShadowPlane', 'ShadowPlane_RoAZ_5236_Shadow_0'],
+    materialSanitizeProfile: 'city_bus',
+    lightLayout: CITY_BUS_LIGHT_LAYOUT,
+    cruiseSpeedMs: 9.0, // ~32 km/h
+    startSegmentId: 'BUS_CW_S',
+    startDistance: 52.0, // x = +40, z = +137.5 (駅前南大通りを西進)
+    turnPattern: [0],
+    colliderShrink: 0.94,
+    placeholderDimensions: { width: 2.42, height: 3.04, length: 10.2 },
+    castShadow: false,
+    wheels: CITY_BUS_WHEELS,
   },
 ];

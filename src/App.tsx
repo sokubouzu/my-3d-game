@@ -362,6 +362,7 @@ export function App() {
         controlMode={status.controlMode}
         canEnterVehicle={status.canEnterVehicle}
         canExitVehicle={status.canExitVehicle}
+        activeVehicleName={status.activeVehicleName}
         activeVehicleType={status.activeVehicleType}
         activeVehicleDamageImmune={status.activeVehicleDamageImmune}
         nearbyVehicleName={status.nearbyVehicleName}
@@ -1009,7 +1010,7 @@ export function App() {
         </>
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-NPC1
+        BUILD: 5-VEH1
       </div>
     </div>
   );

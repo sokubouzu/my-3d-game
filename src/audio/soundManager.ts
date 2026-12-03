@@ -1089,9 +1089,14 @@ export class SoundManager {
   }
 
   /**
-   * PHASE 5-F2: 車・バイクのリアルなクラクション音（歩行者・ハトへの合図連動）。
+   * PHASE 5-F2 / 5-VEH1: 車種別のリアルなクラクション音（歩行者・ハトへの合図連動）。
+   * - bus: 低音の重厚なエアーホーン (220Hz + 277Hz)
+   * - supercar / sports: 高音のキレのあるデュアルホーン (523Hz + 659Hz)
+   * - classic: 温かみのあるクラシックデュアルホーン (330Hz + 415Hz)
+   * - bike: 単音ホーン (485Hz)
+   * - standard: 日本車標準デュアルホーン (400Hz + 505Hz)
    */
-  public playCarHorn(isBike = false): void {
+  public playCarHorn(profileOrIsBike: VehicleAudioProfile | boolean = false): void {
     if (
       !this.ctx ||
       this.ctx.state !== 'running' ||
@@ -1111,19 +1116,56 @@ export class SoundManager {
     const now = ctx.currentTime;
     const master = this.masterGain;
 
-    // 日本車標準のデュアルホーン (400Hz + 505Hz) / バイク単音ホーン (485Hz)
-    const freqs = isBike ? [485] : [400, 505];
-    const dur = isBike ? 0.2 : 0.26;
+    const profile: VehicleAudioProfile =
+      typeof profileOrIsBike === 'boolean'
+        ? profileOrIsBike
+          ? 'bike'
+          : 'standard'
+        : profileOrIsBike;
+
+    let freqs: readonly number[];
+    let dur: number;
+    let bandpassHz: number;
+    let peakGain: number;
+    let oscType: OscillatorType = 'sawtooth';
+
+    if (profile === 'bus') {
+      freqs = [220, 277.2];
+      dur = 0.38;
+      bandpassHz = 560;
+      peakGain = 0.27;
+    } else if (profile === 'supercar' || profile === 'sports') {
+      freqs = [523.25, 659.25];
+      dur = 0.24;
+      bandpassHz = 1420;
+      peakGain = 0.23;
+    } else if (profile === 'classic') {
+      freqs = [330, 415.3];
+      dur = 0.31;
+      bandpassHz = 820;
+      peakGain = 0.24;
+      oscType = 'triangle';
+    } else if (profile === 'bike') {
+      freqs = [485];
+      dur = 0.2;
+      bandpassHz = 1150;
+      peakGain = 0.24;
+    } else {
+      freqs = [400, 505];
+      dur = 0.26;
+      bandpassHz = 940;
+      peakGain = 0.22;
+    }
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(isBike ? 1150 : 940, now);
-    filter.Q.setValueAtTime(1.15, now);
+    filter.frequency.setValueAtTime(bandpassHz, now);
+    filter.Q.setValueAtTime(profile === 'bus' ? 0.95 : 1.15, now);
 
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(isBike ? 0.24 : 0.22, now + 0.012);
-    g.gain.setValueAtTime(isBike ? 0.22 : 0.2, now + dur - 0.045);
+    g.gain.linearRampToValueAtTime(peakGain, now + 0.014);
+    g.gain.setValueAtTime(peakGain * 0.9, now + dur - 0.05);
     g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
 
     filter.connect(g);
@@ -1131,7 +1173,7 @@ export class SoundManager {
 
     for (const hz of freqs) {
       const osc = ctx.createOscillator();
-      osc.type = 'sawtooth';
+      osc.type = oscType;
       osc.frequency.setValueAtTime(hz, now);
       osc.connect(filter);
       osc.start(now);

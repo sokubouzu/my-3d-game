@@ -99,11 +99,11 @@ function strokeRoundedRectPath(
 
 function createEmptySnapshot(): MinimapSnapshot {
   const drivableVehicles: MinimapVehiclePoint[] = [];
-  for (let i = 0; i < 8; i += 1) {
+  for (let i = 0; i < 16; i += 1) {
     drivableVehicles.push({ id: '', x: 0, z: 0, yaw: 0, isActive: false });
   }
   const trafficVehicles: MinimapVehiclePoint[] = [];
-  for (let i = 0; i < 8; i += 1) {
+  for (let i = 0; i < 12; i += 1) {
     trafficVehicles.push({ id: '', x: 0, z: 0, yaw: 0, isActive: false });
   }
   const policeVehicles: MinimapVehiclePoint[] = [];

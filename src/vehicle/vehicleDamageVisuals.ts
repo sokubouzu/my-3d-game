@@ -21,6 +21,8 @@ interface DeformableMeshRecord {
   /** 頂点ごとの変位ウェイト（ガラス・底面足回りを抑える） */
   vertexWeightScale: number;
   isDeformed: boolean;
+  /** PHASE 5-VEH1: 共有テンプレートジオメトリを初回凹み時のみ Copy-on-Write クローン済みか */
+  ownsGeometry: boolean;
 }
 
 interface TrackedDamageMaterial {
@@ -239,22 +241,21 @@ export class VehicleDamageVisualController {
         }
       }
 
-      // 車輪ノードまたは無敵車両（自転車等）はデフォーム除外（回転ガタつき防止＆VRAM/CPU節約）
-      if (this.damageImmune || wheelNodeSet.has(obj)) return;
-
-      let geo = obj.geometry;
-      if (!(geo instanceof THREE.BufferGeometry)) return;
-      const posAttrRaw = geo.getAttribute('position');
-      if (!(posAttrRaw instanceof THREE.BufferAttribute)) return;
-
-      // 他メッシュとジオメトリを共有している場合は安全のためクローン
-      if (seenGeometries.has(geo)) {
-        geo = geo.clone();
-        obj.geometry = geo;
+      // 車輪ノード・無敵車両（自転車等）・SkinnedMesh（路線バス骨格ボディ）は頂点デフォーム除外
+      if (
+        this.damageImmune ||
+        wheelNodeSet.has(obj) ||
+        obj instanceof THREE.SkinnedMesh
+      ) {
+        return;
       }
+
+      const geo = obj.geometry;
+      if (!(geo instanceof THREE.BufferGeometry)) return;
+      const posAttr = geo.getAttribute('position');
+      if (!(posAttr instanceof THREE.BufferAttribute)) return;
       seenGeometries.add(geo);
 
-      const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
       const normAttrRaw = geo.getAttribute('normal');
       const normAttr =
         normAttrRaw instanceof THREE.BufferAttribute ? normAttrRaw : null;
@@ -293,6 +294,7 @@ export class VehicleDamageVisualController {
         bodyToMeshLinear,
         vertexWeightScale: hasGlassMat ? 0.35 : 1.0,
         isDeformed: false,
+        ownsGeometry: false,
       });
     });
 
@@ -383,8 +385,8 @@ export class VehicleDamageVisualController {
       const bPos = rec.bodyPositions;
       const bDisp = rec.bodyDisplacements;
       const orig = rec.originalPositions;
-      const arr = rec.posAttr.array as Float32Array;
       const count = rec.posAttr.count;
+      let arr = rec.posAttr.array as Float32Array;
       let touched = false;
 
       for (let i = 0; i < count; i += 1) {
@@ -401,6 +403,18 @@ export class VehicleDamageVisualController {
         const dz = bz - localPointZ;
         const distSq = dx * dx + dy * dy + dz * dz;
         if (distSq >= radiusSq) continue;
+
+        // 初回凹み時のみ Copy-on-Write クローンし、共有テンプレート／AI車両ジオメトリを完全保護
+        if (!rec.ownsGeometry) {
+          const clonedGeo = rec.geometry.clone();
+          rec.mesh.geometry = clonedGeo;
+          rec.geometry = clonedGeo;
+          rec.posAttr = clonedGeo.getAttribute('position') as THREE.BufferAttribute;
+          const nextNorm = clonedGeo.getAttribute('normal');
+          rec.normAttr = nextNorm instanceof THREE.BufferAttribute ? nextNorm : null;
+          rec.ownsGeometry = true;
+          arr = rec.posAttr.array as Float32Array;
+        }
 
         const dist = Math.sqrt(distSq);
         const falloff = 0.5 + 0.5 * Math.cos((Math.PI * dist) / dentRadius);
@@ -764,6 +778,12 @@ export class VehicleDamageVisualController {
     this.scuffPatches.length = 0;
     if (!this.damageImmune) {
       releaseScuffTexture();
+    }
+    for (let i = 0; i < this.deformables.length; i += 1) {
+      const rec = this.deformables[i];
+      if (rec.ownsGeometry) {
+        rec.geometry.dispose();
+      }
     }
     this.deformables.length = 0;
     this.trackedMaterials.length = 0;

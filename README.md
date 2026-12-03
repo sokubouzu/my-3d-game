@@ -65,4 +65,8 @@ iPad Air 第5世代（Apple M1 / 8GB RAM）での実プレイをターゲット�
 | Talking On Phone / Ch46 (Mixamo NPC) | https://www.mixamo.com/ | Adobe Mixamo（ユーザー正規取得） | `public/assets/characters/npc/Talking_On_Phone.glb` |
 | Ch42 (Mixamo NPC) | https://www.mixamo.com/ | Adobe Mixamo（ユーザー正規取得） | `public/assets/characters/npc/Ch42_nonPBR.glb` |
 | SWAT Police Officer (Mixamo NPC) | https://www.mixamo.com/ | Adobe Mixamo（ユーザー正規取得） | `public/assets/characters/npc/Swat.glb` |
+| City Bus - rigged \| РоАЗ-5236 | https://sketchfab.com/3d-models/city-bus-rigged-5236-36646fcf41da498ca24a02f4b6fb1d95 | Yo.Ri (https://sketchfab.com/grox777) | `public/assets/vehicles/city_bus_-_rigged__-5236.glb` |
+| HCR Tourist Bus | https://sketchfab.com/3d-models/hcr-tourist-bus-cc460912bb194c7cad0a80c21cff0050 | oakar258 (https://sketchfab.com/oakar258) | `public/assets/vehicles/hcr_tourist_bus.glb` |
+| Fictional supercar - V12 Goblin | https://sketchfab.com/3d-models/fictional-supercar-v12-goblin-0a20e49ad5774d778567cb5c3f345786 | ollitei (https://sketchfab.com/ollitei) | `public/assets/vehicles/fictional_supercar_-_v12_goblin.glb` |
+| FREE 1938/39 Vairogs v.2 (new version) | https://sketchfab.com/3d-models/free-193839-vairogs-v2-new-version-e3a9b187643c4bbb84c485b1dd2a53a3 | Libau Media (https://sketchfab.com/robinmikart) | `public/assets/vehicles/free_193839_vairogs_v.2_new_version.glb` |
 

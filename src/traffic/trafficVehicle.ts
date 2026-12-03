@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import {
+  computeAccurateModelBox,
+  createVehicleGroundAoDecal,
+  sanitizeVehicleMaterials,
+  type VehicleGroundAoDecal,
+} from '../vehicle/vehicleAssetCache';
 import type { WheelSlot } from '../vehicle/vehicleConfig';
 import {
   createVehicleLightRig,
@@ -63,12 +69,14 @@ function normalizeAngle(rad: number): number {
 
 function getApproachAxis(segmentId: string): TrafficAxis | null {
   if (segmentId === 'N_IN' || segmentId === 'S_IN') return 'NS';
-  if (segmentId === 'W_IN' || segmentId === 'E_IN') return 'EW';
+  if (segmentId === 'W_IN' || segmentId === 'E_IN' || segmentId === 'BUS_W_IN') {
+    return 'EW';
+  }
   return null;
 }
 
 /**
- * 3-A / 3-B: 道路ネットワーク上を日本の左側通行で自動走行する単体 AI 交通車両。
+ * 3-A / 3-B / 5-VEH1: 道路ネットワーク上を日本の左側通行で自動走行する単体 AI 交通車両。
  * - 車輪回転・前輪ステアリング・バンパー先端基準の前方障害物検知・信号サイクル停止
  * - CollisionWorld への OBB コライダー動的同期および接触時 SAT 分離押し戻し対応
  */
@@ -83,6 +91,7 @@ export class TrafficVehicle {
   private readonly wheels: Record<WheelSlot, WheelRig | null>;
   private readonly avgWheelRadius: number;
   private readonly lightRig: VehicleLightRig;
+  private readonly groundAo: VehicleGroundAoDecal;
 
   private currentSegment: RoadSegment;
   private segmentDistance: number;
@@ -125,39 +134,46 @@ export class TrafficVehicle {
     this.segments = segments;
     this.collisionWorld = collisionWorld;
 
-    const anisotropy = Math.min(4, Math.max(1, maxAnisotropy));
-    clonedModel.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
-      obj.castShadow = config.castShadow;
-      obj.receiveShadow = true;
-      const materials = Array.isArray(obj.material)
-        ? obj.material
-        : [obj.material];
-      for (const mat of materials) {
-        if (!mat) continue;
-        const stdMat = mat as THREE.MeshStandardMaterial;
-        if (stdMat.map) stdMat.map.anisotropy = anisotropy;
-        if (stdMat.normalMap) stdMat.normalMap.anisotropy = anisotropy;
-        if (stdMat.roughnessMap) stdMat.roughnessMap.anisotropy = anisotropy;
+    // PHASE 5-VEH1: GLB 内蔵の影プレーン等の不要ノードを BBox 計測前に除外（共有ジオメトリは破棄しない）
+    if (config.excludeNodeNames && config.excludeNodeNames.length > 0) {
+      const excludeSet = new Set(config.excludeNodeNames);
+      const toRemove: THREE.Object3D[] = [];
+      clonedModel.traverse((obj) => {
+        if (excludeSet.has(obj.name)) {
+          toRemove.push(obj);
+        }
+      });
+      for (const target of toRemove) {
+        target.parent?.remove(target);
       }
-    });
+    }
 
-    // 1. スケール正規化・+Z 正面化・Y = 0 厳密接地
+    sanitizeVehicleMaterials(
+      clonedModel,
+      maxAnisotropy,
+      config.castShadow,
+      config.materialSanitizeProfile,
+    );
+
+    // 1. スケール正規化・+Z 正面化・Y = 0 厳密接地（SkinnedMesh のバインドポーズも正確計測）
     clonedModel.position.set(0, 0, 0);
     clonedModel.rotation.set(0, config.modelForwardCorrectionY, 0);
     clonedModel.scale.set(1, 1, 1);
     clonedModel.updateMatrixWorld(true);
 
-    const rawBox = new THREE.Box3().setFromObject(clonedModel);
+    const rawBox = computeAccurateModelBox(clonedModel, new THREE.Box3());
     const rawSize = rawBox.getSize(new THREE.Vector3());
     const rawLength = Math.max(rawSize.x, rawSize.z);
-    const scale =
+    const baseScale =
       rawLength > 0.0001 ? config.targetLengthMeters / rawLength : 1.0;
 
-    clonedModel.scale.setScalar(scale);
+    const mulX = config.scaleMultiplier?.x ?? 1.0;
+    const mulY = config.scaleMultiplier?.y ?? 1.0;
+    const mulZ = config.scaleMultiplier?.z ?? 1.0;
+    clonedModel.scale.set(baseScale * mulX, baseScale * mulY, baseScale * mulZ);
     clonedModel.updateMatrixWorld(true);
 
-    const scaledBox = new THREE.Box3().setFromObject(clonedModel);
+    const scaledBox = computeAccurateModelBox(clonedModel, new THREE.Box3());
     const scaledCenter = scaledBox.getCenter(new THREE.Vector3());
     const scaledSize = scaledBox.getSize(new THREE.Vector3());
 
@@ -174,16 +190,28 @@ export class TrafficVehicle {
     this.root.updateMatrixWorld(true);
 
     this.dimensions = {
-      width: scaledSize.x,
-      height: scaledSize.y,
+      width: config.colliderWidthOverride ?? scaledSize.x,
+      height: config.bodyHeightOverrideMeters ?? scaledSize.y,
       length: scaledSize.z,
     };
 
-    // 3-G: AI 交通車両のヘッドライト・テールランプ発光リグ
-    this.lightRig = createVehicleLightRig('car', this.dimensions);
+    // PHASE 5-VEH1: AI 交通車両にも共有ベイク接地影（AOデカール）を適用し castShadow 0 で浮きを防止
+    this.groundAo = createVehicleGroundAoDecal(
+      this.dimensions.width,
+      this.dimensions.length,
+    );
+    this.root.add(this.groundAo.mesh);
+
+    // 3-G / 5-VEH1: AI 交通車両のヘッドライト・テールランプ発光リグ
+    this.lightRig = createVehicleLightRig(
+      'car',
+      this.dimensions,
+      config.lightLayout,
+      clonedModel,
+    );
     this.root.add(this.lightRig.group);
 
-    // 2. 4輪ピボットリグ構築
+    // 2. 4輪ピボットリグ構築（Y/Z 非等倍スケール時は真円補正付き）
     this.wheels = buildTrafficWheelRig(this.root, clonedModel, config);
     let rSum = 0;
     let rCount = 0;
@@ -232,6 +260,8 @@ export class TrafficVehicle {
   public disposeLights(): void {
     this.root.remove(this.lightRig.group);
     this.lightRig.dispose();
+    this.root.remove(this.groundAo.mesh);
+    this.groundAo.dispose();
   }
 
   public getObstacleSnapshot(): TrafficObstacle {
@@ -519,7 +549,10 @@ export class TrafficVehicle {
     this.currentSteerAngle +=
       (targetSteer - this.currentSteerAngle) * Math.min(1, dt * 9.0);
 
-    // 9. 4輪回転＆前輪ステアリング反映
+    // 9. 4輪回転＆前輪ステアリング＆ブレーキ灯反映
+    this.lightRig.setBraking(
+      emergencyStop || stoppedBySignal || targetSpeed < this.speed - 0.8,
+    );
     const spinDelta = travel / this.avgWheelRadius;
     for (const slot of WHEEL_SLOTS) {
       const w = this.wheels[slot];
@@ -622,6 +655,10 @@ function buildTrafficWheelRig(
     rearRight: null,
   };
 
+  const mulY = config.scaleMultiplier?.y ?? 1.0;
+  const mulZ = config.scaleMultiplier?.z ?? 1.0;
+  const needsWheelCircularize = Math.abs(mulY - mulZ) > 0.005;
+
   for (const slot of WHEEL_SLOTS) {
     const binding = config.wheels[slot];
     const spinNodes: THREE.Object3D[] = [];
@@ -646,7 +683,7 @@ function buildTrafficWheelRig(
 
     const wheelCenter = wheelBox.getCenter(new THREE.Vector3());
     const wheelSize = wheelBox.getSize(new THREE.Vector3());
-    const radiusMeters = Math.max(0.15, wheelSize.y * 0.5);
+    let radiusMeters = Math.max(0.15, wheelSize.y * 0.5);
 
     const steerPivot = new THREE.Group();
     steerPivot.name = `traffic_${slot}_steerPivot`;
@@ -659,11 +696,34 @@ function buildTrafficWheelRig(
     root.add(steerPivot);
     root.updateMatrixWorld(true);
 
+    let attachTarget: THREE.Group = spinPivot;
+    if (needsWheelCircularize) {
+      const circGroup = new THREE.Group();
+      circGroup.name = `traffic_${slot}_circularize`;
+      spinPivot.add(circGroup);
+      circGroup.updateMatrixWorld(true);
+      attachTarget = circGroup;
+    }
+
     const attachedNodes: string[] = [];
     for (const node of spinNodes) {
-      spinPivot.attach(node);
+      attachTarget.attach(node);
       attachedNodes.push(node.name);
     }
+
+    if (needsWheelCircularize && attachTarget !== spinPivot) {
+      if (mulY < mulZ) {
+        attachTarget.scale.set(1, 1, mulY / mulZ);
+      } else {
+        const yRatio = mulZ / mulY;
+        attachTarget.scale.set(1, yRatio, 1);
+        const dropY = radiusMeters * (1 - yRatio);
+        steerPivot.position.y = Math.max(radiusMeters * yRatio, steerPivot.position.y - dropY);
+        radiusMeters = Math.max(0.15, radiusMeters * yRatio);
+      }
+      steerPivot.updateMatrixWorld(true);
+    }
+
     for (const node of steerOnlyNodes) {
       steerPivot.attach(node);
       attachedNodes.push(node.name);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { VehicleCameraProfile } from '../vehicle/vehicleConfig';
 
 export type CameraOcclusionRaycast = (
   originX: number,
@@ -203,9 +204,13 @@ export class ThirdPersonCamera {
     ignoreColliderId?: string,
     isBike = false,
     isBicycle = false,
+    cameraProfile?: VehicleCameraProfile | null,
   ): void {
     const clampedDt = Math.min(dt, 0.05);
     this.manualLookIdleTime += clampedDt;
+
+    const idealPitch =
+      cameraProfile?.idealPitch ?? (isBicycle ? 0.21 : 0.24);
 
     // 手動見回しから一定時間経過し走行中であれば、車両の進行方向へ滑らかに追従
     if (this.manualLookIdleTime > 1.35 && Math.abs(vehicleSpeed) > 0.35) {
@@ -215,25 +220,47 @@ export class ThirdPersonCamera {
       this.yaw = normalizeAngle(this.yaw + deltaYaw * yawAlpha);
 
       const pitchAlpha = 1 - Math.exp(-2.5 * clampedDt);
-      const idealPitch = isBicycle ? 0.21 : 0.24;
       this.pitch += (idealPitch - this.pitch) * pitchAlpha;
     }
 
-    // 高速域では視界確保のためわずかにカメラを引く（自転車時はペダリング・脚・ハンドルがよく見える近め距離）
-    const speedPullback = isBicycle
-      ? Math.min(0.65, Math.abs(vehicleSpeed) * 0.065)
-      : Math.min(
-          isBike ? 1.15 : 1.4,
-          Math.abs(vehicleSpeed) * (isBike ? 0.028 : 0.032),
-        );
-    const drivingDistance = isBicycle
-      ? Math.max(3.35, Math.min(5.2, this.distance - 0.35 + speedPullback))
-      : isBike
-        ? Math.max(4.0, Math.min(6.6, this.distance + 0.4 + speedPullback))
-        : Math.max(5.6, Math.min(9.6, this.distance + 2.0 + speedPullback));
+    // 高速域では視界確保のためわずかにカメラを引く（バスは大型車体で前方が隠れないよう距離・高さを自動確保）
+    let drivingDistance: number;
+    let targetHeightOffset: number;
+    let minAllowedDist: number;
+    if (cameraProfile) {
+      const userZoomDelta = this.distance - 4.2;
+      const speedPullback = Math.min(
+        cameraProfile.maxSpeedPullback,
+        Math.abs(vehicleSpeed) * 0.036,
+      );
+      drivingDistance = Math.max(
+        cameraProfile.minAllowedDistance + 0.8,
+        Math.min(
+          cameraProfile.baseDistance + cameraProfile.maxSpeedPullback + 3.0,
+          cameraProfile.baseDistance + userZoomDelta * 0.65 + speedPullback,
+        ),
+      );
+      targetHeightOffset = cameraProfile.targetHeight;
+      minAllowedDist = cameraProfile.minAllowedDistance;
+    } else {
+      const speedPullback = isBicycle
+        ? Math.min(0.65, Math.abs(vehicleSpeed) * 0.065)
+        : Math.min(
+            isBike ? 1.15 : 1.4,
+            Math.abs(vehicleSpeed) * (isBike ? 0.028 : 0.032),
+          );
+      drivingDistance = isBicycle
+        ? Math.max(3.35, Math.min(5.2, this.distance - 0.35 + speedPullback))
+        : isBike
+          ? Math.max(4.0, Math.min(6.6, this.distance + 0.4 + speedPullback))
+          : Math.max(5.6, Math.min(9.6, this.distance + 2.0 + speedPullback));
+      targetHeightOffset = isBicycle ? 1.15 : isBike ? 1.32 : 1.55;
+      minAllowedDist = isBicycle ? 1.15 : isBike ? 1.35 : 1.85;
+    }
+
     this.desiredTarget.set(
       vehiclePosition.x,
-      vehiclePosition.y + (isBicycle ? 1.15 : isBike ? 1.32 : 1.55),
+      vehiclePosition.y + targetHeightOffset,
       vehiclePosition.z,
     );
 
@@ -251,7 +278,7 @@ export class ThirdPersonCamera {
       clampedDt,
       drivingDistance,
       minCamY,
-      isBicycle ? 1.15 : isBike ? 1.35 : 1.85,
+      minAllowedDist,
       ignoreColliderId,
     );
   }

@@ -56,6 +56,7 @@ import {
   DRIVABLE_VEHICLES,
   VehicleController,
   VehicleDamageEffects,
+  disposeSharedVehicleTemplates,
   isTwoWheeledVehicle,
   loadHeroVehicle,
   type BicycleRideState,
@@ -1382,8 +1383,8 @@ export function startGameEngine(
         }
       }
       if (!isBicycle && input.hornPressed) {
-        // 5-F2: 車・バイクのクラクション（H キー / タッチ📣）
-        soundManager.playCarHorn(activeVehicle.getType() === 'bike');
+        // 5-F2 / 5-VEH1: 車種別クラクション（バス低音エアーホーン・スーパーカー高音等）
+        soundManager.playCarHorn(activeVehicle.getAudioProfile());
         activeVehicle.getPosition(tempVehiclePos);
         pedestrianManager.notifyDisturbance(tempVehiclePos.x, tempVehiclePos.z, 12.5);
         if ((wildlifeSystem?.triggerDisturbance(tempVehiclePos.x, tempVehiclePos.z, 15.0) ?? 0) > 0) {
@@ -1408,6 +1409,7 @@ export function startGameEngine(
         activeVehicle.getId(),
         isTwoWheeled,
         isBicycle,
+        activeVehicle.getCameraProfile(),
       );
 
       const nextCanExit = activeVehicle.canExit();
@@ -2549,6 +2551,7 @@ export function startGameEngine(
       cityBuilder.dispose();
       cityEnv.dispose();
       sharedPbr.dispose();
+      disposeSharedVehicleTemplates();
       rendererBundle.dispose();
       disposeLoaders();
     },

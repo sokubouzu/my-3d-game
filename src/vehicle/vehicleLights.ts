@@ -54,6 +54,8 @@ export interface VehicleLightRig {
     rightHeadMul: number,
     tailMul: number,
   ) => void;
+  /** PHASE 5-VEH1: ブレーキ灯の点灯・消灯（昼間ブレーキ時も明るく赤色点灯） */
+  setBraking: (braking: boolean) => void;
   dispose: () => void;
 }
 
@@ -367,6 +369,7 @@ export function createVehicleLightRig(
   let leftMul = 1;
   let rightMul = 1;
   let tailMul = 1;
+  let isBraking = false;
 
   const applyHeadChannel = (
     mat: THREE.MeshStandardMaterial,
@@ -439,11 +442,13 @@ export function createVehicleLightRig(
       }
     }
 
-    const tailEff = f * tailMul;
+    const tailBase = isBraking ? Math.max(f, 0.92) : f;
+    const brakeBoost = isBraking ? 1.32 : 1.0;
+    const tailEff = tailBase * tailMul;
     const tailLit = tailEff > 0.03;
     if (tailLit) {
       taillightMat.emissive.copy(TAILLIGHT_EMISSIVE);
-      taillightMat.emissiveIntensity = 1.2 + tailEff * 2.4;
+      taillightMat.emissiveIntensity = (1.2 + tailEff * 2.4) * brakeBoost;
     } else {
       taillightMat.emissive.copy(BLACK_COLOR);
       taillightMat.emissiveIntensity = 0;
@@ -452,7 +457,7 @@ export function createVehicleLightRig(
     for (let i = 0; i < tailMeshes.length; i += 1) {
       tailMeshes[i].visible = showTailMesh;
     }
-    tailHaloMat.opacity = tailEff * 0.72;
+    tailHaloMat.opacity = Math.min(0.95, tailEff * (isBraking ? 0.88 : 0.72));
     for (let i = 0; i < tailHalos.length; i += 1) {
       tailHalos[i].visible = tailLit;
     }
@@ -461,9 +466,9 @@ export function createVehicleLightRig(
       const entry = nativeRearEntries[i];
       if (tailLit) {
         entry.mat.emissive.copy(entry.baseEmissive);
-        entry.mat.emissiveIntensity = entry.isReflector
-          ? 0.45 + tailEff * 1.4
-          : 1.15 + tailEff * 2.85;
+        entry.mat.emissiveIntensity =
+          (entry.isReflector ? 0.45 + tailEff * 1.4 : 1.15 + tailEff * 2.85) *
+          brakeBoost;
       } else {
         entry.mat.emissive.copy(BLACK_COLOR);
         entry.mat.emissiveIntensity = 0;
@@ -499,6 +504,12 @@ export function createVehicleLightRig(
     applyAll();
   };
 
+  const setBraking = (braking: boolean): void => {
+    if (isBraking === braking) return;
+    isBraking = braking;
+    applyAll();
+  };
+
   const dispose = (): void => {
     for (const g of geometries) g.dispose();
     for (const m of materials) m.dispose();
@@ -524,6 +535,7 @@ export function createVehicleLightRig(
     managedNativeMaterials,
     setIntensity,
     setDamageMultipliers,
+    setBraking,
     dispose,
   };
 }

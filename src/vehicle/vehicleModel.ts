@@ -1,10 +1,16 @@
 import * as THREE from 'three';
-import { getGltfLoader } from '../engine/loaders';
 import {
   HERO_VEHICLE_CONFIG,
   type HeroVehicleConfig,
   type WheelSlot,
 } from './vehicleConfig';
+import {
+  cloneSharedVehicleScene,
+  computeAccurateModelBox,
+  createVehicleGroundAoDecal,
+  loadSharedVehicleTemplate,
+  sanitizeVehicleMaterials,
+} from './vehicleAssetCache';
 import { createVehicleLightRig } from './vehicleLights';
 import { VehicleDamageVisualController } from './vehicleDamageVisuals';
 
@@ -88,6 +94,8 @@ export interface LoadedHeroVehicle {
   setLeanRoll: (radians: number) => void;
   /** ヘッドライト・テールランプの発光強度を更新（0=消灯, 0.8=夕方, 1.0=夜） */
   setLightsIntensity: (factor: number) => void;
+  /** PHASE 5-VEH1: ブレーキ灯の点灯・消灯を更新 */
+  setBrakeLight: (braking: boolean) => void;
   /** リソース破棄 */
   dispose: () => void;
 }
@@ -108,12 +116,12 @@ export async function loadHeroVehicle(
   maxAnisotropy: number,
   config: HeroVehicleConfig = HERO_VEHICLE_CONFIG,
 ): Promise<LoadedHeroVehicle> {
-  const gltfLoader = getGltfLoader();
-  const gltf = await gltfLoader.loadAsync(config.url);
-  const model = gltf.scene;
-  const anisotropy = Math.min(4, Math.max(1, maxAnisotropy));
+  const templateEntry = await loadSharedVehicleTemplate(config.url);
+  // ジオメトリ・テクスチャは共有しつつマテリアル本体のみ複製（損傷・煤が他個体へ波及するのを防止）
+  const model = cloneSharedVehicleScene(templateEntry, true);
+  const instanceOwnedGeometries = new Set<THREE.BufferGeometry>();
 
-  // 5-B2: 正規化・BBox 計測前に GLB 内の不要ノード（平面ベイク影プレーン等）を除去＆破棄
+  // 5-B2 / 5-VEH1: 正規化・BBox 計測前に GLB 内の不要ノード（平面ベイク影プレーン等）を除去
   if (config.excludeNodeNames && config.excludeNodeNames.length > 0) {
     const excludeSet = new Set(config.excludeNodeNames);
     const toRemove: THREE.Object3D[] = [];
@@ -125,55 +133,44 @@ export async function loadHeroVehicle(
     for (const target of toRemove) {
       target.traverse((child) => {
         if (!(child instanceof THREE.Mesh)) return;
-        child.geometry?.dispose();
         const mats = Array.isArray(child.material)
           ? child.material
           : [child.material];
         for (const mat of mats) {
-          if (!mat) continue;
-          const stdMat = mat as THREE.MeshStandardMaterial;
-          stdMat.map?.dispose();
-          stdMat.alphaMap?.dispose();
-          mat.dispose();
+          mat?.dispose();
         }
       });
       target.parent?.remove(target);
     }
   }
 
-  // M1 iPad Air 向けテクスチャ異方性・シャドウ設定
-  model.traverse((obj) => {
-    if (!(obj instanceof THREE.Mesh)) return;
-    obj.castShadow = config.castShadow;
-    obj.receiveShadow = true;
+  // M1 iPad Air 向けテクスチャ異方性・シャドウ・PBR/transmission 正規化
+  sanitizeVehicleMaterials(
+    model,
+    maxAnisotropy,
+    config.castShadow,
+    config.materialSanitizeProfile,
+  );
 
-    const materials = Array.isArray(obj.material)
-      ? obj.material
-      : [obj.material];
-    for (const mat of materials) {
-      if (!mat) continue;
-      const stdMat = mat as THREE.MeshStandardMaterial;
-      if (stdMat.map) stdMat.map.anisotropy = anisotropy;
-      if (stdMat.normalMap) stdMat.normalMap.anisotropy = anisotropy;
-      if (stdMat.roughnessMap) stdMat.roughnessMap.anisotropy = anisotropy;
-    }
-  });
-
-  // 1. 元モデルのバウンディングボックス計測と全長スケーリング
+  // 1. 元モデルのバウンディングボックス計測と全長スケーリング（SkinnedMesh のバインドポーズも正確計測）
   model.position.set(0, 0, 0);
   model.rotation.set(0, config.modelForwardCorrectionY, 0);
   model.scale.set(1, 1, 1);
   model.updateMatrixWorld(true);
 
-  const rawBox = new THREE.Box3().setFromObject(model);
+  const rawBox = computeAccurateModelBox(model, new THREE.Box3());
   const rawSize = rawBox.getSize(new THREE.Vector3());
   const rawLength = Math.max(rawSize.x, rawSize.z);
-  const scale = rawLength > 0.0001 ? config.targetLengthMeters / rawLength : 1.0;
+  const baseScale =
+    rawLength > 0.0001 ? config.targetLengthMeters / rawLength : 1.0;
 
-  model.scale.setScalar(scale);
+  const mulX = config.scaleMultiplier?.x ?? 1.0;
+  const mulY = config.scaleMultiplier?.y ?? 1.0;
+  const mulZ = config.scaleMultiplier?.z ?? 1.0;
+  model.scale.set(baseScale * mulX, baseScale * mulY, baseScale * mulZ);
   model.updateMatrixWorld(true);
 
-  const scaledBox = new THREE.Box3().setFromObject(model);
+  const scaledBox = computeAccurateModelBox(model, new THREE.Box3());
   const scaledCenter = scaledBox.getCenter(new THREE.Vector3());
   const scaledSize = scaledBox.getSize(new THREE.Vector3());
 
@@ -196,20 +193,32 @@ export async function loadHeroVehicle(
   root.add(bodyGroup);
   root.updateMatrixWorld(true);
 
-  const rig = buildVehicleRig(bodyGroup, model, config);
+  const rig = buildVehicleRig(
+    bodyGroup,
+    model,
+    config,
+    instanceOwnedGeometries,
+  );
+
+  const dimensions: VehicleDimensions = {
+    width: config.colliderWidthOverride ?? scaledSize.x,
+    height: config.bodyHeightOverrideMeters ?? scaledSize.y,
+    length: scaledSize.z,
+  };
+
+  // PHASE 5-VEH1: 全車両の車体下に共有ベイク接地影（AOデカール）を適用し、castShadow 追加 0 で浮きを防止
+  const groundAo = createVehicleGroundAoDecal(
+    dimensions.width,
+    dimensions.length,
+  );
+  root.add(groundAo.mesh);
 
   // 4. 初期ワールド座標・向きを設定（Y = 0 厳守）
   root.position.set(config.initialPosition.x, 0, config.initialPosition.z);
   root.rotation.set(0, config.initialRotationY, 0);
   root.updateMatrixWorld(true);
 
-  const dimensions: VehicleDimensions = {
-    width: scaledSize.x,
-    height: config.bodyHeightOverrideMeters ?? scaledSize.y,
-    length: scaledSize.z,
-  };
-
-  // 3-G / 5-B2 / 5-Fix2 / 5-F1: ヘッドライト・テールランプ発光リグ（bodyGroup を渡して forkSteerPivot 配下の自転車ライトレンズも含め検索）
+  // 3-G / 5-B2 / 5-Fix2 / 5-F1 / 5-VEH1: ヘッドライト・テールランプ発光リグ
   const lightRig = createVehicleLightRig(
     config.type,
     dimensions,
@@ -218,7 +227,7 @@ export async function loadHeroVehicle(
   );
   bodyGroup.add(lightRig.group);
 
-  // 5-B / 5-F1: 車体局所デフォーム（凹み）・擦り傷/煤・ライト破損の段階的損傷ビジュアル制御（無敵自転車はデフォーム/煤を省略）
+  // 5-B / 5-F1: 車体局所デフォーム（凹み）・擦り傷/煤・ライト破損の段階的損傷ビジュアル制御
   const damageVisuals = new VehicleDamageVisualController(
     bodyGroup,
     model,
@@ -282,41 +291,30 @@ export async function loadHeroVehicle(
     lightRig.setIntensity(factor);
   };
 
+  const setBrakeLight = (braking: boolean): void => {
+    lightRig.setBraking(braking);
+  };
+
   const dispose = (): void => {
     damageVisuals.dispose();
     bodyGroup.remove(lightRig.group);
     lightRig.dispose();
+    root.remove(groundAo.mesh);
+    groundAo.dispose();
 
-    const disposedGeometries = new Set<THREE.BufferGeometry>();
+    // 共有テンプレートのジオメトリ・テクスチャは維持し、インスタンス固有のサブジオメトリと複製マテリアルのみ破棄
+    for (const g of instanceOwnedGeometries) {
+      g.dispose();
+    }
+    instanceOwnedGeometries.clear();
+
     const disposedMaterials = new Set<THREE.Material>();
-    const disposedTextures = new Set<THREE.Texture>();
-
     root.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
-      if (obj.geometry && !disposedGeometries.has(obj.geometry)) {
-        disposedGeometries.add(obj.geometry);
-        obj.geometry.dispose();
-      }
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const mat of mats) {
         if (!mat || disposedMaterials.has(mat)) continue;
         disposedMaterials.add(mat);
-        const stdMat = mat as THREE.MeshStandardMaterial;
-        const maps: Array<THREE.Texture | null | undefined> = [
-          stdMat.map,
-          stdMat.normalMap,
-          stdMat.roughnessMap,
-          stdMat.metalnessMap,
-          stdMat.emissiveMap,
-          stdMat.aoMap,
-          stdMat.alphaMap,
-        ];
-        for (const tex of maps) {
-          if (tex && !disposedTextures.has(tex)) {
-            disposedTextures.add(tex);
-            tex.dispose();
-          }
-        }
         mat.dispose();
       }
     });
@@ -335,6 +333,7 @@ export async function loadHeroVehicle(
     setCrankAngle,
     setLeanRoll,
     setLightsIntensity,
+    setBrakeLight,
     dispose,
   };
 }
@@ -427,6 +426,7 @@ function buildCompactedSubGeometry(
 function splitMergedWheelMeshesIntoSlots(
   model: THREE.Object3D,
   config: HeroVehicleConfig,
+  instanceOwnedGeometries: Set<THREE.BufferGeometry>,
 ): { spin: WheelNodeBucket; steerOnly: WheelNodeBucket } {
   const spin = createEmptyWheelBuckets();
   const steerOnly = createEmptyWheelBuckets();
@@ -495,6 +495,7 @@ function splitMergedWheelMeshesIntoSlots(
         const tris = slotTris[slot];
         if (tris.length === 0) continue;
         const subGeo = buildCompactedSubGeometry(geo, tris);
+        instanceOwnedGeometries.add(subGeo);
         const subMesh = new THREE.Mesh(subGeo, obj.material);
         subMesh.name = `${obj.name}__${slot}`;
         subMesh.position.copy(obj.position);
@@ -509,7 +510,6 @@ function splitMergedWheelMeshesIntoSlots(
 
       if (createdAny) {
         parent.remove(obj);
-        geo.dispose();
       }
     }
   };
@@ -528,8 +528,17 @@ function buildVehicleRig(
   root: THREE.Group,
   model: THREE.Object3D,
   config: HeroVehicleConfig,
+  instanceOwnedGeometries: Set<THREE.BufferGeometry>,
 ): VehicleRig {
-  const splitBuckets = splitMergedWheelMeshesIntoSlots(model, config);
+  const splitBuckets = splitMergedWheelMeshesIntoSlots(
+    model,
+    config,
+    instanceOwnedGeometries,
+  );
+
+  const mulY = config.scaleMultiplier?.y ?? 1.0;
+  const mulZ = config.scaleMultiplier?.z ?? 1.0;
+  const needsWheelCircularize = Math.abs(mulY - mulZ) > 0.005;
 
   const wheels: Record<WheelSlot, WheelRig | null> = {
     frontLeft: null,
@@ -568,7 +577,7 @@ function buildVehicleRig(
 
     const wheelCenter = wheelBox.getCenter(new THREE.Vector3());
     const wheelSize = wheelBox.getSize(new THREE.Vector3());
-    const radiusMeters = Math.max(0.15, wheelSize.y * 0.5);
+    let radiusMeters = Math.max(0.15, wheelSize.y * 0.5);
 
     const steerPivot = new THREE.Group();
     steerPivot.name = `wheel_${slot}_steerPivot`;
@@ -581,12 +590,22 @@ function buildVehicleRig(
     root.add(steerPivot);
     root.updateMatrixWorld(true);
 
+    let attachTarget: THREE.Group = spinPivot;
+    if (needsWheelCircularize) {
+      // PHASE 5-VEH1: Y/Z スケール比が異なる車種でもタイヤを spinPivot 内で厳密な真円へ補正し Y=0 接地を維持
+      const circGroup = new THREE.Group();
+      circGroup.name = `wheel_${slot}_circularize`;
+      spinPivot.add(circGroup);
+      circGroup.updateMatrixWorld(true);
+      attachTarget = circGroup;
+    }
+
     const attachedNodes: string[] = [];
     if (binding.initialYawCorrection && binding.initialYawCorrection !== 0) {
-      // 元モデルでステアリングを切った状態の車輪を、spinPivot 内部で直進姿勢へ補正する
+      // 元モデルでステアリングを切った状態の車輪を、直進姿勢へ補正する
       const alignGroup = new THREE.Group();
       alignGroup.name = `wheel_${slot}_align`;
-      spinPivot.add(alignGroup);
+      attachTarget.add(alignGroup);
       alignGroup.updateMatrixWorld(true);
       for (const node of spinNodes) {
         alignGroup.attach(node);
@@ -596,10 +615,26 @@ function buildVehicleRig(
       alignGroup.updateMatrixWorld(true);
     } else {
       for (const node of spinNodes) {
-        spinPivot.attach(node);
+        attachTarget.attach(node);
         attachedNodes.push(node.name);
       }
     }
+
+    if (needsWheelCircularize && attachTarget !== spinPivot) {
+      if (mulY < mulZ) {
+        // Z を Y に合わせて真円化（底面 Y=0 は不変）
+        attachTarget.scale.set(1, 1, mulY / mulZ);
+      } else {
+        // Y を Z に合わせて真円化し、縮んだ半径分だけ下へ下げて底面 Y=0 接地を厳密維持
+        const yRatio = mulZ / mulY;
+        attachTarget.scale.set(1, yRatio, 1);
+        const dropY = radiusMeters * (1 - yRatio);
+        steerPivot.position.y = Math.max(radiusMeters * yRatio, steerPivot.position.y - dropY);
+        radiusMeters = Math.max(0.15, radiusMeters * yRatio);
+      }
+      steerPivot.updateMatrixWorld(true);
+    }
+
     for (const node of steerOnlyNodes) {
       steerPivot.attach(node);
       attachedNodes.push(node.name);
@@ -652,7 +687,12 @@ function buildVehicleRig(
     root.updateMatrixWorld(true);
   }
 
-  const bicycleCrank = buildBicycleCrankRig(root, model, config);
+  const bicycleCrank = buildBicycleCrankRig(
+    root,
+    model,
+    config,
+    instanceOwnedGeometries,
+  );
 
   return {
     wheels,
@@ -672,6 +712,7 @@ function buildBicycleCrankRig(
   bodyGroup: THREE.Group,
   model: THREE.Object3D,
   config: HeroVehicleConfig,
+  instanceOwnedGeometries: Set<THREE.BufferGeometry>,
 ): BicycleCrankRig | null {
   const crankCfg = config.bicycleCrank;
   if (!crankCfg) return null;
@@ -882,6 +923,7 @@ function buildBicycleCrankRig(
         const parent = sourceObj.parent;
         const makeSubMesh = (tris: number[], name: string): THREE.Mesh => {
           const subGeo = buildCompactedSubGeometry(geo, tris);
+          instanceOwnedGeometries.add(subGeo);
           const mesh = new THREE.Mesh(subGeo, sourceObj.material);
           mesh.name = name;
           mesh.position.copy(sourceObj.position);
@@ -911,7 +953,6 @@ function buildBicycleCrankRig(
         rightPedalPivot.attach(rightPedalMesh);
 
         parent.remove(sourceObj);
-        geo.dispose();
         bodyGroup.updateMatrixWorld(true);
       }
     }

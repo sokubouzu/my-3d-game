@@ -1,6 +1,20 @@
+import type { VehicleMaterialSanitizeProfile } from './vehicleAssetCache';
 import type { VehicleLightLayout } from './vehicleLights';
 
 export type WheelSlot = 'frontLeft' | 'frontRight' | 'rearLeft' | 'rearRight';
+
+export interface VehicleCameraProfile {
+  /** 運転時の基本三人称カメラ距離 (m) */
+  baseDistance: number;
+  /** 速度に応じた最大引き距離 (m) */
+  maxSpeedPullback: number;
+  /** 注視点高さ Y オフセット (m) */
+  targetHeight: number;
+  /** 自動追従時の理想ピッチ角 (rad) */
+  idealPitch: number;
+  /** 建物遮蔽時の最小許容カメラ距離 (m) */
+  minAllowedDistance: number;
+}
 
 export interface WheelNodeBinding {
   /** 車輪の回転（spin）および前輪ステアリングに追従するノード名（タイヤ・リム・ブレーキディスク等） */
@@ -101,6 +115,8 @@ export type VehicleAudioProfile =
   | 'standard'
   | 'sports'
   | 'supercar'
+  | 'bus'
+  | 'classic'
   | 'bike'
   | 'bicycle';
 
@@ -275,6 +291,76 @@ export const VEHICLE_ENGINE_AUDIO_PROFILES: Record<
     roadFreqMin: 520,
     roadFreqMax: 1380,
   },
+  bus: {
+    // 路線バス・観光バス向け: 重厚な低回転直列6気筒ディーゼルエンジン音
+    osc1Type: 'triangle',
+    osc2Type: 'sawtooth',
+    harmonicOscType: 'sine',
+    osc1Gain: 0.68,
+    osc2Gain: 0.28,
+    harmonicGain: 0.16,
+    idleFreq: 37,
+    maxFreq: 96,
+    harmonic2Ratio: 2.0,
+    harmonic3Ratio: 3.0,
+    revExponent: 0.94,
+    throttleBoost: 0.12,
+    maxRevNorm: 1.04,
+    freqTau: 0.145,
+    idlePulseBaseRate: 6.2,
+    idlePulseSpeedScale: 8.5,
+    idlePulseDepth: 0.065,
+    highpassFreq: 56,
+    filterMin: 185,
+    filterMax: 440,
+    filterQ: 1.05,
+    filterRevWeight: 0.72,
+    filterThrottleWeight: 0.28,
+    midBoostGainDb: 2.0,
+    engineBaseGain: 0.24,
+    engineThrottleGain: 0.1,
+    engineSpeedGain: 0.06,
+    roadSpeedRefKmh: 85,
+    roadExponent: 1.25,
+    roadGainScale: 0.28,
+    roadFreqMin: 310,
+    roadFreqMax: 760,
+  },
+  classic: {
+    // 1938/39 クラシックカー向け: 温かみのあるヴィンテージ V8 脈動エンジン音
+    osc1Type: 'triangle',
+    osc2Type: 'sawtooth',
+    harmonicOscType: 'triangle',
+    osc1Gain: 0.58,
+    osc2Gain: 0.36,
+    harmonicGain: 0.2,
+    idleFreq: 48,
+    maxFreq: 162,
+    harmonic2Ratio: 2.01,
+    harmonic3Ratio: 3.01,
+    revExponent: 0.86,
+    throttleBoost: 0.13,
+    maxRevNorm: 1.06,
+    freqTau: 0.088,
+    idlePulseBaseRate: 9.2,
+    idlePulseSpeedScale: 14,
+    idlePulseDepth: 0.08,
+    highpassFreq: 68,
+    filterMin: 260,
+    filterMax: 780,
+    filterQ: 1.35,
+    filterRevWeight: 0.78,
+    filterThrottleWeight: 0.24,
+    midBoostGainDb: 2.6,
+    engineBaseGain: 0.22,
+    engineThrottleGain: 0.095,
+    engineSpeedGain: 0.065,
+    roadSpeedRefKmh: 100,
+    roadExponent: 1.4,
+    roadGainScale: 0.28,
+    roadFreqMin: 360,
+    roadFreqMax: 880,
+  },
   bike: {
     // 単気筒〜Vツイン2気筒カスタムバイクらしい軽快で歯切れのよい排気音（明確なアイドリング鼓動感＋鋭い吹け上がり）
     osc1Type: 'sawtooth',
@@ -409,6 +495,14 @@ export interface HeroVehicleConfig {
   bodyHeightOverrideMeters?: number;
   /** 5-B2: 車種固有のヘッドライト・テールランプ精密配置レイアウト */
   lightLayout?: VehicleLightLayout;
+  /** PHASE 5-VEH1: 全長正規化後に幅・高さを日本道路向け実寸へ微調整する倍率（独立ホイールは自動で真円補正） */
+  scaleMultiplier?: { x: number; y: number; z: number };
+  /** PHASE 5-VEH1: サイドミラー等で全幅 BBox が膨らむ大型車向けの OBB コリジョン実幅 (m) */
+  colliderWidthOverride?: number;
+  /** PHASE 5-VEH1: 車種別の三人称運転カメラプロファイル（大型バスは引き・高め、スーパーカーは低重心） */
+  cameraProfile?: VehicleCameraProfile;
+  /** PHASE 5-VEH1: 車種別マテリアル正規化プロファイル（transmission 無効化・透過ソート・PBR 適正化） */
+  materialSanitizeProfile?: VehicleMaterialSanitizeProfile;
 }
 
 /**
@@ -809,7 +903,365 @@ export const STATION_BICYCLE_VEHICLE_CONFIG: HeroVehicleConfig =
     Math.PI * 0.12,
   );
 
-/** 運転可能な全車両リスト（乗用車・ポルシェ911・バイク・マツダ風籟・レトロ自転車2台の計6台） */
+/**
+ * PHASE 5-VEH1: 路線バス（City Bus - rigged | РоАЗ-5236, 5,561 tris）。
+ * - GLB 内蔵の巨大影プレーン ShadowPlane（7.6m×16.29m）を除外し、実車体（12.267m, -Z正面）を
+ *   modelForwardCorrectionY = Math.PI で +Z 正面化。
+ * - 全長 10.20m / 実車体幅 2.42m（ミラー含 2.66m）/ 全高 3.04m / Y=0 厳密接地。
+ * - 独立4輪（Wheel_FL/FR/RL/RR）は非スキニングメッシュのため回転＆前輪操舵に完全対応（真円補正込み）。
+ * - 駅前ロータリー東側バス乗降シェルター前（x=17.4, z=104.0, 北向き）へ待機配置。
+ * - AI 路線バス 2 台と同一 GLB テンプレート（ジオメトリ・テクスチャ）を完全共有し追加 VRAM 0。
+ */
+export const CITY_BUS_VEHICLE_CONFIG: HeroVehicleConfig = {
+  id: 'veh_city_bus_station',
+  type: 'car',
+  assetId: 'city_bus_-_rigged__-5236',
+  displayName: '路線バス',
+  url: './assets/vehicles/city_bus_-_rigged__-5236.glb',
+  targetLengthMeters: 10.2,
+  modelForwardCorrectionY: Math.PI,
+  scaleMultiplier: { x: 1.04, y: 1.21, z: 1.0 },
+  colliderWidthOverride: 2.42,
+  initialPosition: { x: 17.4, z: 104.0 },
+  initialRotationY: Math.PI,
+  colliderShrink: 0.94,
+  placeholderDimensions: { width: 2.42, height: 3.04, length: 10.2 },
+  castShadow: false,
+  audioProfile: 'bus',
+  materialSanitizeProfile: 'city_bus',
+  excludeNodeNames: ['ShadowPlane', 'ShadowPlane_RoAZ_5236_Shadow_0'],
+  bodyHeightOverrideMeters: 3.04,
+  cameraProfile: {
+    baseDistance: 10.8,
+    maxSpeedPullback: 1.7,
+    targetHeight: 2.55,
+    idealPitch: 0.27,
+    minAllowedDistance: 3.4,
+  },
+  lightLayout: {
+    frontShape: 'box',
+    frontOffset: { x: 0.86, y: 0.84, z: 5.02 },
+    frontSize: { width: 0.28, height: 0.14, depth: 0.04 },
+    frontHaloOffsetZ: 0.12,
+    frontHaloScale: [1.15, 0.86],
+    rearOffset: { x: 0.88, y: 0.96, z: -5.02 },
+    rearSize: { width: 0.24, height: 0.22, depth: 0.04 },
+    rearHaloOffsetZ: -0.1,
+    rearHaloScale: [0.95, 0.72],
+    hideMeshWhenOff: true,
+    nativeFrontMaterialNames: ['RoAZ_5236'],
+  },
+  handling: {
+    maxForwardSpeed: 19.5, // ~70 km/h
+    maxReverseSpeed: 5.0, // ~18 km/h
+    accelRate: 6.2,
+    reverseAccel: 3.8,
+    brakeDecel: 16.5,
+    handbrakeDecel: 24.0,
+    coastDrag: 0.56,
+    maxSteerAngle: 0.46,
+    minHighSpeedSteer: 0.14,
+    steerResponseSpeed: 4.8,
+    wheelbaseMeters: 5.5,
+  },
+  lean: {
+    // 大型車らしい緩やかな外傾ロール（負値でカーブ外側へ自然に傾く）
+    maxRollRad: -0.042,
+    speedRefMs: 16.5,
+    responseRate: 4.0,
+  },
+  wheels: {
+    frontLeft: {
+      spinNodeNames: ['Wheel_FL'],
+      steerOnlyNodeNames: [],
+      steerable: true,
+    },
+    frontRight: {
+      spinNodeNames: ['Wheel_FR'],
+      steerOnlyNodeNames: [],
+      steerable: true,
+    },
+    rearLeft: {
+      spinNodeNames: ['Wheel_RL'],
+      steerOnlyNodeNames: [],
+      steerable: false,
+    },
+    rearRight: {
+      spinNodeNames: ['Wheel_RR'],
+      steerOnlyNodeNames: [],
+      steerable: false,
+    },
+  },
+  steeringWheelNodeName: '',
+  steeringWheelRatio: 0,
+};
+
+/**
+ * PHASE 5-VEH1: 観光バス（HCR Tourist Bus, 38,435 tris）。
+ * - 元モデル（2.435m × 3.414m × 7.618m, +Z 正面）を全長 8.60m / 全幅 2.45m / 全高 3.36m へ正規化し、
+ *   独立4輪（HCR_TBus_FL/FR/RL/RR_Wheel）は真円補正付きで回転＆前輪操舵、ステアリング（HCR_TBus_Steer_12）も連動。
+ * - 駅前ロータリー西側・中央駅南口エントランス前（x=-17.4, z=104.0, 南向き）へ待機配置。
+ */
+export const TOURIST_BUS_VEHICLE_CONFIG: HeroVehicleConfig = {
+  id: 'veh_tourist_bus_station',
+  type: 'car',
+  assetId: 'hcr_tourist_bus',
+  displayName: '観光バス',
+  url: './assets/vehicles/hcr_tourist_bus.glb',
+  targetLengthMeters: 8.6,
+  modelForwardCorrectionY: 0,
+  scaleMultiplier: { x: 0.892, y: 0.872, z: 1.0 },
+  initialPosition: { x: -17.4, z: 104.0 },
+  initialRotationY: 0,
+  colliderShrink: 0.94,
+  placeholderDimensions: { width: 2.45, height: 3.36, length: 8.6 },
+  castShadow: false,
+  audioProfile: 'bus',
+  materialSanitizeProfile: 'tourist_bus',
+  bodyHeightOverrideMeters: 3.36,
+  cameraProfile: {
+    baseDistance: 10.4,
+    maxSpeedPullback: 1.75,
+    targetHeight: 2.75,
+    idealPitch: 0.28,
+    minAllowedDistance: 3.2,
+  },
+  lightLayout: {
+    frontShape: 'box',
+    frontOffset: { x: 0.88, y: 0.88, z: 4.24 },
+    frontSize: { width: 0.34, height: 0.16, depth: 0.04 },
+    frontHaloOffsetZ: 0.12,
+    frontHaloScale: [1.18, 0.86],
+    rearOffset: { x: 0.92, y: 1.02, z: -4.24 },
+    rearSize: { width: 0.26, height: 0.28, depth: 0.04 },
+    rearHaloOffsetZ: -0.1,
+    rearHaloScale: [0.96, 0.74],
+    hideMeshWhenOff: true,
+  },
+  handling: {
+    maxForwardSpeed: 23.6, // ~85 km/h
+    maxReverseSpeed: 5.5, // ~20 km/h
+    accelRate: 7.4,
+    reverseAccel: 4.2,
+    brakeDecel: 18.0,
+    handbrakeDecel: 26.0,
+    coastDrag: 0.54,
+    maxSteerAngle: 0.48,
+    minHighSpeedSteer: 0.13,
+    steerResponseSpeed: 5.1,
+    wheelbaseMeters: 5.3,
+  },
+  lean: {
+    maxRollRad: -0.048,
+    speedRefMs: 18.5,
+    responseRate: 4.2,
+  },
+  wheels: {
+    frontLeft: {
+      spinNodeNames: ['HCR_TBus_FL_Wheel_4'],
+      steerOnlyNodeNames: [],
+      steerable: true,
+    },
+    frontRight: {
+      spinNodeNames: ['HCR_TBus_FR_Wheel_3'],
+      steerOnlyNodeNames: [],
+      steerable: true,
+    },
+    rearLeft: {
+      spinNodeNames: ['HCR_TBus_RL_Wheel_6'],
+      steerOnlyNodeNames: [],
+      steerable: false,
+    },
+    rearRight: {
+      spinNodeNames: ['HCR_TBus_RR_Wheel_5'],
+      steerOnlyNodeNames: [],
+      steerable: false,
+    },
+  },
+  steeringWheelNodeName: 'HCR_TBus_Steer_12',
+  steeringWheelRatio: 6.0,
+};
+
+/**
+ * PHASE 5-VEH1: スーパーカー（Fictional supercar - V12 Goblin, 86,623 tris, 街全体で1台限定）。
+ * - Three.js 0.170 非対応の KHR_materials_pbrSpecularGlossiness を標準 glTF 2.0 pbrMetallicRoughness へ変換済み。
+ * - GLB 内蔵の巨大地面影プレーン car_shadow（約10m四方）を除外し、約1/40スケール・-Z正面を
+ *   modelForwardCorrectionY = Math.PI ＋ 全長 4.60m / 全幅 2.03m / 全高 1.17m / Y=0 接地へ厳密正規化。
+ * - 独立4輪（car_wheel_FL/FR/BL/BR）＋ブレーキキャリパー（car_brake_FL/FR/BL/BR）が完全連動。
+ * - 中央南大通り・商業エリア西側路肩の目立つ駐車位置（x=-4.35, z=18.5, 北向き）へ1台限定配置。
+ */
+export const SUPERCAR_GOBLIN_VEHICLE_CONFIG: HeroVehicleConfig = {
+  id: 'veh_supercar_v12_goblin',
+  type: 'car',
+  assetId: 'fictional_supercar_-_v12_goblin',
+  displayName: 'スーパーカー',
+  url: './assets/vehicles/fictional_supercar_-_v12_goblin.glb',
+  targetLengthMeters: 4.6,
+  modelForwardCorrectionY: Math.PI,
+  scaleMultiplier: { x: 0.92, y: 1.0, z: 1.0 },
+  initialPosition: { x: -4.35, z: 18.5 },
+  initialRotationY: Math.PI,
+  colliderShrink: 0.92,
+  placeholderDimensions: { width: 2.03, height: 1.17, length: 4.6 },
+  castShadow: false,
+  audioProfile: 'supercar',
+  materialSanitizeProfile: 'supercar',
+  excludeNodeNames: ['car_shadow', 'car_shadow_car_shadow_0'],
+  bodyHeightOverrideMeters: 1.17,
+  cameraProfile: {
+    baseDistance: 5.55,
+    maxSpeedPullback: 1.55,
+    targetHeight: 1.18,
+    idealPitch: 0.2,
+    minAllowedDistance: 1.75,
+  },
+  lightLayout: {
+    frontShape: 'box',
+    frontOffset: { x: 0.72, y: 0.56, z: 2.06 },
+    frontSize: { width: 0.28, height: 0.075, depth: 0.03 },
+    frontTiltX: -0.25,
+    frontYaw: 0.22,
+    frontHaloOffsetZ: 0.1,
+    frontHaloScale: [0.96, 0.7],
+    rearOffset: { x: 0.64, y: 0.62, z: -2.14 },
+    rearSize: { width: 0.36, height: 0.068, depth: 0.03 },
+    rearYaw: 0.1,
+    rearHaloOffsetZ: -0.09,
+    rearHaloScale: [0.92, 0.5],
+    hideMeshWhenOff: true,
+  },
+  handling: {
+    maxForwardSpeed: 52.8, // ~190 km/h
+    maxReverseSpeed: 10.0, // ~36 km/h
+    accelRate: 26.5,
+    reverseAccel: 8.8,
+    brakeDecel: 39.0,
+    handbrakeDecel: 52.0,
+    coastDrag: 0.92,
+    maxSteerAngle: 0.58,
+    minHighSpeedSteer: 0.1,
+    steerResponseSpeed: 13.5,
+    wheelbaseMeters: 2.72,
+  },
+  wheels: {
+    frontLeft: {
+      spinNodeNames: ['car_wheel_FL'],
+      steerOnlyNodeNames: ['car_brake_FL'],
+      steerable: true,
+    },
+    frontRight: {
+      spinNodeNames: ['car_wheel_FR'],
+      steerOnlyNodeNames: ['car_brake_FR'],
+      steerable: true,
+    },
+    rearLeft: {
+      spinNodeNames: ['car_wheel_BL'],
+      steerOnlyNodeNames: ['car_brake_BL'],
+      steerable: false,
+    },
+    rearRight: {
+      spinNodeNames: ['car_wheel_BR'],
+      steerOnlyNodeNames: ['car_brake_BR'],
+      steerable: false,
+    },
+  },
+  steeringWheelNodeName: '',
+  steeringWheelRatio: 0,
+};
+
+/**
+ * PHASE 5-VEH1: クラシックカー（FREE 1938/39 Vairogs v.2, 79,324 tris, 街全体で1台限定）。
+ * - 元モデル（2.160m × 2.047m × 5.421m, +Z 正面）を全長 4.60m / 全幅 1.81m / 全高 1.62m / Y=0 接地へ正規化。
+ * - 前輪は元モデルで +22.0° ステアしているため initialYawCorrection = -0.3837 rad で完全直進補正し、
+ *   独立4輪回転＆前輪操舵（ブレーキドラム追従）＋ベークライト製ステアリング（Object_37）を連動。
+ * - さくら中央公園・西側入口横の路肩駐車スペース（x=4.35, z=-102.0, 南向き）へ1台限定配置。
+ */
+export const CLASSIC_CAR_VEHICLE_CONFIG: HeroVehicleConfig = {
+  id: 'veh_classic_vairogs',
+  type: 'car',
+  assetId: 'free_193839_vairogs_v.2_new_version',
+  displayName: 'クラシックカー',
+  url: './assets/vehicles/free_193839_vairogs_v.2_new_version.glb',
+  targetLengthMeters: 4.6,
+  modelForwardCorrectionY: 0,
+  scaleMultiplier: { x: 0.985, y: 0.935, z: 1.0 },
+  initialPosition: { x: 4.35, z: -102.0 },
+  initialRotationY: 0,
+  colliderShrink: 0.92,
+  placeholderDimensions: { width: 1.81, height: 1.62, length: 4.6 },
+  castShadow: false,
+  audioProfile: 'classic',
+  materialSanitizeProfile: 'classic_car',
+  bodyHeightOverrideMeters: 1.62,
+  cameraProfile: {
+    baseDistance: 6.25,
+    maxSpeedPullback: 1.25,
+    targetHeight: 1.48,
+    idealPitch: 0.23,
+    minAllowedDistance: 1.85,
+  },
+  lightLayout: {
+    frontShape: 'round',
+    frontOffset: { x: 0.43, y: 0.65, z: 2.11 },
+    frontSize: { width: 0.19, height: 0.19, depth: 0.03 },
+    frontHaloOffsetZ: 0.09,
+    frontHaloScale: [0.88, 0.82],
+    rearOffset: { x: 0.64, y: 0.51, z: -2.04 },
+    rearSize: { width: 0.14, height: 0.11, depth: 0.03 },
+    rearHaloOffsetZ: -0.07,
+    rearHaloScale: [0.68, 0.52],
+    hideMeshWhenOff: true,
+    nativeFrontMaterialNames: ['headlight_glass'],
+    nativeRearMaterialNames: ['tail_light.010'],
+  },
+  handling: {
+    maxForwardSpeed: 27.8, // ~100 km/h
+    maxReverseSpeed: 6.0, // ~22 km/h
+    accelRate: 9.8,
+    reverseAccel: 5.0,
+    brakeDecel: 19.5,
+    handbrakeDecel: 28.0,
+    coastDrag: 0.65,
+    maxSteerAngle: 0.52,
+    minHighSpeedSteer: 0.16,
+    steerResponseSpeed: 6.4,
+    wheelbaseMeters: 2.86,
+  },
+  lean: {
+    // 1930年代サスペンションらしい少し柔らかめの外傾ロール挙動
+    maxRollRad: -0.068,
+    speedRefMs: 17.0,
+    responseRate: 4.0,
+  },
+  wheels: {
+    frontLeft: {
+      spinNodeNames: ['Object_15', 'Object_16'],
+      steerOnlyNodeNames: ['Object_14'],
+      steerable: true,
+      initialYawCorrection: -0.3837,
+    },
+    frontRight: {
+      spinNodeNames: ['Object_22', 'Object_23'],
+      steerOnlyNodeNames: ['Object_21'],
+      steerable: true,
+      initialYawCorrection: -0.3837,
+    },
+    rearLeft: {
+      spinNodeNames: ['Object_25', 'Object_26'],
+      steerOnlyNodeNames: [],
+      steerable: false,
+    },
+    rearRight: {
+      spinNodeNames: ['Object_18', 'Object_19'],
+      steerOnlyNodeNames: [],
+      steerable: false,
+    },
+  },
+  steeringWheelNodeName: 'Object_37',
+  steeringWheelRatio: 6.5,
+};
+
+/** 運転可能な全車両リスト（既存6台 + PHASE 5-VEH1 新4車種 = 計10台） */
 export const DRIVABLE_VEHICLES: readonly HeroVehicleConfig[] = [
   HERO_VEHICLE_CONFIG,
   SPORTS_CAR_VEHICLE_CONFIG,
@@ -817,4 +1269,8 @@ export const DRIVABLE_VEHICLES: readonly HeroVehicleConfig[] = [
   SUPERCAR_VEHICLE_CONFIG,
   PARK_BICYCLE_VEHICLE_CONFIG,
   STATION_BICYCLE_VEHICLE_CONFIG,
+  CITY_BUS_VEHICLE_CONFIG,
+  TOURIST_BUS_VEHICLE_CONFIG,
+  SUPERCAR_GOBLIN_VEHICLE_CONFIG,
+  CLASSIC_CAR_VEHICLE_CONFIG,
 ];

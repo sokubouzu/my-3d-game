@@ -395,6 +395,202 @@ export function createJapaneseRoadNetwork(): Map<string, RoadSegment> {
     ),
   );
 
+  // =========================================================================
+  // 5. PHASE 5-VEH1: 大型路線バス専用・大通り＆外周幹線ループ（左側通行・スタックゼロ設計）
+  //    外周道路中心 span=134m, 幅16m (126..142m), コーナー中心 ±92m, R=42m
+  // =========================================================================
+  const buildCornerArcPoints = (
+    cx: number,
+    cz: number,
+    radius: number,
+    startAngle: number,
+    endAngle: number,
+    steps: number,
+  ): RoadPoint[] => {
+    const pts: RoadPoint[] = [];
+    for (let i = 0; i <= steps; i += 1) {
+      const a = startAngle + ((endAngle - startAngle) * i) / steps;
+      pts.push({
+        x: cx + Math.cos(a) * radius,
+        z: cz + Math.sin(a) * radius,
+      });
+    }
+    return pts;
+  };
+
+  const C = 92.0; // outerRingHalfSpan (134) - outerRingCornerRadius (42)
+  const INNER_RING = 130.5; // 反時計回り左側通行レーン（内縁126〜中央線134の中央）
+  const INNER_R = INNER_RING - C; // 38.5m
+  const OUTER_RING = 137.5; // 時計回り左側通行レーン（中央線134〜外縁142の中央）
+  const OUTER_R = OUTER_RING - C; // 45.5m
+  const JUNC = 116.0; // 大通り〜外周T字路の緩やかな合流開始位置 (R≈14.5m)
+
+  // --- ルートA: 中央信号交差点（東西大通り直進）↔ 北外周公園ルート（反時計回り・左側通行） ---
+  add(
+    createSegment(
+      'BUS_W_IN',
+      'straight',
+      buildStraightPoints(-JUNC, -L, -E, -L, 24),
+      1.0,
+      ['BUS_X_W_STRAIGHT'],
+    ),
+  );
+  add(
+    createSegment(
+      'BUS_X_W_STRAIGHT',
+      'intersection',
+      buildStraightPoints(-E, -L, E, -L, 10),
+      0.88,
+      ['BUS_E_OUT'],
+    ),
+  );
+  add(
+    createSegment(
+      'BUS_E_OUT',
+      'straight',
+      buildStraightPoints(E, -L, JUNC, -L, 24),
+      1.0,
+      ['BUS_E_TURN_N'],
+    ),
+  );
+  add(
+    createSegment(
+      'BUS_E_TURN_N',
+      'intersection',
+      buildQuadBezierPoints(JUNC, -L, INNER_RING, -L, INNER_RING, -16.0, 16),
+      0.62,
+      ['BUS_RING_E_N'],
+    ),
+  );
+  add(
+    createSegment(
+      'BUS_RING_E_N',
+      'straight',
+      buildStraightPoints(INNER_RING, -16.0, INNER_RING, -C, 16),
+      1.0,
+      ['BUS_RING_NE_ARC'],
+    ),
+  );
+  add(
+    createSegment(
+      'BUS_RING_NE_ARC',
+      'intersection',
+      buildCornerArcPoints(C, -C, INNER_R, 0, -Math.PI * 0.5, 20),
+      0.78,
+      ['BUS_RING_N'],
+    ),
+  );
+  add(
+    createSegment(
+      'BUS_RING_N',
+      'straight',
+      buildStraightPoints(C, -INNER_RING, -C, -INNER_RING, 28),
+      1.0,
+      ['BUS_RING_NW_ARC'],
+    ),
+  );
+  add(
+    createSegment(
+      'BUS_RING_NW_ARC',
+      'intersection',
+      buildCornerArcPoints(-C, -C, INNER_R, -Math.PI * 0.5, -Math.PI, 20),
+      0.78,
+      ['BUS_RING_W_N'],
+    ),
+  );
+  add(
+    createSegment(
+      'BUS_RING_W_N',
+      'straight',
+      buildStraightPoints(-INNER_RING, -C, -INNER_RING, -16.0, 16),
+      1.0,
+      ['BUS_W_TURN_E'],
+    ),
+  );
+  add(
+    createSegment(
+      'BUS_W_TURN_E',
+      'intersection',
+      buildQuadBezierPoints(-INNER_RING, -16.0, -INNER_RING, -L, -JUNC, -L, 16),
+      0.62,
+      ['BUS_W_IN'],
+    ),
+  );
+
+  // --- ルートB: 外周環状大通り・駅前南〜西新都心〜さくら公園〜東商店街（時計回り・左側通行） ---
+  add(
+    createSegment(
+      'BUS_CW_S',
+      'straight',
+      buildStraightPoints(C, OUTER_RING, -C, OUTER_RING, 28),
+      1.0,
+      ['BUS_CW_SW'],
+    ),
+  );
+  add(
+    createSegment(
+      'BUS_CW_SW',
+      'intersection',
+      buildCornerArcPoints(-C, C, OUTER_R, Math.PI * 0.5, Math.PI, 22),
+      0.8,
+      ['BUS_CW_W'],
+    ),
+  );
+  add(
+    createSegment(
+      'BUS_CW_W',
+      'straight',
+      buildStraightPoints(-OUTER_RING, C, -OUTER_RING, -C, 28),
+      1.0,
+      ['BUS_CW_NW'],
+    ),
+  );
+  add(
+    createSegment(
+      'BUS_CW_NW',
+      'intersection',
+      buildCornerArcPoints(-C, -C, OUTER_R, Math.PI, Math.PI * 1.5, 22),
+      0.8,
+      ['BUS_CW_N'],
+    ),
+  );
+  add(
+    createSegment(
+      'BUS_CW_N',
+      'straight',
+      buildStraightPoints(-C, -OUTER_RING, C, -OUTER_RING, 28),
+      1.0,
+      ['BUS_CW_NE'],
+    ),
+  );
+  add(
+    createSegment(
+      'BUS_CW_NE',
+      'intersection',
+      buildCornerArcPoints(C, -C, OUTER_R, -Math.PI * 0.5, 0, 22),
+      0.8,
+      ['BUS_CW_E'],
+    ),
+  );
+  add(
+    createSegment(
+      'BUS_CW_E',
+      'straight',
+      buildStraightPoints(OUTER_RING, -C, OUTER_RING, C, 28),
+      1.0,
+      ['BUS_CW_SE'],
+    ),
+  );
+  add(
+    createSegment(
+      'BUS_CW_SE',
+      'intersection',
+      buildCornerArcPoints(C, C, OUTER_R, 0, Math.PI * 0.5, 22),
+      0.8,
+      ['BUS_CW_S'],
+    ),
+  );
+
   return segments;
 }
 
