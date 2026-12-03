@@ -104,13 +104,17 @@ export class PlayerController {
 
   // PHASE 5-F3b: 自転車のリアル乗車姿勢・2関節IKペダリング・停止片足つき制御モジュール
   private readonly bicyclePose: BicycleRiderPoseController;
-  // PHASE 5-F3c-2 / 5-F3c-FIX1: さくら中央公園の遊具プレイ専用姿勢制御モジュール＆ゼロアロケーション変換バッファ
+  // PHASE 5-F3c-2 / 5-F3c-FIX1 / 5-FIX5c: さくら中央公園の遊具プレイ専用姿勢制御モジュール＆ゼロアロケーション変換バッファ
   private readonly playgroundPose: PlaygroundPoseController;
   private readonly playgroundRootInvMat = new THREE.Matrix4();
   private readonly swingLeftGripLocal = new THREE.Vector3();
   private readonly swingRightGripLocal = new THREE.Vector3();
-  private readonly swingLeftAxisLocal = new THREE.Vector3(0, 1, 0);
-  private readonly swingRightAxisLocal = new THREE.Vector3(0, 1, 0);
+  private readonly swingLeftAxisLocal = new THREE.Vector3(1, 0, 0);
+  private readonly swingRightAxisLocal = new THREE.Vector3(-1, 0, 0);
+  private readonly springLeftHandleLocal = new THREE.Vector3();
+  private readonly springRightHandleLocal = new THREE.Vector3();
+  private readonly springLeftFootLocal = new THREE.Vector3();
+  private readonly springRightFootLocal = new THREE.Vector3();
 
   // PHASE 5-F2: 自販機ドリンクバフ倍率 & ベンチ休憩着座経過時間
   private speedMultiplier = 1.0;
@@ -539,14 +543,14 @@ export class PlayerController {
           .copy(leftRopeAxisWorld)
           .transformDirection(this.playgroundRootInvMat);
       } else {
-        this.swingLeftAxisLocal.set(0, 1, 0);
+        this.swingLeftAxisLocal.set(0.94, 0, -0.34).normalize();
       }
       if (rightRopeAxisWorld && rightRopeAxisWorld.lengthSq() > 1e-6) {
         this.swingRightAxisLocal
           .copy(rightRopeAxisWorld)
           .transformDirection(this.playgroundRootInvMat);
       } else {
-        this.swingRightAxisLocal.set(0, 1, 0);
+        this.swingRightAxisLocal.set(-0.94, 0, -0.34).normalize();
       }
       this.playgroundPose.applySwingPose(
         swingAngleRad,
@@ -626,7 +630,7 @@ export class PlayerController {
     this.player.root.updateMatrixWorld(true);
   }
 
-  /** PHASE 5-F3c-2: スプリング木馬乗車＆ゆらし更新（ゼロアロケーション） */
+  /** PHASE 5-F3c-2 / 5-FIX5c: スプリング木馬乗車＆ゆらし更新（ゼロアロケーション・実ハンドル＆足置き完全同期） */
   public updatePlaygroundSpringRider(
     dt: number,
     x: number,
@@ -637,12 +641,18 @@ export class PlayerController {
     rockVelRadSec: number,
     sideSwayRad: number,
     pumpSignal: number,
+    leftHandleWorld?: THREE.Vector3,
+    rightHandleWorld?: THREE.Vector3,
+    leftFootWorld?: THREE.Vector3,
+    rightFootWorld?: THREE.Vector3,
+    saddleHalfWidth = 0.14,
   ): void {
     const clampedDt = Math.min(Math.max(dt, 0), 0.05);
     this.yaw = normalizeAngle(yaw);
     this.player.root.position.set(x, y, z);
     this.player.root.rotation.order = 'YXZ';
     this.player.root.rotation.set(rockAngleRad, this.yaw, sideSwayRad);
+    this.player.root.updateMatrixWorld(true);
     this.state = 'idle';
 
     const clip = this.player.actions.has('Driving') ? 'Driving' : 'Idle';
@@ -651,12 +661,53 @@ export class PlayerController {
       this.activeAction.timeScale = 0.65;
     }
     this.player.mixer.update(clampedDt);
-    this.playgroundPose.applySpringRiderPose(
-      rockAngleRad,
-      rockVelRadSec,
-      sideSwayRad,
-      pumpSignal,
-    );
+
+    if (leftHandleWorld && rightHandleWorld) {
+      this.playgroundRootInvMat.copy(this.player.root.matrixWorld).invert();
+      this.springLeftHandleLocal
+        .copy(leftHandleWorld)
+        .applyMatrix4(this.playgroundRootInvMat);
+      this.springRightHandleLocal
+        .copy(rightHandleWorld)
+        .applyMatrix4(this.playgroundRootInvMat);
+
+      let leftFootArg: THREE.Vector3 | undefined;
+      let rightFootArg: THREE.Vector3 | undefined;
+      if (leftFootWorld && rightFootWorld) {
+        this.springLeftFootLocal
+          .copy(leftFootWorld)
+          .applyMatrix4(this.playgroundRootInvMat);
+        this.springRightFootLocal
+          .copy(rightFootWorld)
+          .applyMatrix4(this.playgroundRootInvMat);
+        leftFootArg = this.springLeftFootLocal;
+        rightFootArg = this.springRightFootLocal;
+      }
+
+      this.playgroundPose.applySpringRiderPose(
+        rockAngleRad,
+        rockVelRadSec,
+        sideSwayRad,
+        pumpSignal,
+        this.springLeftHandleLocal,
+        this.springRightHandleLocal,
+        leftFootArg,
+        rightFootArg,
+        saddleHalfWidth,
+      );
+    } else {
+      this.playgroundPose.applySpringRiderPose(
+        rockAngleRad,
+        rockVelRadSec,
+        sideSwayRad,
+        pumpSignal,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        saddleHalfWidth,
+      );
+    }
     this.player.root.updateMatrixWorld(true);
   }
 

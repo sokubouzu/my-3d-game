@@ -47,7 +47,7 @@ export interface ParkPlaygroundAnchor {
   /** PHASE 5-F3c-2 インタラクト推奨アプローチ座標 */
   readonly interactPoint: WorldPoint3;
   readonly interactRadius: number;
-  /** バスケットブランコ専用アンカー（揺れ可動ノード参照＋実ロープ把持座標含む） */
+  /** バスケットブランコ専用アンカー（揺れ可動ノード参照＋青いリング縁の座面＆両手把持座標含む） */
   readonly swing?: {
     readonly pivotWorld: WorldPoint3;
     readonly seatWorld: WorldPoint3;
@@ -55,12 +55,19 @@ export interface ParkPlaygroundAnchor {
     readonly swingLocalAxis: 'x' | 'z';
     readonly swingForwardDir: WorldPoint3;
     readonly swingPivot: THREE.Object3D;
-    /** PHASE 5-F3c-FIX1: swingPivot ローカル空間での実ロープ左右把持点（ロード時1回計測） */
+    /** PHASE 5-FIX5c: swingPivot ローカル空間での青いリング左右把持点（ロード時1回計測） */
     readonly leftGripLocalInPivot: WorldPoint3;
     readonly rightGripLocalInPivot: WorldPoint3;
-    /** PHASE 5-F3c-FIX1: swingPivot ローカル空間での上向き実ロープ軸方向（単位ベクトル） */
+    /** PHASE 5-FIX5c: swingPivot ローカル空間での青いリングチューブ接線方向（外側向き単位ベクトル） */
     readonly leftRopeAxisLocalInPivot: WorldPoint3;
     readonly rightRopeAxisLocalInPivot: WorldPoint3;
+    /** PHASE 5-FIX5c: 明示エイリアス＆実測青いリング寸法 (m) */
+    readonly leftRingGripLocalInPivot: WorldPoint3;
+    readonly rightRingGripLocalInPivot: WorldPoint3;
+    readonly leftRingTangentLocalInPivot: WorldPoint3;
+    readonly rightRingTangentLocalInPivot: WorldPoint3;
+    readonly ringCenterRadiusM: number;
+    readonly ringTubeHeightM: number;
   };
   /** すべり台専用アンカー（階段昇り口・踊り場・滑走開始・着地＋実メッシュサンプリング表面キャッシュ） */
   readonly slide?: {
@@ -98,13 +105,21 @@ export interface ParkPlaygroundAnchor {
       readonly yaw: number;
     };
   };
-  /** スプリング遊具（木馬）専用アンカー */
+  /** スプリング遊具（木馬）専用アンカー（PHASE 5-FIX5c: 中央サドル・左右ハンドル・足置き・胴体半幅実測） */
   readonly springRiders?: ReadonlyArray<{
     readonly index: number;
     readonly seatWorld: WorldPoint3;
     readonly pivotWorld?: WorldPoint3;
     readonly facingDir: WorldPoint3;
     readonly riderPivot: THREE.Object3D | null;
+    /** PHASE 5-FIX5c: riderPivot ローカル空間での左右ハンドル把持点（cm 空間・ロード時1回計測） */
+    readonly leftHandleLocalInPivot: WorldPoint3;
+    readonly rightHandleLocalInPivot: WorldPoint3;
+    /** PHASE 5-FIX5c: riderPivot ローカル空間での左右足置き目標点（cm 空間・ロード時1回計測） */
+    readonly leftFootLocalInPivot: WorldPoint3;
+    readonly rightFootLocalInPivot: WorldPoint3;
+    /** PHASE 5-FIX5c: サドル位置での木馬胴体実測半幅 (m) */
+    readonly saddleHalfWidthM: number;
   }>;
 }
 
@@ -319,6 +334,8 @@ interface BuiltUnitLocal {
   readonly swingRightGripCm?: CmPoint;
   readonly swingLeftRopeAxisCm?: CmPoint;
   readonly swingRightRopeAxisCm?: CmPoint;
+  readonly swingRingCenterRadiusCm?: number;
+  readonly swingRingTubeHeightCm?: number;
   readonly slideAnchorsCm?: {
     readonly stairStart: CmPoint;
     readonly stairDirLocal: CmPoint;
@@ -337,6 +354,11 @@ interface BuiltUnitLocal {
     readonly pivot: CmPoint;
     readonly facingLocal: CmPoint;
     readonly riderPivot: THREE.Group | null;
+    readonly leftHandle: CmPoint;
+    readonly rightHandle: CmPoint;
+    readonly leftFoot: CmPoint;
+    readonly rightFoot: CmPoint;
+    readonly saddleHalfWidthCm: number;
   }>;
   /** container へ収める前の基準原点 (centerX, minY, centerZ) in cm */
   readonly cmOrigin: CmPoint;
@@ -832,20 +854,9 @@ function pruneStrayFloatingFragments(buckets: UnitSourceBucket[]): void {
 }
 
 // ---------------------------------------------------------------------------
-// PHASE 5-F3c-FIX1: ロード時1回のみ実行する実メッシュ表面・ロープ把持サンプリング群
+// PHASE 5-F3c-FIX1 / 5-FIX5c: ロード時1回のみ実行する実メッシュ表面・リング縁把持サンプリング群
 // （毎フレームのレイキャスト・ヒープ確保を一切行わず、実ジオメトリ基準値をキャッシュ）
 // ---------------------------------------------------------------------------
-
-interface XZPoint {
-  x: number;
-  z: number;
-}
-
-interface XZCluster {
-  x: number;
-  z: number;
-  count: number;
-}
 
 interface TriFaceInfo {
   nx: number;
@@ -905,246 +916,222 @@ function evalTriYAtXZ(tri: BakedTriangle, px: number, pz: number): number | null
   return tri.y0 + u * (tri.y2 - tri.y0) + v * (tri.y1 - tri.y0);
 }
 
-/** 水平面 y = sliceY で三角形群をスライスし、交点（ロープ断面点）を抽出する */
-function sliceTrisAtY(tris: readonly BakedTriangle[], sliceY: number): XZPoint[] {
-  const pts: XZPoint[] = [];
-  for (let i = 0; i < tris.length; i += 1) {
-    const t = tris[i];
-    const minY = Math.min(t.y0, t.y1, t.y2);
-    const maxY = Math.max(t.y0, t.y1, t.y2);
-    if (sliceY < minY || sliceY > maxY || maxY - minY < 1e-4) continue;
-
-    let hitCnt = 0;
-    let hx0 = 0;
-    let hz0 = 0;
-    let hx1 = 0;
-    let hz1 = 0;
-
-    const edges: readonly [number, number, number, number, number, number][] = [
-      [t.x0, t.y0, t.z0, t.x1, t.y1, t.z1],
-      [t.x1, t.y1, t.z1, t.x2, t.y2, t.z2],
-      [t.x2, t.y2, t.z2, t.x0, t.y0, t.z0],
-    ];
-    for (let e = 0; e < 3; e += 1) {
-      const [ax, ay, az, bx, by, bz] = edges[e];
-      if ((ay <= sliceY && by > sliceY) || (by <= sliceY && ay > sliceY)) {
-        const f = (sliceY - ay) / (by - ay);
-        const ix = ax + (bx - ax) * f;
-        const iz = az + (bz - az) * f;
-        if (hitCnt === 0) {
-          hx0 = ix;
-          hz0 = iz;
-          hitCnt = 1;
-        } else {
-          hx1 = ix;
-          hz1 = iz;
-          hitCnt = 2;
-          break;
-        }
-      }
-    }
-    if (hitCnt === 2) {
-      pts.push({ x: (hx0 + hx1) * 0.5, z: (hz0 + hz1) * 0.5 });
-    } else if (hitCnt === 1) {
-      pts.push({ x: hx0, z: hz0 });
-    }
-  }
-  return pts;
+interface SwingRingAnchorsSampleCm {
+  readonly seatCm: CmPoint;
+  readonly leftGripCm: CmPoint;
+  readonly rightGripCm: CmPoint;
+  readonly leftTangentCm: CmPoint;
+  readonly rightTangentCm: CmPoint;
+  readonly ringCenterRadiusCm: number;
+  readonly tubeHeightCm: number;
 }
 
-/** XZ 空間の点群を radiusCm 以内でクラスタリングし、各実ロープ断面の独立重心を返す（V字2本ロープの空中平均を防止） */
-function clusterPointsXZ(pts: readonly XZPoint[], radiusCm: number): XZCluster[] {
-  const rSq = radiusCm * radiusCm;
-  const visited = new Uint8Array(pts.length);
-  const clusters: XZCluster[] = [];
-
-  for (let i = 0; i < pts.length; i += 1) {
-    if (visited[i]) continue;
-    visited[i] = 1;
-    const queue = [i];
-    let sx = 0;
-    let sz = 0;
-    let cnt = 0;
-    for (let q = 0; q < queue.length; q += 1) {
-      const cur = pts[queue[q]];
-      sx += cur.x;
-      sz += cur.z;
-      cnt += 1;
-      for (let j = 0; j < pts.length; j += 1) {
-        if (visited[j]) continue;
-        const dx = pts[j].x - cur.x;
-        const dz = pts[j].z - cur.z;
-        if (dx * dx + dz * dz <= rSq) {
-          visited[j] = 1;
-          queue.push(j);
-        }
-      }
-    }
-    if (cnt > 0) {
-      clusters.push({ x: sx / cnt, z: sz / cnt, count: cnt });
-    }
-  }
-  return clusters;
-}
-
-interface SwingRopeGripSampleCm {
-  readonly leftGrip: CmPoint;
-  readonly rightGrip: CmPoint;
-  readonly leftAxis: CmPoint;
-  readonly rightAxis: CmPoint;
+function clampCm(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
 }
 
 /**
- * PHASE 5-F3c-FIX1: ブランコ可動ロープ実メッシュ（swing_D_metal_0）から
- * 座ったプレイヤーの肩〜胸高さ（目標 Y≈0.67m / cm換算 ~62cm・リーチ圏内）にある
- * 左右の正確な実ロープ把持点と上向きロープ軸を1回だけ算出する。
- * V字2本ロープ構造でも各ロープ断面をクラスタ分離し、空中平均ではなく実ロープ軸上を拾う。
+ * PHASE 5-FIX5c: 可動バスケットブランコの青いリング実メッシュ（swing_D_B_0）から、
+ * ロード時1回のみ以下を正確に計測する:
+ * - リング中心半径・チューブ断面高さ
+ * - 揺れの進行方向側の前縁（フロント弧）着座座標（お尻が浮かず沈まず、両脚を前外方へ出せる位置）
+ * - 太もも／腰のすぐ左右（ワールド ±0.26〜0.34m、目標 ±0.29m）にある青いリングチューブ実上面座標と接線方向
  */
-function sampleSwingRopeGripsCm(
-  ropeTris: readonly BakedTriangle[],
-  seatCenterX: number,
-  seatSurfaceY: number,
-  seatCenterZ: number,
+function sampleBasketSwingRingAnchorsCm(
+  ringTris: readonly BakedTriangle[],
   barAlongX: boolean,
-  ropeBounds: CmBounds,
-): SwingRopeGripSampleCm {
-  // プレイヤー正面方向と左手側方向（Three.js Y-up: 正面 +Z なら左は +X、正面 +X なら左は -Z）
+  uniformScale: number,
+  fallbackBounds: CmBounds,
+): SwingRingAnchorsSampleCm {
+  // プレイヤー正面方向（揺れの進行方向）と左手側方向
+  // Three.js Y-up: 正面 +Z なら左は +X、正面 +X なら左は -Z
   const fwdX = barAlongX ? 0 : 1;
   const fwdZ = barAlongX ? 1 : 0;
   const leftX = barAlongX ? 1 : 0;
   const leftZ = barAlongX ? 0 : -1;
 
-  const fallbackLeft: CmPoint = {
-    x: seatCenterX + leftX * 31 + fwdX * 11,
-    y: seatSurfaceY + 62,
-    z: seatCenterZ + leftZ * 31 + fwdZ * 11,
-  };
-  const fallbackRight: CmPoint = {
-    x: seatCenterX - leftX * 31 + fwdX * 11,
-    y: seatSurfaceY + 62,
-    z: seatCenterZ - leftZ * 31 + fwdZ * 11,
-  };
-  const upAxis: CmPoint = { x: 0, y: 1, z: 0 };
+  const rb = ringTris.length > 0 ? computeTrisBounds(ringTris) : fallbackBounds;
+  const ringCx = rb.count > 0 ? (rb.minX + rb.maxX) * 0.5 : 0;
+  const ringCz = rb.count > 0 ? (rb.minZ + rb.maxZ) * 0.5 : 0;
 
-  if (ropeTris.length === 0 || ropeBounds.count === 0) {
-    return {
-      leftGrip: fallbackLeft,
-      rightGrip: fallbackRight,
-      leftAxis: upAxis,
-      rightAxis: upAxis,
-    };
+  // 1. 外周リングの最大半径（外縁）を計測
+  let maxR = 0;
+  for (let i = 0; i < ringTris.length; i += 1) {
+    forEachTriVertex(ringTris[i], (x, _y, z) => {
+      const r = Math.hypot(x - ringCx, z - ringCz);
+      if (r > maxR) maxR = r;
+    });
+  }
+  if (maxR < 25) {
+    maxR = Math.max(45, Math.min(rb.maxX - rb.minX, rb.maxZ - rb.minZ) * 0.5);
   }
 
-  // 座面基準の目標把持高さ候補（0.67m / 0.0108 ≈ 62cm を中心にリーチ最良の実ロープ断面を探索）
-  const minSliceY = ropeBounds.minY + 14;
-  const maxSliceY = ropeBounds.maxY - 18;
-  const candidateOffsets = [62, 66, 58, 70, 54, 74];
-
-  const pickSideGrip = (sideSign: 1 | -1, fallback: CmPoint): { grip: CmPoint; axis: CmPoint } => {
-    // 座位プレイヤーの肩中心目安（cm 空間: 側面 ±13cm, 高さ +55cm, 前後 -3cm）
-    const shLat = sideSign * 13;
-    const shRelY = 55;
-    const shFwd = -3;
-
-    let bestGrip: CmPoint | null = null;
-    let bestScore = Infinity;
-
-    for (let c = 0; c < candidateOffsets.length; c += 1) {
-      const relY = candidateOffsets[c];
-      const sliceY = Math.max(minSliceY, Math.min(maxSliceY, seatSurfaceY + relY));
-      const slicePts = sliceTrisAtY(ropeTris, sliceY);
-      if (slicePts.length === 0) continue;
-
-      const sidePts: XZPoint[] = [];
-      for (let i = 0; i < slicePts.length; i += 1) {
-        const p = slicePts[i];
-        const lat = (p.x - seatCenterX) * leftX + (p.z - seatCenterZ) * leftZ;
-        if (lat * sideSign > 8) {
-          sidePts.push(p);
-        }
+  // 2. 外周チューブ帯（r >= maxR * 0.78）からチューブ断面高さ・上面Y・中心半径を実測
+  let rimMinY = Infinity;
+  let rimMaxY = -Infinity;
+  let rimCount = 0;
+  for (let i = 0; i < ringTris.length; i += 1) {
+    forEachTriVertex(ringTris[i], (x, y, z) => {
+      const r = Math.hypot(x - ringCx, z - ringCz);
+      if (r >= maxR * 0.78) {
+        if (y < rimMinY) rimMinY = y;
+        if (y > rimMaxY) rimMaxY = y;
+        rimCount += 1;
       }
-      if (sidePts.length === 0) continue;
+    });
+  }
+  if (rimCount === 0) {
+    rimMinY = rb.count > 0 ? rb.minY : 25;
+    rimMaxY = rb.count > 0 ? rb.maxY : 37;
+  }
 
-      const clusters = clusterPointsXZ(sidePts, 7.5);
-      for (let k = 0; k < clusters.length; k += 1) {
-        const cl = clusters[k];
-        const lat = (cl.x - seatCenterX) * leftX + (cl.z - seatCenterZ) * leftZ;
-        const fwd = (cl.x - seatCenterX) * fwdX + (cl.z - seatCenterZ) * fwdZ;
-        const shoulderDist = Math.hypot(lat - shLat, relY - shRelY, fwd - shFwd);
+  const tubeHeightCm = clampCm(rimMaxY - rimMinY, 4.5, 22);
+  const tubeRadiusCm = clampCm(tubeHeightCm * 0.5, 2.5, 10.5);
+  const ringCenterRadiusCm = Math.max(maxR * 0.55, maxR - tubeRadiusCm);
 
-        // リーチ圏内（~41cm ≈ 0.44m）かつ正面〜やや前方にある実ロープ断面を強く優先
-        const overReachPenalty = shoulderDist > 38 ? (shoulderDist - 38) * 14 : 0;
-        const behindPenalty = fwd < -4 ? (-4 - fwd) * 4.5 : 0;
-        const heightPenalty = Math.abs(relY - 62) * 0.55;
-        const fwdIdealPenalty = Math.abs(fwd - 10) * 0.7;
-        const score = overReachPenalty + behindPenalty + heightPenalty + fwdIdealPenalty + shoulderDist * 0.25;
-
-        if (score < bestScore) {
-          bestScore = score;
-          bestGrip = { x: cl.x, y: sliceY, z: cl.z };
-        }
+  // 指定 (px, pz) 直上の実メッシュ上面 Y をバリセントリック評価（複数近傍オフセットで最大面を拾う）
+  const sampleTopSurfaceYAt = (px: number, pz: number, fallbackY: number): number => {
+    let bestY = -Infinity;
+    for (let i = 0; i < ringTris.length; i += 1) {
+      const t = ringTris[i];
+      const tMinX = Math.min(t.x0, t.x1, t.x2);
+      const tMaxX = Math.max(t.x0, t.x1, t.x2);
+      const tMinZ = Math.min(t.z0, t.z1, t.z2);
+      const tMaxZ = Math.max(t.z0, t.z1, t.z2);
+      if (px < tMinX - 0.5 || px > tMaxX + 0.5 || pz < tMinZ - 0.5 || pz > tMaxZ + 0.5) {
+        continue;
+      }
+      const hy = evalTriYAtXZ(t, px, pz);
+      if (hy !== null && hy > bestY) {
+        bestY = hy;
       }
     }
-
-    if (!bestGrip) {
-      return { grip: fallback, axis: upAxis };
+    if (Number.isFinite(bestY)) {
+      return clampCm(bestY, rimMinY + tubeHeightCm * 0.45, rimMaxY);
     }
+    return fallbackY;
+  };
 
-    // 選んだ実ロープ断面の上下 ±15cm で同一ロープ鎖の断面を拾い、厳密な上向きロープ軸を算出
-    const probeStrandAt = (probeY: number): XZCluster | null => {
-      const clampedY = Math.max(ropeBounds.minY + 4, Math.min(ropeBounds.maxY - 4, probeY));
-      const pts = sliceTrisAtY(ropeTris, clampedY);
-      const cls = clusterPointsXZ(pts, 7.5);
-      let nearest: XZCluster | null = null;
-      let nearestDSq = 18 * 18;
-      for (let i = 0; i < cls.length; i += 1) {
-        const dx = cls[i].x - bestGrip!.x;
-        const dz = cls[i].z - bestGrip!.z;
-        const dSq = dx * dx + dz * dz;
-        if (dSq < nearestDSq) {
-          nearestDSq = dSq;
-          nearest = cls[i];
-        }
+  // 3. 前縁（+fwd 側弧）のチューブ上面・前後中心を実測し、自然な前縁着座位置を確定
+  let frontFwdSum = 0;
+  let frontCnt = 0;
+  let frontMaxY = -Infinity;
+  const innerCutR = Math.max(maxR * 0.68, ringCenterRadiusCm - tubeRadiusCm * 1.6);
+
+  for (let i = 0; i < ringTris.length; i += 1) {
+    forEachTriVertex(ringTris[i], (x, y, z) => {
+      const dx = x - ringCx;
+      const dz = z - ringCz;
+      const r = Math.hypot(dx, dz);
+      if (r < innerCutR) return;
+      const lat = dx * leftX + dz * leftZ;
+      const fwd = dx * fwdX + dz * fwdZ;
+      if (Math.abs(lat) <= 18 && fwd > ringCenterRadiusCm * 0.5) {
+        frontFwdSum += fwd;
+        frontCnt += 1;
+        if (y > frontMaxY) frontMaxY = y;
       }
-      return nearest;
-    };
+    });
+  }
+  const frontTubeFwd = frontCnt > 0 ? frontFwdSum / frontCnt : ringCenterRadiusCm;
+  const frontRimTopYRaw = Number.isFinite(frontMaxY) ? frontMaxY : rimMaxY;
+  const frontCenterX = ringCx + fwdX * frontTubeFwd;
+  const frontCenterZ = ringCz + fwdZ * frontTubeFwd;
+  const frontRimTopY = sampleTopSurfaceYAt(frontCenterX, frontCenterZ, frontRimTopYRaw);
 
-    const upperY = Math.min(ropeBounds.maxY - 4, bestGrip.y + 16);
-    const lowerY = Math.max(ropeBounds.minY + 4, bestGrip.y - 16);
-    const upperCl = probeStrandAt(upperY);
-    const lowerCl = probeStrandAt(lowerY);
+  // お尻を青いリング前縁の内側寄り（チューブ中心から内側約 3.5〜4.5cm）へ自然に腰掛けさせ、
+  // 両脚が前縁チューブの上から前外方へ出てこげる位置へ配置。
+  // 座面基準 Y は青いリング最頂面からチューブ断面の約半分（最大 6.0cm ≈ 6.5cm world）内側ボウルへ馴染ませ、
+  // お尻が底を突き抜けず浮かず、かつ両手が無理なく青いリング上面を上から握れる高さを確保する。
+  const seatInwardCm = Math.min(4.5, tubeRadiusCm * 0.65);
+  const seatFwd = Math.max(0, frontTubeFwd - seatInwardCm);
+  const seatNestDepthCm = clampCm(tubeHeightCm * 0.52, 3.5, 6.2);
+  const seatY = Math.max(rimMinY + 1.2, frontRimTopY - seatNestDepthCm);
+  const seatCm: CmPoint = {
+    x: ringCx + fwdX * seatFwd,
+    y: seatY,
+    z: ringCz + fwdZ * seatFwd,
+  };
 
-    let ax = 0;
-    let ay = 1;
-    let az = 0;
-    if (upperCl && lowerCl && upperY - lowerY > 4) {
-      ax = upperCl.x - lowerCl.x;
-      ay = upperY - lowerY;
-      az = upperCl.z - lowerCl.z;
-    } else if (upperCl && upperY - bestGrip.y > 4) {
-      ax = upperCl.x - bestGrip.x;
-      ay = upperY - bestGrip.y;
-      az = upperCl.z - bestGrip.z;
-    } else if (lowerCl && bestGrip.y - lowerY > 4) {
-      ax = bestGrip.x - lowerCl.x;
-      ay = bestGrip.y - lowerY;
-      az = bestGrip.z - lowerCl.z;
+  // 4. 左右の青いリング縁把持点（プレイヤー腰／太もも横 ±0.26〜0.34m、目標 ±0.275m）を実メッシュから計測
+  const safeScale = uniformScale > 1e-4 ? uniformScale : 0.0108;
+  const minLatCm = 0.26 / safeScale; // ~24.1 cm
+  const maxLatCm = Math.min(0.34 / safeScale, ringCenterRadiusCm * 0.72); // ~31.5 cm
+  const idealLatCm = clampCm(0.275 / safeScale, minLatCm, Math.max(minLatCm, maxLatCm));
+
+  const sampleSideRingGrip = (sideSign: 1 | -1): { grip: CmPoint; tangent: CmPoint } => {
+    const targetLat = sideSign * idealLatCm;
+    const targetFwd = Math.sqrt(
+      Math.max(1, ringCenterRadiusCm * ringCenterRadiusCm - idealLatCm * idealLatCm),
+    );
+
+    let sumLat = 0;
+    let sumFwd = 0;
+    let cnt = 0;
+    let localMaxY = -Infinity;
+
+    for (let i = 0; i < ringTris.length; i += 1) {
+      forEachTriVertex(ringTris[i], (x, y, z) => {
+        const dx = x - ringCx;
+        const dz = z - ringCz;
+        const r = Math.hypot(dx, dz);
+        if (r < innerCutR) return;
+        const lat = dx * leftX + dz * leftZ;
+        const fwd = dx * fwdX + dz * fwdZ;
+        if (fwd <= 0) return;
+        if (Math.abs(lat - targetLat) <= 9.5 && Math.abs(fwd - targetFwd) <= 16) {
+          sumLat += lat;
+          sumFwd += fwd;
+          cnt += 1;
+          if (y > localMaxY) localMaxY = y;
+        }
+      });
     }
-    const aLen = Math.hypot(ax, ay, az) || 1;
+
+    const actualLat =
+      cnt > 0
+        ? sideSign * clampCm(Math.abs(sumLat / cnt), minLatCm, Math.max(minLatCm, maxLatCm))
+        : targetLat;
+    const actualFwd =
+      cnt > 0
+        ? sumFwd / cnt
+        : Math.sqrt(
+            Math.max(1, ringCenterRadiusCm * ringCenterRadiusCm - actualLat * actualLat),
+          );
+
+    const gx = ringCx + leftX * actualLat + fwdX * actualFwd;
+    const gz = ringCz + leftZ * actualLat + fwdZ * actualFwd;
+    const gyFallback = Number.isFinite(localMaxY) ? localMaxY : frontRimTopY;
+    const gy = sampleTopSurfaceYAt(gx, gz, gyFallback);
+
+    // リング中心から把持点への放射ベクトル (uLat, uFwd) に直交する外側向き接線ベクトル
+    // 左手 (sideSign=+1): 左やや後方 (+uFwd, -|uLat|)、右手 (sideSign=-1): 右やや後方 (-uFwd, -|uLat|)
+    const rLen = Math.hypot(actualLat, actualFwd) || 1;
+    const uLat = actualLat / rLen;
+    const uFwd = actualFwd / rLen;
+    const tLat = sideSign * uFwd;
+    const tFwd = -Math.abs(uLat);
+    const tx = leftX * tLat + fwdX * tFwd;
+    const tz = leftZ * tLat + fwdZ * tFwd;
+    const tLen = Math.hypot(tx, tz) || 1;
+
     return {
-      grip: bestGrip,
-      axis: { x: ax / aLen, y: ay / aLen, z: az / aLen },
+      grip: { x: gx, y: gy, z: gz },
+      tangent: { x: tx / tLen, y: 0, z: tz / tLen },
     };
   };
 
-  const leftRes = pickSideGrip(1, fallbackLeft);
-  const rightRes = pickSideGrip(-1, fallbackRight);
+  const leftSample = sampleSideRingGrip(1);
+  const rightSample = sampleSideRingGrip(-1);
 
   return {
-    leftGrip: leftRes.grip,
-    rightGrip: rightRes.grip,
-    leftAxis: leftRes.axis,
-    rightAxis: rightRes.axis,
+    seatCm,
+    leftGripCm: leftSample.grip,
+    rightGripCm: rightSample.grip,
+    leftTangentCm: leftSample.tangent,
+    rightTangentCm: rightSample.tangent,
+    ringCenterRadiusCm,
+    tubeHeightCm,
   };
 }
 
@@ -2043,6 +2030,7 @@ function buildBasketSwingUnit(
   buckets: readonly UnitSourceBucket[],
   metalRepairMat: THREE.MeshStandardMaterial,
   ownedGeometries: THREE.BufferGeometry[],
+  uniformScale = 0.0108,
 ): BuiltUnitLocal | null {
   const staticBuckets = buckets.filter((b) => b.sourceName.startsWith('slider_2_'));
   const swingBuckets = buckets.filter((b) => b.sourceName.startsWith('swing_D_'));
@@ -2114,10 +2102,6 @@ function buildBasketSwingUnit(
     seatBounds.count > 0 ? (seatBounds.minX + seatBounds.maxX) * 0.5 : cmOrigin.x;
   const seatCenterZ =
     seatBounds.count > 0 ? (seatBounds.minZ + seatBounds.maxZ) * 0.5 : cmOrigin.z;
-  const seatSurfaceY =
-    seatBounds.count > 0
-      ? seatBounds.minY + (seatBounds.maxY - seatBounds.minY) * 0.25
-      : unitMinY + 35;
 
   const pivotCm: CmPoint = barAlongX
     ? { x: seatCenterX, y: barCenterY, z: barCenterZ }
@@ -2247,31 +2231,32 @@ function buildBasketSwingUnit(
 
   container.add(swingPivot);
 
-  const ropeLengthCm = Math.max(80, pivotCm.y - seatSurfaceY);
-  const ropeTris =
-    ropeBucket && ropeBucket.tris.length > 0
-      ? ropeBucket.tris
+  // PHASE 5-FIX5c: 青いリング実メッシュ（swing_D_B_0）から前縁着座点＆左右リング縁把持点をロード時1回だけ計測
+  const blueRingTris =
+    seatBucket && seatBucket.tris.length > 0
+      ? seatBucket.tris
       : swingBuckets.flatMap((b) => b.tris);
-  const ropeGrips = sampleSwingRopeGripsCm(
-    ropeTris,
-    seatCenterX,
-    seatSurfaceY,
-    seatCenterZ,
+  const ringAnchors = sampleBasketSwingRingAnchorsCm(
+    blueRingTris,
     barAlongX,
-    ropeBounds,
+    uniformScale,
+    seatBounds,
   );
+  const ropeLengthCm = Math.max(80, pivotCm.y - ringAnchors.seatCm.y);
 
   return {
     container,
     swingPivot,
     swingPivotCm: pivotCm,
-    swingSeatCm: { x: seatCenterX, y: seatSurfaceY, z: seatCenterZ },
+    swingSeatCm: ringAnchors.seatCm,
     swingRopeLenCm: ropeLengthCm,
     swingLocalAxis: barAlongX ? 'x' : 'z',
-    swingLeftGripCm: ropeGrips.leftGrip,
-    swingRightGripCm: ropeGrips.rightGrip,
-    swingLeftRopeAxisCm: ropeGrips.leftAxis,
-    swingRightRopeAxisCm: ropeGrips.rightAxis,
+    swingLeftGripCm: ringAnchors.leftGripCm,
+    swingRightGripCm: ringAnchors.rightGripCm,
+    swingLeftRopeAxisCm: ringAnchors.leftTangentCm,
+    swingRightRopeAxisCm: ringAnchors.rightTangentCm,
+    swingRingCenterRadiusCm: ringAnchors.ringCenterRadiusCm,
+    swingRingTubeHeightCm: ringAnchors.tubeHeightCm,
     cmOrigin,
   };
 }
@@ -3242,10 +3227,686 @@ function buildConcreteSlideUnit(
   };
 }
 
+interface SpringHorseAssemblyCm {
+  readonly trisByBucket: BakedTriangle[][];
+  readonly allTris: BakedTriangle[];
+  readonly bounds: CmBounds;
+}
+
+interface SpringHorseProfileCm {
+  readonly pivot: CmPoint;
+  readonly seat: CmPoint;
+  readonly facingLocal: CmPoint;
+  readonly leftHandle: CmPoint;
+  readonly rightHandle: CmPoint;
+  readonly leftFoot: CmPoint;
+  readonly rightFoot: CmPoint;
+  readonly saddleHalfWidthCm: number;
+}
+
+/**
+ * PHASE 5-FIX5c: スプリング木馬の頭パーツ分身バグを構造的に根絶するクロス・マテリアル 3D 統合クラスタリング。
+ * - 地面固定土台（コンクリート基礎・コイルスプリング下端）のみを静的側へ分離し、
+ *   木馬本体を構成する全マテリアル（white / R / B / Y 全三角形＋上部 metal/gray）を重複ゼロで可動候補へ集約。
+ * - 4cm 3D ボクセル26近傍 Union-Find ＋ XZ 重なり統合（gap <= 5cm）により、
+ *   1基の木馬の頭・耳・首・胴体・鞍・尾・持ち手・足置き・コイル上部を必ず1つの可動ピボットへ統合し、
+ *   頭だけの分離・分身・二重表示を数学的にゼロ化する。
+ */
+function clusterSpringHorseAssembliesCm(
+  buckets: readonly UnitSourceBucket[],
+  unitMinY: number,
+  springCutY: number,
+): {
+  staticByBucket: BakedTriangle[][];
+  horses: SpringHorseAssemblyCm[];
+} {
+  const staticByBucket: BakedTriangle[][] = buckets.map(() => []);
+  const movableBucketIdx: number[] = [];
+  const movableTris: BakedTriangle[] = [];
+
+  for (let bIdx = 0; bIdx < buckets.length; bIdx += 1) {
+    const bucket = buckets[bIdx];
+    const name = bucket.sourceName;
+    const isPaintedHorsePart =
+      name.includes('white') ||
+      name.includes('_R_') ||
+      name.includes('_B_') ||
+      name.includes('_Y_');
+    const isConcreteBase = name.includes('concrete');
+
+    for (let t = 0; t < bucket.tris.length; t += 1) {
+      const tri = bucket.tris[t];
+      const ty = (tri.y0 + tri.y1 + tri.y2) / 3;
+      if (isPaintedHorsePart) {
+        movableBucketIdx.push(bIdx);
+        movableTris.push(tri);
+      } else if (isConcreteBase && ty < unitMinY + 18) {
+        staticByBucket[bIdx].push(tri);
+      } else if (!isConcreteBase && ty < springCutY) {
+        staticByBucket[bIdx].push(tri);
+      } else {
+        movableBucketIdx.push(bIdx);
+        movableTris.push(tri);
+      }
+    }
+  }
+
+  const mCount = movableTris.length;
+  if (mCount === 0) {
+    return { staticByBucket, horses: [] };
+  }
+
+  // 1. 4cm 3D ボクセル空間で全マテリアル横断の連結成分を抽出
+  const VOXEL_CM = 4.0;
+  const invVoxel = 1 / VOXEL_CM;
+  const voxelMap = new Map<string, number>();
+  const voxelCoords: Array<[number, number, number]> = [];
+  const triVoxel0 = new Int32Array(mCount);
+
+  const getVoxelId = (x: number, y: number, z: number): number => {
+    const vx = Math.floor(x * invVoxel);
+    const vy = Math.floor(y * invVoxel);
+    const vz = Math.floor(z * invVoxel);
+    const key = `${vx},${vy},${vz}`;
+    let id = voxelMap.get(key);
+    if (id === undefined) {
+      id = voxelCoords.length;
+      voxelMap.set(key, id);
+      voxelCoords.push([vx, vy, vz]);
+    }
+    return id;
+  };
+
+  // 全三角形の頂点＆重心をボクセル登録
+  const triV1 = new Int32Array(mCount);
+  const triV2 = new Int32Array(mCount);
+  const triVc = new Int32Array(mCount);
+  for (let i = 0; i < mCount; i += 1) {
+    const t = movableTris[i];
+    triVoxel0[i] = getVoxelId(t.x0, t.y0, t.z0);
+    triV1[i] = getVoxelId(t.x1, t.y1, t.z1);
+    triV2[i] = getVoxelId(t.x2, t.y2, t.z2);
+    triVc[i] = getVoxelId(
+      (t.x0 + t.x1 + t.x2) / 3,
+      (t.y0 + t.y1 + t.y2) / 3,
+      (t.z0 + t.z1 + t.z2) / 3,
+    );
+  }
+
+  const vCount = voxelCoords.length;
+  const parent = new Int32Array(vCount);
+  for (let i = 0; i < vCount; i += 1) parent[i] = i;
+
+  const find = (a: number): number => {
+    let r = a;
+    while (parent[r] !== r) r = parent[r];
+    let cur = a;
+    while (parent[cur] !== r) {
+      const next = parent[cur];
+      parent[cur] = r;
+      cur = next;
+    }
+    return r;
+  };
+  const union = (a: number, b: number): void => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
+
+  for (let i = 0; i < mCount; i += 1) {
+    const a = triVoxel0[i];
+    union(a, triV1[i]);
+    union(a, triV2[i]);
+    union(a, triVc[i]);
+  }
+
+  // 26近傍（3D 4cm 以内）のボクセルを結合し、同一木馬内の全マテリアル部品を物理接続
+  for (let id = 0; id < vCount; id += 1) {
+    const [vx, vy, vz] = voxelCoords[id];
+    for (let dx = -1; dx <= 1; dx += 1) {
+      for (let dy = -1; dy <= 1; dy += 1) {
+        for (let dz = -1; dz <= 1; dz += 1) {
+          if (dx === 0 && dy === 0 && dz === 0) continue;
+          const nId = voxelMap.get(`${vx + dx},${vy + dy},${vz + dz}`);
+          if (nId !== undefined && nId > id) {
+            union(id, nId);
+          }
+        }
+      }
+    }
+  }
+
+  // 生コンポーネントへ集計
+  interface RawComp {
+    indices: number[];
+    bounds: CmBounds;
+  }
+  const compMap = new Map<number, RawComp>();
+  for (let i = 0; i < mCount; i += 1) {
+    const rootId = find(triVoxel0[i]);
+    let comp = compMap.get(rootId);
+    if (!comp) {
+      comp = { indices: [], bounds: createEmptyBounds() };
+      compMap.set(rootId, comp);
+    }
+    comp.indices.push(i);
+    expandBoundsTri(comp.bounds, movableTris[i]);
+  }
+
+  const rawList = Array.from(compMap.values());
+  if (rawList.length === 0) {
+    return { staticByBucket, horses: [] };
+  }
+
+  // 2. XZ 重なり統合（gap <= 5cm）：同一木馬上でわずかに浮いた頭・耳・目・鞍パネル・ハンドルを必ず1基へ統合
+  //    隣接する別木馬同士は 30〜45cm 離れているため誤結合しない
+  const compParent = new Int32Array(rawList.length);
+  for (let i = 0; i < rawList.length; i += 1) compParent[i] = i;
+  const findC = (a: number): number => {
+    let r = a;
+    while (compParent[r] !== r) r = compParent[r];
+    let cur = a;
+    while (compParent[cur] !== r) {
+      const next = compParent[cur];
+      compParent[cur] = r;
+      cur = next;
+    }
+    return r;
+  };
+  const unionC = (a: number, b: number): void => {
+    const ra = findC(a);
+    const rb = findC(b);
+    if (ra !== rb) compParent[rb] = ra;
+  };
+
+  const XZ_MERGE_GAP_CM = 5.0;
+  for (let i = 0; i < rawList.length; i += 1) {
+    const bi = rawList[i].bounds;
+    for (let j = i + 1; j < rawList.length; j += 1) {
+      const bj = rawList[j].bounds;
+      const gapX = Math.max(bi.minX - bj.maxX, bj.minX - bi.maxX, 0);
+      const gapZ = Math.max(bi.minZ - bj.maxZ, bj.minZ - bi.maxZ, 0);
+      if (gapX <= XZ_MERGE_GAP_CM && gapZ <= XZ_MERGE_GAP_CM) {
+        unionC(i, j);
+      }
+    }
+  }
+
+  const mergedMap = new Map<number, RawComp>();
+  for (let i = 0; i < rawList.length; i += 1) {
+    const r = findC(i);
+    let m = mergedMap.get(r);
+    if (!m) {
+      m = { indices: [], bounds: createEmptyBounds() };
+      mergedMap.set(r, m);
+    }
+    const src = rawList[i];
+    for (let k = 0; k < src.indices.length; k += 1) {
+      const idx = src.indices[k];
+      m.indices.push(idx);
+      expandBoundsTri(m.bounds, movableTris[idx]);
+    }
+  }
+
+  const mergedList = Array.from(mergedMap.values());
+  let maxTris = 0;
+  for (let i = 0; i < mergedList.length; i += 1) {
+    if (mergedList[i].indices.length > maxTris) maxTris = mergedList[i].indices.length;
+  }
+
+  // 3. 微小孤立破片（目・ボルト等の小部品）は 3D AABB 最短距離の主要木馬へ吸収（重複ゼロ・取りこぼしゼロ）
+  const majorThreshold = Math.max(120, Math.floor(maxTris * 0.14));
+  const majors: RawComp[] = [];
+  const minors: RawComp[] = [];
+  for (let i = 0; i < mergedList.length; i += 1) {
+    if (mergedList[i].indices.length >= majorThreshold) {
+      majors.push(mergedList[i]);
+    } else {
+      minors.push(mergedList[i]);
+    }
+  }
+  if (majors.length === 0) {
+    majors.push(...mergedList);
+    minors.length = 0;
+  }
+
+  for (let i = 0; i < minors.length; i += 1) {
+    const mn = minors[i];
+    let bestH = 0;
+    let bestDistSq = Infinity;
+    for (let h = 0; h < majors.length; h += 1) {
+      const mb = majors[h].bounds;
+      const dx = Math.max(mb.minX - mn.bounds.maxX, mn.bounds.minX - mb.maxX, 0);
+      const dy = Math.max(mb.minY - mn.bounds.maxY, mn.bounds.minY - mb.maxY, 0);
+      const dz = Math.max(mb.minZ - mn.bounds.maxZ, mn.bounds.minZ - mb.maxZ, 0);
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestH = h;
+      }
+    }
+    for (let k = 0; k < mn.indices.length; k += 1) {
+      const idx = mn.indices[k];
+      majors[bestH].indices.push(idx);
+      expandBoundsTri(majors[bestH].bounds, movableTris[idx]);
+    }
+  }
+
+  // X 座標順（左→右）へ整列して最終木馬アセンブリを構築
+  majors.sort((a, b) => {
+    const ax = (a.bounds.minX + a.bounds.maxX) * 0.5;
+    const bx = (b.bounds.minX + b.bounds.maxX) * 0.5;
+    return ax - bx;
+  });
+
+  const horses: SpringHorseAssemblyCm[] = majors.map((comp) => {
+    const trisByBucket: BakedTriangle[][] = buckets.map(() => []);
+    const allTris: BakedTriangle[] = [];
+    for (let k = 0; k < comp.indices.length; k += 1) {
+      const idx = comp.indices[k];
+      const bIdx = movableBucketIdx[idx];
+      const tri = movableTris[idx];
+      trisByBucket[bIdx].push(tri);
+      allTris.push(tri);
+    }
+    return {
+      trisByBucket,
+      allTris,
+      bounds: comp.bounds,
+    };
+  });
+
+  return { staticByBucket, horses };
+}
+
+/**
+ * PHASE 5-FIX5c: 統合済み木馬1基の全三角形（頭・首・胴体・鞍・ハンドル・足置き・スプリング上部）から
+ * 正面方向（高い頭・首側）・中央凹みサドル座面・胴体半幅・左右ハンドル・左右足置きを実測する。
+ */
+function analyzeSpringHorseProfileCm(
+  horse: SpringHorseAssemblyCm,
+  buckets: readonly UnitSourceBucket[],
+  unitMinY: number,
+  springCutY: number,
+  bodyMinYGlobal: number,
+  uniformScale: number,
+): SpringHorseProfileCm {
+  const safeScale = uniformScale > 1e-4 ? uniformScale : 0.0108;
+  const hb = horse.bounds;
+  const overallCx = (hb.minX + hb.maxX) * 0.5;
+  const overallCz = (hb.minZ + hb.maxZ) * 0.5;
+
+  // 1. コイルスプリング中心（ピボット位置）を metal バケット下帯から実測
+  let springSumX = 0;
+  let springSumZ = 0;
+  let springCnt = 0;
+  const springTopProbeY = Math.max(springCutY + 12, bodyMinYGlobal + 5);
+
+  const metalTris: BakedTriangle[] = [];
+  const bodyTris: BakedTriangle[] = [];
+  for (let bIdx = 0; bIdx < buckets.length; bIdx += 1) {
+    const tris = horse.trisByBucket[bIdx];
+    if (tris.length === 0) continue;
+    const isMetal = buckets[bIdx].sourceName.includes('metal');
+    if (isMetal) {
+      for (let i = 0; i < tris.length; i += 1) {
+        const t = tris[i];
+        metalTris.push(t);
+        const ty = (t.y0 + t.y1 + t.y2) / 3;
+        if (ty <= springTopProbeY) {
+          springSumX += (t.x0 + t.x1 + t.x2) / 3;
+          springSumZ += (t.z0 + t.z1 + t.z2) / 3;
+          springCnt += 1;
+        }
+        if (ty >= bodyMinYGlobal - 2) {
+          bodyTris.push(t);
+        }
+      }
+    } else {
+      for (let i = 0; i < tris.length; i += 1) {
+        bodyTris.push(tris[i]);
+      }
+    }
+  }
+
+  const effectiveBodyTris = bodyTris.length > 0 ? bodyTris : horse.allTris;
+  const bb = computeTrisBounds(effectiveBodyTris);
+  const bodySpanX = Math.max(10, bb.maxX - bb.minX);
+  const bodySpanZ = Math.max(10, bb.maxZ - bb.minZ);
+  const bodySpanY = Math.max(20, bb.maxY - bb.minY);
+  const longerZ = bodySpanZ >= bodySpanX;
+
+  const pivotCm: CmPoint = {
+    x: springCnt > 0 ? springSumX / springCnt : overallCx,
+    y: clampCm(springCutY, unitMinY + 5, Math.max(unitMinY + 8, bb.minY - 1)),
+    z: springCnt > 0 ? springSumZ / springCnt : overallCz,
+  };
+
+  // 2. 前後軸 u（長辺）と左右軸 lat（短辺）を設定し、最上部 22% バンド（頭・耳）から正面方向 headDir を確定
+  const uMin = longerZ ? bb.minZ : bb.minX;
+  const uMax = longerZ ? bb.maxZ : bb.maxX;
+  const midU = (uMin + uMax) * 0.5;
+  const halfL = Math.max(18, (uMax - uMin) * 0.5);
+  const latCenter = longerZ
+    ? (bb.minX + bb.maxX) * 0.5
+    : (bb.minZ + bb.maxZ) * 0.5;
+  const bodyLatSpan = longerZ ? bodySpanX : bodySpanZ;
+
+  const headBandY = bb.maxY - Math.max(10, bodySpanY * 0.22);
+  let headUSum = 0;
+  let headUCnt = 0;
+  let posHalfMaxY = -Infinity;
+  let negHalfMaxY = -Infinity;
+
+  for (let i = 0; i < effectiveBodyTris.length; i += 1) {
+    forEachTriVertex(effectiveBodyTris[i], (x, y, z) => {
+      const u = longerZ ? z : x;
+      if (u >= midU) {
+        if (y > posHalfMaxY) posHalfMaxY = y;
+      } else if (y > negHalfMaxY) {
+        negHalfMaxY = y;
+      }
+      if (y >= headBandY) {
+        headUSum += u;
+        headUCnt += 1;
+      }
+    });
+  }
+
+  let headDir: 1 | -1 = 1;
+  if (headUCnt > 0 && Math.abs(headUSum / headUCnt - midU) > 3.0) {
+    headDir = headUSum / headUCnt >= midU ? 1 : -1;
+  } else {
+    headDir = posHalfMaxY >= negHalfMaxY ? 1 : -1;
+  }
+
+  const headMeanU = headUCnt > 0 ? headUSum / headUCnt : midU + headDir * halfL * 0.65;
+  const headPeakS = clampCm(((headMeanU - midU) * headDir) / halfL, 0.28, 0.95);
+
+  // Three.js Y-up: fwd = (0, headDir) -> left = (headDir, 0); fwd = (headDir, 0) -> left = (0, -headDir)
+  const fwdX = longerZ ? 0 : headDir;
+  const fwdZ = longerZ ? headDir : 0;
+  const leftX = longerZ ? headDir : 0;
+  const leftZ = longerZ ? 0 : -headDir;
+
+  // 3. 頭と尾の間にある中央の低い凹み（鞍部）からサドル座面座標を実測（頭の上へ座る不具合を構造的に根絶）
+  const SADDLE_BINS = 16;
+  const saddleSMin = -0.52;
+  const saddleSMax = Math.min(0.18, headPeakS - 0.28);
+  const saddleSpanS = Math.max(0.25, saddleSMax - saddleSMin);
+  const maxAllowedSaddleY = bb.maxY - bodySpanY * 0.20;
+  const minAllowedSaddleY = bb.minY + bodySpanY * 0.16;
+  const centerBandHalfLat = Math.max(12, bodyLatSpan * 0.45);
+
+  const binUpTopY = new Float64Array(SADDLE_BINS).fill(-Infinity);
+  const binUpArea = new Float64Array(SADDLE_BINS);
+  const binAnyTopY = new Float64Array(SADDLE_BINS).fill(-Infinity);
+
+  for (let i = 0; i < effectiveBodyTris.length; i += 1) {
+    const tri = effectiveBodyTris[i];
+    const face = computeTriFaceInfo(tri);
+    if (!face) continue;
+    const lat = (longerZ ? face.cx : face.cz) - latCenter;
+    if (Math.abs(lat) > centerBandHalfLat) continue;
+    const u = longerZ ? face.cz : face.cx;
+    const s = ((u - midU) * headDir) / halfL;
+    if (s < saddleSMin || s > saddleSMax) continue;
+    const bIdx = Math.min(
+      SADDLE_BINS - 1,
+      Math.max(0, Math.floor(((s - saddleSMin) / saddleSpanS) * SADDLE_BINS)),
+    );
+    const triMaxY = Math.max(tri.y0, tri.y1, tri.y2);
+    if (triMaxY <= maxAllowedSaddleY && triMaxY > binAnyTopY[bIdx]) {
+      binAnyTopY[bIdx] = triMaxY;
+    }
+    if (
+      face.ny > 0.45 &&
+      face.cy >= minAllowedSaddleY &&
+      face.cy <= maxAllowedSaddleY
+    ) {
+      binUpArea[bIdx] += face.area;
+      if (face.cy > binUpTopY[bIdx]) {
+        binUpTopY[bIdx] = face.cy;
+      }
+    }
+  }
+
+  let bestBin = -1;
+  let bestBinScore = Infinity;
+  for (let b = 0; b < SADDLE_BINS; b += 1) {
+    const hasUp = binUpArea[b] > 2.0 && Number.isFinite(binUpTopY[b]);
+    const yVal = hasUp ? binUpTopY[b] : binAnyTopY[b];
+    if (!Number.isFinite(yVal) || yVal < minAllowedSaddleY) continue;
+    const binS = saddleSMin + ((b + 0.5) / SADDLE_BINS) * saddleSpanS;
+    // 頭側より低い凹み（鞍谷）かつ中央やや後方（s≈-0.14）を強く優先
+    const score = yVal + Math.abs(binS - -0.14) * 18 - (hasUp ? 6 : 0);
+    if (score < bestBinScore) {
+      bestBinScore = score;
+      bestBin = b;
+    }
+  }
+
+  const saddleS =
+    bestBin >= 0
+      ? saddleSMin + ((bestBin + 0.5) / SADDLE_BINS) * saddleSpanS
+      : clampCm(-0.14, saddleSMin, saddleSMax);
+  const saddleU = midU + headDir * saddleS * halfL;
+  const saddleX = longerZ ? latCenter : saddleU;
+  const saddleZ = longerZ ? saddleU : latCenter;
+
+  // サドル位置で実三角形の厳密上面 Y をバリセントリック計測（±3cm 周囲含む）
+  let exactSaddleY = -Infinity;
+  const probeOffsets = [0, -2.5, 2.5];
+  for (let ox = 0; ox < probeOffsets.length; ox += 1) {
+    for (let oz = 0; oz < probeOffsets.length; oz += 1) {
+      const px = saddleX + probeOffsets[ox];
+      const pz = saddleZ + probeOffsets[oz];
+      for (let i = 0; i < effectiveBodyTris.length; i += 1) {
+        const tri = effectiveBodyTris[i];
+        if (Math.min(tri.y0, tri.y1, tri.y2) > maxAllowedSaddleY) continue;
+        const hy = evalTriYAtXZ(tri, px, pz);
+        if (hy !== null && hy <= maxAllowedSaddleY && hy > exactSaddleY) {
+          exactSaddleY = hy;
+        }
+      }
+    }
+  }
+
+  const binFallbackY =
+    bestBin >= 0
+      ? Number.isFinite(binUpTopY[bestBin])
+        ? binUpTopY[bestBin]
+        : binAnyTopY[bestBin]
+      : bb.minY + bodySpanY * 0.52;
+  const rawSaddleY = Number.isFinite(exactSaddleY) ? exactSaddleY : binFallbackY;
+  const saddleY = clampCm(
+    rawSaddleY,
+    bb.minY + bodySpanY * 0.28,
+    bb.maxY - bodySpanY * 0.24,
+  );
+  const seatCm: CmPoint = { x: saddleX, y: saddleY, z: saddleZ };
+
+  // 4. サドル位置での木馬胴体の実半幅を計測（脚が胴体へめり込まず自然に跨げる幅を確保）
+  const latSamples: number[] = [];
+  for (let i = 0; i < effectiveBodyTris.length; i += 1) {
+    forEachTriVertex(effectiveBodyTris[i], (x, y, z) => {
+      const u = longerZ ? z : x;
+      if (Math.abs(u - saddleU) <= 18 && y >= bb.minY + 4 && y <= saddleY + 6) {
+        latSamples.push(Math.abs((longerZ ? x : z) - latCenter));
+      }
+    });
+  }
+  latSamples.sort((a, b) => a - b);
+  const p90Lat =
+    latSamples.length > 0
+      ? latSamples[Math.min(latSamples.length - 1, Math.floor(latSamples.length * 0.9))]
+      : bodyLatSpan * 0.35;
+  const saddleHalfWidthCm = clampCm(p90Lat, 7.5, 23.0);
+
+  // 5. 持ち手ハンドル（前方首元）を metal 優先・首側面フォールバックで実測し、自然な腕リーチ内へ収める
+  let hLeftAlong = 0;
+  let hLeftY = 0;
+  let hLeftLat = 0;
+  let hLeftCnt = 0;
+  let hRightAlong = 0;
+  let hRightY = 0;
+  let hRightLat = 0;
+  let hRightCnt = 0;
+
+  for (let i = 0; i < metalTris.length; i += 1) {
+    forEachTriVertex(metalTris[i], (x, y, z) => {
+      const dx = x - saddleX;
+      const dz = z - saddleZ;
+      const along = dx * fwdX + dz * fwdZ;
+      const lat = dx * leftX + dz * leftZ;
+      if (along >= 14 && along <= 54 && y >= saddleY + 12 && y <= bb.maxY + 4) {
+        if (lat >= 6) {
+          hLeftAlong += along;
+          hLeftY += y;
+          hLeftLat += lat;
+          hLeftCnt += 1;
+        } else if (lat <= -6) {
+          hRightAlong += along;
+          hRightY += y;
+          hRightLat += -lat;
+          hRightCnt += 1;
+        }
+      }
+    });
+  }
+
+  const minHandleAlongCm = 0.22 / safeScale;
+  const maxHandleAlongCm = 0.36 / safeScale;
+  const minHandleRelYCm = 0.24 / safeScale;
+  const maxHandleRelYCm = 0.42 / safeScale;
+  const minHandleLatCm = 0.13 / safeScale;
+  const maxHandleLatCm = 0.23 / safeScale;
+
+  let handleAlongCm: number;
+  let handleYCm: number;
+  let handleLatCm: number;
+
+  if (hLeftCnt >= 3 && hRightCnt >= 3) {
+    const avgAlong = (hLeftAlong / hLeftCnt + hRightAlong / hRightCnt) * 0.5;
+    const avgY = (hLeftY / hLeftCnt + hRightY / hRightCnt) * 0.5;
+    const avgLat = (hLeftLat / hLeftCnt + hRightLat / hRightCnt) * 0.5;
+    handleAlongCm = clampCm(avgAlong, minHandleAlongCm, maxHandleAlongCm);
+    handleYCm =
+      saddleY + clampCm(avgY - saddleY, minHandleRelYCm, maxHandleRelYCm);
+    handleLatCm = clampCm(avgLat, minHandleLatCm, maxHandleLatCm);
+  } else {
+    // 金属ハンドル独立頂点がない場合は首元（サドル前方・首側面）を実測して把持点を設定
+    const probeAlong = clampCm(halfL * 0.56, minHandleAlongCm, maxHandleAlongCm);
+    let neckMaxLat = saddleHalfWidthCm * 0.85;
+    for (let i = 0; i < effectiveBodyTris.length; i += 1) {
+      forEachTriVertex(effectiveBodyTris[i], (x, y, z) => {
+        const dx = x - saddleX;
+        const dz = z - saddleZ;
+        const along = dx * fwdX + dz * fwdZ;
+        const absLat = Math.abs(dx * leftX + dz * leftZ);
+        if (
+          Math.abs(along - probeAlong) <= 10 &&
+          y >= saddleY + 14 &&
+          y <= bb.maxY - 4 &&
+          absLat > neckMaxLat
+        ) {
+          neckMaxLat = absLat;
+        }
+      });
+    }
+    handleAlongCm = probeAlong;
+    handleYCm = clampCm(
+      saddleY + 0.33 / safeScale,
+      saddleY + minHandleRelYCm,
+      Math.min(bb.maxY - 6, saddleY + maxHandleRelYCm),
+    );
+    handleLatCm = clampCm(neckMaxLat + 2.5, minHandleLatCm, maxHandleLatCm);
+  }
+
+  const leftHandle: CmPoint = {
+    x: saddleX + fwdX * handleAlongCm + leftX * handleLatCm,
+    y: handleYCm,
+    z: saddleZ + fwdZ * handleAlongCm + leftZ * handleLatCm,
+  };
+  const rightHandle: CmPoint = {
+    x: saddleX + fwdX * handleAlongCm - leftX * handleLatCm,
+    y: handleYCm,
+    z: saddleZ + fwdZ * handleAlongCm - leftZ * handleLatCm,
+  };
+
+  // 6. 足置き（フットレスト）を metal 下部から実測（なければ胴体半幅の外側＋地面非干渉高さへ設定）
+  let fAlongSum = 0;
+  let fYSum = 0;
+  let fLatSum = 0;
+  let fCnt = 0;
+  for (let i = 0; i < metalTris.length; i += 1) {
+    forEachTriVertex(metalTris[i], (x, y, z) => {
+      const dx = x - saddleX;
+      const dz = z - saddleZ;
+      const along = dx * fwdX + dz * fwdZ;
+      const absLat = Math.abs(dx * leftX + dz * leftZ);
+      if (
+        along >= -14 &&
+        along <= 34 &&
+        y >= unitMinY + 10 &&
+        y <= saddleY - 12 &&
+        absLat >= saddleHalfWidthCm * 0.72
+      ) {
+        fAlongSum += along;
+        fYSum += y;
+        fLatSum += absLat;
+        fCnt += 1;
+      }
+    });
+  }
+
+  const footLatCm = clampCm(
+    fCnt >= 4 ? Math.max(fLatSum / fCnt, saddleHalfWidthCm + 5.5) : saddleHalfWidthCm + 8.0,
+    0.185 / safeScale,
+    0.275 / safeScale,
+  );
+  const footAlongCm = clampCm(
+    fCnt >= 4 ? fAlongSum / fCnt : 0.075 / safeScale,
+    -0.06 / safeScale,
+    0.22 / safeScale,
+  );
+  // 地面 Y=0 を絶対に突き抜けない最低足首高さ（地上 +16cm 以上）を保証
+  const minSafeFootYCm = unitMinY + 0.16 / safeScale;
+  const footYCm = clampCm(
+    fCnt >= 4 ? fYSum / fCnt + 5.0 : saddleY - 0.25 / safeScale,
+    minSafeFootYCm,
+    Math.max(minSafeFootYCm, saddleY - 0.14 / safeScale),
+  );
+
+  const leftFoot: CmPoint = {
+    x: saddleX + fwdX * footAlongCm + leftX * footLatCm,
+    y: footYCm,
+    z: saddleZ + fwdZ * footAlongCm + leftZ * footLatCm,
+  };
+  const rightFoot: CmPoint = {
+    x: saddleX + fwdX * footAlongCm - leftX * footLatCm,
+    y: footYCm,
+    z: saddleZ + fwdZ * footAlongCm - leftZ * footLatCm,
+  };
+
+  return {
+    pivot: pivotCm,
+    seat: seatCm,
+    facingLocal: { x: fwdX, y: 0, z: fwdZ },
+    leftHandle,
+    rightHandle,
+    leftFoot,
+    rightFoot,
+    saddleHalfWidthCm,
+  };
+}
+
 function buildSpringRidersUnit(
   buckets: readonly UnitSourceBucket[],
   metalRepairMat: THREE.MeshStandardMaterial,
   ownedGeometries: THREE.BufferGeometry[],
+  uniformScale = 0.0108,
 ): BuiltUnitLocal | null {
   const allBounds = computeBucketsBounds(buckets);
   if (allBounds.count === 0) return null;
@@ -3265,14 +3926,51 @@ function buildSpringRidersUnit(
     z: (allBounds.minZ + allBounds.maxZ) * 0.5,
   };
 
+  // 木馬本体塗装パーツ（white / R / B / Y）の最下端からコイルスプリング中央支点高さを算出
+  const bodyPaintBounds = computeBucketsBounds(
+    buckets,
+    (b) =>
+      b.sourceName.includes('white') ||
+      b.sourceName.includes('_R_') ||
+      b.sourceName.includes('_B_') ||
+      b.sourceName.includes('_Y_'),
+  );
+  const bodyMinYGlobal =
+    bodyPaintBounds.count > 0 ? bodyPaintBounds.minY : unitMinY + 22;
+  const springCutY =
+    bodyMinYGlobal > unitMinY + 6
+      ? unitMinY + clampCm((bodyMinYGlobal - unitMinY) * 0.52, 6, 13.5)
+      : unitMinY + 10;
+
   const container = new THREE.Group();
   container.name = 'SpringRidersLocal';
 
-  // 白い木馬本体島（3基）を X 順に検出し、各木馬の接地チェック＆個別可動ピボット＆座面アンカー抽出
-  const whiteBucket = buckets.find((b) => b.sourceName.includes('white'));
-  const horseIslands = (whiteBucket?.islands ?? [])
-    .filter((isl) => isl.tris.length >= 120)
-    .sort((a, b) => a.cx - b.cx);
+  // PHASE 5-FIX5c: 全マテリアル横断 3D 連結クラスタリングで木馬1基まるごとを重複ゼロで統合
+  const { staticByBucket, horses } = clusterSpringHorseAssembliesCm(
+    buckets,
+    unitMinY,
+    springCutY,
+  );
+
+  // 1. 静的地面土台＆コイルスプリング下端のみを container 直下へ配置
+  for (let bIdx = 0; bIdx < buckets.length; bIdx += 1) {
+    const sTris = staticByBucket[bIdx];
+    if (sTris.length === 0) continue;
+    const bucket = buckets[bIdx];
+    const geo = buildGeometryFromTris(
+      sTris,
+      bucket.hasUv,
+      cmOrigin.x,
+      cmOrigin.y,
+      cmOrigin.z,
+    );
+    ownedGeometries.push(geo);
+    const mesh = new THREE.Mesh(geo, bucket.material);
+    mesh.name = `spring_riders_base_${bucket.sourceName}`;
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    container.add(mesh);
+  }
 
   const baseRepairParts: THREE.BufferGeometry[] = [];
   const seats: Array<{
@@ -3280,151 +3978,90 @@ function buildSpringRidersUnit(
     pivot: CmPoint;
     facingLocal: CmPoint;
     riderPivot: THREE.Group | null;
+    leftHandle: CmPoint;
+    rightHandle: CmPoint;
+    leftFoot: CmPoint;
+    rightFoot: CmPoint;
+    saddleHalfWidthCm: number;
   }> = [];
 
-  if (horseIslands.length > 0) {
-    // 各木馬の個別揺れピボット（コイルスプリング中部 Y = unitMinY + 18cm、静止時の頂点位置は 0.0mm 完全一致）
-    const horsePivotCms: CmPoint[] = [];
-    const horsePivots: THREE.Group[] = [];
+  if (horses.length > 0) {
+    for (let idx = 0; idx < horses.length; idx += 1) {
+      const horse = horses[idx];
+      const profile = analyzeSpringHorseProfileCm(
+        horse,
+        buckets,
+        unitMinY,
+        springCutY,
+        bodyMinYGlobal,
+        uniformScale,
+      );
 
-    for (let idx = 0; idx < horseIslands.length; idx += 1) {
-      const horse = horseIslands[idx];
-      const pivotCm: CmPoint = {
-        x: horse.cx,
-        y: Math.min(horse.minY, unitMinY + 18),
-        z: horse.cz,
-      };
-      horsePivotCms.push(pivotCm);
-
+      // 各木馬1基ごとの単一可動ピボット（頭・耳・首・胴体・鞍・ハンドル・足置き・スプリング上部を全統合）
       const pivotGroup = new THREE.Group();
       pivotGroup.name = `SpringRiderPivot_${idx}`;
       pivotGroup.position.set(
-        pivotCm.x - cmOrigin.x,
-        pivotCm.y - cmOrigin.y,
-        pivotCm.z - cmOrigin.z,
+        profile.pivot.x - cmOrigin.x,
+        profile.pivot.y - cmOrigin.y,
+        profile.pivot.z - cmOrigin.z,
       );
       container.add(pivotGroup);
-      horsePivots.push(pivotGroup);
-    }
 
-    // 地面ベース・コンクリート基礎は静的、各木馬の上部本体（ty >= unitMinY + 14cm）は個別ピボット配下へ振り分け
-    for (const bucket of buckets) {
-      if (bucket.tris.length === 0) continue;
-      const isAlwaysStatic =
-        bucket.sourceName.includes('concrete') || bucket.sourceName.includes('gray');
-      if (isAlwaysStatic) {
-        const geo = buildGeometryFromTris(
-          bucket.tris,
-          bucket.hasUv,
-          cmOrigin.x,
-          cmOrigin.y,
-          cmOrigin.z,
-        );
-        ownedGeometries.push(geo);
-        const mesh = new THREE.Mesh(geo, bucket.material);
-        mesh.name = `spring_riders_static_${bucket.sourceName}`;
-        mesh.castShadow = false;
-        mesh.receiveShadow = true;
-        container.add(mesh);
-        continue;
-      }
-
-      const staticTris: BakedTriangle[] = [];
-      const perHorseTris: BakedTriangle[][] = horseIslands.map(() => []);
-
-      for (let t = 0; t < bucket.tris.length; t += 1) {
-        const tri = bucket.tris[t];
-        const tx = (tri.x0 + tri.x1 + tri.x2) / 3;
-        const ty = (tri.y0 + tri.y1 + tri.y2) / 3;
-        const tz = (tri.z0 + tri.z1 + tri.z2) / 3;
-
-        if (ty < unitMinY + 14) {
-          staticTris.push(tri);
-          continue;
-        }
-
-        let bestIdx = -1;
-        let bestDistSq = 75 * 75;
-        for (let h = 0; h < horseIslands.length; h += 1) {
-          const dx = tx - horseIslands[h].cx;
-          const dz = tz - horseIslands[h].cz;
-          const dSq = dx * dx + dz * dz;
-          if (dSq < bestDistSq) {
-            bestDistSq = dSq;
-            bestIdx = h;
-          }
-        }
-        if (bestIdx >= 0) {
-          perHorseTris[bestIdx].push(tri);
-        } else {
-          staticTris.push(tri);
-        }
-      }
-
-      if (staticTris.length > 0) {
-        const geo = buildGeometryFromTris(
-          staticTris,
-          bucket.hasUv,
-          cmOrigin.x,
-          cmOrigin.y,
-          cmOrigin.z,
-        );
-        ownedGeometries.push(geo);
-        const mesh = new THREE.Mesh(geo, bucket.material);
-        mesh.name = `spring_riders_base_${bucket.sourceName}`;
-        mesh.castShadow = false;
-        mesh.receiveShadow = true;
-        container.add(mesh);
-      }
-
-      for (let h = 0; h < horseIslands.length; h += 1) {
-        const hTris = perHorseTris[h];
+      for (let bIdx = 0; bIdx < buckets.length; bIdx += 1) {
+        const hTris = horse.trisByBucket[bIdx];
         if (hTris.length === 0) continue;
-        const pCm = horsePivotCms[h];
-        const geo = buildGeometryFromTris(hTris, bucket.hasUv, pCm.x, pCm.y, pCm.z);
+        const bucket = buckets[bIdx];
+        const geo = buildGeometryFromTris(
+          hTris,
+          bucket.hasUv,
+          profile.pivot.x,
+          profile.pivot.y,
+          profile.pivot.z,
+        );
         ownedGeometries.push(geo);
         const mesh = new THREE.Mesh(geo, bucket.material);
-        mesh.name = `spring_rider_${h}_${bucket.sourceName}`;
+        mesh.name = `spring_rider_${idx}_${bucket.sourceName}`;
         mesh.castShadow = false;
         mesh.receiveShadow = true;
-        horsePivots[h].add(mesh);
+        pivotGroup.add(mesh);
       }
-    }
 
-    for (let idx = 0; idx < horseIslands.length; idx += 1) {
-      const horse = horseIslands[idx];
+      // 木馬直下の接地チェック（浮いている場合のみ静的フランジ台座を地面へ補完）
       let localMinY = Infinity;
       for (const bucket of buckets) {
         for (const tri of bucket.tris) {
           forEachTriVertex(tri, (x, y, z) => {
-            if (Math.abs(x - horse.cx) <= 26 && Math.abs(z - horse.cz) <= 26) {
+            if (
+              Math.abs(x - profile.pivot.x) <= 26 &&
+              Math.abs(z - profile.pivot.z) <= 26
+            ) {
               if (y < localMinY) localMinY = y;
             }
           });
         }
       }
-      if (!Number.isFinite(localMinY)) localMinY = horse.minY;
+      if (!Number.isFinite(localMinY)) localMinY = horse.bounds.minY;
       const floatGap = localMinY - unitMinY;
       if (floatGap > 2.5 && floatGap < 55) {
         const post = makeCylinderBetweenCm(
-          horse.cx,
+          profile.pivot.x,
           unitMinY,
-          horse.cz,
-          horse.cx,
+          profile.pivot.z,
+          profile.pivot.x,
           localMinY + 3.5,
-          horse.cz,
+          profile.pivot.z,
           5.0,
           cmOrigin,
           10,
         );
         if (post) baseRepairParts.push(post);
         const plate = makeCylinderBetweenCm(
-          horse.cx,
+          profile.pivot.x,
           unitMinY,
-          horse.cz,
-          horse.cx,
+          profile.pivot.z,
+          profile.pivot.x,
           unitMinY + 4.0,
-          horse.cz,
+          profile.pivot.z,
           14.0,
           cmOrigin,
           12,
@@ -3432,78 +4069,34 @@ function buildSpringRidersUnit(
         if (plate) baseRepairParts.push(plate);
       }
 
-      const longerZ = horse.maxZ - horse.minZ >= horse.maxX - horse.minX;
-      // 頭部（最上部 20cm バンド）の重心から木馬の正面向きを自動判定
-      const headBandY = horse.maxY - 20;
-      let headCoordSum = 0;
-      let headCoordCnt = 0;
-      for (const tri of horse.tris) {
-        forEachTriVertex(tri, (x, y, z) => {
-          if (y >= headBandY) {
-            headCoordSum += longerZ ? z : x;
-            headCoordCnt += 1;
-          }
-        });
-      }
-      const centerAxis = longerZ ? horse.cz : horse.cx;
-      const headDir =
-        headCoordCnt > 0 && headCoordSum / headCoordCnt < centerAxis ? -1 : 1;
-
-      // 鞍（サドル）中央ゾーンの実高さを計測し、頭部ではなく鞍面へ自然に着座させる
-      const spanY = Math.max(20, horse.maxY - horse.minY);
-      let saddleTopY = -Infinity;
-      for (const tri of horse.tris) {
-        forEachTriVertex(tri, (x, y, z) => {
-          const along = ((longerZ ? z : x) - centerAxis) * headDir;
-          if (along >= -28 && along <= 12) {
-            if (y > saddleTopY) saddleTopY = y;
-          }
-        });
-      }
-      const clampedSaddleY = Number.isFinite(saddleTopY)
-        ? Math.max(
-            horse.minY + spanY * 0.36,
-            Math.min(horse.maxY - spanY * 0.24, saddleTopY),
-          )
-        : horse.minY + spanY * 0.56;
-
       seats.push({
-        seat: longerZ
-          ? { x: horse.cx, y: clampedSaddleY, z: horse.cz - headDir * 6 }
-          : { x: horse.cx - headDir * 6, y: clampedSaddleY, z: horse.cz },
-        pivot: horsePivotCms[idx],
-        facingLocal: longerZ
-          ? { x: 0, y: 0, z: headDir }
-          : { x: headDir, y: 0, z: 0 },
-        riderPivot: horsePivots[idx],
+        seat: profile.seat,
+        pivot: profile.pivot,
+        facingLocal: profile.facingLocal,
+        riderPivot: pivotGroup,
+        leftHandle: profile.leftHandle,
+        rightHandle: profile.rightHandle,
+        leftFoot: profile.leftFoot,
+        rightFoot: profile.rightFoot,
+        saddleHalfWidthCm: profile.saddleHalfWidthCm,
       });
     }
   } else {
-    for (const bucket of buckets) {
-      if (bucket.tris.length === 0) continue;
-      const geo = buildGeometryFromTris(
-        bucket.tris,
-        bucket.hasUv,
-        cmOrigin.x,
-        cmOrigin.y,
-        cmOrigin.z,
-      );
-      ownedGeometries.push(geo);
-      const mesh = new THREE.Mesh(geo, bucket.material);
-      mesh.name = `spring_riders_${bucket.sourceName}`;
-      mesh.castShadow = false;
-      mesh.receiveShadow = true;
-      container.add(mesh);
-    }
+    const fallbackSeat: CmPoint = {
+      x: cmOrigin.x,
+      y: allBounds.maxY - 26,
+      z: cmOrigin.z,
+    };
     seats.push({
-      seat: {
-        x: cmOrigin.x,
-        y: allBounds.maxY - 22,
-        z: cmOrigin.z,
-      },
-      pivot: { x: cmOrigin.x, y: unitMinY + 18, z: cmOrigin.z },
+      seat: fallbackSeat,
+      pivot: { x: cmOrigin.x, y: unitMinY + 12, z: cmOrigin.z },
       facingLocal: { x: 0, y: 0, z: 1 },
       riderPivot: null,
+      leftHandle: { x: fallbackSeat.x + 16, y: fallbackSeat.y + 30, z: fallbackSeat.z + 28 },
+      rightHandle: { x: fallbackSeat.x - 16, y: fallbackSeat.y + 30, z: fallbackSeat.z + 28 },
+      leftFoot: { x: fallbackSeat.x + 21, y: fallbackSeat.y - 24, z: fallbackSeat.z + 7 },
+      rightFoot: { x: fallbackSeat.x - 21, y: fallbackSeat.y - 24, z: fallbackSeat.z + 7 },
+      saddleHalfWidthCm: 13,
     });
   }
 
@@ -3710,11 +4303,18 @@ export function buildParkPlaygroundFacilities(
   pruneStrayFloatingFragments(unitBuckets.spring_riders);
 
   // 2. 4遊具ユニット＋あずまやテンプレートを構築
+  const swingSpecScale =
+    PARK_FACILITY_PLACEMENTS.find((p) => p.unitKey === 'basket_swing')?.uniformScale ??
+    0.0108;
+  const springSpecScale =
+    PARK_FACILITY_PLACEMENTS.find((p) => p.unitKey === 'spring_riders')?.uniformScale ??
+    0.0108;
   const builtPlaygrounds: Record<ParkPlaygroundKind, BuiltUnitLocal | null> = {
     basket_swing: buildBasketSwingUnit(
       unitBuckets.basket_swing,
       metalRepairMat,
       ownedGeometries,
+      swingSpecScale,
     ),
     castle_slide: buildCastleSlideUnit(
       unitBuckets.castle_slide,
@@ -3732,6 +4332,7 @@ export function buildParkPlaygroundFacilities(
       unitBuckets.spring_riders,
       metalRepairMat,
       ownedGeometries,
+      springSpecScale,
     ),
   };
 
@@ -3889,17 +4490,35 @@ export function buildParkPlaygroundFacilities(
           : localDirToWorld(1, 0);
       const pCm = built.swingPivotCm;
       const lgCm = built.swingLeftGripCm ?? {
-        x: built.swingSeatCm.x + (swingLocalAxis === 'x' ? 31 : 11),
-        y: built.swingSeatCm.y + 62,
-        z: built.swingSeatCm.z + (swingLocalAxis === 'x' ? 11 : -31),
+        x: built.swingSeatCm.x + (swingLocalAxis === 'x' ? 27 : -1),
+        y: built.swingSeatCm.y + 3.2,
+        z: built.swingSeatCm.z + (swingLocalAxis === 'x' ? -1 : -27),
       };
       const rgCm = built.swingRightGripCm ?? {
-        x: built.swingSeatCm.x + (swingLocalAxis === 'x' ? -31 : 11),
-        y: built.swingSeatCm.y + 62,
-        z: built.swingSeatCm.z + (swingLocalAxis === 'x' ? 11 : 31),
+        x: built.swingSeatCm.x + (swingLocalAxis === 'x' ? -27 : -1),
+        y: built.swingSeatCm.y + 3.2,
+        z: built.swingSeatCm.z + (swingLocalAxis === 'x' ? -1 : 27),
       };
-      const leftRopeAxisLocalInPivot = built.swingLeftRopeAxisCm ?? { x: 0, y: 1, z: 0 };
-      const rightRopeAxisLocalInPivot = built.swingRightRopeAxisCm ?? { x: 0, y: 1, z: 0 };
+      const leftTangentLocalInPivot = built.swingLeftRopeAxisCm ?? {
+        x: swingLocalAxis === 'x' ? 0.94 : -0.34,
+        y: 0,
+        z: swingLocalAxis === 'x' ? -0.34 : -0.94,
+      };
+      const rightTangentLocalInPivot = built.swingRightRopeAxisCm ?? {
+        x: swingLocalAxis === 'x' ? -0.94 : -0.34,
+        y: 0,
+        z: swingLocalAxis === 'x' ? -0.34 : 0.94,
+      };
+      const leftRingGripLocalInPivot: WorldPoint3 = {
+        x: lgCm.x - pCm.x,
+        y: lgCm.y - pCm.y,
+        z: lgCm.z - pCm.z,
+      };
+      const rightRingGripLocalInPivot: WorldPoint3 = {
+        x: rgCm.x - pCm.x,
+        y: rgCm.y - pCm.y,
+        z: rgCm.z - pCm.z,
+      };
       swingAnchor = {
         pivotWorld,
         seatWorld,
@@ -3907,23 +4526,21 @@ export function buildParkPlaygroundFacilities(
         swingLocalAxis,
         swingForwardDir,
         swingPivot: built.swingPivot,
-        leftGripLocalInPivot: {
-          x: lgCm.x - pCm.x,
-          y: lgCm.y - pCm.y,
-          z: lgCm.z - pCm.z,
-        },
-        rightGripLocalInPivot: {
-          x: rgCm.x - pCm.x,
-          y: rgCm.y - pCm.y,
-          z: rgCm.z - pCm.z,
-        },
-        leftRopeAxisLocalInPivot,
-        rightRopeAxisLocalInPivot,
+        leftGripLocalInPivot: leftRingGripLocalInPivot,
+        rightGripLocalInPivot: rightRingGripLocalInPivot,
+        leftRopeAxisLocalInPivot: leftTangentLocalInPivot,
+        rightRopeAxisLocalInPivot: rightTangentLocalInPivot,
+        leftRingGripLocalInPivot,
+        rightRingGripLocalInPivot,
+        leftRingTangentLocalInPivot: leftTangentLocalInPivot,
+        rightRingTangentLocalInPivot: rightTangentLocalInPivot,
+        ringCenterRadiusM: (built.swingRingCenterRadiusCm ?? 86) * spec.uniformScale,
+        ringTubeHeightM: (built.swingRingTubeHeightCm ?? 11) * spec.uniformScale,
       };
       interactPoint = {
-        x: seatWorld.x + swingForwardDir.x * 1.45,
+        x: seatWorld.x + swingForwardDir.x * 1.15,
         y: 0,
-        z: seatWorld.z + swingForwardDir.z * 1.45,
+        z: seatWorld.z + swingForwardDir.z * 1.15,
       };
       interactRadius = 3.2;
     }
@@ -4066,13 +4683,28 @@ export function buildParkPlaygroundFacilities(
 
     let springRidersAnchor: ParkPlaygroundAnchor['springRiders'];
     if (spec.unitKey === 'spring_riders' && built.springRiderSeatsCm) {
-      springRidersAnchor = built.springRiderSeatsCm.map((entry, idx) => ({
-        index: idx,
-        seatWorld: cmToWorld(entry.seat),
-        pivotWorld: cmToWorld(entry.pivot),
-        facingDir: localDirToWorld(entry.facingLocal.x, entry.facingLocal.z),
-        riderPivot: entry.riderPivot ?? wrapper,
-      }));
+      springRidersAnchor = built.springRiderSeatsCm.map((entry, idx) => {
+        const pivotObj = entry.riderPivot ?? wrapper;
+        pivotObj.updateMatrixWorld(true);
+        const toPivotLocal = (pCm: CmPoint): WorldPoint3 => {
+          const w = cmToWorld(pCm);
+          tmpVec.set(w.x, w.y, w.z);
+          pivotObj.worldToLocal(tmpVec);
+          return { x: tmpVec.x, y: tmpVec.y, z: tmpVec.z };
+        };
+        return {
+          index: idx,
+          seatWorld: cmToWorld(entry.seat),
+          pivotWorld: cmToWorld(entry.pivot),
+          facingDir: localDirToWorld(entry.facingLocal.x, entry.facingLocal.z),
+          riderPivot: pivotObj,
+          leftHandleLocalInPivot: toPivotLocal(entry.leftHandle),
+          rightHandleLocalInPivot: toPivotLocal(entry.rightHandle),
+          leftFootLocalInPivot: toPivotLocal(entry.leftFoot),
+          rightFootLocalInPivot: toPivotLocal(entry.rightFoot),
+          saddleHalfWidthM: entry.saddleHalfWidthCm * spec.uniformScale,
+        };
+      });
       const midRider =
         springRidersAnchor[Math.floor(springRidersAnchor.length * 0.5)];
       if (midRider) {

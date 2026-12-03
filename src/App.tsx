@@ -1008,7 +1008,7 @@ export function App() {
         </>
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-FIX5b
+        BUILD: 5-FIX5c
       </div>
     </div>
   );

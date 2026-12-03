@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.30.0",
-  "taskId": "5-FIX5b",
+  "schemaVersion": "1.31.0",
+  "taskId": "5-FIX5c",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 66,
@@ -1221,6 +1221,38 @@
       },
       "buildBadge": "BUILD: 5-FIX5b",
       "drawCallsDelta": 0,
+      "castShadowAdded": 0,
+      "estimatedNetVramMB": 0.0,
+      "perFrameHeapAllocations": 0,
+      "verificationRank": "B"
+    },
+    "playgroundSwingAndHorseFix5c": {
+      "modules": [
+        "src/world/parkPlaygroundBuilder.ts",
+        "src/player/playgroundPose.ts",
+        "src/player/playerController.ts",
+        "src/gameplay/parkPlaygroundPlay.ts",
+        "src/App.tsx",
+        "src/ui/DebugHud.tsx"
+      ],
+      "basketSwingBlueRingGrip": {
+        "unitId": "g2_park_swing_nw",
+        "sourceMesh": "swing_D_B_0 (real blue ring mesh)",
+        "loadTimeSampling": "sampleBasketSwingRingAnchorsCm measures outer ring radius, tube cross-section height, front-edge arc seatCm, reachable thigh-side left/right blue-ring top grip points (±0.26..0.34m, target ±0.275m), and outward ring tangents once at load time",
+        "poseAndIk": "1.0x co-planar swingPitchRad=-sw.angle, palm-down ring-rim hand basis + (0,+0.068,+0.022) palm offset inverse + 0.32 rad relaxed shoulder drop + outward-back elbow pole (±0.72,-0.25,-0.65) + Z-aligned reach solver + 30-finger rim wrap",
+        "verifiedPalmMaxErrorMm": 0.0,
+        "verifiedResetErrorAll88Nodes": 0.0
+      },
+      "springRiderHeadSplitAndSaddleFix": {
+        "unitId": "g2_park_spring_ne",
+        "rootCause": "Legacy whiteBucket.islands (>=120 tris) Voronoi splitting created multiple pivots per horse when white head/side panels were disconnected, causing head-only splitting/cloning and seating the player on top of the head island with wrong orientation",
+        "unifiedClustering": "clusterSpringHorseAssembliesCm cross-material 4cm 3D voxel 26-neighbor Union-Find + <=5cm XZ overlap merge + 3D AABB minor fragment absorption guarantees 100% triangle conservation, 0 duplicates, and all parts of each horse (head, ears, neck, body, saddle, handles, footrests, upper coil) in a single SpringRiderPivot_0..2 (only ground pad & lower spring <springCutY remain static)",
+        "saddleAndRidingPose": "analyzeSpringHorseProfileCm detects true forward direction from top 22% head band, central concave saddle valley strictly behind head peak via upward-face bins & barycentric surface probing, saddle body half-width, metal handlebar/neck grips, and footrests; fixes horse/player roll sign lockstep, applies 2-bone IK + 30-finger handlebar grip (0.000mm error), and safely dismounts beside horse outside OBB",
+        "verifiedHandlePalmMaxErrorMm": 0.0,
+        "verifiedResetErrorAll88Nodes": 0.0
+      },
+      "buildBadge": "BUILD: 5-FIX5c",
+      "drawCallsDelta": "<= 0 (eliminates split-head extra pivots)",
       "castShadowAdded": 0,
       "estimatedNetVramMB": 0.0,
       "perFrameHeapAllocations": 0,

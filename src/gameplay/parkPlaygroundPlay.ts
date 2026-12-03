@@ -81,6 +81,11 @@ interface SpringHorseDynamicState {
   riderIndex: number;
   pivot: THREE.Object3D;
   seatLocalInPivot: THREE.Vector3;
+  leftHandleLocalInPivot: THREE.Vector3;
+  rightHandleLocalInPivot: THREE.Vector3;
+  leftFootLocalInPivot: THREE.Vector3;
+  rightFootLocalInPivot: THREE.Vector3;
+  saddleHalfWidth: number;
   basePivotLocalY: number;
   facingAlongZ: boolean;
   facingSign: 1 | -1;
@@ -171,8 +176,12 @@ export class ParkPlaygroundPlaySystem {
   private readonly tmpSlideStart = new THREE.Vector3();
   private readonly tmpLeftGripW = new THREE.Vector3();
   private readonly tmpRightGripW = new THREE.Vector3();
-  private readonly tmpLeftAxisW = new THREE.Vector3(0, 1, 0);
-  private readonly tmpRightAxisW = new THREE.Vector3(0, 1, 0);
+  private readonly tmpLeftAxisW = new THREE.Vector3(1, 0, 0);
+  private readonly tmpRightAxisW = new THREE.Vector3(-1, 0, 0);
+  private readonly tmpLeftHandleW = new THREE.Vector3();
+  private readonly tmpRightHandleW = new THREE.Vector3();
+  private readonly tmpLeftFootW = new THREE.Vector3();
+  private readonly tmpRightFootW = new THREE.Vector3();
   private readonly tmpSampleOut = { x: 0, y: 0, z: 0, slopeRad: 0 };
   private readonly cameraTargetScratch: PlaygroundCameraTarget = {
     focusX: 0,
@@ -184,7 +193,7 @@ export class ParkPlaygroundPlaySystem {
     ignoreColliderId: '',
   };
 
-  /** `5-F3c-1` / `5-F3c-FIX1` の遊具アンカーを登録し、可動ピボット基準座標を初期化する */
+  /** `5-F3c-1` / `5-F3c-FIX1` / `5-FIX5c` の遊具アンカーを登録し、可動ピボット基準座標を初期化する */
   public setAnchors(anchors: readonly ParkPlaygroundAnchor[]): void {
     this.anchors = anchors;
     this.swingStates.clear();
@@ -203,28 +212,16 @@ export class ParkPlaygroundPlaySystem {
           sw.seatWorld.z,
         );
         sw.swingPivot.worldToLocal(seatLocal);
-        const leftGripLocal = new THREE.Vector3(
-          sw.leftGripLocalInPivot.x,
-          sw.leftGripLocalInPivot.y,
-          sw.leftGripLocalInPivot.z,
-        );
-        const rightGripLocal = new THREE.Vector3(
-          sw.rightGripLocalInPivot.x,
-          sw.rightGripLocalInPivot.y,
-          sw.rightGripLocalInPivot.z,
-        );
-        const leftAxisLocal = new THREE.Vector3(
-          sw.leftRopeAxisLocalInPivot.x,
-          sw.leftRopeAxisLocalInPivot.y,
-          sw.leftRopeAxisLocalInPivot.z,
-        ).normalize();
-        const rightAxisLocal = new THREE.Vector3(
-          sw.rightRopeAxisLocalInPivot.x,
-          sw.rightRopeAxisLocalInPivot.y,
-          sw.rightRopeAxisLocalInPivot.z,
-        ).normalize();
+        const lgSrc = sw.leftRingGripLocalInPivot ?? sw.leftGripLocalInPivot;
+        const rgSrc = sw.rightRingGripLocalInPivot ?? sw.rightGripLocalInPivot;
+        const ltSrc = sw.leftRingTangentLocalInPivot ?? sw.leftRopeAxisLocalInPivot;
+        const rtSrc = sw.rightRingTangentLocalInPivot ?? sw.rightRopeAxisLocalInPivot;
+        const leftGripLocal = new THREE.Vector3(lgSrc.x, lgSrc.y, lgSrc.z);
+        const rightGripLocal = new THREE.Vector3(rgSrc.x, rgSrc.y, rgSrc.z);
+        const leftAxisLocal = new THREE.Vector3(ltSrc.x, ltSrc.y, ltSrc.z).normalize();
+        const rightAxisLocal = new THREE.Vector3(rtSrc.x, rtSrc.y, rtSrc.z).normalize();
         const axisSign: 1 | -1 = sw.swingLocalAxis === 'x' ? -1 : 1;
-        const facingYaw = Math.atan2(sw.swingForwardDir.x, sw.swingForwardDir.z);
+        const facingYaw = directionToPlayerYaw(sw.swingForwardDir.x, sw.swingForwardDir.z);
         this.swingStates.set(anchor.id, {
           anchor,
           angle: 0,
@@ -256,6 +253,26 @@ export class ParkPlaygroundPlaySystem {
             entry.seatWorld.z,
           );
           entry.riderPivot.worldToLocal(seatLocal);
+          const leftHandleLocal = new THREE.Vector3(
+            entry.leftHandleLocalInPivot.x,
+            entry.leftHandleLocalInPivot.y,
+            entry.leftHandleLocalInPivot.z,
+          );
+          const rightHandleLocal = new THREE.Vector3(
+            entry.rightHandleLocalInPivot.x,
+            entry.rightHandleLocalInPivot.y,
+            entry.rightHandleLocalInPivot.z,
+          );
+          const leftFootLocal = new THREE.Vector3(
+            entry.leftFootLocalInPivot.x,
+            entry.leftFootLocalInPivot.y,
+            entry.leftFootLocalInPivot.z,
+          );
+          const rightFootLocal = new THREE.Vector3(
+            entry.rightFootLocalInPivot.x,
+            entry.rightFootLocalInPivot.y,
+            entry.rightFootLocalInPivot.z,
+          );
           const lfx = entry.facingDir.x * cosY + entry.facingDir.z * sinY;
           const lfz = -entry.facingDir.x * sinY + entry.facingDir.z * cosY;
           const facingAlongZ = Math.abs(lfz) >= Math.abs(lfx);
@@ -266,12 +283,17 @@ export class ParkPlaygroundPlaySystem {
             : lfx >= 0
               ? 1
               : -1;
-          const facingYaw = Math.atan2(entry.facingDir.x, entry.facingDir.z);
+          const facingYaw = directionToPlayerYaw(entry.facingDir.x, entry.facingDir.z);
           this.springHorseStates.push({
             anchor,
             riderIndex: entry.index,
             pivot: entry.riderPivot,
             seatLocalInPivot: seatLocal,
+            leftHandleLocalInPivot: leftHandleLocal,
+            rightHandleLocalInPivot: rightHandleLocal,
+            leftFootLocalInPivot: leftFootLocal,
+            rightFootLocalInPivot: rightFootLocal,
+            saddleHalfWidth: entry.saddleHalfWidthM,
             basePivotLocalY: entry.riderPivot.position.y,
             facingAlongZ,
             facingSign,
@@ -633,19 +655,34 @@ export class ParkPlaygroundPlaySystem {
       const fwd = anchor.swing.swingForwardDir;
       dirX = fwd.x;
       dirZ = fwd.z;
-      exitX = anchor.swing.seatWorld.x + fwd.x * 1.55;
-      exitZ = anchor.swing.seatWorld.z + fwd.z * 1.55;
+      exitX = anchor.swing.seatWorld.x + fwd.x * 1.15;
+      exitZ = anchor.swing.seatWorld.z + fwd.z * 1.15;
       exitYaw = this.activeSwing.facingYaw;
     } else if (anchor.kind === 'spring_riders' && this.activeSpringHorse) {
       const h = this.activeSpringHorse;
       const entry = anchor.springRiders?.find((r) => r.index === h.riderIndex);
       const sx = entry ? entry.seatWorld.x : anchor.position.x;
       const sz = entry ? entry.seatWorld.z : anchor.position.z;
-      // 木馬正面方向へ 1.35m 下りる（安全クリアランス確保）
-      dirX = Math.sin(h.facingYaw);
-      dirZ = Math.cos(h.facingYaw);
-      exitX = sx + dirX * 1.35;
-      exitZ = sz + dirZ * 1.35;
+      // PHASE 5-FIX5c: 木馬の横（OBB外側）の安全な地面へ降りて立ち復帰する
+      const fwdX = Math.sin(h.facingYaw);
+      const fwdZ = Math.cos(h.facingYaw);
+      // 左隣 or 外側（中央より東なら東側、西なら西側）へ優先退避
+      const sideSign = sx >= anchor.position.x ? 1 : -1;
+      const rightX = -fwdZ;
+      const rightZ = fwdX;
+      const lateralDirX = rightX * sideSign;
+      const lateralDirZ = rightZ * sideSign;
+      const sideClear = Math.max(1.15, anchor.size.width * 0.5 + 0.55);
+      dirX = lateralDirX;
+      dirZ = lateralDirZ;
+      exitX = anchor.position.x + lateralDirX * sideClear;
+      exitZ = sz + lateralDirZ * sideClear;
+      if (!collisionWorld.isPointClear(exitX, exitZ, 0.45)) {
+        dirX = fwdX;
+        dirZ = fwdZ;
+        exitX = sx + fwdX * Math.max(1.25, anchor.size.depth * 0.5 + 0.55);
+        exitZ = sz + fwdZ * Math.max(1.25, anchor.size.depth * 0.5 + 0.55);
+      }
       exitYaw = h.facingYaw;
     } else if (this.slideState && anchor.slide) {
       const sl = anchor.slide;
@@ -1461,8 +1498,8 @@ export class ParkPlaygroundPlaySystem {
     this.tmpLeftAxisW.copy(sw.leftRopeAxisLocalInPivot).transformDirection(matW);
     this.tmpRightAxisW.copy(sw.rightRopeAxisLocalInPivot).transformDirection(matW);
 
-    // ロープ傾斜に自然追従する座面ピッチ（手首IKは毎フレーム live matrixWorld から逆算するため位相差ゼロ）
-    const swingPitchRad = -sw.angle * 0.9;
+    // PHASE 5-FIX5c: 青いリング座面と 1.0x 完全同一傾きで追従し、左右リング縁把持の相対ズレをゼロ化
+    const swingPitchRad = -sw.angle;
     playerController.updatePlaygroundSwing(
       dt,
       this.tmpVecA.x,
@@ -1481,10 +1518,11 @@ export class ParkPlaygroundPlaySystem {
   }
 
   private applySpringPivotTransform(h: SpringHorseDynamicState): void {
+    // PHASE 5-FIX5c: 木馬とプレイヤーのロール傾き符号を完全一致（右入力で両者とも右傾き）
     if (h.facingAlongZ) {
-      h.pivot.rotation.set(h.pitch * h.facingSign, 0, -h.roll * h.facingSign);
+      h.pivot.rotation.set(h.pitch * h.facingSign, 0, h.roll * h.facingSign);
     } else {
-      h.pivot.rotation.set(-h.roll * h.facingSign, 0, -h.pitch * h.facingSign);
+      h.pivot.rotation.set(h.roll * h.facingSign, 0, -h.pitch * h.facingSign);
     }
     // コイルスプリング圧縮に伴うわずかな上下バウンド（cm 空間で最大約 2.2cm）
     h.pivot.position.y = h.basePivotLocalY - Math.abs(h.pitch) * 6.0;
@@ -1498,17 +1536,27 @@ export class ParkPlaygroundPlaySystem {
     pumpSignal: number,
   ): void {
     this.applySpringPivotTransform(h);
-    this.tmpVecB.copy(h.seatLocalInPivot).applyMatrix4(h.pivot.matrixWorld);
+    const matW = h.pivot.matrixWorld;
+    this.tmpVecB.copy(h.seatLocalInPivot).applyMatrix4(matW);
+    this.tmpLeftHandleW.copy(h.leftHandleLocalInPivot).applyMatrix4(matW);
+    this.tmpRightHandleW.copy(h.rightHandleLocalInPivot).applyMatrix4(matW);
+    this.tmpLeftFootW.copy(h.leftFootLocalInPivot).applyMatrix4(matW);
+    this.tmpRightFootW.copy(h.rightFootLocalInPivot).applyMatrix4(matW);
     playerController.updatePlaygroundSpringRider(
       dt,
       this.tmpVecB.x,
       this.tmpVecB.y,
       this.tmpVecB.z,
       h.facingYaw,
-      h.pitch * 0.92,
+      h.pitch,
       h.pitchVel,
-      h.roll * 0.9,
+      h.roll,
       pumpSignal,
+      this.tmpLeftHandleW,
+      this.tmpRightHandleW,
+      this.tmpLeftFootW,
+      this.tmpRightFootW,
+      h.saddleHalfWidth,
     );
   }
 
