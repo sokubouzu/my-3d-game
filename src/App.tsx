@@ -1007,6 +1007,9 @@ export function App() {
           )}
         </>
       )}
+      <div className="build-version-tag" aria-hidden="true">
+        BUILD: 5-FIX5a
+      </div>
     </div>
   );
 }

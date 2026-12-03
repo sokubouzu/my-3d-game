@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createNormalizedBoneLookup } from './playerModel';
 
 interface BoneRestState {
   bone: THREE.Object3D;
@@ -127,45 +128,51 @@ export class PlaygroundPoseController {
   private readonly mBasis = new THREE.Matrix4();
 
   constructor(model: THREE.Object3D) {
-    this.hips = model.getObjectByName('mixamorig:Hips') ?? null;
-    this.spine = model.getObjectByName('mixamorig:Spine') ?? null;
-    this.spine1 = model.getObjectByName('mixamorig:Spine1') ?? null;
-    this.spine2 = model.getObjectByName('mixamorig:Spine2') ?? null;
-    this.neck = model.getObjectByName('mixamorig:Neck') ?? null;
-    this.head = model.getObjectByName('mixamorig:Head') ?? null;
-    this.leftShoulder = model.getObjectByName('mixamorig:LeftShoulder') ?? null;
-    this.leftArm = model.getObjectByName('mixamorig:LeftArm') ?? null;
-    this.leftForeArm = model.getObjectByName('mixamorig:LeftForeArm') ?? null;
-    this.leftHand = model.getObjectByName('mixamorig:LeftHand') ?? null;
-    this.rightShoulder = model.getObjectByName('mixamorig:RightShoulder') ?? null;
-    this.rightArm = model.getObjectByName('mixamorig:RightArm') ?? null;
-    this.rightForeArm = model.getObjectByName('mixamorig:RightForeArm') ?? null;
-    this.rightHand = model.getObjectByName('mixamorig:RightHand') ?? null;
-    this.leftUpLeg = model.getObjectByName('mixamorig:LeftUpLeg') ?? null;
-    this.leftLeg = model.getObjectByName('mixamorig:LeftLeg') ?? null;
-    this.leftFoot = model.getObjectByName('mixamorig:LeftFoot') ?? null;
-    this.leftToeBase = model.getObjectByName('mixamorig:LeftToeBase') ?? null;
-    this.rightUpLeg = model.getObjectByName('mixamorig:RightUpLeg') ?? null;
-    this.rightLeg = model.getObjectByName('mixamorig:RightLeg') ?? null;
-    this.rightFoot = model.getObjectByName('mixamorig:RightFoot') ?? null;
-    this.rightToeBase = model.getObjectByName('mixamorig:RightToeBase') ?? null;
+    // PHASE 5-FIX5a: GLTFLoader のコロン除去（mixamorig:Hips -> mixamorigHips 等）を吸収する正規化検索
+    const bones = createNormalizedBoneLookup(model);
+
+    // 必須コアボーン（腰・両脚・両腕）
+    this.hips = bones.find('Hips');
+    this.leftUpLeg = bones.find('LeftUpLeg');
+    this.leftLeg = bones.find('LeftLeg');
+    this.rightUpLeg = bones.find('RightUpLeg');
+    this.rightLeg = bones.find('RightLeg');
+    this.leftArm = bones.find('LeftArm');
+    this.leftForeArm = bones.find('LeftForeArm');
+    this.rightArm = bones.find('RightArm');
+    this.rightForeArm = bones.find('RightForeArm');
+
+    // 任意ボーン（背骨・首・頭・鎖骨・手首・足首・つま先・指30本：一部欠損しても全身IKはスキップしない）
+    this.spine = bones.find('Spine');
+    this.spine1 = bones.find('Spine1');
+    this.spine2 = bones.find('Spine2');
+    this.neck = bones.find('Neck');
+    this.head = bones.find('Head');
+    this.leftShoulder = bones.find('LeftShoulder');
+    this.leftHand = bones.find('LeftHand');
+    this.rightShoulder = bones.find('RightShoulder');
+    this.rightHand = bones.find('RightHand');
+    this.leftFoot = bones.find('LeftFoot');
+    this.leftToeBase = bones.find('LeftToeBase');
+    this.rightFoot = bones.find('RightFoot');
+    this.rightToeBase = bones.find('RightToeBase');
 
     const getFingers = (side: 'Left' | 'Right'): FingerChainBones => ({
-      thumb1: model.getObjectByName(`mixamorig:${side}HandThumb1`) ?? null,
-      thumb2: model.getObjectByName(`mixamorig:${side}HandThumb2`) ?? null,
-      thumb3: model.getObjectByName(`mixamorig:${side}HandThumb3`) ?? null,
-      index1: model.getObjectByName(`mixamorig:${side}HandIndex1`) ?? null,
-      index2: model.getObjectByName(`mixamorig:${side}HandIndex2`) ?? null,
-      index3: model.getObjectByName(`mixamorig:${side}HandIndex3`) ?? null,
-      middle1: model.getObjectByName(`mixamorig:${side}HandMiddle1`) ?? null,
-      middle2: model.getObjectByName(`mixamorig:${side}HandMiddle2`) ?? null,
-      middle3: model.getObjectByName(`mixamorig:${side}HandMiddle3`) ?? null,
-      ring1: model.getObjectByName(`mixamorig:${side}HandRing1`) ?? null,
-      ring2: model.getObjectByName(`mixamorig:${side}HandRing2`) ?? null,
-      ring3: model.getObjectByName(`mixamorig:${side}HandRing3`) ?? null,
-      pinky1: model.getObjectByName(`mixamorig:${side}HandPinky1`) ?? null,
-      pinky2: model.getObjectByName(`mixamorig:${side}HandPinky2`) ?? null,
-      pinky3: model.getObjectByName(`mixamorig:${side}HandPinky3`) ?? null,
+      thumb1: bones.find(`${side}HandThumb1`),
+      thumb2: bones.find(`${side}HandThumb2`),
+      thumb3: bones.find(`${side}HandThumb3`),
+      index1: bones.find(`${side}HandIndex1`),
+      index2: bones.find(`${side}HandIndex2`),
+      index3: bones.find(`${side}HandIndex3`),
+      middle1: bones.find(`${side}HandMiddle1`),
+      middle2: bones.find(`${side}HandMiddle2`),
+      middle3: bones.find(`${side}HandMiddle3`),
+      ring1: bones.find(`${side}HandRing1`),
+      ring2: bones.find(`${side}HandRing2`),
+      ring3: bones.find(`${side}HandRing3`),
+      pinky1: bones.find(`${side}HandPinky1`),
+      pinky2: bones.find(`${side}HandPinky2`),
+      pinky3: bones.find(`${side}HandPinky3`),
     });
     this.leftFingers = getFingers('Left');
     this.rightFingers = getFingers('Right');
@@ -224,6 +231,21 @@ export class PlaygroundPoseController {
     this.rightForeArmLen = this.rightHand ? Math.max(0.14, this.rightHand.position.length()) : 0.2102;
   }
 
+  /** 必須コアボーン（Hips・両脚・両腕）が正しくバインドされているか */
+  public isReady(): boolean {
+    return Boolean(
+      this.hips &&
+        this.leftUpLeg &&
+        this.leftLeg &&
+        this.rightUpLeg &&
+        this.rightLeg &&
+        this.leftArm &&
+        this.leftForeArm &&
+        this.rightArm &&
+        this.rightForeArm,
+    );
+  }
+
   /** 遊具プレイ終了時・強制解除時に指ボーン含む全制御ボーンをバインド状態へ 100% 復元する */
   public reset(): void {
     for (let i = 0; i < this.restStates.length; i += 1) {
@@ -234,11 +256,11 @@ export class PlaygroundPoseController {
   }
 
   /**
-   * PHASE 5-F3c-FIX1: バスケットブランコ乗車＆こぎ姿勢
+   * PHASE 5-F3c-FIX1 / 5-FIX5a: バスケットブランコ乗車＆こぎ姿勢
    * - 毎フレーム swingPivot.matrixWorld から player.root ローカル空間へ変換された実ロープ左右把持点・
    *   ロープ軸を受け取り、掌中心オフセット (0, +0.068, +0.022) 逆算＋2関節解析IK＋左右指ボーン握り込みで
    *   全振れ角・こぎ動作中も両手が実ロープから一切外れない姿勢を維持する。
-   * - リーチ限界を超えないよう上体後傾を自動制限する。
+   * - 実ロープ把持点が未取得・異常値・リーチ超過の場合もロープ方向の安全フォールバックで確実に両腕を上げて握る。
    */
   public applySwingPose(
     swingAngleRad: number,
@@ -251,31 +273,74 @@ export class PlaygroundPoseController {
   ): void {
     if (!this.hips) return;
 
-    if (leftGripLocal) {
+    const safeAngle = Number.isFinite(swingAngleRad) ? swingAngleRad : 0;
+    const safeVel = Number.isFinite(swingVelRadSec) ? swingVelRadSec : 0;
+    const safePump = Number.isFinite(pumpSignal) ? pumpSignal : 0;
+
+    // 左・右ロープ把持点の妥当性検証（未取得・NaN・反対側・極端な遠方時は安全フォールバックを使用）
+    const isLeftValid =
+      leftGripLocal !== undefined &&
+      Number.isFinite(leftGripLocal.x) &&
+      Number.isFinite(leftGripLocal.y) &&
+      Number.isFinite(leftGripLocal.z) &&
+      leftGripLocal.x > 0.05 &&
+      leftGripLocal.x < 0.78 &&
+      leftGripLocal.y > 0.30 &&
+      leftGripLocal.y < 1.25 &&
+      Math.abs(leftGripLocal.z) < 0.85;
+    if (isLeftValid && leftGripLocal) {
       this.vLeftHandTarget.copy(leftGripLocal);
     } else {
-      this.vLeftHandTarget.set(0.32, 0.67, 0.14);
-    }
-    if (rightGripLocal) {
-      this.vRightHandTarget.copy(rightGripLocal);
-    } else {
-      this.vRightHandTarget.set(-0.32, 0.67, 0.14);
+      this.vLeftHandTarget.set(0.31, 0.67, 0.14);
     }
 
-    if (leftRopeAxisLocal && leftRopeAxisLocal.lengthSq() > 1e-6) {
+    const isRightValid =
+      rightGripLocal !== undefined &&
+      Number.isFinite(rightGripLocal.x) &&
+      Number.isFinite(rightGripLocal.y) &&
+      Number.isFinite(rightGripLocal.z) &&
+      rightGripLocal.x < -0.05 &&
+      rightGripLocal.x > -0.78 &&
+      rightGripLocal.y > 0.30 &&
+      rightGripLocal.y < 1.25 &&
+      Math.abs(rightGripLocal.z) < 0.85;
+    if (isRightValid && rightGripLocal) {
+      this.vRightHandTarget.copy(rightGripLocal);
+    } else {
+      this.vRightHandTarget.set(-0.31, 0.67, 0.14);
+    }
+
+    if (
+      isLeftValid &&
+      leftRopeAxisLocal &&
+      Number.isFinite(leftRopeAxisLocal.x) &&
+      Number.isFinite(leftRopeAxisLocal.y) &&
+      Number.isFinite(leftRopeAxisLocal.z) &&
+      leftRopeAxisLocal.lengthSq() > 1e-6
+    ) {
       this.vLeftRopeAxis.copy(leftRopeAxisLocal).normalize();
+      if (this.vLeftRopeAxis.y < 0) this.vLeftRopeAxis.negate();
     } else {
       this.vLeftRopeAxis.set(0, 1, 0);
     }
-    if (rightRopeAxisLocal && rightRopeAxisLocal.lengthSq() > 1e-6) {
+
+    if (
+      isRightValid &&
+      rightRopeAxisLocal &&
+      Number.isFinite(rightRopeAxisLocal.x) &&
+      Number.isFinite(rightRopeAxisLocal.y) &&
+      Number.isFinite(rightRopeAxisLocal.z) &&
+      rightRopeAxisLocal.lengthSq() > 1e-6
+    ) {
       this.vRightRopeAxis.copy(rightRopeAxisLocal).normalize();
+      if (this.vRightRopeAxis.y < 0) this.vRightRopeAxis.negate();
     } else {
       this.vRightRopeAxis.set(0, 1, 0);
     }
 
     // 前方スイング・前方こぎ時に脚を前へ伸ばし上体をやや後傾、後方スイング時に脚を畳み上体を前傾
     const forwardPhase = clamp(
-      swingAngleRad * 0.85 + swingVelRadSec * 0.22 + pumpSignal * 0.45,
+      safeAngle * 0.85 + safeVel * 0.22 + safePump * 0.45,
       -1,
       1,
     );
@@ -451,7 +516,7 @@ export class PlaygroundPoseController {
   ): void {
     if (!this.hips) return;
 
-    const blend = clamp(sitBlend, 0, 1);
+    const blend = clamp(Number.isFinite(sitBlend) ? sitBlend : 1, 0, 1);
     if (blend <= 0.001) return;
 
     // 補間中は現在のミキサー立位姿勢（Hips位置＋全制御ボーン回転）を事前確保バッファへ退避
@@ -463,9 +528,9 @@ export class PlaygroundPoseController {
       }
     }
 
-    const b = clamp(boost01, 0, 1);
-    const spd = clamp(speedNorm, 0, 1);
-    const slope = clamp(slopeRad, 0, 0.75);
+    const b = clamp(Number.isFinite(boost01) ? boost01 : 0, 0, 1);
+    const spd = clamp(Number.isFinite(speedNorm) ? speedNorm : 0, 0, 1);
+    const slope = clamp(Number.isFinite(slopeRad) ? slopeRad : 0, 0, 0.75);
 
     const hipsY = 0.105;
     const hipsZ = -0.04;
@@ -900,21 +965,26 @@ export class PlaygroundPoseController {
     outShoulderQuat: THREE.Quaternion,
     outArmPos: THREE.Vector3,
   ): void {
-    if (!shoulder || !arm || !foreArm) return;
+    if (!arm || !foreArm) return;
 
-    const restQ = this.restQuatMap.get(shoulder);
     const sideSign = isRight ? -1 : 1;
-    this.eScratch.set(0, 0, sideSign * 0.08, 'XYZ');
-    this.qDelta.setFromEuler(this.eScratch);
-    if (restQ) {
-      shoulder.quaternion.copy(restQ).multiply(this.qDelta);
-    }
+    if (shoulder) {
+      const restQ = this.restQuatMap.get(shoulder);
+      this.eScratch.set(0, 0, sideSign * 0.08, 'XYZ');
+      this.qDelta.setFromEuler(this.eScratch);
+      if (restQ) {
+        shoulder.quaternion.copy(restQ).multiply(this.qDelta);
+      }
 
-    outShoulderPos
-      .copy(shoulder.position)
-      .applyQuaternion(this.qSpine2)
-      .add(this.vSpine2Pos);
-    outShoulderQuat.copy(this.qSpine2).multiply(shoulder.quaternion);
+      outShoulderPos
+        .copy(shoulder.position)
+        .applyQuaternion(this.qSpine2)
+        .add(this.vSpine2Pos);
+      outShoulderQuat.copy(this.qSpine2).multiply(shoulder.quaternion);
+    } else {
+      outShoulderPos.copy(this.vSpine2Pos);
+      outShoulderQuat.copy(this.qSpine2);
+    }
 
     outArmPos
       .copy(arm.position)
@@ -1035,20 +1105,25 @@ export class PlaygroundPoseController {
     outShoulderQuat: THREE.Quaternion,
     outArmPos: THREE.Vector3,
   ): number {
-    if (!shoulder || !arm) return 0;
-    const restQ = this.restQuatMap.get(shoulder);
+    if (!arm) return 0;
     const sideSign = isRight ? -1 : 1;
-    // ロープ把持時は肩を軽く前上方へ送ってリーチを自然に確保
-    this.eScratch.set(0.08, sideSign * 0.08, sideSign * 0.1, 'XYZ');
-    this.qDelta.setFromEuler(this.eScratch);
-    if (restQ) {
-      shoulder.quaternion.copy(restQ).multiply(this.qDelta);
+    if (shoulder) {
+      const restQ = this.restQuatMap.get(shoulder);
+      // ロープ把持時は肩を軽く前上方へ送ってリーチを自然に確保
+      this.eScratch.set(0.08, sideSign * 0.08, sideSign * 0.1, 'XYZ');
+      this.qDelta.setFromEuler(this.eScratch);
+      if (restQ) {
+        shoulder.quaternion.copy(restQ).multiply(this.qDelta);
+      }
+      outShoulderPos
+        .copy(shoulder.position)
+        .applyQuaternion(this.qSpine2)
+        .add(this.vSpine2Pos);
+      outShoulderQuat.copy(this.qSpine2).multiply(shoulder.quaternion);
+    } else {
+      outShoulderPos.copy(this.vSpine2Pos);
+      outShoulderQuat.copy(this.qSpine2);
     }
-    outShoulderPos
-      .copy(shoulder.position)
-      .applyQuaternion(this.qSpine2)
-      .add(this.vSpine2Pos);
-    outShoulderQuat.copy(this.qSpine2).multiply(shoulder.quaternion);
     outArmPos
       .copy(arm.position)
       .applyQuaternion(outShoulderQuat)
@@ -1066,8 +1141,10 @@ export class PlaygroundPoseController {
   }
 
   /**
-   * PHASE 5-F3c-FIX1: ブランコ実ロープ把持専用 2関節解析 IK。
+   * PHASE 5-F3c-FIX1 / 5-FIX5a: ブランコ実ロープ把持専用 2関節解析 IK。
    * - 掌中心オフセット (0, +0.068, +0.022) 逆算＋肘ポールベクトル (±0.62, -0.74, -0.26)
+   * - 把持点がリーチ限界を超える場合は、ロープ軸上の最接近点へスライドし（それでも遠ければロープ方向へクランプ）
+   *   揺れ中も両手が確実にロープ方向へ上がって握り続けることを保証する。
    */
   private solveArmForRopeGrip(
     shoulder: THREE.Object3D | null,
@@ -1083,21 +1160,26 @@ export class PlaygroundPoseController {
     outShoulderQuat: THREE.Quaternion,
     outArmPos: THREE.Vector3,
   ): void {
-    if (!shoulder || !arm || !foreArm) return;
+    if (!arm || !foreArm) return;
 
-    const restQ = this.restQuatMap.get(shoulder);
     const sideSign = isRight ? -1 : 1;
-    this.eScratch.set(0.08, sideSign * 0.08, sideSign * 0.1, 'XYZ');
-    this.qDelta.setFromEuler(this.eScratch);
-    if (restQ) {
-      shoulder.quaternion.copy(restQ).multiply(this.qDelta);
-    }
+    if (shoulder) {
+      const restQ = this.restQuatMap.get(shoulder);
+      this.eScratch.set(0.08, sideSign * 0.08, sideSign * 0.1, 'XYZ');
+      this.qDelta.setFromEuler(this.eScratch);
+      if (restQ) {
+        shoulder.quaternion.copy(restQ).multiply(this.qDelta);
+      }
 
-    outShoulderPos
-      .copy(shoulder.position)
-      .applyQuaternion(this.qSpine2)
-      .add(this.vSpine2Pos);
-    outShoulderQuat.copy(this.qSpine2).multiply(shoulder.quaternion);
+      outShoulderPos
+        .copy(shoulder.position)
+        .applyQuaternion(this.qSpine2)
+        .add(this.vSpine2Pos);
+      outShoulderQuat.copy(this.qSpine2).multiply(shoulder.quaternion);
+    } else {
+      outShoulderPos.copy(this.vSpine2Pos);
+      outShoulderQuat.copy(this.qSpine2);
+    }
     outArmPos
       .copy(arm.position)
       .applyQuaternion(outShoulderQuat)
@@ -1111,6 +1193,33 @@ export class PlaygroundPoseController {
       this.qHandTarget,
       this.vWristTarget,
     );
+
+    // リーチ超過時のロープ軸スライド安全フォールバック（ゼロアロケーション）
+    const maxWristReach = (upperLen + foreLen) * 0.985;
+    if (outArmPos.distanceTo(this.vWristTarget) > maxWristReach) {
+      this.vTmp.subVectors(outArmPos, gripPos);
+      const projT = clamp(this.vTmp.dot(ropeAxis), -0.32, 0.32);
+      this.vTmp.copy(gripPos).addScaledVector(ropeAxis, projT);
+      if (this.vTmp.y < 0.44) {
+        this.vTmp.y = 0.44;
+      }
+      this.computeHandTargetForRope(
+        outArmPos,
+        this.vTmp,
+        ropeAxis,
+        isRight,
+        this.qHandTarget,
+        this.vWristTarget,
+      );
+      const slidDist = outArmPos.distanceTo(this.vWristTarget);
+      if (slidDist > maxWristReach && slidDist > 1e-5) {
+        const pullRatio = (maxWristReach * 0.96) / slidDist;
+        this.vWristTarget
+          .sub(outArmPos)
+          .multiplyScalar(pullRatio)
+          .add(outArmPos);
+      }
+    }
 
     this.vPole.set(sideSign * 0.62, -0.74, -0.26).normalize();
     if (

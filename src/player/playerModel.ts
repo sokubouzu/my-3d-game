@@ -28,6 +28,90 @@ export interface LoadedPlayerModel {
 }
 
 /**
+ * PHASE 5-FIX5a: Three.js GLTFLoader はノード名からコロン等の予約文字（`[]:./`）を
+ * `PropertyBinding.sanitizeNodeName` で除去するため（例: `mixamorig:Hips` -> `mixamorigHips`）、
+ * コロン・アンダースコア・ハイフン・ドット・空白・大文字小文字を無視して正規化キーへ変換する。
+ */
+export function normalizeBoneName(name: string): string {
+  return name.replace(/[:_\-\s.]/g, '').toLowerCase();
+}
+
+export interface NormalizedBoneLookup {
+  /**
+   * 論理ボーン名（例: `'Hips'`, `'mixamorig:LeftUpLeg'`, `'LeftHandThumb1'`）から
+   * サニタイズ差異を吸収して対応するボーンノードを返す。
+   */
+  readonly find: (canonicalName: string) => THREE.Object3D | null;
+  /** インデックス済みノード総数 */
+  readonly indexedCount: number;
+}
+
+const RIG_PREFIX_RE = /^(mixamorig\d*|armature|skeleton|root|bip01)$/;
+
+/**
+ * PHASE 5-FIX5a: モデル配下の全ノードおよび SkinnedMesh.skeleton.bones を1回だけ走査し、
+ * GLTFLoader のボーン名サニタイズや表記揺れに左右されない正規化ボーン検索器を構築する。
+ */
+export function createNormalizedBoneLookup(
+  root: THREE.Object3D,
+): NormalizedBoneLookup {
+  const byNorm = new Map<string, THREE.Object3D>();
+
+  const register = (obj: THREE.Object3D): void => {
+    if (!obj.name) return;
+    const key = normalizeBoneName(obj.name);
+    if (!key) return;
+    const existing = byNorm.get(key);
+    if (!existing || (!(existing instanceof THREE.Bone) && obj instanceof THREE.Bone)) {
+      byNorm.set(key, obj);
+    }
+  };
+
+  root.traverse((obj) => {
+    register(obj);
+    if (obj instanceof THREE.SkinnedMesh && obj.skeleton) {
+      const bones = obj.skeleton.bones;
+      for (let i = 0; i < bones.length; i += 1) {
+        register(bones[i]);
+      }
+    }
+  });
+
+  const find = (canonicalName: string): THREE.Object3D | null => {
+    const rawNorm = normalizeBoneName(canonicalName);
+    if (!rawNorm) return null;
+
+    const direct = byNorm.get(rawNorm);
+    if (direct) return direct;
+
+    const bare = rawNorm.replace(/^mixamorig\d*/, '');
+    if (bare !== rawNorm) {
+      const bareHit = byNorm.get(bare);
+      if (bareHit) return bareHit;
+    } else {
+      const prefixedHit = byNorm.get(`mixamorig${bare}`);
+      if (prefixedHit) return prefixedHit;
+    }
+
+    for (const [key, obj] of byNorm) {
+      if (key.length > bare.length && key.endsWith(bare)) {
+        const prefix = key.slice(0, key.length - bare.length);
+        if (RIG_PREFIX_RE.test(prefix)) {
+          return obj;
+        }
+      }
+    }
+
+    return null;
+  };
+
+  return {
+    find,
+    indexedCount: byNorm.size,
+  };
+}
+
+/**
  * 1-B: public/assets/characters/player.glb を読み込み、
  * 正しい身長（約 1.7m）・正面向き（+Z）・接地（Y=0）・PBR 材質で初期化する。
  */

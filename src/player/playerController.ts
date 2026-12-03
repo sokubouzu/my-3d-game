@@ -2,7 +2,10 @@ import * as THREE from 'three';
 import type { InputSnapshot } from '../input/inputManager';
 import type { BicycleRideState } from '../vehicle/vehicleController';
 import { BicycleRiderPoseController } from './bicycleRiderPose';
-import type { LoadedPlayerModel } from './playerModel';
+import {
+  createNormalizedBoneLookup,
+  type LoadedPlayerModel,
+} from './playerModel';
 import { PlaygroundPoseController } from './playgroundPose';
 
 export type PlayerLocomotionState = 'idle' | 'walk' | 'run' | 'jump' | 'fall';
@@ -123,15 +126,15 @@ export class PlayerController {
     this.player = player;
     this.ground = ground;
 
-    this.escortSpine2 = this.player.model.getObjectByName('mixamorig:Spine2') ?? null;
-    this.escortNeck = this.player.model.getObjectByName('mixamorig:Neck') ?? null;
-    this.escortHead = this.player.model.getObjectByName('mixamorig:Head') ?? null;
-    this.escortLeftArm = this.player.model.getObjectByName('mixamorig:LeftArm') ?? null;
-    this.escortLeftForeArm =
-      this.player.model.getObjectByName('mixamorig:LeftForeArm') ?? null;
-    this.escortRightArm = this.player.model.getObjectByName('mixamorig:RightArm') ?? null;
-    this.escortRightForeArm =
-      this.player.model.getObjectByName('mixamorig:RightForeArm') ?? null;
+    // PHASE 5-FIX5a: GLTFLoader のコロン除去に対応した正規化検索で連行・ベンチ見回しボーンを取得
+    const bones = createNormalizedBoneLookup(this.player.model);
+    this.escortSpine2 = bones.find('Spine2');
+    this.escortNeck = bones.find('Neck');
+    this.escortHead = bones.find('Head');
+    this.escortLeftArm = bones.find('LeftArm');
+    this.escortLeftForeArm = bones.find('LeftForeArm');
+    this.escortRightArm = bones.find('RightArm');
+    this.escortRightForeArm = bones.find('RightForeArm');
     this.bicyclePose = new BicycleRiderPoseController(this.player.model);
     this.playgroundPose = new PlaygroundPoseController(this.player.model);
 
@@ -254,6 +257,7 @@ export class PlayerController {
     const clampedDt = Math.min(Math.max(dt, 0), 0.05);
     this.player.mixer.update(clampedDt);
     this.bicyclePose.apply(state, clampedDt);
+    this.player.root.updateMatrixWorld(true);
   }
 
   /** バイク・自転車降車時: ボーン・ルート姿勢・AnimationMixer を 100% 徒歩状態へ完全復元し降車位置へ再配置 */
@@ -334,8 +338,12 @@ export class PlayerController {
     this.ejectStunTimer = 0;
     this.state = 'idle';
     this.transitionToClip('Idle', true, 0.0);
+    if (this.activeAction) {
+      this.activeAction.timeScale = 1.0;
+    }
     // 降車・ワープ直後の同一フレームで全83ボーンへ正規 Idle 姿勢を即時反映
     this.player.mixer.update(0);
+    this.player.root.updateMatrixWorld(true);
   }
 
   /**
@@ -418,6 +426,7 @@ export class PlayerController {
           blend,
         );
       }
+      this.player.root.updateMatrixWorld(true);
     }
   }
 
@@ -464,6 +473,7 @@ export class PlayerController {
       this.escortDeltaEuler.set(lookPitch, lookYaw, 0, 'YXZ');
       this.escortDeltaQuat.setFromEuler(this.escortDeltaEuler);
       this.escortHead.quaternion.multiply(this.escortDeltaQuat);
+      this.player.root.updateMatrixWorld(true);
     }
   }
 
@@ -506,7 +516,7 @@ export class PlayerController {
     this.player.root.position.set(x, y, z);
     this.player.root.rotation.order = 'YXZ';
     this.player.root.rotation.set(swingPitchRad, this.yaw, 0);
-    this.player.root.updateMatrixWorld();
+    this.player.root.updateMatrixWorld(true);
     this.state = 'idle';
 
     const clip = this.player.actions.has('Driving') ? 'Driving' : 'Idle';
@@ -550,6 +560,7 @@ export class PlayerController {
     } else {
       this.playgroundPose.applySwingPose(swingAngleRad, swingVelRadSec, pumpSignal);
     }
+    this.player.root.updateMatrixWorld(true);
   }
 
   /** PHASE 5-F3c-2: すべり台の階段接近・昇り・踊り場移動・着地立ち上がり更新（ゼロアロケーション） */
@@ -583,9 +594,10 @@ export class PlayerController {
     if (stabilizeStairsHips && resolvedClip === 'RunningUpStairs') {
       this.playgroundPose.applySlideClimbPose();
     }
+    this.player.root.updateMatrixWorld(true);
   }
 
-  /** PHASE 5-F3c-2 / 5-F3c-FIX1: すべり台着座補間・滑走・着地立ち上がりポーズ更新（ゼロアロケーション） */
+  /** PHASE 5-F3c-2 / 5-F3c-FIX1 / 5-FIX5a: すべり台着座補間・滑走・着地立ち上がりポーズ更新（ゼロアロケーション） */
   public updatePlaygroundSlideDown(
     dt: number,
     x: number,
@@ -604,13 +616,14 @@ export class PlayerController {
     this.player.root.rotation.set(chutePitchRad, this.yaw, 0);
     this.state = 'idle';
 
-    // 立位⇔座位の全身ボーン補間をシームレスに行うため Idle を基準ポーズとする
+    // 立位⇔座位の全身ボーン補間をシームレスに行うため Idle を基準ポーズとし、直後に座位IKを上書き適用
     this.transitionToClip('Idle', true, 0.1);
     if (this.activeAction) {
       this.activeAction.timeScale = 0.65;
     }
     this.player.mixer.update(clampedDt);
     this.playgroundPose.applySlideDownPose(boost01, speedNorm, chutePitchRad, sitBlend);
+    this.player.root.updateMatrixWorld(true);
   }
 
   /** PHASE 5-F3c-2: スプリング木馬乗車＆ゆらし更新（ゼロアロケーション） */
@@ -644,6 +657,7 @@ export class PlayerController {
       sideSwayRad,
       pumpSignal,
     );
+    this.player.root.updateMatrixWorld(true);
   }
 
   /** PHASE 5-F3c-2: 公園遊具プレイ終了時、全83ボーン・位置・回転・AnimationMixer を徒歩状態へ 100% 即時完全復元 */

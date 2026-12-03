@@ -1294,7 +1294,7 @@ export class ParkPlaygroundPlaySystem {
     } else {
       swing.swingPivot.rotation.set(0, 0, sw.angle * sw.axisSign);
     }
-    swing.swingPivot.updateMatrixWorld();
+    swing.swingPivot.updateMatrixWorld(true);
   }
 
   private syncPlayerOnSwing(
@@ -1340,7 +1340,7 @@ export class ParkPlaygroundPlaySystem {
     }
     // コイルスプリング圧縮に伴うわずかな上下バウンド（cm 空間で最大約 2.2cm）
     h.pivot.position.y = h.basePivotLocalY - Math.abs(h.pitch) * 6.0;
-    h.pivot.updateMatrixWorld();
+    h.pivot.updateMatrixWorld(true);
   }
 
   private syncPlayerOnSpringHorse(

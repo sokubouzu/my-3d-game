@@ -2260,3 +2260,20 @@ body,
   -webkit-backdrop-filter: blur(6px);
 }
 
+/* PHASE 5-FIX5a: 実機デプロイ確認用の極小・半透明・非干渉ビルド表示（左下最隅） */
+.build-version-tag {
+  position: fixed;
+  left: calc(env(safe-area-inset-left, 0px) + 8px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 4px);
+  z-index: 40;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  color: rgba(248, 250, 252, 0.56);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.72);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}

@@ -1,5 +1,8 @@
 import * as THREE from 'three';
-import type { LoadedPlayerModel } from './playerModel';
+import {
+  createNormalizedBoneLookup,
+  type LoadedPlayerModel,
+} from './playerModel';
 import { createWaterDropletParticleTexture } from '../world/parkFountain';
 import { isPositionUnderRoof } from '../world/rainShelter';
 
@@ -136,15 +139,10 @@ export class PlayerWetnessController {
       }
     });
 
-    this.headBone = player.model.getObjectByName('mixamorig:Head') ?? null;
-    this.leftShoulderBone =
-      player.model.getObjectByName('mixamorig:LeftShoulder') ??
-      player.model.getObjectByName('mixamorig:LeftArm') ??
-      null;
-    this.rightShoulderBone =
-      player.model.getObjectByName('mixamorig:RightShoulder') ??
-      player.model.getObjectByName('mixamorig:RightArm') ??
-      null;
+    const bones = createNormalizedBoneLookup(player.model);
+    this.headBone = bones.find('Head');
+    this.leftShoulderBone = bones.find('LeftShoulder') ?? bones.find('LeftArm');
+    this.rightShoulderBone = bones.find('RightShoulder') ?? bones.find('RightArm');
 
     this.inspection = {
       meshNames,

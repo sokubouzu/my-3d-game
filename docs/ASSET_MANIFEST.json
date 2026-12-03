@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.28.0",
-  "taskId": "5-F3c-FIX1",
+  "schemaVersion": "1.29.0",
+  "taskId": "5-FIX5a",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 66,
@@ -1167,6 +1167,31 @@
           "slide_land (smooth seated-to-standing bone interpolation & OBB-clear auto-exit)"
         ]
       },
+      "drawCallsDelta": 0,
+      "castShadowAdded": 0,
+      "estimatedNetVramMB": 0.0,
+      "perFrameHeapAllocations": 0,
+      "verificationRank": "B"
+    },
+    "skeletonBoneControlFix5a": {
+      "rootCause": "Three.js GLTFLoader strips colons via PropertyBinding.sanitizeNodeName (mixamorig:Hips -> mixamorigHips); hardcoded mixamorig: getObjectByName lookups returned null for all bones across bicycleRiderPose.ts, playgroundPose.ts, playerController.ts, and playerWetness.ts",
+      "modules": [
+        "src/player/playerModel.ts",
+        "src/player/bicycleRiderPose.ts",
+        "src/player/playgroundPose.ts",
+        "src/player/playerController.ts",
+        "src/player/playerWetness.ts",
+        "src/gameplay/parkPlaygroundPlay.ts",
+        "src/App.tsx",
+        "src/ui/DebugHud.tsx",
+        "src/index.css"
+      ],
+      "normalizedBoneLookup": "createNormalizedBoneLookup indexes scene graph + SkinnedMesh.skeleton.bones ignoring colons/underscores/hyphens/dots/spaces/case; separates required core bones from optional bones (clavicles, wrists, feet, toes, 30 fingers)",
+      "matrixWorldSync": "Calls player.root.updateMatrixWorld(true) after every procedural IK/pose write and pivot.updateMatrixWorld(true) on swing/spring pivots; restores activeAction.timeScale=1.0 on teleportTo",
+      "bicycleSeatRefinement": "SEAT_HIPS_Y=0.908, SEAT_HIPS_Z=-0.205 reduces max BDC leg reach gap from 33.7mm to 5.4mm across full 360deg crank cycle",
+      "swingSafetyFallback": "Validates finite/sided grip targets and clamps out-of-reach targets along rope axis (zero-alloc) so hands always raise and grip ropes",
+      "slideSeatedGuarantee": "Finite guards on sitBlend/boost/speed/slope; slide_ready & slide_down reliably apply hipsY=0.105 seated IK after Idle mixer update",
+      "buildBadge": "BUILD: 5-FIX5a (fixed bottom-left corner, 9.5px monospace, semi-transparent, pointer-events: none)",
       "drawCallsDelta": 0,
       "castShadowAdded": 0,
       "estimatedNetVramMB": 0.0,

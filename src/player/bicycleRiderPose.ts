@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { BicycleRideState } from '../vehicle/vehicleController';
+import { createNormalizedBoneLookup } from './playerModel';
 
 interface BoneRestState {
   bone: THREE.Object3D;
@@ -8,8 +9,9 @@ interface BoneRestState {
 }
 
 // 実測 player.glb (Boy01, 身長 1.70m) および retro__bike_opt.glb (サドル天端 Y=0.953, Z=-0.245) 基準定数
-const SEAT_HIPS_Y = 0.935;
-const SEAT_HIPS_Z = -0.215;
+// PHASE 5-FIX5a: 下死点(BDC)でも脚長(0.597m)内で足裏がペダル上面へ厳密追従するよう座面着座高を微調整
+const SEAT_HIPS_Y = 0.908;
+const SEAT_HIPS_Z = -0.205;
 const STOP_HIPS_X = 0.055;
 const STOP_HIPS_Y = 0.745;
 const STOP_HIPS_Z = -0.115;
@@ -121,26 +123,32 @@ export class BicycleRiderPoseController {
   private readonly mBasis = new THREE.Matrix4();
 
   constructor(model: THREE.Object3D) {
-    this.hips = model.getObjectByName('mixamorig:Hips') ?? null;
-    this.spine = model.getObjectByName('mixamorig:Spine') ?? null;
-    this.spine1 = model.getObjectByName('mixamorig:Spine1') ?? null;
-    this.spine2 = model.getObjectByName('mixamorig:Spine2') ?? null;
-    this.neck = model.getObjectByName('mixamorig:Neck') ?? null;
-    this.head = model.getObjectByName('mixamorig:Head') ?? null;
-    this.leftShoulder = model.getObjectByName('mixamorig:LeftShoulder') ?? null;
-    this.leftArm = model.getObjectByName('mixamorig:LeftArm') ?? null;
-    this.leftForeArm = model.getObjectByName('mixamorig:LeftForeArm') ?? null;
-    this.leftHand = model.getObjectByName('mixamorig:LeftHand') ?? null;
-    this.rightShoulder = model.getObjectByName('mixamorig:RightShoulder') ?? null;
-    this.rightArm = model.getObjectByName('mixamorig:RightArm') ?? null;
-    this.rightForeArm = model.getObjectByName('mixamorig:RightForeArm') ?? null;
-    this.rightHand = model.getObjectByName('mixamorig:RightHand') ?? null;
-    this.leftUpLeg = model.getObjectByName('mixamorig:LeftUpLeg') ?? null;
-    this.leftLeg = model.getObjectByName('mixamorig:LeftLeg') ?? null;
-    this.leftFoot = model.getObjectByName('mixamorig:LeftFoot') ?? null;
-    this.rightUpLeg = model.getObjectByName('mixamorig:RightUpLeg') ?? null;
-    this.rightLeg = model.getObjectByName('mixamorig:RightLeg') ?? null;
-    this.rightFoot = model.getObjectByName('mixamorig:RightFoot') ?? null;
+    // PHASE 5-FIX5a: GLTFLoader のコロン除去（mixamorig:Hips -> mixamorigHips 等）を吸収する正規化検索
+    const bones = createNormalizedBoneLookup(model);
+
+    // 必須コアボーン（腰・両脚・両腕）
+    this.hips = bones.find('Hips');
+    this.leftUpLeg = bones.find('LeftUpLeg');
+    this.leftLeg = bones.find('LeftLeg');
+    this.rightUpLeg = bones.find('RightUpLeg');
+    this.rightLeg = bones.find('RightLeg');
+    this.leftArm = bones.find('LeftArm');
+    this.leftForeArm = bones.find('LeftForeArm');
+    this.rightArm = bones.find('RightArm');
+    this.rightForeArm = bones.find('RightForeArm');
+
+    // 任意ボーン（背骨・首・頭・鎖骨・手首・足首：一部欠損しても全身IKはスキップしない）
+    this.spine = bones.find('Spine');
+    this.spine1 = bones.find('Spine1');
+    this.spine2 = bones.find('Spine2');
+    this.neck = bones.find('Neck');
+    this.head = bones.find('Head');
+    this.leftShoulder = bones.find('LeftShoulder');
+    this.leftHand = bones.find('LeftHand');
+    this.rightShoulder = bones.find('RightShoulder');
+    this.rightHand = bones.find('RightHand');
+    this.leftFoot = bones.find('LeftFoot');
+    this.rightFoot = bones.find('RightFoot');
 
     const allBones: Array<THREE.Object3D | null> = [
       this.hips,
@@ -185,6 +193,21 @@ export class BicycleRiderPoseController {
     this.rightForeArmLen = this.rightHand ? Math.max(0.14, this.rightHand.position.length()) : 0.2102;
   }
 
+  /** 必須コアボーン（Hips・両脚・両腕）が正しくバインドされているか */
+  public isReady(): boolean {
+    return Boolean(
+      this.hips &&
+        this.leftUpLeg &&
+        this.leftLeg &&
+        this.rightUpLeg &&
+        this.rightLeg &&
+        this.leftArm &&
+        this.leftForeArm &&
+        this.rightArm &&
+        this.rightForeArm,
+    );
+  }
+
   /** 降車時・リセット時に全制御ボーンの姿勢・Hips 位置をバインド状態へ安全復元する */
   public reset(): void {
     this.pedalMotionAmp = 0;
@@ -202,17 +225,19 @@ export class BicycleRiderPoseController {
   public apply(state: BicycleRideState, dt: number): void {
     if (!this.hips) return;
 
-    const clampedDt = Math.min(Math.max(dt, 0), 0.05);
-    const stopBlend = clamp01(state.stopFootBlend);
-    const revBlend = clamp01(state.reverseBlend);
+    const clampedDt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.05) : 0;
+    const stopBlend = clamp01(Number.isFinite(state.stopFootBlend) ? state.stopFootBlend : 0);
+    const revBlend = clamp01(Number.isFinite(state.reverseBlend) ? state.reverseBlend : 0);
     const stopOnly = stopBlend * (1 - revBlend);
+    const crankAngleRad = Number.isFinite(state.crankAngleRad) ? state.crankAngleRad : 0;
+    const steerAngleRad = Number.isFinite(state.steerAngleRad) ? state.steerAngleRad : 0;
 
     // 1. ペダル・ハンドルグリップの最新 3D 座標（bodyGroup = player.root ローカル空間）を算出
     const rig = state.crankRig;
     const bbY = rig ? rig.bottomBracket.y : DEFAULT_BB_Y;
     const bbZ = rig ? rig.bottomBracket.z : DEFAULT_BB_Z;
-    const cosC = Math.cos(state.crankAngleRad);
-    const sinC = Math.sin(state.crankAngleRad);
+    const cosC = Math.cos(crankAngleRad);
+    const sinC = Math.sin(crankAngleRad);
 
     if (rig) {
       const il = rig.initialLeftOffset;
@@ -229,8 +254,8 @@ export class BicycleRiderPoseController {
       );
 
       // ハンドルグリップをヘッドチューブ軸（forkPivot）周りに steerAngleRad 回転
-      const cosS = Math.cos(state.steerAngleRad);
-      const sinS = Math.sin(state.steerAngleRad);
+      const cosS = Math.cos(steerAngleRad);
+      const sinS = Math.sin(steerAngleRad);
       const fp = rig.forkPivot;
       const dxL = rig.leftGrip.x - fp.x;
       const dzL = rig.leftGrip.z - fp.z;
@@ -702,24 +727,29 @@ export class BicycleRiderPoseController {
     outArmPos: THREE.Vector3,
     outWristTarget: THREE.Vector3,
   ): void {
-    if (!shoulder || !arm || !foreArm) return;
+    if (!arm || !foreArm) return;
 
-    // 肩ボーンをバインド基準＋わずかな前方送り（ハンドル方向への自然なリーチ補助）に設定
-    const restQ = this.restQuatMap.get(shoulder);
     const sideSign = isRight ? -1 : 1;
-    // 左旋回 (+steer) 時は右グリップが前方へ伸びるため右肩をわずかに前へ送る
-    const steerReachBias = sideSign * -steerAngleRad * 0.24;
-    this.eScratch.set(0, 0, sideSign * (0.08 + steerReachBias), 'XYZ');
-    this.qDelta.setFromEuler(this.eScratch);
-    if (restQ) {
-      shoulder.quaternion.copy(restQ).multiply(this.qDelta);
-    }
+    if (shoulder) {
+      // 肩ボーンをバインド基準＋わずかな前方送り（ハンドル方向への自然なリーチ補助）に設定
+      const restQ = this.restQuatMap.get(shoulder);
+      // 左旋回 (+steer) 時は右グリップが前方へ伸びるため右肩をわずかに前へ送る
+      const steerReachBias = sideSign * -steerAngleRad * 0.24;
+      this.eScratch.set(0, 0, sideSign * (0.08 + steerReachBias), 'XYZ');
+      this.qDelta.setFromEuler(this.eScratch);
+      if (restQ) {
+        shoulder.quaternion.copy(restQ).multiply(this.qDelta);
+      }
 
-    outShoulderPos
-      .copy(shoulder.position)
-      .applyQuaternion(this.qSpine2)
-      .add(this.vSpine2Pos);
-    outShoulderQuat.copy(this.qSpine2).multiply(shoulder.quaternion);
+      outShoulderPos
+        .copy(shoulder.position)
+        .applyQuaternion(this.qSpine2)
+        .add(this.vSpine2Pos);
+      outShoulderQuat.copy(this.qSpine2).multiply(shoulder.quaternion);
+    } else {
+      outShoulderPos.copy(this.vSpine2Pos);
+      outShoulderQuat.copy(this.qSpine2);
+    }
 
     outArmPos
       .copy(arm.position)
