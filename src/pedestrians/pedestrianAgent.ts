@@ -3,8 +3,20 @@ import type { TrafficLightController } from '../traffic/trafficLights';
 import type { TrafficObstacle } from '../traffic/trafficVehicle';
 import type { CollisionWorld } from '../world/collisionWorld';
 import { isPositionUnderRoof } from '../world/rainShelter';
-import { attachPedestrianAccessories } from './pedestrianAccessories';
-import type { PedestrianVariation } from './pedestrianCatalog';
+import type { TimeOfDayMode } from '../world/timeOfDay';
+import { PedestrianAccessoryRig } from './pedestrianAccessories';
+import {
+  applyPostMixerHumanoidOverlay,
+  applyProceduralHumanoidLocomotion,
+  captureHumanoidRig,
+  type HumanoidBoneRig,
+  type HumanoidProceduralMode,
+  type PostMixerOverlayParams,
+} from './pedestrianAnimation';
+import type {
+  PedestrianModelSpec,
+  PedestrianVariation,
+} from './pedestrianCatalog';
 import {
   assignPedestrianRainBehavior,
   type PedestrianRainBehavior,
@@ -15,13 +27,39 @@ import {
 import type { PedestrianConfig } from './pedestrianRoutes';
 
 const BASE_PED_RADIUS = 0.34;
-const WALK_ANIM_REF_SPEED = 1.26; // Walk / Walking クリップの標準速度基準 (m/s)
-const WAYPOINT_REACH_DIST = 0.45;
-const VEHICLE_STOP_DIST = 2.8;
+const WALK_ANIM_REF_SPEED = 1.28;
+const JOG_ANIM_REF_SPEED = 2.65;
+const WAYPOINT_REACH_DIST = 0.48;
+const VEHICLE_STOP_DIST = 2.85;
 const HUMAN_AVOID_DIST = 1.85;
-const HUMAN_STOP_DIST = 0.82;
+const HUMAN_STOP_DIST = 0.84;
 const CROSSFADE_SEC = 0.22;
-const WARDROBE_SHADER_KEY = 'pedestrian-wardrobe-v2';
+const MID_DIST_THROTTLE_SQ = 25.0 * 25.0;
+
+const ATLAS_WARDROBE_SHADER_KEY = 'pedestrian-real-atlas-v3';
+const CLOTH_TINT_SHADER_KEY = 'pedestrian-real-cloth-tint-v1';
+
+export type CitizenActivityState =
+  | 'walk'
+  | 'jog'
+  | 'crosswalk_wait'
+  | 'window_shop'
+  | 'vending_buy'
+  | 'phone_check'
+  | 'phone_call_stand'
+  | 'phone_call_walk'
+  | 'park_rest'
+  | 'jog_cooldown'
+  | 'startle'
+  | 'dodge'
+  | 'tumble';
+
+export interface RetargetedNpcClipSet {
+  idle: THREE.AnimationClip | null;
+  walk: THREE.AnimationClip | null;
+  run: THREE.AnimationClip | null;
+  phoneCall: THREE.AnimationClip | null;
+}
 
 function normalizeAngle(rad: number): number {
   let a = rad;
@@ -30,361 +68,145 @@ function normalizeAngle(rad: number): number {
   return a;
 }
 
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+// ---------------------------------------------------------------------------
+// ゼロアロケーション用スクラッチ
+// ---------------------------------------------------------------------------
+const _worldPosScratch = new THREE.Vector3();
+const _worldHeadPosScratch = new THREE.Vector3();
+const _worldHeadQuatScratch = new THREE.Quaternion();
+const _tempEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+const _overlayScratch: PostMixerOverlayParams = {
+  headYaw: 0,
+  headPitch: 0,
+  phoneCallBlend: 0,
+  phoneCheckBlend: 0,
+  umbrellaBlend: 0,
+  rainShieldBlend: 0,
+  coffeeHoldBlend: 0,
+  leftCarryBlend: 0,
+  timeSec: 0,
+  phaseOffset: 0,
+};
+
+const _umbrellaPoseScratch: UmbrellaPoseInput = {
+  visible: false,
+  handX: 0,
+  handY: 0,
+  handZ: 0,
+  yaw: 0,
+  pitchTilt: 0,
+  rollTilt: 0,
+  scale: 1,
+  colorHex: 0xffffff,
+  isTranslucent: false,
+};
+
+const _raincoatPoseScratch: RaincoatPoseInput = {
+  visible: false,
+  torsoX: 0,
+  torsoY: 0,
+  torsoZ: 0,
+  torsoYaw: 0,
+  torsoScaleX: 1,
+  torsoScaleY: 1,
+  torsoScaleZ: 1,
+  headX: 0,
+  headY: 0,
+  headZ: 0,
+  headQuat: new THREE.Quaternion(),
+  headScale: 1,
+  colorHex: 0xffffff,
+  isTranslucent: false,
+};
+
 /**
- * 3-B / 3-C / 4-B: 歩道および横断歩道を歩行する単体 AI 歩行者エージェント。
- * - CC0 マルチキャラクター GLB（Quaternius 8種）および Mixamo フォールバック両対応
- * - 年齢層（大人 158〜182cm・細身/標準/がっしり体型 ＋ 子供 125〜135cm）
- * - 頭部・胴体ボーンへの軽量 3D パーツ装着（キャップ帽・ニット帽・メガネ・リュック・ショルダーバッグ）
- * - 服装・肌・髪色の個体別カラーパレット ＋ 個体ごとの歩行速度・歩調/腕振りテンポ差
- * - 信号連動（横断歩道が青のときのみ進入、横断中は対岸まで渡り切る）
- * - プレイヤー・車両・他歩行者への一時停止 / 軽回避 / めり込み防止分離
+ * PHASE 5-NPC1: 軽量シミュレーション層の単体住民エージェント（3Dメッシュ非保持）。
+ * - 街全体 28 名を常時 O(1) 軽量データ構造で更新し、目的駆動ライフ AI（6ロール）・信号遵守・
+ *   OBB コライダー回避・プレイヤー/車両回避・時間帯連動・雨天反応・接触リアクションをすべて司る。
+ * - プレイヤー近傍（56m以内）に入った個体のみ、共有 3D プール（最大12体）の `RealPedestrianActor` と結合される。
  */
-export class PedestrianAgent {
+export class CitizenSimAgent {
   public readonly config: PedestrianConfig;
   public readonly variation: PedestrianVariation;
-  public readonly root: THREE.Group;
+  public readonly rainBehavior: PedestrianRainBehavior;
   public readonly heightMeters: number;
+  public readonly pedRadius: number;
+  public readonly pacePhaseOffset: number;
 
-  private readonly model: THREE.Object3D;
-  private readonly mixer: THREE.AnimationMixer;
-  private readonly idleAction: THREE.AnimationAction | null;
-  private readonly walkAction: THREE.AnimationAction | null;
   private readonly collisionWorld: CollisionWorld;
-  private readonly clonedMaterials: THREE.Material[] = [];
-  private readonly pedRadius: number;
-  private readonly cruiseSpeedMs: number;
-  private readonly cadenceFactor: number;
+  private readonly cruiseWalkSpeedMs: number;
+  private readonly cruiseJogSpeedMs: number;
+
+  public x: number;
+  public y: number;
+  public z: number;
+  public yaw: number;
+  public currentSpeed = 0;
+
+  public activity: CitizenActivityState = 'walk';
+  public lifeTimeSec = 0;
+  public headYawCur = 0;
+  public headPitchCur = 0;
+  public phoneCallBlend = 0;
+  public phoneCheckBlend = 0;
+  public coffeeHoldBlend = 0;
+  public rainGearBlend = 0;
+  public rainWetness = 0;
+  public rainForwardLean = 0;
+  public reactionHopY = 0;
+  public reactionTiltX = 0;
+  public startleHopY = 0;
+  public isNightDormant = false;
+  public assignedPoolSlot = -1;
 
   private currentWpIdx: number;
   private nextWpIdx: number;
   private inCrosswalk = false;
 
-  private x: number;
-  private y: number;
-  private z: number;
-  private yaw: number;
-  private currentSpeed = 0;
-  private isWalkingAnim = false;
+  // 目的駆動ステートタイマー
+  private dwellTimer = 0;
+  private dwellDuration = 0;
+  private dwellCooldown = 3.5 + Math.random() * 5.0;
+  private dwellLookYaw = 0;
+  private crosswalkCheckTimer = 0;
+  private walkingCallTimer = 0;
 
-  // PHASE 5-C1: 接触・衝突時の非グロテスクな転倒／回避リアクション状態
+  // 驚き・衝突リアクション状態
   private reactionKind: 'none' | 'dodge' | 'tumble' = 'none';
   private reactionTimer = 0;
   private reactionDuration = 0;
   private reactionCooldown = 0;
   private knockVelX = 0;
   private knockVelZ = 0;
-  private reactionHopY = 0;
-  private reactionTiltX = 0;
-
-  // PHASE 5-F2: 生活感のある自然な振る舞い（横断歩道左右確認・店舗/ベンチ前スマホ確認＆見回し・急接近/クラクション驚き回避）
-  private readonly headBone: THREE.Object3D | null;
-  private readonly torsoBone: THREE.Object3D | null;
-  private readonly rightUpperArmBone: THREE.Object3D | null;
-  private readonly rightLowerArmBone: THREE.Object3D | null;
-  private readonly rightHandBone: THREE.Object3D | null;
-  private readonly headwearAccessoryGroup: THREE.Object3D | null;
-  private readonly phonePropGroup: THREE.Group | null;
-  private readonly tempEuler = new THREE.Euler(0, 0, 0, 'YXZ');
-  private readonly tempQuat = new THREE.Quaternion();
-  private readonly pacePhaseOffset: number;
-  private lifeTimeSec = 0;
-  private lingerKind: 'none' | 'phone' | 'gaze' = 'none';
-  private lingerTimer = 0;
-  private lingerDuration = 0;
-  private lingerCooldown = 4.0 + Math.random() * 6.0;
-  private lingerLookYaw = 0;
-  private crosswalkCheckTimer = 0;
-  private headYawCur = 0;
-  private headPitchCur = 0;
-  private phonePoseBlend = 0;
   private startleTimer = 0;
   private startleCooldown = 0;
   private startleDirX = 0;
   private startleDirZ = 0;
   private startleLookYaw = 0;
 
-  // PHASE 5-F3a: 個体ID固定の雨天反応（傘50%・カッパ20%・傘なし急ぎ足30%）＆濡れ質感キャッシュ
-  public readonly rainBehavior: PedestrianRainBehavior;
-  private rainGearBlend = 0;
-  private rainWetness = 0;
-  private rainForwardLean = 0;
-  private lastAppliedRainVisual = -1;
-  private readonly trackedRainMaterials: Array<{
-    mat: THREE.MeshStandardMaterial;
-    category: 'hair' | 'top' | 'bottom' | 'skin' | 'other';
-    baseColor: THREE.Color;
-    baseRoughness: number;
-    baseEnvMapIntensity: number;
-  }> = [];
-  private readonly raincoatTintColor = new THREE.Color();
-  private readonly wetColorScratch = new THREE.Color();
-  private readonly worldPosScratch = new THREE.Vector3();
-  private readonly worldHeadPosScratch = new THREE.Vector3();
-  private readonly worldHeadQuatScratch = new THREE.Quaternion();
-  private readonly umbrellaPoseScratch: UmbrellaPoseInput = {
-    visible: false,
-    handX: 0,
-    handY: 0,
-    handZ: 0,
-    yaw: 0,
-    pitchTilt: 0,
-    rollTilt: 0,
-    scale: 1,
-    colorHex: 0xffffff,
-    isTranslucent: false,
-  };
-  private readonly raincoatPoseScratch: RaincoatPoseInput = {
-    visible: false,
-    torsoX: 0,
-    torsoY: 0,
-    torsoZ: 0,
-    torsoYaw: 0,
-    torsoScaleX: 1,
-    torsoScaleY: 1,
-    torsoScaleZ: 1,
-    headX: 0,
-    headY: 0,
-    headZ: 0,
-    headQuat: new THREE.Quaternion(),
-    headScale: 1,
-    colorHex: 0xffffff,
-    isTranslucent: false,
-  };
-
   private readonly obstacleSnapshot: TrafficObstacle;
-
-  private static sharedPhoneBodyGeo: THREE.BoxGeometry | null = null;
-  private static sharedPhoneScreenGeo: THREE.PlaneGeometry | null = null;
-  private static sharedPhoneBodyMat: THREE.MeshStandardMaterial | null = null;
-  private static sharedPhoneScreenMat: THREE.MeshStandardMaterial | null = null;
-
-  private static createLightweightPhoneProp(isQuaternius: boolean): THREE.Group {
-    if (!PedestrianAgent.sharedPhoneBodyGeo) {
-      PedestrianAgent.sharedPhoneBodyGeo = new THREE.BoxGeometry(0.08, 0.148, 0.014);
-      PedestrianAgent.sharedPhoneScreenGeo = new THREE.PlaneGeometry(0.068, 0.13);
-      PedestrianAgent.sharedPhoneBodyMat = new THREE.MeshStandardMaterial({
-        color: 0x181c24,
-        roughness: 0.35,
-        metalness: 0.55,
-      });
-      PedestrianAgent.sharedPhoneScreenMat = new THREE.MeshStandardMaterial({
-        color: 0xdbeafe,
-        emissive: new THREE.Color(0x93c5fd),
-        emissiveIntensity: 0.65,
-        roughness: 0.18,
-        metalness: 0.05,
-      });
-    }
-    const group = new THREE.Group();
-    group.name = 'PedSmartphoneProp';
-    const body = new THREE.Mesh(
-      PedestrianAgent.sharedPhoneBodyGeo,
-      PedestrianAgent.sharedPhoneBodyMat!,
-    );
-    body.castShadow = false;
-    body.receiveShadow = false;
-    const screen = new THREE.Mesh(
-      PedestrianAgent.sharedPhoneScreenGeo!,
-      PedestrianAgent.sharedPhoneScreenMat!,
-    );
-    screen.position.z = 0.008;
-    screen.castShadow = false;
-    screen.receiveShadow = false;
-    group.add(body, screen);
-
-    const scale = isQuaternius ? 1.85 : 1.0;
-    group.scale.setScalar(scale);
-    group.position.set(0, isQuaternius ? 0.14 : 0.06, isQuaternius ? 0.12 : 0.04);
-    group.rotation.set(-0.6, 0, 0);
-    group.visible = false;
-    return group;
-  }
 
   constructor(
     config: PedestrianConfig,
-    clonedModel: THREE.Object3D,
-    animations: readonly THREE.AnimationClip[],
-    collisionWorld: CollisionWorld,
-    baseScaleFactor: number,
-    baseMinYOffset: number,
-    referenceHeightMeters: number,
     variation: PedestrianVariation,
+    collisionWorld: CollisionWorld,
   ) {
     this.config = config;
     this.variation = variation;
     this.collisionWorld = collisionWorld;
-    this.model = clonedModel;
     this.heightMeters = variation.heightMeters;
-    this.cruiseSpeedMs = config.walkSpeedMs * variation.speedFactor;
-    this.cadenceFactor = variation.cadenceFactor;
-    this.pacePhaseOffset = Math.random() * Math.PI * 2;
+    this.cruiseWalkSpeedMs = config.walkSpeedMs * variation.speedFactor;
+    this.cruiseJogSpeedMs =
+      (config.jogSpeedMs ?? config.walkSpeedMs * 2.05) * variation.speedFactor;
+    this.pacePhaseOffset = config.animPhaseOffsetSec * 3.1 + Math.random() * Math.PI;
     this.rainBehavior = assignPedestrianRainBehavior(config.id);
-    this.raincoatTintColor.setHex(this.rainBehavior.gearColorHex);
-    this.pedRadius =
-      BASE_PED_RADIUS *
-      Math.max(0.84, variation.widthScale) *
-      (variation.ageGroup === 'child' ? 0.86 : 1.0);
+    this.pedRadius = BASE_PED_RADIUS * Math.max(0.9, variation.widthScale);
 
-    // 年齢層・身長（子供 125〜135cm / 大人 158〜182cm）＋体型幅（細身・標準・がっしり）を反映しつつ足裏 Y=0 接地を維持
-    const heightRatio = variation.heightMeters / referenceHeightMeters;
-    const finalHeightScale = baseScaleFactor * heightRatio;
-    clonedModel.scale.set(
-      finalHeightScale * variation.widthScale,
-      finalHeightScale,
-      finalHeightScale * variation.depthScale,
-    );
-    clonedModel.position.set(0, baseMinYOffset * heightRatio, 0);
-
-    // M1 iPad Air 最適化: AI 歩行者は castShadow = false、ジオメトリ・テクスチャは共有し
-    // 各個体のマテリアルのみ複製して服装・肌・髪色の豊富なカラーパレットを適用
-    const skinColor = new THREE.Color(variation.skinHex);
-    const hairColor = new THREE.Color(variation.hairHex);
-    const topColor = new THREE.Color(variation.wardrobe.topHex);
-    const bottomColor = new THREE.Color(variation.wardrobe.bottomHex);
-    const accentColor = new THREE.Color(variation.wardrobe.accentHex);
-
-    clonedModel.traverse((node) => {
-      if (node instanceof THREE.SkinnedMesh) {
-        node.frustumCulled = false;
-      }
-      if (node instanceof THREE.Mesh) {
-        node.castShadow = false;
-        node.receiveShadow = true;
-
-        const applyMat = (mat: THREE.Material): THREE.Material => {
-          const result =
-            variation.modelSpec.rigKind === 'quaternius'
-              ? this.cloneQuaterniusMaterial(
-                  mat,
-                  skinColor,
-                  hairColor,
-                  topColor,
-                  bottomColor,
-                  accentColor,
-                )
-              : this.cloneMixamoFallbackMaterial(
-                  mat,
-                  skinColor,
-                  topColor,
-                  bottomColor,
-                  hairColor,
-                  variation,
-                );
-          if (result instanceof THREE.MeshStandardMaterial) {
-            const lname = result.name.toLowerCase();
-            if (lname !== 'face' && !lname.includes('eye') && !result.transparent) {
-              const category: 'hair' | 'top' | 'bottom' | 'skin' | 'other' =
-                lname.includes('hair') || lname.includes('brow')
-                  ? 'hair'
-                  : lname.includes('skin')
-                    ? 'skin'
-                    : lname.includes('shirt') || lname === 'black' || lname.includes('vest')
-                      ? 'top'
-                      : lname.includes('pants') || lname.includes('legs')
-                        ? 'bottom'
-                        : 'other';
-              this.trackedRainMaterials.push({
-                mat: result,
-                category,
-                baseColor: result.color.clone(),
-                baseRoughness: result.roughness,
-                baseEnvMapIntensity: result.envMapIntensity,
-              });
-            }
-          }
-          return result;
-        };
-
-        if (Array.isArray(node.material)) {
-          node.material = node.material.map(applyMat);
-        } else if (node.material) {
-          node.material = applyMat(node.material);
-        }
-      }
-    });
-
-    // 頭部・胴体ボーンへ軽量 3D 装着パーツ（帽子・ニット帽・メガネ・リュック・ショルダーバッグ）をアタッチ
-    const attached = attachPedestrianAccessories(
-      clonedModel,
-      variation.modelSpec.rigKind,
-      variation.accessories,
-      variation.ageGroup === 'child',
-    );
-    for (let i = 0; i < attached.materials.length; i += 1) {
-      this.clonedMaterials.push(attached.materials[i]);
-    }
-
-    // PHASE 5-F2 / 5-F3a: 左右確認・スマホ・雨具ポーズ用ボーンキャッシュ＆軽量スマホプロップ装着
-    const isQuat = variation.modelSpec.rigKind === 'quaternius';
-    let headB: THREE.Object3D | null = null;
-    let torsoB: THREE.Object3D | null = null;
-    let rUpperB: THREE.Object3D | null = null;
-    let rLowerB: THREE.Object3D | null = null;
-    let rHandB: THREE.Object3D | null = null;
-    let headwearGrp: THREE.Object3D | null = null;
-    clonedModel.traverse((obj) => {
-      const n = obj.name;
-      if (!headB && (n === 'Head' || n === 'mixamorig:Head')) headB = obj;
-      if (
-        !torsoB &&
-        (n === 'Torso' || n === 'Chest' || n === 'mixamorig:Spine2' || n === 'mixamorig:Spine1')
-      ) {
-        torsoB = obj;
-      }
-      if (!rUpperB && (n === 'UpperArm.R' || n === 'mixamorig:RightArm')) rUpperB = obj;
-      if (!rLowerB && (n === 'LowerArm.R' || n === 'mixamorig:RightForeArm')) rLowerB = obj;
-      if (!rHandB && (n === 'Fist.R' || n === 'mixamorig:RightHand')) rHandB = obj;
-      if (!headwearGrp && (n === 'PedAccessory_cap' || n === 'PedAccessory_beanie')) {
-        headwearGrp = obj;
-      }
-    });
-    this.headBone = headB;
-    this.torsoBone = torsoB;
-    this.rightUpperArmBone = rUpperB;
-    this.rightLowerArmBone = rLowerB;
-    this.rightHandBone = rHandB;
-    this.headwearAccessoryGroup = headwearGrp;
-    if (rHandB) {
-      const phone = PedestrianAgent.createLightweightPhoneProp(isQuat);
-      (rHandB as THREE.Object3D).add(phone);
-      this.phonePropGroup = phone;
-    } else {
-      this.phonePropGroup = null;
-    }
-
-    this.root = new THREE.Group();
-    this.root.name = `${config.id}_${variation.modelSpec.id}_${variation.buildKind}`;
-    this.root.rotation.order = 'YXZ';
-    this.root.add(clonedModel);
-
-    // 個体ごとの独立 AnimationMixer & Walk / Walking / Idle アクション
-    this.mixer = new THREE.AnimationMixer(clonedModel);
-    const idleClip =
-      animations.find((c) => c.name === 'Idle') ??
-      animations.find((c) => c.name.toLowerCase().includes('idle')) ??
-      animations[0] ??
-      null;
-    const walkClip =
-      animations.find((c) => c.name === 'Walk') ??
-      animations.find((c) => c.name === 'Walking') ??
-      animations.find((c) => c.name.toLowerCase().includes('walk')) ??
-      idleClip;
-
-    this.idleAction = idleClip ? this.mixer.clipAction(idleClip) : null;
-    this.walkAction = walkClip ? this.mixer.clipAction(walkClip) : null;
-
-    if (this.walkAction) {
-      this.walkAction.play();
-      this.walkAction.time =
-        (config.animPhaseOffsetSec + Math.random() * 0.45) %
-        Math.max(0.1, this.walkAction.getClip().duration);
-      this.isWalkingAnim = true;
-    } else if (this.idleAction) {
-      this.idleAction.play();
-      this.isWalkingAnim = false;
-    }
-
-    // 初期ウェイポイント配置
     const wps = config.waypoints;
     this.currentWpIdx = config.startWaypointIndex % wps.length;
     this.nextWpIdx = (this.currentWpIdx + 1) % wps.length;
@@ -395,7 +217,12 @@ export class PedestrianAgent {
     this.z = startWp.z;
     this.y = collisionWorld.getGroundHeight(this.x, this.z);
     this.yaw = Math.atan2(nextWp.x - startWp.x, nextWp.z - startWp.z);
-    this.currentSpeed = this.cruiseSpeedMs;
+    this.currentSpeed =
+      config.role === 'jogger' ? this.cruiseJogSpeedMs : this.cruiseWalkSpeedMs;
+
+    if (config.role === 'caller') {
+      this.walkingCallTimer = 6.0 + Math.random() * 8.0;
+    }
 
     this.obstacleSnapshot = {
       id: config.id,
@@ -406,194 +233,6 @@ export class PedestrianAgent {
       halfW: this.pedRadius,
       halfD: this.pedRadius,
     };
-
-    this.syncTransform();
-  }
-
-  /**
-   * CC0 Quaternius モデル（名前付き PBR マテリアル: Skin / Hair / Shirt / Pants / Black / Vest / Hat / Belt / Details / Face）
-   * へ自然なカラー・質感バリエーションを直接適用する（カスタムシェーダ不要で高速）。
-   */
-  private cloneQuaterniusMaterial(
-    mat: THREE.Material,
-    skinColor: THREE.Color,
-    hairColor: THREE.Color,
-    topColor: THREE.Color,
-    bottomColor: THREE.Color,
-    accentColor: THREE.Color,
-  ): THREE.Material {
-    const cloned = mat.clone();
-    this.clonedMaterials.push(cloned);
-
-    if (!(cloned instanceof THREE.MeshStandardMaterial)) {
-      return cloned;
-    }
-
-    const name = cloned.name.toLowerCase();
-    cloned.envMapIntensity = 0.72;
-    cloned.metalness = Math.min(cloned.metalness, 0.12);
-
-    if (name === 'face' || name.includes('eye')) {
-      // 目・口パーツは元の視認性を維持
-      cloned.roughness = 0.65;
-      return cloned;
-    }
-
-    if (name.includes('skin')) {
-      cloned.color.copy(skinColor);
-      cloned.roughness = 0.78;
-      return cloned;
-    }
-
-    if (name.includes('hair') || name.includes('brow')) {
-      cloned.color.copy(hairColor);
-      cloned.roughness = 0.74;
-      return cloned;
-    }
-
-    if (name.includes('shirt') || name === 'black') {
-      // Suit 系モデルはジャケット・スラックスが 'Black' かつインナーが 'Shirt'
-      if (
-        this.variation.modelSpec.style === 'business' &&
-        name.includes('shirt')
-      ) {
-        cloned.color.setHex(0xeef1f5);
-      } else {
-        cloned.color.copy(topColor);
-      }
-      cloned.roughness = 0.85;
-      return cloned;
-    }
-
-    if (name.includes('pants') || name.includes('legs')) {
-      cloned.color.copy(bottomColor);
-      cloned.roughness = 0.88;
-      return cloned;
-    }
-
-    if (name.includes('vest')) {
-      cloned.color.copy(accentColor);
-      cloned.roughness = 0.76;
-      return cloned;
-    }
-
-    if (name.includes('hat')) {
-      if (this.variation.modelSpec.style === 'worker') {
-        cloned.color.setHex(0xe5b822); // 作業用ヘルメット（安全イエロー）
-        cloned.roughness = 0.42;
-      } else {
-        cloned.color.copy(accentColor);
-        cloned.roughness = 0.82;
-      }
-      return cloned;
-    }
-
-    if (name.includes('belt') || name.includes('detail')) {
-      cloned.color.copy(accentColor);
-      cloned.roughness = 0.72;
-      return cloned;
-    }
-
-    cloned.roughness = Math.max(cloned.roughness, 0.75);
-    return cloned;
-  }
-
-  /**
-   * フォールバック（player.glb / Mixamo リグ）使用時のバリエーションシェーダ。
-   * テクスチャ共有のまま、服装・髪色・肌色トーンを自然に変化させる。
-   */
-  private cloneMixamoFallbackMaterial(
-    mat: THREE.Material,
-    skinColor: THREE.Color,
-    topColor: THREE.Color,
-    bottomColor: THREE.Color,
-    hairColor: THREE.Color,
-    variation: PedestrianVariation,
-  ): THREE.Material {
-    if (!(mat instanceof THREE.MeshStandardMaterial)) {
-      const cloned = mat.clone();
-      this.clonedMaterials.push(cloned);
-      return cloned;
-    }
-
-    const cloned = mat.clone();
-    this.clonedMaterials.push(cloned);
-
-    const lowerName = cloned.name.toLowerCase();
-    if (cloned.transparent) {
-      if (lowerName.includes('brow') || lowerName.includes('hair')) {
-        cloned.color.copy(hairColor).lerp(new THREE.Color(0xffffff), 0.35);
-      }
-      return cloned;
-    }
-
-    cloned.customProgramCacheKey = () => WARDROBE_SHADER_KEY;
-    cloned.onBeforeCompile = (shader) => {
-      shader.uniforms.uPedTopColor = { value: topColor };
-      shader.uniforms.uPedBottomColor = { value: bottomColor };
-      shader.uniforms.uPedHairColor = { value: hairColor };
-      shader.uniforms.uPedSkinColor = { value: skinColor };
-      shader.uniforms.uPedStrengths = {
-        value: new THREE.Vector3(
-          variation.wardrobe.topStrength,
-          variation.wardrobe.bottomStrength,
-          variation.wardrobe.hairStrength,
-        ),
-      };
-
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-varying float vPedNormY;`,
-        )
-        .replace(
-          '#include <begin_vertex>',
-          `#include <begin_vertex>
-vPedNormY = clamp(position.y / 1.7, 0.0, 1.0);`,
-        );
-
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-varying float vPedNormY;
-uniform vec3 uPedTopColor;
-uniform vec3 uPedBottomColor;
-uniform vec3 uPedHairColor;
-uniform vec3 uPedSkinColor;
-uniform vec3 uPedStrengths;`,
-        )
-        .replace(
-          '#include <map_fragment>',
-          `#include <map_fragment>
-{
-  float rgDiff = smoothstep(0.02, 0.085, diffuseColor.r - diffuseColor.g);
-  float gbDiff = smoothstep(0.01, 0.065, diffuseColor.g - diffuseColor.b);
-  float skinBright = smoothstep(0.11, 0.26, diffuseColor.r);
-  float skinMask = rgDiff * gbDiff * skinBright;
-  float nonSkin = 1.0 - skinMask;
-
-  float luma = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-  float clothShade = 0.24 + luma * 1.48;
-  float hairShade = 0.20 + luma * 1.55;
-  float skinShade = 0.35 + luma * 1.25;
-
-  float bottomMask = smoothstep(0.08, 0.13, vPedNormY) * (1.0 - smoothstep(0.42, 0.46, vPedNormY));
-  float topMask = smoothstep(0.42, 0.46, vPedNormY) * (1.0 - smoothstep(0.72, 0.76, vPedNormY));
-  float hairMask = smoothstep(0.73, 0.78, vPedNormY);
-
-  vec3 col = diffuseColor.rgb;
-  col = mix(col, uPedSkinColor * skinShade, skinMask * 0.48);
-  col = mix(col, uPedBottomColor * clothShade, bottomMask * nonSkin * uPedStrengths.y);
-  col = mix(col, uPedTopColor * clothShade, topMask * nonSkin * uPedStrengths.x);
-  col = mix(col, uPedHairColor * hairShade, hairMask * nonSkin * uPedStrengths.z);
-  diffuseColor.rgb = col;
-}`,
-        );
-    };
-    cloned.needsUpdate = true;
-    return cloned;
   }
 
   public getObstacleSnapshot(): TrafficObstacle {
@@ -619,17 +258,16 @@ uniform vec3 uPedStrengths;`,
     return this.reactionCooldown > 0;
   }
 
-  /**
-   * PHASE 5-C1: 車両やダッシュ中のプレイヤーと接触した際の非グロテスクな回避・転倒リアクションを開始する。
-   * - mild: 驚いて軽く飛び退く回避ステップ (~0.95秒)
-   * - severe: 衝撃で尻もち／仰向け気味に転倒し、一呼吸置いて自力で起き上がる (~2.4秒)
-   */
+  public isReacting(): boolean {
+    return this.reactionKind !== 'none';
+  }
+
   public triggerImpactReaction(
     pushDirX: number,
     pushDirZ: number,
     severe: boolean,
   ): boolean {
-    if (this.reactionCooldown > 0) return false;
+    if (this.reactionCooldown > 0 || this.isNightDormant) return false;
 
     const len = Math.hypot(pushDirX, pushDirZ);
     const nx = len > 1e-4 ? pushDirX / len : Math.sin(this.yaw);
@@ -637,14 +275,14 @@ uniform vec3 uPedStrengths;`,
 
     this.reactionCooldown = 2.6;
     this.reactionKind = severe ? 'tumble' : 'dodge';
+    this.activity = this.reactionKind;
     this.reactionTimer = 0;
-    this.reactionDuration = severe ? 2.4 : 0.95;
-    this.knockVelX = nx * (severe ? 5.6 : 2.8);
-    this.knockVelZ = nz * (severe ? 5.6 : 2.8);
+    this.reactionDuration = severe ? 2.35 : 0.95;
+    this.knockVelX = nx * (severe ? 5.5 : 2.8);
+    this.knockVelZ = nz * (severe ? 5.5 : 2.8);
     this.currentSpeed = 0;
 
-    // 押し出し先から即座にわずかに逃がして車両バンパーへのめり込みを防止
-    const immediateStep = severe ? 0.52 : 0.24;
+    const immediateStep = severe ? 0.5 : 0.24;
     const resolved = this.collisionWorld.resolveHorizontalCollision(
       this.x + nx * immediateStep,
       this.y,
@@ -655,32 +293,21 @@ uniform vec3 uPedStrengths;`,
     this.x = resolved.x;
     this.z = resolved.z;
 
-    // 衝突方向を向いた状態で後ろへ倒れる／飛び退く姿勢に揃える
     this.yaw = Math.atan2(-nx, -nz);
-    this.lingerKind = 'none';
+    this.dwellTimer = 0;
+    this.dwellDuration = 0;
     this.startleTimer = 0;
-    if (this.phonePropGroup) this.phonePropGroup.visible = false;
-
-    if (
-      this.isWalkingAnim &&
-      this.idleAction &&
-      this.walkAction &&
-      this.idleAction !== this.walkAction
-    ) {
-      this.isWalkingAnim = false;
-      this.idleAction.reset().fadeIn(0.12).play();
-      this.walkAction.fadeOut(0.12);
-    }
-
     return true;
   }
 
-  /**
-   * PHASE 5-F2: プレイヤーの急接近・クラクション・自転車ベル・近隣の事故衝撃に驚いて
-   * 反射的に音源を振り向きつつ横へ避けるリアクション（警察手配は発火しない日常リアクション）。
-   */
   public triggerStartle(sourceX: number, sourceZ: number): boolean {
-    if (this.reactionKind !== 'none' || this.startleCooldown > 0) return false;
+    if (
+      this.reactionKind !== 'none' ||
+      this.startleCooldown > 0 ||
+      this.isNightDormant
+    ) {
+      return false;
+    }
     const dx = this.x - sourceX;
     const dz = this.z - sourceZ;
     const len = Math.hypot(dx, dz);
@@ -689,24 +316,36 @@ uniform vec3 uPedStrengths;`,
     this.startleLookYaw = Math.atan2(-this.startleDirX, -this.startleDirZ);
     this.startleTimer = 1.05;
     this.startleCooldown = 2.6;
-    this.lingerKind = 'none';
+    this.dwellDuration = 0;
+    this.dwellTimer = 0;
     this.crosswalkCheckTimer = 0;
+    this.activity = 'startle';
     return true;
   }
 
+  /**
+   * 毎フレームの軽量ライフAIシミュレーション更新（ゼロアロケーション）。
+   */
   public update(
     dt: number,
     playerPos: THREE.Vector3 | null,
     vehicleObstacles: readonly TrafficObstacle[],
-    allPedestrians: readonly PedestrianAgent[],
-    trafficLights?: TrafficLightController,
-    playerSpeedMs = 0,
-    rainAmount = 0,
-    cameraFocusPos: THREE.Vector3 | null = null,
+    allCitizens: readonly CitizenSimAgent[],
+    trafficLights: TrafficLightController | undefined,
+    playerSpeedMs: number,
+    rainAmount: number,
+    timeOfDay: TimeOfDayMode,
+    isNearPlayer: boolean,
   ): void {
     if (dt <= 0) return;
-
     this.lifeTimeSec += dt;
+
+    // 時間帯連動: 夜間は暗い公園奥・静かな住宅奥の住民を落ち着かせる（明るい駅前・大通り・提灯商店街中心へ）
+    this.isNightDormant = timeOfDay === 'night' && !this.config.nightActive;
+    if (this.isNightDormant) {
+      this.currentSpeed = 0;
+      return;
+    }
 
     if (this.reactionCooldown > 0) {
       this.reactionCooldown = Math.max(0, this.reactionCooldown - dt);
@@ -714,37 +353,19 @@ uniform vec3 uPedStrengths;`,
     if (this.startleCooldown > 0) {
       this.startleCooldown = Math.max(0, this.startleCooldown - dt);
     }
-    if (this.lingerCooldown > 0) {
-      this.lingerCooldown = Math.max(0, this.lingerCooldown - dt);
-    }
-
-    // M1 iPad Air 最適化: 遠方（110m以遠）の歩行者は軽量距離カリング
-    if (cameraFocusPos && this.reactionKind === 'none') {
-      const fdx = this.x - cameraFocusPos.x;
-      const fdz = this.z - cameraFocusPos.z;
-      const focusDistSq = fdx * fdx + fdz * fdz;
-      if (focusDistSq > 145 * 145) {
-        this.root.visible = false;
-        this.updateRainVisualState(dt, rainAmount, false);
-        return;
-      }
-      this.root.visible = true;
-      if (focusDistSq > 105 * 105) {
-        this.updateRainVisualState(dt, rainAmount, !isPositionUnderRoof(this.x, this.z));
-        return;
-      }
-    } else {
-      this.root.visible = true;
+    if (this.dwellCooldown > 0) {
+      this.dwellCooldown = Math.max(0, this.dwellCooldown - dt);
     }
 
     if (this.reactionKind !== 'none') {
-      this.updateRainVisualState(dt, 0, false);
+      this.updateRainState(dt, 0, false);
       this.updateImpactReaction(dt);
       return;
     }
 
-    // 急接近するダッシュプレイヤーへの自然な驚き回避（接触前にさっと避ける）
+    // 急接近するダッシュプレイヤーへの驚き回避（近傍のみチェック）
     if (
+      isNearPlayer &&
       playerPos &&
       playerSpeedMs > 3.5 &&
       this.startleCooldown <= 0 &&
@@ -759,37 +380,27 @@ uniform vec3 uPedStrengths;`,
 
     const wps = this.config.waypoints;
     const targetWp = wps[this.nextWpIdx];
+    const distToTarget = Math.hypot(targetWp.x - this.x, targetWp.z - this.z);
 
-    const toTargetX = targetWp.x - this.x;
-    const toTargetZ = targetWp.z - this.z;
-    const distToTarget = Math.hypot(toTargetX, toTargetZ);
-
-    // 1. ウェイポイント到達判定＆寄り道（スマホ確認・店舗/ベンチ周囲眺め）・横断前左右確認
+    // 1. ウェイポイント到達＆ロール別目的アクション開始
     if (distToTarget <= WAYPOINT_REACH_DIST) {
       this.inCrosswalk = false;
       this.currentWpIdx = this.nextWpIdx;
       this.nextWpIdx = (this.currentWpIdx + 1) % wps.length;
-
       const arrivedWp = wps[this.currentWpIdx];
+
       if (
         arrivedWp.poiKind &&
-        this.lingerCooldown <= 0 &&
+        this.dwellCooldown <= 0 &&
         this.startleTimer <= 0 &&
-        rainAmount < 0.65 &&
-        Math.random() < 0.56
+        rainAmount < 0.65
       ) {
-        this.lingerKind =
-          arrivedWp.poiKind === 'vending' || Math.random() < 0.52
-            ? 'gaze'
-            : 'phone';
-        this.lingerTimer = 0;
-        this.lingerDuration = 3.6 + Math.random() * 3.0;
-        this.lingerCooldown = 14.0 + Math.random() * 10.0;
-        this.lingerLookYaw =
-          arrivedWp.poiLookYaw !== undefined ? arrivedWp.poiLookYaw : this.yaw;
+        const triggerChance = this.computeRolePoiChance(arrivedWp.poiKind, timeOfDay);
+        if (Math.random() < triggerChance) {
+          this.beginRoleDwell(arrivedWp.poiKind, arrivedWp.poiLookYaw ?? this.yaw);
+        }
       } else if (arrivedWp.nextCrosswalkAxis && this.startleTimer <= 0) {
-        // 横断歩道手前で一瞬立ち止まって左右確認するリアルな仕草
-        this.crosswalkCheckTimer = 0.72 + Math.random() * 0.42;
+        this.crosswalkCheckTimer = 0.68 + Math.random() * 0.4;
       }
     }
 
@@ -801,7 +412,7 @@ uniform vec3 uPedStrengths;`,
     const dirX = goalDist > 1e-4 ? dxGoal / goalDist : Math.sin(this.yaw);
     const dirZ = goalDist > 1e-4 ? dzGoal / goalDist : Math.cos(this.yaw);
 
-    // 2. 信号サイクル連動（横断歩道の進入手前でのみ信号待機、進入済みなら対岸まで渡り切る）
+    // 2. 信号機・横断歩道ルール
     let waitingForSignal = false;
     const crosswalkAxis = activeFrom.nextCrosswalkAxis;
     if (crosswalkAxis && trafficLights) {
@@ -810,7 +421,7 @@ uniform vec3 uPedStrengths;`,
           this.x - activeFrom.x,
           this.z - activeFrom.z,
         );
-        if (distFromStart < 1.1) {
+        if (distFromStart < 1.15) {
           if (this.crosswalkCheckTimer > 0) {
             this.crosswalkCheckTimer = Math.max(0, this.crosswalkCheckTimer - dt);
             waitingForSignal = true;
@@ -828,40 +439,63 @@ uniform vec3 uPedStrengths;`,
       this.crosswalkCheckTimer = 0;
     }
 
-    // 寄り道タイマー進行（スマホ確認・店舗/公園ベンチ周囲見回し）
-    let isLingering = false;
-    if (this.lingerKind !== 'none') {
-      this.lingerTimer += dt;
-      if (this.lingerTimer >= this.lingerDuration || rainAmount > 0.75) {
-        this.lingerKind = 'none';
+    // 3. 目的滞留ステート進行（買い物・公園休憩・通話・自販機・小休止）
+    let isDwelling = false;
+    if (this.dwellDuration > 0) {
+      this.dwellTimer += dt;
+      if (this.dwellTimer >= this.dwellDuration || rainAmount > 0.72) {
+        this.dwellDuration = 0;
+        this.dwellTimer = 0;
       } else {
-        isLingering = true;
+        isDwelling = true;
       }
     }
 
-    // 3. 個体ごとの自然な速度揺らぎ＋雨天タイプ別歩調（傘・カッパは通常歩調、傘なしは1.2〜1.3倍の急ぎ足）
+    // 通話ロール（caller）の歩き通話トグル
+    if (this.config.role === 'caller' && !isDwelling && rainAmount < 0.35) {
+      this.walkingCallTimer -= dt;
+      if (this.walkingCallTimer <= -6.0) {
+        this.walkingCallTimer = 7.0 + Math.random() * 8.0;
+      }
+    } else if (rainAmount >= 0.35) {
+      this.walkingCallTimer = -1;
+    }
+
+    // 4. ロール・時間帯・雨天に応じた巡航速度
     const underRoofNow = rainAmount > 0.02 && isPositionUnderRoof(this.x, this.z);
-    const exposedRain = underRoofNow ? 0 : Math.max(0, Math.min(1, rainAmount));
+    const exposedRain = underRoofNow ? 0 : clamp(rainAmount, 0, 1);
     const naturalPaceWave =
-      1.0 + Math.sin(this.lifeTimeSec * 0.42 + this.pacePhaseOffset) * 0.075;
+      1.0 + Math.sin(this.lifeTimeSec * 0.42 + this.pacePhaseOffset) * 0.065;
     const rainBrisk =
       1.0 + (this.rainBehavior.rainSpeedMultiplier - 1.0) * exposedRain;
-    const effectiveCruise = this.cruiseSpeedMs * naturalPaceWave * rainBrisk;
+    const sunsetPace =
+      timeOfDay === 'sunset' && this.config.role === 'commuter' ? 1.06 : 1.0;
+
+    const wantsJog =
+      this.config.role === 'jogger' &&
+      !isDwelling &&
+      !waitingForSignal &&
+      exposedRain < 0.45 &&
+      this.startleTimer <= 0;
+
+    const baseCruise = wantsJog ? this.cruiseJogSpeedMs : this.cruiseWalkSpeedMs;
+    const effectiveCruise = baseCruise * naturalPaceWave * rainBrisk * sunsetPace;
 
     let desiredSpeed =
-      waitingForSignal || isLingering
+      waitingForSignal || isDwelling
         ? 0
         : this.inCrosswalk
-          ? effectiveCruise * 1.16
+          ? Math.max(effectiveCruise * 1.15, 1.45)
           : effectiveCruise;
+
     let steerAvoidX = 0;
     let steerAvoidZ = 0;
 
-    // 驚き回避アクティブ時は音源・危険から横へ素早く一歩避ける
+    // 驚き回避
     if (this.startleTimer > 0) {
       this.startleTimer = Math.max(0, this.startleTimer - dt);
       if (this.startleTimer > 0.42) {
-        desiredSpeed = this.cruiseSpeedMs * 1.55;
+        desiredSpeed = this.cruiseWalkSpeedMs * 1.55;
         steerAvoidX += this.startleDirX * 2.2;
         steerAvoidZ += this.startleDirZ * 2.2;
       } else {
@@ -869,86 +503,85 @@ uniform vec3 uPedStrengths;`,
       }
     }
 
-    // 3a. 車両（自車・AI交通車両）の前方検知と安全停止
-    for (let i = 0; i < vehicleObstacles.length; i += 1) {
-      const veh = vehicleObstacles[i];
-      const rx = veh.x - this.x;
-      const rz = veh.z - this.z;
-      const maxR = Math.hypot(veh.halfW, veh.halfD) + VEHICLE_STOP_DIST + 1.0;
-      const distSq = rx * rx + rz * rz;
-      if (distSq > maxR * maxR) continue;
+    // 車両・プレイヤー・他住民回避（近傍または横断中は精密チェック）
+    if (isNearPlayer || this.inCrosswalk) {
+      for (let i = 0; i < vehicleObstacles.length; i += 1) {
+        const veh = vehicleObstacles[i];
+        const rx = veh.x - this.x;
+        const rz = veh.z - this.z;
+        const maxR = Math.hypot(veh.halfW, veh.halfD) + VEHICLE_STOP_DIST + 1.0;
+        if (rx * rx + rz * rz > maxR * maxR) continue;
 
-      const vCos = Math.cos(veh.yaw);
-      const vSin = Math.sin(veh.yaw);
-      const localX = -rx * vCos + rz * vSin;
-      const localZ = -rx * vSin - rz * vCos;
-      const outX = Math.max(0, Math.abs(localX) - (veh.halfW + this.pedRadius));
-      const outZ = Math.max(0, Math.abs(localZ) - (veh.halfD + this.pedRadius));
-      const surfaceDist = Math.hypot(outX, outZ);
+        const vCos = Math.cos(veh.yaw);
+        const vSin = Math.sin(veh.yaw);
+        const localX = -rx * vCos + rz * vSin;
+        const localZ = -rx * vSin - rz * vCos;
+        const outX = Math.max(0, Math.abs(localX) - (veh.halfW + this.pedRadius));
+        const outZ = Math.max(0, Math.abs(localZ) - (veh.halfD + this.pedRadius));
+        const surfaceDist = Math.hypot(outX, outZ);
 
-      const fwdDot = rx * dirX + rz * dirZ;
-      if (surfaceDist < 1.35 && fwdDot > -0.4) {
-        desiredSpeed = 0;
-        break;
+        const fwdDot = rx * dirX + rz * dirZ;
+        if (surfaceDist < 1.35 && fwdDot > -0.4) {
+          desiredSpeed = 0;
+          break;
+        }
+        if (surfaceDist < VEHICLE_STOP_DIST && fwdDot > 0.2) {
+          const ratio = Math.max(
+            0,
+            (surfaceDist - 1.1) / (VEHICLE_STOP_DIST - 1.1),
+          );
+          desiredSpeed = Math.min(desiredSpeed, effectiveCruise * ratio);
+        }
       }
-      if (surfaceDist < VEHICLE_STOP_DIST && fwdDot > 0.2) {
-        const ratio = Math.max(
-          0,
-          (surfaceDist - 1.1) / (VEHICLE_STOP_DIST - 1.1),
-        );
-        desiredSpeed = Math.min(desiredSpeed, effectiveCruise * ratio);
-      }
-    }
 
-    // 3b. プレイヤーへの回避・一時停止
-    if (playerPos && desiredSpeed > 0 && this.startleTimer <= 0) {
-      const rx = playerPos.x - this.x;
-      const rz = playerPos.z - this.z;
-      const dist = Math.hypot(rx, rz);
-      if (dist < HUMAN_AVOID_DIST && dist > 1e-4) {
-        const fwdDot = (rx * dirX + rz * dirZ) / dist;
-        if (fwdDot > 0.25) {
-          if (dist < HUMAN_STOP_DIST) {
-            desiredSpeed = 0;
-          } else {
+      if (playerPos && desiredSpeed > 0 && this.startleTimer <= 0) {
+        const rx = playerPos.x - this.x;
+        const rz = playerPos.z - this.z;
+        const dist = Math.hypot(rx, rz);
+        if (dist < HUMAN_AVOID_DIST && dist > 1e-4) {
+          const fwdDot = (rx * dirX + rz * dirZ) / dist;
+          if (fwdDot > 0.22) {
+            if (dist < HUMAN_STOP_DIST) {
+              desiredSpeed = 0;
+            } else {
+              const weight = (HUMAN_AVOID_DIST - dist) / HUMAN_AVOID_DIST;
+              steerAvoidX += -dirZ * weight * 0.85;
+              steerAvoidZ += dirX * weight * 0.85;
+              desiredSpeed = Math.min(desiredSpeed, effectiveCruise * 0.72);
+            }
+          }
+        }
+      }
+
+      if (desiredSpeed > 0 && this.startleTimer <= 0) {
+        for (let i = 0; i < allCitizens.length; i += 1) {
+          const other = allCitizens[i];
+          if (other === this || other.isNightDormant) continue;
+          const rx = other.x - this.x;
+          const rz = other.z - this.z;
+          const distSq = rx * rx + rz * rz;
+          if (distSq >= HUMAN_AVOID_DIST * HUMAN_AVOID_DIST || distSq < 1e-6) {
+            continue;
+          }
+          const dist = Math.sqrt(distSq);
+          const fwdDot = (rx * dirX + rz * dirZ) / dist;
+          if (fwdDot > 0.2) {
+            if (dist < HUMAN_STOP_DIST) {
+              desiredSpeed = 0;
+              break;
+            }
             const weight = (HUMAN_AVOID_DIST - dist) / HUMAN_AVOID_DIST;
-            steerAvoidX += -dirZ * weight * 0.85;
-            steerAvoidZ += dirX * weight * 0.85;
-            desiredSpeed = Math.min(desiredSpeed, effectiveCruise * 0.72);
+            const sideSign = -dirZ * rx + dirX * rz >= 0 ? -1 : 1;
+            steerAvoidX += -dirZ * sideSign * weight * 0.72;
+            steerAvoidZ += dirX * sideSign * weight * 0.72;
+            desiredSpeed = Math.min(desiredSpeed, effectiveCruise * 0.82);
           }
         }
       }
     }
 
-    // 3c. 他の AI 歩行者との回避・一時停止
-    if (desiredSpeed > 0 && this.startleTimer <= 0) {
-      for (let i = 0; i < allPedestrians.length; i += 1) {
-        const other = allPedestrians[i];
-        if (other === this) continue;
-        const rx = other.x - this.x;
-        const rz = other.z - this.z;
-        const distSq = rx * rx + rz * rz;
-        if (distSq >= HUMAN_AVOID_DIST * HUMAN_AVOID_DIST || distSq < 1e-6) {
-          continue;
-        }
-        const dist = Math.sqrt(distSq);
-        const fwdDot = (rx * dirX + rz * dirZ) / dist;
-        if (fwdDot > 0.2) {
-          if (dist < HUMAN_STOP_DIST) {
-            desiredSpeed = 0;
-            break;
-          }
-          const weight = (HUMAN_AVOID_DIST - dist) / HUMAN_AVOID_DIST;
-          const sideSign = -dirZ * rx + dirX * rz >= 0 ? -1 : 1;
-          steerAvoidX += -dirZ * sideSign * weight * 0.75;
-          steerAvoidZ += dirX * sideSign * weight * 0.75;
-          desiredSpeed = Math.min(desiredSpeed, effectiveCruise * 0.8);
-        }
-      }
-    }
-
-    // 4. 速度の滑らかな補間と移動ベクトル算出
-    const accel = desiredSpeed > this.currentSpeed ? 3.5 : 6.8;
+    // 5. 滑らかな加減速・OBBコライダー移動・旋回
+    const accel = desiredSpeed > this.currentSpeed ? 3.8 : 7.0;
     if (this.currentSpeed < desiredSpeed) {
       this.currentSpeed = Math.min(desiredSpeed, this.currentSpeed + accel * dt);
     } else {
@@ -966,7 +599,6 @@ uniform vec3 uPedStrengths;`,
     if (this.currentSpeed > 0.02) {
       const nextX = this.x + moveX * this.currentSpeed * dt;
       const nextZ = this.z + moveZ * this.currentSpeed * dt;
-
       const resolved = this.collisionWorld.resolveHorizontalCollision(
         nextX,
         this.y,
@@ -983,99 +615,176 @@ uniform vec3 uPedStrengths;`,
     } else if (this.startleTimer > 0) {
       const yawDiff = normalizeAngle(this.startleLookYaw - this.yaw);
       this.yaw = normalizeAngle(this.yaw + yawDiff * Math.min(1, dt * 9.0));
-    } else if (isLingering) {
-      const yawDiff = normalizeAngle(this.lingerLookYaw - this.yaw);
-      this.yaw = normalizeAngle(this.yaw + yawDiff * Math.min(1, dt * 4.5));
+    } else if (isDwelling) {
+      const yawDiff = normalizeAngle(this.dwellLookYaw - this.yaw);
+      this.yaw = normalizeAngle(this.yaw + yawDiff * Math.min(1, dt * 4.6));
     } else if (waitingForSignal) {
       const targetYaw = Math.atan2(dirX, dirZ);
       const yawDiff = normalizeAngle(targetYaw - this.yaw);
       this.yaw = normalizeAngle(this.yaw + yawDiff * Math.min(1, dt * 6.0));
     }
 
-    // 5. 歩行者同士およびプレイヤーとの最小距離分離（めり込み絶対防止）
-    const minHumanSep = this.pedRadius * 2.15;
-    if (playerPos) {
-      const dx = this.x - playerPos.x;
-      const dz = this.z - playerPos.z;
-      const dSq = dx * dx + dz * dz;
-      if (dSq < minHumanSep * minHumanSep && dSq > 1e-6) {
-        const d = Math.sqrt(dSq);
-        const push = minHumanSep - d;
-        this.x += (dx / d) * push;
-        this.z += (dz / d) * push;
+    // 6. 近傍のめり込み防止分離
+    if (isNearPlayer) {
+      const minHumanSep = this.pedRadius * 2.15;
+      if (playerPos) {
+        const dx = this.x - playerPos.x;
+        const dz = this.z - playerPos.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minHumanSep * minHumanSep && dSq > 1e-6) {
+          const d = Math.sqrt(dSq);
+          const push = minHumanSep - d;
+          this.x += (dx / d) * push;
+          this.z += (dz / d) * push;
+        }
       }
-    }
-    for (let i = 0; i < allPedestrians.length; i += 1) {
-      const other = allPedestrians[i];
-      if (other === this) continue;
-      const dx = this.x - other.x;
-      const dz = this.z - other.z;
-      const dSq = dx * dx + dz * dz;
-      const sep = (this.pedRadius + other.pedRadius) * 1.08;
-      if (dSq < sep * sep && dSq > 1e-6) {
-        const d = Math.sqrt(dSq);
-        const push = (sep - d) * 0.5;
-        this.x += (dx / d) * push;
-        this.z += (dz / d) * push;
+      for (let i = 0; i < allCitizens.length; i += 1) {
+        const other = allCitizens[i];
+        if (other === this || other.isNightDormant) continue;
+        const dx = this.x - other.x;
+        const dz = this.z - other.z;
+        const dSq = dx * dx + dz * dz;
+        const sep = (this.pedRadius + other.pedRadius) * 1.06;
+        if (dSq < sep * sep && dSq > 1e-6) {
+          const d = Math.sqrt(dSq);
+          const push = (sep - d) * 0.5;
+          this.x += (dx / d) * push;
+          this.z += (dz / d) * push;
+        }
       }
     }
 
-    // 6. 歩道 (Y=0.12) <-> 車道/横断歩道 (Y=0) の滑らかな接地追従
+    // 7. 地面高さ追従（歩道 0.12 <-> 車道/公園 0.0）
     const groundY = this.collisionWorld.getGroundHeight(this.x, this.z);
     this.y += (groundY - this.y) * Math.min(1, dt * 14.0);
     if (Math.abs(this.y - groundY) < 0.002) {
       this.y = groundY;
     }
 
-    // 7. Walk / Idle アニメーションクロスフェード＆個体別歩調・腕振りテンポ (cadenceFactor) 反映
-    const shouldWalk = this.currentSpeed > 0.12;
-    if (shouldWalk !== this.isWalkingAnim) {
-      this.isWalkingAnim = shouldWalk;
-      if (
-        this.walkAction &&
-        this.idleAction &&
-        this.walkAction !== this.idleAction
+    // 8. 現在アクティビティ確定＆雨天/視線/持ち物ブレンド更新
+    if (this.startleTimer > 0) {
+      this.activity = 'startle';
+    } else if (waitingForSignal) {
+      this.activity = 'crosswalk_wait';
+    } else if (!isDwelling) {
+      if (wantsJog && this.currentSpeed > 1.85) {
+        this.activity = 'jog';
+      } else if (
+        this.config.role === 'caller' &&
+        this.walkingCallTimer > 0 &&
+        this.rainGearBlend < 0.1
       ) {
-        if (shouldWalk) {
-          this.walkAction.reset().fadeIn(CROSSFADE_SEC).play();
-          this.idleAction.fadeOut(CROSSFADE_SEC);
-        } else {
-          this.idleAction.reset().fadeIn(CROSSFADE_SEC).play();
-          this.walkAction.fadeOut(CROSSFADE_SEC);
-        }
+        this.activity = 'phone_call_walk';
+      } else {
+        this.activity = 'walk';
       }
     }
 
-    if (this.walkAction && this.isWalkingAnim) {
-      const rawRate =
-        (this.currentSpeed / WALK_ANIM_REF_SPEED) * this.cadenceFactor;
-      this.walkAction.timeScale = Math.max(0.58, Math.min(1.68, rawRate));
-    }
+    this.startleHopY =
+      this.startleTimer > 0.72
+        ? Math.sin(((1.05 - this.startleTimer) / 0.33) * Math.PI) * 0.10
+        : 0;
 
-    this.updateRainVisualState(dt, rainAmount, !underRoofNow);
-    this.mixer.update(dt);
-    this.applyNaturalBoneExpressions(dt, waitingForSignal, isLingering);
-    this.syncTransform();
+    this.updateRainState(dt, rainAmount, !underRoofNow);
+    this.updateExpressionBlends(dt, playerPos, isNearPlayer);
   }
 
-  /**
-   * PHASE 5-F3a: 雨天時の雨具展開（傘・カッパ）・急ぎ足前傾・マテリアル濡れ光沢を滑らかに更新し、
-   * 晴・曇・霧や屋根下では完全に原状（キャッシュ済み元の色・roughness・envMapIntensity・帽子表示）へ復元する。
-   */
-  private updateRainVisualState(
+  private computeRolePoiChance(
+    poiKind: NonNullable<PedestrianConfig['waypoints'][number]['poiKind']>,
+    timeOfDay: TimeOfDayMode,
+  ): number {
+    switch (this.config.role) {
+      case 'commuter':
+        if (poiKind === 'vending' || poiKind === 'meeting') return 0.55;
+        return 0.28;
+      case 'shopper':
+        if (poiKind === 'shop') return 0.76;
+        return 0.42;
+      case 'park_visitor':
+        if (poiKind === 'bench' || poiKind === 'scenic') {
+          return timeOfDay === 'sunset' ? 0.82 : 0.74;
+        }
+        return 0.45;
+      case 'caller':
+        if (poiKind === 'meeting' || poiKind === 'plaza') return 0.82;
+        return 0.45;
+      case 'jogger':
+        if (poiKind === 'cooldown') return 0.62;
+        return 0.15;
+      case 'resident':
+        if (poiKind === 'shop' || poiKind === 'vending' || poiKind === 'scenic') {
+          return 0.55;
+        }
+        return 0.32;
+    }
+  }
+
+  private beginRoleDwell(
+    poiKind: NonNullable<PedestrianConfig['waypoints'][number]['poiKind']>,
+    lookYaw: number,
+  ): void {
+    this.dwellTimer = 0;
+    this.dwellLookYaw = lookYaw;
+
+    switch (this.config.role) {
+      case 'commuter':
+        this.activity = poiKind === 'vending' ? 'vending_buy' : 'phone_check';
+        this.dwellDuration = 3.2 + Math.random() * 2.6;
+        this.dwellCooldown = 14.0 + Math.random() * 10.0;
+        break;
+      case 'shopper':
+        this.activity =
+          poiKind === 'shop'
+            ? 'window_shop'
+            : Math.random() < 0.5
+              ? 'phone_check'
+              : 'vending_buy';
+        this.dwellDuration = 4.4 + Math.random() * 3.4;
+        this.dwellCooldown = 11.0 + Math.random() * 8.0;
+        break;
+      case 'park_visitor':
+        this.activity =
+          poiKind === 'vending' ? 'vending_buy' : 'park_rest';
+        this.dwellDuration = 5.5 + Math.random() * 5.0;
+        this.dwellCooldown = 10.0 + Math.random() * 8.0;
+        break;
+      case 'caller':
+        this.activity = 'phone_call_stand';
+        this.dwellDuration = 6.2 + Math.random() * 5.5;
+        this.dwellCooldown = 9.0 + Math.random() * 7.0;
+        break;
+      case 'jogger':
+        this.activity = 'jog_cooldown';
+        this.dwellDuration = 4.2 + Math.random() * 3.2;
+        this.dwellCooldown = 16.0 + Math.random() * 12.0;
+        break;
+      case 'resident':
+        this.activity =
+          poiKind === 'vending'
+            ? 'vending_buy'
+            : poiKind === 'shop'
+              ? 'window_shop'
+              : 'phone_check';
+        this.dwellDuration = 3.8 + Math.random() * 3.2;
+        this.dwellCooldown = 13.0 + Math.random() * 9.0;
+        break;
+    }
+  }
+
+  private updateRainState(
     dt: number,
     rainAmount: number,
     isExposedToRain: boolean,
   ): void {
-    const activeRain = isExposedToRain ? Math.max(0, Math.min(1, rainAmount)) : 0;
+    const activeRain = isExposedToRain ? clamp(rainAmount, 0, 1) : 0;
     const targetGear = activeRain > 0.08 ? activeRain : 0;
-    const gearAlpha = 1 - Math.exp(-dt * (targetGear > this.rainGearBlend ? 4.8 : 5.5));
+    const gearAlpha =
+      1 - Math.exp(-dt * (targetGear > this.rainGearBlend ? 4.8 : 5.5));
     this.rainGearBlend += (targetGear - this.rainGearBlend) * gearAlpha;
     if (this.rainGearBlend < 0.002 && targetGear === 0) {
       this.rainGearBlend = 0;
     }
 
-    // 濡れ度（傘なしは素早くしっかり濡れ、傘/カッパは控えめ、晴天・屋根下で自然に乾燥）
     const wetnessCap =
       this.rainBehavior.kind === 'hurrying_wet'
         ? 1.0
@@ -1093,7 +802,6 @@ uniform vec3 uPedStrengths;`,
       this.rainWetness = 0;
     }
 
-    // 傘なし急ぎ足歩行者のわずかな前傾姿勢
     const targetLean =
       this.rainBehavior.kind === 'hurrying_wet' &&
       this.reactionKind === 'none' &&
@@ -1101,304 +809,101 @@ uniform vec3 uPedStrengths;`,
       this.currentSpeed > 0.25
         ? activeRain * 0.095
         : 0;
-    this.rainForwardLean += (targetLean - this.rainForwardLean) * Math.min(1, dt * 6.0);
-
-    // カッパフード展開中のみ帽子アクセサリを一時非表示（貫通防止・乾燥で完全復元）
-    if (this.headwearAccessoryGroup && this.rainBehavior.kind === 'raincoat') {
-      this.headwearAccessoryGroup.visible = this.rainGearBlend < 0.28;
-    }
-
-    // マテリアル濡れ光沢 & カッパ袖カラー同期（変化がないフレームはスキップして CPU 負荷ゼロ）
-    const visualSignature =
-      this.rainWetness +
-      (this.rainBehavior.kind === 'raincoat' ? this.rainGearBlend * 2.0 : 0);
-    if (Math.abs(visualSignature - this.lastAppliedRainVisual) < 0.004) {
-      return;
-    }
-    this.lastAppliedRainVisual = visualSignature;
-
-    const wet = this.rainWetness;
-    const coatBlend =
-      this.rainBehavior.kind === 'raincoat' ? this.rainGearBlend : 0;
-
-    for (let i = 0; i < this.trackedRainMaterials.length; i += 1) {
-      const entry = this.trackedRainMaterials[i];
-      const mat = entry.mat;
-
-      if (wet <= 0.001 && coatBlend <= 0.001) {
-        mat.color.copy(entry.baseColor);
-        mat.roughness = entry.baseRoughness;
-        mat.envMapIntensity = entry.baseEnvMapIntensity;
-        continue;
-      }
-
-      if (coatBlend > 0.01 && entry.category === 'top') {
-        // カッパ着用時は袖部分もカッパ同色の防水ツヤ質感へ自然になじませる
-        this.wetColorScratch.copy(entry.baseColor).lerp(this.raincoatTintColor, coatBlend * 0.88);
-        mat.color.copy(this.wetColorScratch);
-        mat.roughness =
-          entry.baseRoughness + (0.24 - entry.baseRoughness) * coatBlend;
-        mat.envMapIntensity =
-          entry.baseEnvMapIntensity + (1.4 - entry.baseEnvMapIntensity) * coatBlend;
-        continue;
-      }
-
-      // 傘なし急ぎ足は全身しっかり濡れ光沢、傘・カッパ保持者は足元・裾中心に控えめな湿り
-      const partMul =
-        this.rainBehavior.kind === 'hurrying_wet'
-          ? entry.category === 'hair'
-            ? 1.0
-            : entry.category === 'skin'
-              ? 0.55
-              : 0.92
-          : entry.category === 'bottom'
-            ? 0.85
-            : 0.25;
-      const w = Math.min(1, wet * partMul);
-      const darken =
-        entry.category === 'skin'
-          ? 1.0 - w * 0.04
-          : entry.category === 'hair'
-            ? 1.0 - w * 0.24
-            : 1.0 - w * 0.2;
-      const targetRough =
-        entry.category === 'hair'
-          ? 0.22
-          : entry.category === 'skin'
-            ? 0.36
-            : 0.38;
-      const targetEnv =
-        entry.category === 'hair' ? 1.38 : entry.category === 'skin' ? 1.05 : 1.24;
-
-      mat.color.copy(entry.baseColor).multiplyScalar(darken);
-      mat.roughness =
-        entry.baseRoughness + (targetRough - entry.baseRoughness) * w;
-      mat.envMapIntensity =
-        entry.baseEnvMapIntensity + (targetEnv - entry.baseEnvMapIntensity) * w;
-    }
+    this.rainForwardLean +=
+      (targetLean - this.rainForwardLean) * Math.min(1, dt * 6.0);
   }
 
-  /**
-   * PHASE 5-F2 / 5-F3a: ミキサー更新後に頭部・右腕ボーンへ自然な日常動作および雨天保持ポーズを
-   * ゼロアロケーションで重畳する。
-   * - 信号待ち・横断前: 左右をしっかり見回す
-   * - スマホ確認: 顔を少し伏せ、右腕を上げて軽量スマホを眺める（雨天傘保持時は抑制）
-   * - 店舗・公園見回し: 周囲をゆったり眺める
-   * - 驚き回避: 音源方向へ素早く首を振り、軽く身を引く
-   * - 雨天・傘保持: 右腕を自然な位置に上げて傘の柄を握る
-   * - 雨天・傘なし急ぎ足: 少し俯きつつ右腕を額付近へかざして雨をしのぐ仕草
-   */
-  private applyNaturalBoneExpressions(
+  private updateExpressionBlends(
     dt: number,
-    waitingForSignal: boolean,
-    isLingering: boolean,
+    playerPos: THREE.Vector3 | null,
+    isNearPlayer: boolean,
   ): void {
     const holdingUmbrella =
-      this.rainBehavior.kind === 'umbrella' && this.rainGearBlend > 0.02;
+      this.rainBehavior.kind === 'umbrella' && this.rainGearBlend > 0.04;
     const hurryingInRain =
-      this.rainBehavior.kind === 'hurrying_wet' && this.rainGearBlend > 0.02;
+      this.rainBehavior.kind === 'hurrying_wet' && this.rainGearBlend > 0.04;
 
     let targetHeadYaw = 0;
     let targetHeadPitch = 0;
-    let targetPhoneBlend = 0;
+    let targetPhoneCall = 0;
+    let targetPhoneCheck = 0;
+    let targetCoffee = 0;
 
     if (this.startleTimer > 0) {
-      targetHeadYaw = Math.max(
-        -0.75,
-        Math.min(0.75, normalizeAngle(this.startleLookYaw - this.yaw) * 0.8),
+      targetHeadYaw = clamp(
+        normalizeAngle(this.startleLookYaw - this.yaw) * 0.78,
+        -0.72,
+        0.72,
       );
       targetHeadPitch = -0.14;
-      targetPhoneBlend = 0;
-    } else if (waitingForSignal || this.crosswalkCheckTimer > 0) {
-      // 横断歩道・信号前で左右を安全確認（右→左→正面の自然なリズム）
-      targetHeadYaw = Math.sin(this.lifeTimeSec * 2.15 + this.pacePhaseOffset) * 0.56;
+    } else if (this.activity === 'crosswalk_wait' || this.crosswalkCheckTimer > 0) {
+      targetHeadYaw =
+        Math.sin(this.lifeTimeSec * 2.15 + this.pacePhaseOffset) * 0.56;
       targetHeadPitch = 0.04;
-    } else if (isLingering && this.lingerKind === 'phone' && !holdingUmbrella && !hurryingInRain) {
-      targetHeadYaw = Math.sin(this.lingerTimer * 0.9) * 0.08;
-      targetHeadPitch = 0.38;
-      targetPhoneBlend = 1.0;
-    } else if (isLingering && this.lingerKind === 'gaze') {
-      targetHeadYaw = Math.sin(this.lingerTimer * 1.15) * 0.44;
-      targetHeadPitch = -0.06 + Math.cos(this.lingerTimer * 0.8) * 0.06;
+    } else if (
+      (this.activity === 'phone_call_stand' || this.activity === 'phone_call_walk') &&
+      !holdingUmbrella &&
+      !hurryingInRain
+    ) {
+      targetHeadYaw = Math.sin(this.lifeTimeSec * 0.95 + this.pacePhaseOffset) * 0.16;
+      targetHeadPitch = Math.sin(this.lifeTimeSec * 2.2 + this.pacePhaseOffset) * 0.07;
+      targetPhoneCall = 1.0;
+    } else if (
+      this.activity === 'phone_check' &&
+      !holdingUmbrella &&
+      !hurryingInRain
+    ) {
+      targetHeadYaw = Math.sin(this.dwellTimer * 0.85) * 0.08;
+      targetHeadPitch = 0.36;
+      targetPhoneCheck = 1.0;
+    } else if (
+      this.activity === 'window_shop' ||
+      this.activity === 'vending_buy' ||
+      this.activity === 'park_rest'
+    ) {
+      targetHeadYaw = Math.sin(this.dwellTimer * 1.1) * 0.42;
+      targetHeadPitch = -0.05 + Math.cos(this.dwellTimer * 0.75) * 0.06;
+    } else if (this.activity === 'jog_cooldown') {
+      targetHeadYaw = Math.sin(this.dwellTimer * 0.9) * 0.25;
+      targetHeadPitch = 0.14 + Math.sin(this.dwellTimer * 2.8) * 0.05;
     } else if (hurryingInRain) {
-      // 傘なし急ぎ足：雨粒を避けてわずかに俯き気味
-      targetHeadYaw = Math.sin(this.lifeTimeSec * 0.9 + this.pacePhaseOffset) * 0.09;
+      targetHeadYaw = Math.sin(this.lifeTimeSec * 0.9 + this.pacePhaseOffset) * 0.08;
       targetHeadPitch = 0.16 * this.rainGearBlend;
     } else {
-      // 通常歩行中もわずかに周囲へ視線を動かす
       targetHeadYaw = Math.sin(this.lifeTimeSec * 0.65 + this.pacePhaseOffset) * 0.14;
       targetHeadPitch = 0;
+
+      // 近くを通るプレイヤーへ軽く自然な視線を向ける
+      if (isNearPlayer && playerPos) {
+        const pdx = playerPos.x - this.x;
+        const pdz = playerPos.z - this.z;
+        const dSq = pdx * pdx + pdz * pdz;
+        if (dSq > 0.6 && dSq < 4.6 * 4.6) {
+          const toPlayerYaw = Math.atan2(pdx, pdz);
+          const relYaw = normalizeAngle(toPlayerYaw - this.yaw);
+          if (Math.abs(relYaw) < 1.15) {
+            targetHeadYaw = clamp(relYaw * 0.58, -0.52, 0.52);
+          }
+        }
+      }
     }
 
-    const headAlpha = Math.min(1, dt * 6.5);
-    this.headYawCur += (targetHeadYaw - this.headYawCur) * headAlpha;
-    this.headPitchCur += (targetHeadPitch - this.headPitchCur) * headAlpha;
-    this.phonePoseBlend += (targetPhoneBlend - this.phonePoseBlend) * Math.min(1, dt * 5.8);
-
+    // 公園散歩・休憩・買い物のコーヒー持ち個体
     if (
-      this.headBone &&
-      (Math.abs(this.headYawCur) > 0.004 || Math.abs(this.headPitchCur) > 0.004)
+      this.variation.accessories.defaultHandProp === 'coffee_cup' &&
+      this.activity !== 'jog' &&
+      this.activity !== 'startle' &&
+      !hurryingInRain
     ) {
-      this.tempEuler.set(this.headPitchCur, this.headYawCur, 0, 'YXZ');
-      this.tempQuat.setFromEuler(this.tempEuler);
-      this.headBone.quaternion.multiply(this.tempQuat);
+      targetCoffee = 1.0;
     }
 
-    if (holdingUmbrella) {
-      // 片手で傘を自然に差し上げる保持姿勢（右肩を前へ起こし肘を曲げて柄を握る）
-      const b = this.rainGearBlend;
-      if (this.rightUpperArmBone) {
-        this.tempEuler.set(-0.92 * b, -0.14 * b, 0.18 * b, 'YXZ');
-        this.tempQuat.setFromEuler(this.tempEuler);
-        this.rightUpperArmBone.quaternion.multiply(this.tempQuat);
-      }
-      if (this.rightLowerArmBone) {
-        this.tempEuler.set(-0.82 * b, 0.12 * b, 0, 'YXZ');
-        this.tempQuat.setFromEuler(this.tempEuler);
-        this.rightLowerArmBone.quaternion.multiply(this.tempQuat);
-      }
-    } else if (hurryingInRain && this.startleTimer <= 0) {
-      // 傘なしで頭を軽くかばう仕草（右腕を額・こめかみ側へ持ち上げる）
-      const b = this.rainGearBlend;
-      if (this.rightUpperArmBone) {
-        this.tempEuler.set(-1.38 * b, -0.26 * b, 0.34 * b, 'YXZ');
-        this.tempQuat.setFromEuler(this.tempEuler);
-        this.rightUpperArmBone.quaternion.multiply(this.tempQuat);
-      }
-      if (this.rightLowerArmBone) {
-        this.tempEuler.set(-1.12 * b, 0.32 * b, 0, 'YXZ');
-        this.tempQuat.setFromEuler(this.tempEuler);
-        this.rightLowerArmBone.quaternion.multiply(this.tempQuat);
-      }
-    } else if (this.phonePoseBlend > 0.01) {
-      const b = this.phonePoseBlend;
-      if (this.rightUpperArmBone) {
-        this.tempEuler.set(-0.62 * b, -0.22 * b, 0.16 * b, 'YXZ');
-        this.tempQuat.setFromEuler(this.tempEuler);
-        this.rightUpperArmBone.quaternion.multiply(this.tempQuat);
-      }
-      if (this.rightLowerArmBone) {
-        this.tempEuler.set(-0.88 * b, 0.18 * b, 0, 'YXZ');
-        this.tempQuat.setFromEuler(this.tempEuler);
-        this.rightLowerArmBone.quaternion.multiply(this.tempQuat);
-      }
-    }
-
-    if (this.phonePropGroup) {
-      this.phonePropGroup.visible =
-        this.phonePoseBlend > 0.28 && !holdingUmbrella && !hurryingInRain;
-    }
-  }
-
-  /**
-   * PHASE 5-F3a: 共有 InstancedMesh 雨具レンダラーへ傘・カッパの最新ワールド姿勢を登録（ゼロアロケーション）。
-   */
-  public emitRainGearPose(renderer: PedestrianRainGearRenderer): void {
-    if (
-      !this.root.visible ||
-      this.reactionKind !== 'none' ||
-      this.rainGearBlend <= 0.02
-    ) {
-      return;
-    }
-
-    const kind = this.rainBehavior.kind;
-    if (kind === 'hurrying_wet') return;
-
-    const hRatio = this.heightMeters / 1.7;
-    const smooth =
-      this.rainGearBlend * this.rainGearBlend * (3 - 2 * this.rainGearBlend);
-    const cosY = Math.cos(this.yaw);
-    const sinY = Math.sin(this.yaw);
-    // ローカル +Z (前方) = (sinY, 0, cosY), ローカル -X (右手側) = (-cosY, 0, sinY)
-
-    if (kind === 'umbrella') {
-      const anchorX =
-        this.x - cosY * (0.24 * this.variation.widthScale * hRatio) + sinY * (0.27 * hRatio);
-      const anchorY = this.y + this.heightMeters * 0.72;
-      const anchorZ =
-        this.z + sinY * (0.24 * this.variation.widthScale * hRatio) + cosY * (0.27 * hRatio);
-
-      let hx = anchorX;
-      let hy = anchorY;
-      let hz = anchorZ;
-      if (this.rightHandBone) {
-        this.root.updateMatrixWorld(true);
-        this.rightHandBone.getWorldPosition(this.worldPosScratch);
-        // 手ボーンと肩前方アンカーを穏やかにブレンドし歩行腕振りの過度なブレを抑えつつ手元へ密着
-        hx = anchorX * 0.58 + this.worldPosScratch.x * 0.42;
-        hy = Math.max(
-          this.y + this.heightMeters * 0.66,
-          anchorY * 0.52 + this.worldPosScratch.y * 0.48,
-        );
-        hz = anchorZ * 0.58 + this.worldPosScratch.z * 0.42;
-      }
-
-      const walkBob =
-        this.currentSpeed > 0.15
-          ? Math.sin(this.lifeTimeSec * 7.2 + this.rainBehavior.swayPhase) * 0.018
-          : 0;
-      const sway = Math.sin(this.lifeTimeSec * 1.9 + this.rainBehavior.swayPhase);
-
-      const u = this.umbrellaPoseScratch;
-      u.visible = true;
-      u.handX = hx;
-      u.handY = hy + walkBob;
-      u.handZ = hz;
-      u.yaw = this.yaw;
-      u.pitchTilt = 0.075 + sway * 0.025;
-      u.rollTilt = -0.045 + Math.cos(this.lifeTimeSec * 1.5 + this.rainBehavior.swayPhase) * 0.022;
-      u.scale = Math.max(0.76, Math.min(1.06, hRatio)) * smooth;
-      u.colorHex = this.rainBehavior.gearColorHex;
-      u.isTranslucent = this.rainBehavior.isTranslucent;
-      renderer.pushUmbrella(u);
-      return;
-    }
-
-    if (kind === 'raincoat') {
-      this.root.updateMatrixWorld(true);
-      let torsoX = this.x;
-      let torsoY = this.y + this.heightMeters * 0.59;
-      let torsoZ = this.z;
-      if (this.torsoBone) {
-        this.torsoBone.getWorldPosition(this.worldPosScratch);
-        torsoX = this.x * 0.45 + this.worldPosScratch.x * 0.55;
-        torsoY = this.worldPosScratch.y - 0.03 * hRatio;
-        torsoZ = this.z * 0.45 + this.worldPosScratch.z * 0.55;
-      }
-
-      let headX = this.x;
-      let headY = this.y + this.heightMeters * 0.89;
-      let headZ = this.z;
-      if (this.headBone) {
-        this.headBone.getWorldPosition(this.worldHeadPosScratch);
-        this.headBone.getWorldQuaternion(this.worldHeadQuatScratch);
-        headX = this.worldHeadPosScratch.x;
-        headY = this.worldHeadPosScratch.y + 0.095 * hRatio;
-        headZ = this.worldHeadPosScratch.z;
-      } else {
-        this.tempEuler.set(0, this.yaw, 0, 'YXZ');
-        this.worldHeadQuatScratch.setFromEuler(this.tempEuler);
-      }
-
-      const r = this.raincoatPoseScratch;
-      r.visible = true;
-      r.torsoX = torsoX;
-      r.torsoY = torsoY;
-      r.torsoZ = torsoZ;
-      r.torsoYaw = this.yaw;
-      r.torsoScaleX = hRatio * this.variation.widthScale * smooth;
-      r.torsoScaleY = hRatio * smooth;
-      r.torsoScaleZ = hRatio * this.variation.depthScale * smooth;
-      r.headX = headX;
-      r.headY = headY;
-      r.headZ = headZ;
-      r.headQuat.copy(this.worldHeadQuatScratch);
-      r.headScale = hRatio * smooth;
-      r.colorHex = this.rainBehavior.gearColorHex;
-      r.isTranslucent = this.rainBehavior.isTranslucent;
-      renderer.pushRaincoat(r);
-    }
+    const alpha = Math.min(1, dt * 6.2);
+    this.headYawCur += (targetHeadYaw - this.headYawCur) * alpha;
+    this.headPitchCur += (targetHeadPitch - this.headPitchCur) * alpha;
+    this.phoneCallBlend += (targetPhoneCall - this.phoneCallBlend) * alpha;
+    this.phoneCheckBlend += (targetPhoneCheck - this.phoneCheckBlend) * alpha;
+    this.coffeeHoldBlend += (targetCoffee - this.coffeeHoldBlend) * alpha;
   }
 
   private updateImpactReaction(dt: number): void {
@@ -1406,7 +911,6 @@ uniform vec3 uPedStrengths;`,
     const t = this.reactionTimer;
     const dur = Math.max(0.1, this.reactionDuration);
 
-    // 減衰するノックバック移動（壁・建物コライダーを必ず尊重）
     const drag = Math.exp(-(this.reactionKind === 'tumble' ? 4.4 : 6.2) * dt);
     this.knockVelX *= drag;
     this.knockVelZ *= drag;
@@ -1432,7 +936,6 @@ uniform vec3 uPedStrengths;`,
       const leanP = Math.min(1, t / dur);
       this.reactionTiltX = -Math.sin(leanP * Math.PI) * 0.32;
     } else {
-      // 非グロテスクな転倒 → 一呼吸 → 自力起立
       if (t < 0.38) {
         const p = t / 0.38;
         const easeOut = 1 - (1 - p) * (1 - p);
@@ -1451,38 +954,876 @@ uniform vec3 uPedStrengths;`,
 
     if (t >= dur) {
       this.reactionKind = 'none';
+      this.activity = 'walk';
       this.reactionTimer = 0;
       this.reactionHopY = 0;
       this.reactionTiltX = 0;
       this.knockVelX = 0;
       this.knockVelZ = 0;
     }
+  }
+}
 
-    this.mixer.update(dt);
-    this.syncTransform();
+// ===========================================================================
+// 3D SkinnedMesh プール個体（最大 12 体共有・ゼロアロケーション再バインド対応）
+// ===========================================================================
+
+interface AtlasWardrobeUniformRefs {
+  uPedMinY: { value: number };
+  uPedHeight: { value: number };
+  uPedTopColor: { value: THREE.Color };
+  uPedBottomColor: { value: THREE.Color };
+  uPedShoesColor: { value: THREE.Color };
+  uPedHairColor: { value: THREE.Color };
+  uPedStrengths: { value: THREE.Vector3 };
+  uPedSkinLuma: { value: number };
+  uPedRainWet: { value: number };
+  uPedRaincoatBlend: { value: number };
+  uPedRaincoatColor: { value: THREE.Color };
+}
+
+interface ClothTintUniformRefs {
+  uClothTint: { value: THREE.Color };
+  uClothStrength: { value: number };
+  uClothRainWet: { value: number };
+  uClothRaincoatBlend: { value: number };
+  uClothRaincoatColor: { value: THREE.Color };
+  uClothIsTop: { value: number };
+}
+
+type MaterialSlotRole = 'hair' | 'top' | 'bottom' | 'shoes' | 'skin' | 'face_fixed' | 'atlas_body';
+
+interface TrackedActorMaterial {
+  mat: THREE.MeshStandardMaterial;
+  slotRole: MaterialSlotRole;
+  baseRoughness: number;
+  baseEnvMapIntensity: number;
+  clothUniforms?: ClothTintUniformRefs;
+}
+
+/**
+ * メッシュノード名およびマテリアル名から安全に色替え対象（髪・上着・ズボン・靴）と
+ * 保護対象（肌・目・口・まつ毛）を判別する。
+ */
+export function classifyNpcMeshMaterialRole(
+  nodeName: string,
+  matName: string,
+  recolorMode: PedestrianModelSpec['recolorMode'],
+): MaterialSlotRole {
+  const n = nodeName.toLowerCase();
+  const m = matName.toLowerCase();
+
+  // 顔パーツ（目・眉・口・まつ毛）は一切色替えしない
+  if (
+    n.includes('eye') ||
+    n.includes('lash') ||
+    n.includes('brow') ||
+    n.includes('mouth') ||
+    m.includes('eye') ||
+    m.includes('brow') ||
+    m.includes('mouth')
+  ) {
+    return 'face_fixed';
   }
 
-  private syncTransform(): void {
-    const startleHop =
-      this.startleTimer > 0.72
-        ? Math.sin(((1.05 - this.startleTimer) / 0.33) * Math.PI) * 0.11
+  if (recolorMode === 'none') {
+    return 'face_fixed';
+  }
+
+  if (recolorMode === 'separated_meshes') {
+    if (n.includes('hair') || m.includes('hair')) return 'hair';
+    if (n.includes('shirt') || n.includes('top') || n.includes('jacket') || n.includes('coat')) {
+      return 'top';
+    }
+    if (n.includes('pant') || n.includes('short') || n.includes('skirt') || n.includes('bottom')) {
+      return 'bottom';
+    }
+    if (n.includes('sneaker') || n.includes('shoe') || n.includes('boot')) {
+      return 'shoes';
+    }
+    // Body1 / Body 等は肌を含むため色相変更を禁止し保護
+    return 'skin';
+  }
+
+  // atlas_shader（claire / Ch09 / Ch29 / Talking_On_Phone / player_fallback）
+  return 'atlas_body';
+}
+
+/**
+ * PHASE 5-NPC1: プール管理されるリアル 3D Mixamo 人物アクター。
+ * - ジオメトリ・テクスチャはテンプレートと完全共有（VRAM 節約）。
+ * - `castShadow = false` 厳守。
+ * - `bindCitizen()` で別プロファイルへ O(1) 再バインド可能（GC 0）。
+ */
+export class RealPedestrianActor {
+  public readonly poolSlotIndex: number;
+  public readonly spec: PedestrianModelSpec;
+  public readonly root: THREE.Group;
+
+  private readonly model: THREE.Object3D;
+  private readonly rig: HumanoidBoneRig;
+  private readonly accessories: PedestrianAccessoryRig;
+  private readonly mixer: THREE.AnimationMixer;
+  private readonly baseScaleFactor: number;
+  private readonly baseMinYOffset: number;
+
+  private readonly ownedMaterials: THREE.Material[] = [];
+  private readonly trackedMaterials: TrackedActorMaterial[] = [];
+  private atlasUniforms: AtlasWardrobeUniformRefs | null = null;
+
+  private idleAction: THREE.AnimationAction | null = null;
+  private walkAction: THREE.AnimationAction | null = null;
+  private runAction: THREE.AnimationAction | null = null;
+  private phoneCallAction: THREE.AnimationAction | null = null;
+  private activeClipKind: 'none' | 'idle' | 'walk' | 'run' | 'phone_call' = 'none';
+  private hasRetargetedClips = false;
+
+  private boundCitizen: CitizenSimAgent | null = null;
+  private procCyclePhase = 0;
+  private pendingAnimDt = 0;
+  private lastRainSig = -1;
+
+  constructor(
+    poolSlotIndex: number,
+    spec: PedestrianModelSpec,
+    clonedModel: THREE.Object3D,
+    baseScaleFactor: number,
+    baseMinYOffset: number,
+    rawMinY: number,
+    rawHeight: number,
+  ) {
+    this.poolSlotIndex = poolSlotIndex;
+    this.spec = spec;
+    this.model = clonedModel;
+    this.baseScaleFactor = baseScaleFactor;
+    this.baseMinYOffset = baseMinYOffset;
+
+    this.root = new THREE.Group();
+    this.root.name = `NpcPool_${poolSlotIndex}_${spec.id}`;
+    this.root.rotation.order = 'YXZ';
+    this.root.visible = false;
+
+    // 初期基準スケール適用（アクセサリ計測前に正規化しておく）
+    clonedModel.scale.setScalar(baseScaleFactor);
+    clonedModel.position.set(0, baseMinYOffset, 0);
+    this.root.add(clonedModel);
+
+    // マテリアル PBR 正規化＋安全な色替えフック登録
+    this.prepareMaterials(clonedModel, rawMinY, rawHeight);
+
+    // 正規化ボーンキャプチャ＆メートル較正済みアクセサリーリグ構築
+    this.rig = captureHumanoidRig(clonedModel);
+    this.accessories = new PedestrianAccessoryRig(clonedModel);
+
+    this.mixer = new THREE.AnimationMixer(clonedModel);
+  }
+
+  private prepareMaterials(
+    clonedModel: THREE.Object3D,
+    rawMinY: number,
+    rawHeight: number,
+  ): void {
+    const safeHeight = Math.max(0.8, rawHeight);
+
+    clonedModel.traverse((node) => {
+      if (node instanceof THREE.SkinnedMesh) {
+        node.frustumCulled = false;
+      }
+      if (!(node instanceof THREE.Mesh)) return;
+      node.castShadow = false;
+      node.receiveShadow = true;
+
+      const processMat = (origMat: THREE.Material): THREE.Material => {
+        const cloned = origMat.clone();
+        this.ownedMaterials.push(cloned);
+        if (!(cloned instanceof THREE.MeshStandardMaterial)) {
+          return cloned;
+        }
+
+        const slotRole = classifyNpcMeshMaterialRole(
+          node.name,
+          cloned.name,
+          this.spec.recolorMode,
+        );
+
+        // Mixamo non-PBR エクスポート特有の metallicFactor=0.5 / alphaMode=BLEND を安全正規化
+        cloned.metalness = Math.min(cloned.metalness, 0.05);
+        cloned.roughness = clamp(cloned.roughness, 0.62, 0.86);
+        cloned.envMapIntensity = 0.80;
+
+        if (slotRole === 'face_fixed') {
+          const lower = (node.name + cloned.name).toLowerCase();
+          if (lower.includes('lash')) {
+            cloned.transparent = false;
+            cloned.alphaTest = 0.35;
+            cloned.depthWrite = true;
+          }
+          return cloned;
+        }
+
+        // Ch29 / Ch01 / Ch42 の全裸ソート破綻防止（alphaMode=BLEND -> alphaTest または不透明化）
+        if (this.spec.id === 'ch29') {
+          cloned.transparent = false;
+          cloned.alphaTest = 0.42;
+          cloned.depthWrite = true;
+        } else if (this.spec.id === 'ch01') {
+          cloned.transparent = false;
+          cloned.alphaTest = 0;
+          cloned.depthWrite = true;
+        } else if (this.spec.id === 'ch42' && slotRole === 'hair') {
+          cloned.transparent = false;
+          cloned.alphaTest = 0.32;
+          cloned.depthWrite = true;
+          cloned.roughness = 0.72;
+        }
+
+        const baseRoughness = cloned.roughness;
+        const baseEnvMapIntensity = cloned.envMapIntensity;
+
+        if (slotRole === 'atlas_body') {
+          const uniforms: AtlasWardrobeUniformRefs = {
+            uPedMinY: { value: rawMinY },
+            uPedHeight: { value: safeHeight },
+            uPedTopColor: { value: new THREE.Color(0x3a404a) },
+            uPedBottomColor: { value: new THREE.Color(0x262b33) },
+            uPedShoesColor: { value: new THREE.Color(0x22201e) },
+            uPedHairColor: { value: new THREE.Color(0x251d18) },
+            uPedStrengths: { value: new THREE.Vector3(0.66, 0.70, 0.72) },
+            uPedSkinLuma: { value: 1.0 },
+            uPedRainWet: { value: 0.0 },
+            uPedRaincoatBlend: { value: 0.0 },
+            uPedRaincoatColor: { value: new THREE.Color(0xe8b824) },
+          };
+          this.atlasUniforms = uniforms;
+
+          cloned.customProgramCacheKey = () => ATLAS_WARDROBE_SHADER_KEY;
+          cloned.onBeforeCompile = (shader) => {
+            shader.uniforms.uPedMinY = uniforms.uPedMinY;
+            shader.uniforms.uPedHeight = uniforms.uPedHeight;
+            shader.uniforms.uPedTopColor = uniforms.uPedTopColor;
+            shader.uniforms.uPedBottomColor = uniforms.uPedBottomColor;
+            shader.uniforms.uPedShoesColor = uniforms.uPedShoesColor;
+            shader.uniforms.uPedHairColor = uniforms.uPedHairColor;
+            shader.uniforms.uPedStrengths = uniforms.uPedStrengths;
+            shader.uniforms.uPedSkinLuma = uniforms.uPedSkinLuma;
+            shader.uniforms.uPedRainWet = uniforms.uPedRainWet;
+            shader.uniforms.uPedRaincoatBlend = uniforms.uPedRaincoatBlend;
+            shader.uniforms.uPedRaincoatColor = uniforms.uPedRaincoatColor;
+
+            shader.vertexShader = shader.vertexShader
+              .replace(
+                '#include <common>',
+                `#include <common>
+uniform float uPedMinY;
+uniform float uPedHeight;
+varying float vPedNormY;
+varying float vPedLocalZ;`,
+              )
+              .replace(
+                '#include <begin_vertex>',
+                `#include <begin_vertex>
+vPedNormY = clamp((position.y - uPedMinY) / max(0.5, uPedHeight), 0.0, 1.0);
+vPedLocalZ = position.z;`,
+              );
+
+            shader.fragmentShader = shader.fragmentShader
+              .replace(
+                '#include <common>',
+                `#include <common>
+varying float vPedNormY;
+varying float vPedLocalZ;
+uniform vec3 uPedTopColor;
+uniform vec3 uPedBottomColor;
+uniform vec3 uPedShoesColor;
+uniform vec3 uPedHairColor;
+uniform vec3 uPedStrengths;
+uniform float uPedSkinLuma;
+uniform float uPedRainWet;
+uniform float uPedRaincoatBlend;
+uniform vec3 uPedRaincoatColor;`,
+              )
+              .replace(
+                '#include <map_fragment>',
+                `#include <map_fragment>
+{
+  // 肌・顔ピクセルを厳格に保護（肌色相を絶対に変えない）
+  float rgDiff = smoothstep(0.015, 0.065, diffuseColor.r - diffuseColor.g);
+  float gbDiff = smoothstep(0.008, 0.052, diffuseColor.g - diffuseColor.b);
+  float skinBright = smoothstep(0.11, 0.23, diffuseColor.r);
+  float faceZone = smoothstep(0.79, 0.84, vPedNormY) * smoothstep(0.005, 0.045, vPedLocalZ);
+  float skinMask = clamp(rgDiff * gbDiff * skinBright + faceZone * 0.85, 0.0, 1.0);
+  float nonSkin = 1.0 - skinMask;
+
+  float luma = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+  float clothShade = 0.28 + luma * 1.42;
+  float hairShade = 0.22 + luma * 1.52;
+
+  float shoesMask = 1.0 - smoothstep(0.06, 0.095, vPedNormY);
+  float bottomMask = smoothstep(0.065, 0.10, vPedNormY) * (1.0 - smoothstep(0.45, 0.49, vPedNormY));
+  float topMask = smoothstep(0.45, 0.49, vPedNormY) * (1.0 - smoothstep(0.77, 0.81, vPedNormY));
+  float hairMask = smoothstep(0.79, 0.84, vPedNormY) * (1.0 - faceZone);
+
+  vec3 col = diffuseColor.rgb;
+  // 肌は自然な明度微調整のみ
+  col = mix(col, col * uPedSkinLuma, skinMask);
+  // 靴・ズボン・上着・髪のみ布目と陰影を残して色調バリエーション適用
+  col = mix(col, uPedShoesColor * clothShade, shoesMask * nonSkin * 0.65);
+  col = mix(col, uPedBottomColor * clothShade, bottomMask * nonSkin * uPedStrengths.y);
+  col = mix(col, uPedTopColor * clothShade, topMask * nonSkin * uPedStrengths.x);
+  col = mix(col, uPedHairColor * hairShade, hairMask * nonSkin * uPedStrengths.z);
+
+  // 雨天カッパ袖馴染ませ＆濡れ暗化
+  col = mix(col, uPedRaincoatColor * (0.45 + luma * 0.9), topMask * nonSkin * uPedRaincoatBlend * 0.86);
+  float wetDarken = 1.0 - uPedRainWet * mix(0.20, 0.05, skinMask);
+  diffuseColor.rgb = col * wetDarken;
+}`,
+              );
+          };
+          cloned.needsUpdate = true;
+          this.trackedMaterials.push({
+            mat: cloned,
+            slotRole,
+            baseRoughness,
+            baseEnvMapIntensity,
+          });
+          return cloned;
+        }
+
+        if (
+          slotRole === 'hair' ||
+          slotRole === 'top' ||
+          slotRole === 'bottom' ||
+          slotRole === 'shoes'
+        ) {
+          const clothUniforms: ClothTintUniformRefs = {
+            uClothTint: { value: new THREE.Color(0xffffff) },
+            uClothStrength: { value: 0.72 },
+            uClothRainWet: { value: 0.0 },
+            uClothRaincoatBlend: { value: 0.0 },
+            uClothRaincoatColor: { value: new THREE.Color(0xe8b824) },
+            uClothIsTop: { value: slotRole === 'top' ? 1.0 : 0.0 },
+          };
+          cloned.customProgramCacheKey = () => CLOTH_TINT_SHADER_KEY;
+          cloned.onBeforeCompile = (shader) => {
+            shader.uniforms.uClothTint = clothUniforms.uClothTint;
+            shader.uniforms.uClothStrength = clothUniforms.uClothStrength;
+            shader.uniforms.uClothRainWet = clothUniforms.uClothRainWet;
+            shader.uniforms.uClothRaincoatBlend = clothUniforms.uClothRaincoatBlend;
+            shader.uniforms.uClothRaincoatColor = clothUniforms.uClothRaincoatColor;
+            shader.uniforms.uClothIsTop = clothUniforms.uClothIsTop;
+
+            shader.fragmentShader = shader.fragmentShader
+              .replace(
+                '#include <common>',
+                `#include <common>
+uniform vec3 uClothTint;
+uniform float uClothStrength;
+uniform float uClothRainWet;
+uniform float uClothRaincoatBlend;
+uniform vec3 uClothRaincoatColor;
+uniform float uClothIsTop;`,
+              )
+              .replace(
+                '#include <map_fragment>',
+                `#include <map_fragment>
+{
+  float luma = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+  float shade = 0.28 + luma * 1.44;
+  vec3 col = mix(diffuseColor.rgb, uClothTint * shade, uClothStrength);
+  col = mix(col, uClothRaincoatColor * (0.45 + luma * 0.9), uClothIsTop * uClothRaincoatBlend * 0.86);
+  diffuseColor.rgb = col * (1.0 - uClothRainWet * 0.20);
+}`,
+              );
+          };
+          cloned.needsUpdate = true;
+          this.trackedMaterials.push({
+            mat: cloned,
+            slotRole,
+            baseRoughness,
+            baseEnvMapIntensity,
+            clothUniforms,
+          });
+          return cloned;
+        }
+
+        // slotRole === 'skin' (Ch01_Body / Ch42_Body1): 肌色相は絶対に変えない
+        this.trackedMaterials.push({
+          mat: cloned,
+          slotRole: 'skin',
+          baseRoughness,
+          baseEnvMapIntensity,
+        });
+        return cloned;
+      };
+
+      if (Array.isArray(node.material)) {
+        node.material = node.material.map(processMat);
+      } else if (node.material) {
+        node.material = processMat(node.material);
+      }
+    });
+  }
+
+  /**
+   * リターゲット済み Mixamo クリップ（Idle / Walking / Running / PhoneCall）を本プール個体へ登録する。
+   */
+  public setRetargetedClips(clips: RetargetedNpcClipSet): void {
+    this.mixer.stopAllAction();
+    this.idleAction = clips.idle ? this.mixer.clipAction(clips.idle) : null;
+    this.walkAction = clips.walk ? this.mixer.clipAction(clips.walk) : null;
+    this.runAction = clips.run ? this.mixer.clipAction(clips.run) : null;
+    this.phoneCallAction = clips.phoneCall
+      ? this.mixer.clipAction(clips.phoneCall)
+      : null;
+    this.activeClipKind = 'none';
+    this.hasRetargetedClips = Boolean(this.idleAction || this.walkAction);
+  }
+
+  public getBoundCitizen(): CitizenSimAgent | null {
+    return this.boundCitizen;
+  }
+
+  /**
+   * 軽量シミュレーション住民を本 3D プール個体へ O(1) でバインド（ゼロアロケーション）。
+   */
+  public bindCitizen(citizen: CitizenSimAgent): void {
+    if (this.boundCitizen === citizen) {
+      this.root.visible = true;
+      return;
+    }
+
+    if (this.boundCitizen) {
+      this.boundCitizen.assignedPoolSlot = -1;
+    }
+    this.boundCitizen = citizen;
+    citizen.assignedPoolSlot = this.poolSlotIndex;
+    this.root.visible = true;
+    this.pendingAnimDt = 0;
+    this.lastRainSig = -1;
+    this.procCyclePhase = citizen.pacePhaseOffset;
+
+    const v = citizen.variation;
+    // 実身長＆自然な体型差を適用しつつ足裏 Y=0 接地を維持
+    const heightRatio = v.heightMeters / this.spec.targetBaseHeightMeters;
+    const finalScaleY = this.baseScaleFactor * heightRatio;
+    this.model.scale.set(
+      finalScaleY * v.widthScale,
+      finalScaleY,
+      finalScaleY * v.depthScale,
+    );
+    this.model.position.set(0, this.baseMinYOffset * heightRatio, 0);
+
+    // 安全なマテリアル色替えユニフォームを更新
+    if (this.atlasUniforms) {
+      this.atlasUniforms.uPedTopColor.value.setHex(v.wardrobe.topHex);
+      this.atlasUniforms.uPedBottomColor.value.setHex(v.wardrobe.bottomHex);
+      this.atlasUniforms.uPedShoesColor.value.setHex(v.wardrobe.shoesHex);
+      this.atlasUniforms.uPedHairColor.value.setHex(v.hairHex);
+      this.atlasUniforms.uPedStrengths.value.set(
+        v.wardrobe.topStrength,
+        v.wardrobe.bottomStrength,
+        v.wardrobe.hairStrength,
+      );
+      this.atlasUniforms.uPedSkinLuma.value = v.skinLumaFactor;
+      this.atlasUniforms.uPedRaincoatColor.value.setHex(
+        citizen.rainBehavior.gearColorHex,
+      );
+    }
+
+    for (let i = 0; i < this.trackedMaterials.length; i += 1) {
+      const tm = this.trackedMaterials[i];
+      if (!tm.clothUniforms) continue;
+      if (tm.slotRole === 'top') {
+        tm.clothUniforms.uClothTint.value.setHex(v.wardrobe.topHex);
+        tm.clothUniforms.uClothStrength.value = v.wardrobe.topStrength;
+      } else if (tm.slotRole === 'bottom') {
+        tm.clothUniforms.uClothTint.value.setHex(v.wardrobe.bottomHex);
+        tm.clothUniforms.uClothStrength.value = v.wardrobe.bottomStrength;
+      } else if (tm.slotRole === 'shoes') {
+        tm.clothUniforms.uClothTint.value.setHex(v.wardrobe.shoesHex);
+        tm.clothUniforms.uClothStrength.value = 0.68;
+      } else if (tm.slotRole === 'hair') {
+        tm.clothUniforms.uClothTint.value.setHex(v.hairHex);
+        tm.clothUniforms.uClothStrength.value = v.wardrobe.hairStrength;
+      }
+      tm.clothUniforms.uClothRaincoatColor.value.setHex(
+        citizen.rainBehavior.gearColorHex,
+      );
+    }
+
+    // 頭部・髪型・メガネ・バッグ・持ち物アクセサリーを O(1) 切替
+    this.accessories.applyLoadout(v.accessories, v.hairHex);
+    this.accessories.setHeadwearSuppressedForRaincoat(false);
+
+    // 初期ポーズ即反映（出現フレームの Tポーズを 0% に防止）
+    this.syncRootTransform(citizen);
+    this.updateAnimationAndBones(citizen, 0.016);
+  }
+
+  public unbind(): void {
+    if (this.boundCitizen) {
+      this.boundCitizen.assignedPoolSlot = -1;
+      this.boundCitizen = null;
+    }
+    this.root.visible = false;
+    this.pendingAnimDt = 0;
+  }
+
+  /**
+   * 毎フレーム更新（フラスタムカリング＆中距離 25m+ 2フレーム間引き対応）。
+   */
+  public updateFromCitizen(
+    dt: number,
+    inFrustum: boolean,
+    distSq: number,
+    frameIndex: number,
+  ): void {
+    const citizen = this.boundCitizen;
+    if (!citizen || citizen.isNightDormant) {
+      this.root.visible = false;
+      return;
+    }
+    this.root.visible = true;
+    this.syncRootTransform(citizen);
+    this.syncRainMaterials(citizen);
+
+    // カメラ視界外（フラスタム外）は AnimationMixer & ボーン更新を完全スキップ（CPUスキニング負荷 0）
+    if (!inFrustum) {
+      this.pendingAnimDt = Math.min(0.1, this.pendingAnimDt + dt);
+      return;
+    }
+
+    // 中距離（25m以遠）は 2フレームに1回の間引き更新で CPU スキニング負荷を半減
+    if (distSq > MID_DIST_THROTTLE_SQ) {
+      this.pendingAnimDt += dt;
+      if (((frameIndex + this.poolSlotIndex) & 1) !== 0) {
+        return;
+      }
+      const stepDt = Math.min(0.08, this.pendingAnimDt);
+      this.pendingAnimDt = 0;
+      this.updateAnimationAndBones(citizen, stepDt);
+      return;
+    }
+
+    const stepDt = Math.min(0.06, dt + this.pendingAnimDt);
+    this.pendingAnimDt = 0;
+    this.updateAnimationAndBones(citizen, stepDt);
+  }
+
+  private syncRootTransform(citizen: CitizenSimAgent): void {
+    const pitchX = citizen.isReacting()
+      ? citizen.reactionTiltX
+      : citizen.rainForwardLean;
+    this.root.position.set(
+      citizen.x,
+      citizen.y + citizen.reactionHopY + citizen.startleHopY,
+      citizen.z,
+    );
+    this.root.rotation.set(pitchX, citizen.yaw, 0);
+  }
+
+  private syncRainMaterials(citizen: CitizenSimAgent): void {
+    const coatBlend =
+      citizen.rainBehavior.kind === 'raincoat' ? citizen.rainGearBlend : 0;
+    this.accessories.setHeadwearSuppressedForRaincoat(coatBlend >= 0.28);
+
+    const sig = citizen.rainWetness + coatBlend * 2.0;
+    if (Math.abs(sig - this.lastRainSig) < 0.004) return;
+    this.lastRainSig = sig;
+
+    const wet = citizen.rainWetness;
+    if (this.atlasUniforms) {
+      this.atlasUniforms.uPedRainWet.value = wet;
+      this.atlasUniforms.uPedRaincoatBlend.value = coatBlend;
+    }
+
+    for (let i = 0; i < this.trackedMaterials.length; i += 1) {
+      const tm = this.trackedMaterials[i];
+      if (tm.clothUniforms) {
+        tm.clothUniforms.uClothRainWet.value = wet;
+        tm.clothUniforms.uClothRaincoatBlend.value = coatBlend;
+      }
+      if (wet <= 0.001 && coatBlend <= 0.001) {
+        tm.mat.roughness = tm.baseRoughness;
+        tm.mat.envMapIntensity = tm.baseEnvMapIntensity;
+        continue;
+      }
+      const targetRough =
+        coatBlend > 0.02 && (tm.slotRole === 'top' || tm.slotRole === 'atlas_body')
+          ? 0.26
+          : tm.slotRole === 'hair'
+            ? 0.28
+            : 0.40;
+      const w = Math.max(wet, coatBlend);
+      tm.mat.roughness = tm.baseRoughness + (targetRough - tm.baseRoughness) * w;
+      tm.mat.envMapIntensity =
+        tm.baseEnvMapIntensity + (1.28 - tm.baseEnvMapIntensity) * w;
+    }
+  }
+
+  private updateAnimationAndBones(citizen: CitizenSimAgent, dt: number): void {
+    const holdingUmbrella =
+      citizen.rainBehavior.kind === 'umbrella' && citizen.rainGearBlend > 0.04;
+    const hurryingInRain =
+      citizen.rainBehavior.kind === 'hurrying_wet' && citizen.rainGearBlend > 0.04;
+    const isMoving = citizen.currentSpeed > 0.14 && !citizen.isReacting();
+    const isJogging = isMoving && citizen.activity === 'jog';
+    const isStandPhoneCall =
+      !isMoving &&
+      citizen.activity === 'phone_call_stand' &&
+      !holdingUmbrella &&
+      !hurryingInRain;
+
+    if (this.hasRetargetedClips) {
+      const desiredKind: 'idle' | 'walk' | 'run' | 'phone_call' = isJogging
+        ? this.runAction
+          ? 'run'
+          : 'walk'
+        : isMoving
+          ? 'walk'
+          : isStandPhoneCall && this.phoneCallAction
+            ? 'phone_call'
+            : 'idle';
+
+      if (desiredKind !== this.activeClipKind) {
+        const nextAction =
+          desiredKind === 'run'
+            ? this.runAction
+            : desiredKind === 'walk'
+              ? this.walkAction
+              : desiredKind === 'phone_call'
+                ? this.phoneCallAction
+                : this.idleAction;
+        const prevAction =
+          this.activeClipKind === 'run'
+            ? this.runAction
+            : this.activeClipKind === 'walk'
+              ? this.walkAction
+              : this.activeClipKind === 'phone_call'
+                ? this.phoneCallAction
+                : this.idleAction;
+
+        if (nextAction) {
+          nextAction.reset();
+          nextAction.enabled = true;
+          if (this.activeClipKind === 'none') {
+            // 初回バインド時は個体位相オフセットを適用して全員同調歩行を防止
+            const dur = Math.max(0.1, nextAction.getClip().duration);
+            nextAction.time = (citizen.pacePhaseOffset * 0.37) % dur;
+            nextAction.play();
+          } else {
+            nextAction.play();
+            if (prevAction && prevAction !== nextAction) {
+              prevAction.crossFadeTo(nextAction, CROSSFADE_SEC, false);
+            }
+          }
+          this.activeClipKind = desiredKind;
+        }
+      }
+
+      if (this.activeClipKind === 'walk' && this.walkAction) {
+        const rate =
+          (citizen.currentSpeed / WALK_ANIM_REF_SPEED) *
+          citizen.variation.cadenceFactor;
+        this.walkAction.timeScale = clamp(rate, 0.62, 1.65);
+      } else if (this.activeClipKind === 'run' && this.runAction) {
+        const rate =
+          (citizen.currentSpeed / JOG_ANIM_REF_SPEED) *
+          citizen.variation.cadenceFactor;
+        this.runAction.timeScale = clamp(rate, 0.78, 1.38);
+      } else if (this.activeClipKind === 'idle' && this.idleAction) {
+        this.idleAction.timeScale = 0.92 + (this.poolSlotIndex % 3) * 0.06;
+      } else if (this.activeClipKind === 'phone_call' && this.phoneCallAction) {
+        this.phoneCallAction.timeScale = 1.0;
+      }
+
+      this.mixer.update(dt);
+    } else {
+      // リターゲットクリップ待機中も Tポーズ 0%：正規化ボーン手続き型歩行・ジョグ・待機を実行
+      const procMode: HumanoidProceduralMode = isJogging
+        ? 'jog'
+        : isMoving
+          ? 'walk'
+          : isStandPhoneCall
+            ? 'phone_call'
+            : 'idle';
+      const freq = isJogging ? 9.6 : isMoving ? 6.2 : 1.0;
+      const speedRatio = isJogging
+        ? citizen.currentSpeed / JOG_ANIM_REF_SPEED
+        : citizen.currentSpeed / WALK_ANIM_REF_SPEED;
+      this.procCyclePhase += dt * freq * Math.max(0.65, speedRatio);
+      applyProceduralHumanoidLocomotion(
+        this.rig,
+        procMode,
+        this.procCyclePhase,
+        speedRatio,
+        citizen.lifeTimeSec + citizen.pacePhaseOffset,
+      );
+    }
+
+    // 動的持ち物表示更新（スマホ／コーヒーカップ／左手バッグ干渉回避）
+    const showPhone =
+      (citizen.phoneCallBlend > 0.25 || citizen.phoneCheckBlend > 0.25) &&
+      !holdingUmbrella &&
+      !hurryingInRain;
+    const showCoffee = citizen.coffeeHoldBlend > 0.25;
+    const bagKind = citizen.variation.accessories.bag;
+    const leftCarryingBag =
+      !showCoffee &&
+      (bagKind === 'briefcase' || bagKind === 'tote_bag' || bagKind === 'shoulder_bag');
+
+    this.accessories.setDynamicHandProps(showPhone, showCoffee, bagKind);
+
+    // 重要教訓: 手続き型ボーン上書き（傘・スマホ・視線・コーヒー）は必ず AnimationMixer.update() より後に適用！
+    // ※ Talking_On_Phone の立ち通話クリップ再生中は右腕のクリップ動きを活かすため ear-hold 上書きを抑制
+    const usingClipPhoneCall =
+      this.hasRetargetedClips && this.activeClipKind === 'phone_call';
+
+    _overlayScratch.headYaw = citizen.headYawCur;
+    _overlayScratch.headPitch = citizen.headPitchCur;
+    _overlayScratch.phoneCallBlend =
+      usingClipPhoneCall || holdingUmbrella || hurryingInRain
+        ? 0
+        : citizen.phoneCallBlend;
+    _overlayScratch.phoneCheckBlend =
+      holdingUmbrella || hurryingInRain ? 0 : citizen.phoneCheckBlend;
+    _overlayScratch.umbrellaBlend = holdingUmbrella ? citizen.rainGearBlend : 0;
+    _overlayScratch.rainShieldBlend =
+      hurryingInRain && !citizen.isReacting() && citizen.activity !== 'startle'
+        ? citizen.rainGearBlend
         : 0;
-    const pitchX =
-      this.reactionKind !== 'none' ? this.reactionTiltX : this.rainForwardLean;
-    this.root.position.set(this.x, this.y + this.reactionHopY + startleHop, this.z);
-    this.root.rotation.set(pitchX, this.yaw, 0);
+    _overlayScratch.coffeeHoldBlend = citizen.coffeeHoldBlend;
+    _overlayScratch.leftCarryBlend = leftCarryingBag ? 1.0 : 0;
+    _overlayScratch.timeSec = citizen.lifeTimeSec;
+    _overlayScratch.phaseOffset = citizen.pacePhaseOffset;
+
+    applyPostMixerHumanoidOverlay(this.rig, _overlayScratch);
+  }
+
+  /**
+   * PHASE 5-F3a 継承: 共有 InstancedMesh 雨具レンダラーへ実ボーンワールド座標で傘・カッパを出力。
+   */
+  public emitRainGearPose(renderer: PedestrianRainGearRenderer): void {
+    const citizen = this.boundCitizen;
+    if (
+      !citizen ||
+      !this.root.visible ||
+      citizen.isReacting() ||
+      citizen.rainGearBlend <= 0.02
+    ) {
+      return;
+    }
+
+    const kind = citizen.rainBehavior.kind;
+    if (kind === 'hurrying_wet') return;
+
+    const hRatio = citizen.heightMeters / 1.7;
+    const smooth =
+      citizen.rainGearBlend * citizen.rainGearBlend * (3 - 2 * citizen.rainGearBlend);
+    const cosY = Math.cos(citizen.yaw);
+    const sinY = Math.sin(citizen.yaw);
+
+    // 実 Object3D の最新 matrixWorld を必ず保証してからボーン座標を取得
+    this.root.updateMatrixWorld(true);
+
+    if (kind === 'umbrella') {
+      const anchorX =
+        citizen.x - cosY * (0.23 * citizen.variation.widthScale * hRatio) + sinY * (0.26 * hRatio);
+      const anchorY = citizen.y + citizen.heightMeters * 0.72;
+      const anchorZ =
+        citizen.z + sinY * (0.23 * citizen.variation.widthScale * hRatio) + cosY * (0.26 * hRatio);
+
+      let hx = anchorX;
+      let hy = anchorY;
+      let hz = anchorZ;
+      if (this.rig.rightHand) {
+        this.rig.rightHand.bone.getWorldPosition(_worldPosScratch);
+        hx = anchorX * 0.35 + _worldPosScratch.x * 0.65;
+        hy = Math.max(
+          citizen.y + citizen.heightMeters * 0.66,
+          anchorY * 0.3 + _worldPosScratch.y * 0.7,
+        );
+        hz = anchorZ * 0.35 + _worldPosScratch.z * 0.65;
+      }
+
+      const walkBob =
+        citizen.currentSpeed > 0.15
+          ? Math.sin(citizen.lifeTimeSec * 7.2 + citizen.rainBehavior.swayPhase) * 0.016
+          : 0;
+      const sway = Math.sin(citizen.lifeTimeSec * 1.9 + citizen.rainBehavior.swayPhase);
+
+      _umbrellaPoseScratch.visible = true;
+      _umbrellaPoseScratch.handX = hx;
+      _umbrellaPoseScratch.handY = hy + walkBob;
+      _umbrellaPoseScratch.handZ = hz;
+      _umbrellaPoseScratch.yaw = citizen.yaw;
+      _umbrellaPoseScratch.pitchTilt = 0.07 + sway * 0.024;
+      _umbrellaPoseScratch.rollTilt =
+        -0.045 + Math.cos(citizen.lifeTimeSec * 1.5 + citizen.rainBehavior.swayPhase) * 0.02;
+      _umbrellaPoseScratch.scale = clamp(hRatio, 0.86, 1.06) * smooth;
+      _umbrellaPoseScratch.colorHex = citizen.rainBehavior.gearColorHex;
+      _umbrellaPoseScratch.isTranslucent = citizen.rainBehavior.isTranslucent;
+      renderer.pushUmbrella(_umbrellaPoseScratch);
+      return;
+    }
+
+    if (kind === 'raincoat') {
+      let torsoX = citizen.x;
+      let torsoY = citizen.y + citizen.heightMeters * 0.60;
+      let torsoZ = citizen.z;
+      const torsoCap = this.rig.spine2 ?? this.rig.spine1 ?? this.rig.spine;
+      if (torsoCap) {
+        torsoCap.bone.getWorldPosition(_worldPosScratch);
+        torsoX = citizen.x * 0.4 + _worldPosScratch.x * 0.6;
+        torsoY = _worldPosScratch.y - 0.05 * hRatio;
+        torsoZ = citizen.z * 0.4 + _worldPosScratch.z * 0.6;
+      }
+
+      let headX = citizen.x;
+      let headY = citizen.y + citizen.heightMeters * 0.90;
+      let headZ = citizen.z;
+      if (this.rig.head) {
+        this.rig.head.bone.getWorldPosition(_worldHeadPosScratch);
+        this.rig.head.bone.getWorldQuaternion(_worldHeadQuatScratch);
+        headX = _worldHeadPosScratch.x;
+        headY = _worldHeadPosScratch.y + 0.105 * hRatio;
+        headZ = _worldHeadPosScratch.z;
+      } else {
+        _tempEuler.set(0, citizen.yaw, 0, 'YXZ');
+        _worldHeadQuatScratch.setFromEuler(_tempEuler);
+      }
+
+      _raincoatPoseScratch.visible = true;
+      _raincoatPoseScratch.torsoX = torsoX;
+      _raincoatPoseScratch.torsoY = torsoY;
+      _raincoatPoseScratch.torsoZ = torsoZ;
+      _raincoatPoseScratch.torsoYaw = citizen.yaw;
+      _raincoatPoseScratch.torsoScaleX = hRatio * citizen.variation.widthScale * smooth;
+      _raincoatPoseScratch.torsoScaleY = hRatio * smooth;
+      _raincoatPoseScratch.torsoScaleZ = hRatio * citizen.variation.depthScale * smooth;
+      _raincoatPoseScratch.headX = headX;
+      _raincoatPoseScratch.headY = headY;
+      _raincoatPoseScratch.headZ = headZ;
+      _raincoatPoseScratch.headQuat.copy(_worldHeadQuatScratch);
+      _raincoatPoseScratch.headScale = hRatio * smooth;
+      _raincoatPoseScratch.colorHex = citizen.rainBehavior.gearColorHex;
+      _raincoatPoseScratch.isTranslucent = citizen.rainBehavior.isTranslucent;
+      renderer.pushRaincoat(_raincoatPoseScratch);
+    }
   }
 
   public dispose(): void {
+    this.unbind();
     this.mixer.stopAllAction();
     this.mixer.uncacheRoot(this.model);
-    if (this.phonePropGroup) {
-      this.phonePropGroup.removeFromParent();
+    this.accessories.dispose();
+    this.trackedMaterials.length = 0;
+    for (let i = 0; i < this.ownedMaterials.length; i += 1) {
+      this.ownedMaterials[i].dispose();
     }
-    this.trackedRainMaterials.length = 0;
-    for (const mat of this.clonedMaterials) {
-      mat.dispose();
-    }
-    this.clonedMaterials.length = 0;
+    this.ownedMaterials.length = 0;
   }
 }
+
+/** 後方互換エイリアス */
+export type PedestrianAgent = CitizenSimAgent;

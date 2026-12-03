@@ -33,7 +33,7 @@ export function DebugHud({ status }: DebugHudProps) {
 
       {expanded && (
         <div className="hud-details">
-          <div className="hud-title">my-3d-game (Phase 5-FIX5c)</div>
+          <div className="hud-title">my-3d-game (Phase 5-NPC1)</div>
           <div>
             API: {status.isWebGL2 ? 'WebGL2' : 'WebGL1'} | DPR:{' '}
             {status.dpr.toFixed(2)} | Time: {status.timeOfDay.toUpperCase()} |
@@ -93,8 +93,8 @@ export function DebugHud({ status }: DebugHudProps) {
           </div>
           <div>
             AI Traffic: {status.trafficLoadedCount}/{status.trafficTotalCount}{' '}
-            | Pedestrians: {status.pedestrianLoadedCount}/
-            {status.pedestrianTotalCount} | Dogs: {status.dogLoadedCount}/
+            | NPCs: {status.pedestrianActivePoolCount} 3D / {status.pedestrianLoadedCount}
+            /{status.pedestrianTotalCount} sim | Dogs: {status.dogLoadedCount}/
             {status.dogTotalCount}
           </div>
           <div>

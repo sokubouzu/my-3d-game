@@ -58,4 +58,11 @@ iPad Air 第5世代（Apple M1 / 8GB RAM）での実プレイをターゲット�
 | Simple grass chunks | https://sketchfab.com/3d-models/simple-grass-chunks-eb4f6dc9d4e3455ea3435385faf58b60 | 3dhdscan (https://sketchfab.com/3dhdscan) | `public/assets/props/simple_grass_chunks.glb` |
 | Simple grass chunks (Optimized PBR / 5-G2b) | https://sketchfab.com/3d-models/simple-grass-chunks-eb4f6dc9d4e3455ea3435385faf58b60 | 3dhdscan (https://sketchfab.com/3dhdscan) | `public/assets/props/optimized/simple_grass_chunks_opt.glb` |
 | Tree low poly lowpoly | https://sketchfab.com/3d-models/tree-low-poly-lowpoly-73201f05280d48dcb10ed4ca362d69f8 | 00amza (https://sketchfab.com/00amza) | `public/assets/props/tree_low_poly_lowpoly.glb` |
+| Claire (Mixamo NPC) | https://www.mixamo.com/ | Adobe Mixamo（ユーザー正規取得） | `public/assets/characters/npc/claire.glb` |
+| Ch09 (Mixamo NPC) | https://www.mixamo.com/ | Adobe Mixamo（ユーザー正規取得） | `public/assets/characters/npc/Ch09_nonPBR.glb` |
+| Ch29 (Mixamo NPC) | https://www.mixamo.com/ | Adobe Mixamo（ユーザー正規取得） | `public/assets/characters/npc/Ch29_nonPBR.glb` |
+| Ch01 (Mixamo NPC) | https://www.mixamo.com/ | Adobe Mixamo（ユーザー正規取得） | `public/assets/characters/npc/Ch01_nonPBR.glb` |
+| Talking On Phone / Ch46 (Mixamo NPC) | https://www.mixamo.com/ | Adobe Mixamo（ユーザー正規取得） | `public/assets/characters/npc/Talking_On_Phone.glb` |
+| Ch42 (Mixamo NPC) | https://www.mixamo.com/ | Adobe Mixamo（ユーザー正規取得） | `public/assets/characters/npc/Ch42_nonPBR.glb` |
+| SWAT Police Officer (Mixamo NPC) | https://www.mixamo.com/ | Adobe Mixamo（ユーザー正規取得） | `public/assets/characters/npc/Swat.glb` |
 

@@ -1,7 +1,15 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { SoundManager } from '../audio/soundManager';
-import type { LoadedPedestrianTemplate } from '../pedestrians/pedestrianManager';
+import {
+  applyProceduralHumanoidLocomotion,
+  captureHumanoidRig,
+  type HumanoidBoneRig,
+} from '../pedestrians/pedestrianAnimation';
+import {
+  createNpcFootAoTexture,
+  type LoadedPedestrianTemplate,
+} from '../pedestrians/pedestrianManager';
 import type { PlayerController } from '../player/playerController';
 import type { CollisionWorld } from '../world/collisionWorld';
 import type { PoliceCruiser } from './policeCruiser';
@@ -68,45 +76,41 @@ function lerpAngle(a: number, b: number, t: number): number {
   return normalizeAngle(a + normalizeAngle(b - a) * t);
 }
 
-function findBoneByNames(
-  root: THREE.Object3D,
-  names: readonly string[],
-): THREE.Object3D | null {
-  let found: THREE.Object3D | null = null;
-  root.traverse((obj) => {
-    if (found) return;
-    if (names.includes(obj.name)) {
-      found = obj;
-    }
-  });
-  return found;
-}
-
 /**
- * PHASE 5-C2: 既存歩行者キャッシュ（suit_male.glb）を複製し、濃紺の警察制服マテリアルと
- * 制帽・胸バッジ・肩無線機（すべて castShadow = false）を装着した軽量警官 NPC。
- * - 追加 GLB ロードなし、1体のみ生成して非表示/表示で再利用する。
+ * PHASE 5-NPC1: Mixamo リアル 3D 警察隊員（`Swat.glb`）アクター。
+ * - ジオメトリ・テクスチャは `PedestrianManager` が保持する `Swat.glb` テンプレートと完全共有（VRAM増分 0）。
+ * - `castShadow = false` 厳守＋足元ベイク接地影 AO デカール付き。
+ * - `player.glb` からリターゲット済みの Idle / Walking / Running クリップを使用し、
+ *   ロード待機中でも正規化ボーン手続き型アニメーションへ自動フォールバックして Tポーズ滑走を 0% に防止する。
  */
-class PoliceOfficerActor {
+export class PoliceOfficerActor {
   public readonly root: THREE.Group;
+  private readonly model: THREE.Object3D;
+  private readonly rig: HumanoidBoneRig;
   private readonly mixer: THREE.AnimationMixer;
-  private readonly idleAction: THREE.AnimationAction | null;
-  private readonly walkAction: THREE.AnimationAction | null;
+  private idleAction: THREE.AnimationAction | null = null;
+  private walkAction: THREE.AnimationAction | null = null;
+  private runAction: THREE.AnimationAction | null = null;
+  private hasRetargetedClips = false;
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly ownedMaterials: THREE.Material[] = [];
-  private isWalking = false;
+  private readonly ownedTextures: THREE.Texture[] = [];
+  private animMode: 'idle' | 'walk' | 'run' = 'idle';
+  private procPhase = 0;
+  private lifeTimeSec = 0;
 
-  constructor(template: LoadedPedestrianTemplate) {
+  constructor(template: LoadedPedestrianTemplate, actorName = 'SwatPoliceOfficer') {
     const cloned = SkeletonUtils.clone(template.scene);
-    const rigKind = template.spec.rigKind;
+    this.model = cloned;
+    const isSwat = template.spec.id === 'swat_officer';
 
-    // 身長 1.78m の凛々しい警官プロポーション（足裏 Y=0 厳密接地）
-    const heightRatio = 1.78 / 1.7;
+    // 身長 1.80m の凛々しい SWAT 隊員プロポーション（足裏 Y=0 厳密接地）
+    const targetHeight = 1.80;
+    const heightRatio = targetHeight / Math.max(0.5, template.spec.targetBaseHeightMeters);
     const scale = template.baseScaleFactor * heightRatio;
-    cloned.scale.set(scale * 1.03, scale, scale * 1.02);
+    cloned.scale.set(scale * 1.02, scale, scale * 1.02);
     cloned.position.set(0, template.baseMinYOffset * heightRatio, 0);
 
-    // 警察官制服カラーパレット（日本の制服警官風：濃紺ジャケット＆パンツ・淡青シャツ・黒革帯革）
     cloned.traverse((node) => {
       if (node instanceof THREE.SkinnedMesh) {
         node.frustumCulled = false;
@@ -116,233 +120,82 @@ class PoliceOfficerActor {
       node.castShadow = false;
       node.receiveShadow = true;
 
-      const recolor = (mat: THREE.Material): THREE.Material => {
+      const normalizeMat = (mat: THREE.Material): THREE.Material => {
         const c = mat.clone();
         this.ownedMaterials.push(c);
         if (!(c instanceof THREE.MeshStandardMaterial)) return c;
-
-        const name = c.name.toLowerCase();
-        c.envMapIntensity = 0.78;
-        if (name === 'face' || name.includes('eye')) {
-          c.roughness = 0.65;
-          return c;
+        c.envMapIntensity = 0.80;
+        if (isSwat) {
+          // Swat.glb 本来のリアルなタクティカル装備・ヘルメット質感を維持しつつ non-PBR の過大な metalness を適正化
+          c.metalness = Math.min(c.metalness, 0.14);
+          c.roughness = Math.max(0.60, Math.min(0.84, c.roughness));
+          c.transparent = false;
+          c.depthWrite = true;
+        } else {
+          // Swat.glb ロード失敗時のフォールバック素体用（濃紺制服トーン）
+          c.metalness = Math.min(c.metalness, 0.06);
+          c.roughness = Math.max(0.68, Math.min(0.86, c.roughness));
         }
-        if (name.includes('skin')) {
-          c.color.setHex(0xeac19f);
-          c.roughness = 0.78;
-          c.metalness = 0.02;
-          return c;
-        }
-        if (name.includes('hair') || name.includes('brow')) {
-          c.color.setHex(0x1a1816);
-          c.roughness = 0.74;
-          c.metalness = 0.02;
-          return c;
-        }
-        if (name.includes('shirt')) {
-          c.color.setHex(0xc8daec); // 淡いサックスブルーの制服シャツ
-          c.roughness = 0.82;
-          c.metalness = 0.02;
-          return c;
-        }
-        if (name.includes('belt')) {
-          c.color.setHex(0x16181e); // 黒革の帯革・ホルスターベルト
-          c.roughness = 0.38;
-          c.metalness = 0.16;
-          return c;
-        }
-        if (name.includes('detail')) {
-          c.color.setHex(0x0c172b); // 濃紺ネクタイ・襟アクセント
-          c.roughness = 0.72;
-          c.metalness = 0.06;
-          return c;
-        }
-        if (name.includes('pants') || name.includes('legs')) {
-          c.color.setHex(0x111d33); // ダークネイビーの制服スラックス
-          c.roughness = 0.84;
-          c.metalness = 0.04;
-          return c;
-        }
-        // 'black'（suit_male のジャケット＆パンツ本体）およびその他上着
-        c.color.setHex(0x142440); // 警察制服の濃紺ジャケット
-        c.roughness = 0.78;
-        c.metalness = 0.05;
         return c;
       };
 
       if (Array.isArray(node.material)) {
-        node.material = node.material.map(recolor);
+        node.material = node.material.map(normalizeMat);
       } else if (node.material) {
-        node.material = recolor(node.material);
+        node.material = normalizeMat(node.material);
       }
     });
 
-    // 頭部ボーンへ警察制帽、胴体ボーンへ胸の金色バッジ＆肩無線機をアタッチ（castShadow = false）
-    this.attachPoliceGear(cloned, rigKind);
-
     this.root = new THREE.Group();
-    this.root.name = 'CinematicPoliceOfficer';
+    this.root.name = actorName;
+    this.root.rotation.order = 'YXZ';
     this.root.visible = false;
     this.root.add(cloned);
 
-    this.mixer = new THREE.AnimationMixer(cloned);
-    const animations = template.animations;
-    const idleClip =
-      animations.find((c) => c.name === 'Idle') ??
-      animations.find((c) => c.name.toLowerCase().includes('idle')) ??
-      animations[0] ??
-      null;
-    const walkClip =
-      animations.find((c) => c.name === 'Walk') ??
-      animations.find((c) => c.name === 'Walking') ??
-      animations.find((c) => c.name.toLowerCase().includes('walk')) ??
-      idleClip;
+    // 足元ベイク接地影 AO デカール（castShadow 0 / 浮き防止）
+    const aoTex = createNpcFootAoTexture();
+    const aoGeo = new THREE.PlaneGeometry(0.96, 0.96);
+    aoGeo.rotateX(-Math.PI / 2);
+    const aoMat = new THREE.MeshBasicMaterial({
+      map: aoTex,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    this.ownedTextures.push(aoTex);
+    this.ownedGeometries.push(aoGeo);
+    this.ownedMaterials.push(aoMat);
+    const aoMesh = new THREE.Mesh(aoGeo, aoMat);
+    aoMesh.position.y = 0.012;
+    aoMesh.castShadow = false;
+    aoMesh.receiveShadow = false;
+    this.root.add(aoMesh);
 
-    this.idleAction = idleClip ? this.mixer.clipAction(idleClip) : null;
-    this.walkAction = walkClip ? this.mixer.clipAction(walkClip) : null;
-    if (this.idleAction) {
-      this.idleAction.play();
-      this.isWalking = false;
-    }
+    this.rig = captureHumanoidRig(cloned);
+    this.mixer = new THREE.AnimationMixer(cloned);
+    this.syncClipsFromTemplate(template);
+
+    // 初期ポーズ即反映（Tポーズ防止）
+    applyProceduralHumanoidLocomotion(this.rig, 'idle', 0, 0, 0);
+    this.root.updateMatrixWorld(true);
   }
 
-  private attachPoliceGear(
-    model: THREE.Object3D,
-    rigKind: 'quaternius' | 'mixamo',
-  ): void {
-    const headBone = findBoneByNames(
-      model,
-      rigKind === 'quaternius' ? ['Head'] : ['mixamorig:Head', 'Head'],
-    );
-    const torsoBone = findBoneByNames(
-      model,
-      rigKind === 'quaternius'
-        ? ['Torso', 'Chest', 'Abdomen']
-        : ['mixamorig:Spine2', 'mixamorig:Spine1', 'Torso'],
-    );
+  public syncClipsFromTemplate(template: LoadedPedestrianTemplate): void {
+    const rc = template.retargetedClips;
+    const hasClips = Boolean(rc.idle || rc.walk);
+    if (!hasClips || this.hasRetargetedClips) return;
 
-    const makeMat = (
-      color: number,
-      roughness: number,
-      metalness = 0.06,
-    ): THREE.MeshStandardMaterial => {
-      const m = new THREE.MeshStandardMaterial({
-        color,
-        roughness,
-        metalness,
-        envMapIntensity: 0.82,
-      });
-      this.ownedMaterials.push(m);
-      return m;
-    };
-
-    const makeMesh = (
-      geo: THREE.BufferGeometry,
-      mat: THREE.Material,
-    ): THREE.Mesh => {
-      this.ownedGeometries.push(geo);
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.castShadow = false;
-      mesh.receiveShadow = true;
-      return mesh;
-    };
-
-    const navyMat = makeMat(0x12213b, 0.72, 0.06);
-    const visorMat = makeMat(0x111318, 0.24, 0.28);
-    const whiteBandMat = makeMat(0xeef2f7, 0.78, 0.04);
-    const goldMat = makeMat(0xeab308, 0.28, 0.78);
-    const radioMat = makeMat(0x1c2028, 0.48, 0.22);
-
-    // 1. 警察制帽（Peaked Police Cap）
-    if (headBone) {
-      const capAnchor = new THREE.Group();
-      capAnchor.name = 'PoliceOfficerCap';
-      const unitScale = rigKind === 'quaternius' ? 1.0 : 0.24;
-      capAnchor.position.set(0, rigKind === 'quaternius' ? 0.0 : 0.02, 0);
-      capAnchor.scale.setScalar(unitScale);
-
-      // 制帽クラウン（上部がわずかに広がる台形シルエット）
-      const crown = makeMesh(
-        new THREE.CylinderGeometry(0.64, 0.56, 0.34, 16),
-        navyMat,
-      );
-      crown.position.set(0, 0.96, -0.02);
-      crown.rotation.x = -0.08;
-      capAnchor.add(crown);
-
-      // 制帽の白鉢巻バンド
-      const band = makeMesh(
-        new THREE.CylinderGeometry(0.575, 0.565, 0.11, 16),
-        whiteBandMat,
-      );
-      band.position.set(0, 0.79, -0.01);
-      capAnchor.add(band);
-
-      // 光沢のある黒い前つば
-      const visor = makeMesh(
-        new THREE.CylinderGeometry(
-          0.48,
-          0.52,
-          0.05,
-          14,
-          1,
-          false,
-          -Math.PI * 0.42,
-          Math.PI * 0.84,
-        ),
-        visorMat,
-      );
-      visor.position.set(0, 0.72, 0.41);
-      visor.rotation.x = 0.16;
-      visor.scale.set(1.04, 1.0, 1.16);
-      capAnchor.add(visor);
-
-      // 正面の金色旭日章風エンブレム
-      const capEmblem = makeMesh(
-        new THREE.CylinderGeometry(0.085, 0.085, 0.035, 10),
-        goldMat,
-      );
-      capEmblem.rotation.x = Math.PI * 0.5;
-      capEmblem.position.set(0, 0.94, 0.59);
-      capAnchor.add(capEmblem);
-
-      headBone.add(capAnchor);
-    }
-
-    // 2. 左胸の金色警察バッジ・右胸階級章・肩無線機
-    if (torsoBone) {
-      const gearAnchor = new THREE.Group();
-      gearAnchor.name = 'PoliceOfficerChestGear';
-      const torsoScale = rigKind === 'quaternius' ? 1.0 : 0.44;
-      gearAnchor.position.set(0, rigKind === 'quaternius' ? 0.0 : -0.02, 0);
-      gearAnchor.scale.setScalar(torsoScale);
-
-      const badge = makeMesh(
-        new THREE.CylinderGeometry(0.075, 0.075, 0.024, 10),
-        goldMat,
-      );
-      badge.rotation.x = Math.PI * 0.5;
-      badge.position.set(0.22, 0.34, 0.25);
-      gearAnchor.add(badge);
-
-      const rankBar = makeMesh(new THREE.BoxGeometry(0.14, 0.045, 0.024), goldMat);
-      rankBar.position.set(-0.22, 0.34, 0.25);
-      gearAnchor.add(rankBar);
-
-      // 肩の無線機マイク＋小型アンテナ
-      const radioMic = makeMesh(new THREE.BoxGeometry(0.09, 0.13, 0.06), radioMat);
-      radioMic.position.set(-0.33, 0.46, 0.19);
-      gearAnchor.add(radioMic);
-
-      const antenna = makeMesh(
-        new THREE.CylinderGeometry(0.009, 0.011, 0.26, 6),
-        radioMat,
-      );
-      antenna.position.set(-0.35, 0.62, 0.17);
-      antenna.rotation.z = 0.14;
-      gearAnchor.add(antenna);
-
-      torsoBone.add(gearAnchor);
+    this.mixer.stopAllAction();
+    this.idleAction = rc.idle ? this.mixer.clipAction(rc.idle) : null;
+    this.walkAction = rc.walk ? this.mixer.clipAction(rc.walk) : null;
+    this.runAction = rc.run ? this.mixer.clipAction(rc.run) : null;
+    this.hasRetargetedClips = true;
+    this.animMode = 'idle';
+    if (this.idleAction) {
+      this.idleAction.reset().play();
     }
   }
 
@@ -358,39 +211,80 @@ class PoliceOfficerActor {
     walking: boolean,
     timeScale: number,
     dt: number,
+    running = false,
   ): void {
+    const safeDt = Math.min(Math.max(dt, 0), 0.05);
+    this.lifeTimeSec += safeDt;
     this.root.visible = true;
     this.root.position.set(x, y, z);
     this.root.rotation.set(0, normalizeAngle(yaw), 0);
 
-    if (walking !== this.isWalking) {
-      const next = walking ? this.walkAction : this.idleAction;
-      const prev = walking ? this.idleAction : this.walkAction;
-      if (next) {
-        next.reset();
-        next.enabled = true;
-        next.play();
-        if (prev && prev !== next) {
-          prev.crossFadeTo(next, 0.18, false);
-        }
-      }
-      this.isWalking = walking;
-    }
+    const desiredMode: 'idle' | 'walk' | 'run' = running
+      ? 'run'
+      : walking
+        ? 'walk'
+        : 'idle';
 
-    const active = this.isWalking ? this.walkAction : this.idleAction;
-    if (active) {
-      active.timeScale = timeScale;
+    if (this.hasRetargetedClips) {
+      if (desiredMode !== this.animMode) {
+        const next =
+          desiredMode === 'run'
+            ? (this.runAction ?? this.walkAction ?? this.idleAction)
+            : desiredMode === 'walk'
+              ? (this.walkAction ?? this.idleAction)
+              : this.idleAction;
+        const prev =
+          this.animMode === 'run'
+            ? (this.runAction ?? this.walkAction ?? this.idleAction)
+            : this.animMode === 'walk'
+              ? (this.walkAction ?? this.idleAction)
+              : this.idleAction;
+
+        if (next) {
+          next.reset();
+          next.enabled = true;
+          next.play();
+          if (prev && prev !== next) {
+            prev.crossFadeTo(next, 0.18, false);
+          }
+        }
+        this.animMode = desiredMode;
+      }
+
+      const active =
+        this.animMode === 'run'
+          ? (this.runAction ?? this.walkAction)
+          : this.animMode === 'walk'
+            ? this.walkAction
+            : this.idleAction;
+      if (active) {
+        active.timeScale = timeScale;
+      }
+      this.mixer.update(safeDt);
+    } else {
+      const freq = desiredMode === 'run' ? 9.4 : desiredMode === 'walk' ? 6.2 : 1.0;
+      this.procPhase += safeDt * freq * Math.max(0.6, timeScale);
+      applyProceduralHumanoidLocomotion(
+        this.rig,
+        desiredMode === 'run' ? 'jog' : desiredMode,
+        this.procPhase,
+        Math.max(0.6, timeScale),
+        this.lifeTimeSec,
+      );
     }
-    this.mixer.update(Math.min(Math.max(dt, 0), 0.05));
+    this.root.updateMatrixWorld(true);
   }
 
   public dispose(): void {
     this.mixer.stopAllAction();
+    this.mixer.uncacheRoot(this.model);
     this.root.removeFromParent();
     for (const g of this.ownedGeometries) g.dispose();
     for (const m of this.ownedMaterials) m.dispose();
+    for (const t of this.ownedTextures) t.dispose();
     this.ownedGeometries.length = 0;
     this.ownedMaterials.length = 0;
+    this.ownedTextures.length = 0;
   }
 }
 
@@ -1477,10 +1371,13 @@ export class ArrestCinematicController {
   }
 
   private ensureOfficerActor(): void {
-    if (this.officer) return;
     const template = this.getOfficerTemplate();
     if (!template) return;
-    this.officer = new PoliceOfficerActor(template);
+    if (this.officer) {
+      this.officer.syncClipsFromTemplate(template);
+      return;
+    }
+    this.officer = new PoliceOfficerActor(template, 'CinematicSwatOfficer');
     this.scene.add(this.officer.root);
   }
 

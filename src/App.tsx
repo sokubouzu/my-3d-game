@@ -64,7 +64,8 @@ const INITIAL_STATUS: EngineStatus = {
   trafficLoadedCount: 0,
   trafficTotalCount: 4,
   pedestrianLoadedCount: 0,
-  pedestrianTotalCount: 10,
+  pedestrianActivePoolCount: 0,
+  pedestrianTotalCount: 28,
   dogLoadedCount: 0,
   dogTotalCount: 3,
   skyBirdCount: 16,
@@ -1008,7 +1009,7 @@ export function App() {
         </>
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-FIX5c
+        BUILD: 5-NPC1
       </div>
     </div>
   );

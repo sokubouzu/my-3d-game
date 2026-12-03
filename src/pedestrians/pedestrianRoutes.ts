@@ -1,352 +1,691 @@
 import type { TrafficAxis } from '../traffic/trafficLights';
+import type { PedestrianRole } from './pedestrianCatalog';
 
-export type PedestrianPoiKind = 'shop' | 'bench' | 'vending' | 'plaza';
+export type PedestrianPoiKind =
+  | 'shop'
+  | 'bench'
+  | 'vending'
+  | 'plaza'
+  | 'scenic'
+  | 'meeting'
+  | 'cooldown';
+
+export type PedestrianDistrictZone =
+  | 'central'
+  | 'station'
+  | 'park'
+  | 'east_street'
+  | 'west_town';
 
 export interface PedestrianWaypoint {
   x: number;
   z: number;
   /** このウェイポイントから次のウェイポイントへ向かう区間が横断歩道の場合、連動する信号軸 */
   nextCrosswalkAxis?: TrafficAxis;
-  /** PHASE 5-F2: 店舗前・自販機・公園ベンチ・広場など立ち止まってスマホ確認や周囲見回しをする寄り道地点 */
+  /** 店舗前・自販機・公園ベンチ・待ち合わせ広場・景観・ジョグ小休止などの目的地点 */
   poiKind?: PedestrianPoiKind;
-  /** 立ち止まって周囲・店舗・噴水等を眺める際に向く基準ヨー角 (rad) */
+  /** 立ち止まって店舗・自販機・噴水・広場等を眺める際に向く基準ヨー角 (rad) */
   poiLookYaw?: number;
 }
 
-export interface PedestrianAppearance {
-  /** スタイル識別名 */
-  label: string;
-  /** トップス（上着・シャツ）カラー */
-  topHex: number;
-  /** ボトムス（ズボン）カラー */
-  bottomHex: number;
-  /** 髪色トーン */
-  hairHex: number;
-  /** 上着のカラー適用強度 (0..1) */
-  topStrength: number;
-  /** ボトムスのカラー適用強度 (0..1) */
-  bottomStrength: number;
-  /** 髪色のカラー適用強度 (0..1) */
-  hairStrength: number;
-}
-
-export const PEDESTRIAN_MIN_HEIGHT_METERS = 1.55;
-export const PEDESTRIAN_MAX_HEIGHT_METERS = 1.8;
-
-/** 歩行者ごとの身長を 1.55m〜1.80m の範囲でランダム生成 */
-export function pickRandomPedestrianHeight(): number {
-  const raw =
-    PEDESTRIAN_MIN_HEIGHT_METERS +
-    Math.random() * (PEDESTRIAN_MAX_HEIGHT_METERS - PEDESTRIAN_MIN_HEIGHT_METERS);
-  return Math.round(raw * 100) / 100;
-}
-
-/**
- * 3-C: クローン感を解消するための服装・髪色バリエーションパレット。
- * ビジネス風（紺・グレー系）およびカジュアル（白・青・ベージュ・赤系）＋髪色トーン変化。
- */
-export const PEDESTRIAN_APPEARANCES: readonly PedestrianAppearance[] = [
-  {
-    label: 'business_navy',
-    topHex: 0x1e3557, // ビジネス風ネイビー
-    bottomHex: 0x1b2432, // ダークスラックス
-    hairHex: 0x181412, // 黒髪
-    topStrength: 0.92,
-    bottomStrength: 0.9,
-    hairStrength: 0.85,
-  },
-  {
-    label: 'business_gray',
-    topHex: 0x5c6470, // ビジネス風チャコールグレー
-    bottomHex: 0x2d333d, // チャコールパンツ
-    hairHex: 0x3b2a20, // ダークブラウン
-    topStrength: 0.92,
-    bottomStrength: 0.9,
-    hairStrength: 0.82,
-  },
-  {
-    label: 'casual_white',
-    topHex: 0xebe8e1, // カジュアル白（オフホワイト）
-    bottomHex: 0x2d4a6e, // インディゴデニム
-    hairHex: 0x5a3b26, // 栗色ブラウン
-    topStrength: 0.9,
-    bottomStrength: 0.88,
-    hairStrength: 0.82,
-  },
-  {
-    label: 'casual_blue',
-    topHex: 0x2e6ba8, // カジュアルブルー
-    bottomHex: 0xb7a082, // チノベージュ
-    hairHex: 0x241d18, // 暗めナチュラルブラック
-    topStrength: 0.92,
-    bottomStrength: 0.88,
-    hairStrength: 0.84,
-  },
-  {
-    label: 'casual_beige',
-    topHex: 0xcab393, // カジュアルベージュ
-    bottomHex: 0x2a313c, // ダークネイビーパンツ
-    hairHex: 0x6b4b32, // 明るめブラウン
-    topStrength: 0.9,
-    bottomStrength: 0.9,
-    hairStrength: 0.82,
-  },
-  {
-    label: 'casual_red',
-    topHex: 0xa83232, // カジュアル赤（落ち着いたワイン/ブリックレッド）
-    bottomHex: 0x2c3038, // チャコールデニム
-    hairHex: 0x45342a, // アッシュブラウン
-    topStrength: 0.92,
-    bottomStrength: 0.9,
-    hairStrength: 0.82,
-  },
-];
-
 export interface PedestrianConfig {
   id: string;
-  /** 巡航歩行速度 (m/s) — 約 4.1〜4.9 km/h (1.15〜1.36 m/s) */
+  /** PHASE 5-NPC1: 住民の職業・目的ロール（6タイプ） */
+  role: PedestrianRole;
+  /** 主な活動エリア（時間帯連動の活動度調整に使用） */
+  zone: PedestrianDistrictZone;
+  /** 夜間（night）に活動継続しやすいか（駅前・大通り・提灯商店街は true、暗い公園奥・住宅奥は低め） */
+  nightActive: boolean;
+  /** 巡航歩行速度 (m/s) */
   walkSpeedMs: number;
-  /** 基準身長 (m) — 実際はスポーン時に 1.55m〜1.80m でランダム決定 */
+  /** ジョガー用ランニング速度 (m/s) */
+  jogSpeedMs?: number;
+  /** 基準身長 (m) */
   heightMeters: number;
-  /** 衣装の基本乗算ティント RGB（フォールバック用） */
+  /** 互換用ティント */
   tintHex: number;
   /** 初期ウェイポイントインデックス */
   startWaypointIndex: number;
   /** アニメーション初期位相オフセット (秒) */
   animPhaseOffsetSec: number;
-  /** 歩道・横断歩道の巡回ループウェイポイント */
+  /** 目的駆動の巡回ウェイポイント列 */
   waypoints: readonly PedestrianWaypoint[];
 }
 
 /**
- * 3-B / 4-B: 街区の歩道（±7.2m〜±9.5m）および 4 方向横断歩道（±8.4m）を往来・周回する 8 人の AI 歩行者定義。
- * - 信号支柱 (±6.7, ±6.7) や歩道小物（自販機・犬・ガードレール）を避けた安全な歩道レーンを通行。
- * - 横断歩道の進入手前ウェイポイントに nextCrosswalkAxis を設定し、青信号のときのみ横断開始。
- * - 4-B では 8 種の CC0 人物モデル（男女・スーツ・カジュアル・シニア・作業着）＋大人/子供体型・3Dパーツを全員へ割り当て。
+ * PHASE 5-NPC1: 街全体で目的を持って生活する 28 名の住民 NPC 定義（6ロール × 5エリア）。
+ * - 軽量シミュレーション層で常時 28 名を駆動し、プレイヤー周辺 56m 以内の最大 12 名をリアル 3D SkinnedMesh プールで描画。
+ * - すべてのウェイポイントは既存歩道・横断歩道・公園園路・駅前広場・東西拡張通り上の安全レーンに配置。
+ * - 配列順は `DETERMINISTIC_CITIZEN_RECIPES`（28プロファイル）のロール配分と 1:1 対応。
  */
 export const PEDESTRIAN_CONFIGS: readonly PedestrianConfig[] = [
+  // =========================================================================
+  // 1..6: COMMUTER（通勤・ビジネス 6名：駅前 ↔ 中央大通り ↔ 西新都心オフィス通り）
+  // =========================================================================
   {
-    // 1. 交差点4辺の横断歩道を時計回りに周回（NW -> NE -> SE -> SW）
-    id: 'ped_loop_cw',
-    walkSpeedMs: 1.28, // ~4.6 km/h
-    heightMeters: 1.7,
+    id: 'cit_commuter_01',
+    role: 'commuter',
+    zone: 'central',
+    nightActive: true,
+    walkSpeedMs: 1.44,
+    heightMeters: 1.76,
     tintHex: 0xffffff,
     startWaypointIndex: 0,
     animPhaseOffsetSec: 0.0,
     waypoints: [
-      { x: -9.3, z: -9.3 },
-      { x: -7.1, z: -8.4, nextCrosswalkAxis: 'EW' }, // 北側横断歩道・西端
-      { x: 7.1, z: -8.4 }, // 北側横断歩道・東端
-      { x: 9.3, z: -9.3 },
-      { x: 8.4, z: -7.1, nextCrosswalkAxis: 'NS' }, // 東側横断歩道・北端
-      { x: 8.4, z: 7.1 }, // 東側横断歩道・南端
-      { x: 9.3, z: 9.3 },
-      { x: 7.1, z: 8.4, nextCrosswalkAxis: 'EW' }, // 南側横断歩道・東端
-      { x: -7.1, z: 8.4 }, // 南側横断歩道・西端
-      { x: -9.3, z: 9.3 },
-      { x: -8.4, z: 7.1, nextCrosswalkAxis: 'NS' }, // 西側横断歩道・南端
-      { x: -8.4, z: -7.1 }, // 西側横断歩道・北端
-    ],
-  },
-  {
-    // 2. 交差点4辺の横断歩道を反時計回りに周回（SE -> NE -> NW -> SW）
-    id: 'ped_loop_ccw',
-    walkSpeedMs: 1.18, // ~4.2 km/h
-    heightMeters: 1.64,
-    tintHex: 0xe6edf5,
-    startWaypointIndex: 3,
-    animPhaseOffsetSec: 0.35,
-    waypoints: [
-      { x: 9.3, z: 9.3 },
-      { x: 8.4, z: 7.1, nextCrosswalkAxis: 'NS' }, // 東側横断歩道・南端
-      { x: 8.4, z: -7.1 }, // 東側横断歩道・北端
-      { x: 9.3, z: -9.3 },
-      { x: 7.1, z: -8.4, nextCrosswalkAxis: 'EW' }, // 北側横断歩道・東端
-      { x: -7.1, z: -8.4 }, // 北側横断歩道・西端
-      { x: -9.3, z: -9.3 },
-      { x: -8.4, z: -7.1, nextCrosswalkAxis: 'NS' }, // 西側横断歩道・北端
-      { x: -8.4, z: 7.1 }, // 西側横断歩道・南端
-      { x: -9.3, z: 9.3 },
-      { x: -7.1, z: 8.4, nextCrosswalkAxis: 'EW' }, // 南側横断歩道・西端
-      { x: 7.1, z: 8.4 }, // 南側横断歩道・東端
-    ],
-  },
-  {
-    // 3. 西側歩道を南北に往来（北西街区 〜 西側横断歩道 〜 南西街区）
-    id: 'ped_west_ns',
-    walkSpeedMs: 1.35, // ~4.9 km/h
-    heightMeters: 1.74,
-    tintHex: 0xf2e8dc,
-    startWaypointIndex: 0,
-    animPhaseOffsetSec: 0.62,
-    waypoints: [
-      { x: -9.5, z: -28.0, poiKind: 'shop', poiLookYaw: -Math.PI / 2 },
-      { x: -9.5, z: -14.0, poiKind: 'vending', poiLookYaw: -Math.PI / 2 },
-      { x: -9.5, z: -10.5 },
-      { x: -8.4, z: -7.1, nextCrosswalkAxis: 'NS' },
-      { x: -8.4, z: 7.1 },
-      { x: -9.5, z: 10.5 },
-      { x: -9.5, z: 24.0, poiKind: 'vending', poiLookYaw: -Math.PI / 2 },
-      { x: -9.5, z: 28.0, poiKind: 'shop', poiLookYaw: -Math.PI / 2 },
-      { x: -7.2, z: 28.0 },
-      { x: -7.2, z: 10.5 },
+      { x: -9.3, z: 74.0, poiKind: 'meeting', poiLookYaw: 0 },
+      { x: -9.3, z: 44.0, poiKind: 'vending', poiLookYaw: -Math.PI / 2 },
+      { x: -9.3, z: 24.0 },
+      { x: -9.3, z: 10.5 },
       { x: -8.4, z: 7.1, nextCrosswalkAxis: 'NS' },
       { x: -8.4, z: -7.1 },
-      { x: -7.2, z: -10.5 },
-      { x: -7.2, z: -28.0 },
+      { x: -9.3, z: -10.5 },
+      { x: -9.3, z: -38.0, poiKind: 'vending', poiLookYaw: -Math.PI / 2 },
+      { x: -7.3, z: -38.0 },
+      { x: -7.3, z: -10.5 },
+      { x: -8.4, z: -7.1, nextCrosswalkAxis: 'NS' },
+      { x: -8.4, z: 7.1 },
+      { x: -7.3, z: 10.5 },
+      { x: -7.3, z: 74.0 },
     ],
   },
   {
-    // 4. 東側歩道を南北に往来（南東街区 〜 東側横断歩道 〜 北東街区）
-    id: 'ped_east_ns',
-    walkSpeedMs: 1.22, // ~4.4 km/h
-    heightMeters: 1.67,
-    tintHex: 0xdce8e0,
-    startWaypointIndex: 0,
-    animPhaseOffsetSec: 0.18,
+    id: 'cit_commuter_02',
+    role: 'commuter',
+    zone: 'station',
+    nightActive: true,
+    walkSpeedMs: 1.40,
+    heightMeters: 1.62,
+    tintHex: 0xffffff,
+    startWaypointIndex: 1,
+    animPhaseOffsetSec: 0.35,
     waypoints: [
-      { x: 9.5, z: 26.0, poiKind: 'shop', poiLookYaw: Math.PI / 2 },
-      { x: 9.5, z: 14.0, poiKind: 'vending', poiLookYaw: Math.PI / 2 },
-      { x: 9.5, z: 10.5 },
+      { x: -24.4, z: 114.5, poiKind: 'plaza', poiLookYaw: Math.PI / 2 },
+      { x: -24.4, z: 92.5, poiKind: 'vending', poiLookYaw: -Math.PI / 2 },
+      { x: -22.2, z: 83.5 },
+      { x: -9.2, z: 81.5 },
+      { x: -9.2, z: 44.0 },
+      { x: -7.3, z: 44.0 },
+      { x: -7.3, z: 81.5 },
+      { x: -22.2, z: 86.0 },
+      { x: -22.2, z: 114.5 },
+    ],
+  },
+  {
+    id: 'cit_commuter_03',
+    role: 'commuter',
+    zone: 'central',
+    nightActive: true,
+    walkSpeedMs: 1.48,
+    heightMeters: 1.80,
+    tintHex: 0xffffff,
+    startWaypointIndex: 3,
+    animPhaseOffsetSec: 0.72,
+    waypoints: [
+      { x: 9.3, z: 74.0 },
+      { x: 9.3, z: 52.0, poiKind: 'vending', poiLookYaw: Math.PI / 2 },
+      { x: 9.3, z: 14.0, poiKind: 'vending', poiLookYaw: Math.PI / 2 },
+      { x: 9.3, z: 10.5 },
       { x: 8.4, z: 7.1, nextCrosswalkAxis: 'NS' },
       { x: 8.4, z: -7.1 },
-      { x: 9.5, z: -10.5 },
-      { x: 9.5, z: -26.0, poiKind: 'shop', poiLookYaw: Math.PI / 2 },
-      { x: 7.2, z: -26.0 },
-      { x: 7.2, z: -10.5 },
+      { x: 9.3, z: -10.5 },
+      { x: 9.3, z: -48.0, poiKind: 'vending', poiLookYaw: Math.PI / 2 },
+      { x: 7.3, z: -48.0 },
+      { x: 7.3, z: -10.5 },
       { x: 8.4, z: -7.1, nextCrosswalkAxis: 'NS' },
       { x: 8.4, z: 7.1 },
-      { x: 7.2, z: 10.5 },
-      { x: 7.2, z: 26.0 },
+      { x: 7.3, z: 10.5 },
+      { x: 7.3, z: 74.0 },
     ],
   },
   {
-    // 5. 北側歩道を東西に往来（北西街区 〜 北側横断歩道 〜 北東街区）
-    id: 'ped_north_ew',
-    walkSpeedMs: 1.3, // ~4.7 km/h
-    heightMeters: 1.72,
-    tintHex: 0xebe0ea,
+    id: 'cit_commuter_04',
+    role: 'commuter',
+    zone: 'station',
+    nightActive: true,
+    walkSpeedMs: 1.38,
+    heightMeters: 1.60,
+    tintHex: 0xffffff,
     startWaypointIndex: 0,
-    animPhaseOffsetSec: 0.51,
+    animPhaseOffsetSec: 1.05,
     waypoints: [
-      { x: -28.0, z: -9.4, poiKind: 'shop', poiLookYaw: Math.PI },
-      { x: -18.0, z: -9.4, poiKind: 'shop', poiLookYaw: Math.PI },
+      { x: 23.4, z: 86.0 },
+      { x: 24.4, z: 104.0, poiKind: 'vending', poiLookYaw: Math.PI / 2 },
+      { x: 24.4, z: 114.0, poiKind: 'bench', poiLookYaw: -Math.PI / 2 },
+      { x: 22.0, z: 114.0 },
+      { x: 22.0, z: 86.0 },
+      { x: 9.2, z: 81.5 },
+      { x: 9.2, z: 52.0 },
+      { x: 7.3, z: 52.0 },
+      { x: 7.3, z: 81.5 },
+    ],
+  },
+  {
+    id: 'cit_commuter_05',
+    role: 'commuter',
+    zone: 'west_town',
+    nightActive: true,
+    walkSpeedMs: 1.42,
+    heightMeters: 1.67,
+    tintHex: 0xffffff,
+    startWaypointIndex: 0,
+    animPhaseOffsetSec: 0.48,
+    waypoints: [
+      { x: -172.0, z: -8.8, poiKind: 'meeting', poiLookYaw: 0 },
+      { x: -214.0, z: -8.8, poiKind: 'shop', poiLookYaw: Math.PI },
+      { x: -252.0, z: -8.8 },
+      { x: -252.0, z: 8.8, poiKind: 'shop', poiLookYaw: 0 },
+      { x: -210.0, z: 8.8 },
+      { x: -172.0, z: 8.8 },
+    ],
+  },
+  {
+    id: 'cit_commuter_06',
+    role: 'commuter',
+    zone: 'central',
+    nightActive: true,
+    walkSpeedMs: 1.45,
+    heightMeters: 1.70,
+    tintHex: 0xffffff,
+    startWaypointIndex: 2,
+    animPhaseOffsetSec: 1.41,
+    waypoints: [
+      { x: -56.0, z: -9.4 },
+      { x: -36.0, z: -9.4, poiKind: 'vending', poiLookYaw: Math.PI },
       { x: -10.5, z: -9.4 },
       { x: -7.1, z: -8.4, nextCrosswalkAxis: 'EW' },
       { x: 7.1, z: -8.4 },
       { x: 10.5, z: -9.4 },
-      { x: 28.0, z: -9.4, poiKind: 'shop', poiLookYaw: Math.PI },
-      { x: 28.0, z: -7.2 },
-      { x: 10.5, z: -7.2 },
-      { x: 7.1, z: -8.4, nextCrosswalkAxis: 'EW' },
-      { x: -7.1, z: -8.4 },
-      { x: -10.5, z: -7.2 },
-      { x: -28.0, z: -7.2 },
-    ],
-  },
-  {
-    // 6. 南側歩道を東西に往来（南東街区 〜 南側横断歩道 〜 南西街区）
-    id: 'ped_south_ew',
-    walkSpeedMs: 1.16, // ~4.2 km/h
-    heightMeters: 1.65,
-    tintHex: 0xf0e4d8,
-    startWaypointIndex: 0,
-    animPhaseOffsetSec: 0.78,
-    waypoints: [
-      { x: 26.0, z: 9.4, poiKind: 'shop', poiLookYaw: 0 },
-      { x: 10.5, z: 9.4 },
-      { x: 7.1, z: 8.4, nextCrosswalkAxis: 'EW' },
-      { x: -7.1, z: 8.4 },
-      { x: -10.5, z: 9.4 },
-      { x: -26.0, z: 9.4, poiKind: 'shop', poiLookYaw: 0 },
-      { x: -26.0, z: 7.2 },
-      { x: -10.5, z: 7.2 },
-      { x: -7.1, z: 8.4, nextCrosswalkAxis: 'EW' },
-      { x: 7.1, z: 8.4 },
-      { x: 10.5, z: 7.2 },
-      { x: 26.0, z: 7.2 },
-    ],
-  },
-  {
-    // 7. 北西〜北東ロング歩道ルート（交差点北側を広めに往復）
-    id: 'ped_north_promenade',
-    walkSpeedMs: 1.24,
-    heightMeters: 1.68,
-    tintHex: 0xe8eff5,
-    startWaypointIndex: 4,
-    animPhaseOffsetSec: 0.27,
-    waypoints: [
-      { x: -46.0, z: -9.5 },
-      { x: -36.0, z: -9.5, poiKind: 'vending', poiLookYaw: Math.PI },
-      { x: -10.5, z: -9.5 },
-      { x: -7.1, z: -8.4, nextCrosswalkAxis: 'EW' },
-      { x: 7.1, z: -8.4 },
-      { x: 10.5, z: -9.5 },
-      { x: 46.0, z: -9.5, poiKind: 'shop', poiLookYaw: Math.PI },
-      { x: 46.0, z: -7.3 },
+      { x: 52.0, z: -9.4, poiKind: 'shop', poiLookYaw: Math.PI },
+      { x: 52.0, z: -7.3 },
       { x: 10.5, z: -7.3 },
       { x: 7.1, z: -8.4, nextCrosswalkAxis: 'EW' },
       { x: -7.1, z: -8.4 },
       { x: -10.5, z: -7.3 },
-      { x: -46.0, z: -7.3 },
+      { x: -56.0, z: -7.3 },
+    ],
+  },
+
+  // =========================================================================
+  // 7..11: SHOPPER（買い物客 5名：中央市街地店舗通り・居酒屋田舎屋・東側日本商店街）
+  // =========================================================================
+  {
+    id: 'cit_shopper_01',
+    role: 'shopper',
+    zone: 'central',
+    nightActive: true,
+    walkSpeedMs: 1.18,
+    heightMeters: 1.58,
+    tintHex: 0xffffff,
+    startWaypointIndex: 0,
+    animPhaseOffsetSec: 0.22,
+    waypoints: [
+      { x: -34.0, z: -9.5, poiKind: 'shop', poiLookYaw: Math.PI },
+      { x: -20.0, z: -9.5, poiKind: 'shop', poiLookYaw: Math.PI },
+      { x: -10.5, z: -9.5 },
+      { x: -7.1, z: -8.4, nextCrosswalkAxis: 'EW' },
+      { x: 7.1, z: -8.4 },
+      { x: 10.5, z: -9.5 },
+      { x: 24.0, z: -9.5, poiKind: 'shop', poiLookYaw: Math.PI },
+      { x: 24.0, z: -7.3 },
+      { x: 10.5, z: -7.3 },
+      { x: 7.1, z: -8.4, nextCrosswalkAxis: 'EW' },
+      { x: -7.1, z: -8.4 },
+      { x: -10.5, z: -7.3 },
+      { x: -34.0, z: -7.3 },
     ],
   },
   {
-    // 8. 南西〜南東ロング歩道ルート（交差点南側・プレイヤー初期視界近くを往復）
-    id: 'ped_south_promenade',
-    walkSpeedMs: 1.32,
+    id: 'cit_shopper_02',
+    role: 'shopper',
+    zone: 'central',
+    nightActive: true,
+    walkSpeedMs: 1.16,
     heightMeters: 1.66,
-    tintHex: 0xf5ece4,
-    startWaypointIndex: 4,
-    animPhaseOffsetSec: 0.91,
+    tintHex: 0xffffff,
+    startWaypointIndex: 1,
+    animPhaseOffsetSec: 0.64,
     waypoints: [
-      { x: 44.0, z: 9.5 },
       { x: 38.0, z: 9.5, poiKind: 'vending', poiLookYaw: 0 },
+      { x: 22.0, z: 9.5, poiKind: 'shop', poiLookYaw: 0 },
       { x: 10.5, z: 9.5 },
       { x: 7.1, z: 8.4, nextCrosswalkAxis: 'EW' },
       { x: -7.1, z: 8.4 },
       { x: -10.5, z: 9.5 },
-      { x: -44.0, z: 9.5, poiKind: 'shop', poiLookYaw: 0 },
-      { x: -44.0, z: 7.3 },
+      { x: -28.0, z: 9.5, poiKind: 'shop', poiLookYaw: 0 },
+      { x: -42.0, z: 9.5, poiKind: 'shop', poiLookYaw: 0 },
+      { x: -42.0, z: 7.3 },
       { x: -10.5, z: 7.3 },
       { x: -7.1, z: 8.4, nextCrosswalkAxis: 'EW' },
       { x: 7.1, z: 8.4 },
       { x: 10.5, z: 7.3 },
-      { x: 44.0, z: 7.3 },
+      { x: 38.0, z: 7.3 },
     ],
   },
   {
-    // 9. PHASE 5-F2: さくら中央公園の噴水＆ベンチ周辺をゆったり散策する歩行者
-    id: 'ped_park_stroll',
-    walkSpeedMs: 1.12,
-    heightMeters: 1.68,
-    tintHex: 0xe6f0ea,
+    id: 'cit_shopper_03',
+    role: 'shopper',
+    zone: 'east_street',
+    nightActive: true,
+    walkSpeedMs: 1.15,
+    heightMeters: 1.60,
+    tintHex: 0xffffff,
+    startWaypointIndex: 0,
+    animPhaseOffsetSec: 0.88,
+    waypoints: [
+      { x: 191.1, z: -56.0, poiKind: 'shop', poiLookYaw: -Math.PI / 2 },
+      { x: 191.1, z: -34.0, poiKind: 'shop', poiLookYaw: -Math.PI / 2 },
+      { x: 191.1, z: -12.0, poiKind: 'shop', poiLookYaw: -Math.PI / 2 },
+      { x: 191.1, z: 12.0, poiKind: 'shop', poiLookYaw: -Math.PI / 2 },
+      { x: 193.5, z: 18.0, poiKind: 'shop', poiLookYaw: Math.PI / 2 },
+      { x: 193.5, z: -6.0, poiKind: 'shop', poiLookYaw: Math.PI / 2 },
+      { x: 193.5, z: -30.0, poiKind: 'shop', poiLookYaw: Math.PI / 2 },
+      { x: 193.5, z: -56.0 },
+    ],
+  },
+  {
+    id: 'cit_shopper_04',
+    role: 'shopper',
+    zone: 'east_street',
+    nightActive: true,
+    walkSpeedMs: 1.20,
+    heightMeters: 1.75,
+    tintHex: 0xffffff,
+    startWaypointIndex: 3,
+    animPhaseOffsetSec: 0.14,
+    waypoints: [
+      { x: 193.4, z: 22.0, poiKind: 'shop', poiLookYaw: Math.PI / 2 },
+      { x: 193.4, z: 2.0, poiKind: 'shop', poiLookYaw: Math.PI / 2 },
+      { x: 193.4, z: -22.0, poiKind: 'shop', poiLookYaw: Math.PI / 2 },
+      { x: 193.4, z: -48.0, poiKind: 'shop', poiLookYaw: Math.PI / 2 },
+      { x: 191.2, z: -48.0 },
+      { x: 191.2, z: -18.0, poiKind: 'shop', poiLookYaw: -Math.PI / 2 },
+      { x: 191.2, z: 8.0, poiKind: 'shop', poiLookYaw: -Math.PI / 2 },
+      { x: 191.2, z: 22.0 },
+    ],
+  },
+  {
+    id: 'cit_shopper_05',
+    role: 'shopper',
+    zone: 'central',
+    nightActive: true,
+    walkSpeedMs: 1.14,
+    heightMeters: 1.62,
+    tintHex: 0xffffff,
+    startWaypointIndex: 0,
+    animPhaseOffsetSec: 1.22,
+    waypoints: [
+      { x: -9.4, z: -26.0, poiKind: 'shop', poiLookYaw: -Math.PI / 2 },
+      { x: -9.4, z: -14.0, poiKind: 'vending', poiLookYaw: -Math.PI / 2 },
+      { x: -9.4, z: -9.4 },
+      { x: -24.0, z: -9.4, poiKind: 'shop', poiLookYaw: Math.PI },
+      { x: -24.0, z: -7.4 },
+      { x: -7.4, z: -7.4 },
+      { x: -7.4, z: -26.0 },
+    ],
+  },
+
+  // =========================================================================
+  // 12..16: PARK_VISITOR（公園リラックス 5名：さくら中央公園 噴水・ベンチ・遊具周囲）
+  // =========================================================================
+  {
+    id: 'cit_park_01',
+    role: 'park_visitor',
+    zone: 'park',
+    nightActive: false,
+    walkSpeedMs: 1.06,
+    heightMeters: 1.66,
+    tintHex: 0xffffff,
     startWaypointIndex: 0,
     animPhaseOffsetSec: 0.42,
     waypoints: [
-      { x: 46.8, z: -102.0, poiKind: 'plaza', poiLookYaw: Math.PI / 2 },
+      { x: 46.8, z: -102.0, poiKind: 'scenic', poiLookYaw: Math.PI / 2 },
       { x: 50.2, z: -96.5, poiKind: 'bench', poiLookYaw: Math.PI * 0.25 },
       { x: 59.8, z: -96.5, poiKind: 'bench', poiLookYaw: -Math.PI * 0.25 },
-      { x: 63.4, z: -102.0, poiKind: 'plaza', poiLookYaw: -Math.PI / 2 },
+      { x: 63.4, z: -102.0, poiKind: 'scenic', poiLookYaw: -Math.PI / 2 },
       { x: 59.8, z: -107.6, poiKind: 'bench', poiLookYaw: -Math.PI * 0.75 },
       { x: 50.2, z: -107.6, poiKind: 'bench', poiLookYaw: Math.PI * 0.75 },
     ],
   },
   {
-    // 10. PHASE 5-F2: 中央駅南口ロータリー広場プロムナードを歩く歩行者
-    id: 'ped_station_plaza',
-    walkSpeedMs: 1.26,
-    heightMeters: 1.72,
-    tintHex: 0xe8ebf5,
-    startWaypointIndex: 0,
-    animPhaseOffsetSec: 0.67,
+    id: 'cit_park_02',
+    role: 'park_visitor',
+    zone: 'park',
+    nightActive: false,
+    walkSpeedMs: 1.02,
+    heightMeters: 1.68,
+    tintHex: 0xffffff,
+    startWaypointIndex: 1,
+    animPhaseOffsetSec: 0.95,
     waypoints: [
-      { x: -24.8, z: 93.0, poiKind: 'vending', poiLookYaw: -Math.PI / 2 },
-      { x: -24.8, z: 104.0, poiKind: 'plaza', poiLookYaw: Math.PI / 2 },
-      { x: -24.8, z: 114.5, poiKind: 'bench', poiLookYaw: Math.PI / 2 },
-      { x: -22.2, z: 114.5 },
-      { x: -22.2, z: 104.0, poiKind: 'bench', poiLookYaw: Math.PI / 2 },
-      { x: -22.2, z: 93.0 },
+      { x: 22.0, z: -102.0, poiKind: 'scenic', poiLookYaw: Math.PI / 2 },
+      { x: 42.0, z: -102.0, poiKind: 'bench', poiLookYaw: Math.PI },
+      { x: 47.0, z: -102.0 },
+      { x: 49.5, z: -95.2, poiKind: 'scenic', poiLookYaw: 0.4 },
+      { x: 38.0, z: -95.2, poiKind: 'bench', poiLookYaw: 0 },
+      { x: 22.0, z: -95.2 },
+    ],
+  },
+  {
+    id: 'cit_park_03',
+    role: 'park_visitor',
+    zone: 'park',
+    nightActive: false,
+    walkSpeedMs: 1.08,
+    heightMeters: 1.73,
+    tintHex: 0xffffff,
+    startWaypointIndex: 0,
+    animPhaseOffsetSec: 0.18,
+    waypoints: [
+      { x: 64.0, z: -102.0, poiKind: 'scenic', poiLookYaw: -Math.PI / 2 },
+      { x: 74.0, z: -102.0, poiKind: 'bench', poiLookYaw: 0 },
+      { x: 88.0, z: -102.0, poiKind: 'scenic', poiLookYaw: -Math.PI / 2 },
+      { x: 88.0, z: -92.0 },
+      { x: 68.0, z: -87.5, poiKind: 'bench', poiLookYaw: Math.PI },
+      { x: 63.0, z: -96.5 },
+    ],
+  },
+  {
+    id: 'cit_park_04',
+    role: 'park_visitor',
+    zone: 'park',
+    nightActive: false,
+    walkSpeedMs: 1.04,
+    heightMeters: 1.56,
+    tintHex: 0xffffff,
+    startWaypointIndex: 2,
+    animPhaseOffsetSec: 1.55,
+    waypoints: [
+      { x: 40.0, z: -116.0, poiKind: 'bench', poiLookYaw: 0 },
+      { x: 60.0, z: -117.5, poiKind: 'vending', poiLookYaw: Math.PI },
+      { x: 60.0, z: -108.0, poiKind: 'scenic', poiLookYaw: -Math.PI * 0.7 },
+      { x: 49.5, z: -108.0, poiKind: 'scenic', poiLookYaw: Math.PI * 0.7 },
+      { x: 46.5, z: -115.5 },
+    ],
+  },
+  {
+    id: 'cit_park_05',
+    role: 'park_visitor',
+    zone: 'park',
+    nightActive: true,
+    walkSpeedMs: 1.12,
+    heightMeters: 1.73,
+    tintHex: 0xffffff,
+    startWaypointIndex: 0,
+    animPhaseOffsetSec: 0.77,
+    waypoints: [
+      { x: 18.0, z: -95.5, poiKind: 'vending', poiLookYaw: -Math.PI / 2 },
+      { x: 24.0, z: -87.5, poiKind: 'scenic', poiLookYaw: Math.PI * 0.3 },
+      { x: 54.0, z: -87.5, poiKind: 'scenic', poiLookYaw: Math.PI },
+      { x: 54.0, z: -95.0, poiKind: 'bench', poiLookYaw: Math.PI },
+      { x: 30.0, z: -95.0 },
+    ],
+  },
+
+  // =========================================================================
+  // 17..20: CALLER（スマホ通話・待ち合わせ 4名：駅前広場・中央交差点・大通り脇）
+  // =========================================================================
+  {
+    id: 'cit_caller_01',
+    role: 'caller',
+    zone: 'central',
+    nightActive: true,
+    walkSpeedMs: 1.14,
+    heightMeters: 1.65,
+    tintHex: 0xffffff,
+    startWaypointIndex: 0,
+    animPhaseOffsetSec: 0.30,
+    waypoints: [
+      { x: -9.3, z: 9.3, poiKind: 'meeting', poiLookYaw: Math.PI * 0.25 },
+      { x: -8.4, z: 7.1, nextCrosswalkAxis: 'NS' },
+      { x: -8.4, z: -7.1 },
+      { x: -9.3, z: -9.3, poiKind: 'meeting', poiLookYaw: Math.PI * 0.75 },
+      { x: -7.1, z: -8.4, nextCrosswalkAxis: 'EW' },
+      { x: 7.1, z: -8.4 },
+      { x: 9.3, z: -9.3, poiKind: 'meeting', poiLookYaw: -Math.PI * 0.75 },
+      { x: 8.4, z: -7.1, nextCrosswalkAxis: 'NS' },
+      { x: 8.4, z: 7.1 },
+      { x: 9.3, z: 9.3, poiKind: 'meeting', poiLookYaw: -Math.PI * 0.25 },
+      { x: 7.1, z: 8.4, nextCrosswalkAxis: 'EW' },
+      { x: -7.1, z: 8.4 },
+    ],
+  },
+  {
+    id: 'cit_caller_02',
+    role: 'caller',
+    zone: 'station',
+    nightActive: true,
+    walkSpeedMs: 1.16,
+    heightMeters: 1.81,
+    tintHex: 0xffffff,
+    startWaypointIndex: 0,
+    animPhaseOffsetSec: 0.65,
+    waypoints: [
+      { x: -24.6, z: 98.0, poiKind: 'meeting', poiLookYaw: Math.PI / 2 },
+      { x: -24.6, z: 109.0, poiKind: 'meeting', poiLookYaw: Math.PI / 2 },
+      { x: -22.2, z: 113.0, poiKind: 'plaza', poiLookYaw: Math.PI * 0.4 },
+      { x: -22.2, z: 94.0, poiKind: 'meeting', poiLookYaw: Math.PI * 0.6 },
+    ],
+  },
+  {
+    id: 'cit_caller_03',
+    role: 'caller',
+    zone: 'central',
+    nightActive: true,
+    walkSpeedMs: 1.12,
+    heightMeters: 1.59,
+    tintHex: 0xffffff,
+    startWaypointIndex: 4,
+    animPhaseOffsetSec: 1.12,
+    waypoints: [
+      { x: 9.3, z: 9.3, poiKind: 'meeting', poiLookYaw: -Math.PI * 0.25 },
+      { x: 8.4, z: 7.1, nextCrosswalkAxis: 'NS' },
+      { x: 8.4, z: -7.1 },
+      { x: 9.3, z: -9.3, poiKind: 'meeting', poiLookYaw: -Math.PI * 0.75 },
+      { x: 7.1, z: -8.4, nextCrosswalkAxis: 'EW' },
+      { x: -7.1, z: -8.4 },
+      { x: -9.3, z: -9.3, poiKind: 'meeting', poiLookYaw: Math.PI * 0.75 },
+      { x: -8.4, z: -7.1, nextCrosswalkAxis: 'NS' },
+      { x: -8.4, z: 7.1 },
+      { x: -9.3, z: 9.3, poiKind: 'meeting', poiLookYaw: Math.PI * 0.25 },
+      { x: -7.1, z: 8.4, nextCrosswalkAxis: 'EW' },
+      { x: 7.1, z: 8.4 },
+    ],
+  },
+  {
+    id: 'cit_caller_04',
+    role: 'caller',
+    zone: 'station',
+    nightActive: true,
+    walkSpeedMs: 1.18,
+    heightMeters: 1.68,
+    tintHex: 0xffffff,
+    startWaypointIndex: 1,
+    animPhaseOffsetSec: 0.44,
+    waypoints: [
+      { x: 24.4, z: 92.0, poiKind: 'meeting', poiLookYaw: -Math.PI / 2 },
+      { x: 24.4, z: 106.0, poiKind: 'meeting', poiLookYaw: -Math.PI / 2 },
+      { x: 22.2, z: 112.0, poiKind: 'plaza', poiLookYaw: -Math.PI * 0.45 },
+      { x: 22.2, z: 92.0 },
+    ],
+  },
+
+  // =========================================================================
+  // 21..24: JOGGER（ジョガー・散歩 4名：公園外周・広い大通り・外周歩道）
+  // =========================================================================
+  {
+    id: 'cit_jogger_01',
+    role: 'jogger',
+    zone: 'park',
+    nightActive: false,
+    walkSpeedMs: 1.25,
+    jogSpeedMs: 2.68,
+    heightMeters: 1.71,
+    tintHex: 0xffffff,
+    startWaypointIndex: 0,
+    animPhaseOffsetSec: 0.15,
+    waypoints: [
+      { x: 18.5, z: -86.5, poiKind: 'cooldown', poiLookYaw: Math.PI / 2 },
+      { x: 55.0, z: -86.5 },
+      { x: 92.5, z: -86.5, poiKind: 'cooldown', poiLookYaw: Math.PI },
+      { x: 92.5, z: -117.5 },
+      { x: 55.0, z: -117.5, poiKind: 'cooldown', poiLookYaw: 0 },
+      { x: 18.5, z: -117.5 },
+    ],
+  },
+  {
+    id: 'cit_jogger_02',
+    role: 'jogger',
+    zone: 'central',
+    nightActive: true,
+    walkSpeedMs: 1.28,
+    jogSpeedMs: 2.75,
+    heightMeters: 1.83,
+    tintHex: 0xffffff,
+    startWaypointIndex: 0,
+    animPhaseOffsetSec: 0.52,
+    waypoints: [
+      { x: -64.0, z: 8.6, poiKind: 'cooldown', poiLookYaw: Math.PI / 2 },
+      { x: -10.5, z: 8.6 },
+      { x: -7.1, z: 8.4, nextCrosswalkAxis: 'EW' },
+      { x: 7.1, z: 8.4 },
+      { x: 10.5, z: 8.6 },
+      { x: 64.0, z: 8.6, poiKind: 'cooldown', poiLookYaw: -Math.PI / 2 },
+      { x: 64.0, z: 7.3 },
+      { x: 10.5, z: 7.3 },
+      { x: 7.1, z: 8.4, nextCrosswalkAxis: 'EW' },
+      { x: -7.1, z: 8.4 },
+      { x: -10.5, z: 7.3 },
+      { x: -64.0, z: 7.3 },
+    ],
+  },
+  {
+    id: 'cit_jogger_03',
+    role: 'jogger',
+    zone: 'central',
+    nightActive: true,
+    walkSpeedMs: 1.22,
+    jogSpeedMs: 2.52,
+    heightMeters: 1.61,
+    tintHex: 0xffffff,
+    startWaypointIndex: 2,
+    animPhaseOffsetSec: 0.89,
+    waypoints: [
+      { x: -8.6, z: -64.0, poiKind: 'cooldown', poiLookYaw: 0 },
+      { x: -8.6, z: -10.5 },
+      { x: -8.4, z: -7.1, nextCrosswalkAxis: 'NS' },
+      { x: -8.4, z: 7.1 },
+      { x: -8.6, z: 10.5 },
+      { x: -8.6, z: 62.0, poiKind: 'cooldown', poiLookYaw: Math.PI },
+      { x: -7.3, z: 62.0 },
+      { x: -7.3, z: 10.5 },
+      { x: -8.4, z: 7.1, nextCrosswalkAxis: 'NS' },
+      { x: -8.4, z: -7.1 },
+      { x: -7.3, z: -10.5 },
+      { x: -7.3, z: -64.0 },
+    ],
+  },
+  {
+    id: 'cit_jogger_04',
+    role: 'jogger',
+    zone: 'park',
+    nightActive: false,
+    walkSpeedMs: 1.24,
+    jogSpeedMs: 2.60,
+    heightMeters: 1.66,
+    tintHex: 0xffffff,
+    startWaypointIndex: 3,
+    animPhaseOffsetSec: 1.33,
+    waypoints: [
+      { x: 92.5, z: -117.5, poiKind: 'cooldown', poiLookYaw: -Math.PI / 2 },
+      { x: 55.0, z: -117.5 },
+      { x: 18.5, z: -117.5, poiKind: 'cooldown', poiLookYaw: 0 },
+      { x: 18.5, z: -86.5 },
+      { x: 55.0, z: -86.5, poiKind: 'cooldown', poiLookYaw: Math.PI },
+      { x: 92.5, z: -86.5 },
+    ],
+  },
+
+  // =========================================================================
+  // 25..28: RESIDENT（住宅街の住人 4名：西新都心・中央住宅街区・東商店街連絡通り）
+  // =========================================================================
+  {
+    id: 'cit_resident_01',
+    role: 'resident',
+    zone: 'central',
+    nightActive: false,
+    walkSpeedMs: 1.16,
+    heightMeters: 1.66,
+    tintHex: 0xffffff,
+    startWaypointIndex: 0,
+    animPhaseOffsetSec: 0.40,
+    waypoints: [
+      { x: -9.5, z: 54.0 },
+      { x: -9.5, z: 26.0, poiKind: 'vending', poiLookYaw: -Math.PI / 2 },
+      { x: -9.5, z: 9.5 },
+      { x: -30.0, z: 9.5, poiKind: 'shop', poiLookYaw: 0 },
+      { x: -30.0, z: 7.3 },
+      { x: -7.3, z: 7.3 },
+      { x: -7.3, z: 54.0 },
+    ],
+  },
+  {
+    id: 'cit_resident_02',
+    role: 'resident',
+    zone: 'central',
+    nightActive: true,
+    walkSpeedMs: 1.18,
+    heightMeters: 1.69,
+    tintHex: 0xffffff,
+    startWaypointIndex: 1,
+    animPhaseOffsetSec: 0.78,
+    waypoints: [
+      { x: 9.5, z: -56.0, poiKind: 'vending', poiLookYaw: Math.PI / 2 },
+      { x: 9.5, z: -26.0, poiKind: 'shop', poiLookYaw: Math.PI / 2 },
+      { x: 9.5, z: -9.5 },
+      { x: 34.0, z: -9.5, poiKind: 'shop', poiLookYaw: Math.PI },
+      { x: 34.0, z: -7.3 },
+      { x: 7.3, z: -7.3 },
+      { x: 7.3, z: -56.0 },
+    ],
+  },
+  {
+    id: 'cit_resident_03',
+    role: 'resident',
+    zone: 'west_town',
+    nightActive: false,
+    walkSpeedMs: 1.15,
+    heightMeters: 1.57,
+    tintHex: 0xffffff,
+    startWaypointIndex: 0,
+    animPhaseOffsetSec: 0.25,
+    waypoints: [
+      { x: -168.0, z: 8.8, poiKind: 'scenic', poiLookYaw: Math.PI },
+      { x: -206.0, z: 8.8, poiKind: 'shop', poiLookYaw: 0 },
+      { x: -242.0, z: 8.8 },
+      { x: -242.0, z: -8.8, poiKind: 'shop', poiLookYaw: Math.PI },
+      { x: -196.0, z: -8.8 },
+      { x: -168.0, z: -8.8 },
+    ],
+  },
+  {
+    id: 'cit_resident_04',
+    role: 'resident',
+    zone: 'east_street',
+    nightActive: true,
+    walkSpeedMs: 1.14,
+    heightMeters: 1.71,
+    tintHex: 0xffffff,
+    startWaypointIndex: 1,
+    animPhaseOffsetSec: 1.08,
+    waypoints: [
+      { x: 161.5, z: -54.0 },
+      { x: 161.5, z: -18.0, poiKind: 'scenic', poiLookYaw: Math.PI / 2 },
+      { x: 161.5, z: 18.0 },
+      { x: 161.5, z: 0.0 },
+      { x: 176.0, z: 2.2, poiKind: 'shop', poiLookYaw: 0 },
+      { x: 176.0, z: -2.2 },
+      { x: 161.5, z: -2.2 },
     ],
   },
 ];

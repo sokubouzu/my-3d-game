@@ -21,6 +21,8 @@ export interface LoadedPlayerModel {
   mixer: THREE.AnimationMixer;
   /** クリップ名 -> AnimationAction マップ */
   actions: Map<string, THREE.AnimationAction>;
+  /** PHASE 5-NPC1: リアル3D NPC / 警察SWAT へ安全リターゲット共有するための生 AnimationClip 配列 */
+  rawClips: readonly THREE.AnimationClip[];
   /** 読み込み時のメタ情報 */
   info: PlayerModelInfo;
   /** GPU リソース解放 */
@@ -238,6 +240,7 @@ export async function loadPlayerModel(
     model,
     mixer,
     actions,
+    rawClips: gltf.animations,
     info: {
       heightMeters: Number(normalizedSize.y.toFixed(3)),
       jointCount,

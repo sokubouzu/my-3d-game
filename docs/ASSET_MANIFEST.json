@@ -1,14 +1,14 @@
 {
-  "schemaVersion": "1.31.0",
-  "taskId": "5-FIX5c",
+  "schemaVersion": "1.32.0",
+  "taskId": "5-NPC1",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
-    "totalAssets": 66,
-    "approvedCount": 43,
+    "totalAssets": 73,
+    "approvedCount": 50,
     "holdCount": 23,
     "dracoCompressedCount": 25,
     "byCategory": {
-      "characters": 1,
+      "characters": 8,
       "buildings": 29,
       "vehicles": 13,
       "props": 15,
@@ -43,7 +43,7 @@
         "baseColorPx": 1024,
         "normalMapPx": 512,
         "roughnessMapPx": 512,
-        "estimatedVramMB": 8.0
+        "estimatedVramMB": 8
       },
       "estimatedNetVramIncreaseMB": 24.3
     },
@@ -59,7 +59,7 @@
       "totalReplacedTriangles": 70030,
       "targetHeightMeters": 1.85,
       "castShadow": false,
-      "estimatedNetVramIncreaseMB": 0.0
+      "estimatedNetVramIncreaseMB": 0
     },
     "g3aWestNewTown": {
       "sourceGlbPath": "public/assets/buildings/ccity_building_set_1.glb",
@@ -79,7 +79,7 @@
         "512x512"
       ],
       "originalEstimatedVramMB": 40.99,
-      "optimizedEstimatedVramMB": 13.0,
+      "optimizedEstimatedVramMB": 13,
       "vramReductionPercent": -68.3,
       "extensionsUsed": [
         "KHR_draco_mesh_compression"
@@ -87,31 +87,31 @@
       "extMeshGpuInstancingRemoved": true,
       "normalizedScaleCmToM": 0.01,
       "worldPlacement": {
-        "originX": -552.0,
-        "originY": 0.0,
+        "originX": -552,
+        "originY": 0,
         "originZ": -71.5,
         "rotationY": 3.141593,
         "worldBoundsXZ": {
-          "minX": -724.0,
-          "maxX": -166.0,
-          "minZ": -81.0,
-          "maxZ": 153.0
+          "minX": -724,
+          "maxX": -166,
+          "minZ": -81,
+          "maxZ": 153
         },
         "connectorRoad": {
           "fromOuterRingWestJunction": [
-            -134.0,
-            0.0
+            -134,
+            0
           ],
           "connectorSpanX": [
-            -142.0,
-            -166.0
+            -142,
+            -166
           ],
-          "avenueCenterZ": 0.0,
-          "avenueWidthMeters": 15.0
+          "avenueCenterZ": 0,
+          "avenueWidthMeters": 15
         },
         "relocatedWestSkylineXZ": [
-          -782.0,
-          36.0
+          -782,
+          36
         ]
       },
       "castShadow": false
@@ -134,7 +134,7 @@
         "512x512"
       ],
       "originalEstimatedVramMB": 87.98,
-      "optimizedEstimatedVramMB": 18.0,
+      "optimizedEstimatedVramMB": 18,
       "vramReductionPercent": -79.5,
       "extensionsUsed": [
         "KHR_materials_specular"
@@ -144,26 +144,26 @@
       "normalizedScale": 1.65,
       "streetSurfaceY": 0.004,
       "worldPlacement": {
-        "originX": 192.0,
-        "originY": 0.0,
+        "originX": 192,
+        "originY": 0,
         "originZ": -4.31,
-        "rotationY": 0.0,
+        "rotationY": 0,
         "worldBoundsXZ": {
-          "minX": 165.0,
-          "maxX": 231.0,
-          "minZ": -91.0,
-          "maxZ": 50.0
+          "minX": 165,
+          "maxX": 231,
+          "minZ": -91,
+          "maxZ": 50
         },
         "connectorRoad": {
           "fromOuterRingEastJunction": [
-            134.0,
-            0.0
+            134,
+            0
           ],
           "connectorSpanX": [
-            142.0,
+            142,
             171.6
           ],
-          "connectorCenterZ": 0.0,
+          "connectorCenterZ": 0,
           "westEntranceWidthMeters": 8.35,
           "mainStreetCenterX": 192.33,
           "mainStreetWidthMeters": 5.97,
@@ -172,8 +172,8 @@
           "southCrossZ": 27.69
         },
         "relocatedEastSkylineXZ": [
-          304.0,
-          -18.0
+          304,
+          -18
         ]
       },
       "colliders": {
@@ -199,7 +199,7 @@
       },
       "castShadow": false,
       "sharedSirenPointLightCount": 1,
-      "estimatedNetGlbVramIncreaseMB": 0.0
+      "estimatedNetGlbVramIncreaseMB": 0
     },
     "arrestCinematic5C2": {
       "sharedOfficerGlbPath": "public/assets/pedestrians/suit_male.glb",
@@ -217,7 +217,7 @@
         "playCarDoorClose",
         "playPoliceDeparture"
       ],
-      "estimatedNetGlbVramIncreaseMB": 0.0
+      "estimatedNetGlbVramIncreaseMB": 0
     },
     "bicycleAndFountain5F1": {
       "bicycle": {
@@ -239,7 +239,7 @@
           "height": 1.138,
           "length": 1.76
         },
-        "groundedMinY": 0.0,
+        "groundedMinY": 0,
         "textureCount": 2,
         "maxTexturePx": 128,
         "estimatedVramMB": 0.01,
@@ -257,13 +257,19 @@
           {
             "id": "veh_retro_bicycle_park",
             "location": "さくら中央公園 噴水広場西側",
-            "positionXZ": [46.8, -100.3],
+            "positionXZ": [
+              46.8,
+              -100.3
+            ],
             "rotationY": 1.382
           },
           {
             "id": "veh_retro_bicycle_station",
             "location": "中央駅南口ロータリー広場西側",
-            "positionXZ": [-25.8, 100.6],
+            "positionXZ": [
+              -25.8,
+              100.6
+            ],
             "rotationY": 0.377
           }
         ]
@@ -274,8 +280,15 @@
       },
       "parkFountain": {
         "module": "src/world/parkFountain.ts",
-        "positionXZ": [55.0, -102.0],
-        "colliderSizeMeters": [5.6, 2.85, 5.6],
+        "positionXZ": [
+          55,
+          -102
+        ],
+        "colliderSizeMeters": [
+          5.6,
+          2.85,
+          5.6
+        ],
         "architecture": "多段石造ボウル（LatheGeometry 縁モールディング・段差台座・外周装飾ピラスター8基 InstancedMesh・青銅風トップフィニアル＆ノズル8基）",
         "maxTexturePx": 512,
         "waterMaterial": "MeshPhysicalMaterial (IOR 1.333, clearcoat 1.0, opacity 0.72, envMapIntensity 1.85, 2層反対方向UVスクロール512pxシームレス法線マップ, 水底モザイク透け感＋コースティクス＋着水波紋リング)",
@@ -293,7 +306,7 @@
         "sourceAudit": "0 skins / 0 animations / 29,624 verts / 52,847 tris / KHR_materials_pbrSpecularGlossiness in extensionsRequired (Three.js 0.170 GLTFLoader incompatible)",
         "originalFileSizeBytes": 3222888,
         "optimizedFileSizeBytes": 1644736,
-        "fileSizeReductionPercent": -49.0,
+        "fileSizeReductionPercent": -49,
         "standardPbrConverted": true,
         "extensionsRequiredRemoved": true,
         "normalizedDimensionsMeters": {
@@ -301,7 +314,7 @@
           "height": 0.68,
           "length": 1.239
         },
-        "groundedMinY": 0.0,
+        "groundedMinY": 0,
         "animationMethod": "GPU vertex-shader procedural quadruped rig (onBeforeCompile) + autonomous walk/sniff/sit/yield/happy state machine",
         "instances": 3,
         "sharedGeometryAndTextures": true,
@@ -313,7 +326,10 @@
       "naturalPedestrians": {
         "totalCount": 10,
         "sharedTemplatesCount": 8,
-        "addedRoutes": ["ped_park_stroll", "ped_station_plaza"],
+        "addedRoutes": [
+          "ped_park_stroll",
+          "ped_station_plaza"
+        ],
         "behaviors": [
           "crosswalk left-right look before crossing & at red lights",
           "shop/bench/vending linger with smartphone prop or gaze",
@@ -327,7 +343,13 @@
         "skyBirdsDrawCalls": 1,
         "parkAndPlazaPigeonsCount": 12,
         "pigeonsDrawCalls": 1,
-        "pigeonFlushTriggers": ["player approach", "vehicle approach", "car horn", "bicycle bell", "crash/explosion"],
+        "pigeonFlushTriggers": [
+          "player approach",
+          "vehicle approach",
+          "car horn",
+          "bicycle bell",
+          "crash/explosion"
+        ],
         "timeOfDayAudio": {
           "day": "procedural small-bird chirps (more lively near park)",
           "sunset": "procedural FM + dual-formant crow cawing ('カー、カー')",
@@ -356,35 +378,55 @@
           "resolution": "512x512",
           "format": "RGBA8",
           "estimatedVramWithMipmapsMB": 1.333,
-          "sharedBy": ["westNewTown", "cityBuilder", "environment(curb)", "expandedWorld(parkPath,plazaTile,outskirts)"]
+          "sharedBy": [
+            "westNewTown",
+            "cityBuilder",
+            "environment(curb)",
+            "expandedWorld(parkPath,plazaTile,outskirts)"
+          ]
         },
         {
           "name": "groundSurfaceRoughnessMap",
           "resolution": "512x512",
           "format": "RG8 (WebGL2)",
           "estimatedVramWithMipmapsMB": 0.667,
-          "sharedBy": ["environment(curb)", "expandedWorld(parkPath,plazaTile,outskirts)"]
+          "sharedBy": [
+            "environment(curb)",
+            "expandedWorld(parkPath,plazaTile,outskirts)"
+          ]
         },
         {
           "name": "curbColorMap",
           "resolution": "512x128",
           "format": "RGBA8",
           "estimatedVramWithMipmapsMB": 0.333,
-          "sharedBy": ["environment(curbMaterial)"]
+          "sharedBy": [
+            "environment(curbMaterial)"
+          ]
         },
         {
           "name": "roadMarkingMap",
           "resolution": "256x256",
           "format": "RGBA8",
           "estimatedVramWithMipmapsMB": 0.333,
-          "sharedBy": ["environment", "expandedWorld", "westNewTown", "eastJapanStreet"]
+          "sharedBy": [
+            "environment",
+            "expandedWorld",
+            "westNewTown",
+            "eastJapanStreet"
+          ]
         },
         {
           "name": "roadMarkingRoughnessMap",
           "resolution": "256x256",
           "format": "RG8 (WebGL2)",
           "estimatedVramWithMipmapsMB": 0.167,
-          "sharedBy": ["environment", "expandedWorld", "westNewTown", "eastJapanStreet"]
+          "sharedBy": [
+            "environment",
+            "expandedWorld",
+            "westNewTown",
+            "eastJapanStreet"
+          ]
         }
       ],
       "estimatedNetVramBaseMB": 2.125,
@@ -471,35 +513,59 @@
           "resolution": "512x512",
           "format": "RGBA8 CanvasTexture",
           "estimatedVramWithMipmapsMB": 1.333,
-          "sharedBy": ["streetLights", "trafficLights", "guardrailPosts", "roadSigns", "shopSigns"]
+          "sharedBy": [
+            "streetLights",
+            "trafficLights",
+            "guardrailPosts",
+            "roadSigns",
+            "shopSigns"
+          ]
         },
         {
           "name": "galvanizedMetalRoughnessMap",
           "resolution": "512x512",
           "format": "RG8 (WebGL2)",
           "estimatedVramWithMipmapsMB": 0.667,
-          "sharedBy": ["streetLights", "trafficLights", "guardrailPosts", "roadSigns", "shopSigns"]
+          "sharedBy": [
+            "streetLights",
+            "trafficLights",
+            "guardrailPosts",
+            "roadSigns",
+            "shopSigns"
+          ]
         },
         {
           "name": "guardrailWaveColorMap",
           "resolution": "512x128",
           "format": "RGBA8 CanvasTexture",
           "estimatedVramWithMipmapsMB": 0.333,
-          "sharedBy": ["japaneseProps", "westNewTown", "eastJapanStreet"]
+          "sharedBy": [
+            "japaneseProps",
+            "westNewTown",
+            "eastJapanStreet"
+          ]
         },
         {
           "name": "guardrailWaveNormalMap",
           "resolution": "512x64",
           "format": "RGBA8 CanvasTexture",
           "estimatedVramWithMipmapsMB": 0.167,
-          "sharedBy": ["japaneseProps", "westNewTown", "eastJapanStreet"]
+          "sharedBy": [
+            "japaneseProps",
+            "westNewTown",
+            "eastJapanStreet"
+          ]
         },
         {
           "name": "guardrailWaveRoughnessMap",
           "resolution": "512x64",
           "format": "RG8 (WebGL2)",
           "estimatedVramWithMipmapsMB": 0.083,
-          "sharedBy": ["japaneseProps", "westNewTown", "eastJapanStreet"]
+          "sharedBy": [
+            "japaneseProps",
+            "westNewTown",
+            "eastJapanStreet"
+          ]
         },
         {
           "name": "trafficSignalAndStreetLampMaps",
@@ -549,10 +615,34 @@
     },
     "plazaPark5G4d": {
       "module": "src/world/plazaParkStructures.ts",
-      "structures": ["stationEntranceCanopy x1", "clockTower x1", "busShelter x2", "classicalGlobeLamp x14", "parkFence x8 segments", "stainlessBollard x20"],
-      "textures": {"concourseGlassColor": "512x512", "concourseRoughness": "256x128", "concourseEmissive": "256x128", "stationSign": "512x128", "clockFace": "256x256", "busTimetableAtlas": "512x512", "bollardHairline": "256x512"},
-      "sharedPbrReused": ["archConcreteNormalMap", "groundSurfaceRoughnessMap", "curbColorMap", "galvanizedMetal*"],
-      "drawCalls": {"before": 44, "after": 20, "delta": -24},
+      "structures": [
+        "stationEntranceCanopy x1",
+        "clockTower x1",
+        "busShelter x2",
+        "classicalGlobeLamp x14",
+        "parkFence x8 segments",
+        "stainlessBollard x20"
+      ],
+      "textures": {
+        "concourseGlassColor": "512x512",
+        "concourseRoughness": "256x128",
+        "concourseEmissive": "256x128",
+        "stationSign": "512x128",
+        "clockFace": "256x256",
+        "busTimetableAtlas": "512x512",
+        "bollardHairline": "256x512"
+      },
+      "sharedPbrReused": [
+        "archConcreteNormalMap",
+        "groundSurfaceRoughnessMap",
+        "curbColorMap",
+        "galvanizedMetal*"
+      ],
+      "drawCalls": {
+        "before": 44,
+        "after": 20,
+        "delta": -24
+      },
       "castShadowAdded": 0,
       "collidersChanged": 0,
       "netVramMB": 2.8,
@@ -581,7 +671,7 @@
         "parkWalkwayStoneEdging": {
           "segments": 32,
           "instances": 236,
-          "totalLengthMeters": 475.0,
+          "totalLengthMeters": 475,
           "drawCalls": 1,
           "placement": "Straight lawn-to-walkway borders in Sakura Central Park (baseY=0.004, topY=0.056, polygonOffset -1/-1, WeatherController wettable, zero colliders)"
         },
@@ -600,9 +690,12 @@
           "name": "livingPropsSharedAtlas",
           "resolution": "512x512",
           "format": "RGBA8 CanvasTexture",
-          "estimatedVramBaseMB": 1.0,
+          "estimatedVramBaseMB": 1,
           "estimatedVramWithMipmapsMB": 1.333,
-          "sharedBy": ["acOutdoorUnits", "vendingRecycleBins"]
+          "sharedBy": [
+            "acOutdoorUnits",
+            "vendingRecycleBins"
+          ]
         },
         {
           "name": "shotengaiWashiLanternMap",
@@ -610,7 +703,10 @@
           "format": "RGBA8 CanvasTexture",
           "estimatedVramBaseMB": 0.25,
           "estimatedVramWithMipmapsMB": 0.333,
-          "sharedBy": ["ShotengaiRedLanterns (map+emissiveMap)", "ShotengaiWarmLanterns (map+emissiveMap)"]
+          "sharedBy": [
+            "ShotengaiRedLanterns (map+emissiveMap)",
+            "ShotengaiWarmLanterns (map+emissiveMap)"
+          ]
         }
       ],
       "sharedPbrReused": [
@@ -659,9 +755,12 @@
           "name": "buildingWindowEmissiveMap",
           "resolution": "512x512",
           "format": "RGBA8 CanvasTexture",
-          "estimatedVramBaseMB": 1.0,
+          "estimatedVramBaseMB": 1,
           "estimatedVramWithMipmapsMB": 1.333,
-          "sharedBy": ["G2HorizonSkyline facades", "EastJapanStreet enclosed buildings"]
+          "sharedBy": [
+            "G2HorizonSkyline facades",
+            "EastJapanStreet enclosed buildings"
+          ]
         },
         {
           "name": "nightStarSpriteTexture",
@@ -669,7 +768,9 @@
           "format": "RGBA8 CanvasTexture",
           "estimatedVramBaseMB": 0.016,
           "estimatedVramWithMipmapsMB": 0.021,
-          "sharedBy": ["TimeOfDayStarField (THREE.Points)"]
+          "sharedBy": [
+            "TimeOfDayStarField (THREE.Points)"
+          ]
         }
       ],
       "drawCallsDelta": "0 DC (day/cloudy/rain/fog), +1 DC (clear night starfield)",
@@ -705,7 +806,10 @@
             "flatPerInstance": 5,
             "slopesPerInstance": 5,
             "totalSurfaces": 20,
-            "worldYRangeMeters": [0.126, 1.341],
+            "worldYRangeMeters": [
+              0.126,
+              1.341
+            ],
             "extraUpdates": "Opened recessed front door porch alcove (Puerta Z=256), added front planter Maceta OBB, added 2 vehicleOnly stair-entry guards per instance"
           },
           {
@@ -714,7 +818,10 @@
             "flatPerInstance": 4,
             "slopesPerInstance": 0,
             "totalSurfaces": 8,
-            "worldYRangeMeters": [0.02, 0.368]
+            "worldYRangeMeters": [
+              0.02,
+              0.368
+            ]
           },
           {
             "assetId": "japanese_house",
@@ -722,7 +829,10 @@
             "flatPerInstance": 1,
             "slopesPerInstance": 0,
             "totalSurfaces": 6,
-            "worldYRangeMeters": [0.078, 0.196]
+            "worldYRangeMeters": [
+              0.078,
+              0.196
+            ]
           },
           {
             "assetId": "japanese_restaurant_inakaya",
@@ -730,7 +840,10 @@
             "flatPerInstance": 1,
             "slopesPerInstance": 0,
             "totalSurfaces": 2,
-            "worldYRangeMeters": [0.166, 0.286]
+            "worldYRangeMeters": [
+              0.166,
+              0.286
+            ]
           },
           {
             "assetId": "dae_final_assignment_milestone_house",
@@ -764,14 +877,29 @@
             "location": "Two-Legged Facade Shop Signs (japaneseProps.ts)",
             "before": "4 merged wall OBBs (4.4m x 0.36m x 3.9m) blocking open ground between legs",
             "after": "8 individual leg OBBs (0.30m x 0.30m, radius 0.15m)",
-            "centerSpacingMeters": 4.0,
+            "centerSpacingMeters": 4,
             "clearPassableWidthMeters": 3.7
           }
         ],
         "tightenedOversizedPoles": [
-          { "location": "East Japan Street connector lamps (eastJapanStreet.ts)", "count": 2, "beforeM": 0.52, "afterM": 0.28 },
-          { "location": "West New Town signal & avenue lamp poles (westNewTown.ts)", "count": 33, "beforeM": 0.56, "afterM": 0.36 },
-          { "location": "G2 double street lamps (g2GlbEnhancements.ts)", "count": 4, "beforeM": 0.7, "afterM": 0.38 }
+          {
+            "location": "East Japan Street connector lamps (eastJapanStreet.ts)",
+            "count": 2,
+            "beforeM": 0.52,
+            "afterM": 0.28
+          },
+          {
+            "location": "West New Town signal & avenue lamp poles (westNewTown.ts)",
+            "count": 33,
+            "beforeM": 0.56,
+            "afterM": 0.36
+          },
+          {
+            "location": "G2 double street lamps (g2GlbEnhancements.ts)",
+            "count": 4,
+            "beforeM": 0.7,
+            "afterM": 0.38
+          }
         ],
         "preservedSolidBarriers": [
           "Continuous W-beam guardrails (131 runs)",
@@ -780,8 +908,8 @@
       },
       "drawCallsDelta": 0,
       "castShadowAdded": 0,
-      "estimatedNetVramBaseMB": 0.0,
-      "estimatedNetVramWithMipmapsMB": 0.0,
+      "estimatedNetVramBaseMB": 0,
+      "estimatedNetVramWithMipmapsMB": 0,
       "verificationRank": "B"
     },
     "rainRealism5F3a": {
@@ -875,7 +1003,7 @@
           "name": "puddleOrganicMaskAtlas",
           "resolution": "512x512",
           "format": "RGBA8 CanvasTexture",
-          "estimatedVramBaseMB": 1.0,
+          "estimatedVramBaseMB": 1,
           "estimatedVramWithMipmapsMB": 1.333,
           "license": "procedural CanvasTexture (no external assets)"
         },
@@ -883,7 +1011,7 @@
           "name": "puddleWaterNormalMap",
           "resolution": "512x512",
           "format": "RGBA8 CanvasTexture (reused 5-F1 createSeamlessWaterNormalTexture)",
-          "estimatedVramBaseMB": 1.0,
+          "estimatedVramBaseMB": 1,
           "estimatedVramWithMipmapsMB": 1.333,
           "license": "procedural CanvasTexture (no external assets)"
         },
@@ -945,16 +1073,40 @@
             "remainingFrameVerts": 2837
           },
           "measuredLocalCoordsMeters": {
-            "bottomBracket": [0.0, 0.254, -0.0785],
+            "bottomBracket": [
+              0,
+              0.254,
+              -0.0785
+            ],
             "crankRadius": 0.137,
-            "initialLeftPedal": [0.122, 0.364, -0.16],
-            "initialRightPedal": [-0.122, 0.144, 0.003],
+            "initialLeftPedal": [
+              0.122,
+              0.364,
+              -0.16
+            ],
+            "initialRightPedal": [
+              -0.122,
+              0.144,
+              0.003
+            ],
             "pedalLevelOffsetXRad": 0.637,
             "saddleTopY": 0.953,
             "saddleCenterZ": -0.245,
-            "leftGrip": [0.248, 1.098, 0.223],
-            "rightGrip": [-0.248, 1.095, 0.22],
-            "forkSteerPivot": [0.0, 0.77, 0.39]
+            "leftGrip": [
+              0.248,
+              1.098,
+              0.223
+            ],
+            "rightGrip": [
+              -0.248,
+              1.095,
+              0.22
+            ],
+            "forkSteerPivot": [
+              0,
+              0.77,
+              0.39
+            ]
           }
         },
         "player": {
@@ -981,7 +1133,7 @@
       "drawCallsDelta": "+3 DC per bicycle (native split crank + leftPedal + rightPedal sharing RetroBikePalette; 2 parked ~200m apart -> 0..+3 DC typically visible)",
       "castShadowAdded": 0,
       "additionalColliders": 0,
-      "estimatedNetVramMB": 0.0,
+      "estimatedNetVramMB": 0,
       "perFrameHeapAllocations": 0,
       "verificationRank": "B"
     },
@@ -1005,59 +1157,83 @@
         {
           "id": "g2_park_swing_nw",
           "unitKey": "basket_swing",
-          "worldPos": [30.5, 0.0, -108.6],
+          "worldPos": [
+            30.5,
+            0,
+            -108.6
+          ],
           "yaw": 0,
           "uniformScale": 0.0108,
-          "groundedMinY": 0.0,
+          "groundedMinY": 0,
           "movableNode": "BasketSwingPivot (swingPivot exported in ParkPlaygroundAnchor.swing)",
           "fixes": "Re-unified blue basket ring + ropes with A-frame legs/crossbar/footings, added crossbar clamps & shackle hangers, verified 4-leg grounding"
         },
         {
           "id": "g2_park_castle_nw",
           "unitKey": "castle_slide",
-          "worldPos": [38.0, 0.0, -108.6],
+          "worldPos": [
+            38,
+            0,
+            -108.6
+          ],
           "yaw": 0,
           "uniformScale": 0.0102,
-          "groundedMinY": 0.0,
+          "groundedMinY": 0,
           "movableNode": null,
           "fixes": "Re-unified yellow slide/3-step/red roof with gray pillars, stair handrails & horizontal bars, grounded +3.4cm floating step base, bridged stair-top to landing gap"
         },
         {
           "id": "g2_park_spring_ne",
           "unitKey": "spring_riders",
-          "worldPos": [70.2, 0.0, -108.65],
+          "worldPos": [
+            70.2,
+            0,
+            -108.65
+          ],
           "yaw": 0,
           "uniformScale": 0.0108,
-          "groundedMinY": 0.0,
+          "groundedMinY": 0,
           "movableNode": "Group wrapper (riderPivot + 3 seatWorld anchors exported)",
           "fixes": "Re-unified 3 white/red/blue/yellow spring riders with coil springs & footings, verified individual grounding"
         },
         {
           "id": "g2_park_slider_ne",
           "unitKey": "concrete_slide",
-          "worldPos": [78.0, 0.0, -108.65],
+          "worldPos": [
+            78,
+            0,
+            -108.65
+          ],
           "yaw": -1.570796,
           "uniformScale": 0.01,
-          "groundedMinY": 0.0,
+          "groundedMinY": 0,
           "movableNode": null,
           "fixes": "Grounded slider_2_concrete.1_0 (+10.1cm float -> 0cm with foundation plinth & entry step), bridged stair-top to upper deck landing, excluded stray lamp"
         },
         {
           "id": "g2_park_gazebo_sw",
           "unitKey": "gazebo",
-          "worldPos": [33.5, 0.0, -95.2],
+          "worldPos": [
+            33.5,
+            0,
+            -95.2
+          ],
           "yaw": 0,
           "uniformScale": 0.0105,
-          "groundedMinY": 0.0,
+          "groundedMinY": 0,
           "fixes": "Preserved rainShelter coordinates and verified strict Y=0.0 grounding"
         },
         {
           "id": "g2_park_gazebo_se",
           "unitKey": "gazebo",
-          "worldPos": [75.0, 0.0, -95.2],
+          "worldPos": [
+            75,
+            0,
+            -95.2
+          ],
           "yaw": 3.141593,
           "uniformScale": 0.0105,
-          "groundedMinY": 0.0,
+          "groundedMinY": 0,
           "fixes": "Preserved rainShelter coordinates and verified strict Y=0.0 grounding"
         }
       ],
@@ -1068,7 +1244,7 @@
       "aoAndColliderSync": "OBB colliders, 5-G4b Phase5G4b_AoRectDecals (6 entries with runtime updateParkFacilityAo), and vegetationSystem grass exclusions all synced to PARK_FACILITY_PLACEMENTS (+0 AO DC)",
       "drawCallsDelta": "+10..+12 DC inside Sakura Central Park (15 DC -> ~25..27 DC across 4 full playground units + 2 gazebos; +0 DC for AO decals)",
       "castShadowAdded": 0,
-      "estimatedNetVramMB": 0.0,
+      "estimatedNetVramMB": 0,
       "verificationRank": "B"
     },
     "parkPlaygroundPlay5F3c2": {
@@ -1128,11 +1304,11 @@
         "playSlideWhoosh",
         "playSpringBounce"
       ],
-      "boneRestoreError": 0.0,
+      "boneRestoreError": 0,
       "perFrameHeapAllocations": 0,
       "drawCallsDelta": "+3..+5 DC inside Sakura Central Park (per-horse SpringRiderPivot separation only)",
       "castShadowAdded": 0,
-      "estimatedNetVramMB": 0.0,
+      "estimatedNetVramMB": 0,
       "verificationRank": "B"
     },
     "parkPlaygroundFix5F3cFix1": {
@@ -1146,8 +1322,8 @@
         "unitId": "g2_park_swing_nw",
         "ropeSampling": "Load-time single-pass horizontal slicing + 7.5cm XZ strand clustering on swing_D_metal_0 (target Y≈0.67m above seat, avoids empty-air averaging on V-shaped dual ropes) + ±16cm strand axis computation cached in swingPivot local space",
         "ikAndFingers": "Per-frame zero-allocation swingPivot.matrixWorld -> player.root.matrixWorld^-1 transform, palm-center offset (0, +0.068, +0.022) inverse, elbow pole (±0.62, -0.74, -0.26), all 30 finger bones (Thumb..Pinky x3 both hands) gripping rope, automatic torso lean reach limiter",
-        "palmTrackingMaxErrorMm": 0.0,
-        "resetErrorAll88Nodes": 0.0
+        "palmTrackingMaxErrorMm": 0,
+        "resetErrorAll88Nodes": 0
       },
       "slideFixes": {
         "units": [
@@ -1169,7 +1345,7 @@
       },
       "drawCallsDelta": 0,
       "castShadowAdded": 0,
-      "estimatedNetVramMB": 0.0,
+      "estimatedNetVramMB": 0,
       "perFrameHeapAllocations": 0,
       "verificationRank": "B"
     },
@@ -1194,7 +1370,7 @@
       "buildBadge": "BUILD: 5-FIX5a (fixed bottom-left corner, 9.5px monospace, semi-transparent, pointer-events: none)",
       "drawCallsDelta": 0,
       "castShadowAdded": 0,
-      "estimatedNetVramMB": 0.0,
+      "estimatedNetVramMB": 0,
       "perFrameHeapAllocations": 0,
       "verificationRank": "B"
     },
@@ -1222,7 +1398,7 @@
       "buildBadge": "BUILD: 5-FIX5b",
       "drawCallsDelta": 0,
       "castShadowAdded": 0,
-      "estimatedNetVramMB": 0.0,
+      "estimatedNetVramMB": 0,
       "perFrameHeapAllocations": 0,
       "verificationRank": "B"
     },
@@ -1240,23 +1416,56 @@
         "sourceMesh": "swing_D_B_0 (real blue ring mesh)",
         "loadTimeSampling": "sampleBasketSwingRingAnchorsCm measures outer ring radius, tube cross-section height, front-edge arc seatCm, reachable thigh-side left/right blue-ring top grip points (±0.26..0.34m, target ±0.275m), and outward ring tangents once at load time",
         "poseAndIk": "1.0x co-planar swingPitchRad=-sw.angle, palm-down ring-rim hand basis + (0,+0.068,+0.022) palm offset inverse + 0.32 rad relaxed shoulder drop + outward-back elbow pole (±0.72,-0.25,-0.65) + Z-aligned reach solver + 30-finger rim wrap",
-        "verifiedPalmMaxErrorMm": 0.0,
-        "verifiedResetErrorAll88Nodes": 0.0
+        "verifiedPalmMaxErrorMm": 0,
+        "verifiedResetErrorAll88Nodes": 0
       },
       "springRiderHeadSplitAndSaddleFix": {
         "unitId": "g2_park_spring_ne",
         "rootCause": "Legacy whiteBucket.islands (>=120 tris) Voronoi splitting created multiple pivots per horse when white head/side panels were disconnected, causing head-only splitting/cloning and seating the player on top of the head island with wrong orientation",
         "unifiedClustering": "clusterSpringHorseAssembliesCm cross-material 4cm 3D voxel 26-neighbor Union-Find + <=5cm XZ overlap merge + 3D AABB minor fragment absorption guarantees 100% triangle conservation, 0 duplicates, and all parts of each horse (head, ears, neck, body, saddle, handles, footrests, upper coil) in a single SpringRiderPivot_0..2 (only ground pad & lower spring <springCutY remain static)",
         "saddleAndRidingPose": "analyzeSpringHorseProfileCm detects true forward direction from top 22% head band, central concave saddle valley strictly behind head peak via upward-face bins & barycentric surface probing, saddle body half-width, metal handlebar/neck grips, and footrests; fixes horse/player roll sign lockstep, applies 2-bone IK + 30-finger handlebar grip (0.000mm error), and safely dismounts beside horse outside OBB",
-        "verifiedHandlePalmMaxErrorMm": 0.0,
-        "verifiedResetErrorAll88Nodes": 0.0
+        "verifiedHandlePalmMaxErrorMm": 0,
+        "verifiedResetErrorAll88Nodes": 0
       },
       "buildBadge": "BUILD: 5-FIX5c",
       "drawCallsDelta": "<= 0 (eliminates split-head extra pivots)",
       "castShadowAdded": 0,
-      "estimatedNetVramMB": 0.0,
+      "estimatedNetVramMB": 0,
       "perFrameHeapAllocations": 0,
       "verificationRank": "B"
+    },
+    "realNpc5Npc1": {
+      "citizenBaseTemplates": 6,
+      "policeBaseTemplates": 1,
+      "totalGlbFilesMoved": 7,
+      "targetDirectory": "public/assets/characters/npc/",
+      "simulatedCitizenCount": 28,
+      "uniqueResidentProfiles": 28,
+      "maxActiveCitizenPool": 12,
+      "maxActivePoliceSwatPool": 2,
+      "lifeAiRoles": [
+        "commuter",
+        "shopper",
+        "park_visitor",
+        "caller",
+        "jogger",
+        "resident"
+      ],
+      "poolAcquireRadiusMeters": 56,
+      "poolReleaseRadiusMeters": 64,
+      "midDistanceAnimThrottleMeters": 25,
+      "frustumCullingAnimSkip": true,
+      "footContactAoDrawCalls": 1,
+      "retargetedAnimations": [
+        "Idle",
+        "Walking",
+        "Running",
+        "PhoneCall"
+      ],
+      "proceduralLocomotionFallback": true,
+      "castShadowAdded": 0,
+      "maxTexturePx": 512,
+      "verificationRank": "B (リモートCIビルド検証対象 / iPad Air 第5世代実機未検証)"
     }
   },
   "assets": {
@@ -1415,7 +1624,7 @@
           {
             "name": "Driving",
             "sourceFbx": "Player_Driving.fbx",
-            "durationSec": 5.0,
+            "durationSec": 5,
             "loopRecommended": true,
             "inPlaceApplied": false,
             "inPlaceNote": "元データ時点でIn Place済み"
@@ -1431,7 +1640,7 @@
         ],
         "heightMeters": 1.7,
         "facingAxis": "+Z",
-        "groundedY": 0.0,
+        "groundedY": 0,
         "skeleton": {
           "skinName": "MixamoArmature",
           "rootJoint": "mixamorig:Hips",
@@ -1539,6 +1748,304 @@
           "Driving",
           "ZombieStandUp"
         ]
+      },
+      {
+        "id": "npc_claire",
+        "category": "characters",
+        "path": "public/assets/characters/npc/claire.glb",
+        "format": "glb",
+        "fileSizeBytes": 675388,
+        "title": "Claire (Mixamo Citizen)",
+        "author": "Adobe Mixamo (User Licensed)",
+        "license": "Adobe Mixamo (User Licensed / Public Game Runtime Permitted)",
+        "source": "https://www.mixamo.com/",
+        "placementStatus": "approved",
+        "hasDracoCompression": false,
+        "extensionsUsed": [
+          "KHR_materials_ior",
+          "KHR_materials_specular"
+        ],
+        "geometry": {
+          "vertices": 5021,
+          "triangles": 8181,
+          "normalizedBaseHeightMeters": 1.64
+        },
+        "textures": {
+          "imageCount": 4,
+          "maxTexturePx": 512,
+          "resolutions": [
+            "512x512"
+          ]
+        },
+        "materials": [
+          "Girl01_Body_MAT1",
+          "Girl01_Brows_MAT1"
+        ],
+        "skeletonCompatibility": "mixamorig互換(7/7)",
+        "jointCount": 87,
+        "animationCount": 1,
+        "roleUsage": "shopper / park_visitor / resident / caller / jogger",
+        "recolorMode": "atlas_shader",
+        "castShadow": false,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-NPC1: assets_staging/npc/ より public/assets/characters/npc/ へ移動完了・mixamorig互換(7/7)・512px以下テクスチャ・正規化ボーン検索＆player.glbリターゲット統合済み（状態B）。画面目視確認（状態C）・実動作目視確認（状態D）・iPad Air 第5世代実機検証（状態E）は未実施。"
+        }
+      },
+      {
+        "id": "npc_ch09",
+        "category": "characters",
+        "path": "public/assets/characters/npc/Ch09_nonPBR.glb",
+        "format": "glb",
+        "fileSizeBytes": 1861788,
+        "title": "Ch09 (Mixamo Adult Male Citizen)",
+        "author": "Adobe Mixamo (User Licensed)",
+        "license": "Adobe Mixamo (User Licensed / Public Game Runtime Permitted)",
+        "source": "https://www.mixamo.com/",
+        "placementStatus": "approved",
+        "hasDracoCompression": false,
+        "extensionsUsed": [
+          "KHR_materials_ior",
+          "KHR_materials_specular"
+        ],
+        "geometry": {
+          "vertices": 17071,
+          "triangles": 31292,
+          "normalizedBaseHeightMeters": 1.73
+        },
+        "textures": {
+          "imageCount": 4,
+          "maxTexturePx": 512,
+          "resolutions": [
+            "512x512"
+          ]
+        },
+        "materials": [
+          "Ch09_body"
+        ],
+        "skeletonCompatibility": "mixamorig互換(7/7)",
+        "jointCount": 65,
+        "animationCount": 1,
+        "roleUsage": "commuter / resident / caller / park_visitor",
+        "recolorMode": "atlas_shader",
+        "castShadow": false,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-NPC1: assets_staging/npc/ より public/assets/characters/npc/ へ移動完了・mixamorig互換(7/7)・512px以下テクスチャ・正規化ボーン検索＆player.glbリターゲット統合済み（状態B）。画面目視確認（状態C）・実動作目視確認（状態D）・iPad Air 第5世代実機検証（状態E）は未実施。"
+        }
+      },
+      {
+        "id": "npc_ch29",
+        "category": "characters",
+        "path": "public/assets/characters/npc/Ch29_nonPBR.glb",
+        "format": "glb",
+        "fileSizeBytes": 2524784,
+        "title": "Ch29 (Mixamo Adult Female Citizen)",
+        "author": "Adobe Mixamo (User Licensed)",
+        "license": "Adobe Mixamo (User Licensed / Public Game Runtime Permitted)",
+        "source": "https://www.mixamo.com/",
+        "placementStatus": "approved",
+        "hasDracoCompression": false,
+        "extensionsUsed": [
+          "KHR_materials_ior",
+          "KHR_materials_specular"
+        ],
+        "geometry": {
+          "vertices": 21004,
+          "triangles": 37098,
+          "normalizedBaseHeightMeters": 1.63
+        },
+        "textures": {
+          "imageCount": 4,
+          "maxTexturePx": 512,
+          "resolutions": [
+            "512x512"
+          ]
+        },
+        "materials": [
+          "Ch29_Body"
+        ],
+        "skeletonCompatibility": "mixamorig互換(7/7)",
+        "jointCount": 65,
+        "animationCount": 1,
+        "roleUsage": "commuter / shopper / caller / park_visitor",
+        "recolorMode": "atlas_shader",
+        "castShadow": false,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-NPC1: assets_staging/npc/ より public/assets/characters/npc/ へ移動完了・mixamorig互換(7/7)・512px以下テクスチャ・正規化ボーン検索＆player.glbリターゲット統合済み（状態B）。画面目視確認（状態C）・実動作目視確認（状態D）・iPad Air 第5世代実機検証（状態E）は未実施。"
+        }
+      },
+      {
+        "id": "npc_ch01",
+        "category": "characters",
+        "path": "public/assets/characters/npc/Ch01_nonPBR.glb",
+        "format": "glb",
+        "fileSizeBytes": 2684736,
+        "title": "Ch01 (Mixamo Casual/Business Male Citizen)",
+        "author": "Adobe Mixamo (User Licensed)",
+        "license": "Adobe Mixamo (User Licensed / Public Game Runtime Permitted)",
+        "source": "https://www.mixamo.com/",
+        "placementStatus": "approved",
+        "hasDracoCompression": false,
+        "extensionsUsed": [
+          "KHR_materials_ior",
+          "KHR_materials_specular"
+        ],
+        "geometry": {
+          "vertices": 23623,
+          "triangles": 42818,
+          "normalizedBaseHeightMeters": 1.75
+        },
+        "textures": {
+          "imageCount": 4,
+          "maxTexturePx": 512,
+          "resolutions": [
+            "512x512"
+          ]
+        },
+        "materials": [
+          "Ch01_body",
+          "Ch01_hair"
+        ],
+        "skeletonCompatibility": "mixamorig互換(7/7)",
+        "jointCount": 65,
+        "animationCount": 1,
+        "roleUsage": "commuter / jogger / resident / caller / shopper",
+        "recolorMode": "separated_meshes",
+        "castShadow": false,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-NPC1: assets_staging/npc/ より public/assets/characters/npc/ へ移動完了・mixamorig互換(7/7)・512px以下テクスチャ・正規化ボーン検索＆player.glbリターゲット統合済み（状態B）。画面目視確認（状態C）・実動作目視確認（状態D）・iPad Air 第5世代実機検証（状態E）は未実施。"
+        }
+      },
+      {
+        "id": "npc_talking_on_phone",
+        "category": "characters",
+        "path": "public/assets/characters/npc/Talking_On_Phone.glb",
+        "format": "glb",
+        "fileSizeBytes": 2640364,
+        "title": "Ch46 Talking On Phone (Mixamo Citizen + PhoneCall Clip)",
+        "author": "Adobe Mixamo (User Licensed)",
+        "license": "Adobe Mixamo (User Licensed / Public Game Runtime Permitted)",
+        "source": "https://www.mixamo.com/",
+        "placementStatus": "approved",
+        "hasDracoCompression": false,
+        "extensionsUsed": [
+          "KHR_materials_ior",
+          "KHR_materials_specular"
+        ],
+        "geometry": {
+          "vertices": 13836,
+          "triangles": 24564,
+          "normalizedBaseHeightMeters": 1.65
+        },
+        "textures": {
+          "imageCount": 4,
+          "maxTexturePx": 512,
+          "resolutions": [
+            "512x512"
+          ]
+        },
+        "materials": [
+          "Ch46_body"
+        ],
+        "skeletonCompatibility": "mixamorig互換(7/7)",
+        "jointCount": 65,
+        "animationCount": 1,
+        "roleUsage": "caller / shopper / commuter / resident",
+        "recolorMode": "atlas_shader",
+        "castShadow": false,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-NPC1: assets_staging/npc/ より public/assets/characters/npc/ へ移動完了・mixamorig互換(7/7)・512px以下テクスチャ・正規化ボーン検索＆player.glbリターゲット統合済み（状態B）。画面目視確認（状態C）・実動作目視確認（状態D）・iPad Air 第5世代実機検証（状態E）は未実施。"
+        }
+      },
+      {
+        "id": "npc_ch42",
+        "category": "characters",
+        "path": "public/assets/characters/npc/Ch42_nonPBR.glb",
+        "format": "glb",
+        "fileSizeBytes": 3599196,
+        "title": "Ch42 (Mixamo Athletic/Casual Female Citizen)",
+        "author": "Adobe Mixamo (User Licensed)",
+        "license": "Adobe Mixamo (User Licensed / Public Game Runtime Permitted)",
+        "source": "https://www.mixamo.com/",
+        "placementStatus": "approved",
+        "hasDracoCompression": false,
+        "extensionsUsed": [
+          "KHR_materials_ior",
+          "KHR_materials_specular"
+        ],
+        "geometry": {
+          "vertices": 30652,
+          "triangles": 50187,
+          "normalizedBaseHeightMeters": 1.68
+        },
+        "textures": {
+          "imageCount": 5,
+          "maxTexturePx": 512,
+          "resolutions": [
+            "512x512"
+          ]
+        },
+        "materials": [
+          "Ch42_Hair",
+          "Ch42_Body"
+        ],
+        "skeletonCompatibility": "mixamorig互換(7/7)",
+        "jointCount": 65,
+        "animationCount": 1,
+        "roleUsage": "jogger / park_visitor / shopper",
+        "recolorMode": "separated_meshes",
+        "castShadow": false,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-NPC1: assets_staging/npc/ より public/assets/characters/npc/ へ移動完了・mixamorig互換(7/7)・512px以下テクスチャ・正規化ボーン検索＆player.glbリターゲット統合済み（状態B）。画面目視確認（状態C）・実動作目視確認（状態D）・iPad Air 第5世代実機検証（状態E）は未実施。"
+        }
+      },
+      {
+        "id": "npc_swat_officer",
+        "category": "characters",
+        "path": "public/assets/characters/npc/Swat.glb",
+        "format": "glb",
+        "fileSizeBytes": 3205228,
+        "title": "SWAT Police Officer (Mixamo Tactical Police)",
+        "author": "Adobe Mixamo (User Licensed)",
+        "license": "Adobe Mixamo (User Licensed / Public Game Runtime Permitted)",
+        "source": "https://www.mixamo.com/",
+        "placementStatus": "approved",
+        "hasDracoCompression": false,
+        "extensionsUsed": [
+          "KHR_materials_ior",
+          "KHR_materials_specular"
+        ],
+        "geometry": {
+          "vertices": 12584,
+          "triangles": 19450,
+          "normalizedBaseHeightMeters": 1.8
+        },
+        "textures": {
+          "imageCount": 6,
+          "maxTexturePx": 512,
+          "resolutions": [
+            "512x512"
+          ]
+        },
+        "materials": [
+          "Soldier_body1.001",
+          "Soldier_head6"
+        ],
+        "skeletonCompatibility": "mixamorig互換(7/7)",
+        "jointCount": 69,
+        "animationCount": 1,
+        "roleUsage": "police pursuit & arrest cinematic officer",
+        "recolorMode": "none",
+        "castShadow": false,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-NPC1: assets_staging/npc/ より public/assets/characters/npc/ へ移動完了・mixamorig互換(7/7)・512px以下テクスチャ・正規化ボーン検索＆player.glbリターゲット統合済み（状態B）。画面目視確認（状態C）・実動作目視確認（状態D）・iPad Air 第5世代実機検証（状態E）は未実施。"
+        }
       }
     ],
     "buildings": [
@@ -1683,8 +2190,8 @@
             {
               "instanceId": "nw_shoe_store",
               "positionXZ": [
-                -34.0,
-                -18.0
+                -34,
+                -18
               ],
               "fitMode": "height",
               "targetSizeMeters": 7.4,
@@ -1693,8 +2200,8 @@
             {
               "instanceId": "sw_shoe_store_clone",
               "positionXZ": [
-                -34.0,
-                18.0
+                -34,
+                18
               ],
               "fitMode": "height",
               "targetSizeMeters": 7.4,
@@ -1756,8 +2263,8 @@
             {
               "instanceId": "ne_milestone_house",
               "positionXZ": [
-                36.0,
-                -36.0
+                36,
+                -36
               ],
               "fitMode": "height",
               "targetSizeMeters": 7.2,
@@ -1820,8 +2327,8 @@
             {
               "instanceId": "nw_japan_street",
               "positionXZ": [
-                -22.0,
-                -40.0
+                -22,
+                -40
               ],
               "fitMode": "height",
               "targetSizeMeters": 10.5,
@@ -1877,7 +2384,7 @@
             "512x512"
           ],
           "format": "12x 512x512 JPEG (BaseColor) + 1x 256x512 RGBA PNG (Leaves MASK) + 3x 256x256 RGB PNG (MR) + 1x 256x256 LA PNG (Specular)",
-          "estimatedVramMB": 18.0
+          "estimatedVramMB": 18
         },
         "animationCount": 0,
         "verification": {
@@ -1888,15 +2395,15 @@
           "taskId": "5-G3b",
           "districtName": "東側 日本商店街エリア (East Japan Street)",
           "originXZ": [
-            192.0,
+            192,
             -4.31
           ],
-          "rotationY": 0.0,
+          "rotationY": 0,
           "worldBoundsXZ": [
-            165.0,
-            231.0,
-            -91.0,
-            50.0
+            165,
+            231,
+            -91,
+            50
           ],
           "hasCollision": true,
           "castShadow": false
@@ -1953,8 +2460,8 @@
             {
               "instanceId": "ne_japanese_house_1",
               "positionXZ": [
-                18.0,
-                -18.0
+                18,
+                -18
               ],
               "fitMode": "height",
               "targetSizeMeters": 6.8,
@@ -1963,8 +2470,8 @@
             {
               "instanceId": "sw_japanese_house_clone",
               "positionXZ": [
-                -18.0,
-                34.0
+                -18,
+                34
               ],
               "fitMode": "height",
               "targetSizeMeters": 6.8,
@@ -1973,8 +2480,8 @@
             {
               "instanceId": "se_japanese_house_clone",
               "positionXZ": [
-                20.0,
-                60.0
+                20,
+                60
               ],
               "fitMode": "height",
               "targetSizeMeters": 6.8,
@@ -2037,8 +2544,8 @@
             {
               "instanceId": "nw_inakaya_restaurant",
               "positionXZ": [
-                -18.0,
-                -18.0
+                -18,
+                -18
               ],
               "fitMode": "height",
               "targetSizeMeters": 8.4,
@@ -2064,17 +2571,17 @@
           "vertices": 88,
           "triangles": 44,
           "bboxDimensionsMeters": {
-            "x": 2.0,
-            "y": 2.0,
+            "x": 2,
+            "y": 2,
             "z": 0.133,
             "min": [
-              -1.0,
-              -1.0,
-              0.0
+              -1,
+              -1,
+              0
             ],
             "max": [
-              1.0,
-              1.0,
+              1,
+              1,
               0.133
             ]
           }
@@ -2099,11 +2606,11 @@
             {
               "instanceId": "sw_low_road_section",
               "positionXZ": [
-                -18.0,
-                18.0
+                -18,
+                18
               ],
               "fitMode": "length",
-              "targetSizeMeters": 10.0,
+              "targetSizeMeters": 10,
               "hasCollision": false
             }
           ]
@@ -2163,11 +2670,11 @@
             {
               "instanceId": "sw_night_city_japan",
               "positionXZ": [
-                -44.0,
-                42.0
+                -44,
+                42
               ],
               "fitMode": "height",
-              "targetSizeMeters": 16.0,
+              "targetSizeMeters": 16,
               "hasCollision": true
             }
           ]
@@ -2224,8 +2731,8 @@
             {
               "instanceId": "ne_psx_japanese_house",
               "positionXZ": [
-                33.0,
-                -18.0
+                33,
+                -18
               ],
               "fitMode": "height",
               "targetSizeMeters": 6.2,
@@ -2287,11 +2794,11 @@
             {
               "instanceId": "nw_stylized_town",
               "positionXZ": [
-                -52.0,
-                -42.0
+                -52,
+                -42
               ],
               "fitMode": "height",
-              "targetSizeMeters": 11.0,
+              "targetSizeMeters": 11,
               "hasCollision": true
             }
           ]
@@ -2346,8 +2853,8 @@
             {
               "instanceId": "ne_tokyo_house",
               "positionXZ": [
-                19.0,
-                -35.0
+                19,
+                -35
               ],
               "fitMode": "height",
               "targetSizeMeters": 7.5,
@@ -2405,11 +2912,11 @@
             {
               "instanceId": "se_train_track",
               "positionXZ": [
-                46.0,
-                34.0
+                46,
+                34
               ],
               "fitMode": "length",
-              "targetSizeMeters": 34.0,
+              "targetSizeMeters": 34,
               "hasCollision": false
             }
           ]
@@ -2468,8 +2975,8 @@
             {
               "instanceId": "ne_police_building",
               "positionXZ": [
-                56.0,
-                -26.0
+                56,
+                -26
               ],
               "fitMode": "height",
               "targetSizeMeters": 12.5,
@@ -2604,18 +3111,18 @@
           "vertices": 30452,
           "triangles": 19500,
           "bboxDimensionsMeters": {
-            "x": 55800.0,
+            "x": 55800,
             "y": 5735.664,
-            "z": 23400.0,
+            "z": 23400,
             "min": [
-              -38600.0,
+              -38600,
               -2550,
-              -22450.0
+              -22450
             ],
             "max": [
-              17200.0,
+              17200,
               3185.664,
-              950.0
+              950
             ]
           }
         },
@@ -2662,16 +3169,16 @@
           "expandedInstances": 775,
           "totalDrawNodes": 794,
           "bboxDimensionsMeters": {
-            "x": 558.0,
+            "x": 558,
             "y": 31.86,
-            "z": 234.0,
+            "z": 234,
             "min": [
-              -386.0,
-              0.0,
+              -386,
+              0,
               -224.5
             ],
             "max": [
-              172.0,
+              172,
               31.86,
               9.5
             ]
@@ -2686,7 +3193,7 @@
             "512x512"
           ],
           "format": "image/jpeg (quality=86, opaque RGB)",
-          "estimatedVramMB": 13.0
+          "estimatedVramMB": 13
         },
         "animationCount": 0,
         "verification": {
@@ -2697,19 +3204,19 @@
           "taskId": "5-G3a",
           "districtName": "西側 新都心・商業エリア (West New Town)",
           "originXZ": [
-            -552.0,
+            -552,
             -71.5
           ],
           "rotationY": 3.141593,
           "worldBoundsXZ": [
-            -724.0,
-            -166.0,
-            -81.0,
-            153.0
+            -724,
+            -166,
+            -81,
+            153
           ],
           "connectorJunctionXZ": [
-            -134.0,
-            0.0
+            -134,
+            0
           ],
           "castShadow": false,
           "hasCollision": true
@@ -2901,14 +3408,14 @@
             "y": 83.316,
             "z": 146.401,
             "min": [
-              -0.0,
-              0.0,
+              0,
+              0,
               -146.401
             ],
             "max": [
               147.899,
               83.316,
-              -0.0
+              0
             ]
           }
         },
@@ -3158,7 +3665,7 @@
               -102.319
             ],
             "max": [
-              102.0,
+              102,
               -1.333,
               102.214
             ]
@@ -3288,7 +3795,7 @@
             {
               "instanceId": "veh_mazda_furai_east",
               "positionXZ": [
-                18.0,
+                18,
                 4.35
               ],
               "rotationYRad": -1.5708,
@@ -3361,7 +3868,7 @@
               "instanceId": "veh_innova_north",
               "positionXZ": [
                 3.6,
-                -16.0
+                -16
               ],
               "fitMode": "length",
               "targetSizeMeters": 4.6,
@@ -3375,11 +3882,11 @@
           "instanceId": "hero_vehicle_innova",
           "placement": {
             "positionXYZ": [
-              3.0,
-              0.0,
+              3,
+              0,
               8.5
             ],
-            "rotationYRad": 0.0,
+            "rotationYRad": 0,
             "lane": "left_hand_traffic_southbound_plusZ",
             "targetLengthMeters": 4.6,
             "normalizedDimensionsMeters": {
@@ -3396,7 +3903,7 @@
             "driverSide": "right_hand_drive",
             "normalizedForwardAxis": "+Z",
             "modelForwardCorrectionYRad": 3.141593,
-            "groundedY": 0.0
+            "groundedY": 0
           },
           "movableParts": {
             "wheels": {
@@ -3489,7 +3996,7 @@
             "taskId": "2-C",
             "maxForwardSpeedMs": 30.6,
             "maxForwardSpeedKmh": 110,
-            "accelRateMs2": 13.0,
+            "accelRateMs2": 13,
             "brakeDecelMs2": 24.5,
             "wheelbaseMeters": 2.78
           }
@@ -3546,8 +4053,8 @@
             {
               "instanceId": "se_seadoo_display",
               "positionXZ": [
-                18.0,
-                22.0
+                18,
+                22
               ],
               "fitMode": "length",
               "targetSizeMeters": 3.3,
@@ -3704,7 +4211,7 @@
               "instanceId": "veh_porsche_north",
               "positionXZ": [
                 -3.6,
-                -22.0
+                -22
               ],
               "fitMode": "length",
               "targetSizeMeters": 4.3,
@@ -3720,8 +4227,8 @@
           "placement": {
             "positionXYZ": [
               -3.6,
-              0.0,
-              -22.0
+              0,
+              -22
             ],
             "rotationYRad": 3.141593,
             "targetLengthMeters": 4.3,
@@ -3732,14 +4239,14 @@
           "coordinateSystem": {
             "rawModelForwardAxis": "+Z",
             "normalizedForwardAxis": "+Z",
-            "modelForwardCorrectionYRad": 0.0,
-            "groundedY": 0.0
+            "modelForwardCorrectionYRad": 0,
+            "groundedY": 0
           },
           "handlingSpec": {
             "maxForwardSpeedMs": 44.5,
             "maxForwardSpeedKmh": 160,
-            "accelRateMs2": 20.0,
-            "brakeDecelMs2": 32.0,
+            "accelRateMs2": 20,
+            "brakeDecelMs2": 32,
             "wheelbaseMeters": 2.33
           },
           "movableParts": {
@@ -3832,7 +4339,7 @@
               "instanceId": "veh_harley_bike",
               "positionXZ": [
                 4.75,
-                14.0
+                14
               ],
               "fitMode": "length",
               "targetSizeMeters": 2.3,
@@ -3849,8 +4356,8 @@
           "placement": {
             "positionXYZ": [
               4.75,
-              0.0,
-              14.0
+              0,
+              14
             ],
             "rotationYRad": -2.617994,
             "targetLengthMeters": 2.3,
@@ -3862,13 +4369,13 @@
             "rawModelForwardAxis": "-Z",
             "normalizedForwardAxis": "+Z",
             "modelForwardCorrectionYRad": 3.141593,
-            "groundedY": 0.0
+            "groundedY": 0
           },
           "handlingSpec": {
             "maxForwardSpeedMs": 37.5,
             "maxForwardSpeedKmh": 135,
             "accelRateMs2": 17.5,
-            "brakeDecelMs2": 28.0,
+            "brakeDecelMs2": 28,
             "wheelbaseMeters": 1.67,
             "maxLeanRollRad": 0.45
           },
@@ -4053,7 +4560,7 @@
               "instanceId": "veh_thunderbolt_south",
               "positionXZ": [
                 -4.35,
-                18.0
+                18
               ],
               "fitMode": "length",
               "targetSizeMeters": 4.7,
@@ -4062,7 +4569,7 @@
             {
               "instanceId": "veh_thunderbolt_west",
               "positionXZ": [
-                -20.0,
+                -20,
                 -4.35
               ],
               "fitMode": "length",
@@ -4127,11 +4634,11 @@
             {
               "instanceId": "se_train_ride",
               "positionXZ": [
-                46.0,
-                34.0
+                46,
+                34
               ],
               "fitMode": "length",
-              "targetSizeMeters": 18.0,
+              "targetSizeMeters": 18,
               "hasCollision": true
             }
           ]
@@ -4210,7 +4717,7 @@
             "z": 1.76,
             "min": [
               -0.283,
-              0.0,
+              0,
               -0.88
             ],
             "max": [
@@ -4509,7 +5016,7 @@
               "instanceId": "prop_dog_ne",
               "positionXZ": [
                 7.8,
-                -17.0
+                -17
               ],
               "fitMode": "height",
               "targetSizeMeters": 0.68,
@@ -4543,7 +5050,7 @@
             "min": [
               -1.078,
               -0.901,
-              -0.0
+              0
             ],
             "max": [
               1.078,
@@ -4572,7 +5079,7 @@
               "instanceId": "prop_vending_nw",
               "positionXZ": [
                 -10.3,
-                -14.0
+                -14
               ],
               "fitMode": "height",
               "targetSizeMeters": 1.95,
@@ -4583,7 +5090,7 @@
               "instanceId": "prop_vending_se",
               "positionXZ": [
                 10.3,
-                14.0
+                14
               ],
               "fitMode": "height",
               "targetSizeMeters": 1.95,
@@ -4594,7 +5101,7 @@
               "instanceId": "prop_vending_sw",
               "positionXZ": [
                 -10.3,
-                24.0
+                24
               ],
               "fitMode": "height",
               "targetSizeMeters": 1.95,
@@ -4623,7 +5130,7 @@
           "targetHeightMeters": 1.85,
           "castShadow": false,
           "sharedGeometryAndMaterials": true,
-          "estimatedExtraVramMB": 0.0
+          "estimatedExtraVramMB": 0
         }
       },
       {
@@ -5030,7 +5537,7 @@
             "z": 5.215,
             "min": [
               -5.53,
-              0.0,
+              0,
               -2.608
             ],
             "max": [

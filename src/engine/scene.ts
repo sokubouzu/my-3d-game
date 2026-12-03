@@ -159,6 +159,7 @@ export interface EngineStatus {
   trafficLoadedCount: number;
   trafficTotalCount: number;
   pedestrianLoadedCount: number;
+  pedestrianActivePoolCount: number;
   pedestrianTotalCount: number;
   dogLoadedCount: number;
   dogTotalCount: number;
@@ -325,6 +326,7 @@ export function startGameEngine(
   };
   let pedestrianStatus: PedestrianStatus = {
     loadedCount: 0,
+    activePoolCount: 0,
     totalCount: PEDESTRIAN_CONFIGS.length,
     failed: false,
   };
@@ -583,6 +585,7 @@ export function startGameEngine(
       trafficLoadedCount: trafficStatus.loadedCount,
       trafficTotalCount: trafficStatus.totalCount,
       pedestrianLoadedCount: pedestrianStatus.loadedCount,
+      pedestrianActivePoolCount: pedestrianStatus.activePoolCount,
       pedestrianTotalCount: pedestrianStatus.totalCount,
       dogLoadedCount: dogSystem?.getLoadedCount() ?? 0,
       dogTotalCount: dogSystem?.getTotalCount() ?? 3,
@@ -1000,8 +1003,11 @@ export function startGameEngine(
     return false;
   };
 
-  // 5-C2: 逮捕〜パトカー連行シネマティック演出コントローラー（既存キャッシュ済み suit_male.glb を再利用・castShadow 追加なし）
+  // 5-C2 / 5-NPC1: 逮捕〜パトカー連行シネマティック＆追跡停止時の SWAT 警察隊員（共有 Swat.glb 再利用・castShadow 追加なし）
   if (policeSystem) {
+    policeSystem.setOfficerTemplateProvider(() =>
+      pedestrianManager.getOfficerTemplate(),
+    );
     arrestCinematic = new ArrestCinematicController(
       scene,
       collisionWorld,
@@ -1112,6 +1118,11 @@ export function startGameEngine(
       }
       loadedPlayer = playerModel;
       scene.add(playerModel.root);
+      // PHASE 5-NPC1: player.glb の Idle / Walking / Running クリップをリアル3D NPC ＆ SWAT へ安全リターゲット共有
+      pedestrianManager.provideSharedPlayerAnimations(
+        playerModel.model,
+        playerModel.rawClips,
+      );
       playerWetnessController = new PlayerWetnessController(
         scene,
         playerModel,
@@ -1952,7 +1963,11 @@ export function startGameEngine(
       actorSpeedMs,
       rainAmountNow,
       focusPos,
+      camera,
+      timeOfDayController?.getMode() ?? 'day',
+      timeOfDayController?.getNightFactor() ?? 0,
     );
+    pedestrianStatus.activePoolCount = pedestrianManager.getStatus().activePoolCount;
 
     // 5-F2: 散歩する犬AI（距離カリング・車/プレイヤー回避）＆ 空の鳥・公園ハト（接近で飛び立ち）
     if (dogSystem) {

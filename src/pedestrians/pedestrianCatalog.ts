@@ -1,19 +1,43 @@
 /**
- * 4-B: CC0 マルチキャラクター歩行者カタログおよび個体差（年齢層・体型・カラー・アクセサリー・歩調）定義。
+ * PHASE 5-NPC1: Adobe Mixamo リアル3D人物 NPC カタログ（市民6素体＋警察SWAT）＆
+ * 「6体だけ」に見せない 28 パターンの個性ある住民バリエーション定義。
  *
- * 使用モデル: Quaternius "Ultimate Animated Character Pack" (CC0 1.0 Universal / Public Domain)
- * 格納先: public/assets/pedestrians/*.glb
+ * 格納先: public/assets/characters/npc/*.glb
+ * - 市民6素体: claire.glb, Ch09_nonPBR.glb, Ch29_nonPBR.glb, Ch01_nonPBR.glb,
+ *              Talking_On_Phone.glb, Ch42_nonPBR.glb
+ * - 警察隊員:  Swat.glb
  */
 
-export type PedestrianRigKind = 'quaternius' | 'mixamo';
+export type PedestrianRigKind = 'mixamo' | 'quaternius';
+
+export type PedestrianRole =
+  | 'commuter'
+  | 'shopper'
+  | 'park_visitor'
+  | 'caller'
+  | 'jogger'
+  | 'resident';
 
 export type PedestrianAgeGroup = 'adult' | 'child';
 
 export type PedestrianBuildKind = 'child' | 'slim' | 'standard' | 'stocky';
 
-export type PedestrianHeadwearKind = 'none' | 'cap' | 'beanie';
+export type PedestrianHeadwearKind = 'none' | 'cap' | 'beanie' | 'headband';
 
-export type PedestrianBagKind = 'none' | 'backpack' | 'shoulder_bag';
+export type PedestrianHairAddonKind = 'none' | 'ponytail' | 'bun';
+
+export type PedestrianEyewearKind = 'none' | 'glasses' | 'sunglasses';
+
+export type PedestrianBagKind =
+  | 'none'
+  | 'backpack'
+  | 'tote_bag'
+  | 'briefcase'
+  | 'shoulder_bag';
+
+export type PedestrianHandPropKind = 'none' | 'smartphone' | 'coffee_cup';
+
+export type PedestrianRecolorMode = 'separated_meshes' | 'atlas_shader' | 'none';
 
 export interface PedestrianModelSpec {
   id: string;
@@ -21,153 +45,206 @@ export interface PedestrianModelSpec {
   url: string;
   rigKind: PedestrianRigKind;
   gender: 'female' | 'male';
-  style: 'casual' | 'business' | 'classy' | 'worker';
-  /** 帽子を含まない素体の基準モデル高さ（帽子付きモデルで背が縮まないよう統一） */
+  style: 'casual' | 'business' | 'classy' | 'worker' | 'athletic' | 'police';
+  /** 元 GLB バインドポーズの実測身長（m）— Talking_On_Phone 等の寸法差吸収用基準 */
   referenceBodyHeight: number;
+  /** キャラクター本来の基準身長（m: 1.62〜1.76m、警察は 1.80m） */
+  targetBaseHeightMeters: number;
   /** モデル自体が帽子・ヘルメットを内蔵しているか */
   hasBuiltInHat: boolean;
-  /** 小学生サイズ（125〜135cm）として起用可能か */
+  /** 安全な色替えモード（分離メッシュ直接色替え vs 肌保護付きアトラスシェーダ vs 変更なし） */
+  recolorMode: PedestrianRecolorMode;
+  /** 追加ヘアシルエット（ポニーテール/お団子）を自然に馴染ませられるか */
+  allowHairAddon: boolean;
+  /** 小学生サイズ起用フラグ（互換維持） */
   canBeChild: boolean;
+  /** 主に割り当てる住民ロール */
+  preferredRoles: readonly PedestrianRole[];
+  /** 実測三角形数（ログ/台帳整合用） */
+  triangles: number;
 }
 
 export interface PedestrianWardrobePalette {
   label: string;
-  styles: readonly ('casual' | 'business' | 'classy' | 'worker' | 'child')[];
+  roles: readonly PedestrianRole[];
   topHex: number;
   bottomHex: number;
+  shoesHex: number;
   accentHex: number;
-  /** 上着のカラー適用強度（Mixamo フォールバック用） */
+  /** 上着のティント強度（元テクスチャの布目・皺を維持する 0.45..0.78） */
   topStrength: number;
-  /** ボトムスのカラー適用強度（Mixamo フォールバック用） */
+  /** ボトムスのティント強度 */
   bottomStrength: number;
-  /** 髪色のカラー適用強度（Mixamo フォールバック用） */
+  /** 髪色のティント強度 */
   hairStrength: number;
 }
 
 export interface PedestrianAccessoryLoadout {
   headwear: PedestrianHeadwearKind;
   headwearHex: number;
+  hairAddon: PedestrianHairAddonKind;
+  eyewear: PedestrianEyewearKind;
+  /** 互換プロパティ（eyewear !== 'none'） */
   glasses: boolean;
   glassesHex: number;
   bag: PedestrianBagKind;
   bagHex: number;
   bagAccentHex: number;
+  defaultHandProp: PedestrianHandPropKind;
 }
 
 export interface PedestrianVariation {
+  /** 0..27 固有プロファイルインデックス */
+  profileIndex: number;
+  /** 見た目ラベル（ログ・デバッグ用） */
+  profileLabel: string;
   modelSpec: PedestrianModelSpec;
+  role: PedestrianRole;
   ageGroup: PedestrianAgeGroup;
   buildKind: PedestrianBuildKind;
+  /** 最終身長 (m: 基準身長 × 0.94..1.06) */
   heightMeters: number;
+  /** 個体ごとの身長倍率 (0.94..1.06) */
+  heightScaleFactor: number;
   widthScale: number;
   depthScale: number;
+  /** 肌の自然な明度微調整のみ（色相は絶対に変更しない: 0.96..1.04） */
+  skinLumaFactor: number;
   skinHex: number;
   hairHex: number;
   wardrobe: PedestrianWardrobePalette;
   accessories: PedestrianAccessoryLoadout;
-  /** 歩行速度の個体差倍率 (0.86..1.16) */
+  /** 歩行速度の個体差倍率 (0.90..1.14) */
   speedFactor: number;
-  /** 腕振り・歩調テンポの個体差倍率 (0.88..1.28) */
+  /** 腕振り・歩調テンポの個体差倍率 (0.92..1.16) */
   cadenceFactor: number;
-  /** 腕振り幅の個体差 (-0.12..+0.16 rad) */
+  /** 腕振り幅の個体差 */
   armSwingDelta: number;
 }
 
 /**
- * Quaternius Ultimate Animated Character Pack (CC0 1.0) の都市向け8モデル。
- * すべて Idle / Walk / Run クリップ内蔵・In-Place・+Z正面・テクスチャ画像0枚（低VRAM）。
+ * PHASE 5-NPC1: 市民6素体（Adobe Mixamo / 512px 最適化済み / mixamorig 互換 7/7）。
  */
 export const PEDESTRIAN_MODEL_SPECS: readonly PedestrianModelSpec[] = [
   {
-    id: 'casual_female',
-    label: 'Casual Female 1',
-    url: './assets/pedestrians/casual_female.glb',
-    rigKind: 'quaternius',
+    id: 'claire',
+    label: 'Claire (Casual Female)',
+    url: './assets/characters/npc/claire.glb',
+    rigKind: 'mixamo',
     gender: 'female',
     style: 'casual',
-    referenceBodyHeight: 3.204,
+    referenceBodyHeight: 1.80,
+    targetBaseHeightMeters: 1.64,
     hasBuiltInHat: false,
-    canBeChild: true,
-  },
-  {
-    id: 'casual2_female',
-    label: 'Casual Female 2',
-    url: './assets/pedestrians/casual2_female.glb',
-    rigKind: 'quaternius',
-    gender: 'female',
-    style: 'casual',
-    referenceBodyHeight: 3.204,
-    hasBuiltInHat: false,
-    canBeChild: true,
-  },
-  {
-    id: 'suit_female',
-    label: 'Suit Female',
-    url: './assets/pedestrians/suit_female.glb',
-    rigKind: 'quaternius',
-    gender: 'female',
-    style: 'business',
-    referenceBodyHeight: 3.204,
-    hasBuiltInHat: false,
+    recolorMode: 'atlas_shader',
+    allowHairAddon: true,
     canBeChild: false,
+    preferredRoles: ['shopper', 'park_visitor', 'resident', 'caller'],
+    triangles: 8181,
   },
   {
-    id: 'old_classy_female',
-    label: 'Classy Senior Female',
-    url: './assets/pedestrians/old_classy_female.glb',
-    rigKind: 'quaternius',
-    gender: 'female',
-    style: 'classy',
-    referenceBodyHeight: 3.204,
-    hasBuiltInHat: true,
-    canBeChild: false,
-  },
-  {
-    id: 'casual_male',
-    label: 'Casual Male 1',
-    url: './assets/pedestrians/casual_male.glb',
-    rigKind: 'quaternius',
-    gender: 'male',
-    style: 'casual',
-    referenceBodyHeight: 3.204,
-    hasBuiltInHat: false,
-    canBeChild: true,
-  },
-  {
-    id: 'casual2_male',
-    label: 'Casual Male 2',
-    url: './assets/pedestrians/casual2_male.glb',
-    rigKind: 'quaternius',
-    gender: 'male',
-    style: 'casual',
-    referenceBodyHeight: 3.204,
-    hasBuiltInHat: false,
-    canBeChild: true,
-  },
-  {
-    id: 'suit_male',
-    label: 'Suit Male',
-    url: './assets/pedestrians/suit_male.glb',
-    rigKind: 'quaternius',
+    id: 'ch09',
+    label: 'Ch09 (Adult Male)',
+    url: './assets/characters/npc/Ch09_nonPBR.glb',
+    rigKind: 'mixamo',
     gender: 'male',
     style: 'business',
-    referenceBodyHeight: 3.204,
+    referenceBodyHeight: 1.61,
+    targetBaseHeightMeters: 1.73,
     hasBuiltInHat: false,
+    recolorMode: 'atlas_shader',
+    allowHairAddon: false,
     canBeChild: false,
+    preferredRoles: ['commuter', 'resident', 'caller', 'park_visitor'],
+    triangles: 31292,
   },
   {
-    id: 'worker_male',
-    label: 'Worker Male',
-    url: './assets/pedestrians/worker_male.glb',
-    rigKind: 'quaternius',
-    gender: 'male',
-    style: 'worker',
-    referenceBodyHeight: 3.204,
-    hasBuiltInHat: true,
+    id: 'ch29',
+    label: 'Ch29 (Adult Female)',
+    url: './assets/characters/npc/Ch29_nonPBR.glb',
+    rigKind: 'mixamo',
+    gender: 'female',
+    style: 'business',
+    referenceBodyHeight: 1.60,
+    targetBaseHeightMeters: 1.63,
+    hasBuiltInHat: false,
+    recolorMode: 'atlas_shader',
+    allowHairAddon: true,
     canBeChild: false,
+    preferredRoles: ['commuter', 'shopper', 'caller', 'park_visitor'],
+    triangles: 37098,
+  },
+  {
+    id: 'ch01',
+    label: 'Ch01 (Casual/Business Male)',
+    url: './assets/characters/npc/Ch01_nonPBR.glb',
+    rigKind: 'mixamo',
+    gender: 'male',
+    style: 'casual',
+    referenceBodyHeight: 1.77,
+    targetBaseHeightMeters: 1.75,
+    hasBuiltInHat: false,
+    recolorMode: 'separated_meshes',
+    allowHairAddon: false,
+    canBeChild: false,
+    preferredRoles: ['commuter', 'jogger', 'resident', 'caller'],
+    triangles: 42818,
+  },
+  {
+    id: 'talking_phone',
+    label: 'Ch46 (Talking On Phone)',
+    url: './assets/characters/npc/Talking_On_Phone.glb',
+    rigKind: 'mixamo',
+    gender: 'female',
+    style: 'casual',
+    referenceBodyHeight: 1.46,
+    targetBaseHeightMeters: 1.65,
+    hasBuiltInHat: false,
+    recolorMode: 'atlas_shader',
+    allowHairAddon: true,
+    canBeChild: false,
+    preferredRoles: ['caller', 'shopper', 'commuter', 'resident'],
+    triangles: 24564,
+  },
+  {
+    id: 'ch42',
+    label: 'Ch42 (Athletic/Casual Female)',
+    url: './assets/characters/npc/Ch42_nonPBR.glb',
+    rigKind: 'mixamo',
+    gender: 'female',
+    style: 'athletic',
+    referenceBodyHeight: 1.80,
+    targetBaseHeightMeters: 1.68,
+    hasBuiltInHat: false,
+    recolorMode: 'separated_meshes',
+    allowHairAddon: true,
+    canBeChild: false,
+    preferredRoles: ['jogger', 'park_visitor', 'shopper', 'resident'],
+    triangles: 50187,
   },
 ];
 
+/**
+ * PHASE 5-NPC1: 警察隊員 NPC 専用モデル（Adobe Mixamo Swat.glb / 512px 最適化済み）。
+ */
+export const SWAT_OFFICER_MODEL_SPEC: PedestrianModelSpec = {
+  id: 'swat_officer',
+  label: 'SWAT Police Officer',
+  url: './assets/characters/npc/Swat.glb',
+  rigKind: 'mixamo',
+  gender: 'male',
+  style: 'police',
+  referenceBodyHeight: 1.78,
+  targetBaseHeightMeters: 1.80,
+  hasBuiltInHat: true,
+  recolorMode: 'none',
+  allowHairAddon: false,
+  canBeChild: false,
+  preferredRoles: ['commuter'],
+  triangles: 19450,
+};
+
+/** ロード全失敗時の安全フォールバック */
 export const FALLBACK_MIXAMO_MODEL_SPEC: PedestrianModelSpec = {
   id: 'player_fallback',
   label: 'Fallback Mixamo Human',
@@ -175,441 +252,928 @@ export const FALLBACK_MIXAMO_MODEL_SPEC: PedestrianModelSpec = {
   rigKind: 'mixamo',
   gender: 'male',
   style: 'casual',
-  referenceBodyHeight: 1.7,
+  referenceBodyHeight: 1.70,
+  targetBaseHeightMeters: 1.70,
   hasBuiltInHat: false,
-  canBeChild: true,
+  recolorMode: 'atlas_shader',
+  allowHairAddon: false,
+  canBeChild: false,
+  preferredRoles: ['resident'],
+  triangles: 8200,
 };
 
-/** 肌色バリエーション（自然な6トーン） */
-export const PEDESTRIAN_SKIN_PALETTE: readonly number[] = [
-  0xf6d5bd, // 明るめフェア肌
-  0xefc5a4, // 標準アジア系肌
-  0xe4b48e, // 健康的な肌色
-  0xd59f76, // 軽い日焼け・小麦肌
-  0xb9825c, // ミディアムブラウン肌
-  0x8c5a3c, // ディープブラウン肌
-];
-
-/** 髪色バリエーション（黒〜栗〜アッシュ〜ブロンド） */
+/** 現実的な日本都市住民の髪色パレット（漆黒・ダークブラウン・栗茶・アッシュ・控えめなブラウン・白髪混じり） */
 export const PEDESTRIAN_HAIR_PALETTE: readonly number[] = [
-  0x181513, // 漆黒
-  0x2b2019, // ダークブラウン
-  0x4b3121, // ナチュラルチェスナット
-  0x6b472b, // 明るめブラウン
-  0x483e36, // アッシュブラウン
-  0x8c693e, // ハニーブロンド
-  0x5a281d, // 落ち着いた赤茶
-  0x211e1d, // ナチュラルブラック
+  0x171514, // 漆黒
+  0x251d18, // ナチュラルブラック
+  0x3b281e, // ダークブラウン
+  0x543826, // 栗色ブラウン
+  0x463d36, // アッシュブラウン
+  0x6b4d33, // 柔らかライトブラウン
+  0x522922, // 落ち着いたダークボルドー茶
+  0x787470, // シニアグレー
 ];
 
-const SENIOR_HAIR_PALETTE: readonly number[] = [0x9e9c99, 0x767472, 0xc2beb8];
-
-/** 服装カラーパレット（ビジネス・カジュアル・シニア・作業着・子供向け） */
+/** 現実的で落ち着いた街着カラーパレット（16種：黒・茶・濃紺・ベージュ・オリーブ・ワインレッド・グレー・白系 等） */
 export const PEDESTRIAN_WARDROBE_PALETTE: readonly PedestrianWardrobePalette[] = [
   {
-    label: 'business_navy',
-    styles: ['business'],
-    topHex: 0x1e3250,
-    bottomHex: 0x1a263a,
-    accentHex: 0x8f2828,
-    topStrength: 0.92,
-    bottomStrength: 0.9,
-    hairStrength: 0.85,
+    label: 'navy_business',
+    roles: ['commuter', 'caller'],
+    topHex: 0x1e2e47,
+    bottomHex: 0x1b2330,
+    shoesHex: 0x1a191b,
+    accentHex: 0x6f262c,
+    topStrength: 0.70,
+    bottomStrength: 0.72,
+    hairStrength: 0.74,
   },
   {
-    label: 'business_charcoal',
-    styles: ['business'],
-    topHex: 0x424852,
-    bottomHex: 0x2c313a,
-    accentHex: 0x2b5a8c,
-    topStrength: 0.92,
-    bottomStrength: 0.9,
-    hairStrength: 0.82,
+    label: 'charcoal_suit',
+    roles: ['commuter', 'caller'],
+    topHex: 0x3a404a,
+    bottomHex: 0x262b33,
+    shoesHex: 0x221d1a,
+    accentHex: 0x284e75,
+    topStrength: 0.68,
+    bottomStrength: 0.72,
+    hairStrength: 0.74,
   },
   {
-    label: 'business_beige_coat',
-    styles: ['business', 'classy'],
-    topHex: 0xb9a183,
-    bottomHex: 0x2d323b,
-    accentHex: 0x5c3a24,
-    topStrength: 0.9,
-    bottomStrength: 0.9,
-    hairStrength: 0.82,
+    label: 'beige_trench',
+    roles: ['commuter', 'shopper', 'caller'],
+    topHex: 0xc2ab8e,
+    bottomHex: 0x2a303b,
+    shoesHex: 0x3b2a1e,
+    accentHex: 0x5c3e28,
+    topStrength: 0.66,
+    bottomStrength: 0.70,
+    hairStrength: 0.72,
   },
   {
-    label: 'classy_burgundy',
-    styles: ['classy'],
-    topHex: 0x7a2f3e,
-    bottomHex: 0x322b30,
-    accentHex: 0xd6c3a5,
-    topStrength: 0.9,
-    bottomStrength: 0.88,
-    hairStrength: 0.82,
+    label: 'offwhite_denim',
+    roles: ['shopper', 'park_visitor', 'resident'],
+    topHex: 0xe2ddd4,
+    bottomHex: 0x2c486b,
+    shoesHex: 0xd5d2cb,
+    accentHex: 0x69482e,
+    topStrength: 0.64,
+    bottomStrength: 0.70,
+    hairStrength: 0.74,
   },
   {
-    label: 'classy_sage',
-    styles: ['classy'],
-    topHex: 0x5d7463,
-    bottomHex: 0x3b3d38,
-    accentHex: 0xd9cdb8,
-    topStrength: 0.9,
-    bottomStrength: 0.88,
-    hairStrength: 0.82,
+    label: 'olive_jacket',
+    roles: ['park_visitor', 'resident', 'shopper'],
+    topHex: 0x4b5d40,
+    bottomHex: 0x272a30,
+    shoesHex: 0x342a22,
+    accentHex: 0x8f7553,
+    topStrength: 0.68,
+    bottomStrength: 0.72,
+    hairStrength: 0.74,
   },
   {
-    label: 'casual_offwhite_denim',
-    styles: ['casual'],
-    topHex: 0xe6e2d8,
-    bottomHex: 0x2d4b70,
-    accentHex: 0x5e4028,
-    topStrength: 0.9,
-    bottomStrength: 0.88,
-    hairStrength: 0.82,
+    label: 'wine_red_knit',
+    roles: ['shopper', 'caller', 'park_visitor'],
+    topHex: 0x782936,
+    bottomHex: 0x2d2b30,
+    shoesHex: 0x241e1d,
+    accentHex: 0xd4c3ab,
+    topStrength: 0.68,
+    bottomStrength: 0.70,
+    hairStrength: 0.74,
   },
   {
-    label: 'casual_denim_blue',
-    styles: ['casual'],
-    topHex: 0x2f689e,
-    bottomHex: 0xb8a082,
-    accentHex: 0x3a2b1f,
-    topStrength: 0.92,
-    bottomStrength: 0.88,
-    hairStrength: 0.84,
+    label: 'slate_blue_casual',
+    roles: ['commuter', 'resident', 'caller'],
+    topHex: 0x3c5875,
+    bottomHex: 0xae9a80,
+    shoesHex: 0x362b23,
+    accentHex: 0x232d3b,
+    topStrength: 0.68,
+    bottomStrength: 0.68,
+    hairStrength: 0.72,
   },
   {
-    label: 'casual_olive',
-    styles: ['casual'],
-    topHex: 0x4f6443,
-    bottomHex: 0x2a2d33,
-    accentHex: 0x705136,
-    topStrength: 0.92,
-    bottomStrength: 0.9,
-    hairStrength: 0.82,
+    label: 'warm_brown_cardigan',
+    roles: ['park_visitor', 'shopper', 'resident'],
+    topHex: 0x6d4e39,
+    bottomHex: 0x33373e,
+    shoesHex: 0x2a211b,
+    accentHex: 0xd9cbb6,
+    topStrength: 0.68,
+    bottomStrength: 0.70,
+    hairStrength: 0.74,
   },
   {
-    label: 'casual_brick_red',
-    styles: ['casual'],
-    topHex: 0xa43b3b,
-    bottomHex: 0x2d3440,
-    accentHex: 0x362a24,
-    topStrength: 0.92,
-    bottomStrength: 0.9,
-    hairStrength: 0.82,
+    label: 'black_monotone',
+    roles: ['commuter', 'caller', 'shopper'],
+    topHex: 0x24262b,
+    bottomHex: 0x373b42,
+    shoesHex: 0x1c1d21,
+    accentHex: 0x9aa0a8,
+    topStrength: 0.72,
+    bottomStrength: 0.68,
+    hairStrength: 0.74,
   },
   {
-    label: 'casual_mustard',
-    styles: ['casual'],
-    topHex: 0xc29338,
-    bottomHex: 0x2c3c52,
-    accentHex: 0x4d3422,
-    topStrength: 0.9,
-    bottomStrength: 0.88,
-    hairStrength: 0.82,
+    label: 'sage_park_stroll',
+    roles: ['park_visitor', 'resident', 'shopper'],
+    topHex: 0x667c6a,
+    bottomHex: 0xc2b59e,
+    shoesHex: 0x453b31,
+    accentHex: 0x4a3b2c,
+    topStrength: 0.66,
+    bottomStrength: 0.66,
+    hairStrength: 0.72,
   },
   {
-    label: 'casual_lavender',
-    styles: ['casual'],
-    topHex: 0x877ba3,
-    bottomHex: 0x3a3d47,
-    accentHex: 0xd6c8bc,
-    topStrength: 0.9,
-    bottomStrength: 0.88,
-    hairStrength: 0.82,
+    label: 'heather_gray_sport',
+    roles: ['jogger', 'park_visitor', 'resident'],
+    topHex: 0x8e959e,
+    bottomHex: 0x232833,
+    shoesHex: 0xd8dce2,
+    accentHex: 0x29629c,
+    topStrength: 0.66,
+    bottomStrength: 0.72,
+    hairStrength: 0.74,
   },
   {
-    label: 'worker_safety',
-    styles: ['worker'],
-    topHex: 0x3b5878,
-    bottomHex: 0x2f353d,
-    accentHex: 0xe6841c, // 安全ベスト・ヘルメットアクセント
-    topStrength: 0.9,
-    bottomStrength: 0.88,
-    hairStrength: 0.82,
+    label: 'sport_navy_teal',
+    roles: ['jogger'],
+    topHex: 0x26546e,
+    bottomHex: 0x1f242c,
+    shoesHex: 0xd06a3c,
+    accentHex: 0x438ca8,
+    topStrength: 0.70,
+    bottomStrength: 0.74,
+    hairStrength: 0.74,
   },
   {
-    label: 'child_sunny_yellow',
-    styles: ['child'],
-    topHex: 0xd9a834,
-    bottomHex: 0x2f4d78,
-    accentHex: 0xc4372d,
-    topStrength: 0.92,
-    bottomStrength: 0.9,
-    hairStrength: 0.84,
+    label: 'sport_crimson_charcoal',
+    roles: ['jogger'],
+    topHex: 0x9c383e,
+    bottomHex: 0x252930,
+    shoesHex: 0xdfe3e8,
+    accentHex: 0x2d323b,
+    topStrength: 0.68,
+    bottomStrength: 0.74,
+    hairStrength: 0.74,
   },
   {
-    label: 'child_sky_hoodie',
-    styles: ['child'],
-    topHex: 0x3d8bc2,
-    bottomHex: 0x3c434f,
-    accentHex: 0xd95638,
-    topStrength: 0.92,
-    bottomStrength: 0.9,
-    hairStrength: 0.84,
+    label: 'sport_mint_gray',
+    roles: ['jogger', 'park_visitor'],
+    topHex: 0x56827c,
+    bottomHex: 0x2e343d,
+    shoesHex: 0xe6e6e0,
+    accentHex: 0x2b3e47,
+    topStrength: 0.68,
+    bottomStrength: 0.72,
+    hairStrength: 0.72,
   },
   {
-    label: 'child_coral_pink',
-    styles: ['child'],
-    topHex: 0xcf5d6e,
-    bottomHex: 0x334766,
-    accentHex: 0xe5b842,
-    topStrength: 0.92,
-    bottomStrength: 0.9,
-    hairStrength: 0.84,
+    label: 'terracotta_shopper',
+    roles: ['shopper', 'resident'],
+    topHex: 0xa45b42,
+    bottomHex: 0x2d3c52,
+    shoesHex: 0x3b2c22,
+    accentHex: 0xd9ccb8,
+    topStrength: 0.66,
+    bottomStrength: 0.70,
+    hairStrength: 0.74,
+  },
+  {
+    label: 'cream_knit_commuter',
+    roles: ['commuter', 'caller', 'shopper'],
+    topHex: 0xd5cab8,
+    bottomHex: 0x28303d,
+    shoesHex: 0x2b231e,
+    accentHex: 0x6b3a2e,
+    topStrength: 0.64,
+    bottomStrength: 0.72,
+    hairStrength: 0.74,
   },
 ];
 
-const CAP_COLORS: readonly number[] = [
-  0x22385c, 0x8f2929, 0x2f523b, 0x333740, 0xb88b4a, 0xd4cfc4,
-];
-const BEANIE_COLORS: readonly number[] = [
-  0x7a2c38, 0x2e455c, 0x525948, 0xc78936, 0x454048,
-];
-const BACKPACK_COLORS: readonly number[] = [
-  0x262e3d, 0x3b4f3a, 0x7a322d, 0x4c4036, 0x284b6e,
-];
-const CHILD_BACKPACK_COLORS: readonly number[] = [
-  0xb82b2b, 0x1e2c4a, 0x286b64, 0x99386b,
-];
-const SHOULDER_BAG_COLORS: readonly number[] = [
-  0x5c3e26, 0x26282e, 0x8c6c4a, 0x384a5e, 0x6b2f38,
-];
-const GLASSES_COLORS: readonly number[] = [0x1c1d22, 0x4a3222, 0x6c727a];
-
-function randRange(min: number, max: number): number {
-  return min + Math.random() * (max - min);
-}
-
-function pickRandom<T>(arr: readonly T[]): T {
-  return arr[Math.floor(Math.random() * arr.length)];
-}
-
-function shuffleArray<T>(items: readonly T[]): T[] {
-  const out = [...items];
-  for (let i = out.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = out[i];
-    out[i] = out[j];
-    out[j] = tmp;
-  }
-  return out;
+interface DeterministicProfileRecipe {
+  label: string;
+  modelId: string;
+  role: PedestrianRole;
+  wardrobeLabel: string;
+  hairIdx: number;
+  heightScale: number;
+  widthScale: number;
+  skinLuma: number;
+  headwear: PedestrianHeadwearKind;
+  headwearHex: number;
+  hairAddon: PedestrianHairAddonKind;
+  eyewear: PedestrianEyewearKind;
+  glassesHex: number;
+  bag: PedestrianBagKind;
+  bagHex: number;
+  bagAccentHex: number;
+  defaultHandProp: PedestrianHandPropKind;
+  speedFactor: number;
+  cadenceFactor: number;
 }
 
 /**
- * 歩行者 count 人分のバリエーションプランを生成する。
- * - すべてのモデルを重複なく優先割り当て
- * - 必ず 1〜2 名の子供（125〜135cm）＋細身/標準/がっしり体型の大⼈（158〜182cm）を混在
- * - 頭・顔・背中/肩の3D装着パーツをバランス良く組み合わせ、シルエットのクローン感を完全解消
+ * 28パターンの決定的住民レシピ（市民6素体 × 6ロール × 豊富な色/帽子/髪型/メガネ/バッグ/持ち物組み合わせ）。
+ * どの2人を並べてもクローンに見えないよう、モデル・服装・小物・身長を均等分散している。
+ */
+const DETERMINISTIC_CITIZEN_RECIPES: readonly DeterministicProfileRecipe[] = [
+  // --- 1..6: Commuter (通勤・ビジネス 6名) ---
+  {
+    label: 'commuter_ch09_navy_briefcase',
+    modelId: 'ch09',
+    role: 'commuter',
+    wardrobeLabel: 'navy_business',
+    hairIdx: 0,
+    heightScale: 1.02,
+    widthScale: 1.01,
+    skinLuma: 1.0,
+    headwear: 'none',
+    headwearHex: 0x22262e,
+    hairAddon: 'none',
+    eyewear: 'glasses',
+    glassesHex: 0x222429,
+    bag: 'briefcase',
+    bagHex: 0x23201e,
+    bagAccentHex: 0x9b8964,
+    defaultHandProp: 'none',
+    speedFactor: 1.08,
+    cadenceFactor: 1.06,
+  },
+  {
+    label: 'commuter_ch29_beige_tote',
+    modelId: 'ch29',
+    role: 'commuter',
+    wardrobeLabel: 'beige_trench',
+    hairIdx: 2,
+    heightScale: 0.99,
+    widthScale: 0.98,
+    skinLuma: 1.02,
+    headwear: 'none',
+    headwearHex: 0x2e323b,
+    hairAddon: 'bun',
+    eyewear: 'none',
+    glassesHex: 0x3b2c20,
+    bag: 'tote_bag',
+    bagHex: 0x5c3e29,
+    bagAccentHex: 0xc2a878,
+    defaultHandProp: 'none',
+    speedFactor: 1.05,
+    cadenceFactor: 1.04,
+  },
+  {
+    label: 'commuter_ch01_charcoal_pack',
+    modelId: 'ch01',
+    role: 'commuter',
+    wardrobeLabel: 'charcoal_suit',
+    hairIdx: 1,
+    heightScale: 1.04,
+    widthScale: 1.02,
+    skinLuma: 0.98,
+    headwear: 'none',
+    headwearHex: 0x232830,
+    hairAddon: 'none',
+    eyewear: 'glasses',
+    glassesHex: 0x454a52,
+    bag: 'backpack',
+    bagHex: 0x1e242e,
+    bagAccentHex: 0x3b4554,
+    defaultHandProp: 'none',
+    speedFactor: 1.10,
+    cadenceFactor: 1.08,
+  },
+  {
+    label: 'commuter_claire_black_coffee',
+    modelId: 'claire',
+    role: 'commuter',
+    wardrobeLabel: 'black_monotone',
+    hairIdx: 3,
+    heightScale: 0.97,
+    widthScale: 0.98,
+    skinLuma: 1.01,
+    headwear: 'headband',
+    headwearHex: 0x292b30,
+    hairAddon: 'ponytail',
+    eyewear: 'none',
+    glassesHex: 0x2a2420,
+    bag: 'tote_bag',
+    bagHex: 0x242830,
+    bagAccentHex: 0x8b7e6b,
+    defaultHandProp: 'coffee_cup',
+    speedFactor: 1.04,
+    cadenceFactor: 1.05,
+  },
+  {
+    label: 'commuter_talking_cream_briefcase',
+    modelId: 'talking_phone',
+    role: 'commuter',
+    wardrobeLabel: 'cream_knit_commuter',
+    hairIdx: 4,
+    heightScale: 1.01,
+    widthScale: 0.99,
+    skinLuma: 1.0,
+    headwear: 'none',
+    headwearHex: 0x333740,
+    hairAddon: 'none',
+    eyewear: 'glasses',
+    glassesHex: 0x4f3524,
+    bag: 'briefcase',
+    bagHex: 0x463022,
+    bagAccentHex: 0xbda470,
+    defaultHandProp: 'none',
+    speedFactor: 1.07,
+    cadenceFactor: 1.05,
+  },
+  {
+    label: 'commuter_ch09_slate_pack',
+    modelId: 'ch09',
+    role: 'commuter',
+    wardrobeLabel: 'slate_blue_casual',
+    hairIdx: 1,
+    heightScale: 0.98,
+    widthScale: 1.03,
+    skinLuma: 0.97,
+    headwear: 'none',
+    headwearHex: 0x202c3d,
+    hairAddon: 'none',
+    eyewear: 'sunglasses',
+    glassesHex: 0x181a1f,
+    bag: 'backpack',
+    bagHex: 0x2c3645,
+    bagAccentHex: 0x566478,
+    defaultHandProp: 'none',
+    speedFactor: 1.06,
+    cadenceFactor: 1.04,
+  },
+
+  // --- 7..11: Shopper (買い物客 5名) ---
+  {
+    label: 'shopper_claire_wine_tote',
+    modelId: 'claire',
+    role: 'shopper',
+    wardrobeLabel: 'wine_red_knit',
+    hairIdx: 2,
+    heightScale: 0.96,
+    widthScale: 0.97,
+    skinLuma: 1.02,
+    headwear: 'beanie',
+    headwearHex: 0xc9b99e,
+    hairAddon: 'none',
+    eyewear: 'none',
+    glassesHex: 0x3b2c20,
+    bag: 'tote_bag',
+    bagHex: 0xd6cbb8,
+    bagAccentHex: 0x782936,
+    defaultHandProp: 'none',
+    speedFactor: 0.95,
+    cadenceFactor: 0.96,
+  },
+  {
+    label: 'shopper_ch29_offwhite_tote',
+    modelId: 'ch29',
+    role: 'shopper',
+    wardrobeLabel: 'offwhite_denim',
+    hairIdx: 5,
+    heightScale: 1.02,
+    widthScale: 0.99,
+    skinLuma: 1.0,
+    headwear: 'headband',
+    headwearHex: 0x82303b,
+    hairAddon: 'ponytail',
+    eyewear: 'sunglasses',
+    glassesHex: 0x2e211a,
+    bag: 'tote_bag',
+    bagHex: 0x304a6b,
+    bagAccentHex: 0xd6c6a8,
+    defaultHandProp: 'none',
+    speedFactor: 0.94,
+    cadenceFactor: 0.95,
+  },
+  {
+    label: 'shopper_ch42_terracotta_pack',
+    modelId: 'ch42',
+    role: 'shopper',
+    wardrobeLabel: 'terracotta_shopper',
+    hairIdx: 3,
+    heightScale: 0.95,
+    widthScale: 0.98,
+    skinLuma: 1.01,
+    headwear: 'cap',
+    headwearHex: 0xd4ccb8,
+    hairAddon: 'none',
+    eyewear: 'none',
+    glassesHex: 0x222429,
+    bag: 'backpack',
+    bagHex: 0x5c4330,
+    bagAccentHex: 0x87684f,
+    defaultHandProp: 'none',
+    speedFactor: 0.98,
+    cadenceFactor: 0.98,
+  },
+  {
+    label: 'shopper_ch01_olive_tote',
+    modelId: 'ch01',
+    role: 'shopper',
+    wardrobeLabel: 'olive_jacket',
+    hairIdx: 4,
+    heightScale: 1.00,
+    widthScale: 1.01,
+    skinLuma: 0.99,
+    headwear: 'beanie',
+    headwearHex: 0x2d3238,
+    hairAddon: 'none',
+    eyewear: 'glasses',
+    glassesHex: 0x382a1e,
+    bag: 'tote_bag',
+    bagHex: 0x3d4d38,
+    bagAccentHex: 0x998468,
+    defaultHandProp: 'none',
+    speedFactor: 0.97,
+    cadenceFactor: 0.97,
+  },
+  {
+    label: 'shopper_talking_brown_tote',
+    modelId: 'talking_phone',
+    role: 'shopper',
+    wardrobeLabel: 'warm_brown_cardigan',
+    hairIdx: 6,
+    heightScale: 0.98,
+    widthScale: 1.0,
+    skinLuma: 1.02,
+    headwear: 'none',
+    headwearHex: 0x45352b,
+    hairAddon: 'bun',
+    eyewear: 'none',
+    glassesHex: 0x2a2420,
+    bag: 'tote_bag',
+    bagHex: 0x8f6b48,
+    bagAccentHex: 0x4a3524,
+    defaultHandProp: 'coffee_cup',
+    speedFactor: 0.93,
+    cadenceFactor: 0.95,
+  },
+
+  // --- 12..16: Park Visitor (公園リラックス 5名) ---
+  {
+    label: 'park_claire_sage_coffee',
+    modelId: 'claire',
+    role: 'park_visitor',
+    wardrobeLabel: 'sage_park_stroll',
+    hairIdx: 3,
+    heightScale: 1.01,
+    widthScale: 0.98,
+    skinLuma: 1.01,
+    headwear: 'none',
+    headwearHex: 0x5b6b59,
+    hairAddon: 'ponytail',
+    eyewear: 'none',
+    glassesHex: 0x332b24,
+    bag: 'tote_bag',
+    bagHex: 0xc9b99b,
+    bagAccentHex: 0x5c6e58,
+    defaultHandProp: 'coffee_cup',
+    speedFactor: 0.92,
+    cadenceFactor: 0.93,
+  },
+  {
+    label: 'park_ch09_brown_coffee',
+    modelId: 'ch09',
+    role: 'park_visitor',
+    wardrobeLabel: 'warm_brown_cardigan',
+    hairIdx: 7,
+    heightScale: 0.97,
+    widthScale: 1.03,
+    skinLuma: 0.98,
+    headwear: 'cap',
+    headwearHex: 0x364538,
+    hairAddon: 'none',
+    eyewear: 'glasses',
+    glassesHex: 0x5c5347,
+    bag: 'none',
+    bagHex: 0x383c42,
+    bagAccentHex: 0x6b6052,
+    defaultHandProp: 'coffee_cup',
+    speedFactor: 0.90,
+    cadenceFactor: 0.92,
+  },
+  {
+    label: 'park_ch42_mint_pack',
+    modelId: 'ch42',
+    role: 'park_visitor',
+    wardrobeLabel: 'sport_mint_gray',
+    hairIdx: 2,
+    heightScale: 1.03,
+    widthScale: 0.97,
+    skinLuma: 1.0,
+    headwear: 'headband',
+    headwearHex: 0xe6e2d8,
+    hairAddon: 'ponytail',
+    eyewear: 'sunglasses',
+    glassesHex: 0x202226,
+    bag: 'backpack',
+    bagHex: 0x33474a,
+    bagAccentHex: 0x769994,
+    defaultHandProp: 'coffee_cup',
+    speedFactor: 0.95,
+    cadenceFactor: 0.96,
+  },
+  {
+    label: 'park_ch29_beige_relax',
+    modelId: 'ch29',
+    role: 'park_visitor',
+    wardrobeLabel: 'beige_trench',
+    hairIdx: 5,
+    heightScale: 0.95,
+    widthScale: 0.98,
+    skinLuma: 1.03,
+    headwear: 'beanie',
+    headwearHex: 0x6e323c,
+    hairAddon: 'none',
+    eyewear: 'none',
+    glassesHex: 0x2b2420,
+    bag: 'tote_bag',
+    bagHex: 0x4d3a2c,
+    bagAccentHex: 0xbda688,
+    defaultHandProp: 'coffee_cup',
+    speedFactor: 0.91,
+    cadenceFactor: 0.93,
+  },
+  {
+    label: 'park_ch01_offwhite_stroll',
+    modelId: 'ch01',
+    role: 'park_visitor',
+    wardrobeLabel: 'offwhite_denim',
+    hairIdx: 0,
+    heightScale: 0.99,
+    widthScale: 1.0,
+    skinLuma: 0.99,
+    headwear: 'cap',
+    headwearHex: 0x243652,
+    hairAddon: 'none',
+    eyewear: 'none',
+    glassesHex: 0x1e2024,
+    bag: 'backpack',
+    bagHex: 0x3e4c3a,
+    bagAccentHex: 0x7a6549,
+    defaultHandProp: 'none',
+    speedFactor: 0.94,
+    cadenceFactor: 0.95,
+  },
+
+  // --- 17..20: Caller (スマホ通話・待ち合わせ 4名) ---
+  {
+    label: 'caller_talking_navy',
+    modelId: 'talking_phone',
+    role: 'caller',
+    wardrobeLabel: 'navy_business',
+    hairIdx: 1,
+    heightScale: 1.00,
+    widthScale: 0.98,
+    skinLuma: 1.01,
+    headwear: 'none',
+    headwearHex: 0x22262e,
+    hairAddon: 'ponytail',
+    eyewear: 'none',
+    glassesHex: 0x2a2420,
+    bag: 'tote_bag',
+    bagHex: 0x242a36,
+    bagAccentHex: 0x8c7b65,
+    defaultHandProp: 'smartphone',
+    speedFactor: 0.96,
+    cadenceFactor: 0.96,
+  },
+  {
+    label: 'caller_ch09_black_sunglasses',
+    modelId: 'ch09',
+    role: 'caller',
+    wardrobeLabel: 'black_monotone',
+    hairIdx: 0,
+    heightScale: 1.05,
+    widthScale: 1.02,
+    skinLuma: 0.98,
+    headwear: 'none',
+    headwearHex: 0x222429,
+    hairAddon: 'none',
+    eyewear: 'sunglasses',
+    glassesHex: 0x15171c,
+    bag: 'briefcase',
+    bagHex: 0x1f2126,
+    bagAccentHex: 0x858a94,
+    defaultHandProp: 'smartphone',
+    speedFactor: 0.98,
+    cadenceFactor: 0.98,
+  },
+  {
+    label: 'caller_ch29_wine_glasses',
+    modelId: 'ch29',
+    role: 'caller',
+    wardrobeLabel: 'wine_red_knit',
+    hairIdx: 4,
+    heightScale: 0.97,
+    widthScale: 0.99,
+    skinLuma: 1.0,
+    headwear: 'none',
+    headwearHex: 0x3b2c32,
+    hairAddon: 'bun',
+    eyewear: 'glasses',
+    glassesHex: 0x6b472b,
+    bag: 'tote_bag',
+    bagHex: 0x612632,
+    bagAccentHex: 0xd9c5a9,
+    defaultHandProp: 'smartphone',
+    speedFactor: 0.95,
+    cadenceFactor: 0.97,
+  },
+  {
+    label: 'caller_ch01_slate_pack',
+    modelId: 'ch01',
+    role: 'caller',
+    wardrobeLabel: 'slate_blue_casual',
+    hairIdx: 2,
+    heightScale: 0.96,
+    widthScale: 1.01,
+    skinLuma: 1.01,
+    headwear: 'cap',
+    headwearHex: 0x2c3038,
+    hairAddon: 'none',
+    eyewear: 'none',
+    glassesHex: 0x222429,
+    bag: 'backpack',
+    bagHex: 0x2b323d,
+    bagAccentHex: 0x5c687a,
+    defaultHandProp: 'smartphone',
+    speedFactor: 0.99,
+    cadenceFactor: 1.0,
+  },
+
+  // --- 21..24: Jogger (ジョガー・散歩 4名) ---
+  {
+    label: 'jogger_ch42_crimson_ponytail',
+    modelId: 'ch42',
+    role: 'jogger',
+    wardrobeLabel: 'sport_crimson_charcoal',
+    hairIdx: 1,
+    heightScale: 1.02,
+    widthScale: 0.96,
+    skinLuma: 1.0,
+    headwear: 'headband',
+    headwearHex: 0x242830,
+    hairAddon: 'ponytail',
+    eyewear: 'none',
+    glassesHex: 0x1c1e22,
+    bag: 'none',
+    bagHex: 0x22262e,
+    bagAccentHex: 0x8f2929,
+    defaultHandProp: 'none',
+    speedFactor: 1.12,
+    cadenceFactor: 1.14,
+  },
+  {
+    label: 'jogger_ch01_navy_cap',
+    modelId: 'ch01',
+    role: 'jogger',
+    wardrobeLabel: 'sport_navy_teal',
+    hairIdx: 0,
+    heightScale: 1.05,
+    widthScale: 0.99,
+    skinLuma: 0.97,
+    headwear: 'cap',
+    headwearHex: 0x1e3854,
+    hairAddon: 'none',
+    eyewear: 'sunglasses',
+    glassesHex: 0x181b20,
+    bag: 'none',
+    bagHex: 0x22262e,
+    bagAccentHex: 0x3b7899,
+    defaultHandProp: 'none',
+    speedFactor: 1.14,
+    cadenceFactor: 1.15,
+  },
+  {
+    label: 'jogger_claire_gray_cap',
+    modelId: 'claire',
+    role: 'jogger',
+    wardrobeLabel: 'heather_gray_sport',
+    hairIdx: 5,
+    heightScale: 0.98,
+    widthScale: 0.97,
+    skinLuma: 1.01,
+    headwear: 'cap',
+    headwearHex: 0x7c2b35,
+    hairAddon: 'none',
+    eyewear: 'none',
+    glassesHex: 0x222429,
+    bag: 'none',
+    bagHex: 0x2a2f38,
+    bagAccentHex: 0x88929e,
+    defaultHandProp: 'none',
+    speedFactor: 1.10,
+    cadenceFactor: 1.12,
+  },
+  {
+    label: 'jogger_ch42_mint_headband',
+    modelId: 'ch42',
+    role: 'jogger',
+    wardrobeLabel: 'sport_mint_gray',
+    hairIdx: 3,
+    heightScale: 0.99,
+    widthScale: 0.96,
+    skinLuma: 1.02,
+    headwear: 'headband',
+    headwearHex: 0x3a6e68,
+    hairAddon: 'bun',
+    eyewear: 'none',
+    glassesHex: 0x222429,
+    bag: 'none',
+    bagHex: 0x2a3638,
+    bagAccentHex: 0x5c8c86,
+    defaultHandProp: 'none',
+    speedFactor: 1.11,
+    cadenceFactor: 1.13,
+  },
+
+  // --- 25..28: Resident (住宅街の住人 4名) ---
+  {
+    label: 'resident_ch09_olive_beanie',
+    modelId: 'ch09',
+    role: 'resident',
+    wardrobeLabel: 'olive_jacket',
+    hairIdx: 2,
+    heightScale: 0.96,
+    widthScale: 1.04,
+    skinLuma: 0.99,
+    headwear: 'beanie',
+    headwearHex: 0x454a3d,
+    hairAddon: 'none',
+    eyewear: 'none',
+    glassesHex: 0x332b24,
+    bag: 'backpack',
+    bagHex: 0x3d362e,
+    bagAccentHex: 0x756654,
+    defaultHandProp: 'none',
+    speedFactor: 0.96,
+    cadenceFactor: 0.97,
+  },
+  {
+    label: 'resident_claire_terracotta_tote',
+    modelId: 'claire',
+    role: 'resident',
+    wardrobeLabel: 'terracotta_shopper',
+    hairIdx: 6,
+    heightScale: 1.03,
+    widthScale: 0.99,
+    skinLuma: 1.0,
+    headwear: 'none',
+    headwearHex: 0x6b4738,
+    hairAddon: 'bun',
+    eyewear: 'glasses',
+    glassesHex: 0x543826,
+    bag: 'tote_bag',
+    bagHex: 0xc2b296,
+    bagAccentHex: 0x8f4d38,
+    defaultHandProp: 'none',
+    speedFactor: 0.95,
+    cadenceFactor: 0.96,
+  },
+  {
+    label: 'resident_talking_sage_coffee',
+    modelId: 'talking_phone',
+    role: 'resident',
+    wardrobeLabel: 'sage_park_stroll',
+    hairIdx: 4,
+    heightScale: 0.95,
+    widthScale: 1.0,
+    skinLuma: 1.02,
+    headwear: 'beanie',
+    headwearHex: 0x2c3c4f,
+    hairAddon: 'none',
+    eyewear: 'none',
+    glassesHex: 0x2c2520,
+    bag: 'backpack',
+    bagHex: 0x2f3b4a,
+    bagAccentHex: 0x788a9e,
+    defaultHandProp: 'coffee_cup',
+    speedFactor: 0.94,
+    cadenceFactor: 0.95,
+  },
+  {
+    label: 'resident_ch01_gray_glasses',
+    modelId: 'ch01',
+    role: 'resident',
+    wardrobeLabel: 'heather_gray_sport',
+    hairIdx: 7,
+    heightScale: 0.98,
+    widthScale: 1.02,
+    skinLuma: 0.98,
+    headwear: 'none',
+    headwearHex: 0x3b3f47,
+    hairAddon: 'none',
+    eyewear: 'glasses',
+    glassesHex: 0x2b2e36,
+    bag: 'tote_bag',
+    bagHex: 0x343b45,
+    bagAccentHex: 0x8c95a3,
+    defaultHandProp: 'none',
+    speedFactor: 0.95,
+    cadenceFactor: 0.96,
+  },
+];
+
+/**
+ * 住民 count 人分のバリエーションプランを決定的に生成する（28種類の個性あるプロファイル保証）。
+ * - 利用可能なロード済みモデル一覧（availableSpecs）に基づき、ロード失敗モデルがあれば自動で代替素体へフォールバック。
+ * - 各個体は 0.94〜1.06 倍の自然な身長差、肌色保護カラーパレット、髪型/帽子/メガネ/バッグ/持ち物を持つ。
  */
 export function createPedestrianVariationPlan(
   count: number,
   availableSpecs: readonly PedestrianModelSpec[],
+  roles?: readonly PedestrianRole[],
 ): PedestrianVariation[] {
-  const pool =
+  const safeSpecs =
     availableSpecs.length > 0 ? availableSpecs : [FALLBACK_MIXAMO_MODEL_SPEC];
-  const shuffledSpecs = shuffleArray(pool);
-
-  // 子供枠（count >= 6 なら2人、count >= 3 なら1人）を canBeChild なモデルへ優先割り当て
-  const desiredChildCount = count >= 6 ? 2 : count >= 3 ? 1 : 0;
-  const assignedSpecs: PedestrianModelSpec[] = [];
-  for (let i = 0; i < count; i += 1) {
-    assignedSpecs.push(shuffledSpecs[i % shuffledSpecs.length]);
+  const specById = new Map<string, PedestrianModelSpec>();
+  for (let i = 0; i < safeSpecs.length; i += 1) {
+    specById.set(safeSpecs[i].id, safeSpecs[i]);
   }
-
-  const childIndices = new Set<number>();
-  const childCandidateIndices: number[] = [];
-  for (let i = 0; i < count; i += 1) {
-    if (assignedSpecs[i].canBeChild) {
-      childCandidateIndices.push(i);
-    }
-  }
-  const shuffledChildCandidates = shuffleArray(childCandidateIndices);
-  for (
-    let i = 0;
-    i < Math.min(desiredChildCount, shuffledChildCandidates.length);
-    i += 1
-  ) {
-    childIndices.add(shuffledChildCandidates[i]);
-  }
-
-  // 大人の体型タイプを偏りなくシャッフル配分
-  const adultBuildCycle: PedestrianBuildKind[] = shuffleArray([
-    'slim',
-    'standard',
-    'stocky',
-    'standard',
-    'slim',
-    'stocky',
-  ]);
-  let adultCursor = 0;
-
-  // アクセサリー（頭・バッグ）も単調にならないようバリエーション配分
-  const headwearPool: PedestrianHeadwearKind[] = shuffleArray([
-    'cap',
-    'beanie',
-    'none',
-    'cap',
-    'none',
-    'beanie',
-    'none',
-    'none',
-  ]);
-  const bagPool: PedestrianBagKind[] = shuffleArray([
-    'backpack',
-    'shoulder_bag',
-    'backpack',
-    'none',
-    'shoulder_bag',
-    'backpack',
-    'none',
-    'shoulder_bag',
-  ]);
-  const glassesPool: boolean[] = shuffleArray([
-    true,
-    false,
-    true,
-    false,
-    false,
-    true,
-    false,
-    false,
-  ]);
-
-  const skinOrder = shuffleArray(PEDESTRIAN_SKIN_PALETTE);
-  const hairOrder = shuffleArray(PEDESTRIAN_HAIR_PALETTE);
-  const usedWardrobeLabels = new Set<string>();
-
-  const variations: PedestrianVariation[] = [];
-  for (let i = 0; i < count; i += 1) {
-    const spec = assignedSpecs[i];
-    const isChild = childIndices.has(i);
-    const ageGroup: PedestrianAgeGroup = isChild ? 'child' : 'adult';
-
-    let buildKind: PedestrianBuildKind;
-    let heightMeters: number;
-    let widthScale: number;
-    let depthScale: number;
-    let speedFactor: number;
-    let cadenceFactor: number;
-    let armSwingDelta: number;
-
-    if (isChild) {
-      buildKind = 'child';
-      heightMeters = Math.round(randRange(1.25, 1.35) * 100) / 100;
-      widthScale = randRange(0.92, 0.98);
-      depthScale = randRange(0.92, 0.98);
-      speedFactor = randRange(0.94, 1.08);
-      cadenceFactor = randRange(1.18, 1.3); // 子供は小股で軽快な歩調
-      armSwingDelta = randRange(0.06, 0.15);
-    } else {
-      buildKind = adultBuildCycle[adultCursor % adultBuildCycle.length];
-      adultCursor += 1;
-
-      if (buildKind === 'slim') {
-        heightMeters =
-          Math.round(
-            randRange(spec.gender === 'female' ? 1.58 : 1.66, 1.77) * 100,
-          ) / 100;
-        widthScale = randRange(0.88, 0.93);
-        depthScale = randRange(0.9, 0.95);
-        speedFactor = randRange(0.98, 1.14);
-        cadenceFactor = randRange(0.98, 1.12);
-        armSwingDelta = randRange(0.0, 0.08);
-      } else if (buildKind === 'stocky') {
-        heightMeters =
-          Math.round(
-            randRange(spec.gender === 'female' ? 1.62 : 1.72, 1.82) * 100,
-          ) / 100;
-        widthScale = randRange(1.1, 1.16);
-        depthScale = randRange(1.07, 1.13);
-        speedFactor = randRange(0.88, 1.02);
-        cadenceFactor = randRange(0.88, 0.98);
-        armSwingDelta = randRange(-0.08, 0.03);
-      } else {
-        heightMeters =
-          Math.round(
-            randRange(spec.gender === 'female' ? 1.59 : 1.68, 1.79) * 100,
-          ) / 100;
-        widthScale = randRange(0.97, 1.04);
-        depthScale = randRange(0.97, 1.03);
-        speedFactor = randRange(0.92, 1.1);
-        cadenceFactor = randRange(0.94, 1.08);
-        armSwingDelta = randRange(-0.04, 0.08);
-      }
-    }
-
-    // モデルスタイルに合った服装パレットを重複少なめで選出
-    const targetStyle = isChild ? 'child' : spec.style;
-    const styleMatches = PEDESTRIAN_WARDROBE_PALETTE.filter((w) =>
-      w.styles.includes(targetStyle),
+  const wardrobeByLabel = new Map<string, PedestrianWardrobePalette>();
+  for (let i = 0; i < PEDESTRIAN_WARDROBE_PALETTE.length; i += 1) {
+    wardrobeByLabel.set(
+      PEDESTRIAN_WARDROBE_PALETTE[i].label,
+      PEDESTRIAN_WARDROBE_PALETTE[i],
     );
-    const unusedMatches = styleMatches.filter(
-      (w) => !usedWardrobeLabels.has(w.label),
-    );
+  }
+
+  const plan: PedestrianVariation[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const recipe =
+      DETERMINISTIC_CITIZEN_RECIPES[i % DETERMINISTIC_CITIZEN_RECIPES.length];
+    const desiredRole = roles?.[i] ?? recipe.role;
+    const modelSpec =
+      specById.get(recipe.modelId) ?? safeSpecs[i % safeSpecs.length];
     const wardrobe =
-      unusedMatches.length > 0
-        ? pickRandom(unusedMatches)
-        : styleMatches.length > 0
-          ? pickRandom(styleMatches)
-          : pickRandom(PEDESTRIAN_WARDROBE_PALETTE);
-    usedWardrobeLabels.add(wardrobe.label);
-
-    const skinHex = skinOrder[i % skinOrder.length];
+      wardrobeByLabel.get(recipe.wardrobeLabel) ??
+      PEDESTRIAN_WARDROBE_PALETTE[i % PEDESTRIAN_WARDROBE_PALETTE.length];
     const hairHex =
-      spec.style === 'classy' && !isChild
-        ? pickRandom(SENIOR_HAIR_PALETTE)
-        : hairOrder[i % hairOrder.length];
+      PEDESTRIAN_HAIR_PALETTE[recipe.hairIdx % PEDESTRIAN_HAIR_PALETTE.length];
 
-    // アクセサリー決定（内蔵帽子があるモデルには帽子を二重装着しない）
-    let headwear: PedestrianHeadwearKind = spec.hasBuiltInHat
+    const heightScaleFactor = Math.max(0.94, Math.min(1.06, recipe.heightScale));
+    const heightMeters =
+      Math.round(modelSpec.targetBaseHeightMeters * heightScaleFactor * 100) /
+      100;
+
+    // 帽子あり・髪型追加不可モデルでは追加ヘアシルエットを自動無効化して干渉を防止
+    const hairAddon: PedestrianHairAddonKind =
+      modelSpec.allowHairAddon &&
+      (recipe.headwear === 'none' || recipe.headwear === 'headband')
+        ? recipe.hairAddon
+        : 'none';
+
+    const headwear: PedestrianHeadwearKind = modelSpec.hasBuiltInHat
       ? 'none'
-      : headwearPool[i % headwearPool.length];
-    if (isChild && !spec.hasBuiltInHat && Math.random() < 0.65) {
-      headwear = Math.random() < 0.7 ? 'cap' : 'beanie';
-    }
+      : recipe.headwear;
 
-    let bag: PedestrianBagKind = bagPool[i % bagPool.length];
-    if (isChild) {
-      // 小学生はランドセル／通学リュックを高確率で背負わせる
-      bag = 'backpack';
-    } else if (spec.style === 'worker' && bag === 'shoulder_bag') {
-      bag = 'backpack';
-    }
+    const buildKind: PedestrianBuildKind =
+      recipe.widthScale <= 0.97
+        ? 'slim'
+        : recipe.widthScale >= 1.03
+          ? 'stocky'
+          : 'standard';
 
-    const glasses = isChild ? false : glassesPool[i % glassesPool.length];
-
-    const headwearHex =
-      headwear === 'cap' ? pickRandom(CAP_COLORS) : pickRandom(BEANIE_COLORS);
-    const bagHex =
-      bag === 'backpack'
-        ? isChild
-          ? pickRandom(CHILD_BACKPACK_COLORS)
-          : pickRandom(BACKPACK_COLORS)
-        : pickRandom(SHOULDER_BAG_COLORS);
-
-    variations.push({
-      modelSpec: spec,
-      ageGroup,
+    plan.push({
+      profileIndex: i,
+      profileLabel: recipe.label,
+      modelSpec,
+      role: desiredRole,
+      ageGroup: 'adult',
       buildKind,
       heightMeters,
-      widthScale,
-      depthScale,
-      skinHex,
+      heightScaleFactor,
+      widthScale: recipe.widthScale,
+      depthScale: 0.98 + (recipe.widthScale - 0.98) * 0.65,
+      skinLumaFactor: recipe.skinLuma,
+      skinHex: 0xefc5a4,
       hairHex,
       wardrobe,
       accessories: {
         headwear,
-        headwearHex,
-        glasses,
-        glassesHex: pickRandom(GLASSES_COLORS),
-        bag,
-        bagHex,
-        bagAccentHex: wardrobe.accentHex,
+        headwearHex: recipe.headwearHex,
+        hairAddon,
+        eyewear: recipe.eyewear,
+        glasses: recipe.eyewear !== 'none',
+        glassesHex: recipe.glassesHex,
+        bag: recipe.bag,
+        bagHex: recipe.bagHex,
+        bagAccentHex: recipe.bagAccentHex,
+        defaultHandProp: recipe.defaultHandProp,
       },
-      speedFactor,
-      cadenceFactor,
-      armSwingDelta,
+      speedFactor: recipe.speedFactor,
+      cadenceFactor: recipe.cadenceFactor,
+      armSwingDelta: ((i % 5) - 2) * 0.03,
     });
   }
 
-  return variations;
+  return plan;
 }

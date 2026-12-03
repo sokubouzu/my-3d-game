@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { WalletSystem } from '../gameplay/wallet';
+import type { LoadedPedestrianTemplate } from '../pedestrians/pedestrianManager';
 import type { TrafficObstacle } from '../traffic/trafficVehicle';
 import type { MinimapVehiclePoint } from '../ui/Minimap';
 import {
@@ -8,6 +9,7 @@ import {
   type ObbBox2D,
   type ObbSeparationResult,
 } from '../world/collisionWorld';
+import { PoliceOfficerActor } from './arrestCinematic';
 import { PoliceCruiser } from './policeCruiser';
 import { PoliceRoadGraph } from './policeRoadGraph';
 import {
@@ -82,6 +84,9 @@ export class PoliceSystem {
   private isDisposed = false;
   private lastArrestContext: PoliceArrestContext | null = null;
   private arrestSequenceHandler: PoliceArrestSequenceHandler | null = null;
+  private officerTemplateProvider: (() => LoadedPedestrianTemplate | null) | null =
+    null;
+  private readonly pursuitSwatOfficers: PoliceOfficerActor[] = [];
   private readonly lifecycleListeners: Array<(ev: PoliceLifecycleEvent) => void> =
     [];
 
@@ -156,6 +161,16 @@ export class PoliceSystem {
         if (this.isDisposed) return;
         console.warn('[PoliceSystem] Failed to share patrol car GLB:', err);
       });
+  }
+
+  /**
+   * PHASE 5-NPC1: 共有 `Swat.glb` テンプレート供給元を接続し、追跡停止・確保接近時の
+   * リアル 3D SWAT 警察隊員（最大2名プール / castShadow = false）を有効化する。
+   */
+  public setOfficerTemplateProvider(
+    provider: (() => LoadedPedestrianTemplate | null) | null,
+  ): void {
+    this.officerTemplateProvider = provider;
   }
 
   /**
@@ -613,6 +628,109 @@ export class PoliceSystem {
 
     // 6. シーン常設の軽量サイレン照り返し PointLight（1灯のみ）を最寄りパトカーへ配置
     this.updateSharedSirenLight(nearestCruiser);
+
+    // 7. PHASE 5-NPC1: 追跡停止・確保接近時のパトカー脇 SWAT 警察隊員（最大2名プール / castShadow = false）
+    this.updatePursuitSwatOfficers(dt, input.playerX, input.playerZ);
+  }
+
+  private updatePursuitSwatOfficers(
+    dt: number,
+    playerX: number,
+    playerZ: number,
+  ): void {
+    const allowShow =
+      this.wantedLevel > 0 &&
+      (this.phase === 'pursuing' || this.phase === 'arresting');
+    if (!allowShow) {
+      for (let i = 0; i < this.pursuitSwatOfficers.length; i += 1) {
+        this.pursuitSwatOfficers[i].setVisible(false);
+      }
+      return;
+    }
+
+    const template = this.officerTemplateProvider?.() ?? null;
+    if (!template) return;
+
+    // 必要分のみ遅延プール生成（最大 MAX_POLICE_CRUISERS = 2 名）
+    while (this.pursuitSwatOfficers.length < MAX_POLICE_CRUISERS) {
+      const actor = new PoliceOfficerActor(
+        template,
+        `PursuitSwatOfficer_${this.pursuitSwatOfficers.length}`,
+      );
+      this.scene.add(actor.root);
+      this.pursuitSwatOfficers.push(actor);
+    }
+
+    const arrestRatio = Math.max(
+      0,
+      Math.min(1, this.arrestProgressSec / POLICE_ARREST_DURATION_SEC),
+    );
+
+    for (let i = 0; i < this.pursuitSwatOfficers.length; i += 1) {
+      const officer = this.pursuitSwatOfficers[i];
+      officer.syncClipsFromTemplate(template);
+
+      const cruiser = this.cruisers[i];
+      if (!cruiser || !cruiser.isActive()) {
+        officer.setVisible(false);
+        continue;
+      }
+
+      const cx = cruiser.getX();
+      const cz = cruiser.getZ();
+      const distToPlayer = Math.hypot(playerX - cx, playerZ - cz);
+      const cruiserSpeed = Math.abs(cruiser.getSpeed());
+
+      // パトカーがプレイヤー近傍で減速・停車したときだけ SWAT 隊員がドア脇へ展開
+      if (distToPlayer > 22.0 || cruiserSpeed > 3.8) {
+        officer.setVisible(false);
+        continue;
+      }
+
+      const cYaw = cruiser.getYaw();
+      const fwdX = Math.sin(cYaw);
+      const fwdZ = Math.cos(cYaw);
+      const leftX = Math.cos(cYaw);
+      const leftZ = -Math.sin(cYaw);
+      const relSide = (playerX - cx) * leftX + (playerZ - cz) * leftZ >= 0 ? 1 : -1;
+
+      const baseDoorX = cx + leftX * relSide * 1.48 + fwdX * 0.45;
+      const baseDoorZ = cz + leftZ * relSide * 1.48 + fwdZ * 0.45;
+      const toPlayerX = playerX - baseDoorX;
+      const toPlayerZ = playerZ - baseDoorZ;
+      const toPlayerDist = Math.hypot(toPlayerX, toPlayerZ);
+
+      // 確保ゲージ進行中はプレイヤー方向へ最大 1.8m 歩み寄って包囲演出
+      const stepDist =
+        this.phase === 'arresting' && toPlayerDist > 2.0
+          ? Math.min(1.8, (toPlayerDist - 1.8) * arrestRatio)
+          : 0;
+      const invD = toPlayerDist > 1e-4 ? 1 / toPlayerDist : 0;
+      const rawX = baseDoorX + toPlayerX * invD * stepDist;
+      const rawZ = baseDoorZ + toPlayerZ * invD * stepDist;
+      const resolved = this.collisionWorld.resolveHorizontalCollision(
+        rawX,
+        cruiser.getY(),
+        rawZ,
+        0.36,
+        1.8,
+      );
+      const groundY = Math.max(
+        0,
+        this.collisionWorld.getGroundHeight(resolved.x, resolved.z),
+      );
+      const faceYaw = Math.atan2(playerX - resolved.x, playerZ - resolved.z);
+      const isStepping = this.phase === 'arresting' && stepDist > 0.08 && arrestRatio < 0.94;
+      officer.updatePose(
+        resolved.x,
+        groundY,
+        resolved.z,
+        faceYaw,
+        isStepping,
+        0.95,
+        dt,
+      );
+    }
   }
 
   /** AI 交通車両・AI 歩行者がパトカーを検知できるよう障害物配列へ追記（ゼロアロケーション） */
@@ -692,6 +810,10 @@ export class PoliceSystem {
   public dispose(): void {
     this.isDisposed = true;
     this.withdrawAllCruisers();
+    for (let i = 0; i < this.pursuitSwatOfficers.length; i += 1) {
+      this.pursuitSwatOfficers[i].dispose();
+    }
+    this.pursuitSwatOfficers.length = 0;
     for (let i = 0; i < this.cruisers.length; i += 1) {
       const c = this.cruisers[i];
       this.scene.remove(c.root);
@@ -701,6 +823,7 @@ export class PoliceSystem {
     this.scene.remove(this.sharedSirenLight);
     this.lifecycleListeners.length = 0;
     this.arrestSequenceHandler = null;
+    this.officerTemplateProvider = null;
   }
 
   private ensureRequiredCruisers(
@@ -758,6 +881,9 @@ export class PoliceSystem {
   private withdrawAllCruisers(): void {
     for (let i = 0; i < this.cruisers.length; i += 1) {
       this.cruisers[i].deactivate();
+    }
+    for (let i = 0; i < this.pursuitSwatOfficers.length; i += 1) {
+      this.pursuitSwatOfficers[i].setVisible(false);
     }
     this.sharedSirenLight.intensity = 0;
     this.sharedSirenLight.position.set(0, -20, 0);
@@ -842,6 +968,9 @@ export class PoliceSystem {
       timestampMs: performance.now(),
     };
     this.lastArrestContext = context;
+    for (let i = 0; i < this.pursuitSwatOfficers.length; i += 1) {
+      this.pursuitSwatOfficers[i].setVisible(false);
+    }
     this.transitionPhase('arrested');
 
     const hookResult = this.arrestSequenceHandler
