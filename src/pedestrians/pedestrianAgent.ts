@@ -25,16 +25,28 @@ import {
   type UmbrellaPoseInput,
 } from './pedestrianRainGear';
 import type { PedestrianConfig } from './pedestrianRoutes';
+import type {
+  BenchOccupancyManager,
+  BenchSeatReservation,
+  ForwardAvoidanceResult,
+  PedestrianSpatialGrid,
+  SafePointResult,
+} from './pedestrianSpatialGrid';
 
 const BASE_PED_RADIUS = 0.34;
 const WALK_ANIM_REF_SPEED = 1.28;
 const JOG_ANIM_REF_SPEED = 2.65;
-const WAYPOINT_REACH_DIST = 0.48;
+const WAYPOINT_REACH_DIST = 0.56;
+const DETOUR_REACH_DIST = 0.52;
 const VEHICLE_STOP_DIST = 2.85;
-const HUMAN_AVOID_DIST = 1.85;
-const HUMAN_STOP_DIST = 0.84;
-const CROSSFADE_SEC = 0.22;
+const HUMAN_AVOID_DIST = 1.95;
+const HUMAN_STOP_DIST = 0.82;
+const CROSSFADE_SEC = 0.20;
 const MID_DIST_THROTTLE_SQ = 25.0 * 25.0;
+const ACTUAL_SPEED_IDLE_THRESHOLD = 0.15;
+const STUCK_WINDOW_SEC = 0.80;
+const STUCK_MIN_PROGRESS_M = 0.15;
+const MAX_TURN_RATE_RAD_S = 4.6;
 
 const ATLAS_WARDROBE_SHADER_KEY = 'pedestrian-real-atlas-v3';
 const CLOTH_TINT_SHADER_KEY = 'pedestrian-real-cloth-tint-v1';
@@ -45,7 +57,10 @@ export type CitizenActivityState =
   | 'crosswalk_wait'
   | 'window_shop'
   | 'vending_buy'
+  | 'bench_sit'
+  | 'chat_pair'
   | 'phone_check'
+  | 'phone_walk_check'
   | 'phone_call_stand'
   | 'phone_call_walk'
   | 'park_rest'
@@ -54,11 +69,27 @@ export type CitizenActivityState =
   | 'dodge'
   | 'tumble';
 
+export type BenchSitSubPhase =
+  | 'none'
+  | 'approach'
+  | 'turn'
+  | 'sit_down'
+  | 'seated'
+  | 'stand_up';
+
+export type ChatPairSubPhase =
+  | 'none'
+  | 'approach'
+  | 'wait_partner'
+  | 'chatting'
+  | 'farewell';
+
 export interface RetargetedNpcClipSet {
   idle: THREE.AnimationClip | null;
   walk: THREE.AnimationClip | null;
   run: THREE.AnimationClip | null;
   phoneCall: THREE.AnimationClip | null;
+  benchSit: THREE.AnimationClip | null;
 }
 
 function normalizeAngle(rad: number): number {
@@ -72,6 +103,12 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+function moveAngleToward(current: number, target: number, maxStep: number): number {
+  const diff = normalizeAngle(target - current);
+  if (Math.abs(diff) <= maxStep) return normalizeAngle(target);
+  return normalizeAngle(current + Math.sign(diff) * maxStep);
+}
+
 // ---------------------------------------------------------------------------
 // ゼロアロケーション用スクラッチ
 // ---------------------------------------------------------------------------
@@ -80,13 +117,31 @@ const _worldHeadPosScratch = new THREE.Vector3();
 const _worldHeadQuatScratch = new THREE.Quaternion();
 const _tempEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
+const _avoidScratch: ForwardAvoidanceResult = {
+  steerX: 0,
+  steerZ: 0,
+  speedFactor: 1.0,
+  blockedAhead: false,
+  openSide: 0,
+};
+
+const _safePtScratch: SafePointResult = {
+  x: 0,
+  z: 0,
+  adjusted: false,
+};
+
 const _overlayScratch: PostMixerOverlayParams = {
   headYaw: 0,
   headPitch: 0,
+  torsoPitch: 0,
+  torsoYaw: 0,
   phoneCallBlend: 0,
   phoneCheckBlend: 0,
   umbrellaBlend: 0,
   rainShieldBlend: 0,
+  vendingPressBlend: 0,
+  chatGestureBlend: 0,
   coffeeHoldBlend: 0,
   leftCarryBlend: 0,
   timeSec: 0,
@@ -125,10 +180,11 @@ const _raincoatPoseScratch: RaincoatPoseInput = {
 };
 
 /**
- * PHASE 5-NPC1: 軽量シミュレーション層の単体住民エージェント（3Dメッシュ非保持）。
- * - 街全体 28 名を常時 O(1) 軽量データ構造で更新し、目的駆動ライフ AI（6ロール）・信号遵守・
- *   OBB コライダー回避・プレイヤー/車両回避・時間帯連動・雨天反応・接触リアクションをすべて司る。
- * - プレイヤー近傍（56m以内）に入った個体のみ、共有 3D プール（最大12体）の `RealPedestrianActor` と結合される。
+ * PHASE 5-NPC1 / 5-NPC2: 軽量シミュレーション層の単体住民エージェント（3Dメッシュ非保持）。
+ * - 衝突解決後の実測移動速度（`actualSpeed`）を毎フレーム算出し、`actualSpeed < 0.15 m/s` で確実に `Idle` 遷移。
+ * - `PedestrianSpatialGrid` による前方 1.4〜2.2m 静的障害物回避＋`0.8s` スタック検知＆迂回脱出。
+ * - 自販機4段階購入（`vending_buy`）・空きベンチ占有着座（`bench_sit`）・2人組立ち話（`chat_pair`）・
+ *   信号待ち・ウィンドウ鑑賞・歩きスマホ／立ち通話・自然な接近反応をすべてゼロアロケーションで駆動。
  */
 export class CitizenSimAgent {
   public readonly config: PedestrianConfig;
@@ -142,18 +198,38 @@ export class CitizenSimAgent {
   private readonly cruiseWalkSpeedMs: number;
   private readonly cruiseJogSpeedMs: number;
 
+  // 安全スナップ済みウェイポイント座標キャッシュ（ゼロアロケーション）
+  private readonly safeWpX: Float32Array;
+  private readonly safeWpZ: Float32Array;
+  private readonly safeWpLookYaw: Float32Array;
+  private safeChatStandX = 0;
+  private safeChatStandZ = 0;
+  private safeChatPartnerX = 0;
+  private safeChatPartnerZ = 0;
+
   public x: number;
   public y: number;
   public z: number;
   public yaw: number;
+  /** 意図移動速度 (m/s) */
   public currentSpeed = 0;
+  /** 衝突解決後の実測移動速度（平滑化済み m/s）— アニメーション同期の唯一の基準 */
+  public actualSpeed = 0;
 
   public activity: CitizenActivityState = 'walk';
+  public benchSubPhase: BenchSitSubPhase = 'none';
+  public chatSubPhase: ChatPairSubPhase = 'none';
   public lifeTimeSec = 0;
+
+  // ポーズオーバーレイ用平滑化ブレンド値
   public headYawCur = 0;
   public headPitchCur = 0;
+  public torsoPitchCur = 0;
+  public torsoYawCur = 0;
   public phoneCallBlend = 0;
   public phoneCheckBlend = 0;
+  public vendingPressBlend = 0;
+  public chatGestureBlend = 0;
   public coffeeHoldBlend = 0;
   public rainGearBlend = 0;
   public rainWetness = 0;
@@ -168,13 +244,53 @@ export class CitizenSimAgent {
   private nextWpIdx: number;
   private inCrosswalk = false;
 
+  // 滑らかステアリング＆スタック脱出用状態
+  private smoothSteerX = 0;
+  private smoothSteerZ = 0;
+  private stuckAnchorX = 0;
+  private stuckAnchorZ = 0;
+  private stuckTimer = 0;
+  private stuckCount = 0;
+  private stuckCooldownTimer = 0;
+  private stuckPauseTimer = 0;
+  private detourActive = false;
+  private detourX = 0;
+  private detourZ = 0;
+  private detourTimer = 0;
+
   // 目的駆動ステートタイマー
   private dwellTimer = 0;
   private dwellDuration = 0;
-  private dwellCooldown = 3.5 + Math.random() * 5.0;
+  private dwellCooldown = 2.5 + Math.random() * 4.0;
   private dwellLookYaw = 0;
   private crosswalkCheckTimer = 0;
+  private crosswalkGreenDelay = 0;
   private walkingCallTimer = 0;
+  private phoneWalkTimer = 0;
+  private boughtDrinkTimer = 0;
+  private vendingBoughtThisVisit = false;
+
+  // Idle 中の自然なチラ見・スマホ確認タイマー
+  private idleGlanceTimer = 2.0 + Math.random() * 3.0;
+  private idleGlanceTargetYaw = 0;
+  private idleGlanceTargetPitch = 0;
+  private idlePhonePeekTimer = 0;
+
+  // 実ベンチ着座ステート
+  private reservedBench: BenchSeatReservation | null = null;
+  private benchPhaseTimer = 0;
+  private benchSitTargetSec = 14.0;
+  private benchFromX = 0;
+  private benchFromZ = 0;
+  private benchPhonePeekPhase = 0;
+
+  // 2人組立ち話ペアステート
+  private chatPartner: CitizenSimAgent | null = null;
+  private chatTimer = 0;
+  private chatDuration = 22.0;
+  private chatTurnTimer = 0;
+  private chatIsSpeaker = false;
+  private chatCooldown = 0;
 
   // 驚き・衝突リアクション状態
   private reactionKind: 'none' | 'dodge' | 'tumble' = 'none';
@@ -208,6 +324,23 @@ export class CitizenSimAgent {
     this.pedRadius = BASE_PED_RADIUS * Math.max(0.9, variation.widthScale);
 
     const wps = config.waypoints;
+    this.safeWpX = new Float32Array(wps.length);
+    this.safeWpZ = new Float32Array(wps.length);
+    this.safeWpLookYaw = new Float32Array(wps.length);
+    for (let i = 0; i < wps.length; i += 1) {
+      this.safeWpX[i] = wps[i].x;
+      this.safeWpZ[i] = wps[i].z;
+      this.safeWpLookYaw[i] = wps[i].poiLookYaw ?? 0;
+    }
+
+    if (config.chatPair) {
+      this.safeChatStandX = config.chatPair.standX;
+      this.safeChatStandZ = config.chatPair.standZ;
+      this.safeChatPartnerX = config.chatPair.partnerX;
+      this.safeChatPartnerZ = config.chatPair.partnerZ;
+      this.chatIsSpeaker = config.chatPair.initialSpeaker;
+    }
+
     this.currentWpIdx = config.startWaypointIndex % wps.length;
     this.nextWpIdx = (this.currentWpIdx + 1) % wps.length;
 
@@ -217,11 +350,37 @@ export class CitizenSimAgent {
     this.z = startWp.z;
     this.y = collisionWorld.getGroundHeight(this.x, this.z);
     this.yaw = Math.atan2(nextWp.x - startWp.x, nextWp.z - startWp.z);
-    this.currentSpeed =
-      config.role === 'jogger' ? this.cruiseJogSpeedMs : this.cruiseWalkSpeedMs;
+    this.stuckAnchorX = this.x;
+    this.stuckAnchorZ = this.z;
+
+    if (config.chatPair) {
+      // ペア個体は起動直後から自然な立ち話状態（または合流直前）として街に生活感を出す
+      this.x = this.safeChatStandX;
+      this.z = this.safeChatStandZ;
+      this.y = collisionWorld.getGroundHeight(this.x, this.z);
+      this.yaw = Math.atan2(
+        this.safeChatPartnerX - this.x,
+        this.safeChatPartnerZ - this.z,
+      );
+      this.currentSpeed = 0;
+      this.actualSpeed = 0;
+      this.activity = 'chat_pair';
+      this.chatSubPhase = 'chatting';
+      this.chatTimer = 0;
+      this.chatDuration = 18.0 + Math.random() * 10.0;
+      this.chatTurnTimer = 3.2 + Math.random() * 2.2;
+      this.dwellLookYaw = this.yaw;
+    } else {
+      this.currentSpeed =
+        config.role === 'jogger' ? this.cruiseJogSpeedMs : this.cruiseWalkSpeedMs;
+      this.actualSpeed = this.currentSpeed;
+    }
 
     if (config.role === 'caller') {
-      this.walkingCallTimer = 6.0 + Math.random() * 8.0;
+      this.walkingCallTimer = 5.0 + Math.random() * 7.0;
+    }
+    if (config.role === 'commuter' || config.role === 'shopper' || config.role === 'caller') {
+      this.phoneWalkTimer = 6.0 + Math.random() * 10.0;
     }
 
     this.obstacleSnapshot = {
@@ -233,6 +392,111 @@ export class CitizenSimAgent {
       halfW: this.pedRadius,
       halfD: this.pedRadius,
     };
+  }
+
+  public bindChatPartner(partner: CitizenSimAgent): void {
+    this.chatPartner = partner;
+    if (this.chatSubPhase === 'chatting' && this.config.chatPair) {
+      // 両パートナーの会話時間・初期話し手を厳密同期
+      if (this.config.chatPair.initialSpeaker) {
+        this.chatIsSpeaker = true;
+        partner.chatIsSpeaker = false;
+        partner.chatDuration = this.chatDuration;
+        partner.chatTurnTimer = this.chatTurnTimer;
+      }
+    }
+  }
+
+  /**
+   * PHASE 5-NPC2: 全ウェイポイント＆POI座標（自販機・店舗・ベンチ・立ち話）を
+   * 空間グリッドの実コライダー外側 0.85〜1.15m へ自動安全スナップする。
+   */
+  public snapWaypointsToSafeGrid(spatialGrid: PedestrianSpatialGrid): void {
+    const wps = this.config.waypoints;
+    for (let i = 0; i < wps.length; i += 1) {
+      const wp = wps[i];
+      const baseLookYaw = wp.poiLookYaw ?? 0;
+
+      if (wp.poiKind === 'vending') {
+        const vmHit = spatialGrid.findNearestVendingStand(
+          wp.x,
+          wp.z,
+          5.5,
+          this.pedRadius,
+          _safePtScratch,
+        );
+        if (vmHit) {
+          this.safeWpX[i] = _safePtScratch.x;
+          this.safeWpZ[i] = _safePtScratch.z;
+          this.safeWpLookYaw[i] = vmHit.lookYaw;
+          continue;
+        }
+      }
+
+      spatialGrid.snapPoiToSafeStandPoint(
+        wp.x,
+        wp.z,
+        baseLookYaw,
+        this.pedRadius,
+        _safePtScratch,
+      );
+      this.safeWpX[i] = _safePtScratch.x;
+      this.safeWpZ[i] = _safePtScratch.z;
+      this.safeWpLookYaw[i] = baseLookYaw;
+    }
+
+    if (this.config.chatPair) {
+      const cp = this.config.chatPair;
+      const toPartnerYaw = Math.atan2(cp.partnerX - cp.standX, cp.partnerZ - cp.standZ);
+      spatialGrid.snapPoiToSafeStandPoint(
+        cp.standX,
+        cp.standZ,
+        toPartnerYaw,
+        this.pedRadius,
+        _safePtScratch,
+      );
+      this.safeChatStandX = _safePtScratch.x;
+      this.safeChatStandZ = _safePtScratch.z;
+
+      spatialGrid.snapPoiToSafeStandPoint(
+        cp.partnerX,
+        cp.partnerZ,
+        normalizeAngle(toPartnerYaw + Math.PI),
+        this.pedRadius,
+        _safePtScratch,
+      );
+      this.safeChatPartnerX = _safePtScratch.x;
+      this.safeChatPartnerZ = _safePtScratch.z;
+
+      if (this.chatSubPhase === 'chatting' || this.chatSubPhase === 'wait_partner') {
+        this.x = this.safeChatStandX;
+        this.z = this.safeChatStandZ;
+        this.y = this.collisionWorld.getGroundHeight(this.x, this.z);
+        this.yaw = Math.atan2(
+          this.safeChatPartnerX - this.x,
+          this.safeChatPartnerZ - this.z,
+        );
+        this.dwellLookYaw = this.yaw;
+      }
+    }
+
+    // 歩行中で現在座標が新規ロードされたコライダー内部に重なった場合も即座に外側へ安全押し出し
+    if (this.benchSubPhase !== 'seated' && this.benchSubPhase !== 'sit_down') {
+      if (!spatialGrid.isPointClearFast(this.x, this.z, this.pedRadius + 0.04)) {
+        spatialGrid.snapPoiToSafeStandPoint(
+          this.x,
+          this.z,
+          this.yaw,
+          this.pedRadius,
+          _safePtScratch,
+        );
+        this.x = _safePtScratch.x;
+        this.z = _safePtScratch.z;
+        this.y = this.collisionWorld.getGroundHeight(this.x, this.z);
+        this.stuckAnchorX = this.x;
+        this.stuckAnchorZ = this.z;
+      }
+    }
   }
 
   public getObstacleSnapshot(): TrafficObstacle {
@@ -262,12 +526,42 @@ export class CitizenSimAgent {
     return this.reactionKind !== 'none';
   }
 
+  public isSeatedOnBench(): boolean {
+    return this.benchSubPhase === 'seated' || this.benchSubPhase === 'sit_down';
+  }
+
+  private cancelBenchAndChat(benchManager?: BenchOccupancyManager): void {
+    if (this.reservedBench) {
+      if (this.benchSubPhase === 'seated' || this.benchSubPhase === 'sit_down') {
+        this.x = this.reservedBench.approachX;
+        this.z = this.reservedBench.approachZ;
+        this.y = this.collisionWorld.getGroundHeight(this.x, this.z);
+      }
+      benchManager?.release(this.config.id);
+      this.reservedBench = null;
+      this.benchSubPhase = 'none';
+      this.benchPhaseTimer = 0;
+    }
+    if (this.chatSubPhase !== 'none') {
+      this.chatSubPhase = 'none';
+      this.chatTimer = 0;
+      this.chatCooldown = 16.0;
+      if (this.chatPartner && this.chatPartner.chatSubPhase !== 'none') {
+        this.chatPartner.chatSubPhase = 'none';
+        this.chatPartner.chatTimer = 0;
+        this.chatPartner.chatCooldown = 16.0;
+      }
+    }
+  }
+
   public triggerImpactReaction(
     pushDirX: number,
     pushDirZ: number,
     severe: boolean,
+    benchManager?: BenchOccupancyManager,
   ): boolean {
     if (this.reactionCooldown > 0 || this.isNightDormant) return false;
+    this.cancelBenchAndChat(benchManager);
 
     const len = Math.hypot(pushDirX, pushDirZ);
     const nx = len > 1e-4 ? pushDirX / len : Math.sin(this.yaw);
@@ -281,6 +575,8 @@ export class CitizenSimAgent {
     this.knockVelX = nx * (severe ? 5.5 : 2.8);
     this.knockVelZ = nz * (severe ? 5.5 : 2.8);
     this.currentSpeed = 0;
+    this.actualSpeed = 0;
+    this.detourActive = false;
 
     const immediateStep = severe ? 0.5 : 0.24;
     const resolved = this.collisionWorld.resolveHorizontalCollision(
@@ -300,14 +596,31 @@ export class CitizenSimAgent {
     return true;
   }
 
-  public triggerStartle(sourceX: number, sourceZ: number): boolean {
+  public triggerStartle(
+    sourceX: number,
+    sourceZ: number,
+    benchManager?: BenchOccupancyManager,
+  ): boolean {
     if (
       this.reactionKind !== 'none' ||
       this.startleCooldown > 0 ||
-      this.isNightDormant
+      this.isNightDormant ||
+      this.isSeatedOnBench()
     ) {
       return false;
     }
+
+    if (this.chatSubPhase === 'chatting' || this.chatSubPhase === 'wait_partner') {
+      // 会話中にクラクションが鳴ったら驚いて音源方向へ振り返る（解散まではしないか軽く身を引く）
+      this.chatSubPhase = 'none';
+      this.chatCooldown = 12.0;
+    }
+    if (this.reservedBench && this.benchSubPhase === 'approach') {
+      benchManager?.release(this.config.id);
+      this.reservedBench = null;
+      this.benchSubPhase = 'none';
+    }
+
     const dx = this.x - sourceX;
     const dz = this.z - sourceZ;
     const len = Math.hypot(dx, dz);
@@ -315,10 +628,11 @@ export class CitizenSimAgent {
     this.startleDirZ = len > 1e-4 ? dz / len : -Math.sin(this.yaw);
     this.startleLookYaw = Math.atan2(-this.startleDirX, -this.startleDirZ);
     this.startleTimer = 1.05;
-    this.startleCooldown = 2.6;
+    this.startleCooldown = 2.8;
     this.dwellDuration = 0;
     this.dwellTimer = 0;
     this.crosswalkCheckTimer = 0;
+    this.detourActive = false;
     this.activity = 'startle';
     return true;
   }
@@ -332,6 +646,8 @@ export class CitizenSimAgent {
     vehicleObstacles: readonly TrafficObstacle[],
     allCitizens: readonly CitizenSimAgent[],
     trafficLights: TrafficLightController | undefined,
+    spatialGrid: PedestrianSpatialGrid,
+    benchManager: BenchOccupancyManager,
     playerSpeedMs: number,
     rainAmount: number,
     timeOfDay: TimeOfDayMode,
@@ -340,94 +656,203 @@ export class CitizenSimAgent {
     if (dt <= 0) return;
     this.lifeTimeSec += dt;
 
-    // 時間帯連動: 夜間は暗い公園奥・静かな住宅奥の住民を落ち着かせる（明るい駅前・大通り・提灯商店街中心へ）
-    this.isNightDormant = timeOfDay === 'night' && !this.config.nightActive;
+    // 時間帯連動: 夜間は暗い公園奥・静かな住宅奥の住民を落ち着かせる
+    const nextNightDormant = timeOfDay === 'night' && !this.config.nightActive;
+    if (nextNightDormant && !this.isNightDormant) {
+      this.cancelBenchAndChat(benchManager);
+    }
+    this.isNightDormant = nextNightDormant;
     if (this.isNightDormant) {
       this.currentSpeed = 0;
+      this.actualSpeed = 0;
       return;
     }
 
-    if (this.reactionCooldown > 0) {
-      this.reactionCooldown = Math.max(0, this.reactionCooldown - dt);
+    if (this.reactionCooldown > 0) this.reactionCooldown = Math.max(0, this.reactionCooldown - dt);
+    if (this.startleCooldown > 0) this.startleCooldown = Math.max(0, this.startleCooldown - dt);
+    if (this.dwellCooldown > 0) this.dwellCooldown = Math.max(0, this.dwellCooldown - dt);
+    if (this.chatCooldown > 0) this.chatCooldown = Math.max(0, this.chatCooldown - dt);
+    if (this.stuckCooldownTimer > 0) {
+      this.stuckCooldownTimer = Math.max(0, this.stuckCooldownTimer - dt);
+      if (this.stuckCooldownTimer <= 0) this.stuckCount = 0;
     }
-    if (this.startleCooldown > 0) {
-      this.startleCooldown = Math.max(0, this.startleCooldown - dt);
+    if (this.boughtDrinkTimer > 0) {
+      this.boughtDrinkTimer = Math.max(0, this.boughtDrinkTimer - dt);
     }
-    if (this.dwellCooldown > 0) {
-      this.dwellCooldown = Math.max(0, this.dwellCooldown - dt);
-    }
+
+    const prevX = this.x;
+    const prevZ = this.z;
 
     if (this.reactionKind !== 'none') {
       this.updateRainState(dt, 0, false);
       this.updateImpactReaction(dt);
+      this.updateActualSpeed(dt, prevX, prevZ);
       return;
     }
 
-    // 急接近するダッシュプレイヤーへの驚き回避（近傍のみチェック）
+    const underRoofNow = rainAmount > 0.02 && isPositionUnderRoof(this.x, this.z);
+    const exposedRain = underRoofNow ? 0 : clamp(rainAmount, 0, 1);
+
+    // 急接近するダッシュプレイヤーへの自然な驚き回避
     if (
       isNearPlayer &&
       playerPos &&
-      playerSpeedMs > 3.5 &&
+      playerSpeedMs > 3.6 &&
       this.startleCooldown <= 0 &&
-      this.startleTimer <= 0
+      this.startleTimer <= 0 &&
+      !this.isSeatedOnBench()
     ) {
       const pdx = playerPos.x - this.x;
       const pdz = playerPos.z - this.z;
-      if (pdx * pdx + pdz * pdz < 2.65 * 2.65) {
-        this.triggerStartle(playerPos.x, playerPos.z);
+      if (pdx * pdx + pdz * pdz < 2.55 * 2.55) {
+        this.triggerStartle(playerPos.x, playerPos.z, benchManager);
       }
     }
 
-    const wps = this.config.waypoints;
-    const targetWp = wps[this.nextWpIdx];
-    const distToTarget = Math.hypot(targetWp.x - this.x, targetWp.z - this.z);
+    // -----------------------------------------------------------------------
+    // A. 実ベンチ着座ライフサイクル（approach -> turn -> sit_down -> seated -> stand_up）
+    // -----------------------------------------------------------------------
+    if (this.benchSubPhase !== 'none' && this.reservedBench) {
+      const stillInBench = this.updateBenchLifecycle(
+        dt,
+        benchManager,
+        spatialGrid,
+        vehicleObstacles,
+        allCitizens,
+        playerPos,
+        rainAmount,
+        underRoofNow,
+        isNearPlayer,
+      );
+      this.updateActualSpeed(dt, prevX, prevZ);
+      if (stillInBench) {
+        this.updateRainState(dt, rainAmount, !underRoofNow);
+        this.updateExpressionBlends(dt, playerPos, isNearPlayer);
+        return;
+      }
+    }
 
-    // 1. ウェイポイント到達＆ロール別目的アクション開始
-    if (distToTarget <= WAYPOINT_REACH_DIST) {
+    // -----------------------------------------------------------------------
+    // B. 2人組立ち話ライフサイクル（wait_partner -> chatting -> farewell）
+    // -----------------------------------------------------------------------
+    if (
+      this.chatSubPhase === 'wait_partner' ||
+      this.chatSubPhase === 'chatting' ||
+      this.chatSubPhase === 'farewell'
+    ) {
+      const stillChatting = this.updateChatLifecycle(dt, rainAmount);
+      this.updateActualSpeed(dt, prevX, prevZ);
+      if (stillChatting) {
+        this.updateRainState(dt, rainAmount, !underRoofNow);
+        this.updateExpressionBlends(dt, playerPos, isNearPlayer);
+        return;
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // C. 通常巡回・ウェイポイント到達＆POIアクション開始
+    // -----------------------------------------------------------------------
+    const wps = this.config.waypoints;
+    const wpTargetX = this.safeWpX[this.nextWpIdx];
+    const wpTargetZ = this.safeWpZ[this.nextWpIdx];
+
+    if (this.detourActive) {
+      this.detourTimer -= dt;
+      const dDetour = Math.hypot(this.detourX - this.x, this.detourZ - this.z);
+      if (dDetour <= DETOUR_REACH_DIST || this.detourTimer <= 0) {
+        this.detourActive = false;
+      }
+    }
+
+    const distToWp = Math.hypot(wpTargetX - this.x, wpTargetZ - this.z);
+    if (!this.detourActive && distToWp <= WAYPOINT_REACH_DIST) {
       this.inCrosswalk = false;
       this.currentWpIdx = this.nextWpIdx;
       this.nextWpIdx = (this.currentWpIdx + 1) % wps.length;
       const arrivedWp = wps[this.currentWpIdx];
+      const arrivedLookYaw = this.safeWpLookYaw[this.currentWpIdx];
 
       if (
+        arrivedWp.poiKind === 'chat' &&
+        this.config.chatPair &&
+        this.chatPartner &&
+        !this.chatPartner.isNightDormant &&
+        this.chatCooldown <= 0 &&
+        this.startleTimer <= 0 &&
+        rainAmount < 0.55
+      ) {
+        this.enterChatSpot();
+      } else if (
+        arrivedWp.poiKind === 'bench' &&
+        this.dwellCooldown <= 0 &&
+        this.startleTimer <= 0 &&
+        rainAmount < 0.45 &&
+        Math.random() < this.computeRolePoiChance('bench', timeOfDay)
+      ) {
+        const seat = benchManager.tryReserveNearest(
+          this.config.id,
+          this.x,
+          this.z,
+          11.0,
+        );
+        if (seat) {
+          this.reservedBench = seat;
+          this.benchSubPhase = 'approach';
+          this.benchPhaseTimer = 0;
+          this.benchSitTargetSec = 11.0 + Math.random() * 9.0;
+          this.benchPhonePeekPhase = Math.random() * Math.PI * 2;
+          this.activity = 'walk';
+        } else {
+          this.beginRoleDwell('scenic', arrivedLookYaw);
+        }
+      } else if (
         arrivedWp.poiKind &&
+        arrivedWp.poiKind !== 'chat' &&
         this.dwellCooldown <= 0 &&
         this.startleTimer <= 0 &&
         rainAmount < 0.65
       ) {
         const triggerChance = this.computeRolePoiChance(arrivedWp.poiKind, timeOfDay);
         if (Math.random() < triggerChance) {
-          this.beginRoleDwell(arrivedWp.poiKind, arrivedWp.poiLookYaw ?? this.yaw);
+          this.beginRoleDwell(arrivedWp.poiKind, arrivedLookYaw);
         }
       } else if (arrivedWp.nextCrosswalkAxis && this.startleTimer <= 0) {
-        this.crosswalkCheckTimer = 0.68 + Math.random() * 0.4;
+        this.crosswalkCheckTimer = 0.55 + Math.random() * 0.35;
+        this.crosswalkGreenDelay = 0.25 + Math.random() * 0.32;
       }
     }
 
     const activeFrom = wps[this.currentWpIdx];
-    const activeTo = wps[this.nextWpIdx];
-    const dxGoal = activeTo.x - this.x;
-    const dzGoal = activeTo.z - this.z;
+    const goalX = this.detourActive ? this.detourX : this.safeWpX[this.nextWpIdx];
+    const goalZ = this.detourActive ? this.detourZ : this.safeWpZ[this.nextWpIdx];
+    const dxGoal = goalX - this.x;
+    const dzGoal = goalZ - this.z;
     const goalDist = Math.hypot(dxGoal, dzGoal);
     const dirX = goalDist > 1e-4 ? dxGoal / goalDist : Math.sin(this.yaw);
     const dirZ = goalDist > 1e-4 ? dzGoal / goalDist : Math.cos(this.yaw);
 
-    // 2. 信号機・横断歩道ルール
+    // 2. 信号機・横断歩道ルール（赤信号で即座に Idle 待機・青信号で一拍おいてスムーズ横断）
     let waitingForSignal = false;
-    const crosswalkAxis = activeFrom.nextCrosswalkAxis;
+    const crosswalkAxis = this.detourActive ? undefined : activeFrom.nextCrosswalkAxis;
     if (crosswalkAxis && trafficLights) {
       if (!this.inCrosswalk) {
         const distFromStart = Math.hypot(
-          this.x - activeFrom.x,
-          this.z - activeFrom.z,
+          this.x - this.safeWpX[this.currentWpIdx],
+          this.z - this.safeWpZ[this.currentWpIdx],
         );
-        if (distFromStart < 1.15) {
+        if (distFromStart < 1.35) {
           if (this.crosswalkCheckTimer > 0) {
             this.crosswalkCheckTimer = Math.max(0, this.crosswalkCheckTimer - dt);
             waitingForSignal = true;
           } else if (trafficLights.canPedestrianStartCrossing(crosswalkAxis)) {
-            this.inCrosswalk = true;
+            if (this.crosswalkGreenDelay > 0) {
+              this.crosswalkGreenDelay = Math.max(0, this.crosswalkGreenDelay - dt);
+              waitingForSignal = true;
+            } else {
+              this.inCrosswalk = true;
+            }
           } else {
+            this.crosswalkGreenDelay = 0.22 + Math.random() * 0.28;
             waitingForSignal = true;
           }
         } else {
@@ -439,71 +864,143 @@ export class CitizenSimAgent {
       this.crosswalkCheckTimer = 0;
     }
 
-    // 3. 目的滞留ステート進行（買い物・公園休憩・通話・自販機・小休止）
+    // 3. 目的滞留ステート進行（自販機4段階購入・ウィンドウ鑑賞・スマホ確認・通話・公園休憩）
     let isDwelling = false;
     if (this.dwellDuration > 0) {
       this.dwellTimer += dt;
+      if (
+        this.activity === 'vending_buy' &&
+        !this.vendingBoughtThisVisit &&
+        this.dwellTimer >= 4.4
+      ) {
+        // 取り出し完了後にテイクアウトドリンクを持って歩き出す演出（任意55%確率）
+        this.vendingBoughtThisVisit = true;
+        if (Math.random() < 0.62) {
+          this.boughtDrinkTimer = 28.0 + Math.random() * 14.0;
+        }
+      }
+
       if (this.dwellTimer >= this.dwellDuration || rainAmount > 0.72) {
         this.dwellDuration = 0;
         this.dwellTimer = 0;
+        this.vendingBoughtThisVisit = false;
       } else {
         isDwelling = true;
       }
     }
 
-    // 通話ロール（caller）の歩き通話トグル
+    // スタック後の自然な小休止（方向転換して別ウェイポイントへ向かう）
+    if (this.stuckPauseTimer > 0) {
+      this.stuckPauseTimer = Math.max(0, this.stuckPauseTimer - dt);
+    }
+
+    // 通話・歩きスマホの自然な混在タイマー
     if (this.config.role === 'caller' && !isDwelling && rainAmount < 0.35) {
       this.walkingCallTimer -= dt;
-      if (this.walkingCallTimer <= -6.0) {
-        this.walkingCallTimer = 7.0 + Math.random() * 8.0;
+      if (this.walkingCallTimer <= -6.5) {
+        this.walkingCallTimer = 6.5 + Math.random() * 7.5;
       }
     } else if (rainAmount >= 0.35) {
       this.walkingCallTimer = -1;
     }
 
+    if (
+      (this.config.role === 'commuter' ||
+        this.config.role === 'shopper' ||
+        this.config.role === 'caller') &&
+      !isDwelling &&
+      !this.inCrosswalk &&
+      rainAmount < 0.30
+    ) {
+      this.phoneWalkTimer -= dt;
+      if (this.phoneWalkTimer <= -5.2) {
+        this.phoneWalkTimer = 10.0 + Math.random() * 12.0;
+      }
+    } else if (rainAmount >= 0.30) {
+      this.phoneWalkTimer = 4.0;
+    }
+
     // 4. ロール・時間帯・雨天に応じた巡航速度
-    const underRoofNow = rainAmount > 0.02 && isPositionUnderRoof(this.x, this.z);
-    const exposedRain = underRoofNow ? 0 : clamp(rainAmount, 0, 1);
     const naturalPaceWave =
-      1.0 + Math.sin(this.lifeTimeSec * 0.42 + this.pacePhaseOffset) * 0.065;
+      1.0 + Math.sin(this.lifeTimeSec * 0.42 + this.pacePhaseOffset) * 0.055;
     const rainBrisk =
       1.0 + (this.rainBehavior.rainSpeedMultiplier - 1.0) * exposedRain;
     const sunsetPace =
-      timeOfDay === 'sunset' && this.config.role === 'commuter' ? 1.06 : 1.0;
+      timeOfDay === 'sunset' && this.config.role === 'commuter' ? 1.05 : 1.0;
 
     const wantsJog =
       this.config.role === 'jogger' &&
       !isDwelling &&
       !waitingForSignal &&
+      !this.detourActive &&
       exposedRain < 0.45 &&
       this.startleTimer <= 0;
 
-    const baseCruise = wantsJog ? this.cruiseJogSpeedMs : this.cruiseWalkSpeedMs;
+    const isWalkingPhoneCheck =
+      !wantsJog &&
+      !isDwelling &&
+      !waitingForSignal &&
+      !this.inCrosswalk &&
+      this.walkingCallTimer <= 0 &&
+      this.phoneWalkTimer < 0 &&
+      rainAmount < 0.30 &&
+      this.startleTimer <= 0;
+
+    const baseCruise = wantsJog
+      ? this.cruiseJogSpeedMs
+      : isWalkingPhoneCheck
+        ? this.cruiseWalkSpeedMs * 0.78
+        : this.cruiseWalkSpeedMs;
     const effectiveCruise = baseCruise * naturalPaceWave * rainBrisk * sunsetPace;
 
     let desiredSpeed =
-      waitingForSignal || isDwelling
+      waitingForSignal || isDwelling || this.stuckPauseTimer > 0
         ? 0
         : this.inCrosswalk
-          ? Math.max(effectiveCruise * 1.15, 1.45)
+          ? Math.max(effectiveCruise * 1.14, 1.44)
           : effectiveCruise;
 
-    let steerAvoidX = 0;
-    let steerAvoidZ = 0;
+    let rawAvoidX = 0;
+    let rawAvoidZ = 0;
+    let blockedByDynamic = false;
 
-    // 驚き回避
+    // 驚き回避（歩道側へ軽く身を引いて振り返る）
     if (this.startleTimer > 0) {
       this.startleTimer = Math.max(0, this.startleTimer - dt);
-      if (this.startleTimer > 0.42) {
-        desiredSpeed = this.cruiseWalkSpeedMs * 1.55;
-        steerAvoidX += this.startleDirX * 2.2;
-        steerAvoidZ += this.startleDirZ * 2.2;
+      if (this.startleTimer > 0.48) {
+        desiredSpeed = this.cruiseWalkSpeedMs * 1.32;
+        rawAvoidX += this.startleDirX * 1.9;
+        rawAvoidZ += this.startleDirZ * 1.9;
       } else {
         desiredSpeed = 0;
       }
     }
 
-    // 車両・プレイヤー・他住民回避（近傍または横断中は精密チェック）
+    // 5. PHASE 5-NPC2: 軽量 2D 空間ハッシュグリッドによる前方静的障害物回避（1.4〜2.2m）
+    let preferredOpenSide = 0;
+    if (desiredSpeed > 0.05 && this.startleTimer <= 0) {
+      const lookAhead = wantsJog ? 2.2 : 1.75;
+      spatialGrid.evaluateForwardAvoidance(
+        this.x,
+        this.z,
+        dirX,
+        dirZ,
+        this.pedRadius,
+        lookAhead,
+        _avoidScratch,
+      );
+      if (
+        Math.abs(_avoidScratch.steerX) > 1e-4 ||
+        Math.abs(_avoidScratch.steerZ) > 1e-4
+      ) {
+        rawAvoidX += _avoidScratch.steerX;
+        rawAvoidZ += _avoidScratch.steerZ;
+        preferredOpenSide = _avoidScratch.openSide;
+        desiredSpeed *= _avoidScratch.speedFactor;
+      }
+    }
+
+    // 6. 車両・プレイヤー・他住民回避（近傍または横断中は精密チェック）
     if (isNearPlayer || this.inCrosswalk) {
       for (let i = 0; i < vehicleObstacles.length; i += 1) {
         const veh = vehicleObstacles[i];
@@ -521,33 +1018,46 @@ export class CitizenSimAgent {
         const surfaceDist = Math.hypot(outX, outZ);
 
         const fwdDot = rx * dirX + rz * dirZ;
-        if (surfaceDist < 1.35 && fwdDot > -0.4) {
+        if (surfaceDist < 1.35 && fwdDot > -0.35) {
           desiredSpeed = 0;
+          blockedByDynamic = true;
           break;
         }
-        if (surfaceDist < VEHICLE_STOP_DIST && fwdDot > 0.2) {
+        if (surfaceDist < VEHICLE_STOP_DIST && fwdDot > 0.15) {
+          // 駐車車両や停車車両の横を滑らかにかわすステアも加算
+          const leftX = dirZ;
+          const leftZ = -dirX;
+          const sideSign = rx * leftX + rz * leftZ >= 0 ? -1 : 1;
+          const weight = (VEHICLE_STOP_DIST - surfaceDist) / VEHICLE_STOP_DIST;
+          rawAvoidX += leftX * sideSign * weight * 1.15;
+          rawAvoidZ += leftZ * sideSign * weight * 1.15;
           const ratio = Math.max(
-            0,
+            0.2,
             (surfaceDist - 1.1) / (VEHICLE_STOP_DIST - 1.1),
           );
           desiredSpeed = Math.min(desiredSpeed, effectiveCruise * ratio);
         }
       }
 
+      // 徒歩プレイヤーへの自然な譲り回避（過剰に暴れず歩道側へすっと避ける）
       if (playerPos && desiredSpeed > 0 && this.startleTimer <= 0) {
         const rx = playerPos.x - this.x;
         const rz = playerPos.z - this.z;
         const dist = Math.hypot(rx, rz);
-        if (dist < HUMAN_AVOID_DIST && dist > 1e-4) {
+        if (dist < HUMAN_AVOID_DIST + 0.35 && dist > 1e-4) {
           const fwdDot = (rx * dirX + rz * dirZ) / dist;
-          if (fwdDot > 0.22) {
+          if (fwdDot > 0.12) {
             if (dist < HUMAN_STOP_DIST) {
               desiredSpeed = 0;
+              blockedByDynamic = true;
             } else {
-              const weight = (HUMAN_AVOID_DIST - dist) / HUMAN_AVOID_DIST;
-              steerAvoidX += -dirZ * weight * 0.85;
-              steerAvoidZ += dirX * weight * 0.85;
-              desiredSpeed = Math.min(desiredSpeed, effectiveCruise * 0.72);
+              const weight = (HUMAN_AVOID_DIST + 0.35 - dist) / (HUMAN_AVOID_DIST + 0.35);
+              const leftX = dirZ;
+              const leftZ = -dirX;
+              const sideSign = rx * leftX + rz * leftZ >= 0 ? -1 : 1;
+              rawAvoidX += leftX * sideSign * weight * 1.15;
+              rawAvoidZ += leftZ * sideSign * weight * 1.15;
+              desiredSpeed = Math.min(desiredSpeed, effectiveCruise * 0.74);
             }
           }
         }
@@ -565,31 +1075,38 @@ export class CitizenSimAgent {
           }
           const dist = Math.sqrt(distSq);
           const fwdDot = (rx * dirX + rz * dirZ) / dist;
-          if (fwdDot > 0.2) {
+          if (fwdDot > 0.18) {
             if (dist < HUMAN_STOP_DIST) {
               desiredSpeed = 0;
+              blockedByDynamic = true;
               break;
             }
             const weight = (HUMAN_AVOID_DIST - dist) / HUMAN_AVOID_DIST;
-            const sideSign = -dirZ * rx + dirX * rz >= 0 ? -1 : 1;
-            steerAvoidX += -dirZ * sideSign * weight * 0.72;
-            steerAvoidZ += dirX * sideSign * weight * 0.72;
-            desiredSpeed = Math.min(desiredSpeed, effectiveCruise * 0.82);
+            const leftX = dirZ;
+            const leftZ = -dirX;
+            const sideSign = rx * leftX + rz * leftZ >= 0 ? -1 : 1;
+            rawAvoidX += leftX * sideSign * weight * 0.85;
+            rawAvoidZ += leftZ * sideSign * weight * 0.85;
+            desiredSpeed = Math.min(desiredSpeed, effectiveCruise * 0.84);
           }
         }
       }
     }
 
-    // 5. 滑らかな加減速・OBBコライダー移動・旋回
-    const accel = desiredSpeed > this.currentSpeed ? 3.8 : 7.0;
+    // 7. ステアリング平滑化＆旋回角速度制限付き移動（ガクガク首振りゼロ）
+    const steerLerp = 1 - Math.exp(-dt * 7.5);
+    this.smoothSteerX += (rawAvoidX - this.smoothSteerX) * steerLerp;
+    this.smoothSteerZ += (rawAvoidZ - this.smoothSteerZ) * steerLerp;
+
+    const accel = desiredSpeed > this.currentSpeed ? 3.6 : 7.5;
     if (this.currentSpeed < desiredSpeed) {
       this.currentSpeed = Math.min(desiredSpeed, this.currentSpeed + accel * dt);
     } else {
       this.currentSpeed = Math.max(desiredSpeed, this.currentSpeed - accel * dt);
     }
 
-    let moveX = this.startleTimer > 0.42 ? steerAvoidX : dirX + steerAvoidX;
-    let moveZ = this.startleTimer > 0.42 ? steerAvoidZ : dirZ + steerAvoidZ;
+    let moveX = this.startleTimer > 0.48 ? rawAvoidX : dirX + this.smoothSteerX;
+    let moveZ = this.startleTimer > 0.48 ? rawAvoidZ : dirZ + this.smoothSteerZ;
     const moveLen = Math.hypot(moveX, moveZ);
     if (moveLen > 1e-4) {
       moveX /= moveLen;
@@ -610,23 +1127,22 @@ export class CitizenSimAgent {
       this.z = resolved.z;
 
       const targetYaw = Math.atan2(moveX, moveZ);
-      const yawDiff = normalizeAngle(targetYaw - this.yaw);
-      this.yaw = normalizeAngle(this.yaw + yawDiff * Math.min(1, dt * 8.5));
+      this.yaw = moveAngleToward(this.yaw, targetYaw, MAX_TURN_RATE_RAD_S * dt);
     } else if (this.startleTimer > 0) {
-      const yawDiff = normalizeAngle(this.startleLookYaw - this.yaw);
-      this.yaw = normalizeAngle(this.yaw + yawDiff * Math.min(1, dt * 9.0));
+      this.yaw = moveAngleToward(this.yaw, this.startleLookYaw, 6.0 * dt);
     } else if (isDwelling) {
-      const yawDiff = normalizeAngle(this.dwellLookYaw - this.yaw);
-      this.yaw = normalizeAngle(this.yaw + yawDiff * Math.min(1, dt * 4.6));
+      this.yaw = moveAngleToward(this.yaw, this.dwellLookYaw, 3.8 * dt);
     } else if (waitingForSignal) {
       const targetYaw = Math.atan2(dirX, dirZ);
-      const yawDiff = normalizeAngle(targetYaw - this.yaw);
-      this.yaw = normalizeAngle(this.yaw + yawDiff * Math.min(1, dt * 6.0));
+      this.yaw = moveAngleToward(this.yaw, targetYaw, 4.2 * dt);
+    } else if (this.stuckPauseTimer > 0) {
+      const targetYaw = Math.atan2(dirX, dirZ);
+      this.yaw = moveAngleToward(this.yaw, targetYaw, 3.4 * dt);
     }
 
-    // 6. 近傍のめり込み防止分離
+    // 8. 近傍のめり込み防止分離（ベンチ着座中個体は押さない）
     if (isNearPlayer) {
-      const minHumanSep = this.pedRadius * 2.15;
+      const minHumanSep = this.pedRadius * 2.08;
       if (playerPos) {
         const dx = this.x - playerPos.x;
         const dz = this.z - playerPos.z;
@@ -634,17 +1150,24 @@ export class CitizenSimAgent {
         if (dSq < minHumanSep * minHumanSep && dSq > 1e-6) {
           const d = Math.sqrt(dSq);
           const push = minHumanSep - d;
-          this.x += (dx / d) * push;
-          this.z += (dz / d) * push;
+          const sepRes = this.collisionWorld.resolveHorizontalCollision(
+            this.x + (dx / d) * push,
+            this.y,
+            this.z + (dz / d) * push,
+            this.pedRadius,
+            this.heightMeters,
+          );
+          this.x = sepRes.x;
+          this.z = sepRes.z;
         }
       }
       for (let i = 0; i < allCitizens.length; i += 1) {
         const other = allCitizens[i];
-        if (other === this || other.isNightDormant) continue;
+        if (other === this || other.isNightDormant || other.isSeatedOnBench()) continue;
         const dx = this.x - other.x;
         const dz = this.z - other.z;
         const dSq = dx * dx + dz * dz;
-        const sep = (this.pedRadius + other.pedRadius) * 1.06;
+        const sep = (this.pedRadius + other.pedRadius) * 1.04;
         if (dSq < sep * sep && dSq > 1e-6) {
           const d = Math.sqrt(dSq);
           const push = (sep - d) * 0.5;
@@ -654,20 +1177,53 @@ export class CitizenSimAgent {
       }
     }
 
-    // 7. 地面高さ追従（歩道 0.12 <-> 車道/公園 0.0）
+    // 9. 衝突解決後の実測移動速度（actualSpeed）を厳密計測
+    this.updateActualSpeed(dt, prevX, prevZ);
+
+    // 10. PHASE 5-NPC2: スタック検知＆自然な脱出ルーチン（0.8秒で 0.15m 未満なら絶対に押し続けない）
+    const intendsToMove =
+      desiredSpeed > 0.35 &&
+      !waitingForSignal &&
+      !isDwelling &&
+      !blockedByDynamic &&
+      this.startleTimer <= 0 &&
+      this.stuckPauseTimer <= 0;
+
+    if (intendsToMove) {
+      const progressed = Math.hypot(
+        this.x - this.stuckAnchorX,
+        this.z - this.stuckAnchorZ,
+      );
+      if (progressed >= STUCK_MIN_PROGRESS_M + 0.08) {
+        this.stuckAnchorX = this.x;
+        this.stuckAnchorZ = this.z;
+        this.stuckTimer = 0;
+      } else {
+        this.stuckTimer += dt;
+        if (this.stuckTimer >= STUCK_WINDOW_SEC && progressed < STUCK_MIN_PROGRESS_M) {
+          this.handleStuckRecovery(spatialGrid, dirX, dirZ, preferredOpenSide);
+        }
+      }
+    } else {
+      this.stuckAnchorX = this.x;
+      this.stuckAnchorZ = this.z;
+      this.stuckTimer = 0;
+    }
+
+    // 11. 地面高さ追従（歩道 0.12 <-> 車道/公園 0.0）
     const groundY = this.collisionWorld.getGroundHeight(this.x, this.z);
     this.y += (groundY - this.y) * Math.min(1, dt * 14.0);
     if (Math.abs(this.y - groundY) < 0.002) {
       this.y = groundY;
     }
 
-    // 8. 現在アクティビティ確定＆雨天/視線/持ち物ブレンド更新
+    // 12. 現在アクティビティ確定＆雨天/視線/持ち物ブレンド更新
     if (this.startleTimer > 0) {
       this.activity = 'startle';
     } else if (waitingForSignal) {
       this.activity = 'crosswalk_wait';
     } else if (!isDwelling) {
-      if (wantsJog && this.currentSpeed > 1.85) {
+      if (wantsJog && this.actualSpeed > 1.75) {
         this.activity = 'jog';
       } else if (
         this.config.role === 'caller' &&
@@ -675,18 +1231,363 @@ export class CitizenSimAgent {
         this.rainGearBlend < 0.1
       ) {
         this.activity = 'phone_call_walk';
+      } else if (isWalkingPhoneCheck && this.rainGearBlend < 0.1) {
+        this.activity = 'phone_walk_check';
       } else {
         this.activity = 'walk';
       }
     }
 
     this.startleHopY =
-      this.startleTimer > 0.72
-        ? Math.sin(((1.05 - this.startleTimer) / 0.33) * Math.PI) * 0.10
+      this.startleTimer > 0.78
+        ? Math.sin(((1.05 - this.startleTimer) / 0.27) * Math.PI) * 0.06
         : 0;
 
     this.updateRainState(dt, rainAmount, !underRoofNow);
     this.updateExpressionBlends(dt, playerPos, isNearPlayer);
+  }
+
+  private updateActualSpeed(dt: number, prevX: number, prevZ: number): void {
+    const moved = Math.hypot(this.x - prevX, this.z - prevZ);
+    const instSpeed = dt > 1e-4 ? Math.min(6.0, moved / dt) : 0;
+    const smooth = 1 - Math.exp(-dt * 14.0);
+    this.actualSpeed += (instSpeed - this.actualSpeed) * smooth;
+    if (this.actualSpeed < 0.01 && instSpeed < 0.01) {
+      this.actualSpeed = 0;
+    }
+  }
+
+  private handleStuckRecovery(
+    spatialGrid: PedestrianSpatialGrid,
+    dirX: number,
+    dirZ: number,
+    preferredOpenSide: number,
+  ): void {
+    this.stuckTimer = 0;
+    this.stuckAnchorX = this.x;
+    this.stuckAnchorZ = this.z;
+    this.stuckCount += 1;
+    this.stuckCooldownTimer = 4.5;
+    this.currentSpeed = 0;
+
+    if (this.stuckCount === 1 && !this.detourActive) {
+      // 1回目：空間グリッド上の開けた横方向へ迂回ウェイポイントを生成して自然に回避
+      const found = spatialGrid.findDetourPoint(
+        this.x,
+        this.z,
+        dirX,
+        dirZ,
+        this.pedRadius,
+        preferredOpenSide,
+        _safePtScratch,
+      );
+      if (found) {
+        this.detourActive = true;
+        this.detourX = _safePtScratch.x;
+        this.detourZ = _safePtScratch.z;
+        this.detourTimer = 3.2;
+        return;
+      }
+    }
+
+    // 2回目または迂回不可：自然に立ち止まって方向転換→次の開けたウェイポイントへ再ルーティング
+    this.detourActive = false;
+    this.stuckPauseTimer = 0.55;
+    this.stuckCount = 0;
+    const len = this.config.waypoints.length;
+    if (len > 1) {
+      this.currentWpIdx = this.nextWpIdx;
+      this.nextWpIdx = (this.nextWpIdx + 1) % len;
+    }
+  }
+
+  private enterChatSpot(): void {
+    this.chatSubPhase = 'wait_partner';
+    this.chatTimer = 0;
+    this.chatDuration = 17.0 + Math.random() * 11.0;
+    this.chatTurnTimer = 3.4 + Math.random() * 2.0;
+    this.currentSpeed = 0;
+    this.activity = 'chat_pair';
+    this.dwellLookYaw = Math.atan2(
+      this.safeChatPartnerX - this.x,
+      this.safeChatPartnerZ - this.z,
+    );
+
+    if (this.chatPartner && this.chatPartner.chatSubPhase === 'wait_partner') {
+      // 2人揃ったら立ち話スタート！
+      const sharedDur = 17.0 + Math.random() * 10.0;
+      const sharedTurn = 3.5 + Math.random() * 1.8;
+      this.chatSubPhase = 'chatting';
+      this.chatPartner.chatSubPhase = 'chatting';
+      this.chatTimer = 0;
+      this.chatPartner.chatTimer = 0;
+      this.chatDuration = sharedDur;
+      this.chatPartner.chatDuration = sharedDur;
+      this.chatTurnTimer = sharedTurn;
+      this.chatPartner.chatTurnTimer = sharedTurn;
+      const amFirst = this.config.chatPair?.initialSpeaker ?? true;
+      this.chatIsSpeaker = amFirst;
+      this.chatPartner.chatIsSpeaker = !amFirst;
+    }
+  }
+
+  private updateChatLifecycle(dt: number, rainAmount: number): boolean {
+    const partner = this.chatPartner;
+    if (!partner || partner.isNightDormant || rainAmount > 0.62) {
+      this.chatSubPhase = 'none';
+      this.chatCooldown = 14.0;
+      return false;
+    }
+
+    this.currentSpeed = 0;
+    this.activity = 'chat_pair';
+    const lookToPartner = Math.atan2(partner.x - this.x, partner.z - this.z);
+    this.dwellLookYaw = lookToPartner;
+    this.yaw = moveAngleToward(this.yaw, lookToPartner, 3.8 * dt);
+
+    const groundY = this.collisionWorld.getGroundHeight(this.x, this.z);
+    this.y += (groundY - this.y) * Math.min(1, dt * 12.0);
+
+    if (this.chatSubPhase === 'wait_partner') {
+      this.chatTimer += dt;
+      // パートナーがすぐ近くに来て会話待ちになったかチェック
+      const dPartner = Math.hypot(partner.x - this.x, partner.z - this.z);
+      if (dPartner < 2.2 && (partner.chatSubPhase === 'wait_partner' || partner.chatSubPhase === 'chatting')) {
+        this.chatSubPhase = 'chatting';
+        partner.chatSubPhase = 'chatting';
+        this.chatTimer = 0;
+        partner.chatTimer = 0;
+        const amFirst = this.config.chatPair?.initialSpeaker ?? true;
+        this.chatIsSpeaker = amFirst;
+        partner.chatIsSpeaker = !amFirst;
+      } else if (this.chatTimer > 12.0) {
+        // パートナーが遠い場合は待ち合わせ小休止を切り上げて散歩へ
+        this.chatSubPhase = 'none';
+        this.chatCooldown = 16.0;
+        return false;
+      }
+      return true;
+    }
+
+    if (this.chatSubPhase === 'chatting') {
+      this.chatTimer += dt;
+      // 初期話し手側がターン切替マスターとなり、3.5〜5.2秒ごとに話し手・聞き手を交代
+      if (this.config.chatPair?.initialSpeaker) {
+        this.chatTurnTimer -= dt;
+        if (this.chatTurnTimer <= 0) {
+          this.chatIsSpeaker = !this.chatIsSpeaker;
+          partner.chatIsSpeaker = !this.chatIsSpeaker;
+          this.chatTurnTimer = 3.5 + Math.random() * 1.9;
+        }
+      }
+
+      if (this.chatTimer >= this.chatDuration) {
+        this.chatSubPhase = 'farewell';
+        this.chatTimer = 0;
+        if (partner.chatSubPhase === 'chatting') {
+          partner.chatSubPhase = 'farewell';
+          partner.chatTimer = 0;
+        }
+      }
+      return true;
+    }
+
+    // farewell: 0.90秒軽く会釈して解散・散策へ出発
+    this.chatTimer += dt;
+    if (this.chatTimer >= 0.90) {
+      this.chatSubPhase = 'none';
+      this.chatTimer = 0;
+      this.chatCooldown = 22.0 + Math.random() * 14.0;
+      this.dwellCooldown = 6.0;
+      return false;
+    }
+    return true;
+  }
+
+  private updateBenchLifecycle(
+    dt: number,
+    benchManager: BenchOccupancyManager,
+    spatialGrid: PedestrianSpatialGrid,
+    vehicleObstacles: readonly TrafficObstacle[],
+    allCitizens: readonly CitizenSimAgent[],
+    playerPos: THREE.Vector3 | null,
+    rainAmount: number,
+    underRoofNow: boolean,
+    isNearPlayer: boolean,
+  ): boolean {
+    const seat = this.reservedBench;
+    if (!seat) {
+      this.benchSubPhase = 'none';
+      return false;
+    }
+
+    const abortBench = (): boolean => {
+      benchManager.release(this.config.id);
+      this.reservedBench = null;
+      this.benchSubPhase = 'none';
+      this.benchPhaseTimer = 0;
+      this.dwellCooldown = 12.0;
+      return false;
+    };
+
+    const heavyRain = !underRoofNow && rainAmount > 0.55;
+    if (benchManager.isOccupiedByPlayer(seat.bench.id)) {
+      if (this.benchSubPhase === 'seated' || this.benchSubPhase === 'sit_down') {
+        this.benchSubPhase = 'stand_up';
+        this.benchPhaseTimer = 0;
+        this.benchFromX = this.x;
+        this.benchFromZ = this.z;
+      } else if (this.benchSubPhase !== 'stand_up') {
+        return abortBench();
+      }
+    }
+
+    if (this.benchSubPhase === 'approach') {
+      this.benchPhaseTimer += dt;
+      if (heavyRain || this.benchPhaseTimer > 12.0) {
+        return abortBench();
+      }
+      const dx = seat.approachX - this.x;
+      const dz = seat.approachZ - this.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= 0.42) {
+        this.benchSubPhase = 'turn';
+        this.benchPhaseTimer = 0;
+        this.currentSpeed = 0;
+        this.activity = 'bench_sit';
+        return true;
+      }
+
+      const dirX = dx / Math.max(1e-4, dist);
+      const dirZ = dz / Math.max(1e-4, dist);
+      spatialGrid.evaluateForwardAvoidance(
+        this.x,
+        this.z,
+        dirX,
+        dirZ,
+        this.pedRadius,
+        1.5,
+        _avoidScratch,
+        seat.bench.id,
+      );
+
+      let moveX = dirX + _avoidScratch.steerX * 0.7;
+      let moveZ = dirZ + _avoidScratch.steerZ * 0.7;
+      const mLen = Math.hypot(moveX, moveZ);
+      if (mLen > 1e-4) {
+        moveX /= mLen;
+        moveZ /= mLen;
+      }
+
+      let spd = this.cruiseWalkSpeedMs * Math.min(1, Math.max(0.45, dist / 1.1));
+      if (isNearPlayer && playerPos) {
+        const pd = Math.hypot(playerPos.x - this.x, playerPos.z - this.z);
+        if (pd < HUMAN_STOP_DIST) spd = 0;
+      }
+      // 未使用引数警告回避用の近傍車両配慮
+      for (let i = 0; i < vehicleObstacles.length && spd > 0; i += 1) {
+        const v = vehicleObstacles[i];
+        const vdSq = (v.x - this.x) * (v.x - this.x) + (v.z - this.z) * (v.z - this.z);
+        if (vdSq < 2.2 * 2.2) spd = 0;
+      }
+      for (let i = 0; i < allCitizens.length && spd > 0; i += 1) {
+        const o = allCitizens[i];
+        if (o === this || o.isNightDormant || o.isSeatedOnBench()) continue;
+        const odSq = (o.x - this.x) * (o.x - this.x) + (o.z - this.z) * (o.z - this.z);
+        if (odSq < HUMAN_STOP_DIST * HUMAN_STOP_DIST) spd *= 0.4;
+      }
+
+      this.currentSpeed = spd;
+      if (spd > 0.02) {
+        const res = this.collisionWorld.resolveHorizontalCollision(
+          this.x + moveX * spd * dt,
+          this.y,
+          this.z + moveZ * spd * dt,
+          this.pedRadius,
+          this.heightMeters,
+        );
+        this.x = res.x;
+        this.z = res.z;
+        this.yaw = moveAngleToward(this.yaw, Math.atan2(moveX, moveZ), MAX_TURN_RATE_RAD_S * dt);
+      }
+      const gy = this.collisionWorld.getGroundHeight(this.x, this.z);
+      this.y += (gy - this.y) * Math.min(1, dt * 14.0);
+      this.activity = 'walk';
+      return true;
+    }
+
+    if (this.benchSubPhase === 'turn') {
+      this.benchPhaseTimer += dt;
+      this.currentSpeed = 0;
+      this.activity = 'bench_sit';
+      this.yaw = moveAngleToward(this.yaw, seat.facingYaw, 4.4 * dt);
+      const yawErr = Math.abs(normalizeAngle(seat.facingYaw - this.yaw));
+      if (yawErr < 0.08 || this.benchPhaseTimer > 0.95) {
+        this.yaw = seat.facingYaw;
+        this.benchSubPhase = 'sit_down';
+        this.benchPhaseTimer = 0;
+        this.benchFromX = this.x;
+        this.benchFromZ = this.z;
+      }
+      return true;
+    }
+
+    if (this.benchSubPhase === 'sit_down') {
+      this.benchPhaseTimer += dt;
+      this.currentSpeed = 0;
+      this.activity = 'bench_sit';
+      const t = clamp(this.benchPhaseTimer / 0.55, 0, 1);
+      const smooth = t * t * (3 - 2 * t);
+      this.x = this.benchFromX + (seat.seatX - this.benchFromX) * smooth;
+      this.z = this.benchFromZ + (seat.seatZ - this.benchFromZ) * smooth;
+      this.y = this.collisionWorld.getGroundHeight(seat.bench.x, seat.bench.z);
+      this.yaw = seat.facingYaw;
+      if (t >= 1) {
+        this.benchSubPhase = 'seated';
+        this.benchPhaseTimer = 0;
+      }
+      return true;
+    }
+
+    if (this.benchSubPhase === 'seated') {
+      this.benchPhaseTimer += dt;
+      this.currentSpeed = 0;
+      this.activity = 'bench_sit';
+      this.x = seat.seatX;
+      this.z = seat.seatZ;
+      this.y = this.collisionWorld.getGroundHeight(seat.bench.x, seat.bench.z);
+      this.yaw = seat.facingYaw;
+      if (this.benchPhaseTimer >= this.benchSitTargetSec || heavyRain) {
+        this.benchSubPhase = 'stand_up';
+        this.benchPhaseTimer = 0;
+        this.benchFromX = this.x;
+        this.benchFromZ = this.z;
+      }
+      return true;
+    }
+
+    // stand_up: ベンチから自然に立ち上がって前方歩道へ一歩出る
+    this.benchPhaseTimer += dt;
+    this.currentSpeed = 0;
+    this.activity = 'bench_sit';
+    const t = clamp(this.benchPhaseTimer / 0.50, 0, 1);
+    const smooth = t * t * (3 - 2 * t);
+    this.x = this.benchFromX + (seat.approachX - this.benchFromX) * smooth;
+    this.z = this.benchFromZ + (seat.approachZ - this.benchFromZ) * smooth;
+    this.y = this.collisionWorld.getGroundHeight(this.x, this.z);
+    this.yaw = seat.facingYaw;
+    if (t >= 1) {
+      benchManager.release(this.config.id);
+      this.reservedBench = null;
+      this.benchSubPhase = 'none';
+      this.benchPhaseTimer = 0;
+      this.dwellCooldown = 16.0 + Math.random() * 10.0;
+      this.stuckAnchorX = this.x;
+      this.stuckAnchorZ = this.z;
+      this.stuckTimer = 0;
+      return false;
+    }
+    return true;
   }
 
   private computeRolePoiChance(
@@ -695,27 +1596,31 @@ export class CitizenSimAgent {
   ): number {
     switch (this.config.role) {
       case 'commuter':
-        if (poiKind === 'vending' || poiKind === 'meeting') return 0.55;
+        if (poiKind === 'vending') return 0.62;
+        if (poiKind === 'bench') return 0.48;
+        if (poiKind === 'meeting') return 0.55;
         return 0.28;
       case 'shopper':
-        if (poiKind === 'shop') return 0.76;
+        if (poiKind === 'shop') return 0.78;
+        if (poiKind === 'vending') return 0.58;
         return 0.42;
       case 'park_visitor':
-        if (poiKind === 'bench' || poiKind === 'scenic') {
-          return timeOfDay === 'sunset' ? 0.82 : 0.74;
-        }
+        if (poiKind === 'bench') return timeOfDay === 'sunset' ? 0.86 : 0.78;
+        if (poiKind === 'scenic') return 0.68;
+        if (poiKind === 'vending') return 0.60;
         return 0.45;
       case 'caller':
-        if (poiKind === 'meeting' || poiKind === 'plaza') return 0.82;
+        if (poiKind === 'meeting' || poiKind === 'plaza') return 0.80;
+        if (poiKind === 'bench') return 0.65;
         return 0.45;
       case 'jogger':
         if (poiKind === 'cooldown') return 0.62;
         return 0.15;
       case 'resident':
-        if (poiKind === 'shop' || poiKind === 'vending' || poiKind === 'scenic') {
-          return 0.55;
+        if (poiKind === 'vending' || poiKind === 'shop' || poiKind === 'scenic') {
+          return 0.60;
         }
-        return 0.32;
+        return 0.35;
     }
   }
 
@@ -725,47 +1630,45 @@ export class CitizenSimAgent {
   ): void {
     this.dwellTimer = 0;
     this.dwellLookYaw = lookYaw;
+    this.vendingBoughtThisVisit = false;
+
+    if (poiKind === 'vending') {
+      // 自販機購入4段階（選ぶ 2.6s -> ボタン押し 1.1s -> 取り出し確認 1.1s -> 完了 0.6s）
+      this.activity = 'vending_buy';
+      this.dwellDuration = 5.4;
+      this.dwellCooldown = 14.0 + Math.random() * 10.0;
+      return;
+    }
 
     switch (this.config.role) {
       case 'commuter':
-        this.activity = poiKind === 'vending' ? 'vending_buy' : 'phone_check';
-        this.dwellDuration = 3.2 + Math.random() * 2.6;
+        this.activity = 'phone_check';
+        this.dwellDuration = 3.6 + Math.random() * 2.8;
         this.dwellCooldown = 14.0 + Math.random() * 10.0;
         break;
       case 'shopper':
-        this.activity =
-          poiKind === 'shop'
-            ? 'window_shop'
-            : Math.random() < 0.5
-              ? 'phone_check'
-              : 'vending_buy';
-        this.dwellDuration = 4.4 + Math.random() * 3.4;
+        this.activity = poiKind === 'shop' ? 'window_shop' : 'phone_check';
+        this.dwellDuration = 4.6 + Math.random() * 3.4;
         this.dwellCooldown = 11.0 + Math.random() * 8.0;
         break;
       case 'park_visitor':
-        this.activity =
-          poiKind === 'vending' ? 'vending_buy' : 'park_rest';
-        this.dwellDuration = 5.5 + Math.random() * 5.0;
+        this.activity = 'park_rest';
+        this.dwellDuration = 5.5 + Math.random() * 4.5;
         this.dwellCooldown = 10.0 + Math.random() * 8.0;
         break;
       case 'caller':
         this.activity = 'phone_call_stand';
-        this.dwellDuration = 6.2 + Math.random() * 5.5;
+        this.dwellDuration = 6.8 + Math.random() * 5.8;
         this.dwellCooldown = 9.0 + Math.random() * 7.0;
         break;
       case 'jogger':
         this.activity = 'jog_cooldown';
-        this.dwellDuration = 4.2 + Math.random() * 3.2;
+        this.dwellDuration = 4.2 + Math.random() * 3.0;
         this.dwellCooldown = 16.0 + Math.random() * 12.0;
         break;
       case 'resident':
-        this.activity =
-          poiKind === 'vending'
-            ? 'vending_buy'
-            : poiKind === 'shop'
-              ? 'window_shop'
-              : 'phone_check';
-        this.dwellDuration = 3.8 + Math.random() * 3.2;
+        this.activity = poiKind === 'shop' ? 'window_shop' : 'phone_check';
+        this.dwellDuration = 4.0 + Math.random() * 3.2;
         this.dwellCooldown = 13.0 + Math.random() * 9.0;
         break;
     }
@@ -806,8 +1709,8 @@ export class CitizenSimAgent {
       this.rainBehavior.kind === 'hurrying_wet' &&
       this.reactionKind === 'none' &&
       this.startleTimer <= 0 &&
-      this.currentSpeed > 0.25
-        ? activeRain * 0.095
+      this.actualSpeed > 0.25
+        ? activeRain * 0.085
         : 0;
     this.rainForwardLean +=
       (targetLean - this.rainForwardLean) * Math.min(1, dt * 6.0);
@@ -825,84 +1728,194 @@ export class CitizenSimAgent {
 
     let targetHeadYaw = 0;
     let targetHeadPitch = 0;
+    let targetTorsoPitch = 0;
+    let targetTorsoYaw = 0;
     let targetPhoneCall = 0;
     let targetPhoneCheck = 0;
+    let targetVendingPress = 0;
+    let targetChatGesture = 0;
     let targetCoffee = 0;
+
+    // 待機中の自然なチラ見サイクル更新
+    if (this.actualSpeed < ACTUAL_SPEED_IDLE_THRESHOLD) {
+      this.idleGlanceTimer -= dt;
+      if (this.idleGlanceTimer <= 0) {
+        this.idleGlanceTimer = 2.4 + Math.random() * 3.2;
+        const r = Math.random();
+        if (r < 0.35) {
+          this.idleGlanceTargetYaw = (Math.random() - 0.5) * 0.55;
+          this.idleGlanceTargetPitch = (Math.random() - 0.5) * 0.12;
+        } else if (r < 0.55 && !holdingUmbrella && !hurryingInRain) {
+          this.idlePhonePeekTimer = 2.6 + Math.random() * 1.8;
+          this.idleGlanceTargetYaw = 0;
+          this.idleGlanceTargetPitch = 0.28;
+        } else {
+          this.idleGlanceTargetYaw = 0;
+          this.idleGlanceTargetPitch = 0;
+        }
+      }
+      if (this.idlePhonePeekTimer > 0) {
+        this.idlePhonePeekTimer = Math.max(0, this.idlePhonePeekTimer - dt);
+      }
+    } else {
+      this.idlePhonePeekTimer = 0;
+    }
 
     if (this.startleTimer > 0) {
       targetHeadYaw = clamp(
-        normalizeAngle(this.startleLookYaw - this.yaw) * 0.78,
-        -0.72,
-        0.72,
+        normalizeAngle(this.startleLookYaw - this.yaw) * 0.72,
+        -0.68,
+        0.68,
       );
-      targetHeadPitch = -0.14;
+      targetHeadPitch = -0.10;
+    } else if (this.activity === 'vending_buy') {
+      // 自販機購入4段階のリアル所作
+      const t = this.dwellTimer;
+      if (t < 2.6) {
+        // 商品を選ぶ：上下＆わずかに左右へ視線移動
+        targetHeadYaw = Math.sin(t * 1.55) * 0.24;
+        targetHeadPitch = -0.06 + Math.sin(t * 2.2) * 0.14;
+      } else if (t < 3.7) {
+        // ボタンを押す：右手前伸ばし＋ボタンへ視線
+        targetHeadYaw = -0.06;
+        targetHeadPitch = 0.06;
+        targetVendingPress = 1.0;
+      } else if (t < 4.8) {
+        // 取り出し口を覗き込む軽い前傾
+        targetTorsoPitch = 0.24;
+        targetHeadPitch = 0.34;
+        targetVendingPress = 0.15;
+      } else {
+        // まっすぐ戻って次へ
+        targetHeadYaw = 0;
+        targetHeadPitch = 0;
+      }
+    } else if (this.activity === 'bench_sit') {
+      if (this.benchSubPhase === 'seated') {
+        // ベンチ着座休憩：周囲をゆったり眺める／たまにスマホを確認
+        const peekWave = Math.sin(this.benchPhaseTimer * 0.48 + this.benchPhonePeekPhase);
+        if (peekWave > 0.58 && !holdingUmbrella && !hurryingInRain) {
+          targetPhoneCheck = 0.92;
+          targetHeadPitch = 0.30;
+          targetHeadYaw = Math.sin(this.benchPhaseTimer * 0.9) * 0.08;
+        } else {
+          targetHeadYaw = Math.sin(this.benchPhaseTimer * 0.45 + this.pacePhaseOffset) * 0.36;
+          targetHeadPitch = -0.04 + Math.cos(this.benchPhaseTimer * 0.32) * 0.06;
+        }
+        targetTorsoPitch = -0.05; // 背もたれへ軽く預けるリラックス姿勢
+      }
+    } else if (this.activity === 'chat_pair') {
+      if (this.chatSubPhase === 'farewell') {
+        // 解散前の自然な会釈・お辞儀
+        const bowArc = Math.sin(clamp(this.chatTimer / 0.90, 0, 1) * Math.PI);
+        targetTorsoPitch = 0.22 * bowArc;
+        targetHeadPitch = 0.20 * bowArc;
+      } else if (this.chatSubPhase === 'chatting') {
+        if (this.chatIsSpeaker) {
+          // 話し手：自然な軽い手振り＋わずかな体の向き調整
+          targetChatGesture = holdingUmbrella || hurryingInRain ? 0 : 1.0;
+          targetTorsoYaw = Math.sin(this.lifeTimeSec * 1.15 + this.pacePhaseOffset) * 0.09;
+          targetHeadYaw = Math.sin(this.lifeTimeSec * 1.6 + this.pacePhaseOffset) * 0.10;
+          targetHeadPitch = Math.sin(this.lifeTimeSec * 2.1) * 0.06;
+        } else {
+          // 聞き手：ゆったりとした頷き・相槌
+          const nodCycle = Math.sin(this.lifeTimeSec * 2.4 + this.pacePhaseOffset);
+          const nodPulse = nodCycle > 0.55 ? (nodCycle - 0.55) / 0.45 : 0;
+          targetHeadPitch = nodPulse * 0.17;
+          targetHeadYaw = Math.sin(this.lifeTimeSec * 0.75 + this.pacePhaseOffset) * 0.08;
+        }
+      } else {
+        targetHeadYaw = this.idleGlanceTargetYaw;
+        targetHeadPitch = this.idleGlanceTargetPitch;
+      }
     } else if (this.activity === 'crosswalk_wait' || this.crosswalkCheckTimer > 0) {
-      targetHeadYaw =
-        Math.sin(this.lifeTimeSec * 2.15 + this.pacePhaseOffset) * 0.56;
-      targetHeadPitch = 0.04;
+      if (this.idlePhonePeekTimer > 0 && !holdingUmbrella && !hurryingInRain) {
+        targetPhoneCheck = 0.9;
+        targetHeadPitch = 0.32;
+        targetHeadYaw = 0;
+      } else {
+        targetHeadYaw =
+          Math.sin(this.lifeTimeSec * 1.85 + this.pacePhaseOffset) * 0.48;
+        targetHeadPitch = 0.03;
+      }
     } else if (
       (this.activity === 'phone_call_stand' || this.activity === 'phone_call_walk') &&
       !holdingUmbrella &&
       !hurryingInRain
     ) {
-      targetHeadYaw = Math.sin(this.lifeTimeSec * 0.95 + this.pacePhaseOffset) * 0.16;
-      targetHeadPitch = Math.sin(this.lifeTimeSec * 2.2 + this.pacePhaseOffset) * 0.07;
+      targetHeadYaw = Math.sin(this.lifeTimeSec * 0.9 + this.pacePhaseOffset) * 0.14;
+      targetHeadPitch = Math.sin(this.lifeTimeSec * 2.1 + this.pacePhaseOffset) * 0.06;
       targetPhoneCall = 1.0;
     } else if (
-      this.activity === 'phone_check' &&
+      (this.activity === 'phone_check' || this.activity === 'phone_walk_check') &&
       !holdingUmbrella &&
       !hurryingInRain
     ) {
-      targetHeadYaw = Math.sin(this.dwellTimer * 0.85) * 0.08;
-      targetHeadPitch = 0.36;
+      targetHeadYaw = Math.sin(this.lifeTimeSec * 0.8 + this.pacePhaseOffset) * 0.07;
+      targetHeadPitch = this.activity === 'phone_walk_check' ? 0.28 : 0.34;
       targetPhoneCheck = 1.0;
-    } else if (
-      this.activity === 'window_shop' ||
-      this.activity === 'vending_buy' ||
-      this.activity === 'park_rest'
-    ) {
-      targetHeadYaw = Math.sin(this.dwellTimer * 1.1) * 0.42;
-      targetHeadPitch = -0.05 + Math.cos(this.dwellTimer * 0.75) * 0.06;
+    } else if (this.activity === 'window_shop') {
+      targetHeadYaw = Math.sin(this.dwellTimer * 0.95) * 0.42;
+      targetHeadPitch = -0.04 + Math.cos(this.dwellTimer * 0.72) * 0.07;
+    } else if (this.activity === 'park_rest') {
+      targetHeadYaw = Math.sin(this.dwellTimer * 0.75) * 0.36;
+      targetHeadPitch = -0.05 + Math.cos(this.dwellTimer * 0.55) * 0.05;
     } else if (this.activity === 'jog_cooldown') {
-      targetHeadYaw = Math.sin(this.dwellTimer * 0.9) * 0.25;
-      targetHeadPitch = 0.14 + Math.sin(this.dwellTimer * 2.8) * 0.05;
+      targetHeadYaw = Math.sin(this.dwellTimer * 0.9) * 0.22;
+      targetHeadPitch = 0.12 + Math.sin(this.dwellTimer * 2.6) * 0.04;
+      targetTorsoPitch = 0.08 + Math.sin(this.dwellTimer * 2.6) * 0.02;
     } else if (hurryingInRain) {
       targetHeadYaw = Math.sin(this.lifeTimeSec * 0.9 + this.pacePhaseOffset) * 0.08;
-      targetHeadPitch = 0.16 * this.rainGearBlend;
+      targetHeadPitch = 0.15 * this.rainGearBlend;
     } else {
-      targetHeadYaw = Math.sin(this.lifeTimeSec * 0.65 + this.pacePhaseOffset) * 0.14;
-      targetHeadPitch = 0;
+      if (this.actualSpeed < ACTUAL_SPEED_IDLE_THRESHOLD) {
+        targetHeadYaw = this.idleGlanceTargetYaw;
+        targetHeadPitch = this.idleGlanceTargetPitch;
+        if (this.idlePhonePeekTimer > 0 && !holdingUmbrella && !hurryingInRain) {
+          targetPhoneCheck = 0.88;
+        }
+      } else {
+        targetHeadYaw = Math.sin(this.lifeTimeSec * 0.62 + this.pacePhaseOffset) * 0.12;
+        targetHeadPitch = 0;
+      }
 
       // 近くを通るプレイヤーへ軽く自然な視線を向ける
       if (isNearPlayer && playerPos) {
         const pdx = playerPos.x - this.x;
         const pdz = playerPos.z - this.z;
         const dSq = pdx * pdx + pdz * pdz;
-        if (dSq > 0.6 && dSq < 4.6 * 4.6) {
+        if (dSq > 0.55 && dSq < 4.5 * 4.5) {
           const toPlayerYaw = Math.atan2(pdx, pdz);
           const relYaw = normalizeAngle(toPlayerYaw - this.yaw);
           if (Math.abs(relYaw) < 1.15) {
-            targetHeadYaw = clamp(relYaw * 0.58, -0.52, 0.52);
+            targetHeadYaw = clamp(relYaw * 0.55, -0.48, 0.48);
           }
         }
       }
     }
 
-    // 公園散歩・休憩・買い物のコーヒー持ち個体
+    // 公園散歩・休憩・自販機購入後のテイクアウトコーヒー保持
     if (
-      this.variation.accessories.defaultHandProp === 'coffee_cup' &&
+      (this.variation.accessories.defaultHandProp === 'coffee_cup' ||
+        this.boughtDrinkTimer > 0) &&
       this.activity !== 'jog' &&
       this.activity !== 'startle' &&
+      this.activity !== 'vending_buy' &&
+      !this.isSeatedOnBench() &&
       !hurryingInRain
     ) {
       targetCoffee = 1.0;
     }
 
-    const alpha = Math.min(1, dt * 6.2);
+    const alpha = Math.min(1, dt * 6.0);
     this.headYawCur += (targetHeadYaw - this.headYawCur) * alpha;
     this.headPitchCur += (targetHeadPitch - this.headPitchCur) * alpha;
+    this.torsoPitchCur += (targetTorsoPitch - this.torsoPitchCur) * alpha;
+    this.torsoYawCur += (targetTorsoYaw - this.torsoYawCur) * alpha;
     this.phoneCallBlend += (targetPhoneCall - this.phoneCallBlend) * alpha;
     this.phoneCheckBlend += (targetPhoneCheck - this.phoneCheckBlend) * alpha;
+    this.vendingPressBlend += (targetVendingPress - this.vendingPressBlend) * alpha;
+    this.chatGestureBlend += (targetChatGesture - this.chatGestureBlend) * alpha;
     this.coffeeHoldBlend += (targetCoffee - this.coffeeHoldBlend) * alpha;
   }
 
@@ -932,23 +1945,23 @@ export class CitizenSimAgent {
 
     if (this.reactionKind === 'dodge') {
       const hopP = Math.min(1, t / 0.34);
-      this.reactionHopY = Math.sin(hopP * Math.PI) * 0.28;
+      this.reactionHopY = Math.sin(hopP * Math.PI) * 0.24;
       const leanP = Math.min(1, t / dur);
-      this.reactionTiltX = -Math.sin(leanP * Math.PI) * 0.32;
+      this.reactionTiltX = -Math.sin(leanP * Math.PI) * 0.28;
     } else {
       if (t < 0.38) {
         const p = t / 0.38;
         const easeOut = 1 - (1 - p) * (1 - p);
-        this.reactionHopY = Math.sin(p * Math.PI) * 0.3 + easeOut * 0.16;
-        this.reactionTiltX = -1.18 * easeOut;
+        this.reactionHopY = Math.sin(p * Math.PI) * 0.28 + easeOut * 0.16;
+        this.reactionTiltX = -1.16 * easeOut;
       } else if (t < dur - 0.72) {
         this.reactionHopY = 0.16;
-        this.reactionTiltX = -1.18;
+        this.reactionTiltX = -1.16;
       } else {
         const standP = Math.min(1, (t - (dur - 0.72)) / 0.72);
         const smooth = standP * standP * (3 - 2 * standP);
         this.reactionHopY = 0.16 * (1 - smooth);
-        this.reactionTiltX = -1.18 * (1 - smooth);
+        this.reactionTiltX = -1.16 * (1 - smooth);
       }
     }
 
@@ -960,6 +1973,9 @@ export class CitizenSimAgent {
       this.reactionTiltX = 0;
       this.knockVelX = 0;
       this.knockVelZ = 0;
+      this.stuckAnchorX = this.x;
+      this.stuckAnchorZ = this.z;
+      this.stuckTimer = 0;
     }
   }
 }
@@ -991,7 +2007,14 @@ interface ClothTintUniformRefs {
   uClothIsTop: { value: number };
 }
 
-type MaterialSlotRole = 'hair' | 'top' | 'bottom' | 'shoes' | 'skin' | 'face_fixed' | 'atlas_body';
+type MaterialSlotRole =
+  | 'hair'
+  | 'top'
+  | 'bottom'
+  | 'shoes'
+  | 'skin'
+  | 'face_fixed'
+  | 'atlas_body';
 
 interface TrackedActorMaterial {
   mat: THREE.MeshStandardMaterial;
@@ -1013,7 +2036,6 @@ export function classifyNpcMeshMaterialRole(
   const n = nodeName.toLowerCase();
   const m = matName.toLowerCase();
 
-  // 顔パーツ（目・眉・口・まつ毛）は一切色替えしない
   if (
     n.includes('eye') ||
     n.includes('lash') ||
@@ -1032,28 +2054,37 @@ export function classifyNpcMeshMaterialRole(
 
   if (recolorMode === 'separated_meshes') {
     if (n.includes('hair') || m.includes('hair')) return 'hair';
-    if (n.includes('shirt') || n.includes('top') || n.includes('jacket') || n.includes('coat')) {
+    if (
+      n.includes('shirt') ||
+      n.includes('top') ||
+      n.includes('jacket') ||
+      n.includes('coat')
+    ) {
       return 'top';
     }
-    if (n.includes('pant') || n.includes('short') || n.includes('skirt') || n.includes('bottom')) {
+    if (
+      n.includes('pant') ||
+      n.includes('short') ||
+      n.includes('skirt') ||
+      n.includes('bottom')
+    ) {
       return 'bottom';
     }
     if (n.includes('sneaker') || n.includes('shoe') || n.includes('boot')) {
       return 'shoes';
     }
-    // Body1 / Body 等は肌を含むため色相変更を禁止し保護
     return 'skin';
   }
 
-  // atlas_shader（claire / Ch09 / Ch29 / Talking_On_Phone / player_fallback）
   return 'atlas_body';
 }
 
+type ActiveClipKind = 'none' | 'idle' | 'walk' | 'run' | 'phone_call' | 'bench_sit';
+
 /**
- * PHASE 5-NPC1: プール管理されるリアル 3D Mixamo 人物アクター。
- * - ジオメトリ・テクスチャはテンプレートと完全共有（VRAM 節約）。
- * - `castShadow = false` 厳守。
- * - `bindCitizen()` で別プロファイルへ O(1) 再バインド可能（GC 0）。
+ * PHASE 5-NPC1 / 5-NPC2: プール管理されるリアル 3D Mixamo 人物アクター。
+ * - `actualSpeed < 0.15 m/s` で強制的に `Idle` へクロスフェードし、歩行速度を `actualSpeed` に厳密同期。
+ * - ジオメトリ・テクスチャはテンプレートと完全共有、`castShadow = false` 厳守。
  */
 export class RealPedestrianActor {
   public readonly poolSlotIndex: number;
@@ -1075,7 +2106,8 @@ export class RealPedestrianActor {
   private walkAction: THREE.AnimationAction | null = null;
   private runAction: THREE.AnimationAction | null = null;
   private phoneCallAction: THREE.AnimationAction | null = null;
-  private activeClipKind: 'none' | 'idle' | 'walk' | 'run' | 'phone_call' = 'none';
+  private benchSitAction: THREE.AnimationAction | null = null;
+  private activeClipKind: ActiveClipKind = 'none';
   private hasRetargetedClips = false;
 
   private boundCitizen: CitizenSimAgent | null = null;
@@ -1103,18 +2135,14 @@ export class RealPedestrianActor {
     this.root.rotation.order = 'YXZ';
     this.root.visible = false;
 
-    // 初期基準スケール適用（アクセサリ計測前に正規化しておく）
     clonedModel.scale.setScalar(baseScaleFactor);
     clonedModel.position.set(0, baseMinYOffset, 0);
     this.root.add(clonedModel);
 
-    // マテリアル PBR 正規化＋安全な色替えフック登録
     this.prepareMaterials(clonedModel, rawMinY, rawHeight);
 
-    // 正規化ボーンキャプチャ＆メートル較正済みアクセサリーリグ構築
     this.rig = captureHumanoidRig(clonedModel);
     this.accessories = new PedestrianAccessoryRig(clonedModel);
-
     this.mixer = new THREE.AnimationMixer(clonedModel);
   }
 
@@ -1146,7 +2174,6 @@ export class RealPedestrianActor {
           this.spec.recolorMode,
         );
 
-        // Mixamo non-PBR エクスポート特有の metallicFactor=0.5 / alphaMode=BLEND を安全正規化
         cloned.metalness = Math.min(cloned.metalness, 0.05);
         cloned.roughness = clamp(cloned.roughness, 0.62, 0.86);
         cloned.envMapIntensity = 0.80;
@@ -1161,7 +2188,6 @@ export class RealPedestrianActor {
           return cloned;
         }
 
-        // Ch29 / Ch01 / Ch42 の全裸ソート破綻防止（alphaMode=BLEND -> alphaTest または不透明化）
         if (this.spec.id === 'ch29') {
           cloned.transparent = false;
           cloned.alphaTest = 0.42;
@@ -1246,7 +2272,6 @@ uniform vec3 uPedRaincoatColor;`,
                 '#include <map_fragment>',
                 `#include <map_fragment>
 {
-  // 肌・顔ピクセルを厳格に保護（肌色相を絶対に変えない）
   float rgDiff = smoothstep(0.015, 0.065, diffuseColor.r - diffuseColor.g);
   float gbDiff = smoothstep(0.008, 0.052, diffuseColor.g - diffuseColor.b);
   float skinBright = smoothstep(0.11, 0.23, diffuseColor.r);
@@ -1264,15 +2289,12 @@ uniform vec3 uPedRaincoatColor;`,
   float hairMask = smoothstep(0.79, 0.84, vPedNormY) * (1.0 - faceZone);
 
   vec3 col = diffuseColor.rgb;
-  // 肌は自然な明度微調整のみ
   col = mix(col, col * uPedSkinLuma, skinMask);
-  // 靴・ズボン・上着・髪のみ布目と陰影を残して色調バリエーション適用
   col = mix(col, uPedShoesColor * clothShade, shoesMask * nonSkin * 0.65);
   col = mix(col, uPedBottomColor * clothShade, bottomMask * nonSkin * uPedStrengths.y);
   col = mix(col, uPedTopColor * clothShade, topMask * nonSkin * uPedStrengths.x);
   col = mix(col, uPedHairColor * hairShade, hairMask * nonSkin * uPedStrengths.z);
 
-  // 雨天カッパ袖馴染ませ＆濡れ暗化
   col = mix(col, uPedRaincoatColor * (0.45 + luma * 0.9), topMask * nonSkin * uPedRaincoatBlend * 0.86);
   float wetDarken = 1.0 - uPedRainWet * mix(0.20, 0.05, skinMask);
   diffuseColor.rgb = col * wetDarken;
@@ -1346,7 +2368,6 @@ uniform float uClothIsTop;`,
           return cloned;
         }
 
-        // slotRole === 'skin' (Ch01_Body / Ch42_Body1): 肌色相は絶対に変えない
         this.trackedMaterials.push({
           mat: cloned,
           slotRole: 'skin',
@@ -1365,7 +2386,7 @@ uniform float uClothIsTop;`,
   }
 
   /**
-   * リターゲット済み Mixamo クリップ（Idle / Walking / Running / PhoneCall）を本プール個体へ登録する。
+   * リターゲット済み Mixamo クリップ（Idle / Walking / Running / PhoneCall / BenchSit）を登録する。
    */
   public setRetargetedClips(clips: RetargetedNpcClipSet): void {
     this.mixer.stopAllAction();
@@ -1375,6 +2396,9 @@ uniform float uClothIsTop;`,
     this.phoneCallAction = clips.phoneCall
       ? this.mixer.clipAction(clips.phoneCall)
       : null;
+    this.benchSitAction = clips.benchSit
+      ? this.mixer.clipAction(clips.benchSit)
+      : null;
     this.activeClipKind = 'none';
     this.hasRetargetedClips = Boolean(this.idleAction || this.walkAction);
   }
@@ -1383,9 +2407,6 @@ uniform float uClothIsTop;`,
     return this.boundCitizen;
   }
 
-  /**
-   * 軽量シミュレーション住民を本 3D プール個体へ O(1) でバインド（ゼロアロケーション）。
-   */
   public bindCitizen(citizen: CitizenSimAgent): void {
     if (this.boundCitizen === citizen) {
       this.root.visible = true;
@@ -1401,9 +2422,9 @@ uniform float uClothIsTop;`,
     this.pendingAnimDt = 0;
     this.lastRainSig = -1;
     this.procCyclePhase = citizen.pacePhaseOffset;
+    this.activeClipKind = 'none';
 
     const v = citizen.variation;
-    // 実身長＆自然な体型差を適用しつつ足裏 Y=0 接地を維持
     const heightRatio = v.heightMeters / this.spec.targetBaseHeightMeters;
     const finalScaleY = this.baseScaleFactor * heightRatio;
     this.model.scale.set(
@@ -1413,7 +2434,6 @@ uniform float uClothIsTop;`,
     );
     this.model.position.set(0, this.baseMinYOffset * heightRatio, 0);
 
-    // 安全なマテリアル色替えユニフォームを更新
     if (this.atlasUniforms) {
       this.atlasUniforms.uPedTopColor.value.setHex(v.wardrobe.topHex);
       this.atlasUniforms.uPedBottomColor.value.setHex(v.wardrobe.bottomHex);
@@ -1451,11 +2471,9 @@ uniform float uClothIsTop;`,
       );
     }
 
-    // 頭部・髪型・メガネ・バッグ・持ち物アクセサリーを O(1) 切替
     this.accessories.applyLoadout(v.accessories, v.hairHex);
     this.accessories.setHeadwearSuppressedForRaincoat(false);
 
-    // 初期ポーズ即反映（出現フレームの Tポーズを 0% に防止）
     this.syncRootTransform(citizen);
     this.updateAnimationAndBones(citizen, 0.016);
   }
@@ -1469,9 +2487,6 @@ uniform float uClothIsTop;`,
     this.pendingAnimDt = 0;
   }
 
-  /**
-   * 毎フレーム更新（フラスタムカリング＆中距離 25m+ 2フレーム間引き対応）。
-   */
   public updateFromCitizen(
     dt: number,
     inFrustum: boolean,
@@ -1487,13 +2502,11 @@ uniform float uClothIsTop;`,
     this.syncRootTransform(citizen);
     this.syncRainMaterials(citizen);
 
-    // カメラ視界外（フラスタム外）は AnimationMixer & ボーン更新を完全スキップ（CPUスキニング負荷 0）
     if (!inFrustum) {
       this.pendingAnimDt = Math.min(0.1, this.pendingAnimDt + dt);
       return;
     }
 
-    // 中距離（25m以遠）は 2フレームに1回の間引き更新で CPU スキニング負荷を半減
     if (distSq > MID_DIST_THROTTLE_SQ) {
       this.pendingAnimDt += dt;
       if (((frameIndex + this.poolSlotIndex) & 1) !== 0) {
@@ -1561,97 +2574,121 @@ uniform float uClothIsTop;`,
     }
   }
 
+  private getActionForKind(kind: ActiveClipKind): THREE.AnimationAction | null {
+    switch (kind) {
+      case 'run':
+        return this.runAction;
+      case 'walk':
+        return this.walkAction;
+      case 'phone_call':
+        return this.phoneCallAction;
+      case 'bench_sit':
+        return this.benchSitAction;
+      case 'idle':
+        return this.idleAction;
+      default:
+        return null;
+    }
+  }
+
   private updateAnimationAndBones(citizen: CitizenSimAgent, dt: number): void {
     const holdingUmbrella =
       citizen.rainBehavior.kind === 'umbrella' && citizen.rainGearBlend > 0.04;
     const hurryingInRain =
       citizen.rainBehavior.kind === 'hurrying_wet' && citizen.rainGearBlend > 0.04;
-    const isMoving = citizen.currentSpeed > 0.14 && !citizen.isReacting();
-    const isJogging = isMoving && citizen.activity === 'jog';
+
+    const isSeatedBench = citizen.isSeatedOnBench() && !citizen.isReacting();
+    // PHASE 5-NPC2 必須仕様: 実測移動速度 actualSpeed < 0.15 m/s は強制的に歩行を止めて Idle へ！
+    const isActuallyMoving =
+      !isSeatedBench &&
+      !citizen.isReacting() &&
+      citizen.actualSpeed >= ACTUAL_SPEED_IDLE_THRESHOLD;
+    const isJogging =
+      isActuallyMoving &&
+      citizen.activity === 'jog' &&
+      citizen.actualSpeed > 1.72;
     const isStandPhoneCall =
-      !isMoving &&
+      !isActuallyMoving &&
+      !isSeatedBench &&
       citizen.activity === 'phone_call_stand' &&
       !holdingUmbrella &&
       !hurryingInRain;
 
     if (this.hasRetargetedClips) {
-      const desiredKind: 'idle' | 'walk' | 'run' | 'phone_call' = isJogging
-        ? this.runAction
-          ? 'run'
-          : 'walk'
-        : isMoving
-          ? 'walk'
-          : isStandPhoneCall && this.phoneCallAction
-            ? 'phone_call'
-            : 'idle';
+      const desiredKind: ActiveClipKind = isSeatedBench
+        ? this.benchSitAction
+          ? 'bench_sit'
+          : 'idle'
+        : isJogging
+          ? this.runAction
+            ? 'run'
+            : 'walk'
+          : isActuallyMoving
+            ? 'walk'
+            : isStandPhoneCall && this.phoneCallAction
+              ? 'phone_call'
+              : 'idle';
 
       if (desiredKind !== this.activeClipKind) {
-        const nextAction =
-          desiredKind === 'run'
-            ? this.runAction
-            : desiredKind === 'walk'
-              ? this.walkAction
-              : desiredKind === 'phone_call'
-                ? this.phoneCallAction
-                : this.idleAction;
-        const prevAction =
-          this.activeClipKind === 'run'
-            ? this.runAction
-            : this.activeClipKind === 'walk'
-              ? this.walkAction
-              : this.activeClipKind === 'phone_call'
-                ? this.phoneCallAction
-                : this.idleAction;
+        const nextAction = this.getActionForKind(desiredKind) ?? this.idleAction;
+        const prevAction = this.getActionForKind(this.activeClipKind);
 
         if (nextAction) {
           nextAction.reset();
           nextAction.enabled = true;
           if (this.activeClipKind === 'none') {
-            // 初回バインド時は個体位相オフセットを適用して全員同調歩行を防止
             const dur = Math.max(0.1, nextAction.getClip().duration);
             nextAction.time = (citizen.pacePhaseOffset * 0.37) % dur;
             nextAction.play();
           } else {
             nextAction.play();
             if (prevAction && prevAction !== nextAction) {
-              prevAction.crossFadeTo(nextAction, CROSSFADE_SEC, false);
+              const fadeSec =
+                desiredKind === 'bench_sit' || this.activeClipKind === 'bench_sit'
+                  ? 0.32
+                  : CROSSFADE_SEC;
+              prevAction.crossFadeTo(nextAction, fadeSec, false);
             }
           }
           this.activeClipKind = desiredKind;
         }
       }
 
+      // 歩行・ジョギングの再生速度を実測移動速度 actualSpeed に厳密比例させて足滑りを完全防止
       if (this.activeClipKind === 'walk' && this.walkAction) {
         const rate =
-          (citizen.currentSpeed / WALK_ANIM_REF_SPEED) *
+          (citizen.actualSpeed / WALK_ANIM_REF_SPEED) *
           citizen.variation.cadenceFactor;
-        this.walkAction.timeScale = clamp(rate, 0.62, 1.65);
+        this.walkAction.timeScale = clamp(rate, 0.28, 1.65);
       } else if (this.activeClipKind === 'run' && this.runAction) {
         const rate =
-          (citizen.currentSpeed / JOG_ANIM_REF_SPEED) *
+          (citizen.actualSpeed / JOG_ANIM_REF_SPEED) *
           citizen.variation.cadenceFactor;
-        this.runAction.timeScale = clamp(rate, 0.78, 1.38);
+        this.runAction.timeScale = clamp(rate, 0.55, 1.38);
       } else if (this.activeClipKind === 'idle' && this.idleAction) {
-        this.idleAction.timeScale = 0.92 + (this.poolSlotIndex % 3) * 0.06;
+        this.idleAction.timeScale = 0.90 + (this.poolSlotIndex % 3) * 0.07;
       } else if (this.activeClipKind === 'phone_call' && this.phoneCallAction) {
         this.phoneCallAction.timeScale = 1.0;
+      } else if (this.activeClipKind === 'bench_sit' && this.benchSitAction) {
+        this.benchSitAction.timeScale = 0.85;
       }
 
       this.mixer.update(dt);
     } else {
-      // リターゲットクリップ待機中も Tポーズ 0%：正規化ボーン手続き型歩行・ジョグ・待機を実行
-      const procMode: HumanoidProceduralMode = isJogging
-        ? 'jog'
-        : isMoving
-          ? 'walk'
-          : isStandPhoneCall
-            ? 'phone_call'
-            : 'idle';
-      const freq = isJogging ? 9.6 : isMoving ? 6.2 : 1.0;
+      const procMode: HumanoidProceduralMode = isSeatedBench
+        ? 'bench_sit'
+        : isJogging
+          ? 'jog'
+          : isActuallyMoving
+            ? 'walk'
+            : isStandPhoneCall
+              ? 'phone_call'
+              : 'idle';
+      const freq = isJogging ? 9.4 : isActuallyMoving ? 6.1 : 1.0;
       const speedRatio = isJogging
-        ? citizen.currentSpeed / JOG_ANIM_REF_SPEED
-        : citizen.currentSpeed / WALK_ANIM_REF_SPEED;
-      this.procCyclePhase += dt * freq * Math.max(0.65, speedRatio);
+        ? citizen.actualSpeed / JOG_ANIM_REF_SPEED
+        : citizen.actualSpeed / WALK_ANIM_REF_SPEED;
+      this.procCyclePhase += dt * freq * Math.max(0.25, speedRatio);
       applyProceduralHumanoidLocomotion(
         this.rig,
         procMode,
@@ -1661,7 +2698,7 @@ uniform float uClothIsTop;`,
       );
     }
 
-    // 動的持ち物表示更新（スマホ／コーヒーカップ／左手バッグ干渉回避）
+    // 動的持ち物表示更新
     const showPhone =
       (citizen.phoneCallBlend > 0.25 || citizen.phoneCheckBlend > 0.25) &&
       !holdingUmbrella &&
@@ -1670,17 +2707,18 @@ uniform float uClothIsTop;`,
     const bagKind = citizen.variation.accessories.bag;
     const leftCarryingBag =
       !showCoffee &&
+      !isSeatedBench &&
       (bagKind === 'briefcase' || bagKind === 'tote_bag' || bagKind === 'shoulder_bag');
 
     this.accessories.setDynamicHandProps(showPhone, showCoffee, bagKind);
 
-    // 重要教訓: 手続き型ボーン上書き（傘・スマホ・視線・コーヒー）は必ず AnimationMixer.update() より後に適用！
-    // ※ Talking_On_Phone の立ち通話クリップ再生中は右腕のクリップ動きを活かすため ear-hold 上書きを抑制
     const usingClipPhoneCall =
       this.hasRetargetedClips && this.activeClipKind === 'phone_call';
 
     _overlayScratch.headYaw = citizen.headYawCur;
     _overlayScratch.headPitch = citizen.headPitchCur;
+    _overlayScratch.torsoPitch = citizen.torsoPitchCur;
+    _overlayScratch.torsoYaw = citizen.torsoYawCur;
     _overlayScratch.phoneCallBlend =
       usingClipPhoneCall || holdingUmbrella || hurryingInRain
         ? 0
@@ -1689,20 +2727,22 @@ uniform float uClothIsTop;`,
       holdingUmbrella || hurryingInRain ? 0 : citizen.phoneCheckBlend;
     _overlayScratch.umbrellaBlend = holdingUmbrella ? citizen.rainGearBlend : 0;
     _overlayScratch.rainShieldBlend =
-      hurryingInRain && !citizen.isReacting() && citizen.activity !== 'startle'
+      hurryingInRain && !citizen.isReacting() && citizen.activity !== 'startle' && !isSeatedBench
         ? citizen.rainGearBlend
         : 0;
+    _overlayScratch.vendingPressBlend =
+      holdingUmbrella || hurryingInRain ? 0 : citizen.vendingPressBlend;
+    _overlayScratch.chatGestureBlend =
+      holdingUmbrella || hurryingInRain ? 0 : citizen.chatGestureBlend;
     _overlayScratch.coffeeHoldBlend = citizen.coffeeHoldBlend;
     _overlayScratch.leftCarryBlend = leftCarryingBag ? 1.0 : 0;
     _overlayScratch.timeSec = citizen.lifeTimeSec;
     _overlayScratch.phaseOffset = citizen.pacePhaseOffset;
 
+    // 必ず AnimationMixer.update() 直後に相対回転＋2関節解析 IK を適用
     applyPostMixerHumanoidOverlay(this.rig, _overlayScratch);
   }
 
-  /**
-   * PHASE 5-F3a 継承: 共有 InstancedMesh 雨具レンダラーへ実ボーンワールド座標で傘・カッパを出力。
-   */
   public emitRainGearPose(renderer: PedestrianRainGearRenderer): void {
     const citizen = this.boundCitizen;
     if (
@@ -1723,32 +2763,31 @@ uniform float uClothIsTop;`,
     const cosY = Math.cos(citizen.yaw);
     const sinY = Math.sin(citizen.yaw);
 
-    // 実 Object3D の最新 matrixWorld を必ず保証してからボーン座標を取得
     this.root.updateMatrixWorld(true);
 
     if (kind === 'umbrella') {
       const anchorX =
-        citizen.x - cosY * (0.23 * citizen.variation.widthScale * hRatio) + sinY * (0.26 * hRatio);
+        citizen.x - cosY * (0.21 * citizen.variation.widthScale * hRatio) + sinY * (0.26 * hRatio);
       const anchorY = citizen.y + citizen.heightMeters * 0.72;
       const anchorZ =
-        citizen.z + sinY * (0.23 * citizen.variation.widthScale * hRatio) + cosY * (0.26 * hRatio);
+        citizen.z + sinY * (0.21 * citizen.variation.widthScale * hRatio) + cosY * (0.26 * hRatio);
 
       let hx = anchorX;
       let hy = anchorY;
       let hz = anchorZ;
       if (this.rig.rightHand) {
         this.rig.rightHand.bone.getWorldPosition(_worldPosScratch);
-        hx = anchorX * 0.35 + _worldPosScratch.x * 0.65;
+        hx = anchorX * 0.28 + _worldPosScratch.x * 0.72;
         hy = Math.max(
-          citizen.y + citizen.heightMeters * 0.66,
-          anchorY * 0.3 + _worldPosScratch.y * 0.7,
+          citizen.y + citizen.heightMeters * 0.64,
+          anchorY * 0.25 + _worldPosScratch.y * 0.75,
         );
-        hz = anchorZ * 0.35 + _worldPosScratch.z * 0.65;
+        hz = anchorZ * 0.28 + _worldPosScratch.z * 0.72;
       }
 
       const walkBob =
-        citizen.currentSpeed > 0.15
-          ? Math.sin(citizen.lifeTimeSec * 7.2 + citizen.rainBehavior.swayPhase) * 0.016
+        citizen.actualSpeed >= ACTUAL_SPEED_IDLE_THRESHOLD
+          ? Math.sin(citizen.lifeTimeSec * 7.2 + citizen.rainBehavior.swayPhase) * 0.014
           : 0;
       const sway = Math.sin(citizen.lifeTimeSec * 1.9 + citizen.rainBehavior.swayPhase);
 

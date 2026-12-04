@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.33.0",
-  "taskId": "5-VEH1",
+  "schemaVersion": "1.34.0",
+  "taskId": "5-NPC2",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 77,
@@ -1548,6 +1548,27 @@
           "aiInstances": 0
         }
       ]
+    },
+    "npcPostureAndLifeAi5Npc2": {
+      "immutableSourceRestSnapshot": true,
+      "relaxedIdleFromStartWalkingFrame0": true,
+      "benchSitClipFromSittingLoop": true,
+      "phoneCallClipActiveWindow": true,
+      "postMixerTwoBoneArmIkOverlay": true,
+      "spatialHashGridModule": "src/pedestrians/pedestrianSpatialGrid.ts",
+      "spatialGridCellMeters": 10,
+      "actualSpeedIdleThresholdMs": 0.15,
+      "stuckRecoveryWindowSec": 0.8,
+      "realVendingMachinesSnapped": 13,
+      "realBenchesOccupancyManaged": 14,
+      "standingChatPairsCount": 3,
+      "retargetPoseVerifiedModels": 7,
+      "drawCallDelta": 0,
+      "additionalVramMB": 0,
+      "castShadowAdded": 0,
+      "perFrameHeapAllocations": 0,
+      "perFrameRaycasts": 0,
+      "verificationRank": "B (リモートCIビルド検証対象 / iPad Air 第5世代実機未検証)"
     }
   },
   "assets": {

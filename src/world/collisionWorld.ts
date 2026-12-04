@@ -317,6 +317,7 @@ export const CITY_METRICS = {
  */
 export class CollisionWorld {
   private readonly colliders = new Map<string, ObbCollider>();
+  private colliderVersion = 0;
   private readonly walkableSurfaces = new Map<string, WalkableSurface>();
   private readonly externalGroundProviders: ExternalGroundHeightProvider[] = [];
   public readonly worldHalfExtent: number;
@@ -390,16 +391,31 @@ export class CollisionWorld {
       maxY,
       vehicleOnly,
     });
+    this.colliderVersion += 1;
   }
 
   /** コライダーを削除 */
   public removeCollider(id: string): void {
-    this.colliders.delete(id);
+    if (this.colliders.delete(id)) {
+      this.colliderVersion += 1;
+    }
   }
 
   /** 登録済みコライダー数 */
   public getColliderCount(): number {
     return this.colliders.size;
+  }
+
+  /** PHASE 5-NPC2: コライダー集合の更新バージョン（2D空間ハッシュグリッド遅延同期用） */
+  public getColliderVersion(): number {
+    return this.colliderVersion;
+  }
+
+  /** PHASE 5-NPC2: 登録済みコライダーをゼロアロケーションで読み取り専用走査 */
+  public forEachCollider(cb: (collider: ObbCollider) => void): void {
+    for (const col of this.colliders.values()) {
+      cb(col);
+    }
   }
 
   /**

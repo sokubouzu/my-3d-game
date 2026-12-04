@@ -12,6 +12,32 @@ export interface PlayerModelInfo {
   clipNames: string[];
 }
 
+export interface SourceRigBoneRestEntry {
+  /** モデルルート空間での親ボーンのレスト回転 */
+  parentCharQ: THREE.Quaternion;
+  /** モデルルート空間での自ボーンのレスト回転 */
+  worldCharQ: THREE.Quaternion;
+  /** ボーンの初期ローカル回転 */
+  restLocalQ: THREE.Quaternion;
+}
+
+/**
+ * PHASE 5-NPC2: リターゲティング元モデル（`player.glb` や `Talking_On_Phone.glb`）の
+ * **不変レストポーズ（バインドポーズ）スナップショット**。
+ * ライブ稼働中の `playerModel.model` がアニメーション再生で書き換わった後に NPC が非同期ロードされても、
+ * 常に正確な Tポーズ基準でリターゲティングできるようロード直後に1回だけ凍結保存する。
+ */
+export interface SourceRigRestSnapshot {
+  /** 正規化ベアボーン名（例: 'hips', 'leftarm'） -> レスト姿勢情報 */
+  readonly bones: ReadonlyMap<string, SourceRigBoneRestEntry>;
+  /** モデルルート空間でのレスト Hips 高さ (m) */
+  readonly restHipsY: number;
+  /** ソース Hips の親空間 -> モデルルート空間への変換行列 */
+  readonly hipsParentToRoot: THREE.Matrix4;
+  /** モデルルート空間でのレスト Hips 座標 */
+  readonly restHipsRootPos: THREE.Vector3;
+}
+
 export interface LoadedPlayerModel {
   /** ワールド移動・回転を適用するルートグループ（接地Y=0・正面+Z） */
   root: THREE.Group;
@@ -23,6 +49,8 @@ export interface LoadedPlayerModel {
   actions: Map<string, THREE.AnimationAction>;
   /** PHASE 5-NPC1: リアル3D NPC / 警察SWAT へ安全リターゲット共有するための生 AnimationClip 配列 */
   rawClips: readonly THREE.AnimationClip[];
+  /** PHASE 5-NPC2: アニメーション未再生のバインド/レスト姿勢不変スナップショット */
+  restSnapshot: SourceRigRestSnapshot;
   /** 読み込み時のメタ情報 */
   info: PlayerModelInfo;
   /** GPU リソース解放 */
@@ -114,6 +142,74 @@ export function createNormalizedBoneLookup(
 }
 
 /**
+ * PHASE 5-NPC2: モデルがバインド/レスト姿勢（AnimationMixer 未適用）にある間に
+ * 全ボーンのモデルルート空間レスト回転と Hips 変換行列を凍結キャプチャする。
+ */
+export function captureSourceRigRestSnapshot(
+  sourceModel: THREE.Object3D,
+): SourceRigRestSnapshot {
+  sourceModel.updateMatrixWorld(true);
+
+  const rootInvMat = new THREE.Matrix4().copy(sourceModel.matrixWorld).invert();
+  const rootInvQ = new THREE.Quaternion();
+  sourceModel.getWorldQuaternion(rootInvQ);
+  rootInvQ.invert();
+
+  const bones = new Map<string, SourceRigBoneRestEntry>();
+  const registerBone = (obj: THREE.Object3D): void => {
+    if (!obj.name) return;
+    const bare = normalizeBoneName(obj.name).replace(/^mixamorig\d*/, '');
+    if (!bare) return;
+    if (bones.has(bare) && !(obj instanceof THREE.Bone)) return;
+
+    const parentCharQ = new THREE.Quaternion();
+    if (obj.parent) {
+      obj.parent.getWorldQuaternion(parentCharQ);
+      parentCharQ.premultiply(rootInvQ).normalize();
+    }
+    const worldCharQ = new THREE.Quaternion();
+    obj.getWorldQuaternion(worldCharQ);
+    worldCharQ.premultiply(rootInvQ).normalize();
+
+    bones.set(bare, {
+      parentCharQ,
+      worldCharQ,
+      restLocalQ: obj.quaternion.clone().normalize(),
+    });
+  };
+
+  sourceModel.traverse((obj) => {
+    registerBone(obj);
+    if (obj instanceof THREE.SkinnedMesh && obj.skeleton) {
+      for (let i = 0; i < obj.skeleton.bones.length; i += 1) {
+        registerBone(obj.skeleton.bones[i]);
+      }
+    }
+  });
+
+  const lookup = createNormalizedBoneLookup(sourceModel);
+  const hips = lookup.find('Hips');
+  const restHipsRootPos = new THREE.Vector3(0, 0.85, 0);
+  const hipsParentToRoot = new THREE.Matrix4();
+  let restHipsY = 0.85;
+
+  if (hips) {
+    hips.getWorldPosition(restHipsRootPos).applyMatrix4(rootInvMat);
+    restHipsY = Math.max(0.25, restHipsRootPos.y);
+    if (hips.parent) {
+      hipsParentToRoot.copy(rootInvMat).multiply(hips.parent.matrixWorld);
+    }
+  }
+
+  return {
+    bones,
+    restHipsY,
+    hipsParentToRoot,
+    restHipsRootPos,
+  };
+}
+
+/**
  * 1-B: public/assets/characters/player.glb を読み込み、
  * 正しい身長（約 1.7m）・正面向き（+Z）・接地（Y=0）・PBR 材質で初期化する。
  */
@@ -201,6 +297,9 @@ export async function loadPlayerModel(
 
   root.add(model);
 
+  // PHASE 5-NPC2: AnimationMixer が一切動く前の純粋なレストポーズ（Tポーズ）を凍結保存
+  const restSnapshot = captureSourceRigRestSnapshot(model);
+
   const mixer = new THREE.AnimationMixer(model);
   const actions = new Map<string, THREE.AnimationAction>();
   const clipNames: string[] = [];
@@ -241,6 +340,7 @@ export async function loadPlayerModel(
     mixer,
     actions,
     rawClips: gltf.animations,
+    restSnapshot,
     info: {
       heightMeters: Number(normalizedSize.y.toFixed(3)),
       jointCount,

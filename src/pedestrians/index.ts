@@ -1,5 +1,6 @@
 export {
   PEDESTRIAN_CONFIGS,
+  type ChatPairBinding,
   type PedestrianConfig,
   type PedestrianDistrictZone,
   type PedestrianPoiKind,
@@ -28,6 +29,9 @@ export {
 export {
   captureHumanoidRig,
   retargetMixamoClip,
+  buildRelaxedIdleClipFromSource,
+  buildBenchSitClipFromSource,
+  buildPhoneCallClipFromSource,
   applyProceduralHumanoidLocomotion,
   applyPostMixerHumanoidOverlay,
   type HumanoidBoneRig,
@@ -35,9 +39,20 @@ export {
   type PostMixerOverlayParams,
 } from './pedestrianAnimation';
 export {
+  BenchOccupancyManager,
+  PedestrianSpatialGrid,
+  REAL_VENDING_MACHINES,
+  type BenchSeatReservation,
+  type ForwardAvoidanceResult,
+  type RealVendingMachineSpec,
+  type SafePointResult,
+} from './pedestrianSpatialGrid';
+export {
   CitizenSimAgent,
   RealPedestrianActor,
   classifyNpcMeshMaterialRole,
+  type BenchSitSubPhase,
+  type ChatPairSubPhase,
   type CitizenActivityState,
   type PedestrianAgent,
   type RetargetedNpcClipSet,

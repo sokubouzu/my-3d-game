@@ -1119,9 +1119,9 @@ export function startGameEngine(
       }
       loadedPlayer = playerModel;
       scene.add(playerModel.root);
-      // PHASE 5-NPC1: player.glb の Idle / Walking / Running クリップをリアル3D NPC ＆ SWAT へ安全リターゲット共有
+      // PHASE 5-NPC2: player.glb の不変バインドポーズスナップショット＆クリップをリアル3D NPC ＆ SWAT へ安全リターゲット共有
       pedestrianManager.provideSharedPlayerAnimations(
-        playerModel.model,
+        playerModel.restSnapshot,
         playerModel.rawClips,
       );
       playerWetnessController = new PlayerWetnessController(
@@ -1968,6 +1968,7 @@ export function startGameEngine(
       camera,
       timeOfDayController?.getMode() ?? 'day',
       timeOfDayController?.getNightFactor() ?? 0,
+      streetLifeSystem.getActiveBench()?.id ?? null,
     );
     pedestrianStatus.activePoolCount = pedestrianManager.getStatus().activePoolCount;
 

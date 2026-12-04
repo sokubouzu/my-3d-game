@@ -1010,7 +1010,7 @@ export function App() {
         </>
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-VEH1
+        BUILD: 5-NPC2
       </div>
     </div>
   );

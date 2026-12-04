@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { getGltfLoader } from '../engine/loaders';
+import {
+  captureSourceRigRestSnapshot,
+  type SourceRigRestSnapshot,
+} from '../player/playerModel';
 import type { TrafficLightController } from '../traffic/trafficLights';
 import type { TrafficObstacle } from '../traffic/trafficVehicle';
 import type { CollisionWorld } from '../world/collisionWorld';
@@ -10,7 +14,12 @@ import {
   RealPedestrianActor,
   type RetargetedNpcClipSet,
 } from './pedestrianAgent';
-import { retargetMixamoClip } from './pedestrianAnimation';
+import {
+  buildBenchSitClipFromSource,
+  buildPhoneCallClipFromSource,
+  buildRelaxedIdleClipFromSource,
+  retargetMixamoClip,
+} from './pedestrianAnimation';
 import {
   createPedestrianVariationPlan,
   FALLBACK_MIXAMO_MODEL_SPEC,
@@ -20,6 +29,10 @@ import {
 } from './pedestrianCatalog';
 import { PedestrianRainGearRenderer } from './pedestrianRainGear';
 import { PEDESTRIAN_CONFIGS, type PedestrianConfig } from './pedestrianRoutes';
+import {
+  BenchOccupancyManager,
+  PedestrianSpatialGrid,
+} from './pedestrianSpatialGrid';
 
 /** M1 iPad Air (8GB) 60FPS 死守のための同時 3D SkinnedMesh 市民プール上限 */
 export const MAX_ACTIVE_CITIZEN_POOL = 12;
@@ -47,6 +60,7 @@ export interface PedestrianHitCheckResult {
 export interface LoadedPedestrianTemplate {
   spec: PedestrianModelSpec;
   scene: THREE.Group;
+  restSnapshot: SourceRigRestSnapshot;
   animations: THREE.AnimationClip[];
   retargetedClips: RetargetedNpcClipSet;
   baseScaleFactor: number;
@@ -91,12 +105,12 @@ export function createNpcFootAoTexture(): THREE.CanvasTexture {
 }
 
 /**
- * PHASE 5-NPC1: リアル3D人物 NPC（市民6素体＋警察SWAT）統括マネージャー。
+ * PHASE 5-NPC1 / 5-NPC2: リアル3D人物 NPC（市民6素体＋警察SWAT）統括マネージャー。
  * - 軽量シミュレーション層（28住民常時更新）と 3D SkinnedMesh プール（最大12体同時描画）を完全分離。
- * - カメラフラスタム外の AnimationMixer / ボーン更新スキップ＆中距離（25m+）2フレーム間引き更新。
- * - `player.glb`（Idle/Walking/Running）および `Talking_On_Phone.glb` のクリップを
- *   全7素体（市民6＋SWAT）へ安全リターゲット共有し、ロード待ち・失敗時も手続き型アニメーションで Tポーズ 0%。
- * - 全アクティブ NPC の足元に共有 1 DC のベイク接地影 AO デカールを適用（castShadow 追加 0）。
+ * - 不変バインドポーズスナップショット（`SourceRigRestSnapshot`）から自然な脱力 Idle / Walking / Running /
+ *   BenchSit / PhoneCall クリップを全7素体へ安全リターゲット共有。
+ * - 10mセル 2D 空間ハッシュグリッド（`PedestrianSpatialGrid`）による前方障害物回避＆全 POI 自動安全スナップ。
+ * - 14脚ベンチ占有管理（`BenchOccupancyManager`）＆ 3組の2人立ち話ペア連携。
  */
 export class PedestrianManager {
   private readonly scene: THREE.Scene;
@@ -112,10 +126,12 @@ export class PedestrianManager {
   private swatTemplate: LoadedPedestrianTemplate | null = null;
   private phoneSourceTemplate: LoadedPedestrianTemplate | null = null;
 
-  private sharedPlayerModelRoot: THREE.Object3D | null = null;
+  private sharedPlayerRestSnapshot: SourceRigRestSnapshot | null = null;
   private sharedPlayerClips: readonly THREE.AnimationClip[] | null = null;
   private officerReadyListeners: Array<(template: LoadedPedestrianTemplate) => void> = [];
 
+  private readonly spatialGrid: PedestrianSpatialGrid;
+  private readonly benchManager: BenchOccupancyManager;
   private readonly rainGearRenderer: PedestrianRainGearRenderer;
   private readonly footAoTex: THREE.CanvasTexture;
   private readonly footAoGeo: THREE.PlaneGeometry;
@@ -145,6 +161,8 @@ export class PedestrianManager {
     this.onStatusChange = onStatusChange;
     this.nearCitizenDistSq = new Float32Array(Math.max(1, configs.length));
 
+    this.spatialGrid = new PedestrianSpatialGrid(collisionWorld);
+    this.benchManager = new BenchOccupancyManager();
     this.rainGearRenderer = new PedestrianRainGearRenderer(
       scene,
       MAX_ACTIVE_CITIZEN_POOL,
@@ -190,15 +208,15 @@ export class PedestrianManager {
   }
 
   /**
-   * PHASE 5-NPC1: `player.glb` の読み込み完了後に共有アニメーション（Idle / Walking / Running）を受け取り、
+   * PHASE 5-NPC2: `player.glb` の不変バインドポーズスナップショットと共有アニメーション配列を受け取り、
    * ロード済み＆今後ロードされる全 NPC / SWAT テンプレートへ安全にリターゲット展開する（重複ダウンロード 0）。
    */
   public provideSharedPlayerAnimations(
-    playerModelRoot: THREE.Object3D,
+    playerRestSnapshot: SourceRigRestSnapshot,
     playerClips: readonly THREE.AnimationClip[],
   ): void {
     if (this.isDisposed) return;
-    this.sharedPlayerModelRoot = playerModelRoot;
+    this.sharedPlayerRestSnapshot = playerRestSnapshot;
     this.sharedPlayerClips = playerClips;
     this.retargetAllLoadedTemplates();
   }
@@ -247,7 +265,6 @@ export class PedestrianManager {
     const gltf = await loader.loadAsync(spec.url);
     const template = gltf.scene;
 
-    // ジオメトリの生バインドポーズ Y 範囲を計測（SkinnedMesh 変換差やポーズ差の影響を受けない厳密値）
     let geomMinY = Infinity;
     let geomMaxY = -Infinity;
     const anisotropy = Math.min(4, Math.max(1, this.maxAnisotropy));
@@ -293,7 +310,6 @@ export class PedestrianManager {
     const rawSize = new THREE.Vector3();
     rawBox.getSize(rawSize);
 
-    // ジオメトリ実測高（メートル）または Box3 高さを安全検証し、Talking_On_Phone 等の寸法差を完全吸収
     const geomHeight =
       Number.isFinite(geomMinY) && Number.isFinite(geomMaxY)
         ? geomMaxY - geomMinY
@@ -315,15 +331,20 @@ export class PedestrianManager {
     const baseScaleFactor = spec.targetBaseHeightMeters / Math.max(0.5, measuredHeight);
     const baseMinYOffset = -measuredMinY * baseScaleFactor;
 
+    // ロード直後の純粋バインドポーズを不変スナップショット化（Talking_On_Phone.glb のリターゲット元としても安全）
+    const restSnapshot = captureSourceRigRestSnapshot(template);
+
     return {
       spec,
       scene: template,
+      restSnapshot,
       animations: gltf.animations,
       retargetedClips: {
         idle: null,
         walk: null,
         run: null,
         phoneCall: null,
+        benchSit: null,
       },
       baseScaleFactor,
       baseMinYOffset,
@@ -339,52 +360,81 @@ export class PedestrianManager {
     let walk: THREE.AnimationClip | null = tpl.retargetedClips.walk;
     let run: THREE.AnimationClip | null = tpl.retargetedClips.run;
     let phoneCall: THREE.AnimationClip | null = tpl.retargetedClips.phoneCall;
+    let benchSit: THREE.AnimationClip | null = tpl.retargetedClips.benchSit;
 
-    if (this.sharedPlayerModelRoot && this.sharedPlayerClips) {
+    if (this.sharedPlayerRestSnapshot && this.sharedPlayerClips) {
+      const srcRest = this.sharedPlayerRestSnapshot;
       const findClip = (exact: string, sub: string): THREE.AnimationClip | null =>
         this.sharedPlayerClips!.find((c) => c.name === exact) ??
         this.sharedPlayerClips!.find((c) => c.name.toLowerCase().includes(sub)) ??
         null;
 
+      // PHASE 5-NPC2: StartWalking 第0フレーム（自然な脱力直立姿勢）から 4.0s ループ呼吸 Idle を生成
+      // （player.glb の戦闘構え Idle による「変な構え」を根治）
       if (!idle) {
-        const srcIdle = findClip('Idle', 'idle');
-        if (srcIdle) {
-          idle = retargetMixamoClip(
-            srcIdle,
-            this.sharedPlayerModelRoot,
+        const srcStartWalk = findClip('StartWalking', 'startwalk');
+        if (srcStartWalk) {
+          idle = buildRelaxedIdleClipFromSource(
+            srcStartWalk,
+            srcRest,
             tpl.scene,
-            `${tpl.spec.id}_Idle`,
-            { lockHorizontalHips: true },
+            `${tpl.spec.id}_RelaxedIdle`,
           );
         }
+        if (!idle) {
+          const srcIdle = findClip('Idle', 'idle');
+          if (srcIdle) {
+            idle = retargetMixamoClip(
+              srcIdle,
+              srcRest,
+              tpl.scene,
+              `${tpl.spec.id}_Idle`,
+              { lockHorizontalHips: true },
+            );
+          }
+        }
       }
+
       if (!walk) {
         const srcWalk = findClip('Walking', 'walk');
         if (srcWalk) {
           walk = retargetMixamoClip(
             srcWalk,
-            this.sharedPlayerModelRoot,
+            srcRest,
             tpl.scene,
             `${tpl.spec.id}_Walking`,
             { lockHorizontalHips: true },
           );
         }
       }
+
       if (!run) {
         const srcRun = findClip('Running', 'run');
         if (srcRun) {
           run = retargetMixamoClip(
             srcRun,
-            this.sharedPlayerModelRoot,
+            srcRest,
             tpl.scene,
             `${tpl.spec.id}_Running`,
             { lockHorizontalHips: true },
           );
         }
       }
+
+      if (!benchSit && tpl.spec.id !== 'swat_officer') {
+        const srcSit = findClip('Sitting', 'sit');
+        if (srcSit) {
+          benchSit = buildBenchSitClipFromSource(
+            srcSit,
+            srcRest,
+            tpl.scene,
+            `${tpl.spec.id}_BenchSit`,
+          );
+        }
+      }
     }
 
-    // Talking_On_Phone.glb 内蔵の 38.87s 通話クリップを市民テンプレートへリターゲット共有
+    // Talking_On_Phone.glb 内蔵の通話本編区間（10.5s..34.0s）を不変レストポーズ基準で安全共有
     if (
       !phoneCall &&
       tpl.spec.id !== 'swat_officer' &&
@@ -392,20 +442,19 @@ export class PedestrianManager {
       this.phoneSourceTemplate.animations.length > 0
     ) {
       const phoneClip = this.phoneSourceTemplate.animations.find(
-        (c) => c.duration > 2.0,
+        (c) => c.duration > 12.0,
       );
       if (phoneClip) {
-        phoneCall = retargetMixamoClip(
+        phoneCall = buildPhoneCallClipFromSource(
           phoneClip,
-          this.phoneSourceTemplate.scene,
+          this.phoneSourceTemplate.restSnapshot,
           tpl.scene,
           `${tpl.spec.id}_PhoneCall`,
-          { lockHorizontalHips: true, hipsVerticalScale: 0.7 },
         );
       }
     }
 
-    tpl.retargetedClips = { idle, walk, run, phoneCall };
+    tpl.retargetedClips = { idle, walk, run, phoneCall, benchSit };
     return tpl.retargetedClips;
   }
 
@@ -431,11 +480,16 @@ export class PedestrianManager {
     }
   }
 
+  private snapAllCitizenRoutes(): void {
+    for (let i = 0; i < this.citizens.length; i += 1) {
+      this.citizens[i].snapWaypointsToSafeGrid(this.spatialGrid);
+    }
+  }
+
   private startLoading(): void {
     this.emitStatus();
 
     const loadAll = async () => {
-      // 市民6素体＋警察SWAT（計7ファイル）を並列ロード
       const citizenPromises = PEDESTRIAN_MODEL_SPECS.map((spec) =>
         this.loadTemplate(spec),
       );
@@ -464,7 +518,6 @@ export class PedestrianManager {
         this.swatTemplate = swatResult[0].value;
       }
 
-      // 市民6素体が全滅した場合のみ player.glb へ安全フォールバック（クラッシュ絶対防止）
       if (availableSpecs.length === 0) {
         try {
           const fallbackTemplate = await this.loadTemplate(
@@ -482,7 +535,6 @@ export class PedestrianManager {
         }
       }
 
-      // リターゲットクリップ生成（player.glb が先にロード済みなら即時適用）
       this.retargetAllLoadedTemplates();
 
       // 1. 軽量シミュレーション層：28名の目的駆動住民エージェントを全生成
@@ -492,6 +544,7 @@ export class PedestrianManager {
         availableSpecs,
         roles,
       );
+      const citizenById = new Map<string, CitizenSimAgent>();
       for (let i = 0; i < this.configs.length; i += 1) {
         const sim = new CitizenSimAgent(
           this.configs[i],
@@ -499,7 +552,24 @@ export class PedestrianManager {
           this.collisionWorld,
         );
         this.citizens.push(sim);
+        citizenById.set(sim.config.id, sim);
       }
+
+      // 2人組立ち話ペア（3組6名）を相互リンク
+      for (let i = 0; i < this.citizens.length; i += 1) {
+        const sim = this.citizens[i];
+        const pair = sim.config.chatPair;
+        if (pair) {
+          const partner = citizenById.get(pair.partnerId);
+          if (partner) {
+            sim.bindChatPartner(partner);
+          }
+        }
+      }
+
+      // 全ルート・POI（自販機・店舗・ベンチ・立ち話）を空間グリッドへ安全スナップ
+      this.spatialGrid.syncIfDirty();
+      this.snapAllCitizenRoutes();
 
       // 2. 3D 描画プール：最大 12 体（6素体 × 各2スロット）のみ SkinnedMesh を事前生成して再利用
       const templateCount = this.loadedTemplates.length;
@@ -544,7 +614,7 @@ export class PedestrianManager {
       const dx = c.x - x;
       const dz = c.z - z;
       if (dx * dx + dz * dz <= rSq) {
-        if (c.triggerStartle(x, z)) {
+        if (c.triggerStartle(x, z, this.benchManager)) {
           startled += 1;
         }
       }
@@ -554,10 +624,11 @@ export class PedestrianManager {
 
   /**
    * 毎フレーム更新：
-   * 1. 全 28 名の軽量ライフ AI シミュレーション更新
-   * 2. ヒステリシス付き 3D プール（56m 取得 / 64m 解放 / 最大12体）の自動割り当て
-   * 3. フラスタムカリング＆中距離（25m+）2フレーム間引きスキニング更新
-   * 4. 雨具 InstancedMesh（傘/カッパ）＆足元ベイク接地影 AO（1 DC）同期
+   * 1. 空間グリッド遅延同期（コライダー変更時のみ再構築＆POI自動安全スナップ）
+   * 2. 全 28 名の軽量ライフ AI シミュレーション更新
+   * 3. ヒステリシス付き 3D プール（56m 取得 / 64m 解放 / 最大12体）の自動割り当て
+   * 4. フラスタムカリング＆中距離（25m+）2フレーム間引きスキニング更新
+   * 5. 雨具 InstancedMesh（傘/カッパ）＆足元ベイク接地影 AO（1 DC）同期
    */
   public update(
     dt: number,
@@ -570,12 +641,23 @@ export class PedestrianManager {
     camera?: THREE.Camera | null,
     timeOfDay: TimeOfDayMode = 'day',
     nightFactor = 0,
+    playerActiveBenchId: string | null = null,
   ): void {
     if (this.isDisposed || this.citizens.length === 0) return;
 
     this.frameIndex += 1;
     const focusX = cameraFocusPos?.x ?? playerPos?.x ?? 0;
     const focusZ = cameraFocusPos?.z ?? playerPos?.z ?? 0;
+
+    // 0. 非同期ワールド構築でコライダーが追加・更新された場合のみ空間グリッドとPOIスナップを再同期
+    if (this.spatialGrid.syncIfDirty()) {
+      this.snapAllCitizenRoutes();
+    }
+    this.benchManager.syncPlayerState(
+      playerActiveBenchId,
+      playerPos?.x ?? 9999,
+      playerPos?.z ?? 9999,
+    );
 
     // 1. カメラフラスタムを1フレーム1回だけ構築（ゼロアロケーション）
     let hasFrustum = false;
@@ -604,6 +686,8 @@ export class PedestrianManager {
         vehicleObstacles,
         this.citizens,
         trafficLights,
+        this.spatialGrid,
+        this.benchManager,
         playerSpeedMs,
         rainAmount,
         timeOfDay,
@@ -823,7 +907,7 @@ export class PedestrianManager {
           const forwardSign = actorSpeedMs >= 0 ? 1 : -1;
           const pushX = leftX * sideSign * 0.85 + fwdX * forwardSign * 0.52;
           const pushZ = leftZ * sideSign * 0.85 + fwdZ * forwardSign * 0.52;
-          if (c.triggerImpactReaction(pushX, pushZ, isSevere)) {
+          if (c.triggerImpactReaction(pushX, pushZ, isSevere, this.benchManager)) {
             out.hitCount += 1;
             if (isSevere) out.severe = true;
             out.hitX = px;
@@ -844,7 +928,7 @@ export class PedestrianManager {
         const dz = pz - actorZ;
         const distSq = dx * dx + dz * dz;
         if (distSq < contactRad * contactRad && distSq > 1e-6) {
-          if (c.triggerImpactReaction(dx, dz, false)) {
+          if (c.triggerImpactReaction(dx, dz, false, this.benchManager)) {
             out.hitCount += 1;
             out.hitX = px;
             out.hitZ = pz;
