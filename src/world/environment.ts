@@ -87,7 +87,7 @@ export function createCityEnvironment(
 
   scene.environment = currentEnvTarget.texture;
   scene.background = fallbackBgColor;
-  scene.fog = new THREE.FogExp2(0xb8d4eb, 0.0024);
+  scene.fog = new THREE.FogExp2(0xc6e2fb, 0.00165);
 
   // プロシージャル青空スカイドーム (TimeOfDayController 側でシェーダ空を描画するため初期非表示)
   const skyDomeGeo = new THREE.SphereGeometry(410, 24, 16);

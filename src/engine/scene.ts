@@ -248,12 +248,12 @@ export function startGameEngine(
     targetHeight: 1.42,
   });
 
-  // 1-E: 軽量ライティング (M1 iPad Air 最適化: シャドウマップ 1024px、SSR/SSAO/DoF 無効)
-  const hemiLight = new THREE.HemisphereLight(0xdceeff, 0x5c6068, 0.72);
+  // 1-E / 5-WTH1: 軽量ライティング (M1 iPad Air 最適化: シャドウマップ 1024px、SSR/SSAO/DoF 無効)
+  const hemiLight = new THREE.HemisphereLight(0xa8d5ff, 0x787d85, 0.62);
   scene.add(hemiLight);
 
-  const dirLight = new THREE.DirectionalLight(0xfff4e0, 1.55);
-  dirLight.position.set(18, 30, 14);
+  const dirLight = new THREE.DirectionalLight(0xfff6e5, 2.45);
+  dirLight.position.set(26, 26, 16);
   dirLight.castShadow = true;
   dirLight.shadow.mapSize.set(
     RENDER_CONFIG.shadowMapSize,
@@ -646,10 +646,13 @@ export function startGameEngine(
     sharedPbr,
   );
 
-  // 3-G: 昼・夕方・夜の時間帯切替コントローラー
+  // 3-G / 5-WTH1: 昼・夕方・夜の時間帯切替コントローラー（露出カーブ連動）
   timeOfDayController = new TimeOfDayController(scene, dirLight, hemiLight, {
     setDayHdriBackgroundVisible: (visible) =>
       cityEnv.setDayHdriBackgroundVisible(visible),
+    setToneMappingExposure: (exposure) => {
+      renderer.toneMappingExposure = exposure;
+    },
   });
   timeOfDayController.syncBackgroundVisibility(cityEnv.hasLoadedHdri());
 
@@ -2100,12 +2103,14 @@ export function startGameEngine(
 
       // 5-F3a: 地面の水たまり（広がり・乾燥・鏡面反射・GPU雨粒波紋・水しぶき更新）
       rainPuddles.update(dt, currentRainAmount, nightFactor, sunsetFactor);
+      const isClosedCar =
+        controlMode === 'vehicle' &&
+        activeVehicle !== null &&
+        !isTwoWheeledVehicle(activeVehicle.getType());
+      // 5-WTH1: 雨強度（小雨/本降り連続遷移）＆車内こもりフィルタ連動の雨音更新
+      soundManager.updateRainAudio(currentRainAmount, isClosedCar);
       // 5-F3a: プレイヤー濡れ表現（屋外/二輪雨天で濡れ上昇、晴/曇/霧・屋根下・四輪車内で乾燥＋しずく）
       if (playerWetnessController) {
-        const isClosedCar =
-          controlMode === 'vehicle' &&
-          activeVehicle !== null &&
-          !isTwoWheeledVehicle(activeVehicle.getType());
         const isPlayerVisible =
           controlMode === 'foot' ||
           (controlMode === 'vehicle' &&
@@ -2307,7 +2312,12 @@ export function startGameEngine(
     },
     cycleWeather: () => {
       const next = weatherController?.cycleMode() ?? 'sunny';
-      soundManager.setRainActive(next === 'rain');
+      const isClosedCar =
+        controlMode === 'vehicle' &&
+        activeVehicle !== null &&
+        !isTwoWheeledVehicle(activeVehicle.getType());
+      const targetRain = next === 'rain' ? 1.0 : next === 'drizzle' ? 0.34 : 0.0;
+      soundManager.updateRainAudio(targetRain, isClosedCar);
       emitStatus();
       return next;
     },

@@ -923,8 +923,13 @@ export class CitizenSimAgent {
     // 4. ロール・時間帯・雨天に応じた巡航速度
     const naturalPaceWave =
       1.0 + Math.sin(this.lifeTimeSec * 0.42 + this.pacePhaseOffset) * 0.055;
+    // PHASE 5-WTH1: 小雨(0.34)では急ぎ足になりすぎず落ち着いた歩調を維持、本降り(>=0.58)で従来の急ぎ足へ
+    const heavyRainPaceFactor =
+      this.rainBehavior.kind === 'hurrying_wet'
+        ? clamp((exposedRain - 0.42) / 0.42, 0, 1)
+        : exposedRain;
     const rainBrisk =
-      1.0 + (this.rainBehavior.rainSpeedMultiplier - 1.0) * exposedRain;
+      1.0 + (this.rainBehavior.rainSpeedMultiplier - 1.0) * heavyRainPaceFactor;
     const sunsetPace =
       timeOfDay === 'sunset' && this.config.role === 'commuter' ? 1.05 : 1.0;
 
@@ -1680,7 +1685,18 @@ export class CitizenSimAgent {
     isExposedToRain: boolean,
   ): void {
     const activeRain = isExposedToRain ? clamp(rainAmount, 0, 1) : 0;
-    const targetGear = activeRain > 0.08 ? activeRain : 0;
+    // PHASE 5-WTH1:
+    // - 小雨(0.34): 傘担当(50%)は通常サイズで傘を差し、残り50%はカッパや過度な急ぎ足にせず落ち着いて歩く
+    // - 本降り(1.0): 従来の傘50%・カッパ20〜25%・急ぎ足25〜30%を完全維持
+    let targetGear = 0;
+    if (this.rainBehavior.kind === 'umbrella') {
+      targetGear = activeRain > 0.12 ? 1.0 : 0;
+    } else if (this.rainBehavior.kind === 'raincoat') {
+      targetGear = activeRain >= 0.58 ? 1.0 : 0;
+    } else {
+      targetGear = clamp((activeRain - 0.45) / 0.40, 0, 1);
+    }
+
     const gearAlpha =
       1 - Math.exp(-dt * (targetGear > this.rainGearBlend ? 4.8 : 5.5));
     this.rainGearBlend += (targetGear - this.rainGearBlend) * gearAlpha;
@@ -1705,12 +1721,13 @@ export class CitizenSimAgent {
       this.rainWetness = 0;
     }
 
+    const heavyRainFactor = clamp((activeRain - 0.45) / 0.40, 0, 1);
     const targetLean =
       this.rainBehavior.kind === 'hurrying_wet' &&
       this.reactionKind === 'none' &&
       this.startleTimer <= 0 &&
       this.actualSpeed > 0.25
-        ? activeRain * 0.085
+        ? heavyRainFactor * 0.085
         : 0;
     this.rainForwardLean +=
       (targetLean - this.rainForwardLean) * Math.min(1, dt * 6.0);

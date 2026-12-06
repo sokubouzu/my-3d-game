@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { EngineStatus } from '../engine/scene';
 import { formatTimeAttackMs } from '../gameplay';
+import { WEATHER_LABELS } from '../world/weather';
 
 export interface DebugHudProps {
   status: EngineStatus;
@@ -33,11 +34,11 @@ export function DebugHud({ status }: DebugHudProps) {
 
       {expanded && (
         <div className="hud-details">
-          <div className="hud-title">my-3d-game (Phase 5-NPC2)</div>
+          <div className="hud-title">my-3d-game (Phase 5-WTH1)</div>
           <div>
             API: {status.isWebGL2 ? 'WebGL2' : 'WebGL1'} | DPR:{' '}
             {status.dpr.toFixed(2)} | Time: {status.timeOfDay.toUpperCase()} |
-            Weather: {status.weather.toUpperCase()} | Audio:{' '}
+            Weather: {WEATHER_LABELS[status.weather].ja} ({status.weather.toUpperCase()}) | Audio:{' '}
             {status.audioMuted
               ? 'Muted'
               : status.audioUnlocked

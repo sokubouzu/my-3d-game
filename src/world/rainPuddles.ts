@@ -254,6 +254,8 @@ export class RainPuddleSystem {
 
   private puddleLevel = 0.0;
   private elapsedSec = 0.0;
+  private rippleTimeSec = 0.0;
+  private lastRainRate = 0.0;
 
   // 足元・タイヤ水しぶきパーティクル（160粒固定プール・ゼロアロケーション）
   private readonly splashGeo: THREE.BufferGeometry;
@@ -609,14 +611,18 @@ normal = normalize(normal + (vPuddleViewTangent * pRippleGrad.x + vPuddleViewBit
     horizontalSpeedMs: number,
     isLanding = false,
   ): void {
-    const count = isLanding
+    const intensityMul = 0.45 + 0.55 * Math.max(0, Math.min(1, this.lastRainRate));
+    const baseCount = isLanding
       ? 12
       : horizontalSpeedMs > 3.0
         ? 8
         : 5;
-    const speedScale = isLanding
-      ? 1.45
-      : Math.max(0.65, Math.min(1.5, horizontalSpeedMs / 3.2));
+    const count = Math.max(2, Math.round(baseCount * intensityMul));
+    const speedScale =
+      (isLanding
+        ? 1.45
+        : Math.max(0.65, Math.min(1.5, horizontalSpeedMs / 3.2))) *
+      (0.72 + 0.28 * intensityMul);
 
     for (let i = 0; i < count; i += 1) {
       const angle = this.nextRand() * Math.PI * 2;
@@ -680,7 +686,8 @@ normal = normalize(normal + (vPuddleViewTangent * pRippleGrad.x + vPuddleViewBit
         ];
 
     const speedNorm = Math.min(1, absSpeed / 22.0);
-    const ratePerSec = (isPlayerVehicle ? 46 : 20) * (0.35 + speedNorm * 0.95);
+    const rainSplashMul = 0.45 + 0.55 * Math.max(0, Math.min(1, this.lastRainRate));
+    const ratePerSec = (isPlayerVehicle ? 46 : 20) * (0.35 + speedNorm * 0.95) * rainSplashMul;
     this.wheelSprayAccum += dt * ratePerSec;
     const maxBudget = isPlayerVehicle ? 5 : 2;
     let spawnCount = Math.min(maxBudget, Math.floor(this.wheelSprayAccum));
@@ -774,10 +781,19 @@ normal = normalize(normal + (vPuddleViewTangent * pRippleGrad.x + vPuddleViewBit
     this.elapsedSec += dt;
 
     const clampedRain = Math.max(0, Math.min(1, rainAmount));
+    this.lastRainRate = clampedRain;
+    this.rippleTimeSec += dt * (0.58 + clampedRain * 0.42);
     if (clampedRain > 0.08) {
-      // 雨開始から約 12 秒かけて水たまりが現れ、自然な大きさへ広がる
-      const target = Math.min(1, clampedRain);
-      this.puddleLevel = Math.min(target, this.puddleLevel + dt * 0.085 * clampedRain);
+      // 小雨(0.34)では浅く繊細な水たまり(約0.41)、本降り(1.0)では十分な広がりへ双方向補間
+      const target = Math.min(1, Math.pow(clampedRain, 0.82));
+      if (this.puddleLevel < target) {
+        this.puddleLevel = Math.min(
+          target,
+          this.puddleLevel + dt * 0.085 * Math.max(0.45, clampedRain),
+        );
+      } else if (this.puddleLevel > target) {
+        this.puddleLevel = Math.max(target, this.puddleLevel - dt * 0.052);
+      }
     } else {
       // 晴れ・曇り・霧へ切替後は約 14 秒かけて縁からゆっくり乾いて消える
       this.puddleLevel = Math.max(0, this.puddleLevel - dt * 0.072);
@@ -789,7 +805,7 @@ normal = normalize(normal + (vPuddleViewTangent * pRippleGrad.x + vPuddleViewBit
     if (showPuddles) {
       this.uPuddleLevel.value = this.puddleLevel;
       this.uRainRate.value = clampedRain;
-      this.uPuddleTime.value = this.elapsedSec;
+      this.uPuddleTime.value = this.rippleTimeSec;
       this.uNightFactor.value = nightFactor;
 
       // 512px 風波法線マップをわずかに流し、静水ではなく屋外の風揺らぎを表現

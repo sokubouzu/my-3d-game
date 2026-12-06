@@ -110,12 +110,21 @@ export class SoundManager {
   private skidFilter: BiquadFilterNode | null = null;
   private skidGain: GainNode | null = null;
 
-  // 4. 5-A: 雨音（天候が RAIN の間だけループ再生し、他天候でフェードアウト停止）
+  // 4. 5-A / 5-WTH1: 雨音（小雨・本降り連続制御＋高域耳障り除去＋自然うねり＋車内こもりフィルタ）
   private rainActive = false;
+  private rainIntensity = 0;
+  private rainInsideVehicle = false;
+  private rainLastAppliedIntensity = -1;
   private rainBodyHighpass: BiquadFilterNode | null = null;
+  private rainBodyLowpass: BiquadFilterNode | null = null;
+  private rainMasterLowpass: BiquadFilterNode | null = null;
+  private rainHighShelf: BiquadFilterNode | null = null;
+  private rainLfoDepth: GainNode | null = null;
   private rainPatterFilter: BiquadFilterNode | null = null;
+  private rainPatterGain: GainNode | null = null;
   private rainMasterGain: GainNode | null = null;
   private rainLfo: OscillatorNode | null = null;
+  private rainSwellLfo: OscillatorNode | null = null;
   private rainBodySource: AudioBufferSourceNode | null = null;
   private rainPatterSource: AudioBufferSourceNode | null = null;
   private rainStopTimerId: number | null = null;
@@ -2682,14 +2691,34 @@ export class SoundManager {
   }
 
   /**
-   * 5-A: 雨天（RAIN）の間だけノイズフィルタによる軽量な雨音をループ再生し、
-   * 他の天候に切り替わったら滑らかにフェードアウトして完全停止する。
-   * 既存の iPad WebKit 同期アンロック済み AudioContext・ミュート設定と連動。
+   * 5-A / 5-WTH1: 雨天（小雨・本降り）の強度と車内状態に応じて雨音を滑らかに制御する。
+   * 毎フレーム呼ばれても変化時のみ Web Audio パラメータをスケジュール（ゼロアロケーション・新規ノード生成0）。
+   */
+  public updateRainAudio(
+    rainIntensity: number,
+    isInsideClosedVehicle = false,
+  ): void {
+    const clamped = Math.max(0, Math.min(1, rainIntensity));
+    const active = clamped > 0.02;
+    const cabinChanged = isInsideClosedVehicle !== this.rainInsideVehicle;
+    const activeChanged = active !== this.rainActive;
+    const intensityChanged =
+      Math.abs(clamped - this.rainLastAppliedIntensity) > 0.015;
+
+    this.rainIntensity = clamped;
+    this.rainInsideVehicle = isInsideClosedVehicle;
+    this.rainActive = active;
+
+    if (activeChanged || cabinChanged || intensityChanged) {
+      this.syncRainPlayback(cabinChanged);
+    }
+  }
+
+  /**
+   * 5-A 互換ラッパー: ブール指定で雨音のON/OFFを切り替える。
    */
   public setRainActive(active: boolean): void {
-    if (this.rainActive === active) return;
-    this.rainActive = active;
-    this.syncRainPlayback();
+    this.updateRainAudio(active ? 1.0 : 0.0, this.rainInsideVehicle);
   }
 
   public dispose(): void {
@@ -2734,6 +2763,7 @@ export class SoundManager {
     stopSafely(this.rainBodySource);
     stopSafely(this.rainPatterSource);
     stopSafely(this.rainLfo);
+    stopSafely(this.rainSwellLfo);
     stopSafely(this.sirenOsc1);
     stopSafely(this.sirenOsc2);
     stopSafely(this.bicycleChainSource);
@@ -3150,54 +3180,88 @@ export class SoundManager {
     this.skidFilter = skidFilter;
     this.skidGain = skidGain;
 
-    // --- 4. 5-A: 雨音フィルターバス（ソース自体は雨天時のみ起動・晴天時は完全停止） ---
+    // --- 4. 5-A / 5-WTH1: 雨音フィルターバス（高域耳障り除去・自然うねり・小雨/本降り・車内こもり対応） ---
     const rainMasterGain = ctx.createGain();
     rainMasterGain.gain.setValueAtTime(0.0001, now);
     rainMasterGain.connect(masterGain);
 
-    // ベース雨音（ピンクノイズ: 420Hz〜2900Hz、穏やかな LFO 揺らぎ付き）
+    // マスター高域ロールオフ（3.5kHz〜8kHz の刺さるノイズを丸め、車内時はさらに低域寄りへ）
+    const rainHighShelf = ctx.createBiquadFilter();
+    rainHighShelf.type = 'highshelf';
+    rainHighShelf.frequency.setValueAtTime(3200, now);
+    rainHighShelf.gain.setValueAtTime(-9.5, now);
+
+    const rainMasterLowpass = ctx.createBiquadFilter();
+    rainMasterLowpass.type = 'lowpass';
+    rainMasterLowpass.frequency.setValueAtTime(2800, now);
+    rainMasterLowpass.Q.setValueAtTime(0.65, now);
+
+    // 自然な数秒〜十数秒周期の緩やかな音量うねり（単調な「ザー」感を解消）
+    const rainSwellGain = ctx.createGain();
+    rainSwellGain.gain.setValueAtTime(1.0, now);
+
+    const rainSwellLfo = ctx.createOscillator();
+    rainSwellLfo.type = 'sine';
+    rainSwellLfo.frequency.setValueAtTime(0.072, now); // 約13.9秒周期の自然な強弱
+    const rainSwellDepth = ctx.createGain();
+    rainSwellDepth.gain.setValueAtTime(0.11, now);
+    rainSwellLfo.connect(rainSwellDepth);
+    rainSwellDepth.connect(rainSwellGain.gain);
+    rainSwellLfo.start(now);
+
+    rainSwellGain.connect(rainMasterLowpass);
+    rainMasterLowpass.connect(rainHighShelf);
+    rainHighShelf.connect(rainMasterGain);
+
+    // ベース雨音（ピンクノイズ: 180Hz〜1850Hz、中低域の厚み＋穏やかなカットオフLFO揺らぎ）
     const rainBodyHighpass = ctx.createBiquadFilter();
     rainBodyHighpass.type = 'highpass';
-    rainBodyHighpass.frequency.setValueAtTime(420, now);
-    rainBodyHighpass.Q.setValueAtTime(0.65, now);
+    rainBodyHighpass.frequency.setValueAtTime(180, now);
+    rainBodyHighpass.Q.setValueAtTime(0.55, now);
 
     const rainBodyLowpass = ctx.createBiquadFilter();
     rainBodyLowpass.type = 'lowpass';
-    rainBodyLowpass.frequency.setValueAtTime(2900, now);
-    rainBodyLowpass.Q.setValueAtTime(0.7, now);
+    rainBodyLowpass.frequency.setValueAtTime(1850, now);
+    rainBodyLowpass.Q.setValueAtTime(0.65, now);
 
     const rainLfo = ctx.createOscillator();
     rainLfo.type = 'sine';
-    rainLfo.frequency.setValueAtTime(0.16, now);
+    rainLfo.frequency.setValueAtTime(0.095, now); // 約10.5秒周期の柔らかな帯域揺らぎ
     const rainLfoDepth = ctx.createGain();
-    rainLfoDepth.gain.setValueAtTime(380, now);
+    rainLfoDepth.gain.setValueAtTime(190, now);
     rainLfo.connect(rainLfoDepth);
     rainLfoDepth.connect(rainBodyLowpass.frequency);
     rainLfo.start(now);
 
     const rainBodyGain = ctx.createGain();
-    rainBodyGain.gain.setValueAtTime(0.3, now);
+    rainBodyGain.gain.setValueAtTime(0.18, now);
 
     rainBodyHighpass.connect(rainBodyLowpass);
     rainBodyLowpass.connect(rainBodyGain);
-    rainBodyGain.connect(rainMasterGain);
+    rainBodyGain.connect(rainSwellGain);
 
-    // 高域の雨粒感（ホワイトノイズ: 2400Hz バンドパス）
+    // 繊細な雨粒ポツポツ感（ピンクノイズを1650Hzソフトバンドパスで整形しシャリシャリ感を除去）
     const rainPatterFilter = ctx.createBiquadFilter();
     rainPatterFilter.type = 'bandpass';
-    rainPatterFilter.frequency.setValueAtTime(2400, now);
-    rainPatterFilter.Q.setValueAtTime(1.1, now);
+    rainPatterFilter.frequency.setValueAtTime(1650, now);
+    rainPatterFilter.Q.setValueAtTime(1.8, now);
 
     const rainPatterGain = ctx.createGain();
-    rainPatterGain.gain.setValueAtTime(0.085, now);
+    rainPatterGain.gain.setValueAtTime(0.028, now);
 
     rainPatterFilter.connect(rainPatterGain);
-    rainPatterGain.connect(rainMasterGain);
+    rainPatterGain.connect(rainSwellGain);
 
     this.rainBodyHighpass = rainBodyHighpass;
+    this.rainBodyLowpass = rainBodyLowpass;
+    this.rainMasterLowpass = rainMasterLowpass;
+    this.rainHighShelf = rainHighShelf;
+    this.rainLfoDepth = rainLfoDepth;
     this.rainPatterFilter = rainPatterFilter;
+    this.rainPatterGain = rainPatterGain;
     this.rainMasterGain = rainMasterGain;
     this.rainLfo = rainLfo;
+    this.rainSwellLfo = rainSwellLfo;
 
     // --- 5. 5-C1: 警察パトカーサイレン常設バス（ホーン特性バンドパス＋ローパス、距離減衰・ミュート連動） ---
     const sirenOsc1 = ctx.createOscillator();
@@ -3334,15 +3398,19 @@ export class SoundManager {
     }
   }
 
-  private syncRainPlayback(): void {
+  private syncRainPlayback(isCabinTransition = false): void {
     if (
       this.disposed ||
       !this.ctx ||
       !this.rainMasterGain ||
       !this.rainBodyHighpass ||
+      !this.rainBodyLowpass ||
+      !this.rainMasterLowpass ||
+      !this.rainHighShelf ||
+      !this.rainLfoDepth ||
       !this.rainPatterFilter ||
-      !this.pinkNoiseBuffer ||
-      !this.whiteNoiseBuffer
+      !this.rainPatterGain ||
+      !this.pinkNoiseBuffer
     ) {
       return;
     }
@@ -3354,8 +3422,11 @@ export class SoundManager {
 
     const ctx = this.ctx;
     const now = ctx.currentTime;
+    const intensity = Math.max(0, Math.min(1, this.rainIntensity));
+    const inCabin = this.rainInsideVehicle;
+    this.rainLastAppliedIntensity = intensity;
 
-    if (this.rainActive) {
+    if (this.rainActive && intensity > 0.02) {
       if (!this.rainBodySource) {
         const bodySrc = ctx.createBufferSource();
         bodySrc.buffer = this.pinkNoiseBuffer;
@@ -3366,18 +3437,42 @@ export class SoundManager {
       }
       if (!this.rainPatterSource) {
         const patterSrc = ctx.createBufferSource();
-        patterSrc.buffer = this.whiteNoiseBuffer;
+        // 耳障りな白ノイズ高域を排除するため、位相をずらしたピンクノイズで穏やかな雨粒感を生成
+        patterSrc.buffer = this.pinkNoiseBuffer;
         patterSrc.loop = true;
         patterSrc.connect(this.rainPatterFilter);
-        patterSrc.start(now, 0.7);
+        patterSrc.start(now, 1.85);
         this.rainPatterSource = patterSrc;
       }
 
-      this.rainMasterGain.gain.cancelScheduledValues(now);
-      this.rainMasterGain.gain.setTargetAtTime(1.0, now, 0.32);
+      // 小雨(0.34)→しとしと穏やか・低めゲイン、本降り(1.0)→厚みがありつつ聴き疲れしない適正レベル
+      // 強度補間係数 t ∈ [0, 1]（0.34付近で ~0.18、1.0で 1.0）
+      const heavyT = Math.max(0, Math.min(1, (intensity - 0.22) / 0.78));
+      const outdoorMasterGain = 0.24 + intensity * 0.54; // 小雨(0.34)≈0.42, 本降り(1.0)=0.78（bodyGain 0.18乗算後 0.076〜0.140）
+      const targetMasterGain = outdoorMasterGain * (inCabin ? 0.72 : 1.0);
+
+      const outdoorBodyLp = 1220 + heavyT * 660; // 小雨≈1320Hz, 本降り=1880Hz
+      const targetBodyLp = inCabin ? outdoorBodyLp * 0.48 : outdoorBodyLp;
+
+      const targetMasterLp = inCabin ? 1050 : 2400 + heavyT * 550; // 屋外 2.4〜2.95kHz、車内 1.05kHz
+      const targetShelfGain = inCabin ? -14.0 : -9.5;
+      const targetLfoDepth = inCabin ? 80 : 140 + heavyT * 75;
+
+      const outdoorPatterGain = 0.018 + intensity * 0.024; // 小雨≈0.026, 本降り=0.042
+      const targetPatterGain = inCabin ? outdoorPatterGain * 0.52 : outdoorPatterGain;
+      const targetPatterFreq = inCabin ? 1150 : 1550 + heavyT * 240;
+
+      const tc = isCabinTransition ? 0.14 : 0.35;
+
+      this.rainBodyLowpass.frequency.setTargetAtTime(targetBodyLp, now, tc);
+      this.rainMasterLowpass.frequency.setTargetAtTime(targetMasterLp, now, tc);
+      this.rainHighShelf.gain.setTargetAtTime(targetShelfGain, now, tc);
+      this.rainLfoDepth.gain.setTargetAtTime(targetLfoDepth, now, tc);
+      this.rainPatterFilter.frequency.setTargetAtTime(targetPatterFreq, now, tc);
+      this.rainPatterGain.gain.setTargetAtTime(targetPatterGain, now, tc);
+      this.rainMasterGain.gain.setTargetAtTime(targetMasterGain, now, tc);
     } else {
-      this.rainMasterGain.gain.cancelScheduledValues(now);
-      this.rainMasterGain.gain.setTargetAtTime(0.0001, now, 0.22);
+      this.rainMasterGain.gain.setTargetAtTime(0.0001, now, 0.26);
 
       if (this.rainBodySource || this.rainPatterSource) {
         if (typeof window !== 'undefined') {
@@ -3386,7 +3481,7 @@ export class SoundManager {
             if (!this.rainActive) {
               this.stopRainSources();
             }
-          }, 800);
+          }, 950);
         } else {
           this.stopRainSources();
         }

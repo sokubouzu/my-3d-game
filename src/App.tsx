@@ -731,6 +731,23 @@ export function App() {
             <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" />
           </svg>
         )}
+        {status.weather === 'drizzle' && (
+          <svg
+            viewBox="0 0 24 24"
+            width="18"
+            height="18"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M18 10h-1.26A7.5 7.5 0 1 0 9 16h9a4.5 4.5 0 0 0 0-9z" />
+            <line x1="9.5" y1="19" x2="9" y2="20.8" />
+            <line x1="14.5" y1="19" x2="14" y2="20.8" />
+          </svg>
+        )}
         {status.weather === 'rain' && (
           <svg
             viewBox="0 0 24 24"
@@ -1010,7 +1027,7 @@ export function App() {
         </>
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-NPC2
+        BUILD: 5-WTH1
       </div>
     </div>
   );

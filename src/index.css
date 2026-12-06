@@ -461,6 +461,12 @@ body,
   color: #e2e8f0;
 }
 
+.weather-btn.is-weather-drizzle {
+  background: rgba(38, 82, 132, 0.80);
+  border-color: rgba(147, 197, 253, 0.86);
+  color: #e0f2fe;
+}
+
 .weather-btn.is-weather-rain {
   background: rgba(30, 58, 138, 0.84);
   border-color: rgba(96, 165, 250, 0.88);

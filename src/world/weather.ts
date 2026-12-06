@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 
-export type WeatherMode = 'sunny' | 'cloudy' | 'rain' | 'fog';
+export type WeatherMode = 'sunny' | 'cloudy' | 'drizzle' | 'rain' | 'fog';
 
 export const WEATHER_ORDER: readonly WeatherMode[] = [
   'sunny',
   'cloudy',
+  'drizzle',
   'rain',
   'fog',
 ];
@@ -15,7 +16,8 @@ export const WEATHER_LABELS: Record<
 > = {
   sunny: { ja: '晴れ', en: 'SUNNY' },
   cloudy: { ja: '曇り', en: 'CLOUDY' },
-  rain: { ja: '雨', en: 'RAIN' },
+  drizzle: { ja: '小雨', en: 'DRIZZLE' },
+  rain: { ja: '本降り', en: 'HEAVY RAIN' },
   fog: { ja: '霧', en: 'FOG' },
 };
 
@@ -26,7 +28,7 @@ export const WEATHER_LABELS: Record<
 export interface WeatherLightingModifier {
   /** 0 = 晴天, 1 = 曇天（空・フォグを曇天トーンへ寄せる比率） */
   overcastAmount: number;
-  /** 0 = 乾燥, 1 = 雨天（暗め曇天・濡れ路面・雨粒強度） */
+  /** 0 = 乾燥, 0.34 = 小雨, 1 = 本降り（濡れ路面・雨粒・水たまり・波紋強度） */
   rainAmount: number;
   /** 0 = 通常視界, 1 = 濃霧（空と霧を一体化させる比率） */
   fogAmount: number;
@@ -50,6 +52,8 @@ export interface WeatherLightingModifier {
   skyBrightnessScale: number;
   /** 雨・霧時の日中ヘッドライト自動点灯下限 (0..1) */
   headlightFloor: number;
+  /** PHASE 5-WTH1: トーンマッピング露出倍率（昼間ベース露出へ乗算・夜間は保護） */
+  exposureScale: number;
   /** 晴天かつ完全収束時のみ昼間 HDRI 背景表示を許可 */
   allowDayHdriBg: boolean;
   /** いずれかの天候パラメータが現在遷移中か */
@@ -70,6 +74,7 @@ interface WeatherPreset {
   denseFogTargetDensity: number;
   skyBrightnessScale: number;
   headlightFloor: number;
+  exposureScale: number;
 }
 
 const WEATHER_PRESETS: Record<WeatherMode, WeatherPreset> = {
@@ -84,54 +89,74 @@ const WEATHER_PRESETS: Record<WeatherMode, WeatherPreset> = {
     starScale: 1.0,
     fogDensityScale: 1.0,
     denseFogBlend: 0.0,
-    denseFogTargetDensity: 0.0024,
+    denseFogTargetDensity: 0.00165,
     skyBrightnessScale: 1.0,
     headlightFloor: 0.0,
+    exposureScale: 1.0,
   },
   cloudy: {
     overcastAmount: 1.0,
     rainAmount: 0.0,
     fogAmount: 0.0,
-    dirIntensityScale: 0.42,
-    hemiIntensityScale: 1.22,
-    envIntensityScale: 0.78,
-    sunDiscScale: 0.1,
+    dirIntensityScale: 0.30,
+    hemiIntensityScale: 1.38,
+    envIntensityScale: 0.82,
+    sunDiscScale: 0.08,
     starScale: 0.0,
-    fogDensityScale: 1.45,
+    fogDensityScale: 1.55,
     denseFogBlend: 0.0,
     denseFogTargetDensity: 0.004,
     skyBrightnessScale: 0.94,
     headlightFloor: 0.0,
+    exposureScale: 0.90,
+  },
+  drizzle: {
+    overcastAmount: 0.82,
+    rainAmount: 0.34,
+    fogAmount: 0.06,
+    dirIntensityScale: 0.28,
+    hemiIntensityScale: 1.22,
+    envIntensityScale: 0.90,
+    sunDiscScale: 0.04,
+    starScale: 0.0,
+    fogDensityScale: 1.85,
+    denseFogBlend: 0.0,
+    denseFogTargetDensity: 0.005,
+    skyBrightnessScale: 0.86,
+    headlightFloor: 0.28,
+    exposureScale: 0.92,
   },
   rain: {
     overcastAmount: 1.0,
     rainAmount: 1.0,
     fogAmount: 0.18,
-    dirIntensityScale: 0.28,
-    hemiIntensityScale: 0.96,
-    envIntensityScale: 0.9,
+    dirIntensityScale: 0.19,
+    hemiIntensityScale: 1.08,
+    envIntensityScale: 0.98,
     sunDiscScale: 0.0,
     starScale: 0.0,
-    fogDensityScale: 2.55,
+    fogDensityScale: 2.65,
     denseFogBlend: 0.0,
     denseFogTargetDensity: 0.007,
-    skyBrightnessScale: 0.7,
-    headlightFloor: 0.65,
+    skyBrightnessScale: 0.70,
+    headlightFloor: 0.68,
+    exposureScale: 0.86,
   },
   fog: {
     overcastAmount: 0.68,
     rainAmount: 0.0,
     fogAmount: 1.0,
-    dirIntensityScale: 0.44,
-    hemiIntensityScale: 1.16,
-    envIntensityScale: 0.68,
-    sunDiscScale: 0.06,
+    dirIntensityScale: 0.32,
+    hemiIntensityScale: 1.30,
+    envIntensityScale: 0.74,
+    sunDiscScale: 0.05,
     starScale: 0.0,
     fogDensityScale: 1.0,
     denseFogBlend: 1.0,
     denseFogTargetDensity: 0.0185,
     skyBrightnessScale: 0.96,
     headlightFloor: 0.55,
+    exposureScale: 0.92,
   },
 };
 
@@ -249,7 +274,7 @@ export class WeatherController {
   }
 
   public isRaining(): boolean {
-    return this.mode === 'rain';
+    return this.mode === 'drizzle' || this.mode === 'rain';
   }
 
   public getRainAmount(): number {
@@ -418,13 +443,15 @@ export class WeatherController {
       m.skyBrightnessScale +=
         (target.skyBrightnessScale - m.skyBrightnessScale) * alpha;
       m.headlightFloor += (target.headlightFloor - m.headlightFloor) * alpha;
+      m.exposureScale += (target.exposureScale - m.exposureScale) * alpha;
 
       const diff =
         Math.abs(target.overcastAmount - m.overcastAmount) +
         Math.abs(target.rainAmount - m.rainAmount) +
         Math.abs(target.fogAmount - m.fogAmount) +
         Math.abs(target.dirIntensityScale - m.dirIntensityScale) +
-        Math.abs(target.denseFogBlend - m.denseFogBlend);
+        Math.abs(target.denseFogBlend - m.denseFogBlend) +
+        Math.abs(target.exposureScale - m.exposureScale);
 
       if (diff < 0.003) {
         m.overcastAmount = target.overcastAmount;
@@ -440,6 +467,7 @@ export class WeatherController {
         m.denseFogTargetDensity = target.denseFogTargetDensity;
         m.skyBrightnessScale = target.skyBrightnessScale;
         m.headlightFloor = target.headlightFloor;
+        m.exposureScale = target.exposureScale;
         this.isTransitioning = false;
       }
 
@@ -447,7 +475,11 @@ export class WeatherController {
       m.allowDayHdriBg = this.mode === 'sunny' && !this.isTransitioning;
     }
 
-    this.updateWetMaterials(this.modifier.rainAmount);
+    const roadWetness =
+      this.modifier.rainAmount <= 0.001
+        ? 0
+        : Math.min(1, Math.pow(this.modifier.rainAmount, 0.75));
+    this.updateWetMaterials(roadWetness);
     this.updateRainParticles(dt, camera, nightFactor);
   }
 
@@ -505,10 +537,24 @@ export class WeatherController {
 
     this.rainLines.visible = true;
 
-    // 時間帯に合わせて雨粒の色と不透明度を自然になじませる
+    // PHASE 5-WTH1: 小雨(0.34)では本数35〜38%・細く穏やかな落下・高透過、本降り(1.0)で100%描画（同一1DC再利用）
+    const countRatio = Math.max(0.12, Math.min(1.0, 0.06 + rainAmount * 0.94));
+    const activeDropCount = Math.max(
+      1,
+      Math.min(RAIN_DROP_COUNT, Math.round(RAIN_DROP_COUNT * countRatio)),
+    );
+    this.rainGeo.setDrawRange(0, activeDropCount * 2);
+
+    const speedScale = 0.68 + rainAmount * 0.32;
+    const windScale = 0.45 + rainAmount * 0.55;
+    const streakMul = 0.62 + rainAmount * 0.38;
+
+    // 時間帯・雨強度に合わせて雨粒の色と不透明度を自然になじませる
     RAIN_COLOR_SCRATCH.copy(RAIN_COLOR_DAY).lerp(RAIN_COLOR_NIGHT, nightFactor);
     this.rainMat.color.copy(RAIN_COLOR_SCRATCH);
-    this.rainMat.opacity = rainAmount * (0.48 - nightFactor * 0.08);
+    const fadeIn = Math.min(1.0, rainAmount / 0.22);
+    const baseOpacity = (0.14 + rainAmount * 0.34) * fadeIn;
+    this.rainMat.opacity = baseOpacity * (1.0 - nightFactor * 0.16);
 
     // カメラ前方へわずかにオフセットした空間に雨粒ボックスを配置
     camera.getWorldDirection(this.camForwardScratch);
@@ -532,12 +578,14 @@ export class WeatherController {
       }
     }
 
-    const stepX = RAIN_WIND_X * dt;
-    const stepZ = RAIN_WIND_Z * dt;
+    const windX = RAIN_WIND_X * windScale;
+    const windZ = RAIN_WIND_Z * windScale;
+    const stepX = windX * dt;
+    const stepZ = windZ * dt;
     const pos = this.rainPosArray;
 
-    for (let i = 0; i < RAIN_DROP_COUNT; i += 1) {
-      const spd = this.dropSpeed[i];
+    for (let i = 0; i < activeDropCount; i += 1) {
+      const spd = this.dropSpeed[i] * speedScale;
       let x = this.dropX[i] + stepX;
       let y = this.dropY[i] - spd * dt;
       let z = this.dropZ[i] + stepZ;
@@ -566,16 +614,16 @@ export class WeatherController {
       this.dropY[i] = y;
       this.dropZ[i] = z;
 
-      const streak = this.dropStreakScale[i];
+      const streak = this.dropStreakScale[i] * streakMul;
       const base = i * 6;
       // 雨粒の下端
       pos[base] = x;
       pos[base + 1] = y;
       pos[base + 2] = z;
       // 雨粒の上端（風と落下速度に沿った細い筋）
-      pos[base + 3] = x - RAIN_WIND_X * streak;
+      pos[base + 3] = x - windX * streak;
       pos[base + 4] = y + spd * streak;
-      pos[base + 5] = z - RAIN_WIND_Z * streak;
+      pos[base + 5] = z - windZ * streak;
     }
 
     this.rainPosAttr.needsUpdate = true;

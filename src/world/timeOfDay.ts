@@ -29,6 +29,8 @@ export interface TimeOfDayPreset {
   hemiGroundColor: THREE.Color;
   hemiIntensity: number;
   envIntensity: number;
+  /** PHASE 5-WTH1: ACESFilmic トーンマッピング基準露出 */
+  exposure: number;
   /** 0 = 昼, 0.62 = 夕方, 1.0 = 夜（街灯・窓・信号の夜間発光強度） */
   nightFactor: number;
   /** 0 = 昼（消灯）, 0.82 = 夕方（点灯）, 1.0 = 夜（全灯） */
@@ -55,25 +57,26 @@ const PRESETS: Record<TimeOfDayMode, TimeOfDayPreset> = {
     mode: 'day',
     labelJa: '昼',
     labelEn: 'DAY',
-    skyZenith: new THREE.Color(0x3a78c2),
-    skyHorizon: new THREE.Color(0xc4ddf2),
-    skyGround: new THREE.Color(0x8c9aa6),
+    skyZenith: new THREE.Color(0x2d74cc),
+    skyHorizon: new THREE.Color(0xd2e9fc),
+    skyGround: new THREE.Color(0x95a4b2),
     overcastZenith: new THREE.Color(0x7c8a99),
     overcastHorizon: new THREE.Color(0xb2bcc7),
     overcastFog: new THREE.Color(0xa6b1bd),
     denseFogColor: new THREE.Color(0xc8d3dc),
-    sunDiscColor: new THREE.Color(0xfff6dc),
-    sunDiscStrength: 0.75,
+    sunDiscColor: new THREE.Color(0xfff7df),
+    sunDiscStrength: 1.05,
     starStrength: 0.0,
-    fogColor: new THREE.Color(0xb8d4eb),
-    fogDensity: 0.0024,
-    dirColor: new THREE.Color(0xfff4e0),
-    dirIntensity: 1.55,
-    sunOffset: new THREE.Vector3(18, 30, 14),
-    hemiSkyColor: new THREE.Color(0xdceeff),
-    hemiGroundColor: new THREE.Color(0x5c6068),
-    hemiIntensity: 0.72,
-    envIntensity: 1.0,
+    fogColor: new THREE.Color(0xc6e2fb),
+    fogDensity: 0.00165,
+    dirColor: new THREE.Color(0xfff6e5),
+    dirIntensity: 2.45,
+    sunOffset: new THREE.Vector3(26, 26, 16),
+    hemiSkyColor: new THREE.Color(0xa8d5ff),
+    hemiGroundColor: new THREE.Color(0x787d85),
+    hemiIntensity: 0.62,
+    envIntensity: 0.88,
+    exposure: 1.16,
     nightFactor: 0.0,
     headlightFactor: 0.0,
   },
@@ -94,12 +97,13 @@ const PRESETS: Record<TimeOfDayMode, TimeOfDayPreset> = {
     fogColor: new THREE.Color(0xd87b52),
     fogDensity: 0.0029,
     dirColor: new THREE.Color(0xff9b54),
-    dirIntensity: 1.35,
+    dirIntensity: 1.42,
     sunOffset: new THREE.Vector3(-34, 12, -16),
     hemiSkyColor: new THREE.Color(0xffb07c),
     hemiGroundColor: new THREE.Color(0x4c3c48),
     hemiIntensity: 0.68,
     envIntensity: 0.55,
+    exposure: 1.04,
     nightFactor: 0.62,
     headlightFactor: 0.82,
   },
@@ -126,6 +130,7 @@ const PRESETS: Record<TimeOfDayMode, TimeOfDayPreset> = {
     hemiGroundColor: new THREE.Color(0x1c2536),
     hemiIntensity: 0.52,
     envIntensity: 0.26,
+    exposure: 1.0,
     nightFactor: 1.0,
     headlightFactor: 1.0,
   },
@@ -269,14 +274,48 @@ function createStarFieldGeometry(starCount: number, radius: number): THREE.Buffe
   return geo;
 }
 
+/**
+ * PHASE 5-WTH1: 晴天・夕方の太陽ディスク＋柔らかい太陽光グロー用 128x128 放射状テクスチャ（約 85KB VRAM）。
+ * Poly Haven HDRI 背景表示中も太陽光方向を直感的に視認可能にし、曇り/小雨/本降り/霧/夜間は非表示（0 DC）。
+ */
+function createSunGlowSpriteTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    const half = size * 0.5;
+    const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0.0, 'rgba(255, 254, 246, 1.0)');
+    grad.addColorStop(0.09, 'rgba(255, 250, 232, 0.96)');
+    grad.addColorStop(0.16, 'rgba(255, 238, 198, 0.58)');
+    grad.addColorStop(0.34, 'rgba(255, 224, 168, 0.22)');
+    grad.addColorStop(0.64, 'rgba(255, 212, 148, 0.06)');
+    grad.addColorStop(1.0, 'rgba(255, 204, 136, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export interface TimeOfDayCallbacks {
   setDayHdriBackgroundVisible: (visible: boolean) => boolean;
+  setToneMappingExposure?: (exposure: number) => void;
 }
 
 /**
- * 3-G / 5-A: 昼 / 夕方 / 夜 の時間帯切替および天候モディファイア連動の環境トランジション制御。
- * - スカイドーム（1ドローコール・トーンマップ一致シェーダ）・FogExp2・太陽光/月光・環境光・IBL強度を
- *   ゼロアロケーションで補間し、晴れ・曇り・雨・霧の全12組み合わせを破綻なく表現する。
+ * 3-G / 5-A / 5-WTH1: 昼 / 夕方 / 夜 の時間帯切替および天候モディファイア連動の環境トランジション制御。
+ * - スカイドーム（1ドローコール・トーンマップ一致シェーダ）・太陽グロー（晴天/夕方のみ+1DC）・
+ *   FogExp2・太陽光/月光・環境光・IBL強度・露出をゼロアロケーションで補間し、
+ *   晴れ・曇り・小雨・本降り・霧の全15組み合わせを破綻なく表現する。
  */
 export class TimeOfDayController {
   private readonly scene: THREE.Scene;
@@ -287,6 +326,9 @@ export class TimeOfDayController {
   private readonly skyDome: THREE.Mesh;
   private readonly skyGeo: THREE.SphereGeometry;
   private readonly skyMat: THREE.ShaderMaterial;
+  private readonly sunGlowTex: THREE.CanvasTexture;
+  private readonly sunGlowMat: THREE.SpriteMaterial;
+  private readonly sunGlowSprite: THREE.Sprite;
   private readonly starField: THREE.Points;
   private readonly starGeo: THREE.BufferGeometry;
   private readonly starMat: THREE.PointsMaterial;
@@ -319,6 +361,7 @@ export class TimeOfDayController {
   private readonly curHemiGround = PRESETS.day.hemiGroundColor.clone();
   private curHemiIntensity = PRESETS.day.hemiIntensity;
   private curEnvIntensity = PRESETS.day.envIntensity;
+  private curExposure = PRESETS.day.exposure;
 
   private curNightFactor = PRESETS.day.nightFactor;
   private curHeadlightFactor = PRESETS.day.headlightFactor;
@@ -370,6 +413,26 @@ export class TimeOfDayController {
     this.skyDome.name = 'TimeOfDaySkyDome';
     this.skyDome.renderOrder = -10;
     this.skyDome.frustumCulled = false;
+
+    // PHASE 5-WTH1: 晴天・夕方の太陽ディスク＋柔らかグロー（HDRI表示時も視認可能、castShadow=false）
+    this.sunGlowTex = createSunGlowSpriteTexture();
+    this.sunGlowMat = new THREE.SpriteMaterial({
+      map: this.sunGlowTex,
+      color: PRESETS.day.sunDiscColor.getHex(),
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+      toneMapped: true,
+    });
+    this.sunGlowSprite = new THREE.Sprite(this.sunGlowMat);
+    this.sunGlowSprite.name = 'TimeOfDaySunGlow';
+    this.sunGlowSprite.scale.set(175, 175, 1);
+    this.sunGlowSprite.renderOrder = -8;
+    this.sunGlowSprite.frustumCulled = false;
+    this.sunGlowSprite.castShadow = false;
+    this.scene.add(this.sunGlowSprite);
 
     // PHASE 5-FIX4a: 64px 放射状円形グラデーション＋中心輝点の軽量星空 Points（昼/曇天時は非表示 0 DC）
     this.starTex = createStarSpriteTexture();
@@ -476,6 +539,7 @@ export class TimeOfDayController {
         (target.hemiIntensity - this.curHemiIntensity) * alpha;
       this.curEnvIntensity +=
         (target.envIntensity - this.curEnvIntensity) * alpha;
+      this.curExposure += (target.exposure - this.curExposure) * alpha;
 
       this.curNightFactor += (target.nightFactor - this.curNightFactor) * alpha;
       this.curHeadlightFactor +=
@@ -486,6 +550,7 @@ export class TimeOfDayController {
         Math.abs(target.nightFactor - this.curNightFactor) +
         Math.abs(target.headlightFactor - this.curHeadlightFactor) +
         Math.abs(target.dirIntensity - this.curDirIntensity) +
+        Math.abs(target.exposure - this.curExposure) +
         Math.abs(target.fogDensity - this.curFogDensity) * 100;
 
       if (diff < 0.0025) {
@@ -508,6 +573,7 @@ export class TimeOfDayController {
         this.curHemiGround.copy(target.hemiGroundColor);
         this.curHemiIntensity = target.hemiIntensity;
         this.curEnvIntensity = target.envIntensity;
+        this.curExposure = target.exposure;
         this.curNightFactor = target.nightFactor;
         this.curHeadlightFactor = target.headlightFactor;
         this.isTransitioning = false;
@@ -521,6 +587,7 @@ export class TimeOfDayController {
         weatherMod.fogAmount * 4.37 +
         weatherMod.fogDensityScale * 0.71 +
         weatherMod.denseFogBlend * 7.11 +
+        weatherMod.exposureScale * 11.3 +
         (weatherMod.allowDayHdriBg ? 16 : 0) +
         (weatherMod.isTransitioning ? 32 : 0);
       if (
@@ -534,6 +601,15 @@ export class TimeOfDayController {
 
     if (needsApply) {
       this.applyCurrentState(weatherMod ?? null);
+    }
+
+    // 太陽グロースプライトをカメラ中心の太陽方向（遠方580m）へゼロアロケーション追従
+    if (this.sunGlowSprite.visible) {
+      this.sunGlowSprite.position.set(
+        cameraPos.x + this.curSunDir.x * 580,
+        cameraPos.y + this.curSunDir.y * 580,
+        cameraPos.z + this.curSunDir.z * 580,
+      );
     }
   }
 
@@ -552,6 +628,7 @@ export class TimeOfDayController {
     const denseFogBlend = weatherMod ? weatherMod.denseFogBlend : 0;
     const denseFogTarget = weatherMod ? weatherMod.denseFogTargetDensity : 0.0185;
     const headlightFloor = weatherMod ? weatherMod.headlightFloor : 0;
+    const exposureScale = weatherMod ? weatherMod.exposureScale : 1;
     const allowDayHdriByWeather = weatherMod ? weatherMod.allowDayHdriBg : true;
     this.lastAllowDayHdriByWeather = allowDayHdriByWeather;
 
@@ -586,6 +663,20 @@ export class TimeOfDayController {
     this.skyMat.uniforms.uSunStrength.value =
       this.curSunDiscStrength * sunDiscScale;
 
+    // PHASE 5-WTH1: 晴天・夕方の太陽ディスク＋柔らかい太陽光グロー（夜間・曇天・雨・霧は非表示 0 DC）
+    const daytimeSunMask = Math.max(0, 1.0 - this.curNightFactor * 1.15);
+    const sunSpriteOpacity = Math.min(
+      0.95,
+      sunDiscScale * daytimeSunMask * (this.mode === 'sunset' ? 0.62 : 0.92),
+    );
+    this.sunGlowSprite.visible = sunSpriteOpacity > 0.02;
+    if (this.sunGlowSprite.visible) {
+      this.sunGlowMat.color.copy(this.curSunDisc);
+      this.sunGlowMat.opacity = sunSpriteOpacity;
+      const sunScale = this.mode === 'sunset' ? 215 : 185;
+      this.sunGlowSprite.scale.set(sunScale, sunScale, 1);
+    }
+
     const effectiveStarStrength = this.curStarStrength * starScale;
     this.starMat.opacity = effectiveStarStrength;
     this.starField.visible = effectiveStarStrength > 0.01;
@@ -617,7 +708,7 @@ export class TimeOfDayController {
       );
     }
 
-    // 3. 太陽光/月光・環境光・IBL強度へ天候モディファイアを適用
+    // 3. 太陽光/月光・環境光・IBL強度・露出へ天候モディファイアを適用
     this.outDirColor.copy(this.curDirColor).lerp(this.outHorizon, overcast * 0.35);
     this.dirLight.color.copy(this.outDirColor);
     this.dirLight.intensity = this.curDirIntensity * dirScale;
@@ -633,6 +724,14 @@ export class TimeOfDayController {
     this.hemiLight.intensity = this.curHemiIntensity * hemiScale;
 
     this.scene.environmentIntensity = this.curEnvIntensity * envScale;
+
+    // 夜間は天候による減光露出を弱め、星空・窓発光・街灯の視認性を保護
+    if (this.callbacks.setToneMappingExposure) {
+      const effectiveExpScale =
+        1.0 + (exposureScale - 1.0) * (1.0 - this.curNightFactor * 0.75);
+      this.callbacks.setToneMappingExposure(this.curExposure * effectiveExpScale);
+    }
+
     this.effectiveHeadlightFactor = Math.max(
       this.curHeadlightFactor,
       headlightFloor,
@@ -650,6 +749,9 @@ export class TimeOfDayController {
   }
 
   public dispose(): void {
+    this.scene.remove(this.sunGlowSprite);
+    this.sunGlowMat.dispose();
+    this.sunGlowTex.dispose();
     this.skyDome.remove(this.starField);
     this.starGeo.dispose();
     this.starMat.dispose();
