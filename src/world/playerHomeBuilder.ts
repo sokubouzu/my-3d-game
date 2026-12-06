@@ -321,8 +321,8 @@ function createPlasterWallTexture(aniso: number): THREE.CanvasTexture {
     const data = img.data;
     for (let y = 0; y < size; y += 1) {
       for (let x = 0; x < size; x += 1) {
-        const n1 = samplePeriodicNoise(x / size, y / size, 12, 11);
-        const n2 = samplePeriodicNoise(x / size, y / size, 32, 43);
+        const n1 = samplePeriodicNoise(x / size, y / size, 12, 12, 11);
+        const n2 = samplePeriodicNoise(x / size, y / size, 32, 32, 43);
         const v = (n1 - 0.5) * 10 + (n2 - 0.5) * 7;
         const idx = (y * size + x) * 4;
         data[idx] = Math.min(255, Math.max(0, Math.round(238 + v)));
