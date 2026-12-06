@@ -52,5 +52,8 @@ export {
   type VehicleTelemetry,
 } from './vehicleController';
 export { VehicleDamageEffects } from './vehicleDamageEffects';
-export { VehicleDamageVisualController } from './vehicleDamageVisuals';
+export {
+  VehicleDamageVisualController,
+  type CustomVehiclePaintSpec,
+} from './vehicleDamageVisuals';
 export type { VehicleLightLayout } from './vehicleLights';

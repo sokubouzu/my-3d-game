@@ -1,8 +1,24 @@
 {
-  "schemaVersion": "1.38.0",
-  "taskId": "5-HOME1",
+  "schemaVersion": "1.39.0",
+  "taskId": "5-LOOP1",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
+    "missionLoop5Loop1": {
+      "newExternalGlbsAdded": 0,
+      "assetsStagingTouched": false,
+      "estimatedNetVramIncreaseMB": 0,
+      "castShadowAdded": 0,
+      "beaconDrawCallsIdle": 0,
+      "beaconDrawCallsActive": 2,
+      "deliveryRoutes": 3,
+      "busRoutes": 2,
+      "customPaintColors": 6,
+      "customHorns": 3,
+      "carDeliveryPerk": true,
+      "cityRankTiers": 5,
+      "achievementBadges": 6,
+      "saveBackwardCompatibleV1": true
+    },
     "totalAssets": 85,
     "approvedCount": 62,
     "holdCount": 23,

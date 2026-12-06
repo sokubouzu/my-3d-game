@@ -27,6 +27,13 @@ export interface MinimapGateTarget {
   kind: 'start' | 'checkpoint' | 'goal';
 }
 
+export interface MinimapMissionTarget {
+  active: boolean;
+  x: number;
+  z: number;
+  kind: 'delivery' | 'bus_stop' | 'bus_pickup';
+}
+
 export interface MinimapScenicPin {
   x: number;
   z: number;
@@ -61,6 +68,8 @@ export interface MinimapSnapshot {
   dogs: MinimapDogDot[];
   timeAttackActive: boolean;
   targetGate: MinimapGateTarget;
+  /** PHASE 5-LOOP1: 進行中ミッションの目的地ピン（ゼロアロケーション参照渡し） */
+  missionTarget: MinimapMissionTarget;
   /** PHASE 5-G3a: 西側新都心エリアの実測主要建物輪郭（参照渡し・ゼロアロケーション） */
   westNewTownBuildings: readonly WestNewTownMinimapRect[];
   /** PHASE 5-G3b: 東側日本商店街エリアの実測主要建物・塀輪郭（参照渡し・ゼロアロケーション） */
@@ -149,6 +158,7 @@ function createEmptySnapshot(): MinimapSnapshot {
     dogs,
     timeAttackActive: false,
     targetGate: { active: false, x: 0, z: 0, kind: 'start' },
+    missionTarget: { active: false, x: 0, z: 0, kind: 'delivery' },
     westNewTownBuildings: [],
     eastJapanStreetBuildings: [],
     japaneseLandmarkBuildings: [],
@@ -665,6 +675,68 @@ export function Minimap({ getSnapshot }: MinimapProps) {
           ctx.strokeStyle = '#ffffff';
           ctx.lineWidth = 1.3;
           ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 5.7. PHASE 5-LOOP1: 進行中ミッションの目的地ピン（高視認色＋レーダー外時は外縁方向矢印）
+      if (snapshot.missionTarget.active) {
+        const mt = snapshot.missionTarget;
+        let mx = toX(mt.x);
+        let my = toY(mt.z);
+        const dx = mx - cx;
+        const dy = my - cy;
+        const dist = Math.hypot(dx, dy);
+        const clampR = MINIMAP_HALF_PX - 8.5;
+        const isClamped = dist > clampR;
+        if (isClamped && dist > 1e-4) {
+          mx = cx + (dx / dist) * clampR;
+          my = cy + (dy / dist) * clampR;
+        }
+
+        const pulse = 0.5 + 0.5 * Math.sin(now * 0.01);
+        const mainColor =
+          mt.kind === 'delivery'
+            ? '#f97316'
+            : mt.kind === 'bus_stop'
+              ? '#10b981'
+              : '#38bdf8';
+        const haloColor =
+          mt.kind === 'delivery'
+            ? 'rgba(249, 115, 22, 0.55)'
+            : mt.kind === 'bus_stop'
+              ? 'rgba(16, 185, 129, 0.55)'
+              : 'rgba(56, 189, 248, 0.55)';
+
+        ctx.save();
+        ctx.translate(mx, my);
+        if (isClamped) {
+          const dirAngle = Math.atan2(dy, dx);
+          ctx.rotate(dirAngle);
+          ctx.beginPath();
+          ctx.moveTo(7.4, 0);
+          ctx.lineTo(-4.0, -5.0);
+          ctx.lineTo(-1.8, 0);
+          ctx.lineTo(-4.0, 5.0);
+          ctx.closePath();
+          ctx.fillStyle = mainColor;
+          ctx.fill();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(0, 0, 7.6 + pulse * 3.0, 0, Math.PI * 2);
+          ctx.strokeStyle = haloColor;
+          ctx.lineWidth = 2.0;
+          ctx.stroke();
+
+          ctx.rotate(Math.PI / 4);
+          ctx.fillStyle = mainColor;
+          ctx.fillRect(-4.1, -4.1, 8.2, 8.2);
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.4;
+          ctx.strokeRect(-4.1, -4.1, 8.2, 8.2);
         }
         ctx.restore();
       }

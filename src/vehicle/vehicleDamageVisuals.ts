@@ -25,11 +25,21 @@ interface DeformableMeshRecord {
   ownsGeometry: boolean;
 }
 
+export interface CustomVehiclePaintSpec {
+  colorHex: number;
+  roughness: number;
+  metalness: number;
+}
+
 interface TrackedDamageMaterial {
   mat: THREE.MeshStandardMaterial;
   isTire: boolean;
   isGlass: boolean;
   isNativeLight: boolean;
+  isBodyPaint: boolean;
+  originalColor: THREE.Color;
+  originalRoughness: number;
+  originalMetalness: number;
   baseColor: THREE.Color;
   baseRoughness: number;
   baseMetalness: number;
@@ -51,11 +61,14 @@ interface ScuffPatch {
 const TIRE_PATTERN = /(tire|tyre|rubber|tread|wheel)/i;
 const GLASS_PATTERN = /(glass|window|windshield|kaca|cristal|lens)/i;
 const CLEARCOAT_PATTERN = /(^coat$|clearcoat|lacquer)/i;
+/** PHASE 5-LOOP1: 窓・タイヤ・ライト・内装・メッキを除外し車体塗装マテリアルのみ安全に対象化 */
+const BODY_PAINT_MATERIAL_PATTERN = /^(paint(\.\d+)?|blue_paint|car_body|body)$/i;
 
 const SOOT_COLOR = new THREE.Color(0x2d2926);
 const CHARRED_COLOR = new THREE.Color(0x1b1918);
 const EMBER_COLOR = new THREE.Color(0x9a2606);
 const SCRATCH_COLOR = new THREE.Color();
+const PAINT_TEMP_COLOR = new THREE.Color();
 
 const MAX_SCUFF_PATCHES = 5;
 
@@ -223,11 +236,22 @@ export class VehicleDamageVisualController {
             wheelNodeSet.has(obj) ||
             TIRE_PATTERN.test(m.name) ||
             TIRE_PATTERN.test(obj.name);
+          const isBodyPaint =
+            !isTire &&
+            !isGlass &&
+            !isNativeLight &&
+            !isClearCoat &&
+            this.vehicleType === 'car' &&
+            BODY_PAINT_MATERIAL_PATTERN.test(m.name.trim());
           this.trackedMaterials.push({
             mat: m,
             isTire,
             isGlass,
             isNativeLight,
+            isBodyPaint,
+            originalColor: m.color.clone(),
+            originalRoughness: m.roughness,
+            originalMetalness: m.metalness,
             baseColor: m.color.clone(),
             baseRoughness: m.roughness,
             baseMetalness: m.metalness,
@@ -606,6 +630,60 @@ export class VehicleDamageVisualController {
 
   public getHeadlightSpotMultiplier(): number {
     return this.lastHeadSpotMul;
+  }
+
+  /** PHASE 5-LOOP1: 塗装可能な独立ボディマテリアルを持つ車両かどうか */
+  public hasPaintableBody(): boolean {
+    for (let i = 0; i < this.trackedMaterials.length; i += 1) {
+      if (this.trackedMaterials[i].isBodyPaint) return true;
+    }
+    return false;
+  }
+
+  /**
+   * PHASE 5-LOOP1: 解放済みカスタムペイントを車体ボディマテリアルのみへ安全に適用（null で純正復元）。
+   * 窓・タイヤ・ライト・内装・メッキ・クリアコート層を塗り潰さず、雨濡れや損傷とも競合しない。
+   */
+  public setCustomPaint(
+    spec: CustomVehiclePaintSpec | null,
+    hpRatio = 1,
+    isBurning = false,
+    isWrecked = false,
+    rainAmount = 0,
+  ): boolean {
+    let appliedCount = 0;
+    for (let i = 0; i < this.trackedMaterials.length; i += 1) {
+      const entry = this.trackedMaterials[i];
+      if (!entry.isBodyPaint) continue;
+      appliedCount += 1;
+      if (spec === null) {
+        entry.baseColor.copy(entry.originalColor);
+        entry.baseRoughness = entry.originalRoughness;
+        entry.baseMetalness = entry.originalMetalness;
+      } else {
+        PAINT_TEMP_COLOR.setHex(spec.colorHex);
+        if (entry.mat.map) {
+          // ベーステクスチャ付きボディ（スーパーカー等）はディテールを潰さないよう明るくブレンド
+          entry.baseColor.copy(PAINT_TEMP_COLOR).lerp(entry.originalColor, 0.22);
+        } else {
+          entry.baseColor.copy(PAINT_TEMP_COLOR);
+        }
+        entry.baseRoughness = spec.roughness;
+        entry.baseMetalness = spec.metalness;
+      }
+    }
+    if (appliedCount === 0) return false;
+    this.lastSurfaceKey = '';
+    const damageRatio = 1 - Math.max(0, Math.min(1, hpRatio));
+    this.applySurfaceMaterials(
+      damageRatio,
+      isBurning,
+      isWrecked,
+      rainAmount,
+      0,
+      1,
+    );
+    return true;
   }
 
   private applySurfaceMaterials(

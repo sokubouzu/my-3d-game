@@ -34,7 +34,7 @@ export function DebugHud({ status }: DebugHudProps) {
 
       {expanded && (
         <div className="hud-details">
-          <div className="hud-title">my-3d-game (Phase 5-HOME1)</div>
+          <div className="hud-title">my-3d-game (Phase 5-LOOP1)</div>
           <div>
             API: {status.isWebGL2 ? 'WebGL2' : 'WebGL1'} | DPR:{' '}
             {status.dpr.toFixed(2)} | Time: {status.timeOfDay.toUpperCase()} |
@@ -54,6 +54,12 @@ export function DebugHud({ status }: DebugHudProps) {
                 : 'Outdoor'}{' '}
             | Garage: {status.homeGarage.storedCount}/{status.homeGarage.maxSlots} | Save:{' '}
             {status.homeGarage.lastSavedAtLabel}
+          </div>
+          <div>
+            Rank: Lv.{status.missionLoop.cityRankLevel} {status.missionLoop.cityRankTitle} | Mission:{' '}
+            {status.missionLoop.activeMissionKind !== 'none'
+              ? `${status.missionLoop.activeMissionTitle} (${status.missionLoop.currentStepIndex + 1}/${status.missionLoop.totalSteps})`
+              : 'Idle'}
           </div>
           <div>
             Mode:{' '}

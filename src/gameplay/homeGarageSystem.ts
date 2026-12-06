@@ -8,6 +8,7 @@ import {
   saveGameSave,
   type GameSaveDataV1,
   type HomeSpawnPreference,
+  type MissionProgressRecord,
 } from '../systems/saveSystem';
 import {
   DRIVABLE_VEHICLES,
@@ -130,6 +131,7 @@ export class HomeGarageSystem {
   private toastUntilMs = 0;
 
   private readonly tempVehPos = new THREE.Vector3();
+  private progressionProvider: (() => MissionProgressRecord) | null = null;
 
   constructor() {
     const loaded = loadGameSave(GARAGE_COMPATIBLE_IDS);
@@ -156,6 +158,44 @@ export class HomeGarageSystem {
 
   public getInitialSpawnPreference(): HomeSpawnPreference {
     return this.saveData.spawnAtHome;
+  }
+
+  /** PHASE 5-LOOP1: 統合ローカルセーブ内の進行データ（未定義時は旧v1データからの後方互換マイグレーション） */
+  public getInitialSavedProgression(): MissionProgressRecord | undefined {
+    return this.saveData.progression;
+  }
+
+  /** PHASE 5-LOOP1: セーブ書き込み時に最新のミッション/アンロック/所持金進行状態を同梱するプロバイダ登録 */
+  public setProgressionProvider(
+    provider: (() => MissionProgressRecord) | null,
+  ): void {
+    this.progressionProvider = provider;
+  }
+
+  /** PHASE 5-LOOP1: ミッション完了・アンロック購入・カスタム切替時に my3dgame.save.v1 へ即時永続化 */
+  public saveProgressionImmediate(
+    timeOfDay: TimeOfDayMode,
+    weather: WeatherMode,
+    totalCoinsCollected: number,
+  ): boolean {
+    return this.persistCurrentState(timeOfDay, weather, totalCoinsCollected);
+  }
+
+  /** PHASE 5-LOOP1: マイカー呼び出し対象となるガレージ愛車の vehicleId（展示中優先・なければ先頭スロット） */
+  public getCallableGarageVehicleId(): { vehicleId: string; displayName: string } | null {
+    const slots = this.saveData.garage.slots;
+    const activeIdx = this.saveData.garage.activeSlotIndex;
+    if (activeIdx !== null && slots[activeIdx]) {
+      const rec = slots[activeIdx]!;
+      return { vehicleId: rec.vehicleId, displayName: rec.displayName };
+    }
+    for (let i = 0; i < MAX_GARAGE_SLOTS; i += 1) {
+      const rec = slots[i];
+      if (rec) {
+        return { vehicleId: rec.vehicleId, displayName: rec.displayName };
+      }
+    }
+    return null;
   }
 
   public isModalOpen(): boolean {
@@ -862,6 +902,9 @@ export class HomeGarageSystem {
     this.saveData.coinSummary = {
       totalCollected: Math.max(0, Math.floor(totalCoinsCollected)),
     };
+    if (this.progressionProvider) {
+      this.saveData.progression = this.progressionProvider();
+    }
     const ok = saveGameSave(this.saveData);
     if (ok) {
       this.hasSavedData = true;

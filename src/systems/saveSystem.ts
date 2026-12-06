@@ -8,6 +8,29 @@ export const MAX_GARAGE_SLOTS = 4;
 
 export type HomeSpawnPreference = 'home_front' | 'home_bed' | 'city_center';
 
+export type CustomPaintId =
+  | 'default'
+  | 'midnight_blue'
+  | 'crimson_red'
+  | 'pearl_white'
+  | 'champagne_gold'
+  | 'matte_black'
+  | 'emerald_green';
+
+export type CustomHornId = 'standard' | 'sports' | 'retro' | 'melody';
+
+export interface MissionProgressRecord {
+  walletBalance: number;
+  totalEarnedYen: number;
+  deliveryClears: number;
+  busClears: number;
+  timeAttackClears: number;
+  bestTimeAttackMs: number | null;
+  unlockedItemIds: string[];
+  selectedPaintId: CustomPaintId;
+  selectedHornId: CustomHornId;
+}
+
 export interface GarageSlotRecord {
   vehicleId: string;
   displayName: string;
@@ -29,6 +52,8 @@ export interface GameSaveDataV1 {
   coinSummary?: {
     totalCollected: number;
   };
+  /** PHASE 5-LOOP1: 後方互換のミッション戦績・所持金・アンロック・カスタム設定 */
+  progression?: MissionProgressRecord;
 }
 
 const VALID_TIME_MODES = new Set<string>(['morning', 'day', 'sunset', 'night']);
@@ -45,6 +70,108 @@ const VALID_SPAWN_PREFS = new Set<string>([
   'city_center',
 ]);
 const VALID_VEHICLE_TYPES = new Set<string>(['car', 'bike', 'bicycle']);
+const VALID_PAINT_IDS = new Set<string>([
+  'default',
+  'midnight_blue',
+  'crimson_red',
+  'pearl_white',
+  'champagne_gold',
+  'matte_black',
+  'emerald_green',
+]);
+const VALID_HORN_IDS = new Set<string>(['standard', 'sports', 'retro', 'melody']);
+const VALID_UNLOCK_ITEM_IDS = new Set<string>([
+  'paint_midnight_blue',
+  'paint_crimson_red',
+  'paint_pearl_white',
+  'paint_champagne_gold',
+  'paint_matte_black',
+  'paint_emerald_green',
+  'perk_car_delivery',
+  'horn_sports',
+  'horn_retro',
+  'horn_melody',
+]);
+
+export function createDefaultProgression(
+  initialWalletBalance = 1000,
+): MissionProgressRecord {
+  return {
+    walletBalance: Math.max(0, Math.floor(initialWalletBalance)),
+    totalEarnedYen: 0,
+    deliveryClears: 0,
+    busClears: 0,
+    timeAttackClears: 0,
+    bestTimeAttackMs: null,
+    unlockedItemIds: [],
+    selectedPaintId: 'default',
+    selectedHornId: 'standard',
+  };
+}
+
+function sanitizeNonNegativeInt(val: unknown, fallback = 0): number {
+  if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) {
+    return fallback;
+  }
+  return Math.floor(val);
+}
+
+function sanitizeProgression(raw: unknown): MissionProgressRecord | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const p = raw as Record<string, unknown>;
+
+  const unlockedSet = new Set<string>();
+  if (Array.isArray(p.unlockedItemIds)) {
+    for (let i = 0; i < p.unlockedItemIds.length; i += 1) {
+      const id = p.unlockedItemIds[i];
+      if (typeof id === 'string' && VALID_UNLOCK_ITEM_IDS.has(id)) {
+        unlockedSet.add(id);
+      }
+    }
+  }
+  const unlockedItemIds = Array.from(unlockedSet);
+
+  let selectedPaintId: CustomPaintId =
+    typeof p.selectedPaintId === 'string' && VALID_PAINT_IDS.has(p.selectedPaintId)
+      ? (p.selectedPaintId as CustomPaintId)
+      : 'default';
+  if (
+    selectedPaintId !== 'default' &&
+    !unlockedSet.has(`paint_${selectedPaintId}`)
+  ) {
+    selectedPaintId = 'default';
+  }
+
+  let selectedHornId: CustomHornId =
+    typeof p.selectedHornId === 'string' && VALID_HORN_IDS.has(p.selectedHornId)
+      ? (p.selectedHornId as CustomHornId)
+      : 'standard';
+  if (
+    selectedHornId !== 'standard' &&
+    !unlockedSet.has(`horn_${selectedHornId}`)
+  ) {
+    selectedHornId = 'standard';
+  }
+
+  const bestTimeAttackMs =
+    typeof p.bestTimeAttackMs === 'number' &&
+    Number.isFinite(p.bestTimeAttackMs) &&
+    p.bestTimeAttackMs > 0
+      ? Math.round(p.bestTimeAttackMs)
+      : null;
+
+  return {
+    walletBalance: sanitizeNonNegativeInt(p.walletBalance, 1000),
+    totalEarnedYen: sanitizeNonNegativeInt(p.totalEarnedYen, 0),
+    deliveryClears: sanitizeNonNegativeInt(p.deliveryClears, 0),
+    busClears: sanitizeNonNegativeInt(p.busClears, 0),
+    timeAttackClears: sanitizeNonNegativeInt(p.timeAttackClears, 0),
+    bestTimeAttackMs,
+    unlockedItemIds,
+    selectedPaintId,
+    selectedHornId,
+  };
+}
 
 /**
  * 初期セーブデータ（未保存または破損時フォールバック用）を生成する。
@@ -60,12 +187,13 @@ export function createDefaultSaveData(): GameSaveDataV1 {
       slots: [null, null, null, null],
       activeSlotIndex: null,
     },
+    progression: createDefaultProgression(),
   };
 }
 
 /**
  * 任意の未知オブジェクトを安全に検証・正規化して GameSaveDataV1 へ変換する。
- * 破損データ・旧スキーマ・不正な列挙値・重複 vehicleId を完全に吸収し例外を投げない。
+ * 破損データ・旧スキーマ（5-HOME1のprogression未定義v1含む）・不正な列挙値・重複 vehicleId を完全に吸収し例外を投げない。
  */
 export function sanitizeSaveData(
   raw: unknown,
@@ -177,6 +305,8 @@ export function sanitizeSaveData(
     }
   }
 
+  const progression = sanitizeProgression(obj.progression);
+
   return {
     version: GAME_SAVE_VERSION,
     updatedAtIso,
@@ -188,6 +318,7 @@ export function sanitizeSaveData(
       activeSlotIndex,
     },
     coinSummary,
+    progression,
   };
 }
 

@@ -49,7 +49,11 @@ import {
   type PlayerHomeHandle,
   type PlayerHomeUpdateResult,
 } from '../world/playerHomeBuilder';
-import type { HomeSpawnPreference } from '../systems/saveSystem';
+import type {
+  CustomHornId,
+  CustomPaintId,
+  HomeSpawnPreference,
+} from '../systems/saveSystem';
 import { DogSystem } from '../world/dogSystem';
 import {
   WildlifeSystem,
@@ -113,6 +117,7 @@ import {
 import {
   CoinCollectibleSystem,
   HomeGarageSystem,
+  MissionLoopSystem,
   ParkPlaygroundPlaySystem,
   SCENIC_DISCOVERY_REWARD_YEN,
   StreetLifeSystem,
@@ -122,9 +127,13 @@ import {
   WalletSystem,
   findNearestSafeRoadPose,
   formatYen,
+  getCustomPaintSpec,
+  isBusVehicle,
   type CoinStatusSnapshot,
   type HomeGarageActionContext,
   type HomeGarageStatusSnapshot,
+  type MissionLoopStatusSnapshot,
+  type MissionLoopTickResult,
   type PlaygroundAudioCallbacks,
   type PlaygroundFrameInput,
   type PlaygroundStatusSnapshot,
@@ -199,6 +208,7 @@ export interface EngineStatus {
   streetLife: StreetLifeStatusSnapshot;
   playground: PlaygroundStatusSnapshot;
   homeGarage: HomeGarageStatusSnapshot;
+  missionLoop: MissionLoopStatusSnapshot;
 }
 
 export interface GameEngineHandle {
@@ -221,6 +231,19 @@ export interface GameEngineHandle {
   activateGarageSlot: (slotIndex: number) => void;
   clearGarageSlot: (slotIndex: number) => void;
   teleportToHome: () => void;
+  /** PHASE 5-LOOP1: 統合ミッション＆アンロック・カスタムペイント・マイカー呼び出し API */
+  openMissionModal: () => void;
+  closeMissionModal: () => void;
+  toggleMissionModal: () => void;
+  startDeliveryMission: (missionId: string) => void;
+  startBusMission: (missionId: string) => void;
+  startTimeAttackFromMission: () => void;
+  abortActiveMission: () => void;
+  selectOrPurchasePaint: (paintId: CustomPaintId) => void;
+  selectOrPurchaseHorn: (hornId: CustomHornId) => void;
+  previewCustomHorn: (hornId: CustomHornId) => void;
+  purchaseCarDeliveryPerk: () => void;
+  callMyGarageCar: () => void;
   triggerBicycleBell: () => void;
   triggerHorn: () => void;
   setTouchVehicleSteer: (steer: number) => void;
@@ -393,6 +416,41 @@ export function startGameEngine(
   const playgroundPlaySystem = new ParkPlaygroundPlaySystem();
   // 5-HOME1: 主人公の自宅（ベッド休憩＆ローカルセーブ）＆マイガレージ（愛車4スロット保管・展示1台）
   const homeGarageSystem = new HomeGarageSystem();
+  // 5-LOOP1: 統合ミッション（配達・バス運行・タイムアタック報酬連携）＆アンロック／カスタムペイント／シティランク
+  const savedProgression = homeGarageSystem.getInitialSavedProgression();
+  if (savedProgression) {
+    walletSystem.syncFromSave(savedProgression.walletBalance);
+    timeAttackSystem.syncSavedRecords(
+      savedProgression.bestTimeAttackMs,
+      savedProgression.timeAttackClears,
+    );
+  }
+  const initialTaStatus = timeAttackSystem.getStatus();
+  const missionLoopSystem = new MissionLoopSystem(
+    scene,
+    collisionWorld,
+    savedProgression ?? {
+      walletBalance: walletSystem.getBalance(),
+      totalEarnedYen: 0,
+      deliveryClears: 0,
+      busClears: 0,
+      timeAttackClears: initialTaStatus.clearCount,
+      bestTimeAttackMs: initialTaStatus.bestTimeMs,
+      unlockedItemIds: [],
+      selectedPaintId: 'default',
+      selectedHornId: 'standard',
+    },
+    walletSystem.getBalance(),
+  );
+  homeGarageSystem.setProgressionProvider(() =>
+    missionLoopSystem.exportProgression(walletSystem.getBalance()),
+  );
+  const missionTickScratch: MissionLoopTickResult = {
+    stateChanged: false,
+    event: 'none',
+    rewardYen: 0,
+    rankedUp: false,
+  };
   const homeUpdateScratch: PlayerHomeUpdateResult = {
     isInsideHome: false,
     isInsideGarage: false,
@@ -673,6 +731,7 @@ export function startGameEngine(
       streetLife: streetLifeSystem.getStatus(),
       playground: playgroundPlaySystem.getStatus(),
       homeGarage: homeGarageSystem.getStatus(),
+      missionLoop: missionLoopSystem.getStatus(),
     });
   };
 
@@ -994,6 +1053,15 @@ export function startGameEngine(
           vc,
           weatherController?.getRainAmount() ?? 0,
         );
+        // 5-LOOP1: 選択中の愛車カスタムペイントを対応個人車両（非バス）へ自動適用
+        if (!isBusVehicle(vc) && vc.hasPaintableBody()) {
+          const paintSpec = getCustomPaintSpec(
+            missionLoopSystem.getSelectedPaintId(),
+          );
+          if (paintSpec !== null) {
+            vc.setCustomPaint(paintSpec, weatherController?.getRainAmount() ?? 0);
+          }
+        }
         vehicleControllers.push(vc);
         drivableObstaclesPool.push({
           id: vehicleConfig.id,
@@ -1140,6 +1208,12 @@ export function startGameEngine(
       // エッジケース保護: 入力クリア・自宅モーダル閉鎖・タイムアタック中断・車両発火鎮火＆完全停止・既存バナー消去
       inputManager.clearAllInputs();
       homeGarageSystem.closeModal();
+      // 5-LOOP1: 逮捕連行中はミッションメニュー閉鎖＆進行中ミッションを安全中断
+      missionLoopSystem.closeModal();
+      missionLoopSystem.abortActiveMission(
+        false,
+        '逮捕されたため進行中ミッションを中断しました',
+      );
       if (playgroundPlaySystem.isPlaying()) {
         playgroundPlaySystem.forceExit(playerController, collisionWorld);
       }
@@ -1281,6 +1355,127 @@ export function startGameEngine(
     onDismountForGarage: dismountPlayerForGarage,
     onPlaySaveChime: () => soundManager.playSaveChime(),
   });
+
+  /** PHASE 5-LOOP1: 選択中カスタムペイントを対応個人車両（非バス・ボディ塗装マテリアル保有車）へ一括適用（イベント時のみ） */
+  const applySelectedPaintToAllPersonalVehicles = (): void => {
+    const spec = getCustomPaintSpec(missionLoopSystem.getSelectedPaintId());
+    const rain = weatherController?.getRainAmount() ?? 0;
+    for (let i = 0; i < vehicleControllers.length; i += 1) {
+      const vc = vehicleControllers[i];
+      if (isBusVehicle(vc) || !vc.hasPaintableBody()) continue;
+      vc.setCustomPaint(spec, rain);
+    }
+  };
+
+  /** PHASE 5-LOOP1: ミッション進行・ウォレット・アンロックをローカルセーブへ即時保存（イベント時のみ） */
+  const persistMissionProgressNow = (): void => {
+    homeGarageSystem.saveProgressionImmediate(
+      timeOfDayController?.getMode() ?? 'day',
+      weatherController?.getMode() ?? 'sunny',
+      coinSystem.getStatus().totalCollected,
+    );
+  };
+
+  /** PHASE 5-LOOP1: マイカー呼び出し（既存コントローラの安全移動のみ・新規生成／二重増殖なし） */
+  const callMyGarageCarNow = (): void => {
+    if (!missionLoopSystem.hasCarDeliveryPerk()) {
+      missionLoopSystem.showToast(
+        '📲 マイカー呼び出しは未アンロックです',
+        'ミッションメニューの「アンロック・特典」から ¥2,500 で解放できます',
+        'warn',
+        3200,
+      );
+      emitStatus();
+      return;
+    }
+    if (
+      arrestCinematic?.isActive() ||
+      (policeSystem?.getWantedLevel() ?? 0) > 0 ||
+      playgroundPlaySystem.isPlaying() ||
+      streetLifeSystem.isSittingOnBench() ||
+      homeGarageSystem.isRestFadeActive()
+    ) {
+      missionLoopSystem.showToast(
+        '⚠ 今はマイカーを呼び出せません',
+        '手配中・遊具/ベンチ利用中・休憩中は呼び出しできません',
+        'warn',
+        3000,
+      );
+      emitStatus();
+      return;
+    }
+    if (controlMode === 'vehicle') {
+      missionLoopSystem.showToast(
+        '⚠ 運転中はマイカーを呼び出せません',
+        'いったん降車してから呼び出してください',
+        'warn',
+        3000,
+      );
+      emitStatus();
+      return;
+    }
+    const callable = homeGarageSystem.getCallableGarageVehicleId();
+    let target: VehicleController | null = null;
+    if (callable) {
+      for (let i = 0; i < vehicleControllers.length; i += 1) {
+        if (vehicleControllers[i].getId() === callable.vehicleId) {
+          target = vehicleControllers[i];
+          break;
+        }
+      }
+    }
+    if (!callable || !target) {
+      missionLoopSystem.showToast(
+        '🏠 マイガレージに愛車がありません',
+        '自宅ガレージに車両を保管・展示すると呼び出せるようになります',
+        'warn',
+        3400,
+      );
+      emitStatus();
+      return;
+    }
+    const refX = focusPos.x;
+    const refZ = focusPos.z;
+    const camYaw = tpsCamera.getYaw();
+    const dims = target.getDimensions();
+    let pose = findNearestSafeRoadPose(
+      refX + Math.sin(camYaw) * 9,
+      refZ + Math.cos(camYaw) * 9,
+      camYaw,
+      dims.width,
+      dims.length,
+      target.getId(),
+      collisionWorld,
+    );
+    if (Math.hypot(pose.x - refX, pose.z - refZ) < 5.5) {
+      pose = findNearestSafeRoadPose(
+        pose.x + Math.sin(pose.yaw) * 12,
+        pose.z + Math.cos(pose.yaw) * 12,
+        pose.yaw,
+        dims.width,
+        dims.length,
+        target.getId(),
+        collisionWorld,
+      );
+    }
+    const rain = weatherController?.getRainAmount() ?? 0;
+    target.setGarageStored(false);
+    target.repairAndRespawn(pose.x, pose.y, pose.z, pose.yaw, rain);
+    if (!isBusVehicle(target) && target.hasPaintableBody()) {
+      target.setCustomPaint(
+        getCustomPaintSpec(missionLoopSystem.getSelectedPaintId()),
+        rain,
+      );
+    }
+    soundManager.playVehicleRecover();
+    missionLoopSystem.showToast(
+      `🚗 ${callable.displayName} を呼び出しました！`,
+      '近くの道路に到着しています（ミニマップで位置を確認）',
+      'reward',
+      3600,
+    );
+    emitStatus();
+  };
 
   // 初期カメラ位置を中央交差点（または自宅セーブ復帰予定位置）に合わせる
   if (homeGarageSystem.hasInitialSave()) {
@@ -1431,7 +1626,9 @@ export function startGameEngine(
       }
     } else {
     const isHomeUiBlocking =
-      homeGarageSystem.isModalOpen() || homeGarageSystem.isRestFadeActive();
+      homeGarageSystem.isModalOpen() ||
+      homeGarageSystem.isRestFadeActive() ||
+      missionLoopSystem.isModalOpen();
     if (isHomeUiBlocking) {
       input.moveX = 0;
       input.moveY = 0;
@@ -1636,7 +1833,11 @@ export function startGameEngine(
       }
       if (!isBicycle && input.hornPressed) {
         // 5-F2 / 5-VEH1: 車種別クラクション（バス低音エアーホーン・スーパーカー高音等）
-        soundManager.playCarHorn(activeVehicle.getAudioProfile());
+        // 5-LOOP1: アンロック済みスペシャルホーン（個人車両のみ・バスは純正エアーホーン維持）
+        soundManager.playCarHorn(
+          activeVehicle.getAudioProfile(),
+          isBusVehicle(activeVehicle) ? 'standard' : missionLoopSystem.getSelectedHornId(),
+        );
         activeVehicle.getPosition(tempVehiclePos);
         pedestrianManager.notifyDisturbance(tempVehiclePos.x, tempVehiclePos.z, 12.5);
         if ((wildlifeSystem?.triggerDisturbance(tempVehiclePos.x, tempVehiclePos.z, 15.0) ?? 0) > 0) {
@@ -2352,7 +2553,12 @@ export function startGameEngine(
       modeOrPromptChanged = true;
     }
 
-    const taEvent = timeAttackSystem.update(dt, focusPos.x, focusPos.z);
+    let taEvent = timeAttackSystem.update(dt, focusPos.x, focusPos.z);
+    // 5-LOOP1: 配達／バス運行ミッション中は START ゲート自動通過でのタイムアタック開始を抑止（相互排他・ミッション優先）
+    if (taEvent === 'start' && missionLoopSystem.isActive()) {
+      timeAttackSystem.abort();
+      taEvent = 'none';
+    }
     if (taEvent !== 'none') {
       if (taEvent === 'start') {
         soundManager.playCheckpointPass(true);
@@ -2363,6 +2569,61 @@ export function startGameEngine(
       } else if (taEvent === 'goal') {
         soundManager.playTimeAttackGoal(false);
       }
+      // 5-LOOP1: タイムアタック完走 → ウォレット報酬・ベスト記録・シティランク連携（イベント時のみ）
+      if (taEvent === 'goal' || taEvent === 'goal_record') {
+        const taStatusNow = timeAttackSystem.getStatus();
+        if (taStatusNow.lastClearTimeMs !== null) {
+          const taReward = missionLoopSystem.recordTimeAttackClear(
+            taStatusNow.lastClearTimeMs,
+            taEvent === 'goal_record',
+            walletSystem,
+          );
+          if (taReward.rankedUp) {
+            soundManager.playUnlockPurchase();
+          }
+          persistMissionProgressNow();
+        }
+      }
+      modeOrPromptChanged = true;
+    }
+
+    // 5-LOOP1: 統合ミッション（配達・バス運行）更新（ゼロアロケーション・レイキャスト 0）
+    const missionTick = missionLoopSystem.update(
+      dt,
+      focusPos.x,
+      focusPos.z,
+      controlMode === 'vehicle',
+      activeVehicle,
+      vehicleControllers,
+      walletSystem,
+      missionTickScratch,
+    );
+    if (missionTick.event !== 'none') {
+      switch (missionTick.event) {
+        case 'bus_boarded':
+          soundManager.playMissionStart();
+          break;
+        case 'delivery_checkpoint':
+          soundManager.playCheckpointPass(false);
+          break;
+        case 'bus_stop_complete':
+          soundManager.playBusStopChime();
+          break;
+        case 'delivery_complete':
+        case 'bus_complete':
+          soundManager.playTimeAttackGoal(missionTick.rankedUp);
+          break;
+        case 'mission_timeout':
+          soundManager.playPedestrianAlert();
+          break;
+        default:
+          break;
+      }
+      if (missionTick.rewardYen > 0 || missionTick.event === 'mission_timeout') {
+        persistMissionProgressNow();
+      }
+      modeOrPromptChanged = true;
+    } else if (missionTick.stateChanged) {
       modeOrPromptChanged = true;
     }
     } // end if (!isArrestCinematicActive)
@@ -2546,7 +2807,9 @@ export function startGameEngine(
         ? 33
         : timeAttackSystem.isRunning()
           ? 75
-          : controlMode === 'vehicle' || (policeSystem?.getWantedLevel() ?? 0) > 0
+          : controlMode === 'vehicle' ||
+              (policeSystem?.getWantedLevel() ?? 0) > 0 ||
+              missionLoopSystem.isActive()
             ? 100
             : 250;
     if (modeOrPromptChanged || now - lastHudUpdateTime >= hudInterval) {
@@ -2559,6 +2822,58 @@ export function startGameEngine(
 
   const minimapTrafficScratch: TrafficObstacle[] = [];
   const minimapPosScratch = new THREE.Vector3();
+
+  /** PHASE 5-LOOP1: タイムアタック再挑戦（START へワープ）。配達／バス運行ミッションとは相互排他 */
+  const retryTimeAttackNow = (): void => {
+    if (arrestCinematic?.isActive()) return;
+    missionLoopSystem.abortForTimeAttack();
+    missionLoopSystem.closeModal();
+    if (playgroundPlaySystem.isPlaying()) {
+      playgroundPlaySystem.forceExit(playerController, collisionWorld);
+    }
+    timeAttackSystem.resetForRetry();
+    if (controlMode === 'vehicle' && activeVehicle) {
+      const dims = activeVehicle.getDimensions();
+      const ignoreId = activeVehicle.getId();
+      let targetX: number = TIME_ATTACK_RETRY_POSE.x;
+      let targetZ: number = TIME_ATTACK_RETRY_POSE.z;
+      const clearRadius = Math.max(1.4, Math.max(dims.width, dims.length) * 0.45);
+      const offsets: readonly number[] = [0, -6, 4, -12];
+      for (const dz of offsets) {
+        if (collisionWorld.isPointClear(targetX, targetZ + dz, clearRadius, ignoreId)) {
+          targetZ = targetZ + dz;
+          break;
+        }
+      }
+      const groundY = Math.max(0, collisionWorld.getGroundHeight(targetX, targetZ));
+      activeVehicle.repairAndRespawn(
+        targetX,
+        groundY,
+        targetZ,
+        TIME_ATTACK_RETRY_POSE.yaw,
+        weatherController?.getRainAmount() ?? 0,
+      );
+      tpsCamera.alignBehind(TIME_ATTACK_RETRY_POSE.yaw);
+    } else if (playerController) {
+      const groundY = Math.max(
+        0,
+        collisionWorld.getGroundHeight(
+          TIME_ATTACK_RETRY_POSE.x,
+          TIME_ATTACK_RETRY_POSE.z,
+        ),
+      );
+      playerController.teleportTo(
+        TIME_ATTACK_RETRY_POSE.x,
+        groundY,
+        TIME_ATTACK_RETRY_POSE.z,
+        TIME_ATTACK_RETRY_POSE.yaw,
+      );
+      playerController.getPosition(playerPos);
+      tpsCamera.alignBehind(TIME_ATTACK_RETRY_POSE.yaw);
+    }
+    soundManager.playVehicleRecover();
+    emitStatus();
+  };
 
   return {
     setTouchMove: (x: number, y: number) => {
@@ -2635,6 +2950,11 @@ export function startGameEngine(
     },
     resetHomeSaveData: () => {
       homeGarageSystem.resetAllSaveData(buildHomeGarageActionContext());
+      // 5-LOOP1: 所持金・タイムアタック記録・ミッション戦績・アンロック・カスタムペイントも初期化
+      walletSystem.resetToInitial();
+      timeAttackSystem.resetSavedRecords();
+      missionLoopSystem.resetProgression(walletSystem.getBalance());
+      applySelectedPaintToAllPersonalVehicles();
       emitStatus();
     },
     storeGarageVehicleInSlot: (slotIndex: number | null) => {
@@ -2699,6 +3019,99 @@ export function startGameEngine(
       );
       emitStatus();
     },
+    openMissionModal: () => {
+      if (arrestCinematic?.isActive()) return;
+      homeGarageSystem.closeModal();
+      missionLoopSystem.openModal();
+      inputManager.clearAllInputs();
+      emitStatus();
+    },
+    closeMissionModal: () => {
+      missionLoopSystem.closeModal();
+      emitStatus();
+    },
+    toggleMissionModal: () => {
+      if (arrestCinematic?.isActive()) return;
+      if (missionLoopSystem.toggleModal()) {
+        homeGarageSystem.closeModal();
+        inputManager.clearAllInputs();
+      }
+      emitStatus();
+    },
+    startDeliveryMission: (missionId: string) => {
+      if (arrestCinematic?.isActive()) return;
+      // 相互排他: 走行中タイムアタックは中断してから配達開始
+      if (timeAttackSystem.isRunning()) {
+        timeAttackSystem.abort();
+      }
+      timeAttackSystem.dismissResult();
+      if (missionLoopSystem.startDeliveryMission(missionId)) {
+        soundManager.playMissionStart();
+        inputManager.clearAllInputs();
+      }
+      emitStatus();
+    },
+    startBusMission: (missionId: string) => {
+      if (arrestCinematic?.isActive()) return;
+      if (timeAttackSystem.isRunning()) {
+        timeAttackSystem.abort();
+      }
+      timeAttackSystem.dismissResult();
+      if (
+        missionLoopSystem.startBusMission(
+          missionId,
+          controlMode === 'vehicle' ? activeVehicle : null,
+          vehicleControllers,
+          focusPos.x,
+          focusPos.z,
+        )
+      ) {
+        soundManager.playMissionStart();
+        inputManager.clearAllInputs();
+      }
+      emitStatus();
+    },
+    startTimeAttackFromMission: () => {
+      retryTimeAttackNow();
+    },
+    abortActiveMission: () => {
+      if (missionLoopSystem.abortActiveMission(false)) {
+        persistMissionProgressNow();
+      }
+      emitStatus();
+    },
+    selectOrPurchasePaint: (paintId: CustomPaintId) => {
+      const res = missionLoopSystem.selectOrPurchasePaint(paintId, walletSystem);
+      if (res.ok) {
+        applySelectedPaintToAllPersonalVehicles();
+        if (res.purchased) soundManager.playUnlockPurchase();
+        persistMissionProgressNow();
+      }
+      emitStatus();
+    },
+    selectOrPurchaseHorn: (hornId: CustomHornId) => {
+      const res = missionLoopSystem.selectOrPurchaseHorn(hornId, walletSystem);
+      if (res.ok) {
+        if (res.purchased) soundManager.playUnlockPurchase();
+        soundManager.playCarHorn(false, hornId);
+        persistMissionProgressNow();
+      }
+      emitStatus();
+    },
+    previewCustomHorn: (hornId: CustomHornId) => {
+      soundManager.playCarHorn(false, hornId);
+    },
+    purchaseCarDeliveryPerk: () => {
+      const already = missionLoopSystem.hasCarDeliveryPerk();
+      if (missionLoopSystem.purchaseCarDeliveryPerk(walletSystem) && !already) {
+        soundManager.playUnlockPurchase();
+        persistMissionProgressNow();
+      }
+      emitStatus();
+    },
+    callMyGarageCar: () => {
+      callMyGarageCarNow();
+    },
     triggerHorn: () => {
       inputManager.triggerHorn();
     },
@@ -2750,51 +3163,7 @@ export function startGameEngine(
       emitStatus();
     },
     retryTimeAttack: () => {
-      if (playgroundPlaySystem.isPlaying()) {
-        playgroundPlaySystem.forceExit(playerController, collisionWorld);
-      }
-      timeAttackSystem.resetForRetry();
-      if (controlMode === 'vehicle' && activeVehicle) {
-        const dims = activeVehicle.getDimensions();
-        const ignoreId = activeVehicle.getId();
-        let targetX: number = TIME_ATTACK_RETRY_POSE.x;
-        let targetZ: number = TIME_ATTACK_RETRY_POSE.z;
-        const clearRadius = Math.max(1.4, Math.max(dims.width, dims.length) * 0.45);
-        const offsets: readonly number[] = [0, -6, 4, -12];
-        for (const dz of offsets) {
-          if (collisionWorld.isPointClear(targetX, targetZ + dz, clearRadius, ignoreId)) {
-            targetZ = targetZ + dz;
-            break;
-          }
-        }
-        const groundY = Math.max(0, collisionWorld.getGroundHeight(targetX, targetZ));
-        activeVehicle.repairAndRespawn(
-          targetX,
-          groundY,
-          targetZ,
-          TIME_ATTACK_RETRY_POSE.yaw,
-          weatherController?.getRainAmount() ?? 0,
-        );
-        tpsCamera.alignBehind(TIME_ATTACK_RETRY_POSE.yaw);
-      } else if (playerController) {
-        const groundY = Math.max(
-          0,
-          collisionWorld.getGroundHeight(
-            TIME_ATTACK_RETRY_POSE.x,
-            TIME_ATTACK_RETRY_POSE.z,
-          ),
-        );
-        playerController.teleportTo(
-          TIME_ATTACK_RETRY_POSE.x,
-          groundY,
-          TIME_ATTACK_RETRY_POSE.z,
-          TIME_ATTACK_RETRY_POSE.yaw,
-        );
-        playerController.getPosition(playerPos);
-        tpsCamera.alignBehind(TIME_ATTACK_RETRY_POSE.yaw);
-      }
-      soundManager.playVehicleRecover();
-      emitStatus();
+      retryTimeAttackNow();
     },
     dismissTimeAttackResult: () => {
       timeAttackSystem.dismissResult();
@@ -2900,6 +3269,8 @@ export function startGameEngine(
       out.coinCount = coinSystem.fillMinimapCoins(out.coins, out.coins.length);
       out.timeAttackActive = timeAttackSystem.isRunning();
       timeAttackSystem.fillMinimapTarget(out.targetGate);
+      // 5-LOOP1: ミッション目的地ピン（ゼロアロケーション参照書き込み）
+      missionLoopSystem.fillMinimapTarget(out.missionTarget);
       out.westNewTownBuildings = westNewTown.getMinimapBuildings();
       out.eastJapanStreetBuildings = eastJapanStreet.getMinimapBuildings();
       out.japaneseLandmarkBuildings = japaneseLandmarks.getMinimapBuildings();
@@ -2935,6 +3306,7 @@ export function startGameEngine(
       damageEffects.dispose();
       coinSystem.dispose();
       timeAttackSystem.dispose();
+      missionLoopSystem.dispose();
       arrestCinematic?.dispose();
       arrestCinematic = null;
       policeSystem?.dispose();

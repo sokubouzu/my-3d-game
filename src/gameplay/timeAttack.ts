@@ -492,6 +492,41 @@ export class TimeAttackSystem {
     this.applyActiveGateVisual();
   }
 
+  /** PHASE 5-LOOP1: my3dgame.save.v1 とタイムアタック記録（ベストタイム・クリア回数）を同期する */
+  public syncSavedRecords(bestTimeMs: number | null, clearCount: number): void {
+    if (
+      bestTimeMs !== null &&
+      Number.isFinite(bestTimeMs) &&
+      bestTimeMs > 0 &&
+      (this.bestTimeMs === null || bestTimeMs < this.bestTimeMs)
+    ) {
+      this.bestTimeMs = Math.round(bestTimeMs);
+      saveNumber(STORAGE_KEY_BEST_TIME, this.bestTimeMs);
+    }
+    if (Number.isFinite(clearCount) && clearCount > this.clearCount) {
+      this.clearCount = Math.floor(clearCount);
+      saveNumber(STORAGE_KEY_CLEAR_COUNT, this.clearCount);
+    }
+  }
+
+  /** PHASE 5-LOOP1: セーブ初期化時にタイムアタックの記録をリセットする */
+  public resetSavedRecords(): void {
+    this.mode = 'idle';
+    this.currentGateIndex = 0;
+    this.elapsedMs = 0;
+    this.lastClearTimeMs = null;
+    this.bestTimeMs = null;
+    this.clearCount = 0;
+    this.isNewRecord = false;
+    try {
+      window.localStorage.removeItem(STORAGE_KEY_BEST_TIME);
+      window.localStorage.removeItem(STORAGE_KEY_CLEAR_COUNT);
+    } catch {
+      // ignore
+    }
+    this.applyActiveGateVisual();
+  }
+
   /** ミニマップ用に現在目標ゲートの座標と種別を書き込む（ゼロアロケーション） */
   public fillMinimapTarget(out: TimeAttackMinimapTarget): void {
     const gate = this.getActiveGateDef();

@@ -263,6 +263,25 @@ export class VehicleController {
     return this.vehicle.damageVisuals.getHeadlightSpotMultiplier();
   }
 
+  /** PHASE 5-LOOP1: 車体ボディのカスタムペイント対応可否（窓・タイヤ・ライト・単一アトラス二輪・バスは安全除外） */
+  public hasPaintableBody(): boolean {
+    return this.vehicle.damageVisuals.hasPaintableBody();
+  }
+
+  /** PHASE 5-LOOP1: 解放済み愛車カスタムペイントを車体ボディマテリアルのみへ安全に適用／純正復元 */
+  public setCustomPaint(
+    spec: { colorHex: number; roughness: number; metalness: number } | null,
+    rainAmount = 0,
+  ): boolean {
+    return this.vehicle.damageVisuals.setCustomPaint(
+      spec,
+      this.hp / 100,
+      this.damageState === 'burning',
+      this.damageState === 'wrecked',
+      rainAmount,
+    );
+  }
+
   public getHp(): number {
     return this.hp;
   }

@@ -13,9 +13,14 @@ import {
 import { WANTED_LEVEL_LABELS } from './police';
 import { DebugHud } from './ui/DebugHud';
 import { HomeGarageModal } from './ui/HomeGarageModal';
+import { MissionLoopModal } from './ui/MissionLoopModal';
 import { Minimap, type MinimapSnapshot } from './ui/Minimap';
 import { TouchControls } from './ui/TouchControls';
-import type { HomeSpawnPreference } from './systems/saveSystem';
+import type {
+  CustomHornId,
+  CustomPaintId,
+  HomeSpawnPreference,
+} from './systems/saveSystem';
 import { TIME_OF_DAY_LABELS, type TimeOfDayMode } from './world/timeOfDay';
 import { WEATHER_LABELS } from './world/weather';
 
@@ -184,6 +189,39 @@ const INITIAL_STATUS: EngineStatus = {
     toastSubText: null,
     toastTone: 'save',
   },
+  missionLoop: {
+    modalOpen: false,
+    activeMissionKind: 'none',
+    activeMissionId: null,
+    activeMissionTitle: '',
+    nextDestinationLabel: '',
+    currentStepIndex: 0,
+    totalSteps: 0,
+    remainingSec: 0,
+    awaitingBusBoard: false,
+    busStopProgress01: 0,
+    inBusStopZone: false,
+    distanceToTargetMeters: 0,
+    deliveryClears: 0,
+    busClears: 0,
+    timeAttackClears: 0,
+    totalClears: 0,
+    totalEarnedYen: 0,
+    bestTimeAttackMs: null,
+    cityRankLevel: 1,
+    cityRankTitle: '',
+    cityRankBadge: '',
+    nextRankTitle: null,
+    nextRankProgress01: 0,
+    unlockedItemIds: [],
+    selectedPaintId: 'default',
+    selectedHornId: 'standard',
+    hasCarDeliveryPerk: false,
+    achievements: [],
+    toastMessage: null,
+    toastSubText: null,
+    toastTone: 'mission',
+  },
 };
 
 export function App() {
@@ -347,9 +385,68 @@ export function App() {
     engineRef.current?.teleportToHome();
   }, []);
 
+  // PHASE 5-LOOP1: 統合ミッション＆アンロック／カスタムペイント／マイカー呼び出し
+  const handleOpenMissionModal = useCallback(() => {
+    engineRef.current?.openMissionModal();
+  }, []);
+  const handleCloseMissionModal = useCallback(() => {
+    engineRef.current?.closeMissionModal();
+  }, []);
+  const handleStartDelivery = useCallback((missionId: string) => {
+    engineRef.current?.startDeliveryMission(missionId);
+  }, []);
+  const handleStartBus = useCallback((missionId: string) => {
+    engineRef.current?.startBusMission(missionId);
+  }, []);
+  const handleStartTimeAttackFromMission = useCallback(() => {
+    engineRef.current?.startTimeAttackFromMission();
+  }, []);
+  const handleAbortActiveMission = useCallback(() => {
+    engineRef.current?.abortActiveMission();
+  }, []);
+  const handleSelectOrBuyPaint = useCallback((paintId: CustomPaintId) => {
+    engineRef.current?.selectOrPurchasePaint(paintId);
+  }, []);
+  const handleSelectOrBuyHorn = useCallback((hornId: CustomHornId) => {
+    engineRef.current?.selectOrPurchaseHorn(hornId);
+  }, []);
+  const handlePreviewHorn = useCallback((hornId: CustomHornId) => {
+    engineRef.current?.previewCustomHorn(hornId);
+  }, []);
+  const handleBuyCarDeliveryPerk = useCallback(() => {
+    engineRef.current?.purchaseCarDeliveryPerk();
+  }, []);
+  const handleCallMyCar = useCallback(() => {
+    engineRef.current?.callMyGarageCar();
+  }, []);
+
   const arrestCinematic = status.arrestCinematic;
   const isCinematicActive = arrestCinematic.active;
   const canSkipArrestResult = arrestCinematic.canSkipResult;
+  const homeModalOpen = status.homeGarage.activeModal !== 'none';
+
+  // 5-LOOP1: PC の J キーでミッションメニュー開閉（連打リピート・テキスト入力中・連行演出中・自宅モーダル中は無視）
+  useEffect(() => {
+    if (isCinematicActive || homeModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'KeyJ' || e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      engineRef.current?.toggleMissionModal();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isCinematicActive, homeModalOpen]);
 
   // 5-C2: 罰金リザルト表示中は PC の Space / Enter でも即座に街復帰できる
   useEffect(() => {
@@ -537,6 +634,96 @@ export function App() {
           <div className="street-life-toast-main">{status.homeGarage.toastMessage}</div>
           {status.homeGarage.toastSubText && (
             <div className="street-life-toast-sub">{status.homeGarage.toastSubText}</div>
+          )}
+        </div>
+      )}
+
+      {/* 5-LOOP1: ミッション進行バナー（ミッション中のみ画面上部中央へコンパクト表示） */}
+      {status.missionLoop.activeMissionKind !== 'none' && (
+        <div
+          className={`mission-progress-banner is-kind-${status.missionLoop.activeMissionKind}${
+            hasTopAlertBanner ? ' is-stacked' : ''
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="mission-banner-row">
+            <span className="mission-banner-badge">
+              {status.missionLoop.activeMissionKind === 'delivery' ? '📦 配達' : '🚌 バス'}
+            </span>
+            <span className="mission-banner-title">
+              {status.missionLoop.activeMissionTitle}
+            </span>
+            <span className="mission-banner-step">
+              {status.missionLoop.awaitingBusBoard
+                ? '乗車待ち'
+                : `${Math.min(status.missionLoop.currentStepIndex + 1, Math.max(1, status.missionLoop.totalSteps))}/${status.missionLoop.totalSteps}`}
+            </span>
+            <span
+              className={`mission-banner-timer${
+                status.missionLoop.remainingSec <= 20 ? ' is-urgent' : ''
+              }`}
+            >
+              ⏱ {Math.max(0, Math.ceil(status.missionLoop.remainingSec))}s
+            </span>
+            <button
+              type="button"
+              className="mission-banner-abort-btn"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={handleAbortActiveMission}
+              title="進行中のミッションを中断"
+            >
+              中断
+            </button>
+          </div>
+          <div className="mission-banner-sub">
+            <span className="mission-banner-dest">
+              {status.missionLoop.awaitingBusBoard ? '🚌 目標：' : '📍 次：'}
+              <strong>{status.missionLoop.nextDestinationLabel}</strong>
+            </span>
+            <span className="mission-banner-dist">
+              あと {Math.max(0, Math.round(status.missionLoop.distanceToTargetMeters))}m
+            </span>
+          </div>
+          {status.missionLoop.activeMissionKind === 'bus' &&
+            !status.missionLoop.awaitingBusBoard &&
+            status.missionLoop.inBusStopZone && (
+              <div className="mission-bus-gauge-wrap">
+                <span className="mission-bus-gauge-label">
+                  {status.missionLoop.busStopProgress01 > 0.02
+                    ? '乗降中…停車維持'
+                    : 'バス停内：減速して停車'}
+                </span>
+                <div className="mission-bus-gauge-track">
+                  <div
+                    className="mission-bus-gauge-fill"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, Math.round(status.missionLoop.busStopProgress01 * 100)))}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+        </div>
+      )}
+
+      {/* 5-LOOP1: ミッション報酬・ランクアップ・アンロック・マイカー召喚トースト */}
+      {status.missionLoop.toastMessage && (
+        <div
+          className={`mission-toast is-tone-${status.missionLoop.toastTone}${
+            hasTopAlertBanner ||
+            streetLife.toastMessage !== null ||
+            status.homeGarage.toastMessage !== null ||
+            status.missionLoop.activeMissionKind !== 'none'
+              ? ' is-stacked'
+              : ''
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="street-life-toast-main">{status.missionLoop.toastMessage}</div>
+          {status.missionLoop.toastSubText && (
+            <div className="street-life-toast-sub">{status.missionLoop.toastSubText}</div>
           )}
         </div>
       )}
@@ -954,6 +1141,25 @@ export function App() {
         <span aria-hidden="true">🏠</span>
         <span>自宅</span>
       </button>
+      {/* 5-LOOP1: ミッション＆アンロックメニュー（PC: J キー） */}
+      {!isCinematicActive && (
+        <button
+          type="button"
+          className={`mission-menu-btn${
+            status.missionLoop.activeMissionKind !== 'none' ? ' is-running' : ''
+          }`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={handleOpenMissionModal}
+          aria-label="ミッション・アンロックメニューを開く"
+          title="ミッション＆アンロック（J）"
+        >
+          <span aria-hidden="true">📋</span>
+          <span>ミッション</span>
+          {status.missionLoop.activeMissionKind !== 'none' && (
+            <span className="mission-menu-dot" aria-hidden="true" />
+          )}
+        </button>
+      )}
       <Minimap getSnapshot={handleGetMinimapSnapshot} />
 
       {/* 5-C1: 画面右上（ミニマップ直下・pointer-events:none で右側スワイプ操作を一切阻害しない）所持金＆手配レベル HUD */}
@@ -1152,11 +1358,13 @@ export function App() {
           )}
         </>
       )}
-      {/* 5-HOME1: ベッド休憩・セーブ＆マイガレージ管理モーダル */}
+      {/* 5-HOME1 / 5-LOOP1: ベッド休憩・セーブ＆マイガレージ管理モーダル */}
       {!isCinematicActive && (
         <HomeGarageModal
           homeGarage={status.homeGarage}
           currentTimeOfDay={status.timeOfDay}
+          unlockedItemIds={status.missionLoop.unlockedItemIds}
+          selectedPaintId={status.missionLoop.selectedPaintId}
           onClose={handleCloseHomeGarageModal}
           onRestToTime={handleRestAtHomeBed}
           onSaveNow={handleSaveGameAtHome}
@@ -1165,6 +1373,31 @@ export function App() {
           onStoreVehicleInSlot={handleStoreGarageVehicleInSlot}
           onActivateGarageSlot={handleActivateGarageSlot}
           onClearGarageSlot={handleClearGarageSlot}
+          onSelectPaint={handleSelectOrBuyPaint}
+        />
+      )}
+      {/* 5-LOOP1: 統合ミッション受注・アンロック＆特典・戦績＆シティランクモーダル */}
+      {!isCinematicActive && (
+        <MissionLoopModal
+          mission={status.missionLoop}
+          timeAttack={status.timeAttack}
+          walletBalance={status.wallet.balance}
+          garageStoredCount={status.homeGarage.storedCount}
+          activeGarageCarName={
+            (status.homeGarage.activeSlotIndex !== null
+              ? status.homeGarage.slots[status.homeGarage.activeSlotIndex]?.displayName
+              : status.homeGarage.slots.find((s) => s.occupied)?.displayName) ?? null
+          }
+          onClose={handleCloseMissionModal}
+          onStartDelivery={handleStartDelivery}
+          onStartBus={handleStartBus}
+          onStartTimeAttack={handleStartTimeAttackFromMission}
+          onAbortMission={handleAbortActiveMission}
+          onSelectOrBuyPaint={handleSelectOrBuyPaint}
+          onSelectOrBuyHorn={handleSelectOrBuyHorn}
+          onPreviewHorn={handlePreviewHorn}
+          onBuyCarDeliveryPerk={handleBuyCarDeliveryPerk}
+          onCallMyCar={handleCallMyCar}
         />
       )}
       {/* 5-HOME1: ベッド休憩時の軽量CSS暗転フェード */}
@@ -1176,7 +1409,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-HOME1
+        BUILD: 5-LOOP1
       </div>
     </div>
   );

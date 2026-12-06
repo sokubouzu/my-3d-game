@@ -128,6 +128,26 @@ export class WalletSystem {
     };
   }
 
+  /** PHASE 5-LOOP1: ローカルセーブ復元時に残高を同期する */
+  public syncFromSave(savedBalance: number): void {
+    const safe = Math.max(0, Math.floor(Number.isFinite(savedBalance) ? savedBalance : INITIAL_STARTER_BALANCE));
+    this.balance = safe;
+    saveBalance(this.balance);
+  }
+
+  /** PHASE 5-LOOP1: セーブ初期化時に所持金を初期値（¥1,000）へリセットする */
+  public resetToInitial(): void {
+    this.balance = INITIAL_STARTER_BALANCE;
+    this.lastDelta = 0;
+    this.lastDeltaTimeMs = 0;
+    try {
+      window.localStorage.removeItem(STORAGE_KEY_WALLET_BALANCE);
+    } catch {
+      // ignore
+    }
+    saveBalance(this.balance);
+  }
+
   public getStatus(): WalletStatusSnapshot {
     return {
       balance: this.balance,

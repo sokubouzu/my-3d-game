@@ -1,11 +1,20 @@
 import { useEffect, useState, type SyntheticEvent } from 'react';
-import type { HomeGarageStatusSnapshot } from '../gameplay';
-import type { HomeSpawnPreference } from '../systems/saveSystem';
+import {
+  CUSTOM_PAINT_CATALOG,
+  type HomeGarageStatusSnapshot,
+} from '../gameplay';
+import type {
+  CustomPaintId,
+  HomeSpawnPreference,
+} from '../systems/saveSystem';
 import type { TimeOfDayMode } from '../world/timeOfDay';
 
 export interface HomeGarageModalProps {
   homeGarage: HomeGarageStatusSnapshot;
   currentTimeOfDay: TimeOfDayMode;
+  unlockedItemIds: readonly string[];
+  selectedPaintId: CustomPaintId;
+  onSelectPaint: (paintId: CustomPaintId) => void;
   onClose: () => void;
   onRestToTime: (mode: TimeOfDayMode, label: string) => void;
   onSaveNow: () => void;
@@ -50,6 +59,9 @@ function vehicleTypeEmoji(type: 'car' | 'bike' | 'bicycle' | null): string {
 export function HomeGarageModal({
   homeGarage,
   currentTimeOfDay,
+  unlockedItemIds,
+  selectedPaintId,
+  onSelectPaint,
   onClose,
   onRestToTime,
   onSaveNow,
@@ -357,6 +369,41 @@ export function HomeGarageModal({
                   </div>
                 );
               })}
+            </div>
+
+            <div className="home-garage-paint-strip">
+              <span className="home-garage-paint-label">🎨 愛車ペイント</span>
+              <div className="home-garage-paint-chips">
+                {CUSTOM_PAINT_CATALOG.map((p) => {
+                  const unlocked =
+                    p.unlockItemId === null ||
+                    unlockedItemIds.includes(p.unlockItemId);
+                  const active = selectedPaintId === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`home-garage-paint-chip${active ? ' is-active' : ''}${
+                        unlocked ? '' : ' is-locked'
+                      }`}
+                      disabled={!unlocked}
+                      title={
+                        unlocked
+                          ? p.name
+                          : `${p.name}（ミッション画面で解放可能）`
+                      }
+                      onClick={() => onSelectPaint(p.id)}
+                    >
+                      <span
+                        className="home-garage-paint-dot"
+                        style={{ backgroundColor: p.swatchHex }}
+                        aria-hidden="true"
+                      />
+                      <span>{p.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="home-modal-footer">

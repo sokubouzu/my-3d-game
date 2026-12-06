@@ -1105,8 +1105,12 @@ export class SoundManager {
    * - classic: 温かみのあるクラシックデュアルホーン (330Hz + 415Hz)
    * - bike: 単音ホーン (485Hz)
    * - standard: 日本車標準デュアルホーン (400Hz + 505Hz)
+   * - PHASE 5-LOOP1: アンロック済みカスタムホーン（sports / retro / melody）切替に対応（イベント時ワンショット）
    */
-  public playCarHorn(profileOrIsBike: VehicleAudioProfile | boolean = false): void {
+  public playCarHorn(
+    profileOrIsBike: VehicleAudioProfile | boolean = false,
+    customHorn: 'standard' | 'sports' | 'retro' | 'melody' = 'standard',
+  ): void {
     if (
       !this.ctx ||
       this.ctx.state !== 'running' ||
@@ -1126,6 +1130,32 @@ export class SoundManager {
     const now = ctx.currentTime;
     const master = this.masterGain;
 
+    // PHASE 5-LOOP1: メロディファンファーレホーン（軽快な3音ワンショット）
+    if (customHorn === 'melody') {
+      const notes = [523.25, 659.25, 783.99];
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1250, now);
+      filter.Q.setValueAtTime(1.1, now);
+      filter.connect(master);
+      for (let i = 0; i < notes.length; i += 1) {
+        const start = now + i * 0.085;
+        const len = i === notes.length - 1 ? 0.2 : 0.078;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, start);
+        g.gain.linearRampToValueAtTime(0.22, start + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, start + len);
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(notes[i], start);
+        osc.connect(g);
+        g.connect(filter);
+        osc.start(start);
+        osc.stop(start + len + 0.02);
+      }
+      return;
+    }
+
     const profile: VehicleAudioProfile =
       typeof profileOrIsBike === 'boolean'
         ? profileOrIsBike
@@ -1139,7 +1169,18 @@ export class SoundManager {
     let peakGain: number;
     let oscType: OscillatorType = 'sawtooth';
 
-    if (profile === 'bus') {
+    if (customHorn === 'sports') {
+      freqs = [554.37, 698.46];
+      dur = 0.24;
+      bandpassHz = 1480;
+      peakGain = 0.24;
+    } else if (customHorn === 'retro') {
+      freqs = [293.66, 369.99];
+      dur = 0.34;
+      bandpassHz = 760;
+      peakGain = 0.25;
+      oscType = 'triangle';
+    } else if (profile === 'bus') {
       freqs = [220, 277.2];
       dur = 0.38;
       bandpassHz = 560;
@@ -1189,6 +1230,64 @@ export class SoundManager {
       osc.start(now);
       osc.stop(now + dur + 0.02);
     }
+  }
+
+  /** PHASE 5-LOOP1: 路線バス乗降完了時のドアベル風2音チャイム（ピンポーン、ワンショット） */
+  public playBusStopChime(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    this.scheduleTone(ctx, 'sine', 659.25, now, 0.22, 0.2);
+    this.scheduleTone(ctx, 'triangle', 1318.51, now, 0.14, 0.07);
+    this.scheduleTone(ctx, 'sine', 523.25, now + 0.19, 0.34, 0.22);
+    this.scheduleTone(ctx, 'triangle', 1046.5, now + 0.19, 0.22, 0.08);
+  }
+
+  /** PHASE 5-LOOP1: ミッション受注・開始時の軽快な開始音（ワンショット） */
+  public playMissionStart(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    this.scheduleTone(ctx, 'triangle', 440, now, 0.09, 0.2);
+    this.scheduleTone(ctx, 'triangle', 554.37, now + 0.065, 0.09, 0.22);
+    this.scheduleTone(ctx, 'sine', 659.25, now + 0.13, 0.22, 0.24);
+  }
+
+  /** PHASE 5-LOOP1: ショップアンロック購入・カラー適用時の心地よいチャイム（ワンショット） */
+  public playUnlockPurchase(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    this.scheduleTone(ctx, 'triangle', 587.33, now, 0.09, 0.22);
+    this.scheduleTone(ctx, 'triangle', 880.0, now + 0.075, 0.11, 0.24);
+    this.scheduleTone(ctx, 'sine', 1174.66, now + 0.15, 0.32, 0.24);
   }
 
   /**
