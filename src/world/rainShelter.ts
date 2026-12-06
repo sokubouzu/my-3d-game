@@ -27,6 +27,10 @@ const SHELTER_RECTS: readonly RoofRect[] = [
   { minX: 25.2, maxX: 27.7, minZ: 109.7, maxZ: 115.3 },
   // 外周西道路沿い ガソリンスタンド キャノピー (-101, -76, yaw=PI, 給油ドライブイン屋根下)
   { minX: -112.5, maxX: -96.5, minZ: -84.5, maxZ: -67.5 },
+  // PHASE 5-HOME1: 主人公の自宅1F室内＆玄関庇＆マイガレージ屋根下
+  { minX: -45.7, maxX: -32.3, minZ: -27.7, maxZ: -17.9 },
+  { minX: -41.7, maxX: -37.5, minZ: -18.2, maxZ: -16.3 },
+  { minX: -52.1, maxX: -45.5, minZ: -27.7, maxZ: -18.7 },
 ];
 
 const SHELTER_CIRCLES: readonly RoofCircle[] = [

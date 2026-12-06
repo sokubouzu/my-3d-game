@@ -34,7 +34,7 @@ export function DebugHud({ status }: DebugHudProps) {
 
       {expanded && (
         <div className="hud-details">
-          <div className="hud-title">my-3d-game (Phase 5-CITY2)</div>
+          <div className="hud-title">my-3d-game (Phase 5-HOME1)</div>
           <div>
             API: {status.isWebGL2 ? 'WebGL2' : 'WebGL1'} | DPR:{' '}
             {status.dpr.toFixed(2)} | Time: {status.timeOfDay.toUpperCase()} |
@@ -45,7 +45,16 @@ export function DebugHud({ status }: DebugHudProps) {
                 ? 'ON'
                 : 'Tap to Unlock'}
           </div>
-          <div>DRACO: {status.dracoReady ? 'Ready' : 'Init...'}</div>
+          <div>
+            DRACO: {status.dracoReady ? 'Ready' : 'Init...'} | Home:{' '}
+            {status.homeGarage.isInsideHome
+              ? 'Indoor'
+              : status.homeGarage.isInsideGarage
+                ? 'Garage'
+                : 'Outdoor'}{' '}
+            | Garage: {status.homeGarage.storedCount}/{status.homeGarage.maxSlots} | Save:{' '}
+            {status.homeGarage.lastSavedAtLabel}
+          </div>
           <div>
             Mode:{' '}
             {status.controlMode === 'vehicle'

@@ -295,6 +295,33 @@ export class WeatherController {
     }
   }
 
+  /** PHASE 5-HOME1: 起動時のローカルセーブ復元用に天候を即時反映する */
+  public setModeImmediate(nextMode: WeatherMode): void {
+    this.mode = nextMode;
+    this.isTransitioning = false;
+    const p = WEATHER_PRESETS[nextMode];
+    this.modifier.overcastAmount = p.overcastAmount;
+    this.modifier.rainAmount = p.rainAmount;
+    this.modifier.fogAmount = p.fogAmount;
+    this.modifier.dirIntensityScale = p.dirIntensityScale;
+    this.modifier.hemiIntensityScale = p.hemiIntensityScale;
+    this.modifier.envIntensityScale = p.envIntensityScale;
+    this.modifier.sunDiscScale = p.sunDiscScale;
+    this.modifier.starScale = p.starScale;
+    this.modifier.fogDensityScale = p.fogDensityScale;
+    this.modifier.denseFogBlend = p.denseFogBlend;
+    this.modifier.denseFogTargetDensity = p.denseFogTargetDensity;
+    this.modifier.skyBrightnessScale = p.skyBrightnessScale;
+    this.modifier.headlightFloor = p.headlightFloor;
+    this.modifier.exposureScale = p.exposureScale;
+    this.modifier.allowDayHdriBg = nextMode === 'sunny';
+    this.modifier.isTransitioning = false;
+    const roadWetness =
+      p.rainAmount <= 0.001 ? 0 : Math.min(1, Math.pow(p.rainAmount, 0.75));
+    this.lastAppliedWetness = -1;
+    this.updateWetMaterials(roadWetness);
+  }
+
   public cycleMode(): WeatherMode {
     const idx = WEATHER_ORDER.indexOf(this.mode);
     const next = WEATHER_ORDER[(idx + 1) % WEATHER_ORDER.length];

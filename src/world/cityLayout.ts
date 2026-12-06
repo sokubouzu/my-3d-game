@@ -241,25 +241,9 @@ export const JAPANESE_CITY_PLACEMENTS: readonly CityAssetPlacement[] = [
     castShadow: true,
     priority: 1,
   },
-  {
-    instanceId: 'nw_milestone_house',
-    assetId: 'dae_final_assignment_milestone_house',
-    category: 'buildings',
-    url: './assets/buildings/dae_final_assignment_milestone_house.glb',
-    x: -40,
-    z: -20,
-    rotationY: 0,
-    fitMode: 'height',
-    targetSize: 7.8,
-    maxFootprint: 18.0,
-    hasCollision: true,
-    rawGroundY: -0.02,
-    groundSurfaceY: 0.12,
-    localColliders: MILESTONE_HOUSE_COLLIDERS,
-    placeholderFootprint: { width: 10.8, depth: 6.8, height: 7.8 },
-    castShadow: true,
-    priority: 2,
-  },
+  // ※ nw_milestone_house (x:-40, z:-20) は PHASE 5-HOME1 にて
+  //    主人公の自宅（シームレス入室・内装・ベッド）＆マイガレージ（src/world/playerHomeBuilder.ts）
+  //    へ差し替えたため通常住宅配置から除外。
 
   // =========================================================================
   // 2. 北東ブロック (X > +10, Z < -10): 日本住宅区画

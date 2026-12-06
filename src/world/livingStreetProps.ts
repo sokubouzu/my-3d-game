@@ -58,8 +58,7 @@ const AC_MOUNT_SPECS: readonly AcMountSpec[] = [
   // 内側コア 12棟（20台）
   { instanceId: 'nw_inakaya_restaurant', side: '-x', alongFrac: -0.18 },
   { instanceId: 'nw_inakaya_restaurant', side: '-x', alongFrac: 0.18 },
-  { instanceId: 'nw_milestone_house', side: '-x', alongFrac: -0.10 },
-  { instanceId: 'nw_milestone_house', side: '-z', alongFrac: 0.16 },
+  // nw_milestone_house は PHASE 5-HOME1 主人公の自宅＆ガレージへ差し替え済み
   { instanceId: 'ne_japanese_house_1', side: '-z', alongFrac: -0.15 },
   { instanceId: 'ne_japanese_house_2', side: '-z', alongFrac: 0.15 },
   { instanceId: 'ne_psx_japanese_house_1', side: '-z', alongFrac: -0.18 },

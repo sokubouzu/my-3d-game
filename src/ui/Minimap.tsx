@@ -3,6 +3,7 @@ import { CITY_METRICS } from '../world/collisionWorld';
 import type { WestNewTownMinimapRect } from '../world/westNewTown';
 import type { EastJapanStreetMinimapRect } from '../world/eastJapanStreet';
 import type { JapaneseLandmarkMinimapRect } from '../world/japaneseLandmarks';
+import type { HomeMinimapRect } from '../world/playerHomeBuilder';
 
 export interface MinimapVehiclePoint {
   id: string;
@@ -66,6 +67,8 @@ export interface MinimapSnapshot {
   eastJapanStreetBuildings: readonly EastJapanStreetMinimapRect[];
   /** PHASE 5-CITY2: コンビニ＆日本寺院ランドマーク輪郭（参照渡し・ゼロアロケーション） */
   japaneseLandmarkBuildings: readonly JapaneseLandmarkMinimapRect[];
+  /** PHASE 5-HOME1: 主人公の自宅＆マイガレージ輪郭＆アイコン（参照渡し・ゼロアロケーション） */
+  homeRect: HomeMinimapRect | null;
 }
 
 export interface MinimapProps {
@@ -149,6 +152,7 @@ function createEmptySnapshot(): MinimapSnapshot {
     westNewTownBuildings: [],
     eastJapanStreetBuildings: [],
     japaneseLandmarkBuildings: [],
+    homeRect: null,
   };
 }
 
@@ -458,6 +462,67 @@ export function Minimap({ getSnapshot }: MinimapProps) {
             ctx.strokeRect(bx, by, bw, bh);
           }
         }
+      }
+
+      // 7.10. PHASE 5-HOME1: 主人公の自宅＆マイガレージ輪郭＋🏠アイコン（遠方時は外縁方向ピン）
+      const hr = snapshot.homeRect;
+      if (hr) {
+        const hx = toX(hr.minX);
+        const hy = toY(hr.minZ);
+        const hw = (hr.maxX - hr.minX) * scale;
+        const hh = (hr.maxZ - hr.minZ) * scale;
+        if (
+          hx + hw >= -6 &&
+          hx <= MINIMAP_SIZE_PX + 6 &&
+          hy + hh >= -6 &&
+          hy <= MINIMAP_SIZE_PX + 6
+        ) {
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.42)';
+          ctx.fillRect(hx, hy, hw, hh);
+          ctx.strokeStyle = '#fcd34d';
+          ctx.lineWidth = 1.25;
+          ctx.strokeRect(hx, hy, hw, hh);
+          // ガレージ側をティール系アクセントで区画表示
+          const gx = toX(hr.garageMinX);
+          const gy = toY(hr.garageMinZ);
+          const gw = (hr.garageMaxX - hr.garageMinX) * scale;
+          const gh = (hr.garageMaxZ - hr.garageMinZ) * scale;
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+          ctx.fillRect(gx, gy, gw, gh);
+        }
+
+        let ix = toX(hr.iconX);
+        let iy = toY(hr.iconZ);
+        const idx = ix - cx;
+        const idy = iy - cy;
+        const idist = Math.hypot(idx, idy);
+        const clampR = MINIMAP_HALF_PX - 11;
+        if (idist > clampR && idist > 1e-4) {
+          ix = cx + (idx / idist) * clampR;
+          iy = cy + (idy / idist) * clampR;
+        }
+        ctx.save();
+        ctx.translate(ix, iy);
+        ctx.beginPath();
+        ctx.arc(0, 0, 7.2, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(120, 53, 15, 0.92)';
+        ctx.fill();
+        ctx.strokeStyle = '#fde68a';
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+        // ベクター家シルエット（高DPI鮮明・絵文字フォント依存なし）
+        ctx.fillStyle = '#fef3c7';
+        ctx.beginPath();
+        ctx.moveTo(0, -4.4);
+        ctx.lineTo(4.4, -0.4);
+        ctx.lineTo(3.0, -0.4);
+        ctx.lineTo(3.0, 3.8);
+        ctx.lineTo(-3.0, 3.8);
+        ctx.lineTo(-3.0, -0.4);
+        ctx.lineTo(-4.4, -0.4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
       }
 
       // 8. 駅前ロータリー環状車道＋中央緑地島

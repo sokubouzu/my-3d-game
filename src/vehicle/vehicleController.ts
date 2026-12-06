@@ -154,6 +154,8 @@ export class VehicleController {
   private speedMode: DriveSpeedMode = 'CITY';
   private reverseHoldTimer = 0;
   private isOccupied = false;
+  /** PHASE 5-HOME1: マイガレージのスロットに格納中（非展示＝0 DC・コライダー除外・重複増殖防止） */
+  private garageStored = false;
 
   // PHASE 5-F3b: 自転車クランク回転・惰性水平静止・停止片足つき・足蹴り後退状態（ゼロアロケーション）
   private crankAngle = -0.68; // 初期駐輪時は右ペダルやや前・水平寄りで自然に待機
@@ -285,9 +287,45 @@ export class VehicleController {
     return this.damageState === 'wrecked' ? this.respawnTimer : 0;
   }
 
-  /** 乗車可能（発火・黒焦げ残骸ではない）かどうか */
+  /** 乗車可能（発火・黒焦げ残骸・ガレージ格納中ではない）かどうか */
   public isDrivable(): boolean {
-    return this.damageState !== 'wrecked' && this.damageState !== 'burning';
+    return (
+      !this.garageStored &&
+      this.damageState !== 'wrecked' &&
+      this.damageState !== 'burning'
+    );
+  }
+
+  /** PHASE 5-HOME1: ガレージ保管（非展示）状態か */
+  public isGarageStored(): boolean {
+    return this.garageStored;
+  }
+
+  /** PHASE 5-HOME1: 初期配置座標（スロット解除時の街復帰用） */
+  public getInitialSpawnPose(): { x: number; z: number; yaw: number } {
+    return {
+      x: this.vehicle.config.initialPosition.x,
+      z: this.vehicle.config.initialPosition.z,
+      yaw: this.vehicle.config.initialRotationY,
+    };
+  }
+
+  /**
+   * PHASE 5-HOME1: ガレージ保管（非展示）状態を切り替える。
+   * 格納中は描画（visible=false）・コライダー・物理を完全停止し、追加VRAM/DCゼロかつ1台限定車の重複増殖を防ぐ。
+   */
+  public setGarageStored(stored: boolean): void {
+    if (this.garageStored === stored) return;
+    this.garageStored = stored;
+    if (stored) {
+      this.stopImmediately();
+      this.isOccupied = false;
+      this.vehicle.root.visible = false;
+      this.collisionWorld.removeCollider(this.vehicle.config.id);
+    } else {
+      this.vehicle.root.visible = true;
+      this.syncCollider();
+    }
   }
 
   public isWrecked(): boolean {
@@ -675,6 +713,7 @@ export class VehicleController {
 
   /** 毎フレームの車両物理・車輪回転・ステアリング・衝突解決・ダメージ判定を更新 */
   public update(dt: number, input: VehicleControlInput | null): void {
+    if (this.garageStored) return;
     const clampedDt = Math.min(dt, 0.05);
     if (this.impactCooldown > 0) {
       this.impactCooldown = Math.max(0, this.impactCooldown - clampedDt);
@@ -1272,6 +1311,10 @@ export class VehicleController {
     out.wreckLandedNow = false;
     out.readyToRespawn = false;
     out.fireLightIntensity = 0;
+
+    if (this.garageStored) {
+      return;
+    }
 
     if (this.isDamageImmune()) {
       this.hp = 100;

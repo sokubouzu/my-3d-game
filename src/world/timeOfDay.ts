@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { WeatherLightingModifier } from './weather';
 
-export type TimeOfDayMode = 'day' | 'sunset' | 'night';
+export type TimeOfDayMode = 'morning' | 'day' | 'sunset' | 'night';
 
 export interface TimeOfDayPreset {
   mode: TimeOfDayMode;
@@ -38,6 +38,7 @@ export interface TimeOfDayPreset {
 }
 
 export const TIME_OF_DAY_ORDER: readonly TimeOfDayMode[] = [
+  'morning',
   'day',
   'sunset',
   'night',
@@ -47,12 +48,40 @@ export const TIME_OF_DAY_LABELS: Record<
   TimeOfDayMode,
   { ja: string; en: string }
 > = {
+  morning: { ja: '朝', en: 'MORNING' },
   day: { ja: '昼', en: 'DAY' },
   sunset: { ja: '夕方', en: 'SUNSET' },
   night: { ja: '夜', en: 'NIGHT' },
 };
 
 const PRESETS: Record<TimeOfDayMode, TimeOfDayPreset> = {
+  morning: {
+    mode: 'morning',
+    labelJa: '朝',
+    labelEn: 'MORNING',
+    skyZenith: new THREE.Color(0x3a7bd5),
+    skyHorizon: new THREE.Color(0xf4dbc4),
+    skyGround: new THREE.Color(0x8a95a3),
+    overcastZenith: new THREE.Color(0x7d8a9c),
+    overcastHorizon: new THREE.Color(0xb8bec8),
+    overcastFog: new THREE.Color(0xaab4c0),
+    denseFogColor: new THREE.Color(0xd2dae0),
+    sunDiscColor: new THREE.Color(0xffe7b8),
+    sunDiscStrength: 1.2,
+    starStrength: 0.0,
+    fogColor: new THREE.Color(0xdce4f0),
+    fogDensity: 0.0021,
+    dirColor: new THREE.Color(0xffe4bc),
+    dirIntensity: 1.98,
+    sunOffset: new THREE.Vector3(34, 15, -14),
+    hemiSkyColor: new THREE.Color(0xbcd8ff),
+    hemiGroundColor: new THREE.Color(0x707782),
+    hemiIntensity: 0.66,
+    envIntensity: 0.76,
+    exposure: 1.12,
+    nightFactor: 0.06,
+    headlightFactor: 0.0,
+  },
   day: {
     mode: 'day',
     labelJa: '昼',
@@ -488,11 +517,45 @@ export class TimeOfDayController {
     if (this.mode === nextMode) return;
     this.mode = nextMode;
     this.isTransitioning = true;
-    // 夕方・夜へ移行開始時点でシェーダスカイドームを有効化
+    // 朝・夕方・夜へ移行開始時点でシェーダスカイドームを有効化
     if (nextMode !== 'day') {
       this.callbacks.setDayHdriBackgroundVisible(false);
       this.skyDome.visible = true;
     }
+  }
+
+  /** PHASE 5-HOME1: 暗転フェード中や起動時セーブ復元時に補間なしで即時時間帯切替を行う */
+  public setModeImmediate(
+    nextMode: TimeOfDayMode,
+    weatherMod?: WeatherLightingModifier | null,
+  ): void {
+    this.mode = nextMode;
+    this.isTransitioning = false;
+    const target = PRESETS[nextMode];
+    this.curZenith.copy(target.skyZenith);
+    this.curHorizon.copy(target.skyHorizon);
+    this.curGround.copy(target.skyGround);
+    this.curOvercastZenith.copy(target.overcastZenith);
+    this.curOvercastHorizon.copy(target.overcastHorizon);
+    this.curOvercastFog.copy(target.overcastFog);
+    this.curDenseFogColor.copy(target.denseFogColor);
+    this.curSunDisc.copy(target.sunDiscColor);
+    this.curSunDiscStrength = target.sunDiscStrength;
+    this.curStarStrength = target.starStrength;
+    this.curFogColor.copy(target.fogColor);
+    this.curFogDensity = target.fogDensity;
+    this.curDirColor.copy(target.dirColor);
+    this.curDirIntensity = target.dirIntensity;
+    this.curSunOffset.copy(target.sunOffset);
+    this.curHemiSky.copy(target.hemiSkyColor);
+    this.curHemiGround.copy(target.hemiGroundColor);
+    this.curHemiIntensity = target.hemiIntensity;
+    this.curEnvIntensity = target.envIntensity;
+    this.curExposure = target.exposure;
+    this.curNightFactor = target.nightFactor;
+    this.curHeadlightFactor = target.headlightFactor;
+    this.lastWeatherSig = -1;
+    this.applyCurrentState(weatherMod ?? null);
   }
 
   public cycleMode(): TimeOfDayMode {

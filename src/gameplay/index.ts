@@ -60,4 +60,14 @@ export {
   type PlaygroundStatusSnapshot,
 } from './parkPlaygroundPlay';
 
+export {
+  HomeGarageSystem,
+  isVehicleGarageCompatible,
+  type HomeGarageActionContext,
+  type HomeGarageSlotView,
+  type HomeGarageStatusSnapshot,
+  type HomeModalKind,
+  type HomePromptKind,
+} from './homeGarageSystem';
+
 

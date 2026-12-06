@@ -1,0 +1,255 @@
+import type { VehicleType } from '../vehicle/vehicleConfig';
+import type { TimeOfDayMode } from '../world/timeOfDay';
+import type { WeatherMode } from '../world/weather';
+
+export const GAME_SAVE_STORAGE_KEY = 'my3dgame.save.v1';
+export const GAME_SAVE_VERSION = 1 as const;
+export const MAX_GARAGE_SLOTS = 4;
+
+export type HomeSpawnPreference = 'home_front' | 'home_bed' | 'city_center';
+
+export interface GarageSlotRecord {
+  vehicleId: string;
+  displayName: string;
+  vehicleType: VehicleType;
+  accentColor?: string;
+  savedAtIso: string;
+}
+
+export interface GameSaveDataV1 {
+  version: typeof GAME_SAVE_VERSION;
+  updatedAtIso: string;
+  timeOfDay: TimeOfDayMode;
+  weather: WeatherMode;
+  spawnAtHome: HomeSpawnPreference;
+  garage: {
+    slots: Array<GarageSlotRecord | null>;
+    activeSlotIndex: number | null;
+  };
+  coinSummary?: {
+    totalCollected: number;
+  };
+}
+
+const VALID_TIME_MODES = new Set<string>(['morning', 'day', 'sunset', 'night']);
+const VALID_WEATHER_MODES = new Set<string>([
+  'sunny',
+  'cloudy',
+  'drizzle',
+  'rain',
+  'fog',
+]);
+const VALID_SPAWN_PREFS = new Set<string>([
+  'home_front',
+  'home_bed',
+  'city_center',
+]);
+const VALID_VEHICLE_TYPES = new Set<string>(['car', 'bike', 'bicycle']);
+
+/**
+ * 初期セーブデータ（未保存または破損時フォールバック用）を生成する。
+ */
+export function createDefaultSaveData(): GameSaveDataV1 {
+  return {
+    version: GAME_SAVE_VERSION,
+    updatedAtIso: '',
+    timeOfDay: 'day',
+    weather: 'sunny',
+    spawnAtHome: 'city_center',
+    garage: {
+      slots: [null, null, null, null],
+      activeSlotIndex: null,
+    },
+  };
+}
+
+/**
+ * 任意の未知オブジェクトを安全に検証・正規化して GameSaveDataV1 へ変換する。
+ * 破損データ・旧スキーマ・不正な列挙値・重複 vehicleId を完全に吸収し例外を投げない。
+ */
+export function sanitizeSaveData(
+  raw: unknown,
+  allowedVehicleIds?: ReadonlySet<string>,
+): GameSaveDataV1 | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.version !== GAME_SAVE_VERSION) return null;
+
+  const timeOfDay: TimeOfDayMode =
+    typeof obj.timeOfDay === 'string' && VALID_TIME_MODES.has(obj.timeOfDay)
+      ? (obj.timeOfDay as TimeOfDayMode)
+      : 'day';
+
+  const weather: WeatherMode =
+    typeof obj.weather === 'string' && VALID_WEATHER_MODES.has(obj.weather)
+      ? (obj.weather as WeatherMode)
+      : 'sunny';
+
+  const spawnAtHome: HomeSpawnPreference =
+    typeof obj.spawnAtHome === 'string' &&
+    VALID_SPAWN_PREFS.has(obj.spawnAtHome)
+      ? (obj.spawnAtHome as HomeSpawnPreference)
+      : 'home_front';
+
+  const updatedAtIso =
+    typeof obj.updatedAtIso === 'string' && obj.updatedAtIso.length <= 64
+      ? obj.updatedAtIso
+      : '';
+
+  const slots: Array<GarageSlotRecord | null> = [null, null, null, null];
+  const seenVehicleIds = new Set<string>();
+  let activeSlotIndex: number | null = null;
+
+  if (obj.garage && typeof obj.garage === 'object') {
+    const garageObj = obj.garage as Record<string, unknown>;
+    if (Array.isArray(garageObj.slots)) {
+      for (let i = 0; i < MAX_GARAGE_SLOTS; i += 1) {
+        const entry = garageObj.slots[i];
+        if (!entry || typeof entry !== 'object') continue;
+        const rec = entry as Record<string, unknown>;
+        if (typeof rec.vehicleId !== 'string' || rec.vehicleId.length === 0) {
+          continue;
+        }
+        if (allowedVehicleIds && !allowedVehicleIds.has(rec.vehicleId)) {
+          continue;
+        }
+        if (seenVehicleIds.has(rec.vehicleId)) {
+          continue;
+        }
+        const displayName =
+          typeof rec.displayName === 'string' && rec.displayName.length > 0
+            ? rec.displayName.slice(0, 48)
+            : rec.vehicleId;
+        const vehicleType: VehicleType =
+          typeof rec.vehicleType === 'string' &&
+          VALID_VEHICLE_TYPES.has(rec.vehicleType)
+            ? (rec.vehicleType as VehicleType)
+            : 'car';
+        const savedAtIso =
+          typeof rec.savedAtIso === 'string' && rec.savedAtIso.length <= 64
+            ? rec.savedAtIso
+            : updatedAtIso;
+        const accentColor =
+          typeof rec.accentColor === 'string' &&
+          /^#[0-9a-fA-F]{6}$/.test(rec.accentColor)
+            ? rec.accentColor
+            : undefined;
+
+        seenVehicleIds.add(rec.vehicleId);
+        slots[i] = {
+          vehicleId: rec.vehicleId,
+          displayName,
+          vehicleType,
+          accentColor,
+          savedAtIso,
+        };
+      }
+    }
+
+    if (
+      typeof garageObj.activeSlotIndex === 'number' &&
+      Number.isInteger(garageObj.activeSlotIndex) &&
+      garageObj.activeSlotIndex >= 0 &&
+      garageObj.activeSlotIndex < MAX_GARAGE_SLOTS &&
+      slots[garageObj.activeSlotIndex] !== null
+    ) {
+      activeSlotIndex = garageObj.activeSlotIndex;
+    } else {
+      // 有効スロットが残っている場合は先頭をアクティブにフォールバック
+      for (let i = 0; i < MAX_GARAGE_SLOTS; i += 1) {
+        if (slots[i] !== null) {
+          activeSlotIndex = i;
+          break;
+        }
+      }
+    }
+  }
+
+  let coinSummary: { totalCollected: number } | undefined;
+  if (obj.coinSummary && typeof obj.coinSummary === 'object') {
+    const cs = obj.coinSummary as Record<string, unknown>;
+    if (
+      typeof cs.totalCollected === 'number' &&
+      Number.isFinite(cs.totalCollected) &&
+      cs.totalCollected >= 0
+    ) {
+      coinSummary = { totalCollected: Math.floor(cs.totalCollected) };
+    }
+  }
+
+  return {
+    version: GAME_SAVE_VERSION,
+    updatedAtIso,
+    timeOfDay,
+    weather,
+    spawnAtHome,
+    garage: {
+      slots,
+      activeSlotIndex,
+    },
+    coinSummary,
+  };
+}
+
+/**
+ * localStorage からバージョン付きセーブデータを読み込む。
+ * 未保存・プライベートモード・JSON破損時は安全に null を返す。
+ */
+export function loadGameSave(
+  allowedVehicleIds?: ReadonlySet<string>,
+): GameSaveDataV1 | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const rawText = window.localStorage.getItem(GAME_SAVE_STORAGE_KEY);
+    if (!rawText) return null;
+    const parsed: unknown = JSON.parse(rawText);
+    return sanitizeSaveData(parsed, allowedVehicleIds);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * localStorage へバージョン付きセーブデータを書き込む。
+ */
+export function saveGameSave(data: GameSaveDataV1): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    const normalized = sanitizeSaveData(data) ?? createDefaultSaveData();
+    normalized.updatedAtIso = new Date().toISOString();
+    window.localStorage.setItem(
+      GAME_SAVE_STORAGE_KEY,
+      JSON.stringify(normalized),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * localStorage のセーブデータを初期化する。
+ */
+export function clearGameSave(): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    window.localStorage.removeItem(GAME_SAVE_STORAGE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * ISO 文字列を UI 表示用の簡潔なローカル時刻表記へ整形する。
+ */
+export function formatSaveTimestamp(iso: string): string {
+  if (!iso) return '未セーブ';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '保存済み';
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const da = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${mo}/${da} ${hh}:${mm}`;
+}

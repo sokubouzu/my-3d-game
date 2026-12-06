@@ -8,6 +8,7 @@ import {
 import type { ControlMode } from '../engine/scene';
 import { isTouchCapableDevice } from '../input/inputManager';
 import type {
+  HomeGarageStatusSnapshot,
   PlaygroundStatusSnapshot,
   StreetLifeStatusSnapshot,
 } from '../gameplay';
@@ -50,6 +51,9 @@ export interface TouchControlsProps {
   playground: PlaygroundStatusSnapshot;
   onPlaygroundInteract: () => void;
   onPlaygroundActionChange: (active: boolean) => void;
+  /** 5-HOME1: 主人公の自宅ベッド＆マイガレージのコンテキスト状態 */
+  homeGarage: HomeGarageStatusSnapshot;
+  onHomeGarageInteract: () => void;
   onHorn: () => void;
 }
 
@@ -110,6 +114,8 @@ export function TouchControls({
   playground,
   onPlaygroundInteract,
   onPlaygroundActionChange,
+  homeGarage,
+  onHomeGarageInteract,
   onHorn,
 }: TouchControlsProps) {
   // タッチ対応端末フラグ（常に UI を保持し、マウス/キーボード入力で絶対に非表示にしない）
@@ -550,6 +556,14 @@ export function TouchControls({
     onPlaygroundInteract();
   };
 
+  const handleHomeGarageInteractDown = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onHomeGarageInteract();
+  };
+
   const handlePlaygroundActionDown = (
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => {
@@ -778,6 +792,26 @@ export function TouchControls({
           </button>
         )}
 
+        {/* 5-HOME1: 主人公の自宅ベッド＆マイガレージ管理ボタン（徒歩時） */}
+        {isFootMode &&
+          !playground.isPlaying &&
+          (homeGarage.promptKind === 'bed' ||
+            homeGarage.promptKind === 'garage_manage') && (
+            <button
+              type="button"
+              className={`home-interact-btn is-kind-${homeGarage.promptKind}${
+                canEnterVehicle ? ' is-stacked-above-enter' : ''
+              }`}
+              onPointerDown={handleHomeGarageInteractDown}
+              aria-label={homeGarage.promptLabel}
+            >
+              <span className="street-interact-main">{homeGarage.promptLabel}</span>
+              {homeGarage.promptSubLabel && (
+                <span className="street-interact-sub">{homeGarage.promptSubLabel}</span>
+              )}
+            </button>
+          )}
+
         {/* 5-F3c-2: 公園遊具プレイ中の「おりる」ボタン＆専用操作ボタン（こぐ/ゆらす/加速） */}
         {isFootMode && playground.isPlaying ? (
           <>
@@ -883,8 +917,20 @@ export function TouchControls({
           </button>
         </div>
 
-        {/* 運転: 画面右下 降車ボタン + 走行モード + デジタルスピードメーター＆耐久度 + ブレーキ/バック + アクセルペダル */}
+        {/* 運転: 画面右下 降車ボタン + ガレージ保管 + 走行モード + デジタルスピードメーター＆耐久度 + ブレーキ/バック + アクセルペダル */}
         <div className="drive-right-controls">
+          {isVehicleMode && homeGarage.promptKind === 'garage_store' && (
+            <button
+              type="button"
+              className="drive-garage-store-btn"
+              onPointerDown={handleHomeGarageInteractDown}
+              aria-label="マイガレージに保管"
+            >
+              <span className="interact-btn-main">{homeGarage.promptLabel}</span>
+              <span className="interact-btn-key">{homeGarage.promptSubLabel}</span>
+            </button>
+          )}
+
           <button
             type="button"
             className={`interact-btn interact-btn-exit${

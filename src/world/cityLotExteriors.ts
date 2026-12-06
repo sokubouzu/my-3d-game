@@ -34,6 +34,8 @@ export interface LotParkingSpec extends LotRect2D {
   readonly surfaceProvidedByGlb?: boolean;
   /** 白線・車止め描画用の基準表面 Y オーバーライド (m) */
   readonly surfaceYOverride?: number;
+  /** PHASE 5-HOME1: ビルトインガレージ車路など屋外白線・車止めを省略する場合 true */
+  readonly skipMarkings?: boolean;
 }
 
 export interface CityLotRecord {
@@ -188,7 +190,7 @@ export const CITY_LOT_RECORDS: readonly CityLotRecord[] = [
   },
   {
     lotId: 'lot_nw_milestone',
-    buildingInstanceId: 'nw_milestone_house',
+    buildingInstanceId: 'player_home_residence',
     district: 'residential',
     sector: 'inner_nw',
     ...rectFromBounds(-52.4, -31.2, -29.4, -12.2),
@@ -197,18 +199,18 @@ export const CITY_LOT_RECORDS: readonly CityLotRecord[] = [
     baseY: SW_Y,
     fenceStyle: 'block_fence',
     yardSurface: 'lawn',
-    buildingFootprint: rectFromBounds(-47.0, -33.0, -25.0, -15.2),
+    buildingFootprint: rectFromBounds(-52.0, -32.4, -27.6, -18.0),
     parkingSpace: {
-      ...rectFromBounds(-52.0, -47.2, -21.2, -12.2),
+      ...rectFromBounds(-51.9, -46.1, -18.8, -12.2),
       stallCount: 1,
       stallAxis: 'z',
       stopperSide: -1,
+      skipMarkings: true,
     },
-    approachPath: rectFromBounds(-40.2, -37.2, -16.8, -11.0),
-    gatePillar: { x: -36.5, z: -12.35, yaw: 0 },
+    approachPath: rectFromBounds(-41.2, -37.2, -16.8, -11.0),
     openYardRects: [
-      rectFromBounds(-46.8, -40.8, -15.6, -12.5),
-      rectFromBounds(-51.8, -32.0, -29.0, -25.4),
+      rectFromBounds(-45.8, -41.4, -17.8, -12.5),
+      rectFromBounds(-36.6, -31.8, -17.8, -12.5),
     ],
     futureSlotTag: 'home_garage_candidate',
   },
@@ -1352,6 +1354,10 @@ export function buildCityLotExteriors(
           // 商業区画：アスファルト駐車場ベース
           appendTiledQuadMatrices(asphaltMatrices, pk, parkSurfaceY, 4.0, dummy);
         }
+      }
+
+      if (pk.skipMarkings) {
+        continue;
       }
 
       // 駐車白線＆車止めブロックを枠数に応じて自動整列

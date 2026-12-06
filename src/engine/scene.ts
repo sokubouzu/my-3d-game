@@ -43,6 +43,13 @@ import {
   buildJapaneseLandmarks,
   type JapaneseLandmarksHandle,
 } from '../world/japaneseLandmarks';
+import {
+  PLAYER_HOME_METRICS,
+  buildPlayerHomeAndGarage,
+  type PlayerHomeHandle,
+  type PlayerHomeUpdateResult,
+} from '../world/playerHomeBuilder';
+import type { HomeSpawnPreference } from '../systems/saveSystem';
 import { DogSystem } from '../world/dogSystem';
 import {
   WildlifeSystem,
@@ -105,6 +112,7 @@ import {
 } from '../audio/soundManager';
 import {
   CoinCollectibleSystem,
+  HomeGarageSystem,
   ParkPlaygroundPlaySystem,
   SCENIC_DISCOVERY_REWARD_YEN,
   StreetLifeSystem,
@@ -115,6 +123,8 @@ import {
   findNearestSafeRoadPose,
   formatYen,
   type CoinStatusSnapshot,
+  type HomeGarageActionContext,
+  type HomeGarageStatusSnapshot,
   type PlaygroundAudioCallbacks,
   type PlaygroundFrameInput,
   type PlaygroundStatusSnapshot,
@@ -188,6 +198,7 @@ export interface EngineStatus {
   arrestCinematic: ArrestCinematicStatusSnapshot;
   streetLife: StreetLifeStatusSnapshot;
   playground: PlaygroundStatusSnapshot;
+  homeGarage: HomeGarageStatusSnapshot;
 }
 
 export interface GameEngineHandle {
@@ -199,6 +210,17 @@ export interface GameEngineHandle {
   triggerStreetInteract: () => void;
   triggerPlaygroundInteract: () => void;
   setTouchPlaygroundAction: (active: boolean) => void;
+  /** PHASE 5-HOME1: 主人公の自宅ベッド＆マイガレージ操作 API */
+  triggerHomeGarageInteract: () => void;
+  closeHomeGarageModal: () => void;
+  restAtHomeBed: (mode: TimeOfDayMode, label: string) => void;
+  saveGameAtHome: () => void;
+  setHomeSpawnPreference: (pref: HomeSpawnPreference) => void;
+  resetHomeSaveData: () => void;
+  storeGarageVehicleInSlot: (slotIndex: number | null) => void;
+  activateGarageSlot: (slotIndex: number) => void;
+  clearGarageSlot: (slotIndex: number) => void;
+  teleportToHome: () => void;
   triggerBicycleBell: () => void;
   triggerHorn: () => void;
   setTouchVehicleSteer: (steer: number) => void;
@@ -369,6 +391,17 @@ export function startGameEngine(
   const streetLifeSystem = new StreetLifeSystem();
   // 5-F3c-2: さくら中央公園の遊具操作アクションシステム（ブランコ・すべり台2種・スプリング木馬3基）
   const playgroundPlaySystem = new ParkPlaygroundPlaySystem();
+  // 5-HOME1: 主人公の自宅（ベッド休憩＆ローカルセーブ）＆マイガレージ（愛車4スロット保管・展示1台）
+  const homeGarageSystem = new HomeGarageSystem();
+  const homeUpdateScratch: PlayerHomeUpdateResult = {
+    isInsideHome: false,
+    isInsideGarage: false,
+    isNearBed: false,
+    isNearGaragePanel: false,
+    isDoorOpen: false,
+    isShutterOpen: false,
+  };
+  let canOpenGarageShutter = true;
   const playgroundInputScratch: PlaygroundFrameInput = {
     moveX: 0,
     moveY: 0,
@@ -639,6 +672,7 @@ export function startGameEngine(
           },
       streetLife: streetLifeSystem.getStatus(),
       playground: playgroundPlaySystem.getStatus(),
+      homeGarage: homeGarageSystem.getStatus(),
     });
   };
 
@@ -670,6 +704,15 @@ export function startGameEngine(
     cityEnv.asphaltMaterial,
     cityEnv.pavementMaterial,
   );
+  // 5-HOME1: ローカルセーブがある場合は保存済み天候・時間帯を即時復元
+  if (homeGarageSystem.hasInitialSave()) {
+    weatherController.setModeImmediate(homeGarageSystem.getInitialSavedWeather());
+    timeOfDayController.setModeImmediate(
+      homeGarageSystem.getInitialSavedTimeOfDay(),
+      weatherController.getLightingModifier(),
+    );
+    timeOfDayController.syncBackgroundVisibility(cityEnv.hasLoadedHdri());
+  }
   // 5-F3a: リアルな地面の水たまり（36箇所・1 DC InstancedMesh・鏡面反射・GPU波紋・足元/タイヤ水しぶき）
   const rainPuddles = new RainPuddleSystem(scene, maxAnisotropy);
   const puddleSampleScratch: PuddleSampleResult = {
@@ -820,6 +863,17 @@ export function startGameEngine(
       },
     },
   );
+  // 5-HOME1: 主人公の自宅（シームレス入室・内装・ベッド）＆マイガレージ（開閉シャッター・駐車ベイ）
+  const playerHome: PlayerHomeHandle = buildPlayerHomeAndGarage(
+    scene,
+    collisionWorld,
+    maxAnisotropy,
+    { sharedPbr },
+  );
+  for (const homeWetMat of playerHome.getWettableMaterials()) {
+    weatherController.registerExtraRoadMaterial(homeWetMat);
+  }
+  playerHome.setNightFactor(timeOfDayController.getNightFactor());
   // 5-G2 / 5-F3c-1: 既存エリアのGLB差し替え＆景観リアル化（ベンチ・公園遊具空間再統合・ガソリンスタンド・遠景ビル群・道路小物抜粋）
   const g2Enhancements = buildG2GlbEnhancements(
     scene,
@@ -896,18 +950,33 @@ export function startGameEngine(
     },
   );
 
-  // 2-A / 2-B / 2-C: 運転可能な全車両（Innova + Porsche 911 Turbo + Harley Bike + Mazda Furai）をロード＆ OBB コライダー・VehicleController 構築
+  // 2-A / 2-B / 2-C / 5-HOME1: 運転可能な全車両をロード＆保存済みガレージ展示/格納状態を重複ゼロで復元
   for (const vehicleConfig of DRIVABLE_VEHICLES) {
-    collisionWorld.upsertCollider(
-      vehicleConfig.id,
-      vehicleConfig.initialPosition.x,
-      vehicleConfig.initialPosition.z,
-      vehicleConfig.placeholderDimensions.width * vehicleConfig.colliderShrink,
-      vehicleConfig.placeholderDimensions.length * vehicleConfig.colliderShrink,
-      vehicleConfig.initialRotationY,
-      0,
-      vehicleConfig.placeholderDimensions.height,
-    );
+    const initDisp = homeGarageSystem.getInitialVehicleDisposition(vehicleConfig.id);
+    if (initDisp === 'garage_active') {
+      const bay = PLAYER_HOME_METRICS.garageBayPose;
+      collisionWorld.upsertCollider(
+        vehicleConfig.id,
+        bay.x,
+        bay.z,
+        vehicleConfig.placeholderDimensions.width * vehicleConfig.colliderShrink,
+        vehicleConfig.placeholderDimensions.length * vehicleConfig.colliderShrink,
+        bay.yaw,
+        bay.y,
+        bay.y + vehicleConfig.placeholderDimensions.height,
+      );
+    } else if (initDisp === 'street') {
+      collisionWorld.upsertCollider(
+        vehicleConfig.id,
+        vehicleConfig.initialPosition.x,
+        vehicleConfig.initialPosition.z,
+        vehicleConfig.placeholderDimensions.width * vehicleConfig.colliderShrink,
+        vehicleConfig.placeholderDimensions.length * vehicleConfig.colliderShrink,
+        vehicleConfig.initialRotationY,
+        0,
+        vehicleConfig.placeholderDimensions.height,
+      );
+    }
 
     loadHeroVehicle(maxAnisotropy, vehicleConfig)
       .then((vehicle) => {
@@ -917,9 +986,14 @@ export function startGameEngine(
         }
         loadedVehicles.push(vehicle);
         scene.add(vehicle.root);
-        // 5-B: 運転可能3台は雨濡れ質感と損傷（傷・煤・黒焦げ）を VehicleDamageVisualController で競合なく合成制御
+        // 5-B: 運転可能車両は雨濡れ質感と損傷（傷・煤・黒焦げ）を VehicleDamageVisualController で競合なく合成制御
         const vc = new VehicleController(vehicle, collisionWorld);
         vc.setLightsIntensity(timeOfDayController?.getHeadlightFactor() ?? 0);
+        // 5-HOME1: マイガレージ保管車両の復元（展示1台はガレージベイへ、他スロットは非表示格納で重複増殖ゼロ）
+        homeGarageSystem.applySavedGarageStateOnVehicleLoad(
+          vc,
+          weatherController?.getRainAmount() ?? 0,
+        );
         vehicleControllers.push(vc);
         drivableObstaclesPool.push({
           id: vehicleConfig.id,
@@ -1063,8 +1137,9 @@ export function startGameEngine(
         return 'default';
       }
 
-      // エッジケース保護: 入力クリア・タイムアタック中断・車両発火鎮火＆完全停止・既存バナー消去
+      // エッジケース保護: 入力クリア・自宅モーダル閉鎖・タイムアタック中断・車両発火鎮火＆完全停止・既存バナー消去
       inputManager.clearAllInputs();
+      homeGarageSystem.closeModal();
       if (playgroundPlaySystem.isPlaying()) {
         playgroundPlaySystem.forceExit(playerController, collisionWorld);
       }
@@ -1150,8 +1225,79 @@ export function startGameEngine(
     });
   }
 
-  // 初期カメラ位置を中央交差点のプレイヤー位置に合わせる
-  tpsCamera.update(0.016, playerPos, collisionWorld.getGroundHeight(0, 0));
+  /** PHASE 5-HOME1: マイガレージ保管／切替時の安全降車＆コンテキスト生成 */
+  const dismountPlayerForGarage = (): void => {
+    if (controlMode !== 'vehicle' || !activeVehicle || !playerController) return;
+    const wasTwoWheeled = isTwoWheeledVehicle(activeVehicle.getType());
+    const dismount = PLAYER_HOME_METRICS.garageSafeDismountPose;
+    activeVehicle.setOccupied(false);
+    activeVehicle.stopImmediately();
+    activeVehicle = null;
+    if (wasTwoWheeled) {
+      playerController.exitBikeRide(
+        scene,
+        dismount.x,
+        dismount.y,
+        dismount.z,
+        dismount.yaw,
+      );
+    } else {
+      playerController.teleportTo(
+        dismount.x,
+        dismount.y,
+        dismount.z,
+        dismount.yaw,
+      );
+      playerController.setVisible(true);
+    }
+    playerController.getPosition(playerPos);
+    focusPos.copy(playerPos);
+    controlMode = 'foot';
+    canEnterVehicle = false;
+    canExitVehicle = false;
+    nearbyVehicle = null;
+    tpsCamera.alignBehind(dismount.yaw);
+  };
+
+  const applyImmediateTimeOfDay = (mode: TimeOfDayMode): void => {
+    timeOfDayController?.setModeImmediate(
+      mode,
+      weatherController?.getLightingModifier() ?? null,
+    );
+    timeOfDayController?.syncBackgroundVisibility(cityEnv.hasLoadedHdri());
+  };
+
+  const buildHomeGarageActionContext = (): HomeGarageActionContext => ({
+    collisionWorld,
+    vehicleControllers,
+    activeVehicle,
+    isDriving: controlMode === 'vehicle',
+    timeOfDay: timeOfDayController?.getMode() ?? 'day',
+    weather: weatherController?.getMode() ?? 'sunny',
+    rainAmount: weatherController?.getRainAmount() ?? 0,
+    totalCoinsCollected: coinSystem.getStatus().totalCollected,
+    wantedLevel: policeSystem?.getWantedLevel() ?? 0,
+    onSetTimeOfDayImmediate: applyImmediateTimeOfDay,
+    onDismountForGarage: dismountPlayerForGarage,
+    onPlaySaveChime: () => soundManager.playSaveChime(),
+  });
+
+  // 初期カメラ位置を中央交差点（または自宅セーブ復帰予定位置）に合わせる
+  if (homeGarageSystem.hasInitialSave()) {
+    const pref = homeGarageSystem.getInitialSpawnPreference();
+    if (pref === 'home_front') {
+      const p = PLAYER_HOME_METRICS.homeFrontSpawnPose;
+      playerPos.set(p.x, p.y, p.z);
+    } else if (pref === 'home_bed') {
+      const p = PLAYER_HOME_METRICS.homeBedSpawnPose;
+      playerPos.set(p.x, p.y, p.z);
+    }
+  }
+  tpsCamera.update(
+    0.016,
+    playerPos,
+    collisionWorld.getGroundHeight(playerPos.x, playerPos.z),
+  );
 
   // 1-B / 1-C: player.glb 非同期ロード（既存徒歩移動・アニメーション・コリジョン連携）
   loadPlayerModel(maxAnisotropy)
@@ -1185,12 +1331,40 @@ export function startGameEngine(
             playerHeight,
           ),
       });
-      playerController.getPosition(playerPos);
-      tpsCamera.update(
-        0.016,
-        playerPos,
-        collisionWorld.getGroundHeight(playerPos.x, playerPos.z),
-      );
+      // PHASE 5-HOME1: セーブ復帰設定に応じて自宅玄関前またはベッド脇からシームレス再開
+      if (homeGarageSystem.hasInitialSave()) {
+        const pref = homeGarageSystem.getInitialSpawnPreference();
+        if (pref === 'home_front') {
+          const p = PLAYER_HOME_METRICS.homeFrontSpawnPose;
+          playerController.teleportTo(p.x, p.y, p.z, p.yaw);
+          playerController.getPosition(playerPos);
+          tpsCamera.snapToTarget(playerPos, p.yaw, p.y);
+        } else if (pref === 'home_bed') {
+          const p = PLAYER_HOME_METRICS.homeBedSpawnPose;
+          playerController.teleportTo(p.x, p.y, p.z, p.yaw);
+          playerController.getPosition(playerPos);
+          tpsCamera.setIndoorConstraint(
+            true,
+            2.35,
+            PLAYER_HOME_METRICS.houseInteriorBounds.ceilingY - 0.34,
+          );
+          tpsCamera.snapToTarget(playerPos, p.yaw, p.y);
+        } else {
+          playerController.getPosition(playerPos);
+          tpsCamera.update(
+            0.016,
+            playerPos,
+            collisionWorld.getGroundHeight(playerPos.x, playerPos.z),
+          );
+        }
+      } else {
+        playerController.getPosition(playerPos);
+        tpsCamera.update(
+          0.016,
+          playerPos,
+          collisionWorld.getGroundHeight(playerPos.x, playerPos.z),
+        );
+      }
       emitStatus();
     })
     .catch((err: unknown) => {
@@ -1256,6 +1430,27 @@ export function startGameEngine(
         modeOrPromptChanged = true;
       }
     } else {
+    const isHomeUiBlocking =
+      homeGarageSystem.isModalOpen() || homeGarageSystem.isRestFadeActive();
+    if (isHomeUiBlocking) {
+      input.moveX = 0;
+      input.moveY = 0;
+      input.sprint = false;
+      input.jumpPressed = false;
+      input.interactPressed = false;
+      input.streetInteractPressed = false;
+      input.playgroundInteractPressed = false;
+      input.playgroundActionPressed = false;
+      input.playgroundActionHeld = false;
+      input.vehicleSteer = 0;
+      input.vehicleThrottle = 0;
+      input.vehicleBrake = 0;
+      input.vehicleHandbrake = false;
+      input.lookDeltaX = 0;
+      input.lookDeltaY = 0;
+      input.zoomDelta = 0;
+    }
+
     tpsCamera.applyLookDelta(input.lookDeltaX, input.lookDeltaY);
     tpsCamera.applyZoomDelta(input.zoomDelta);
 
@@ -1320,11 +1515,25 @@ export function startGameEngine(
       streetInputConsumed = true;
     }
 
-    // 2-B3 / 2-C / 5-F1 / 5-F3c-2: 徒歩 <-> 運転の乗降・遊具・街歩きインタラクト（E/F キーまたはタッチボタン）
+    // 2-B3 / 2-C / 5-F1 / 5-F3c-2 / 5-HOME1: 徒歩 <-> 運転の乗降・自宅ベッド/ガレージ・遊具・街歩きインタラクト（E/F キーまたはタッチボタン）
     if (input.interactPressed && playerController && !streetInputConsumed) {
       if (controlMode === 'foot') {
         const nearest = findNearestEnterableVehicle(playerPos);
+        const homePrompt = homeGarageSystem.getPromptKind();
         if (
+          homePrompt === 'bed' ||
+          (!nearest && homePrompt === 'garage_manage')
+        ) {
+          if (
+            homeGarageSystem.triggerPromptAction(
+              policeSystem?.getWantedLevel() ?? 0,
+            )
+          ) {
+            inputManager.clearAllInputs();
+            soundManager.updateFootsteps(0, false, 0, false);
+            modeOrPromptChanged = true;
+          }
+        } else if (
           !nearest &&
           playgroundPlaySystem.hasPrompt() &&
           playerController.getIsGrounded() &&
@@ -1908,6 +2117,7 @@ export function startGameEngine(
     drivableObstacles.length = 0;
     for (let i = 0; i < vehicleControllers.length; i += 1) {
       const vc = vehicleControllers[i];
+      if (vc.isGarageStored()) continue;
       vc.getPosition(tempVehiclePos);
       const dims = vc.getDimensions();
       const slot = drivableObstaclesPool[i];
@@ -2082,6 +2292,53 @@ export function startGameEngine(
       modeOrPromptChanged = true;
     }
 
+    // 5-HOME1: 主人公の自宅（自動玄関ドア・ガレージシャッター・室内カメラ補正）＆ベッド/マイガレージ状態更新
+    playerHome.update(
+      dt,
+      playerPos.x,
+      playerPos.z,
+      isOnFootNow,
+      focusPos.x,
+      focusPos.z,
+      canOpenGarageShutter,
+      homeUpdateScratch,
+    );
+    if (homeUpdateScratch.isInsideHome && controlMode === 'foot') {
+      tpsCamera.setIndoorConstraint(
+        true,
+        2.35,
+        PLAYER_HOME_METRICS.houseInteriorBounds.ceilingY - 0.34,
+      );
+    } else if (homeUpdateScratch.isInsideGarage) {
+      tpsCamera.setIndoorConstraint(
+        true,
+        controlMode === 'vehicle' ? 3.85 : 2.85,
+        PLAYER_HOME_METRICS.garageInteriorBounds.ceilingY - 0.34,
+      );
+    } else {
+      tpsCamera.setIndoorConstraint(false);
+    }
+    const homeTick = homeGarageSystem.update(
+      dt,
+      homeUpdateScratch,
+      isOnFootNow,
+      controlMode === 'vehicle',
+      activeVehicle,
+      vehicleControllers,
+      streetLifeSystem.isSittingOnBench() || isPlayingPlaygroundNow,
+      {
+        timeOfDay: timeOfDayController?.getMode() ?? 'day',
+        weather: weatherController?.getMode() ?? 'sunny',
+        totalCoinsCollected: coinSystem.getStatus().totalCollected,
+        onSetTimeOfDayImmediate: applyImmediateTimeOfDay,
+        onPlaySaveChime: () => soundManager.playSaveChime(),
+      },
+    );
+    canOpenGarageShutter = homeTick.canOpenGarageShutter;
+    if (homeTick.stateChanged) {
+      modeOrPromptChanged = true;
+    }
+
     // 4-B / 5-C1: コイン収集 & 所持金加算 & タイムアタック更新（ゼロアロケーション）＋専用効果音連動
     const collectedCoins = coinSystem.update(
       dt,
@@ -2173,6 +2430,7 @@ export function startGameEngine(
       japaneseProps.setNightFactor(nightFactor);
       cityLotExteriors.setNightFactor(nightFactor);
       japaneseLandmarks.setNightFactor(nightFactor);
+      playerHome.setNightFactor(nightFactor);
       timeOfDayController.getFogColor(fujiFogScratch);
       japaneseLandmarks.updateAtmosphere(
         fujiFogScratch,
@@ -2330,6 +2588,117 @@ export function startGameEngine(
     setTouchPlaygroundAction: (active: boolean) => {
       inputManager.setTouchPlaygroundAction(active);
     },
+    triggerHomeGarageInteract: () => {
+      if (
+        homeGarageSystem.triggerPromptAction(
+          policeSystem?.getWantedLevel() ?? 0,
+        )
+      ) {
+        inputManager.clearAllInputs();
+        soundManager.updateFootsteps(0, false, 0, false);
+        emitStatus();
+      }
+    },
+    closeHomeGarageModal: () => {
+      homeGarageSystem.closeModal();
+      emitStatus();
+    },
+    restAtHomeBed: (mode: TimeOfDayMode, label: string) => {
+      if (
+        homeGarageSystem.restToTimeOfDay(
+          mode,
+          label,
+          policeSystem?.getWantedLevel() ?? 0,
+        )
+      ) {
+        inputManager.clearAllInputs();
+        emitStatus();
+      }
+    },
+    saveGameAtHome: () => {
+      homeGarageSystem.saveNow(
+        timeOfDayController?.getMode() ?? 'day',
+        weatherController?.getMode() ?? 'sunny',
+        coinSystem.getStatus().totalCollected,
+        () => soundManager.playSaveChime(),
+      );
+      emitStatus();
+    },
+    setHomeSpawnPreference: (pref: HomeSpawnPreference) => {
+      homeGarageSystem.setSpawnPreference(
+        pref,
+        timeOfDayController?.getMode() ?? 'day',
+        weatherController?.getMode() ?? 'sunny',
+        coinSystem.getStatus().totalCollected,
+      );
+      emitStatus();
+    },
+    resetHomeSaveData: () => {
+      homeGarageSystem.resetAllSaveData(buildHomeGarageActionContext());
+      emitStatus();
+    },
+    storeGarageVehicleInSlot: (slotIndex: number | null) => {
+      homeGarageSystem.storeCurrentVehicleInSlot(
+        slotIndex,
+        buildHomeGarageActionContext(),
+      );
+      emitStatus();
+    },
+    activateGarageSlot: (slotIndex: number) => {
+      homeGarageSystem.activateGarageSlot(
+        slotIndex,
+        buildHomeGarageActionContext(),
+      );
+      emitStatus();
+    },
+    clearGarageSlot: (slotIndex: number) => {
+      homeGarageSystem.clearGarageSlot(
+        slotIndex,
+        buildHomeGarageActionContext(),
+      );
+      emitStatus();
+    },
+    teleportToHome: () => {
+      if (arrestCinematic?.isActive()) return;
+      if ((policeSystem?.getWantedLevel() ?? 0) > 0) {
+        homeGarageSystem.showToast(
+          '🚨 警察追跡中は自宅ワープを使用できません',
+          null,
+          'warn',
+          2800,
+        );
+        emitStatus();
+        return;
+      }
+      if (playgroundPlaySystem.isPlaying()) {
+        playgroundPlaySystem.forceExit(playerController, collisionWorld);
+      }
+      if (streetLifeSystem.isSittingOnBench()) {
+        standUpFromBench();
+      }
+      homeGarageSystem.closeModal();
+      if (controlMode === 'vehicle' && activeVehicle) {
+        const road = PLAYER_HOME_METRICS.homeDrivewayRoadPose;
+        activeVehicle.respawnAt(road.x, road.y, road.z, road.yaw);
+        tpsCamera.setIndoorConstraint(false);
+        tpsCamera.alignBehind(road.yaw);
+      } else if (playerController) {
+        const front = PLAYER_HOME_METRICS.homeFrontSpawnPose;
+        playerController.teleportTo(front.x, front.y, front.z, Math.PI);
+        playerController.getPosition(playerPos);
+        focusPos.copy(playerPos);
+        tpsCamera.setIndoorConstraint(false);
+        tpsCamera.snapToTarget(playerPos, Math.PI, front.y);
+      }
+      soundManager.playVehicleRecover();
+      homeGarageSystem.showToast(
+        '🏠 自宅前に移動しました',
+        '西ニュータウン・マイホーム',
+        'save',
+        2600,
+      );
+      emitStatus();
+    },
     triggerHorn: () => {
       inputManager.triggerHorn();
     },
@@ -2484,15 +2853,14 @@ export function startGameEngine(
       }
       out.cameraYaw = tpsCamera.getYaw();
 
-      const drivableLimit = Math.min(
-        vehicleControllers.length,
-        out.drivableVehicles.length,
-      );
-      out.drivableCount = drivableLimit;
-      for (let i = 0; i < drivableLimit; i += 1) {
+      let visibleDrivableCount = 0;
+      const drivableCap = out.drivableVehicles.length;
+      for (let i = 0; i < vehicleControllers.length; i += 1) {
+        if (visibleDrivableCount >= drivableCap) break;
         const vc = vehicleControllers[i];
+        if (vc.isGarageStored()) continue;
         vc.getPosition(minimapPosScratch);
-        const slot = out.drivableVehicles[i];
+        const slot = out.drivableVehicles[visibleDrivableCount];
         slot.id = vc.getId();
         slot.x = minimapPosScratch.x;
         slot.z = minimapPosScratch.z;
@@ -2500,7 +2868,9 @@ export function startGameEngine(
         slot.isActive = vc === activeVehicle;
         slot.isWrecked = vc.isWrecked();
         slot.isBurning = vc.isBurning();
+        visibleDrivableCount += 1;
       }
+      out.drivableCount = visibleDrivableCount;
 
       minimapTrafficScratch.length = 0;
       trafficManager.appendVehicleObstacles(minimapTrafficScratch);
@@ -2533,6 +2903,7 @@ export function startGameEngine(
       out.westNewTownBuildings = westNewTown.getMinimapBuildings();
       out.eastJapanStreetBuildings = eastJapanStreet.getMinimapBuildings();
       out.japaneseLandmarkBuildings = japaneseLandmarks.getMinimapBuildings();
+      out.homeRect = playerHome.getMinimapRect();
       out.scenicSpotCount = streetLifeSystem.fillMinimapScenicSpots(
         out.scenicSpots,
         out.scenicSpots.length,
@@ -2602,6 +2973,7 @@ export function startGameEngine(
       westNewTown.dispose();
       g2bGrass.dispose();
       g2Enhancements.dispose();
+      playerHome.dispose();
       japaneseLandmarks.dispose();
       livingStreetProps?.dispose();
       livingStreetProps = null;

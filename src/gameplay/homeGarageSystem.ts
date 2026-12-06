@@ -1,0 +1,897 @@
+import * as THREE from 'three';
+import {
+  MAX_GARAGE_SLOTS,
+  clearGameSave,
+  createDefaultSaveData,
+  formatSaveTimestamp,
+  loadGameSave,
+  saveGameSave,
+  type GameSaveDataV1,
+  type HomeSpawnPreference,
+} from '../systems/saveSystem';
+import {
+  DRIVABLE_VEHICLES,
+  type VehicleController,
+  type VehicleType,
+} from '../vehicle';
+import type { CollisionWorld } from '../world/collisionWorld';
+import {
+  PLAYER_HOME_METRICS,
+  type PlayerHomeUpdateResult,
+} from '../world/playerHomeBuilder';
+import type { TimeOfDayMode } from '../world/timeOfDay';
+import type { WeatherMode } from '../world/weather';
+
+export type HomePromptKind = 'none' | 'bed' | 'garage_manage' | 'garage_store';
+export type HomeModalKind = 'none' | 'bed' | 'garage';
+
+export interface HomeGarageSlotView {
+  readonly index: number;
+  readonly occupied: boolean;
+  readonly isActive: boolean;
+  readonly vehicleId: string | null;
+  readonly displayName: string;
+  readonly vehicleType: VehicleType | null;
+  readonly savedAtLabel: string;
+}
+
+export interface HomeGarageStatusSnapshot {
+  promptKind: HomePromptKind;
+  promptLabel: string;
+  promptSubLabel: string;
+  activeModal: HomeModalKind;
+  isInsideHome: boolean;
+  isInsideGarage: boolean;
+  /** ベッド休憩時の暗転フェード不透明度 (0..1) */
+  restFadeOpacity: number;
+  isRestingFade: boolean;
+  hasSavedData: boolean;
+  lastSavedAtLabel: string;
+  spawnPreference: HomeSpawnPreference;
+  slots: readonly HomeGarageSlotView[];
+  storedCount: number;
+  maxSlots: number;
+  activeSlotIndex: number | null;
+  /** 現在ガレージ内で保管可能な車両（乗車中または駐車中） */
+  storableVehicleId: string | null;
+  storableVehicleName: string | null;
+  storableVehicleType: VehicleType | null;
+  storableAlreadySlotIndex: number | null;
+  toastMessage: string | null;
+  toastSubText: string | null;
+  toastTone: 'save' | 'garage' | 'warn';
+}
+
+export interface HomeGarageActionContext {
+  collisionWorld: CollisionWorld;
+  vehicleControllers: readonly VehicleController[];
+  activeVehicle: VehicleController | null;
+  isDriving: boolean;
+  timeOfDay: TimeOfDayMode;
+  weather: WeatherMode;
+  rainAmount: number;
+  totalCoinsCollected: number;
+  wantedLevel: number;
+  onSetTimeOfDayImmediate: (mode: TimeOfDayMode) => void;
+  onDismountForGarage: () => void;
+  onPlaySaveChime: () => void;
+}
+
+const GARAGE_BLOCKED_VEHICLE_IDS = new Set<string>([
+  'veh_city_bus_station',
+  'veh_tourist_bus_station',
+]);
+
+const GARAGE_COMPATIBLE_IDS = new Set<string>(
+  DRIVABLE_VEHICLES.filter((cfg) => {
+    if (GARAGE_BLOCKED_VEHICLE_IDS.has(cfg.id)) return false;
+    const dims = cfg.placeholderDimensions;
+    return dims.length <= 6.2 && dims.width <= 2.3 && dims.height <= 2.45;
+  }).map((cfg) => cfg.id),
+);
+
+export function isVehicleGarageCompatible(vc: VehicleController): boolean {
+  if (GARAGE_BLOCKED_VEHICLE_IDS.has(vc.getId())) return false;
+  const dims = vc.getDimensions();
+  return dims.length <= 6.2 && dims.width <= 2.3 && dims.height <= 2.45;
+}
+
+/**
+ * PHASE 5-HOME1: 主人公の自宅（ベッド休憩＆ローカルセーブ）＆マイガレージ（最大4スロット・展示1台・大型車ガード）統合管理システム。
+ * - 追加 VRAM / ポリゴンゼロ（既存の共有 VehicleController を展示/格納切替し、1台限定車の重複増殖も防止）。
+ * - 毎フレームの update() は完全ゼロアロケーション。
+ */
+export class HomeGarageSystem {
+  private saveData: GameSaveDataV1;
+  private hasSavedData: boolean;
+
+  private promptKind: HomePromptKind = 'none';
+  private promptLabel = '';
+  private promptSubLabel = '';
+  private activeModal: HomeModalKind = 'none';
+  private isInsideHome = false;
+  private isInsideGarage = false;
+
+  // ガレージ内で保管対象として認識されている車両キャッシュ
+  private storableVehicle: VehicleController | null = null;
+  private largeVehicleWarnCooldownSec = 0;
+
+  // ベッド休憩時の軽量暗転フェード状態
+  private restPhase: 'idle' | 'fade_out' | 'hold' | 'fade_in' = 'idle';
+  private restTimerSec = 0;
+  private restFadeOpacity = 0;
+  private pendingRestTargetTime: TimeOfDayMode | null = null;
+  private pendingRestLabel = '';
+
+  // 軽量通知トースト
+  private toastMessage: string | null = null;
+  private toastSubText: string | null = null;
+  private toastTone: 'save' | 'garage' | 'warn' = 'save';
+  private toastUntilMs = 0;
+
+  private readonly tempVehPos = new THREE.Vector3();
+
+  constructor() {
+    const loaded = loadGameSave(GARAGE_COMPATIBLE_IDS);
+    if (loaded) {
+      this.saveData = loaded;
+      this.hasSavedData = true;
+    } else {
+      this.saveData = createDefaultSaveData();
+      this.hasSavedData = false;
+    }
+  }
+
+  public hasInitialSave(): boolean {
+    return this.hasSavedData;
+  }
+
+  public getInitialSavedTimeOfDay(): TimeOfDayMode {
+    return this.saveData.timeOfDay;
+  }
+
+  public getInitialSavedWeather(): WeatherMode {
+    return this.saveData.weather;
+  }
+
+  public getInitialSpawnPreference(): HomeSpawnPreference {
+    return this.saveData.spawnAtHome;
+  }
+
+  public isModalOpen(): boolean {
+    return this.activeModal !== 'none';
+  }
+
+  public isRestFadeActive(): boolean {
+    return this.restPhase !== 'idle';
+  }
+
+  public getPromptKind(): HomePromptKind {
+    return this.promptKind;
+  }
+
+  /**
+   * 車両のロード前・ロード直後に、街初期スポーン／ガレージ展示／ガレージ格納（非表示）のどれにするかを返す。
+   */
+  public getInitialVehicleDisposition(
+    vehicleId: string,
+  ): 'street' | 'garage_active' | 'garage_hidden' {
+    const slots = this.saveData.garage.slots;
+    for (let i = 0; i < MAX_GARAGE_SLOTS; i += 1) {
+      const s = slots[i];
+      if (s && s.vehicleId === vehicleId) {
+        return i === this.saveData.garage.activeSlotIndex
+          ? 'garage_active'
+          : 'garage_hidden';
+      }
+    }
+    return 'street';
+  }
+
+  /**
+   * 非同期ロード完了した VehicleController へセーブ済みガレージ状態を適用する。
+   */
+  public applySavedGarageStateOnVehicleLoad(
+    vc: VehicleController,
+    rainAmount: number,
+  ): void {
+    const disp = this.getInitialVehicleDisposition(vc.getId());
+    if (disp === 'garage_active') {
+      const bay = PLAYER_HOME_METRICS.garageBayPose;
+      vc.setGarageStored(false);
+      vc.repairAndRespawn(bay.x, bay.y, bay.z, bay.yaw, rainAmount);
+    } else if (disp === 'garage_hidden') {
+      vc.setGarageStored(true);
+    }
+  }
+
+  public showToast(
+    message: string,
+    subText: string | null = null,
+    tone: 'save' | 'garage' | 'warn' = 'save',
+    durationMs = 3400,
+  ): void {
+    this.toastMessage = message;
+    this.toastSubText = subText;
+    this.toastTone = tone;
+    this.toastUntilMs = performance.now() + durationMs;
+  }
+
+  /**
+   * 毎フレーム更新（ゼロアロケーション）：プロンプト判定・大型車ガード・ベッド暗転フェード進行。
+   * 戻り値: HUD再描画が必要な変化があったか
+   */
+  public update(
+    dt: number,
+    homeState: PlayerHomeUpdateResult,
+    isOnFoot: boolean,
+    isDriving: boolean,
+    activeVehicle: VehicleController | null,
+    vehicleControllers: readonly VehicleController[],
+    isBusyOtherMode: boolean,
+    ctx: {
+      timeOfDay: TimeOfDayMode;
+      weather: WeatherMode;
+      totalCoinsCollected: number;
+      onSetTimeOfDayImmediate: (mode: TimeOfDayMode) => void;
+      onPlaySaveChime: () => void;
+    },
+  ): { stateChanged: boolean; canOpenGarageShutter: boolean } {
+    const clampedDt = Math.min(dt, 0.05);
+    let stateChanged = false;
+
+    if (this.largeVehicleWarnCooldownSec > 0) {
+      this.largeVehicleWarnCooldownSec = Math.max(
+        0,
+        this.largeVehicleWarnCooldownSec - clampedDt,
+      );
+    }
+
+    if (this.toastMessage !== null && performance.now() > this.toastUntilMs) {
+      this.toastMessage = null;
+      this.toastSubText = null;
+      stateChanged = true;
+    }
+
+    // ベッド休憩の軽量暗転フェード進行
+    if (this.restPhase !== 'idle') {
+      this.restTimerSec += clampedDt;
+      if (this.restPhase === 'fade_out') {
+        const dur = 0.3;
+        this.restFadeOpacity = Math.min(1, this.restTimerSec / dur);
+        stateChanged = true;
+        if (this.restTimerSec >= dur) {
+          this.restFadeOpacity = 1;
+          this.restPhase = 'hold';
+          this.restTimerSec = 0;
+          if (this.pendingRestTargetTime) {
+            ctx.onSetTimeOfDayImmediate(this.pendingRestTargetTime);
+            this.persistCurrentState(
+              this.pendingRestTargetTime,
+              ctx.weather,
+              ctx.totalCoinsCollected,
+            );
+            ctx.onPlaySaveChime();
+          }
+        }
+      } else if (this.restPhase === 'hold') {
+        if (this.restTimerSec >= 0.16) {
+          this.restPhase = 'fade_in';
+          this.restTimerSec = 0;
+        }
+      } else if (this.restPhase === 'fade_in') {
+        const dur = 0.38;
+        this.restFadeOpacity = Math.max(0, 1 - this.restTimerSec / dur);
+        stateChanged = true;
+        if (this.restTimerSec >= dur) {
+          this.restFadeOpacity = 0;
+          this.restPhase = 'idle';
+          this.restTimerSec = 0;
+          if (this.pendingRestLabel) {
+            this.showToast(
+              `${this.pendingRestLabel}まで休んでセーブしました`,
+              'ローカルセーブを更新しました',
+              'save',
+              3600,
+            );
+          }
+          this.pendingRestTargetTime = null;
+          this.pendingRestLabel = '';
+        }
+      }
+    }
+
+    if (
+      this.isInsideHome !== homeState.isInsideHome ||
+      this.isInsideGarage !== homeState.isInsideGarage
+    ) {
+      this.isInsideHome = homeState.isInsideHome;
+      this.isInsideGarage = homeState.isInsideGarage;
+      stateChanged = true;
+    }
+
+    // 大型車ガード判定（バスがガレージ車路へ入ろうとした場合はシャッターを閉鎖維持＆優しいトースト案内）
+    let canOpenGarageShutter = true;
+    const driveZone = PLAYER_HOME_METRICS.garageDrivewayZone;
+    const parkZone = PLAYER_HOME_METRICS.garageParkDetectBounds;
+
+    if (isDriving && activeVehicle) {
+      activeVehicle.getPosition(this.tempVehPos);
+      const inDriveway =
+        this.tempVehPos.x >= driveZone.minX &&
+        this.tempVehPos.x <= driveZone.maxX &&
+        this.tempVehPos.z >= driveZone.minZ &&
+        this.tempVehPos.z <= driveZone.maxZ;
+      if (!isVehicleGarageCompatible(activeVehicle)) {
+        canOpenGarageShutter = false;
+        if (inDriveway && this.largeVehicleWarnCooldownSec <= 0) {
+          this.largeVehicleWarnCooldownSec = 4.2;
+          this.showToast(
+            `🚌 ${activeVehicle.getDisplayName()}は大型車両のためガレージに入りません`,
+            '乗用車・スーパーカー・クラシックカー・バイク・自転車に対応しています',
+            'warn',
+            3800,
+          );
+          stateChanged = true;
+        }
+      }
+    }
+
+    // ガレージ内で保管可能な車両を探索（ゼロアロケーション）
+    let detectedStorable: VehicleController | null = null;
+    if (isDriving && activeVehicle && isVehicleGarageCompatible(activeVehicle)) {
+      activeVehicle.getPosition(this.tempVehPos);
+      if (
+        this.tempVehPos.x >= parkZone.minX &&
+        this.tempVehPos.x <= parkZone.maxX &&
+        this.tempVehPos.z >= parkZone.minZ &&
+        this.tempVehPos.z <= parkZone.maxZ
+      ) {
+        detectedStorable = activeVehicle;
+      }
+    } else {
+      for (let i = 0; i < vehicleControllers.length; i += 1) {
+        const vc = vehicleControllers[i];
+        if (vc.isGarageStored() || !vc.isDrivable()) continue;
+        if (!isVehicleGarageCompatible(vc)) continue;
+        vc.getPosition(this.tempVehPos);
+        if (
+          this.tempVehPos.x >= parkZone.minX &&
+          this.tempVehPos.x <= parkZone.maxX &&
+          this.tempVehPos.z >= parkZone.minZ &&
+          this.tempVehPos.z <= parkZone.maxZ
+        ) {
+          detectedStorable = vc;
+          break;
+        }
+      }
+    }
+
+    if (detectedStorable !== this.storableVehicle) {
+      this.storableVehicle = detectedStorable;
+      stateChanged = true;
+    }
+
+    // コンテキストプロンプト決定
+    let nextPrompt: HomePromptKind = 'none';
+    let nextLabel = '';
+    let nextSub = '';
+
+    if (!isBusyOtherMode && this.activeModal === 'none' && this.restPhase === 'idle') {
+      if (isOnFoot && homeState.isNearBed) {
+        nextPrompt = 'bed';
+        nextLabel = '🛏️ 休む・セーブ';
+        nextSub = 'ベッド (E / F)';
+      } else if (
+        isDriving &&
+        activeVehicle &&
+        detectedStorable === activeVehicle &&
+        Math.abs(activeVehicle.getSpeed()) <= 4.5
+      ) {
+        nextPrompt = 'garage_store';
+        nextLabel = '🚗 ガレージに保管';
+        nextSub = `${activeVehicle.getDisplayName()} を保管`;
+      } else if (isOnFoot && homeState.isNearGaragePanel) {
+        nextPrompt = 'garage_manage';
+        nextLabel = '🔧 ガレージ管理';
+        nextSub = 'マイガレージ (E / F)';
+      }
+    }
+
+    if (
+      nextPrompt !== this.promptKind ||
+      nextLabel !== this.promptLabel ||
+      nextSub !== this.promptSubLabel
+    ) {
+      this.promptKind = nextPrompt;
+      this.promptLabel = nextLabel;
+      this.promptSubLabel = nextSub;
+      stateChanged = true;
+    }
+
+    return { stateChanged, canOpenGarageShutter };
+  }
+
+  /**
+   * 現在のコンテキストプロンプト（ベッド／ガレージ管理／ガレージ保管）を開く。
+   */
+  public triggerPromptAction(wantedLevel: number): boolean {
+    if (this.activeModal !== 'none' || this.restPhase !== 'idle') return false;
+    if (this.promptKind === 'bed') {
+      if (wantedLevel > 0) {
+        this.showToast(
+          '🚨 警察追跡中はベッドで休めません',
+          '手配を解除してから休んでください',
+          'warn',
+          3200,
+        );
+        return true;
+      }
+      this.activeModal = 'bed';
+      return true;
+    }
+    if (
+      this.promptKind === 'garage_manage' ||
+      this.promptKind === 'garage_store'
+    ) {
+      this.activeModal = 'garage';
+      return true;
+    }
+    return false;
+  }
+
+  public closeModal(): void {
+    this.activeModal = 'none';
+  }
+
+  public setSpawnPreference(
+    pref: HomeSpawnPreference,
+    timeOfDay: TimeOfDayMode,
+    weather: WeatherMode,
+    totalCoinsCollected: number,
+  ): void {
+    this.saveData.spawnAtHome = pref;
+    if (this.hasSavedData) {
+      this.persistCurrentState(timeOfDay, weather, totalCoinsCollected);
+    }
+  }
+
+  /**
+   * ベッドで指定時間帯まで休む＆ローカルセーブ（暗転フェード付き）。
+   */
+  public restToTimeOfDay(
+    targetMode: TimeOfDayMode,
+    labelWithClock: string,
+    wantedLevel: number,
+  ): boolean {
+    if (wantedLevel > 0) {
+      this.activeModal = 'none';
+      this.showToast(
+        '🚨 警察追跡中はベッドで休めません',
+        '手配を解除してから休んでください',
+        'warn',
+        3200,
+      );
+      return false;
+    }
+    if (this.saveData.spawnAtHome === 'city_center' && !this.hasSavedData) {
+      // 初回自宅セーブ時は次回起動を自宅玄関前から再開しやすい既定へ自動セット
+      this.saveData.spawnAtHome = 'home_front';
+    }
+    this.activeModal = 'none';
+    this.pendingRestTargetTime = targetMode;
+    this.pendingRestLabel = labelWithClock;
+    this.restPhase = 'fade_out';
+    this.restTimerSec = 0;
+    this.restFadeOpacity = 0;
+    return true;
+  }
+
+  /**
+   * 現在の時刻・天候・ガレージ状態のまま即時セーブする。
+   */
+  public saveNow(
+    timeOfDay: TimeOfDayMode,
+    weather: WeatherMode,
+    totalCoinsCollected: number,
+    onPlaySaveChime: () => void,
+  ): boolean {
+    if (this.saveData.spawnAtHome === 'city_center' && !this.hasSavedData) {
+      this.saveData.spawnAtHome = 'home_front';
+    }
+    const ok = this.persistCurrentState(timeOfDay, weather, totalCoinsCollected);
+    this.activeModal = 'none';
+    if (ok) {
+      onPlaySaveChime();
+      this.showToast(
+        '💾 現在の状態をセーブしました',
+        `保存時刻: ${formatSaveTimestamp(this.saveData.updatedAtIso)}`,
+        'save',
+        3200,
+      );
+    } else {
+      this.showToast(
+        '⚠️ ローカルセーブを書き込めませんでした',
+        'ブラウザのストレージ設定をご確認ください',
+        'warn',
+        3600,
+      );
+    }
+    return ok;
+  }
+
+  /**
+   * 現在ガレージ内にある対象車両を指定スロット（または空きスロット）へ保管＆即時ローカルセーブ。
+   */
+  public storeCurrentVehicleInSlot(
+    slotIndex: number | null,
+    ctx: HomeGarageActionContext,
+  ): boolean {
+    const targetVc =
+      ctx.isDriving && ctx.activeVehicle
+        ? ctx.activeVehicle
+        : this.storableVehicle;
+    if (!targetVc) {
+      this.showToast(
+        '🚗 保管できる車両がガレージ内にありません',
+        '乗用車・バイク・自転車でガレージ内へ入ってから操作してください',
+        'warn',
+        3400,
+      );
+      return false;
+    }
+    if (!isVehicleGarageCompatible(targetVc)) {
+      this.showToast(
+        `🚌 ${targetVc.getDisplayName()}は大型車両のためガレージに入りません`,
+        '個人車両（乗用車・スポーツカー・バイク・自転車）をご利用ください',
+        'warn',
+        3600,
+      );
+      return false;
+    }
+    if (!targetVc.isDrivable()) {
+      this.showToast(
+        '🔥 炎上・大破中の車両は保管できません',
+        '復帰した車両でガレージへお越しください',
+        'warn',
+        3400,
+      );
+      return false;
+    }
+
+    const vehicleId = targetVc.getId();
+    const slots = this.saveData.garage.slots;
+    const existingIdx = slots.findIndex((s) => s !== null && s.vehicleId === vehicleId);
+
+    let destIndex = slotIndex;
+    if (destIndex === null || destIndex < 0 || destIndex >= MAX_GARAGE_SLOTS) {
+      if (existingIdx >= 0) {
+        destIndex = existingIdx;
+      } else {
+        const emptyIdx = slots.findIndex((s) => s === null);
+        destIndex = emptyIdx >= 0 ? emptyIdx : 0;
+      }
+    }
+
+    // 乗車中であれば安全にガレージ内の車両横へ降車させる
+    if (ctx.isDriving && ctx.activeVehicle === targetVc) {
+      ctx.onDismountForGarage();
+    }
+
+    // 同一車両が別スロットに既登録なら重複を避けて移動
+    if (existingIdx >= 0 && existingIdx !== destIndex) {
+      slots[existingIdx] = null;
+    }
+
+    // 上書き先の旧車両が別車種であれば街の初期位置へ安全復帰
+    const overwritten = slots[destIndex];
+    if (overwritten && overwritten.vehicleId !== vehicleId) {
+      this.releaseVehicleBackToStreet(
+        overwritten.vehicleId,
+        ctx.vehicleControllers,
+        ctx.collisionWorld,
+        ctx.rainAmount,
+      );
+    }
+
+    // 現在展示中だった別スロット車両は格納（非表示・0 DC）へ切替
+    const prevActiveIdx = this.saveData.garage.activeSlotIndex;
+    if (prevActiveIdx !== null && prevActiveIdx !== destIndex) {
+      const prevRec = slots[prevActiveIdx];
+      if (prevRec && prevRec.vehicleId !== vehicleId) {
+        const prevVc = this.findVehicleById(prevRec.vehicleId, ctx.vehicleControllers);
+        if (prevVc) {
+          prevVc.setGarageStored(true);
+        }
+      }
+    }
+
+    // 新規保管車両をガレージ展示ベイへピカピカに整列配置
+    const bay = PLAYER_HOME_METRICS.garageBayPose;
+    targetVc.setGarageStored(false);
+    targetVc.repairAndRespawn(bay.x, bay.y, bay.z, bay.yaw, ctx.rainAmount);
+
+    const nowIso = new Date().toISOString();
+    slots[destIndex] = {
+      vehicleId,
+      displayName: targetVc.getDisplayName(),
+      vehicleType: targetVc.getType(),
+      savedAtIso: nowIso,
+    };
+    this.saveData.garage.activeSlotIndex = destIndex;
+
+    this.persistCurrentState(ctx.timeOfDay, ctx.weather, ctx.totalCoinsCollected);
+    ctx.onPlaySaveChime();
+    this.activeModal = 'none';
+    this.showToast(
+      `🚗 ${targetVc.getDisplayName()} をスロット ${destIndex + 1} に保管しました`,
+      '愛車データをローカルセーブしました',
+      'garage',
+      3600,
+    );
+    return true;
+  }
+
+  /**
+   * 保管済みスロットを選択し、ガレージ内の展示車両（1台のみ）を入れ替えて呼び出す。
+   */
+  public activateGarageSlot(
+    slotIndex: number,
+    ctx: HomeGarageActionContext,
+  ): boolean {
+    if (slotIndex < 0 || slotIndex >= MAX_GARAGE_SLOTS) return false;
+    const rec = this.saveData.garage.slots[slotIndex];
+    if (!rec) return false;
+
+    const targetVc = this.findVehicleById(rec.vehicleId, ctx.vehicleControllers);
+    if (!targetVc) {
+      this.showToast(
+        '⏳ 車両モデルの読み込み中です',
+        '数秒後にもう一度お試しください',
+        'warn',
+        2600,
+      );
+      return false;
+    }
+
+    if (ctx.isDriving && ctx.activeVehicle) {
+      ctx.onDismountForGarage();
+    }
+
+    // 他のスロット車両はすべて非表示格納（展示は常に最大1台＝追加VRAM/DCゼロ）
+    for (let i = 0; i < MAX_GARAGE_SLOTS; i += 1) {
+      if (i === slotIndex) continue;
+      const other = this.saveData.garage.slots[i];
+      if (!other) continue;
+      const otherVc = this.findVehicleById(other.vehicleId, ctx.vehicleControllers);
+      if (otherVc) {
+        otherVc.setGarageStored(true);
+      }
+    }
+
+    // もし未登録の車がガレージ内に停まっていた場合は安全に前の道路脇へ避けて重なりを防ぐ
+    const bay = PLAYER_HOME_METRICS.garageBayPose;
+    const parkZone = PLAYER_HOME_METRICS.garageParkDetectBounds;
+    for (let i = 0; i < ctx.vehicleControllers.length; i += 1) {
+      const otherVc = ctx.vehicleControllers[i];
+      if (otherVc === targetVc || otherVc.isGarageStored()) continue;
+      otherVc.getPosition(this.tempVehPos);
+      if (
+        this.tempVehPos.x >= parkZone.minX &&
+        this.tempVehPos.x <= parkZone.maxX &&
+        this.tempVehPos.z >= parkZone.minZ &&
+        this.tempVehPos.z <= parkZone.maxZ
+      ) {
+        const road = PLAYER_HOME_METRICS.homeDrivewayRoadPose;
+        otherVc.respawnAt(road.x, road.y, road.z, road.yaw);
+      }
+    }
+
+    targetVc.setGarageStored(false);
+    targetVc.repairAndRespawn(bay.x, bay.y, bay.z, bay.yaw, ctx.rainAmount);
+    this.saveData.garage.activeSlotIndex = slotIndex;
+
+    this.persistCurrentState(ctx.timeOfDay, ctx.weather, ctx.totalCoinsCollected);
+    ctx.onPlaySaveChime();
+    this.activeModal = 'none';
+    this.showToast(
+      `🔧 ${rec.displayName} をガレージへ呼び出しました`,
+      'そのまま乗り込んで街へ出発できます',
+      'garage',
+      3400,
+    );
+    return true;
+  }
+
+  /**
+   * 指定スロットの保管を解除し、格納中だった車両を元の街位置へ戻す。
+   */
+  public clearGarageSlot(
+    slotIndex: number,
+    ctx: HomeGarageActionContext,
+  ): boolean {
+    if (slotIndex < 0 || slotIndex >= MAX_GARAGE_SLOTS) return false;
+    const rec = this.saveData.garage.slots[slotIndex];
+    if (!rec) return false;
+
+    const slots = this.saveData.garage.slots;
+    slots[slotIndex] = null;
+
+    // 格納中だった車両を元の街スポットへ安全復帰
+    const vc = this.findVehicleById(rec.vehicleId, ctx.vehicleControllers);
+    if (vc && vc.isGarageStored()) {
+      this.releaseVehicleBackToStreet(
+        rec.vehicleId,
+        ctx.vehicleControllers,
+        ctx.collisionWorld,
+        ctx.rainAmount,
+      );
+    }
+
+    if (this.saveData.garage.activeSlotIndex === slotIndex) {
+      let nextActive: number | null = null;
+      for (let i = 0; i < MAX_GARAGE_SLOTS; i += 1) {
+        if (slots[i] !== null) {
+          nextActive = i;
+          break;
+        }
+      }
+      this.saveData.garage.activeSlotIndex = nextActive;
+      if (nextActive !== null) {
+        const nextRec = slots[nextActive];
+        if (nextRec) {
+          const nextVc = this.findVehicleById(nextRec.vehicleId, ctx.vehicleControllers);
+          if (nextVc && nextVc.isGarageStored()) {
+            const bay = PLAYER_HOME_METRICS.garageBayPose;
+            nextVc.setGarageStored(false);
+            nextVc.repairAndRespawn(bay.x, bay.y, bay.z, bay.yaw, ctx.rainAmount);
+          }
+        }
+      }
+    }
+
+    this.persistCurrentState(ctx.timeOfDay, ctx.weather, ctx.totalCoinsCollected);
+    this.showToast(
+      `スロット ${slotIndex + 1}（${rec.displayName}）の保管を解除しました`,
+      null,
+      'garage',
+      3000,
+    );
+    return true;
+  }
+
+  /**
+   * ローカルセーブを初期化し、格納中車両を街の初期位置へ安全復帰する。
+   */
+  public resetAllSaveData(ctx: HomeGarageActionContext): void {
+    const slots = this.saveData.garage.slots;
+    for (let i = 0; i < MAX_GARAGE_SLOTS; i += 1) {
+      const rec = slots[i];
+      if (!rec) continue;
+      this.releaseVehicleBackToStreet(
+        rec.vehicleId,
+        ctx.vehicleControllers,
+        ctx.collisionWorld,
+        ctx.rainAmount,
+      );
+    }
+    clearGameSave();
+    this.saveData = createDefaultSaveData();
+    this.hasSavedData = false;
+    this.activeModal = 'none';
+    this.showToast(
+      '🗑️ セーブデータを初期化しました',
+      '次回起動時は初期状態から開始します',
+      'warn',
+      3600,
+    );
+  }
+
+  public getStatus(): HomeGarageStatusSnapshot {
+    const slots: HomeGarageSlotView[] = [];
+    let storedCount = 0;
+    for (let i = 0; i < MAX_GARAGE_SLOTS; i += 1) {
+      const rec = this.saveData.garage.slots[i];
+      if (rec) {
+        storedCount += 1;
+        slots.push({
+          index: i,
+          occupied: true,
+          isActive: this.saveData.garage.activeSlotIndex === i,
+          vehicleId: rec.vehicleId,
+          displayName: rec.displayName,
+          vehicleType: rec.vehicleType,
+          savedAtLabel: formatSaveTimestamp(rec.savedAtIso),
+        });
+      } else {
+        slots.push({
+          index: i,
+          occupied: false,
+          isActive: false,
+          vehicleId: null,
+          displayName: '',
+          vehicleType: null,
+          savedAtLabel: '',
+        });
+      }
+    }
+
+    let storableAlreadySlotIndex: number | null = null;
+    if (this.storableVehicle) {
+      const sid = this.storableVehicle.getId();
+      const idx = this.saveData.garage.slots.findIndex(
+        (s) => s !== null && s.vehicleId === sid,
+      );
+      if (idx >= 0) storableAlreadySlotIndex = idx;
+    }
+
+    return {
+      promptKind: this.promptKind,
+      promptLabel: this.promptLabel,
+      promptSubLabel: this.promptSubLabel,
+      activeModal: this.activeModal,
+      isInsideHome: this.isInsideHome,
+      isInsideGarage: this.isInsideGarage,
+      restFadeOpacity: this.restFadeOpacity,
+      isRestingFade: this.restPhase !== 'idle',
+      hasSavedData: this.hasSavedData,
+      lastSavedAtLabel: formatSaveTimestamp(this.saveData.updatedAtIso),
+      spawnPreference: this.saveData.spawnAtHome,
+      slots,
+      storedCount,
+      maxSlots: MAX_GARAGE_SLOTS,
+      activeSlotIndex: this.saveData.garage.activeSlotIndex,
+      storableVehicleId: this.storableVehicle?.getId() ?? null,
+      storableVehicleName: this.storableVehicle?.getDisplayName() ?? null,
+      storableVehicleType: this.storableVehicle?.getType() ?? null,
+      storableAlreadySlotIndex,
+      toastMessage: this.toastMessage,
+      toastSubText: this.toastSubText,
+      toastTone: this.toastTone,
+    };
+  }
+
+  private persistCurrentState(
+    timeOfDay: TimeOfDayMode,
+    weather: WeatherMode,
+    totalCoinsCollected: number,
+  ): boolean {
+    this.saveData.timeOfDay = timeOfDay;
+    this.saveData.weather = weather;
+    this.saveData.updatedAtIso = new Date().toISOString();
+    this.saveData.coinSummary = {
+      totalCollected: Math.max(0, Math.floor(totalCoinsCollected)),
+    };
+    const ok = saveGameSave(this.saveData);
+    if (ok) {
+      this.hasSavedData = true;
+    }
+    return ok;
+  }
+
+  private findVehicleById(
+    vehicleId: string,
+    vehicleControllers: readonly VehicleController[],
+  ): VehicleController | null {
+    for (let i = 0; i < vehicleControllers.length; i += 1) {
+      if (vehicleControllers[i].getId() === vehicleId) {
+        return vehicleControllers[i];
+      }
+    }
+    return null;
+  }
+
+  private releaseVehicleBackToStreet(
+    vehicleId: string,
+    vehicleControllers: readonly VehicleController[],
+    collisionWorld: CollisionWorld,
+    rainAmount: number,
+  ): void {
+    const vc = this.findVehicleById(vehicleId, vehicleControllers);
+    if (!vc) return;
+    const init = vc.getInitialSpawnPose();
+    const gy = Math.max(0, collisionWorld.getGroundHeight(init.x, init.z));
+    vc.setGarageStored(false);
+    vc.repairAndRespawn(init.x, gy, init.z, init.yaw, rainAmount);
+  }
+}

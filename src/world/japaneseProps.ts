@@ -836,10 +836,10 @@ function buildGuardrailLayout(swY: number): GuardrailRun[] {
     { id: 'gr_in_sw1b', x0: -gEdge, z0: 50.5, x1: -gEdge, z1: 76, baseY: swY },
     { id: 'gr_in_se1', x0: gEdge, z0: 25.5, x1: gEdge, z1: 64.5, baseY: swY },
   );
-  // 西通り (x < 0) — nw_inakaya/nw_milestone 駐車出入口 (x=-31..-25, -53..-46.5) と sw_shoe_store 駐車場入口 (x=-43.5..-33.5) を開放
+  // 西通り (x < 0) — nw_inakaya 駐車出入口 (x=-31..-25)、PHASE 5-HOME1 マイガレージ車路 (x=-53.5..-46.2)、sw_shoe_store 駐車場入口 (x=-43.5..-33.5) を開放
   runs.push(
-    { id: 'gr_in_wn1a', x0: -76, z0: -gEdge, x1: -53, z1: -gEdge, baseY: swY },
-    { id: 'gr_in_wn1b', x0: -46.5, z0: -gEdge, x1: -31, z1: -gEdge, baseY: swY },
+    { id: 'gr_in_wn1a', x0: -76, z0: -gEdge, x1: -53.5, z1: -gEdge, baseY: swY },
+    { id: 'gr_in_wn1b', x0: -46.2, z0: -gEdge, x1: -31, z1: -gEdge, baseY: swY },
     { id: 'gr_in_ws1a', x0: -76, z0: gEdge, x1: -43.5, z1: gEdge, baseY: swY },
     { id: 'gr_in_ws1b', x0: -33.5, z0: gEdge, x1: -14.5, z1: gEdge, baseY: swY },
   );

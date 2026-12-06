@@ -12,9 +12,11 @@ import {
 } from './gameplay';
 import { WANTED_LEVEL_LABELS } from './police';
 import { DebugHud } from './ui/DebugHud';
+import { HomeGarageModal } from './ui/HomeGarageModal';
 import { Minimap, type MinimapSnapshot } from './ui/Minimap';
 import { TouchControls } from './ui/TouchControls';
-import { TIME_OF_DAY_LABELS } from './world/timeOfDay';
+import type { HomeSpawnPreference } from './systems/saveSystem';
+import { TIME_OF_DAY_LABELS, type TimeOfDayMode } from './world/timeOfDay';
 import { WEATHER_LABELS } from './world/weather';
 
 const INITIAL_STATUS: EngineStatus = {
@@ -153,6 +155,35 @@ const INITIAL_STATUS: EngineStatus = {
     promptAnchorId: null,
     promptDistance: Infinity,
   },
+  homeGarage: {
+    promptKind: 'none',
+    promptLabel: '',
+    promptSubLabel: '',
+    activeModal: 'none',
+    isInsideHome: false,
+    isInsideGarage: false,
+    restFadeOpacity: 0,
+    isRestingFade: false,
+    hasSavedData: false,
+    lastSavedAtLabel: '未セーブ',
+    spawnPreference: 'city_center',
+    slots: [
+      { index: 0, occupied: false, isActive: false, vehicleId: null, displayName: '', vehicleType: null, savedAtLabel: '' },
+      { index: 1, occupied: false, isActive: false, vehicleId: null, displayName: '', vehicleType: null, savedAtLabel: '' },
+      { index: 2, occupied: false, isActive: false, vehicleId: null, displayName: '', vehicleType: null, savedAtLabel: '' },
+      { index: 3, occupied: false, isActive: false, vehicleId: null, displayName: '', vehicleType: null, savedAtLabel: '' },
+    ],
+    storedCount: 0,
+    maxSlots: 4,
+    activeSlotIndex: null,
+    storableVehicleId: null,
+    storableVehicleName: null,
+    storableVehicleType: null,
+    storableAlreadySlotIndex: null,
+    toastMessage: null,
+    toastSubText: null,
+    toastTone: 'save',
+  },
 };
 
 export function App() {
@@ -268,6 +299,52 @@ export function App() {
 
   const handleContinueArrestResult = useCallback(() => {
     engineRef.current?.continueArrestResult();
+  }, []);
+
+  const handleHomeGarageInteract = useCallback(() => {
+    engineRef.current?.triggerHomeGarageInteract();
+  }, []);
+
+  const handleCloseHomeGarageModal = useCallback(() => {
+    engineRef.current?.closeHomeGarageModal();
+  }, []);
+
+  const handleRestAtHomeBed = useCallback(
+    (mode: TimeOfDayMode, label: string) => {
+      engineRef.current?.restAtHomeBed(mode, label);
+    },
+    [],
+  );
+
+  const handleSaveGameAtHome = useCallback(() => {
+    engineRef.current?.saveGameAtHome();
+  }, []);
+
+  const handleChangeHomeSpawnPref = useCallback((pref: HomeSpawnPreference) => {
+    engineRef.current?.setHomeSpawnPreference(pref);
+  }, []);
+
+  const handleResetHomeSave = useCallback(() => {
+    engineRef.current?.resetHomeSaveData();
+  }, []);
+
+  const handleStoreGarageVehicleInSlot = useCallback(
+    (slotIndex: number | null) => {
+      engineRef.current?.storeGarageVehicleInSlot(slotIndex);
+    },
+    [],
+  );
+
+  const handleActivateGarageSlot = useCallback((slotIndex: number) => {
+    engineRef.current?.activateGarageSlot(slotIndex);
+  }, []);
+
+  const handleClearGarageSlot = useCallback((slotIndex: number) => {
+    engineRef.current?.clearGarageSlot(slotIndex);
+  }, []);
+
+  const handleTeleportToHome = useCallback(() => {
+    engineRef.current?.teleportToHome();
   }, []);
 
   const arrestCinematic = status.arrestCinematic;
@@ -387,6 +464,8 @@ export function App() {
         playground={status.playground}
         onPlaygroundInteract={handlePlaygroundInteract}
         onPlaygroundActionChange={handlePlaygroundActionChange}
+        homeGarage={status.homeGarage}
+        onHomeGarageInteract={handleHomeGarageInteract}
         onHorn={handleHorn}
       />
       <DebugHud status={status} />
@@ -442,6 +521,22 @@ export function App() {
           <div className="street-life-toast-main">{streetLife.toastMessage}</div>
           {streetLife.toastSubText && (
             <div className="street-life-toast-sub">{streetLife.toastSubText}</div>
+          )}
+        </div>
+      )}
+
+      {/* 5-HOME1: 自宅セーブ・マイガレージ保管・大型車ガード通知トースト */}
+      {status.homeGarage.toastMessage && (
+        <div
+          className={`home-garage-toast is-tone-${status.homeGarage.toastTone}${
+            hasTopAlertBanner || streetLife.toastMessage !== null ? ' is-stacked' : ''
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="street-life-toast-main">{status.homeGarage.toastMessage}</div>
+          {status.homeGarage.toastSubText && (
+            <div className="street-life-toast-sub">{status.homeGarage.toastSubText}</div>
           )}
         </div>
       )}
@@ -625,6 +720,26 @@ export function App() {
         aria-label={`時間帯を切替（現在: ${timeLabel.ja}）`}
         title={`Time: ${timeLabel.ja} (${timeLabel.en})`}
       >
+        {status.timeOfDay === 'morning' && (
+          <svg
+            viewBox="0 0 24 24"
+            width="18"
+            height="18"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M17 18a5 5 0 0 0-10 0" />
+            <line x1="12" y1="2" x2="12" y2="9" />
+            <polyline points="9 5 12 2 15 5" />
+            <line x1="4.22" y1="10.22" x2="5.64" y2="11.64" />
+            <line x1="1" y1="18" x2="23" y2="18" />
+            <line x1="18.36" y1="11.64" x2="19.78" y2="10.22" />
+          </svg>
+        )}
         {status.timeOfDay === 'day' && (
           <svg
             viewBox="0 0 24 24"
@@ -828,6 +943,17 @@ export function App() {
           </svg>
         )}
       </button>
+      <button
+        type="button"
+        className="home-shortcut-btn"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={handleTeleportToHome}
+        aria-label="自宅へ戻る"
+        title="自宅＆マイガレージへ移動"
+      >
+        <span aria-hidden="true">🏠</span>
+        <span>自宅</span>
+      </button>
       <Minimap getSnapshot={handleGetMinimapSnapshot} />
 
       {/* 5-C1: 画面右上（ミニマップ直下・pointer-events:none で右側スワイプ操作を一切阻害しない）所持金＆手配レベル HUD */}
@@ -1026,8 +1152,31 @@ export function App() {
           )}
         </>
       )}
+      {/* 5-HOME1: ベッド休憩・セーブ＆マイガレージ管理モーダル */}
+      {!isCinematicActive && (
+        <HomeGarageModal
+          homeGarage={status.homeGarage}
+          currentTimeOfDay={status.timeOfDay}
+          onClose={handleCloseHomeGarageModal}
+          onRestToTime={handleRestAtHomeBed}
+          onSaveNow={handleSaveGameAtHome}
+          onChangeSpawnPref={handleChangeHomeSpawnPref}
+          onResetSave={handleResetHomeSave}
+          onStoreVehicleInSlot={handleStoreGarageVehicleInSlot}
+          onActivateGarageSlot={handleActivateGarageSlot}
+          onClearGarageSlot={handleClearGarageSlot}
+        />
+      )}
+      {/* 5-HOME1: ベッド休憩時の軽量CSS暗転フェード */}
+      {status.homeGarage.restFadeOpacity > 0.005 && (
+        <div
+          className="home-rest-fade-overlay"
+          style={{ opacity: status.homeGarage.restFadeOpacity }}
+          aria-hidden="true"
+        />
+      )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-CITY2
+        BUILD: 5-HOME1
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 {
-  "schemaVersion": "1.37.0",
-  "taskId": "5-CITY2",
+  "schemaVersion": "1.38.0",
+  "taskId": "5-HOME1",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
     "totalAssets": 85,

@@ -2,6 +2,7 @@ import {
   VEHICLE_ENGINE_AUDIO_PROFILES,
   type VehicleAudioProfile,
 } from '../vehicle/vehicleConfig';
+import type { TimeOfDayMode } from '../world/timeOfDay';
 
 export type { VehicleAudioProfile };
 
@@ -150,7 +151,7 @@ export class SoundManager {
   private fountainGain: GainNode | null = null;
 
   // 8. 5-F2: 時間帯連動の鳥・夕暮れカラス・夜の虫の声環境音スケジューラ＆街歩きSEクールダウン
-  private lastWildlifeTimeMode: 'day' | 'sunset' | 'night' | null = null;
+  private lastWildlifeTimeMode: TimeOfDayMode | null = null;
   private wildlifeEventTimerSec = 2.6;
   private lastDogBarkTimeMs = -1000;
   private lastPigeonFlushTimeMs = -1000;
@@ -1199,7 +1200,7 @@ export class SoundManager {
    */
   public updateAmbientWildlife(
     dt: number,
-    timeOfDay: 'day' | 'sunset' | 'night',
+    timeOfDay: TimeOfDayMode,
     rainAmount: number,
     nearPark: boolean,
   ): void {
@@ -1225,7 +1226,13 @@ export class SoundManager {
       this.lastWildlifeTimeMode = timeOfDay;
       // 夕方へ切り替えた直後は約 1.6 秒で印象的なカラスの鳴き声を一度響かせる
       this.wildlifeEventTimerSec =
-        timeOfDay === 'sunset' ? 1.6 : timeOfDay === 'night' ? 2.2 : 2.8;
+        timeOfDay === 'sunset'
+          ? 1.6
+          : timeOfDay === 'night'
+            ? 2.2
+            : timeOfDay === 'morning'
+              ? 1.8
+              : 2.8;
     }
 
     // 強い雨天時は小鳥・虫の声を自然に控える
@@ -1237,16 +1244,46 @@ export class SoundManager {
 
     const rainQuietScale = 1.0 - clampedRain * 0.55;
 
-    if (timeOfDay === 'day') {
-      this.playDayBirdChirp((nearPark ? 1.0 : 0.74) * rainQuietScale);
+    if (timeOfDay === 'day' || timeOfDay === 'morning') {
+      const morningBoost = timeOfDay === 'morning' ? 1.08 : 1.0;
+      this.playDayBirdChirp((nearPark ? 1.0 : 0.74) * rainQuietScale * morningBoost);
       this.wildlifeEventTimerSec =
-        (nearPark ? 4.4 : 6.2) + Math.random() * (nearPark ? 4.8 : 6.2);
+        (nearPark ? 4.0 : 5.8) + Math.random() * (nearPark ? 4.4 : 5.8);
     } else if (timeOfDay === 'sunset') {
       this.playSunsetCrowCaw(rainQuietScale);
       this.wildlifeEventTimerSec = 7.2 + Math.random() * 6.8;
     } else {
       this.playNightInsectChorus((nearPark ? 1.0 : 0.76) * rainQuietScale);
       this.wildlifeEventTimerSec = 4.2 + Math.random() * 4.4;
+    }
+  }
+
+  /** PHASE 5-HOME1: セーブ完了・ガレージ保管時の柔らかい3音チャイム（操作時ワンショット） */
+  public playSaveChime(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const freqs = [523.25, 659.25, 783.99];
+    for (let i = 0; i < freqs.length; i += 1) {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freqs[i], now + i * 0.075);
+      gain.gain.setValueAtTime(0.0001, now + i * 0.075);
+      gain.gain.linearRampToValueAtTime(0.09, now + i * 0.075 + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.075 + 0.28);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now + i * 0.075);
+      osc.stop(now + i * 0.075 + 0.3);
     }
   }
 
