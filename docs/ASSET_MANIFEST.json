@@ -1,21 +1,21 @@
 {
-  "schemaVersion": "1.36.0",
-  "taskId": "5-CITY1",
+  "schemaVersion": "1.37.0",
+  "taskId": "5-CITY2",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
-    "totalAssets": 77,
-    "approvedCount": 54,
+    "totalAssets": 85,
+    "approvedCount": 62,
     "holdCount": 23,
     "dracoCompressedCount": 25,
     "byCategory": {
       "characters": 8,
-      "buildings": 29,
+      "buildings": 32,
       "vehicles": 17,
-      "props": 15,
+      "props": 20,
       "pedestrians": 8
     },
-    "placedApprovedCount": 39,
-    "placedInstanceCount": 55,
+    "placedApprovedCount": 47,
+    "placedInstanceCount": 96,
     "g2EnhancedAssetCount": 5,
     "g2bVegetationEnhancements": {
       "route": "Offline fallback (Poly Haven API unreachable in VM; gardening._park._landscape.13.glb verified unsuitable as merged 17.8m hedge slab) -> Rescued GLB Grass + Procedural High-Res Multi-Layer Alpha Leaf Card Trees & PBR Lawn",
@@ -1490,7 +1490,7 @@
           "forwardCorrectionYRad": 3.141593,
           "placementXZ": [
             17.4,
-            104.0
+            104
           ],
           "aiInstances": 2,
           "aiRoutes": [
@@ -1511,7 +1511,7 @@
           "forwardCorrectionYRad": 0,
           "placementXZ": [
             -17.4,
-            104.0
+            104
           ],
           "aiInstances": 0
         },
@@ -1543,7 +1543,7 @@
           "forwardCorrectionYRad": 0,
           "placementXZ": [
             4.35,
-            -102.0
+            -102
           ],
           "aiInstances": 0
         }
@@ -1569,6 +1569,79 @@
       "perFrameHeapAllocations": 0,
       "perFrameRaycasts": 0,
       "verificationRank": "B (リモートCIビルド検証対象 / iPad Air 第5世代実機未検証)"
+    },
+    "japaneseLandmarks5City2": {
+      "module": "src/world/japaneseLandmarks.ts",
+      "adoptedGlbCount": 8,
+      "totalPlacedInstances": 41,
+      "maxTexturePx": 1024,
+      "castShadowAdded": 0,
+      "transmissionDisabled": true,
+      "perFrameAllocations": 0,
+      "perFrameRaycasts": 0,
+      "cameraFarExpandedToMeters": 2800,
+      "skyDomeRadiusExpandedToMeters": 2400,
+      "bakedAoDecalsDrawCalls": 1,
+      "placements": {
+        "mountFuji": {
+          "count": 1,
+          "positionXZ": [
+            -680,
+            -1380
+          ],
+          "collider": false,
+          "atmosphereLinked": true
+        },
+        "convenienceStores": {
+          "count": 2,
+          "sharedInstancedMesh": true,
+          "mergedNodesFrom": 348,
+          "parkingDrivewaysOpened": true
+        },
+        "convenienceStands": {
+          "count": 2,
+          "sharedInstancedMesh": true
+        },
+        "redPostBoxes": {
+          "count": 8,
+          "drawCalls": 1,
+          "sharedInstancedMesh": true
+        },
+        "cherryTrees": {
+          "count": 18,
+          "drawCalls": 7,
+          "sharedInstancedMesh": true,
+          "alphaCutout": true,
+          "trunkOnlyCollider": true
+        },
+        "stoneLanterns": {
+          "count": 8,
+          "drawCalls": 4,
+          "sharedInstancedMesh": true,
+          "nightPaperGlow": true
+        },
+        "japaneseTemple": {
+          "count": 1,
+          "positionXZ": [
+            110,
+            -66
+          ],
+          "drawCalls": 1
+        },
+        "toriiGate": {
+          "count": 1,
+          "positionXZ": [
+            96.5,
+            -66
+          ],
+          "drawCalls": 1,
+          "walkthroughPillarColliders": 2
+        }
+      },
+      "deferredToStaging": [
+        "assets_staging/japanese_wood_bridge.glb (no river/pond in current map; piers Y=-0.92m would float or create unnatural step on flat land)"
+      ],
+      "verificationRank": "B"
     }
   },
   "assets": {
@@ -3837,6 +3910,109 @@
           "note": "PHASE 5-G1棚卸し・構造検査済み（分類C / 保留）：KHR_materials_pbrSpecularGlossiness非互換＋ローポリ調のため保留"
         },
         "holdReason": "KHR_materials_pbrSpecularGlossiness非互換＋ローポリ調のため保留"
+      },
+      {
+        "id": "mount_fuji_volcano_wide_area_model_-_japan",
+        "category": "buildings",
+        "path": "public/assets/buildings/mount_fuji_volcano_wide_area_model_-_japan.glb",
+        "format": "glb",
+        "fileSizeBytes": 2281076,
+        "title": "Mount Fuji Volcano Wide Area Model - Japan",
+        "author": "Nate Loper 🗺️ ⛏🏺 (https://sketchfab.com/arizonaguide)",
+        "license": "CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+        "source": "https://sketchfab.com/3d-models/mount-fuji-volcano-wide-area-model-japan-2bc48894d5c0496eb83d7b0eaf529499",
+        "placementStatus": "配置済み（PHASE 5-CITY2）",
+        "hasDracoCompression": false,
+        "extensionsUsed": [],
+        "geometry": {
+          "vertices": 4225,
+          "triangles": 8192
+        },
+        "textures": {
+          "imageCount": 1,
+          "maxTexturePx": 1024,
+          "resolutions": [
+            "1024x1024"
+          ]
+        },
+        "animationCount": 0,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-CITY2採用・遠景ランドマーク富士山（北西遠景 (-680, -1380)、camera.far=2800、高度別大気遠近法＆天候連動、衝突なし、1 DC、castShadow=false）"
+        }
+      },
+      {
+        "id": "convenience_store",
+        "category": "buildings",
+        "path": "public/assets/buildings/convenience_store.glb",
+        "format": "glb",
+        "fileSizeBytes": 2930196,
+        "title": "Convenience store",
+        "author": "Pasha (https://sketchfab.com/Pasha.)",
+        "license": "CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+        "source": "https://sketchfab.com/3d-models/convenience-store-d452b0215e8446f2904a0ffca2911c4c",
+        "placementStatus": "配置済み（PHASE 5-CITY2）",
+        "hasDracoCompression": false,
+        "extensionsUsed": [
+          "KHR_materials_clearcoat"
+        ],
+        "geometry": {
+          "vertices": 14135,
+          "triangles": 14286
+        },
+        "textures": {
+          "imageCount": 19,
+          "maxTexturePx": 1024,
+          "resolutions": [
+            "1024x256",
+            "1024x512",
+            "1024x64",
+            "128x128",
+            "128x256",
+            "128x512",
+            "128x64",
+            "256x256",
+            "256x512",
+            "512x1024",
+            "512x512",
+            "512x64"
+          ]
+        },
+        "animationCount": 0,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-CITY2採用・大通り沿いコンビニ2店舗（北通り西側＆南通り東側、348ノードを反転面補正付きマテリアル別結合 InstancedMesh 共有、前面駐車場開放＆ガードレール開口、夜間発光、外壁実行列OBB、castShadow=false）"
+        }
+      },
+      {
+        "id": "japanese_temple",
+        "category": "buildings",
+        "path": "public/assets/buildings/japanese_temple.glb",
+        "format": "glb",
+        "fileSizeBytes": 3849320,
+        "title": "Japanese Temple",
+        "author": "Jainesh Pathak (https://sketchfab.com/spectraut2)",
+        "license": "CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+        "source": "https://sketchfab.com/3d-models/japanese-temple-a210febbec4f454dbd0df1d142be06bc",
+        "placementStatus": "配置済み（PHASE 5-CITY2）",
+        "hasDracoCompression": false,
+        "extensionsUsed": [],
+        "geometry": {
+          "vertices": 33629,
+          "triangles": 29696
+        },
+        "textures": {
+          "imageCount": 3,
+          "maxTexturePx": 1024,
+          "resolutions": [
+            "1024x1024"
+          ]
+        },
+        "animationCount": 0,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-CITY2採用・東側静謐区画の日本寺院1棟（(110.0, -66.0)、実高12.8m、石畳参道＆鳥居・石灯籠・桜と調和、1 DC、外壁実行列OBB、castShadow=false）"
+        }
       }
     ],
     "vehicles": [
@@ -5860,6 +6036,171 @@
           "note": "PHASE 5-G1棚卸し・構造検査済み（分類C / 保留）：ローポリ調のためメイン街路樹には不適（保留）"
         },
         "holdReason": "ローポリ調のためメイン街路樹には不適（保留）"
+      },
+      {
+        "id": "convenience_store_stand",
+        "category": "props",
+        "path": "public/assets/props/convenience_store_stand.glb",
+        "format": "glb",
+        "fileSizeBytes": 909356,
+        "title": "Convenience store stand",
+        "author": "Pasha (https://sketchfab.com/Pasha.)",
+        "license": "CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+        "source": "https://sketchfab.com/3d-models/convenience-store-stand-a205bc8fe5154b048735a0902d8758d4",
+        "placementStatus": "配置済み（PHASE 5-CITY2）",
+        "hasDracoCompression": false,
+        "extensionsUsed": [
+          "KHR_materials_clearcoat"
+        ],
+        "geometry": {
+          "vertices": 6290,
+          "triangles": 5304
+        },
+        "textures": {
+          "imageCount": 37,
+          "maxTexturePx": 512,
+          "resolutions": [
+            "128x128",
+            "128x256",
+            "128x32",
+            "128x512",
+            "128x64",
+            "256x128",
+            "256x256",
+            "32x64",
+            "4x8",
+            "64x128",
+            "64x16",
+            "64x64",
+            "8x8"
+          ]
+        },
+        "animationCount": 0,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-CITY2採用・売店/キオスク2基（さくら中央公園西ポケット＆駅前広場北西、カウンター開放面+Z補正、InstancedMesh共有、実行列OBB、castShadow=false）"
+        }
+      },
+      {
+        "id": "japanese_red_post_box",
+        "category": "props",
+        "path": "public/assets/props/japanese_red_post_box.glb",
+        "format": "glb",
+        "fileSizeBytes": 1978976,
+        "title": "Japanese Red Post Box",
+        "author": "XSkullHunterX (https://sketchfab.com/XSkullHunterX)",
+        "license": "CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+        "source": "https://sketchfab.com/3d-models/japanese-red-post-box-c807abd99c3e4afea6e63ea4d6c3db82",
+        "placementStatus": "配置済み（PHASE 5-CITY2）",
+        "hasDracoCompression": false,
+        "extensionsUsed": [],
+        "geometry": {
+          "vertices": 3530,
+          "triangles": 4186
+        },
+        "textures": {
+          "imageCount": 3,
+          "maxTexturePx": 1024,
+          "resolutions": [
+            "1024x1024"
+          ]
+        },
+        "animationCount": 0,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-CITY2採用・赤い郵便ポスト8基（1 DC InstancedMesh完全共有、実高1.36m、投函口+Zを歩道側向き、軽量実行列OBB＆NPC空間グリッド連動、castShadow=false）"
+        }
+      },
+      {
+        "id": "japanese_cherry_tree_low-poly",
+        "category": "props",
+        "path": "public/assets/props/japanese_cherry_tree_low-poly.glb",
+        "format": "glb",
+        "fileSizeBytes": 3900668,
+        "title": "Japanese Cherry Tree (low-Poly)",
+        "author": "Sereib (https://sketchfab.com/Sereib)",
+        "license": "CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+        "source": "https://sketchfab.com/3d-models/japanese-cherry-tree-low-poly-7c9e7c4e971f4953b06faf300cbb1209",
+        "placementStatus": "配置済み（PHASE 5-CITY2）",
+        "hasDracoCompression": false,
+        "extensionsUsed": [],
+        "geometry": {
+          "vertices": 4839,
+          "triangles": 5036
+        },
+        "textures": {
+          "imageCount": 7,
+          "maxTexturePx": 1024,
+          "resolutions": [
+            "1024x1024",
+            "512x1024"
+          ]
+        },
+        "animationCount": 0,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-CITY2採用・桜の木18本（7 DC InstancedMesh完全共有、幹中心揃え、alphaTest=0.42切り抜き＆雨天湿り連動、幹のみ極小OBB、公園8・寺院5・大通り/駅前5、castShadow=false）"
+        }
+      },
+      {
+        "id": "japanese_stone_lantern",
+        "category": "props",
+        "path": "public/assets/props/japanese_stone_lantern.glb",
+        "format": "glb",
+        "fileSizeBytes": 8538520,
+        "title": "Japanese Stone Lantern",
+        "author": "Sahir Virmani (https://sketchfab.com/sahirvirmani)",
+        "license": "CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+        "source": "https://sketchfab.com/3d-models/japanese-stone-lantern-e0417d1e05984727a50f9ab1451d162d",
+        "placementStatus": "配置済み（PHASE 5-CITY2）",
+        "hasDracoCompression": false,
+        "extensionsUsed": [],
+        "geometry": {
+          "vertices": 5747,
+          "triangles": 3140
+        },
+        "textures": {
+          "imageCount": 10,
+          "maxTexturePx": 1024,
+          "resolutions": [
+            "1024x1024"
+          ]
+        },
+        "animationCount": 0,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-CITY2採用・石灯籠8基（4 DC InstancedMesh完全共有、実高1.75m、寺院参道4・公園静謐四隅4、和紙火袋夜間温発光、軽量実行列OBB、castShadow=false）"
+        }
+      },
+      {
+        "id": "japanese_set",
+        "category": "props",
+        "path": "public/assets/props/japanese_set.glb",
+        "format": "glb",
+        "fileSizeBytes": 1425304,
+        "title": "japanese set",
+        "author": "yuzutarou (https://sketchfab.com/yuzuponponpon)",
+        "license": "CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)",
+        "source": "https://sketchfab.com/3d-models/japanese-set-0e80fd263d7a4255907bc1a2d40ed3fd",
+        "placementStatus": "配置済み（PHASE 5-CITY2）",
+        "hasDracoCompression": false,
+        "extensionsUsed": [],
+        "geometry": {
+          "vertices": 3221,
+          "triangles": 3050
+        },
+        "textures": {
+          "imageCount": 3,
+          "maxTexturePx": 1024,
+          "resolutions": [
+            "1024x1024"
+          ]
+        },
+        "animationCount": 0,
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-CITY2採用・寺院参道入口の鳥居ゲート1基（Torii_G1_partsA_Torii_0のみ採用、実高5.4m・幅6.26m、左右柱個別OBBで中央2.5mくぐり通行可能、1 DC、castShadow=false）"
+        }
       }
     ],
     "pedestrians": [

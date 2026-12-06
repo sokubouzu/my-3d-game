@@ -821,17 +821,20 @@ function buildGuardrailLayout(swY: number): GuardrailRun[] {
   const gEdge = 6.35; // 歩道縁石の内側へオフセット（車道端6.0mとの接触回避＆歩道動線7.2..9.5mと非干渉）
 
   // 1. 内側コア市街地の歩道・車道境界（交差点・横断歩道 ±14.5m、駐車車両ドア付近、および PHASE 5-CITY1 各駐車場出入口を開放）
-  // 北通り (z < 0) — Porsche (-4.2, -22) 付近、および ne_house_2 駐車出入口 (z=-40..-34) を開放
+  // 北通り (z < 0) — Porsche (-4.2, -22) 付近、ne_house_2 駐車出入口 (z=-40..-34)、
+  // および PHASE 5-CITY2 北通りコンビニ駐車場出入口 (z=-63.5..-52.5) を開放
   runs.push(
-    { id: 'gr_in_nw1', x0: -gEdge, z0: -76, x1: -gEdge, z1: -27, baseY: swY },
+    { id: 'gr_in_nw1a', x0: -gEdge, z0: -76, x1: -gEdge, z1: -63.5, baseY: swY },
+    { id: 'gr_in_nw1b', x0: -gEdge, z0: -52.5, x1: -gEdge, z1: -27, baseY: swY },
     { id: 'gr_in_ne1a', x0: gEdge, z0: -76, x1: gEdge, z1: -40, baseY: swY },
     { id: 'gr_in_ne1b', x0: gEdge, z0: -34, x1: gEdge, z1: -21, baseY: swY },
   );
-  // 南通り (z > 0) — Innova/Bike、sw_milestone 駐車出入口 (z=45..50.5)、se_house 駐車出入口 (z=19..25.5) を開放
+  // 南通り (z > 0) — Innova/Bike、sw_milestone 駐車出入口 (z=45..50.5)、se_house 駐車出入口 (z=19..25.5)、
+  // および PHASE 5-CITY2 南通りコンビニ駐車場出入口 (z=64.5..76) を開放
   runs.push(
     { id: 'gr_in_sw1a', x0: -gEdge, z0: 23, x1: -gEdge, z1: 45, baseY: swY },
     { id: 'gr_in_sw1b', x0: -gEdge, z0: 50.5, x1: -gEdge, z1: 76, baseY: swY },
-    { id: 'gr_in_se1', x0: gEdge, z0: 25.5, x1: gEdge, z1: 76, baseY: swY },
+    { id: 'gr_in_se1', x0: gEdge, z0: 25.5, x1: gEdge, z1: 64.5, baseY: swY },
   );
   // 西通り (x < 0) — nw_inakaya/nw_milestone 駐車出入口 (x=-31..-25, -53..-46.5) と sw_shoe_store 駐車場入口 (x=-43.5..-33.5) を開放
   runs.push(

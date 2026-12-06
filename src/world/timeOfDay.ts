@@ -391,7 +391,7 @@ export class TimeOfDayController {
     this.hemiLight = hemiLight;
     this.callbacks = callbacks;
 
-    this.skyGeo = new THREE.SphereGeometry(640, 24, 16);
+    this.skyGeo = new THREE.SphereGeometry(2400, 24, 16);
     this.skyMat = new THREE.ShaderMaterial({
       vertexShader: SKY_VERTEX_SHADER,
       fragmentShader: SKY_FRAGMENT_SHADER,
@@ -428,15 +428,15 @@ export class TimeOfDayController {
     });
     this.sunGlowSprite = new THREE.Sprite(this.sunGlowMat);
     this.sunGlowSprite.name = 'TimeOfDaySunGlow';
-    this.sunGlowSprite.scale.set(175, 175, 1);
+    this.sunGlowSprite.scale.set(670, 670, 1);
     this.sunGlowSprite.renderOrder = -8;
     this.sunGlowSprite.frustumCulled = false;
     this.sunGlowSprite.castShadow = false;
     this.scene.add(this.sunGlowSprite);
 
-    // PHASE 5-FIX4a: 64px 放射状円形グラデーション＋中心輝点の軽量星空 Points（昼/曇天時は非表示 0 DC）
+    // PHASE 5-FIX4a / 5-CITY2: 64px 放射状円形グラデーション＋中心輝点の軽量星空 Points（富士山遠景より外側の半径2320mへ拡大）
     this.starTex = createStarSpriteTexture();
-    this.starGeo = createStarFieldGeometry(540, 620);
+    this.starGeo = createStarFieldGeometry(540, 2320);
     this.starMat = new THREE.PointsMaterial({
       map: this.starTex,
       size: 4.6,
@@ -477,6 +477,11 @@ export class TimeOfDayController {
 
   public getSunOffset(out: THREE.Vector3): THREE.Vector3 {
     return out.copy(this.curSunOffset);
+  }
+
+  /** PHASE 5-CITY2: 富士山など遠景大気遠近法向けの現在フォグ/地平線カラー取得（ゼロアロケーション） */
+  public getFogColor(out: THREE.Color): THREE.Color {
+    return out.copy(this.outFogColor);
   }
 
   public setMode(nextMode: TimeOfDayMode): void {
@@ -603,12 +608,12 @@ export class TimeOfDayController {
       this.applyCurrentState(weatherMod ?? null);
     }
 
-    // 太陽グロースプライトをカメラ中心の太陽方向（遠方580m）へゼロアロケーション追従
+    // 太陽グロースプライトをカメラ中心の太陽方向（富士山遠景より遠方の2100m）へゼロアロケーション追従
     if (this.sunGlowSprite.visible) {
       this.sunGlowSprite.position.set(
-        cameraPos.x + this.curSunDir.x * 580,
-        cameraPos.y + this.curSunDir.y * 580,
-        cameraPos.z + this.curSunDir.z * 580,
+        cameraPos.x + this.curSunDir.x * 2100,
+        cameraPos.y + this.curSunDir.y * 2100,
+        cameraPos.z + this.curSunDir.z * 2100,
       );
     }
   }
@@ -663,7 +668,7 @@ export class TimeOfDayController {
     this.skyMat.uniforms.uSunStrength.value =
       this.curSunDiscStrength * sunDiscScale;
 
-    // PHASE 5-WTH1: 晴天・夕方の太陽ディスク＋柔らかい太陽光グロー（夜間・曇天・雨・霧は非表示 0 DC）
+    // PHASE 5-WTH1 / 5-CITY2: 晴天・夕方の太陽ディスク＋柔らかい太陽光グロー（距離2100mに合わせて見かけ角を維持）
     const daytimeSunMask = Math.max(0, 1.0 - this.curNightFactor * 1.15);
     const sunSpriteOpacity = Math.min(
       0.95,
@@ -673,7 +678,7 @@ export class TimeOfDayController {
     if (this.sunGlowSprite.visible) {
       this.sunGlowMat.color.copy(this.curSunDisc);
       this.sunGlowMat.opacity = sunSpriteOpacity;
-      const sunScale = this.mode === 'sunset' ? 215 : 185;
+      const sunScale = this.mode === 'sunset' ? 778 : 670;
       this.sunGlowSprite.scale.set(sunScale, sunScale, 1);
     }
 

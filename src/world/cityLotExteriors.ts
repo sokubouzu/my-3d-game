@@ -651,6 +651,55 @@ export const CITY_LOT_RECORDS: readonly CityLotRecord[] = [
     openYardRects: [rectFromBounds(-120.0, -98.5, -92.0, -60.0)],
     futureSlotTag: 'standard',
   },
+
+  // =========================================================================
+  // 7. PHASE 5-CITY2: 大通り沿い商業コンビニ2区画（japaneseLandmarks.ts）
+  //    前面駐車場＆歩道出入口を全面開放し、車・徒歩で自然に出入り可能
+  // =========================================================================
+  {
+    lotId: 'lot_nw_konbini',
+    buildingInstanceId: 'city2_konbini_north',
+    district: 'commercial',
+    sector: 'inner_nw',
+    ...rectFromBounds(-36.4, -12.4, -64.4, -51.6),
+    frontDirX: 1,
+    frontDirZ: 0,
+    baseY: SW_Y,
+    fenceStyle: 'commercial_open',
+    yardSurface: 'asphalt_parking',
+    buildingFootprint: rectFromBounds(-35.7, -18.0, -62.3, -53.7),
+    parkingSpace: {
+      ...rectFromBounds(-17.8, -12.6, -63.4, -52.6),
+      stallCount: 3,
+      stallAxis: 'x',
+      stopperSide: -1,
+    },
+    approachPath: rectFromBounds(-18.0, -11.0, -59.5, -56.5),
+    openYardRects: [rectFromBounds(-17.8, -12.6, -64.0, -52.0)],
+    futureSlotTag: 'standard',
+  },
+  {
+    lotId: 'lot_se_konbini',
+    buildingInstanceId: 'city2_konbini_south',
+    district: 'commercial',
+    sector: 'inner_se',
+    ...rectFromBounds(12.4, 36.4, 63.1, 75.9),
+    frontDirX: -1,
+    frontDirZ: 0,
+    baseY: SW_Y,
+    fenceStyle: 'commercial_open',
+    yardSurface: 'asphalt_parking',
+    buildingFootprint: rectFromBounds(18.0, 35.7, 65.2, 73.8),
+    parkingSpace: {
+      ...rectFromBounds(12.6, 17.8, 64.1, 74.9),
+      stallCount: 3,
+      stallAxis: 'x',
+      stopperSide: 1,
+    },
+    approachPath: rectFromBounds(11.0, 18.0, 68.0, 71.0),
+    openYardRects: [rectFromBounds(12.6, 17.8, 63.5, 75.5)],
+    futureSlotTag: 'standard',
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -727,6 +776,16 @@ function buildLotBoundarySegments(lots: readonly CityLotRecord[]): WallSegmentDe
       } else if (lot.lotId === 'lot_ext_sw_shoe_store') {
         segs.push(
           { id: `${lot.lotId}_w_n`, x0: minX, z0: minZ, x1: maxX, z1: minZ, baseY, kind: 'block_low' },
+        );
+      } else if (lot.lotId === 'lot_nw_konbini') {
+        // PHASE 5-CITY2 コンビニ北: 背面 (西) のみ低背ブロック塀、前面駐車場＆南北アプローチ全面開放
+        segs.push(
+          { id: `${lot.lotId}_w_w`, x0: minX, z0: minZ, x1: minX, z1: maxZ, baseY, kind: 'block_low' },
+        );
+      } else if (lot.lotId === 'lot_se_konbini') {
+        // PHASE 5-CITY2 コンビニ南: 背面 (東) のみ低背ブロック塀、前面駐車場＆南北アプローチ全面開放
+        segs.push(
+          { id: `${lot.lotId}_w_e`, x0: maxX, z0: minZ, x1: maxX, z1: maxZ, baseY, kind: 'block_low' },
         );
       }
       continue;

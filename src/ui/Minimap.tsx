@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { CITY_METRICS } from '../world/collisionWorld';
 import type { WestNewTownMinimapRect } from '../world/westNewTown';
 import type { EastJapanStreetMinimapRect } from '../world/eastJapanStreet';
+import type { JapaneseLandmarkMinimapRect } from '../world/japaneseLandmarks';
 
 export interface MinimapVehiclePoint {
   id: string;
@@ -63,6 +64,8 @@ export interface MinimapSnapshot {
   westNewTownBuildings: readonly WestNewTownMinimapRect[];
   /** PHASE 5-G3b: 東側日本商店街エリアの実測主要建物・塀輪郭（参照渡し・ゼロアロケーション） */
   eastJapanStreetBuildings: readonly EastJapanStreetMinimapRect[];
+  /** PHASE 5-CITY2: コンビニ＆日本寺院ランドマーク輪郭（参照渡し・ゼロアロケーション） */
+  japaneseLandmarkBuildings: readonly JapaneseLandmarkMinimapRect[];
 }
 
 export interface MinimapProps {
@@ -145,6 +148,7 @@ function createEmptySnapshot(): MinimapSnapshot {
     targetGate: { active: false, x: 0, z: 0, kind: 'start' },
     westNewTownBuildings: [],
     eastJapanStreetBuildings: [],
+    japaneseLandmarkBuildings: [],
   };
 }
 
@@ -419,6 +423,38 @@ export function Minimap({ getSnapshot }: MinimapProps) {
             ctx.fillStyle = b.height >= 12 ? '#574c45' : b.height >= 7 ? '#473f3a' : '#3a3430';
             ctx.fillRect(bx, by, bw, bh);
             ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+            ctx.strokeRect(bx, by, bw, bh);
+          }
+        }
+      }
+
+      // 7.9. PHASE 5-CITY2: コンビニ＆日本寺院ランドマーク輪郭
+      const landmarkBuildings = snapshot.japaneseLandmarkBuildings;
+      if (landmarkBuildings.length > 0) {
+        ctx.lineWidth = 0.85;
+        for (let i = 0; i < landmarkBuildings.length; i += 1) {
+          const b = landmarkBuildings[i];
+          const bx = toX(b.minX);
+          const by = toY(b.minZ);
+          const bw = (b.maxX - b.minX) * scale;
+          const bh = (b.maxZ - b.minZ) * scale;
+          if (
+            bx + bw < -4 ||
+            bx > MINIMAP_SIZE_PX + 4 ||
+            by + bh < -4 ||
+            by > MINIMAP_SIZE_PX + 4
+          ) {
+            continue;
+          }
+          if (b.kind === 'konbini') {
+            ctx.fillStyle = '#0f766e';
+            ctx.fillRect(bx, by, bw, bh);
+            ctx.strokeStyle = 'rgba(94, 234, 212, 0.78)';
+            ctx.strokeRect(bx, by, bw, bh);
+          } else {
+            ctx.fillStyle = '#7f1d1d';
+            ctx.fillRect(bx, by, bw, bh);
+            ctx.strokeStyle = 'rgba(252, 165, 165, 0.78)';
             ctx.strokeRect(bx, by, bw, bh);
           }
         }

@@ -1027,7 +1027,7 @@ export function App() {
         </>
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-CITY1
+        BUILD: 5-CITY2
       </div>
     </div>
   );

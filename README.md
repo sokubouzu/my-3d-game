@@ -69,4 +69,17 @@ iPad Air 第5世代（Apple M1 / 8GB RAM）での実プレイをターゲット�
 | HCR Tourist Bus | https://sketchfab.com/3d-models/hcr-tourist-bus-cc460912bb194c7cad0a80c21cff0050 | oakar258 (https://sketchfab.com/oakar258) | `public/assets/vehicles/hcr_tourist_bus.glb` |
 | Fictional supercar - V12 Goblin | https://sketchfab.com/3d-models/fictional-supercar-v12-goblin-0a20e49ad5774d778567cb5c3f345786 | ollitei (https://sketchfab.com/ollitei) | `public/assets/vehicles/fictional_supercar_-_v12_goblin.glb` |
 | FREE 1938/39 Vairogs v.2 (new version) | https://sketchfab.com/3d-models/free-193839-vairogs-v2-new-version-e3a9b187643c4bbb84c485b1dd2a53a3 | Libau Media (https://sketchfab.com/robinmikart) | `public/assets/vehicles/free_193839_vairogs_v.2_new_version.glb` |
+| Mount Fuji Volcano Wide Area Model - Japan | https://sketchfab.com/3d-models/mount-fuji-volcano-wide-area-model-japan-2bc48894d5c0496eb83d7b0eaf529499 | Nate Loper 🗺️ ⛏🏺 (https://sketchfab.com/arizonaguide) | `public/assets/buildings/mount_fuji_volcano_wide_area_model_-_japan.glb` |
+| Convenience store | https://sketchfab.com/3d-models/convenience-store-d452b0215e8446f2904a0ffca2911c4c | Pasha (https://sketchfab.com/Pasha.) | `public/assets/buildings/convenience_store.glb` |
+| Japanese Temple | https://sketchfab.com/3d-models/japanese-temple-a210febbec4f454dbd0df1d142be06bc | Jainesh Pathak (https://sketchfab.com/spectraut2) | `public/assets/buildings/japanese_temple.glb` |
+| Convenience store stand | https://sketchfab.com/3d-models/convenience-store-stand-a205bc8fe5154b048735a0902d8758d4 | Pasha (https://sketchfab.com/Pasha.) | `public/assets/props/convenience_store_stand.glb` |
+| Japanese Red Post Box | https://sketchfab.com/3d-models/japanese-red-post-box-c807abd99c3e4afea6e63ea4d6c3db82 | XSkullHunterX (https://sketchfab.com/XSkullHunterX) | `public/assets/props/japanese_red_post_box.glb` |
+| Japanese Cherry Tree (low-Poly) | https://sketchfab.com/3d-models/japanese-cherry-tree-low-poly-7c9e7c4e971f4953b06faf300cbb1209 | Sereib (https://sketchfab.com/Sereib) | `public/assets/props/japanese_cherry_tree_low-poly.glb` |
+| Japanese Stone Lantern | https://sketchfab.com/3d-models/japanese-stone-lantern-e0417d1e05984727a50f9ab1451d162d | Sahir Virmani (https://sketchfab.com/sahirvirmani) | `public/assets/props/japanese_stone_lantern.glb` |
+| japanese set | https://sketchfab.com/3d-models/japanese-set-0e80fd263d7a4255907bc1a2d40ed3fd | yuzutarou (https://sketchfab.com/yuzuponponpon) | `public/assets/props/japanese_set.glb` |
+
+## 現在のビルド
+
+- 最新ビルド表記: `BUILD: 5-CITY2`（日本のランドマーク＆街並み象徴アセット導入：遠景富士山・コンビニ2店舗・売店2基・赤い郵便ポスト8基・桜の木18本・石灯籠8基・日本寺院＆鳥居）
+- 進捗詳細: [docs/PROGRESS.md](./docs/PROGRESS.md)
 

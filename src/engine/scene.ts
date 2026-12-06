@@ -39,6 +39,10 @@ import {
   buildCityLotExteriors,
   type CityLotExteriorsHandle,
 } from '../world/cityLotExteriors';
+import {
+  buildJapaneseLandmarks,
+  type JapaneseLandmarksHandle,
+} from '../world/japaneseLandmarks';
 import { DogSystem } from '../world/dogSystem';
 import {
   WildlifeSystem,
@@ -244,7 +248,7 @@ export function startGameEngine(
     55,
     window.innerWidth / window.innerHeight,
     0.1,
-    760,
+    2800,
   );
   const tpsCamera = new ThirdPersonCamera(camera, {
     initialDistance: 4.2,
@@ -800,6 +804,22 @@ export function startGameEngine(
   for (const lotVegMat of cityLotExteriors.getVegetationMaterials()) {
     weatherController.registerVegetationMaterial(lotVegMat);
   }
+  // 5-CITY2: 日本の象徴ランドマーク＆街並みアセット（遠景富士山・コンビニ2店舗・売店2基・赤い郵便ポスト8基・桜18本・石灯籠8基・寺院＆鳥居）
+  const fujiFogScratch = new THREE.Color(0xc6e2fb);
+  const japaneseLandmarks: JapaneseLandmarksHandle = buildJapaneseLandmarks(
+    scene,
+    collisionWorld,
+    maxAnisotropy,
+    {
+      sharedPbr,
+      onVegetationMaterialReady: (vegMat) => {
+        weatherController?.registerVegetationMaterial(vegMat);
+      },
+      onRoadMaterialReady: (roadMat) => {
+        weatherController?.registerExtraRoadMaterial(roadMat);
+      },
+    },
+  );
   // 5-G2 / 5-F3c-1: 既存エリアのGLB差し替え＆景観リアル化（ベンチ・公園遊具空間再統合・ガソリンスタンド・遠景ビル群・道路小物抜粋）
   const g2Enhancements = buildG2GlbEnhancements(
     scene,
@@ -2152,6 +2172,13 @@ export function startGameEngine(
       expandedWorld.setNightFactor(nightFactor);
       japaneseProps.setNightFactor(nightFactor);
       cityLotExteriors.setNightFactor(nightFactor);
+      japaneseLandmarks.setNightFactor(nightFactor);
+      timeOfDayController.getFogColor(fujiFogScratch);
+      japaneseLandmarks.updateAtmosphere(
+        fujiFogScratch,
+        nightFactor,
+        weatherController?.getLightingModifier() ?? null,
+      );
       groundDetails?.setLightingState(
         nightFactor,
         currentRainAmount,
@@ -2505,6 +2532,7 @@ export function startGameEngine(
       timeAttackSystem.fillMinimapTarget(out.targetGate);
       out.westNewTownBuildings = westNewTown.getMinimapBuildings();
       out.eastJapanStreetBuildings = eastJapanStreet.getMinimapBuildings();
+      out.japaneseLandmarkBuildings = japaneseLandmarks.getMinimapBuildings();
       out.scenicSpotCount = streetLifeSystem.fillMinimapScenicSpots(
         out.scenicSpots,
         out.scenicSpots.length,
@@ -2574,6 +2602,7 @@ export function startGameEngine(
       westNewTown.dispose();
       g2bGrass.dispose();
       g2Enhancements.dispose();
+      japaneseLandmarks.dispose();
       livingStreetProps?.dispose();
       livingStreetProps = null;
       cityLotExteriors.dispose();
