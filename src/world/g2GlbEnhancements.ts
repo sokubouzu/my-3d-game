@@ -362,40 +362,45 @@ export function buildG2GlbEnhancements(
       wrapper.rotation.y = stationYaw;
       wrapper.add(model);
       root.add(wrapper);
+      wrapper.updateMatrixWorld(true);
 
-      // ドライブイン走行を妨げない分割 OBB コライダー（店舗棟 ＋ 給油機アイランド）
-      const cosY = Math.cos(stationYaw);
-      const sinY = Math.sin(stationYaw);
-      const toWorldXZ = (lx: number, lz: number): [number, number] => [
-        stationX + lx * cosY + lz * sinY,
-        stationZ - lx * sinY + lz * cosY,
-      ];
+      // PHASE 5-CITY1: ドライブイン走行を妨げない分割 OBB コライダー（店舗棟 ＋ 給油機アイランド）を
+      // 手動回転式ではなく updateMatrixWorld(true) 済みの実 Object3D 変換行列 (model.localToWorld) で算出
+      const pC = new THREE.Vector3();
+      const pX0 = new THREE.Vector3();
+      const pX1 = new THREE.Vector3();
+      const pZ0 = new THREE.Vector3();
+      const pZ1 = new THREE.Vector3();
+      const registerGasLocalBox = (
+        id: string,
+        minX: number,
+        maxX: number,
+        minZ: number,
+        maxZ: number,
+        maxY: number,
+      ): void => {
+        const rcx = (minX + maxX) * 0.5;
+        const rcz = (minZ + maxZ) * 0.5;
+        pC.set(rcx, 0, rcz);
+        model.localToWorld(pC);
+        pX0.set(minX, 0, rcz);
+        model.localToWorld(pX0);
+        pX1.set(maxX, 0, rcz);
+        model.localToWorld(pX1);
+        pZ0.set(rcx, 0, minZ);
+        model.localToWorld(pZ0);
+        pZ1.set(rcx, 0, maxZ);
+        model.localToWorld(pZ1);
+        const w = Math.max(0.3, Math.hypot(pX1.x - pX0.x, pX1.z - pX0.z));
+        const d = Math.max(0.3, Math.hypot(pZ1.x - pZ0.x, pZ1.z - pZ0.z));
+        const yaw = Math.atan2(pZ1.x - pZ0.x, pZ1.z - pZ0.z);
+        registerCollider(id, pC.x, pC.z, w, d, yaw, 0, maxY);
+      };
 
-      // 店舗建屋 OBB (ローカル X: -15.4..-5.4, Z: -11.2..+11.7)
-      const [shopWx, shopWz] = toWorldXZ(-10.4 * scale, 0.25 * scale);
-      registerCollider(
-        'g2_gas_station_shop',
-        shopWx,
-        shopWz,
-        9.6 * scale,
-        22.2 * scale,
-        stationYaw,
-        0,
-        5.2,
-      );
-
-      // 給油機アイランド OBB (ローカル X: +4.2..+16.1, Z: -3.5..+3.5)
-      const [pumpWx, pumpWz] = toWorldXZ(10.15 * scale, 0);
-      registerCollider(
-        'g2_gas_station_pumps',
-        pumpWx,
-        pumpWz,
-        11.2 * scale,
-        6.2 * scale,
-        stationYaw,
-        0,
-        2.5,
-      );
+      // 店舗建屋 OBB (実測外壁ローカル X: -15.2..-5.6, Z: -10.9..+11.4)
+      registerGasLocalBox('g2_gas_station_shop', -15.2, -5.6, -10.9, 11.4, 5.2);
+      // 給油機アイランド OBB (実測ローカル X: +4.55..+15.75, Z: -3.1..+3.1)
+      registerGasLocalBox('g2_gas_station_pumps', 4.55, 15.75, -3.1, 3.1, 2.5);
     } catch (err: unknown) {
       console.warn('[G2] Failed to load small_red_gas_station.glb:', err);
     }

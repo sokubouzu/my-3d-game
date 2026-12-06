@@ -496,17 +496,55 @@ function normalizeAndAttachModel(
     return;
   }
 
-  // 修正後の実測サイズで OBB コライダーを完全同期
+  // PHASE 5-CITY1: 手動回転式を廃止し、updateMatrixWorld(true) 済みの実 Object3D 変換行列 (model.localToWorld) で
+  // 建物外壁 OBB コライダー・歩行可能サーフェス・実測フットプリントを 0mm 誤差で算出する。
+  const pCenter = new THREE.Vector3();
+  const pX0 = new THREE.Vector3();
+  const pX1 = new THREE.Vector3();
+  const pZ0 = new THREE.Vector3();
+  const pZ1 = new THREE.Vector3();
+  const pHeight = new THREE.Vector3();
+
   let primaryCx = placement.x;
   let primaryCz = placement.z;
   let primaryW = scaledSize.x;
   let primaryD = scaledSize.z;
-  const cosY = Math.cos(placement.rotationY);
-  const sinY = Math.sin(placement.rotationY);
+  let primaryYaw = placement.rotationY;
+
+  const transformRawBoxXZ = (
+    minX: number,
+    maxX: number,
+    minZ: number,
+    maxZ: number,
+  ): { cx: number; cz: number; width: number; depth: number; yaw: number } => {
+    const rcx = (minX + maxX) * 0.5;
+    const rcz = (minZ + maxZ) * 0.5;
+    pCenter.set(rcx, 0, rcz);
+    model.localToWorld(pCenter);
+    pX0.set(minX, 0, rcz);
+    model.localToWorld(pX0);
+    pX1.set(maxX, 0, rcz);
+    model.localToWorld(pX1);
+    pZ0.set(rcx, 0, minZ);
+    model.localToWorld(pZ0);
+    pZ1.set(rcx, 0, maxZ);
+    model.localToWorld(pZ1);
+
+    const width = Math.hypot(pX1.x - pX0.x, pX1.z - pX0.z);
+    const depth = Math.hypot(pZ1.x - pZ0.x, pZ1.z - pZ0.z);
+    const yaw = Math.atan2(pZ1.x - pZ0.x, pZ1.z - pZ0.z);
+    return {
+      cx: pCenter.x,
+      cz: pCenter.z,
+      width,
+      depth,
+      yaw,
+    };
+  };
 
   if (placement.hasCollision) {
     if (placement.localColliders && placement.localColliders.length > 0) {
-      // 暫定1ボックスコライダーを外し、建物本体・塀のみの分割構造 OBB へ差し替え
+      // 暫定1ボックスコライダーを外し、実外壁・実構造物のみの分割 OBB へ差し替え
       collisionWorld.removeCollider(placement.instanceId);
       registeredColliderIds.delete(placement.instanceId);
 
@@ -514,26 +552,23 @@ function normalizeAndAttachModel(
 
       for (let i = 0; i < placement.localColliders.length; i += 1) {
         const lc = placement.localColliders[i];
-        const rcx = (lc.minX + lc.maxX) * 0.5;
-        const rcz = (lc.minZ + lc.maxZ) * 0.5;
-        const lx = rcx * scale - scaledCenter.x;
-        const lz = rcz * scale - scaledCenter.z;
-        const wx = placement.x + lx * cosY + lz * sinY;
-        const wz = placement.z - lx * sinY + lz * cosY;
-        const w = Math.max(0.25, (lc.maxX - lc.minX) * scale);
-        const d = Math.max(0.25, (lc.maxZ - lc.minZ) * scale);
-        const maxColY =
-          lc.maxY !== undefined
-            ? Math.max(0.5, lc.maxY * scale + modelPosY)
-            : Math.max(0.5, finalWorldBox.max.y);
+        const boxW = transformRawBoxXZ(lc.minX, lc.maxX, lc.minZ, lc.maxZ);
+        const w = Math.max(0.25, boxW.width);
+        const d = Math.max(0.25, boxW.depth);
+        let maxColY = Math.max(0.5, finalWorldBox.max.y);
+        if (lc.maxY !== undefined) {
+          pHeight.set((lc.minX + lc.maxX) * 0.5, lc.maxY, (lc.minZ + lc.maxZ) * 0.5);
+          model.localToWorld(pHeight);
+          maxColY = Math.max(0.5, pHeight.y);
+        }
         const subId = `${placement.instanceId}__${lc.suffix}`;
         collisionWorld.upsertCollider(
           subId,
-          wx,
-          wz,
+          boxW.cx,
+          boxW.cz,
           w,
           d,
-          placement.rotationY,
+          boxW.yaw,
           minColY,
           maxColY,
           lc.vehicleOnly === true,
@@ -541,50 +576,62 @@ function normalizeAndAttachModel(
         registeredColliderIds.add(subId);
 
         if (i === 0) {
-          primaryCx = wx;
-          primaryCz = wz;
+          primaryCx = boxW.cx;
+          primaryCz = boxW.cz;
           primaryW = w;
           primaryD = d;
+          primaryYaw = boxW.yaw;
         }
       }
     } else {
       const shrink = placement.colliderShrink ?? 0.92;
+      const boxW = transformRawBoxXZ(
+        rawBox.min.x,
+        rawBox.max.x,
+        rawBox.min.z,
+        rawBox.max.z,
+      );
       collisionWorld.upsertCollider(
         placement.instanceId,
-        placement.x,
-        placement.z,
-        Math.max(0.4, scaledSize.x * shrink),
-        Math.max(0.4, scaledSize.z * shrink),
-        placement.rotationY,
+        boxW.cx,
+        boxW.cz,
+        Math.max(0.4, boxW.width * shrink),
+        Math.max(0.4, boxW.depth * shrink),
+        boxW.yaw,
         0,
         Math.max(0.5, finalWorldBox.max.y),
       );
       registeredColliderIds.add(placement.instanceId);
+      primaryCx = boxW.cx;
+      primaryCz = boxW.cz;
+      primaryW = boxW.width;
+      primaryD = boxW.depth;
+      primaryYaw = boxW.yaw;
     }
   }
 
-  // PHASE 5-FIX4b: 敷地床・玄関ポーチ・外階段スロープの実測歩行可能サーフェスを登録
+  // PHASE 5-FIX4b / 5-CITY1: 敷地床・玄関ポーチ・外階段スロープの実測歩行可能サーフェスを実変換行列から登録
   if (placement.walkableSurfaces && placement.walkableSurfaces.length > 0) {
     for (let i = 0; i < placement.walkableSurfaces.length; i += 1) {
       const ws = placement.walkableSurfaces[i];
+      const boxW = transformRawBoxXZ(ws.minX, ws.maxX, ws.minZ, ws.maxZ);
       const rcx = (ws.minX + ws.maxX) * 0.5;
       const rcz = (ws.minZ + ws.maxZ) * 0.5;
-      const lx = rcx * scale - scaledCenter.x;
-      const lz = rcz * scale - scaledCenter.z;
-      const wx = placement.x + lx * cosY + lz * sinY;
-      const wz = placement.z - lx * sinY + lz * cosY;
-      const w = Math.max(0.15, (ws.maxX - ws.minX) * scale);
-      const d = Math.max(0.15, (ws.maxZ - ws.minZ) * scale);
-      const startY = ws.startY * scale + modelPosY;
-      const endY = ws.endY * scale + modelPosY;
+      pHeight.set(rcx, ws.startY, rcz);
+      model.localToWorld(pHeight);
+      const startY = pHeight.y;
+      pHeight.set(rcx, ws.endY, rcz);
+      model.localToWorld(pHeight);
+      const endY = pHeight.y;
+
       const surfId = `${placement.instanceId}__surf_${ws.suffix}`;
       collisionWorld.upsertWalkableSurface(
         surfId,
-        wx,
-        wz,
-        w,
-        d,
-        placement.rotationY,
+        boxW.cx,
+        boxW.cz,
+        Math.max(0.15, boxW.width),
+        Math.max(0.15, boxW.depth),
+        boxW.yaw,
         ws.slopeAxis,
         startY,
         endY,
@@ -601,7 +648,7 @@ function normalizeAndAttachModel(
     cz: primaryCz,
     width: primaryW,
     depth: primaryD,
-    rotationY: placement.rotationY,
+    rotationY: primaryYaw,
     groundY: targetGroundY,
   });
 }

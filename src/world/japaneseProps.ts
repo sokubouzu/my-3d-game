@@ -820,26 +820,31 @@ function buildGuardrailLayout(swY: number): GuardrailRun[] {
   const runs: GuardrailRun[] = [];
   const gEdge = 6.35; // 歩道縁石の内側へオフセット（車道端6.0mとの接触回避＆歩道動線7.2..9.5mと非干渉）
 
-  // 1. 内側コア市街地の歩道・車道境界（交差点・横断歩道 ±14.5m および駐車/運転車両ドア付近は広く開放）
-  // 北通り (z < 0) — Porsche (-4.2, -22) 付近 z=-27..-14.5 を開放
+  // 1. 内側コア市街地の歩道・車道境界（交差点・横断歩道 ±14.5m、駐車車両ドア付近、および PHASE 5-CITY1 各駐車場出入口を開放）
+  // 北通り (z < 0) — Porsche (-4.2, -22) 付近、および ne_house_2 駐車出入口 (z=-40..-34) を開放
   runs.push(
     { id: 'gr_in_nw1', x0: -gEdge, z0: -76, x1: -gEdge, z1: -27, baseY: swY },
-    { id: 'gr_in_ne1', x0: gEdge, z0: -76, x1: gEdge, z1: -21, baseY: swY },
+    { id: 'gr_in_ne1a', x0: gEdge, z0: -76, x1: gEdge, z1: -40, baseY: swY },
+    { id: 'gr_in_ne1b', x0: gEdge, z0: -34, x1: gEdge, z1: -21, baseY: swY },
   );
-  // 南通り (z > 0) — Innova (4.1, 8.5) / Bike (4.75, 14) / 駐車車付近を開放
+  // 南通り (z > 0) — Innova/Bike、sw_milestone 駐車出入口 (z=45..50.5)、se_house 駐車出入口 (z=19..25.5) を開放
   runs.push(
-    { id: 'gr_in_sw1', x0: -gEdge, z0: 23, x1: -gEdge, z1: 76, baseY: swY },
-    { id: 'gr_in_se1', x0: gEdge, z0: 19, x1: gEdge, z1: 76, baseY: swY },
+    { id: 'gr_in_sw1a', x0: -gEdge, z0: 23, x1: -gEdge, z1: 45, baseY: swY },
+    { id: 'gr_in_sw1b', x0: -gEdge, z0: 50.5, x1: -gEdge, z1: 76, baseY: swY },
+    { id: 'gr_in_se1', x0: gEdge, z0: 25.5, x1: gEdge, z1: 76, baseY: swY },
   );
-  // 西通り (x < 0)
+  // 西通り (x < 0) — nw_inakaya/nw_milestone 駐車出入口 (x=-31..-25, -53..-46.5) と sw_shoe_store 駐車場入口 (x=-43.5..-33.5) を開放
   runs.push(
-    { id: 'gr_in_wn1', x0: -76, z0: -gEdge, x1: -25, z1: -gEdge, baseY: swY },
-    { id: 'gr_in_ws1', x0: -76, z0: gEdge, x1: -14.5, z1: gEdge, baseY: swY },
+    { id: 'gr_in_wn1a', x0: -76, z0: -gEdge, x1: -53, z1: -gEdge, baseY: swY },
+    { id: 'gr_in_wn1b', x0: -46.5, z0: -gEdge, x1: -31, z1: -gEdge, baseY: swY },
+    { id: 'gr_in_ws1a', x0: -76, z0: gEdge, x1: -43.5, z1: gEdge, baseY: swY },
+    { id: 'gr_in_ws1b', x0: -33.5, z0: gEdge, x1: -14.5, z1: gEdge, baseY: swY },
   );
-  // 東通り (x > 0)
+  // 東通り (x > 0) — ne_psx_house 駐車出入口 (x=37.5..42.5) と se_psx_house 駐車出入口 (x=23..31.5) を開放
   runs.push(
-    { id: 'gr_in_en1', x0: 14.5, z0: -gEdge, x1: 76, z1: -gEdge, baseY: swY },
-    { id: 'gr_in_es1', x0: 23, z0: gEdge, x1: 76, z1: gEdge, baseY: swY },
+    { id: 'gr_in_en1a', x0: 14.5, z0: -gEdge, x1: 37.5, z1: -gEdge, baseY: swY },
+    { id: 'gr_in_en1b', x0: 42.5, z0: -gEdge, x1: 76, z1: -gEdge, baseY: swY },
+    { id: 'gr_in_es1', x0: 31.5, z0: gEdge, x1: 76, z1: gEdge, baseY: swY },
   );
 
   // 2. 拡張幹線道路（±82..±118m、T字交差点手前にゆとり確保・公園西入口 z=-107..-97 を10m開放、南はロータリーのため省略）
@@ -872,14 +877,18 @@ function buildGuardrailLayout(swY: number): GuardrailRun[] {
     { id: 'gr_ring_out_e2', x0: outEdge, z0: 16, x1: outEdge, z1: straightHalf, baseY: 0, hasReflector: true },
   );
 
-  // 外周内側直線（4方向T字交差点 ±16m・公園北入口 x∈[48,62]・西ガソリンスタンド出入口 z∈[-87,-65] を広く開放）
+  // 外周内側直線（4方向T字交差点 ±16m・公園北入口 x∈[48,62]・西ガソリンスタンド出入口 z∈[-87,-65]・
+  // PHASE 5-CITY1 外周駐車場出入口［北西住宅 x∈[-28,-21]・南西店舗 x∈[-74,-62]・南東住宅 x∈[71.5,79.5]］を広く開放）
   const inEdge = ringSpan - outerOffset; // 125.45
   runs.push(
-    { id: 'gr_ring_in_n1', x0: -straightHalf, z0: -inEdge, x1: -16, z1: -inEdge, baseY: 0 },
+    { id: 'gr_ring_in_n1a', x0: -straightHalf, z0: -inEdge, x1: -28, z1: -inEdge, baseY: 0 },
+    { id: 'gr_ring_in_n1b', x0: -21, z0: -inEdge, x1: -16, z1: -inEdge, baseY: 0 },
     { id: 'gr_ring_in_n2', x0: 16, z0: -inEdge, x1: 48, z1: -inEdge, baseY: 0 },
     { id: 'gr_ring_in_n3', x0: 62, z0: -inEdge, x1: straightHalf, z1: -inEdge, baseY: 0 },
-    { id: 'gr_ring_in_s1', x0: -straightHalf, z0: inEdge, x1: -16, z1: inEdge, baseY: 0 },
-    { id: 'gr_ring_in_s2', x0: 16, z0: inEdge, x1: straightHalf, z1: inEdge, baseY: 0 },
+    { id: 'gr_ring_in_s1a', x0: -straightHalf, z0: inEdge, x1: -74, z1: inEdge, baseY: 0 },
+    { id: 'gr_ring_in_s1b', x0: -62, z0: inEdge, x1: -16, z1: inEdge, baseY: 0 },
+    { id: 'gr_ring_in_s2a', x0: 16, z0: inEdge, x1: 71.5, z1: inEdge, baseY: 0 },
+    { id: 'gr_ring_in_s2b', x0: 79.5, z0: inEdge, x1: straightHalf, z1: inEdge, baseY: 0 },
     { id: 'gr_ring_in_w1a', x0: -inEdge, z0: -straightHalf, x1: -inEdge, z1: -87, baseY: 0, hasReflector: true },
     { id: 'gr_ring_in_w1b', x0: -inEdge, z0: -65, x1: -inEdge, z1: -16, baseY: 0, hasReflector: true },
     { id: 'gr_ring_in_w2', x0: -inEdge, z0: 16, x1: -inEdge, z1: straightHalf, baseY: 0 },

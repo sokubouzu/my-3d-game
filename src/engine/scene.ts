@@ -35,6 +35,10 @@ import {
   buildLivingStreetProps,
   type LivingStreetPropsHandle,
 } from '../world/livingStreetProps';
+import {
+  buildCityLotExteriors,
+  type CityLotExteriorsHandle,
+} from '../world/cityLotExteriors';
 import { DogSystem } from '../world/dogSystem';
 import {
   WildlifeSystem,
@@ -779,6 +783,22 @@ export function startGameEngine(
   });
   for (const stoneEdgingMat of livingStreetProps.getWettableMaterials()) {
     weatherController.registerExtraRoadMaterial(stoneEdgingMat);
+  }
+  // 5-CITY1: 全建物敷地の日本らしい舗装・境界外構（CBブロック塀＋縦格子フェンス・生垣・門柱・駐車場白線＆車止め・歩道ガードパイプ）
+  const cityLotExteriors: CityLotExteriorsHandle = buildCityLotExteriors(
+    scene,
+    collisionWorld,
+    maxAnisotropy,
+    {
+      sharedPbr,
+      asphaltMaterial: cityEnv.asphaltMaterial,
+    },
+  );
+  for (const lotWetMat of cityLotExteriors.getWettableMaterials()) {
+    weatherController.registerExtraRoadMaterial(lotWetMat);
+  }
+  for (const lotVegMat of cityLotExteriors.getVegetationMaterials()) {
+    weatherController.registerVegetationMaterial(lotVegMat);
   }
   // 5-G2 / 5-F3c-1: 既存エリアのGLB差し替え＆景観リアル化（ベンチ・公園遊具空間再統合・ガソリンスタンド・遠景ビル群・道路小物抜粋）
   const g2Enhancements = buildG2GlbEnhancements(
@@ -2131,6 +2151,7 @@ export function startGameEngine(
       cityBuilder.setNightFactor(nightFactor);
       expandedWorld.setNightFactor(nightFactor);
       japaneseProps.setNightFactor(nightFactor);
+      cityLotExteriors.setNightFactor(nightFactor);
       groundDetails?.setLightingState(
         nightFactor,
         currentRainAmount,
@@ -2555,6 +2576,7 @@ export function startGameEngine(
       g2Enhancements.dispose();
       livingStreetProps?.dispose();
       livingStreetProps = null;
+      cityLotExteriors.dispose();
       groundDetails?.dispose();
       groundDetails = null;
       japaneseProps.dispose();

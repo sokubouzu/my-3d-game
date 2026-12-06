@@ -117,10 +117,10 @@ const BUSTER_BROWN_WALKABLE_SURFACES: readonly LocalWalkableSurfaceSpec[] = [
 
 const TOKYO_HOUSE_EXCLUDE_NODES: readonly string[] = ['Carretera_Material_0'];
 const TOKYO_HOUSE_COLLIDERS: readonly LocalColliderSpec[] = [
-  // 2階建て住宅本体メイン（玄関ドア Puerta Z=256.3 手前の玄関ポーチアルコーブを開放）
-  { suffix: 'house', minX: -376.5, maxX: 430.0, minZ: 256.0, maxZ: 1011.6 },
-  // 1階東側張出し居室（Ventana.004 / Casa_1_Concretre_0: X=24.1..430.0, Z=183.2..258.0）
-  { suffix: 'house_front_east', minX: 24.1, maxX: 430.0, minZ: 183.2, maxZ: 258.0 },
+  // 2階建て住宅本体メイン（玄関ドア Puerta Z=256.3 手前の玄関ポーチアルコーブを開放・東壁 X=423.0 で東側縁側ステップと非干渉）
+  { suffix: 'house', minX: -376.5, maxX: 423.0, minZ: 256.0, maxZ: 1011.6 },
+  // 1階東側張出し居室（Ventana.004 / Casa_1_Concretre_0: X=24.1..423.0, Z=183.2..258.0）
+  { suffix: 'house_front_east', minX: 24.1, maxX: 423.0, minZ: 183.2, maxZ: 258.0 },
   // 玄関西脇のコンクリート花壇（Maceta_Muros_0: 上端 rawY = -11.4）
   { suffix: 'planter_front', minX: -368.6, maxX: -156.0, minZ: 149.2, maxZ: 258.0, maxY: -11.4 },
   // 前面擁壁（Muro_1: X=-672..-341 の幅約3.1mの車庫・玄関入口を完全開放）
@@ -159,19 +159,51 @@ const TOKYO_HOUSE_WALKABLE_SURFACES: readonly LocalWalkableSurfaceSpec[] = [
   { suffix: 'rear_stairs_east', minX: -24.0, maxX: 16.0, minZ: 1002.0, maxZ: 1125.0, slopeAxis: 'localX', startY: 31.2, endY: -28.4, allowVehicle: false },
 ];
 
+/**
+ * PHASE 5-CITY1: L字型外壁フットプリント（屋根軒先 ~1.7m および前面左側の玄関ポーチ/前庭を開放）
+ */
 const MILESTONE_HOUSE_COLLIDERS: readonly LocalColliderSpec[] = [
-  // 石垣・木壁・玄関ドアの建物コア（屋根軒先 ~1.7m の張り出しを除外し玄関前まで歩行可能化）
-  { suffix: 'body', minX: -6.9, maxX: 4.98, minZ: -6.77, maxZ: 1.9 },
+  // 主棟外壁コア（StoneWall / Walls / WoodenWall 実測 X[-6.58..4.92], Z[-6.57..0.35]）
+  { suffix: 'main', minX: -6.58, maxX: 4.92, minZ: -6.57, maxZ: 0.35 },
+  // 正面玄関張出し棟（FrontDoor Z=1.69 付近: X[-0.56..3.65], Z[0.35..1.90] — 左前庭 5.7m×1.5m を完全開放）
+  { suffix: 'front_wing', minX: -0.56, maxX: 3.65, minZ: 0.35, maxZ: 1.9 },
 ];
 
+/**
+ * PHASE 5-CITY1: 外壁のみへ精密化した住宅コア（全周の敷地土台スラブ yard_base 上を通行可能化）
+ */
 const JAPANESE_HOUSE_COLLIDERS: readonly LocalColliderSpec[] = [
-  // 住宅壁面コア（土台プレート外縁・軒先を除外し周囲アプローチを歩行可能化）
-  { suffix: 'body', minX: -0.93, maxX: 1.24, minZ: -1.18, maxZ: 1.12 },
+  { suffix: 'body', minX: -0.86, maxX: 1.24, minZ: -1.04, maxZ: 1.06 },
 ];
 
 const JAPANESE_HOUSE_WALKABLE_SURFACES: readonly LocalWalkableSurfaceSpec[] = [
   // 敷地土台スラブ（Object_8 / Material_7: rawY = +0.016, rawGroundY -0.015 比 +0.076〜0.078m）
   { suffix: 'yard_base', minX: -1.03, maxX: 1.37, minZ: -1.43, maxZ: 1.39, slopeAxis: 'none', startY: 0.016, endY: 0.016, allowVehicle: true },
+];
+
+/**
+ * PHASE 5-CITY1: psx_japanese_house の外壁基準分割コライダー（軒先・AC・前面右アルコーブを開放）
+ */
+const PSX_JAPANESE_HOUSE_COLLIDERS: readonly LocalColliderSpec[] = [
+  // 主棟外壁（Y∈[-2.06, 0.2] 実測壁面: X[-2.32..2.55], Z[-4.38..3.45]）
+  { suffix: 'main', minX: -2.32, maxX: 2.55, minZ: -4.38, maxZ: 3.45 },
+  // 正面左側張出し部（X[-2.32..0.05], Z[3.45..4.32] — 正面右側玄関アルコーブ 3.5m×1.3m を開放）
+  { suffix: 'front_wing', minX: -2.32, maxX: 0.05, minZ: 3.45, maxZ: 4.32 },
+];
+
+/**
+ * PHASE 5-CITY1: 田舎屋レストランの外壁基準分割コライダー
+ * （正面 4.5m 奥行の石畳アプローチ広場 Z[3.35..6.82] と西側くぼみ庭 X[-5.25..-2.42], Z[-4.85..-0.35] を完全開放）
+ */
+const INAKAYA_COLLIDERS: readonly LocalColliderSpec[] = [
+  // 正面店舗棟（主要外壁・AC室外機マウント基準）
+  { suffix: 'front', minX: -5.15, maxX: 2.2, minZ: -0.35, maxZ: 3.35 },
+  // 中央くびれ棟（西側凹み中庭を開放）
+  { suffix: 'mid', minX: -2.42, maxX: 2.15, minZ: -4.85, maxZ: -0.35 },
+  // 奥側棟
+  { suffix: 'rear', minX: -5.25, maxX: 2.15, minZ: -6.2, maxZ: -4.85 },
+  // 石畳広場南端の灯籠・看板柱のみ極小 OBB
+  { suffix: 'sign_pillar', minX: -0.34, maxX: 0.24, minZ: 6.08, maxZ: 6.86, maxY: 2.2 },
 ];
 
 const INAKAYA_WALKABLE_SURFACES: readonly LocalWalkableSurfaceSpec[] = [
@@ -180,10 +212,10 @@ const INAKAYA_WALKABLE_SURFACES: readonly LocalWalkableSurfaceSpec[] = [
 ];
 
 /**
- * 1-D / 5-Fix1:
+ * 1-D / 5-Fix1 / 5-CITY1:
  * 単体の日本風住宅・商業店舗・駐車車両・街の小物のみを配置し、
  * 不要な白い地面板（Carretera_Material_0）の除去・地下基礎による宙浮き補正（rawGroundY）・
- * 建物本体/塀のみへ絞った構造物 OBB（localColliders）で接地と敷地内歩行を両立する。
+ * 全建物での実外壁基準 OBB（localColliders）統一により接地と庭・駐車場・アプローチ通行を両立する。
  */
 export const JAPANESE_CITY_PLACEMENTS: readonly CityAssetPlacement[] = [
   // =========================================================================
@@ -203,9 +235,9 @@ export const JAPANESE_CITY_PLACEMENTS: readonly CityAssetPlacement[] = [
     hasCollision: true,
     rawGroundY: -0.24,
     groundSurfaceY: 0.12,
-    colliderShrink: 0.92,
+    localColliders: INAKAYA_COLLIDERS,
     walkableSurfaces: INAKAYA_WALKABLE_SURFACES,
-    placeholderFootprint: { width: 11, depth: 17, height: 8.2 },
+    placeholderFootprint: { width: 9.4, depth: 12.2, height: 8.2 },
     castShadow: true,
     priority: 1,
   },
@@ -224,7 +256,7 @@ export const JAPANESE_CITY_PLACEMENTS: readonly CityAssetPlacement[] = [
     rawGroundY: -0.02,
     groundSurfaceY: 0.12,
     localColliders: MILESTONE_HOUSE_COLLIDERS,
-    placeholderFootprint: { width: 11.5, depth: 8.5, height: 7.8 },
+    placeholderFootprint: { width: 10.8, depth: 6.8, height: 7.8 },
     castShadow: true,
     priority: 2,
   },
@@ -284,9 +316,9 @@ export const JAPANESE_CITY_PLACEMENTS: readonly CityAssetPlacement[] = [
     targetSize: 6.8,
     maxFootprint: 15.0,
     hasCollision: true,
-    colliderShrink: 0.88,
     groundSurfaceY: 0.12,
-    placeholderFootprint: { width: 7.0, depth: 11.5, height: 6.8 },
+    localColliders: PSX_JAPANESE_HOUSE_COLLIDERS,
+    placeholderFootprint: { width: 6.8, depth: 11.0, height: 6.8 },
     castShadow: true,
     priority: 2,
   },
@@ -410,9 +442,9 @@ export const JAPANESE_CITY_PLACEMENTS: readonly CityAssetPlacement[] = [
     targetSize: 6.8,
     maxFootprint: 15.0,
     hasCollision: true,
-    colliderShrink: 0.88,
     groundSurfaceY: 0.12,
-    placeholderFootprint: { width: 7.0, depth: 11.5, height: 6.8 },
+    localColliders: PSX_JAPANESE_HOUSE_COLLIDERS,
+    placeholderFootprint: { width: 6.8, depth: 11.0, height: 6.8 },
     castShadow: true,
     priority: 2,
   },
@@ -566,9 +598,9 @@ export const JAPANESE_CITY_PLACEMENTS: readonly CityAssetPlacement[] = [
     hasCollision: true,
     rawGroundY: -0.24,
     groundSurfaceY: 0.0,
-    colliderShrink: 0.92,
+    localColliders: INAKAYA_COLLIDERS,
     walkableSurfaces: INAKAYA_WALKABLE_SURFACES,
-    placeholderFootprint: { width: 11, depth: 17, height: 8.2 },
+    placeholderFootprint: { width: 9.4, depth: 12.2, height: 8.2 },
     castShadow: false,
     priority: 4,
   },
@@ -604,9 +636,9 @@ export const JAPANESE_CITY_PLACEMENTS: readonly CityAssetPlacement[] = [
     targetSize: 7.0,
     maxFootprint: 15.0,
     hasCollision: true,
-    colliderShrink: 0.88,
     groundSurfaceY: 0.0,
-    placeholderFootprint: { width: 11.5, depth: 7.0, height: 7.0 },
+    localColliders: PSX_JAPANESE_HOUSE_COLLIDERS,
+    placeholderFootprint: { width: 11.2, depth: 7.0, height: 7.0 },
     castShadow: false,
     priority: 4,
   },
@@ -645,7 +677,7 @@ export const JAPANESE_CITY_PLACEMENTS: readonly CityAssetPlacement[] = [
     rawGroundY: -0.02,
     groundSurfaceY: 0.0,
     localColliders: MILESTONE_HOUSE_COLLIDERS,
-    placeholderFootprint: { width: 8.5, depth: 11.5, height: 7.8 },
+    placeholderFootprint: { width: 6.8, depth: 10.8, height: 7.8 },
     castShadow: false,
     priority: 4,
   },
@@ -681,9 +713,9 @@ export const JAPANESE_CITY_PLACEMENTS: readonly CityAssetPlacement[] = [
     targetSize: 7.0,
     maxFootprint: 15.0,
     hasCollision: true,
-    colliderShrink: 0.88,
     groundSurfaceY: 0.0,
-    placeholderFootprint: { width: 7.0, depth: 11.5, height: 7.0 },
+    localColliders: PSX_JAPANESE_HOUSE_COLLIDERS,
+    placeholderFootprint: { width: 7.0, depth: 11.2, height: 7.0 },
     castShadow: false,
     priority: 4,
   },
