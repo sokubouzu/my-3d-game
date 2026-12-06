@@ -78,10 +78,31 @@ iPad Air 第5世代（Apple M1 / 8GB RAM）での実プレイをターゲット�
 | Japanese Stone Lantern | https://sketchfab.com/3d-models/japanese-stone-lantern-e0417d1e05984727a50f9ab1451d162d | Sahir Virmani (https://sketchfab.com/sahirvirmani) | `public/assets/props/japanese_stone_lantern.glb` |
 | japanese set | https://sketchfab.com/3d-models/japanese-set-0e80fd263d7a4255907bc1a2d40ed3fd | yuzutarou (https://sketchfab.com/yuzuponponpon) | `public/assets/props/japanese_set.glb` |
 
+### CC0 1.0 (Poly Haven) — `public/assets/buildings/player_home_luxury_v2.glb`（PHASE 5-HOME2）
+
+2階建て高級和モダン自宅（`public/assets/buildings/player_home_luxury_v2.glb`）の内装・外装・家具に使用している Poly Haven（CC0 1.0 Public Domain）出典一覧です。
+
+| 種別 | アセット名 | 配布元 URL | ライセンス | 格納パス |
+| :--- | :--- | :--- | :--- | :--- |
+| Texture | `dark_wood` | https://polyhaven.com/a/dark_wood | CC0 1.0 | `public/assets/buildings/player_home_luxury_v2.glb` |
+| Texture | `slate_floor` | https://polyhaven.com/a/slate_floor | CC0 1.0 | `public/assets/buildings/player_home_luxury_v2.glb` |
+| Texture | `plastered_wall` | https://polyhaven.com/a/plastered_wall | CC0 1.0 | `public/assets/buildings/player_home_luxury_v2.glb` |
+| Texture | `concrete_wall_008` | https://polyhaven.com/a/concrete_wall_008 | CC0 1.0 | `public/assets/buildings/player_home_luxury_v2.glb` |
+| 3D Model | `Sofa_01` | https://polyhaven.com/a/Sofa_01 | CC0 1.0 | `public/assets/buildings/player_home_luxury_v2.glb` |
+| 3D Model | `CoffeeTable_01` | https://polyhaven.com/a/CoffeeTable_01 | CC0 1.0 | `public/assets/buildings/player_home_luxury_v2.glb` |
+| 3D Model | `potted_plant_01` | https://polyhaven.com/a/potted_plant_01 | CC0 1.0 | `public/assets/buildings/player_home_luxury_v2.glb` |
+| 3D Model | `potted_plant_04` | https://polyhaven.com/a/potted_plant_04 | CC0 1.0 | `public/assets/buildings/player_home_luxury_v2.glb` |
+| 3D Model | `BarberShopChair_01` | https://polyhaven.com/a/BarberShopChair_01 | CC0 1.0 | `public/assets/buildings/player_home_luxury_v2.glb` |
+| 3D Model | `rubber_boots` | https://polyhaven.com/a/rubber_boots | CC0 1.0 | `public/assets/buildings/player_home_luxury_v2.glb` |
+| 3D Model | `anthurium_botany_01` | https://polyhaven.com/a/anthurium_botany_01 | CC0 1.0 | `public/assets/buildings/player_home_luxury_v2.glb` |
+| 3D Model | `Lantern_01` | https://polyhaven.com/a/Lantern_01 | CC0 1.0 | `public/assets/buildings/player_home_luxury_v2.glb` |
+| 3D Model | `Shelf_01` | https://polyhaven.com/a/Shelf_01 | CC0 1.0 | `public/assets/buildings/player_home_luxury_v2.glb` |
+
 ## 現在のビルド
 
-- 最新ビルド表記: `BUILD: 5-LOOP1`（遊びのサイクル化：統合ミッション［デリバリー配達3ルート・路線/観光バス運行2ルート・タイムアタック報酬連携］・共有3D目標ビーコン＆ミニマップ目標ピン＆上部進行バナー・報酬ショップ［愛車カスタムペイント6色＆マイガレージ連携・マイカー呼び出し特典・スペシャルホーン3種］・シティランク5段階＆実績6種・旧v1セーブ後方互換）
-- 操作ショートカット: 右上「📋 ミッション」ボタン（PC: `J` キー）でミッション受注・アンロック購入・戦績確認モーダルを開閉
+- 最新ビルド表記: `BUILD: 5-HOME2`（2階建て高級和モダン自宅 `player_home_luxury_v2.glb` 差し替え：玄関たたき・上がり框・小上がり琉球畳・歩いて登れる階段スロープ・2F主寝室＆南バルコニー・28m内装距離カリング・自動玄関/バルコニー引戸＆ガレージシャッター・1F/2F/ガレージ室内カメラ対応・2Fベッド休憩＆ローカルセーブ）
+- 操作ショートカット: 右上「🏠 自宅」ボタンで自宅へ移動、「📋 ミッション」ボタン（PC: `J` キー）でミッション受注・アンロック購入・戦績確認モーダルを開閉
 - 進捗詳細: [docs/PROGRESS.md](./docs/PROGRESS.md)
+
 
 

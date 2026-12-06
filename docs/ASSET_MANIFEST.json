@@ -1,8 +1,128 @@
 {
-  "schemaVersion": "1.39.0",
-  "taskId": "5-LOOP1",
+  "schemaVersion": "1.40.0",
+  "taskId": "5-HOME2",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
+    "playerHomeLuxury5Home2": {
+      "glbPath": "public/assets/buildings/player_home_luxury_v2.glb",
+      "movedFromStaging": "assets_staging/player_home_luxury_v2.glb",
+      "stagingSourceRemoved": true,
+      "otherStagingFilesUntouched": true,
+      "lotId": "lot_nw_milestone",
+      "worldOrigin": [
+        -41.8,
+        0.12,
+        -20.8
+      ],
+      "rotationY": 0,
+      "fileSizeBytes": 21499068,
+      "vertices": 115942,
+      "triangles": 100572,
+      "rawMeshes": 607,
+      "batchedDrawCallsFarApprox": 21,
+      "batchedDrawCallsNearApprox": 68,
+      "interiorCullingRadiusMeters": 28,
+      "interiorDrawCallsWhenCulled": 0,
+      "imageCount": 47,
+      "maxTexturePx": 1024,
+      "resolutions": [
+        "512x512",
+        "1024x1024"
+      ],
+      "castShadowAdded": 0,
+      "khrTransmissionDisabled": true,
+      "glassStandardPbrTransparent": [
+        "Mat_GlassClear",
+        "Mat_GlassRail",
+        "Lantern_01_glass"
+      ],
+      "hierarchyGroups": [
+        "Home_Exterior",
+        "Home_Interior_1F",
+        "Home_Interior_2F",
+        "Door_Entrance_Sliding",
+        "Door_Balcony_Sliding",
+        "Garage_Shutter"
+      ],
+      "walkableSurfaceCount": 19,
+      "multiStoryFloorAwareGroundHeight": "CollisionWorld.getGroundHeightAtY",
+      "bedRestSavePointLocal": [
+        -1.6,
+        3.42,
+        -1.45
+      ],
+      "polyHavenCC0Credits": {
+        "textures": [
+          {
+            "name": "dark_wood",
+            "url": "https://polyhaven.com/a/dark_wood",
+            "license": "CC0 1.0"
+          },
+          {
+            "name": "slate_floor",
+            "url": "https://polyhaven.com/a/slate_floor",
+            "license": "CC0 1.0"
+          },
+          {
+            "name": "plastered_wall",
+            "url": "https://polyhaven.com/a/plastered_wall",
+            "license": "CC0 1.0"
+          },
+          {
+            "name": "concrete_wall_008",
+            "url": "https://polyhaven.com/a/concrete_wall_008",
+            "license": "CC0 1.0"
+          }
+        ],
+        "models": [
+          {
+            "name": "Sofa_01",
+            "url": "https://polyhaven.com/a/Sofa_01",
+            "license": "CC0 1.0"
+          },
+          {
+            "name": "CoffeeTable_01",
+            "url": "https://polyhaven.com/a/CoffeeTable_01",
+            "license": "CC0 1.0"
+          },
+          {
+            "name": "potted_plant_01",
+            "url": "https://polyhaven.com/a/potted_plant_01",
+            "license": "CC0 1.0"
+          },
+          {
+            "name": "potted_plant_04",
+            "url": "https://polyhaven.com/a/potted_plant_04",
+            "license": "CC0 1.0"
+          },
+          {
+            "name": "BarberShopChair_01",
+            "url": "https://polyhaven.com/a/BarberShopChair_01",
+            "license": "CC0 1.0"
+          },
+          {
+            "name": "rubber_boots",
+            "url": "https://polyhaven.com/a/rubber_boots",
+            "license": "CC0 1.0"
+          },
+          {
+            "name": "anthurium_botany_01",
+            "url": "https://polyhaven.com/a/anthurium_botany_01",
+            "license": "CC0 1.0"
+          },
+          {
+            "name": "Lantern_01",
+            "url": "https://polyhaven.com/a/Lantern_01",
+            "license": "CC0 1.0"
+          },
+          {
+            "name": "Shelf_01",
+            "url": "https://polyhaven.com/a/Shelf_01",
+            "license": "CC0 1.0"
+          }
+        ]
+      }
+    },
     "missionLoop5Loop1": {
       "newExternalGlbsAdded": 0,
       "assetsStagingTouched": false,
@@ -19,19 +139,19 @@
       "achievementBadges": 6,
       "saveBackwardCompatibleV1": true
     },
-    "totalAssets": 85,
-    "approvedCount": 62,
+    "totalAssets": 86,
+    "approvedCount": 63,
     "holdCount": 23,
     "dracoCompressedCount": 25,
     "byCategory": {
       "characters": 8,
-      "buildings": 32,
+      "buildings": 33,
       "vehicles": 17,
       "props": 20,
       "pedestrians": 8
     },
-    "placedApprovedCount": 47,
-    "placedInstanceCount": 96,
+    "placedApprovedCount": 48,
+    "placedInstanceCount": 97,
     "g2EnhancedAssetCount": 5,
     "g2bVegetationEnhancements": {
       "route": "Offline fallback (Poly Haven API unreachable in VM; gardening._park._landscape.13.glb verified unsuitable as merged 17.8m hedge slab) -> Rescued GLB Grass + Procedural High-Res Multi-Layer Alpha Leaf Card Trees & PBR Lawn",
@@ -4028,6 +4148,113 @@
         "verification": {
           "rank": "B",
           "note": "PHASE 5-CITY2採用・東側静謐区画の日本寺院1棟（(110.0, -66.0)、実高12.8m、石畳参道＆鳥居・石灯籠・桜と調和、1 DC、外壁実行列OBB、castShadow=false）"
+        }
+      },
+      {
+        "id": "player_home_luxury_v2",
+        "category": "buildings",
+        "path": "public/assets/buildings/player_home_luxury_v2.glb",
+        "format": "glb",
+        "fileSizeBytes": 21499068,
+        "title": "Luxury 2-Story Modern Japanese Player Home (v2)",
+        "author": "Colab/Blender + Poly Haven (CC0 1.0) PBR Textures & Furniture",
+        "license": "CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)",
+        "source": "https://polyhaven.com/ (CC0 1.0 textures & models)",
+        "placementStatus": "配置済み（PHASE 5-HOME2）",
+        "hasDracoCompression": false,
+        "extensionsUsed": [
+          "KHR_materials_emissive_strength",
+          "KHR_materials_specular",
+          "KHR_materials_ior",
+          "KHR_texture_transform"
+        ],
+        "geometry": {
+          "vertices": 115942,
+          "triangles": 100572
+        },
+        "textures": {
+          "imageCount": 47,
+          "maxTexturePx": 1024,
+          "resolutions": [
+            "512x512",
+            "1024x1024"
+          ]
+        },
+        "animationCount": 0,
+        "polyHavenCC0Credits": {
+          "textures": [
+            {
+              "name": "dark_wood",
+              "url": "https://polyhaven.com/a/dark_wood",
+              "license": "CC0 1.0"
+            },
+            {
+              "name": "slate_floor",
+              "url": "https://polyhaven.com/a/slate_floor",
+              "license": "CC0 1.0"
+            },
+            {
+              "name": "plastered_wall",
+              "url": "https://polyhaven.com/a/plastered_wall",
+              "license": "CC0 1.0"
+            },
+            {
+              "name": "concrete_wall_008",
+              "url": "https://polyhaven.com/a/concrete_wall_008",
+              "license": "CC0 1.0"
+            }
+          ],
+          "models": [
+            {
+              "name": "Sofa_01",
+              "url": "https://polyhaven.com/a/Sofa_01",
+              "license": "CC0 1.0"
+            },
+            {
+              "name": "CoffeeTable_01",
+              "url": "https://polyhaven.com/a/CoffeeTable_01",
+              "license": "CC0 1.0"
+            },
+            {
+              "name": "potted_plant_01",
+              "url": "https://polyhaven.com/a/potted_plant_01",
+              "license": "CC0 1.0"
+            },
+            {
+              "name": "potted_plant_04",
+              "url": "https://polyhaven.com/a/potted_plant_04",
+              "license": "CC0 1.0"
+            },
+            {
+              "name": "BarberShopChair_01",
+              "url": "https://polyhaven.com/a/BarberShopChair_01",
+              "license": "CC0 1.0"
+            },
+            {
+              "name": "rubber_boots",
+              "url": "https://polyhaven.com/a/rubber_boots",
+              "license": "CC0 1.0"
+            },
+            {
+              "name": "anthurium_botany_01",
+              "url": "https://polyhaven.com/a/anthurium_botany_01",
+              "license": "CC0 1.0"
+            },
+            {
+              "name": "Lantern_01",
+              "url": "https://polyhaven.com/a/Lantern_01",
+              "license": "CC0 1.0"
+            },
+            {
+              "name": "Shelf_01",
+              "url": "https://polyhaven.com/a/Shelf_01",
+              "license": "CC0 1.0"
+            }
+          ]
+        },
+        "verification": {
+          "rank": "B",
+          "note": "PHASE 5-HOME2採用・lot_nw_milestone([-41.8, 0.12, -20.8])配置。2階建て高級和モダン自宅（玄関たたき・上がり框・小上がり琉球畳・歩いて登れる連続階段スロープ・2F主寝室＆南バルコニー・28m内装距離カリング・自動玄関/バルコニー引戸＆ガレージシャッター・1F/2F/ガレージ室内カメラ対応・castShadow=false・全テクスチャ<=1024px・グループ別静的結合）"
         }
       }
     ],

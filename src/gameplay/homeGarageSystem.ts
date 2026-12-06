@@ -43,6 +43,7 @@ export interface HomeGarageStatusSnapshot {
   activeModal: HomeModalKind;
   isInsideHome: boolean;
   isInsideGarage: boolean;
+  isOnSecondFloor: boolean;
   /** ベッド休憩時の暗転フェード不透明度 (0..1) */
   restFadeOpacity: number;
   isRestingFade: boolean;
@@ -112,6 +113,7 @@ export class HomeGarageSystem {
   private activeModal: HomeModalKind = 'none';
   private isInsideHome = false;
   private isInsideGarage = false;
+  private isOnSecondFloor = false;
 
   // ガレージ内で保管対象として認識されている車両キャッシュ
   private storableVehicle: VehicleController | null = null;
@@ -343,10 +345,12 @@ export class HomeGarageSystem {
 
     if (
       this.isInsideHome !== homeState.isInsideHome ||
-      this.isInsideGarage !== homeState.isInsideGarage
+      this.isInsideGarage !== homeState.isInsideGarage ||
+      this.isOnSecondFloor !== homeState.isOnSecondFloor
     ) {
       this.isInsideHome = homeState.isInsideHome;
       this.isInsideGarage = homeState.isInsideGarage;
+      this.isOnSecondFloor = homeState.isOnSecondFloor;
       stateChanged = true;
     }
 
@@ -421,7 +425,7 @@ export class HomeGarageSystem {
       if (isOnFoot && homeState.isNearBed) {
         nextPrompt = 'bed';
         nextLabel = '🛏️ 休む・セーブ';
-        nextSub = 'ベッド (E / F)';
+        nextSub = '2F ベッド (E / F)';
       } else if (
         isDriving &&
         activeVehicle &&
@@ -872,6 +876,7 @@ export class HomeGarageSystem {
       activeModal: this.activeModal,
       isInsideHome: this.isInsideHome,
       isInsideGarage: this.isInsideGarage,
+      isOnSecondFloor: this.isOnSecondFloor,
       restFadeOpacity: this.restFadeOpacity,
       isRestingFade: this.restPhase !== 'idle',
       hasSavedData: this.hasSavedData,

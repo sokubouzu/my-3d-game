@@ -62,10 +62,11 @@ export class ThirdPersonCamera {
   private shakeDecayRate = 6.5;
   private shakeTime = 0;
 
-  // 5-HOME1: 自宅・ガレージ室内判定中のカメラ距離自動引き寄せ＆天井貫通防止（ゼロアロケーション）
+  // 5-HOME1 / 5-HOME2: 自宅1F/2F・ガレージ室内判定中のカメラ距離自動引き寄せ＆天井貫通防止（ゼロアロケーション）
   private indoorActive = false;
   private indoorMaxDistance = 2.35;
-  private indoorMaxCamY = 3.0;
+  private indoorMaxCamY = 3.05;
+  private currentIndoorMaxCamY = 3.05;
   private indoorBlend = 0;
 
   constructor(
@@ -91,16 +92,20 @@ export class ThirdPersonCamera {
     this.occlusionRaycast = raycast;
   }
 
-  /** PHASE 5-HOME1: 室内・ガレージ内にいる間だけ自然にカメラ距離と天井高さ上限を補正する */
+  /** PHASE 5-HOME1 / 5-HOME2: 室内1F/2F・ガレージ内にいる間だけ自然にカメラ距離と天井高さ上限を補正する */
   public setIndoorConstraint(
     active: boolean,
     maxDistance = 2.35,
-    maxCamY = 3.0,
+    maxCamY = 3.05,
   ): void {
+    const wasActive = this.indoorActive;
     this.indoorActive = active;
     if (active) {
       this.indoorMaxDistance = maxDistance;
       this.indoorMaxCamY = maxCamY;
+      if (!wasActive && this.indoorBlend <= 0.05) {
+        this.currentIndoorMaxCamY = maxCamY;
+      }
     }
   }
 
@@ -131,7 +136,7 @@ export class ThirdPersonCamera {
     this.manualLookIdleTime = 99;
   }
 
-  /** PHASE 5-C2: シネマティック終了後の街復帰時にカメラをプレイヤー背後へ即座にスナップ復元する */
+  /** PHASE 5-C2 / 5-HOME2: 復帰時にカメラをプレイヤー背後へ即座にスナップ復元する */
   public snapToTarget(
     playerPosition: THREE.Vector3,
     targetYaw: number,
@@ -145,7 +150,14 @@ export class ThirdPersonCamera {
       playerPosition.z,
     );
     this.desiredTarget.copy(this.currentTarget);
-    this.currentActualDistance = this.distance;
+    if (this.indoorActive) {
+      this.indoorBlend = 1;
+      this.currentIndoorMaxCamY = this.indoorMaxCamY;
+      this.currentActualDistance = Math.min(this.distance, this.indoorMaxDistance);
+    } else {
+      this.indoorBlend = 0;
+      this.currentActualDistance = this.distance;
+    }
     this.initialized = true;
     const minCamY = groundHeight + 0.35;
     this.applyCameraWithOcclusion(0.016, this.distance, minCamY, 0.75, undefined);
@@ -407,12 +419,20 @@ export class ThirdPersonCamera {
     minAllowedDistance: number,
     ignoreColliderId?: string,
   ): void {
-    // PHASE 5-HOME1: 室内・ガレージ内ではカメラ距離を自然に寄せ、天井貫通を防止
+    // PHASE 5-HOME1 / 5-HOME2: 室内1F/2F・ガレージ内ではカメラ距離を自然に寄せ、天井貫通を防止
     const indoorTarget = this.indoorActive ? 1 : 0;
     const indoorRate = this.indoorActive ? 10.0 : 5.5;
     this.indoorBlend += (indoorTarget - this.indoorBlend) * (1 - Math.exp(-indoorRate * dt));
     if (Math.abs(this.indoorBlend - indoorTarget) < 0.003) {
       this.indoorBlend = indoorTarget;
+    }
+    if (this.indoorActive) {
+      const capRate = this.indoorMaxCamY < this.currentIndoorMaxCamY ? 14.0 : 7.5;
+      this.currentIndoorMaxCamY +=
+        (this.indoorMaxCamY - this.currentIndoorMaxCamY) * (1 - Math.exp(-capRate * dt));
+      if (Math.abs(this.currentIndoorMaxCamY - this.indoorMaxCamY) < 0.005) {
+        this.currentIndoorMaxCamY = this.indoorMaxCamY;
+      }
     }
 
     const indoorDist = Math.min(desiredDistance, this.indoorMaxDistance);
@@ -428,7 +448,7 @@ export class ThirdPersonCamera {
       this.currentTarget.y + Math.sin(this.pitch) * effectiveDesiredDist;
     let clampedCamY = Math.max(minCamY, rawCamY);
     if (this.indoorBlend > 0.01) {
-      const ceilingCap = Math.max(minCamY + 0.15, this.indoorMaxCamY);
+      const ceilingCap = Math.max(minCamY + 0.15, this.currentIndoorMaxCamY);
       if (clampedCamY > ceilingCap) {
         clampedCamY = clampedCamY + (ceilingCap - clampedCamY) * this.indoorBlend;
       }
@@ -483,7 +503,7 @@ export class ThirdPersonCamera {
         this.desiredPosition.y = minCamY;
       }
       if (this.indoorBlend > 0.05) {
-        const ceilingCap = Math.max(minCamY + 0.15, this.indoorMaxCamY);
+        const ceilingCap = Math.max(minCamY + 0.15, this.currentIndoorMaxCamY);
         if (this.desiredPosition.y > ceilingCap) {
           this.desiredPosition.y =
             this.desiredPosition.y + (ceilingCap - this.desiredPosition.y) * this.indoorBlend;

@@ -43,7 +43,7 @@ const SPAWN_PREF_OPTIONS: ReadonlyArray<{
   label: string;
 }> = [
   { value: 'home_front', label: '自宅玄関前' },
-  { value: 'home_bed', label: 'ベッド脇' },
+  { value: 'home_bed', label: '2Fベッド脇' },
   { value: 'city_center', label: '中央交差点' },
 ];
 

@@ -454,9 +454,12 @@ export function startGameEngine(
   const homeUpdateScratch: PlayerHomeUpdateResult = {
     isInsideHome: false,
     isInsideGarage: false,
+    isOnSecondFloor: false,
+    indoorCeilingY: PLAYER_HOME_METRICS.houseInteriorBounds.ceilingY - 0.22,
     isNearBed: false,
     isNearGaragePanel: false,
     isDoorOpen: false,
+    isBalconyDoorOpen: false,
     isShutterOpen: false,
   };
   let canOpenGarageShutter = true;
@@ -922,12 +925,17 @@ export function startGameEngine(
       },
     },
   );
-  // 5-HOME1: 主人公の自宅（シームレス入室・内装・ベッド）＆マイガレージ（開閉シャッター・駐車ベイ）
+  // 5-HOME2: 2階建て高級和モダン自宅（player_home_luxury_v2.glb・距離カリング・自動引戸・階段・琉球畳・2F主寝室）＆マイガレージ
   const playerHome: PlayerHomeHandle = buildPlayerHomeAndGarage(
     scene,
     collisionWorld,
     maxAnisotropy,
-    { sharedPbr },
+    {
+      sharedPbr,
+      onWettableMaterialReady: (homeWetMat) => {
+        weatherController?.registerExtraRoadMaterial(homeWetMat);
+      },
+    },
   );
   for (const homeWetMat of playerHome.getWettableMaterials()) {
     weatherController.registerExtraRoadMaterial(homeWetMat);
@@ -1491,7 +1499,7 @@ export function startGameEngine(
   tpsCamera.update(
     0.016,
     playerPos,
-    collisionWorld.getGroundHeight(playerPos.x, playerPos.z),
+    collisionWorld.getGroundHeightAtY(playerPos.x, playerPos.z, playerPos.y),
   );
 
   // 1-B / 1-C: player.glb 非同期ロード（既存徒歩移動・アニメーション・コリジョン連携）
@@ -1514,7 +1522,10 @@ export function startGameEngine(
         rainPuddles.getSharedDropletTexture(),
       );
       playerController = new PlayerController(playerModel, {
-        getGroundHeight: (x, z) => collisionWorld.getGroundHeight(x, z),
+        getGroundHeight: (x, z, currentY) =>
+          currentY !== undefined
+            ? collisionWorld.getGroundHeightAtY(x, z, currentY)
+            : collisionWorld.getGroundHeight(x, z),
         worldHalfExtent: collisionWorld.worldHalfExtent,
         worldBounds: collisionWorld.worldBounds,
         resolveHorizontalCollision: (x, y, z, radius, playerHeight) =>
@@ -1526,7 +1537,7 @@ export function startGameEngine(
             playerHeight,
           ),
       });
-      // PHASE 5-HOME1: セーブ復帰設定に応じて自宅玄関前またはベッド脇からシームレス再開
+      // PHASE 5-HOME1 / 5-HOME2: セーブ復帰設定に応じて自宅玄関前または2F主寝室ベッド脇からシームレス再開
       if (homeGarageSystem.hasInitialSave()) {
         const pref = homeGarageSystem.getInitialSpawnPreference();
         if (pref === 'home_front') {
@@ -1541,7 +1552,7 @@ export function startGameEngine(
           tpsCamera.setIndoorConstraint(
             true,
             2.35,
-            PLAYER_HOME_METRICS.houseInteriorBounds.ceilingY - 0.34,
+            PLAYER_HOME_METRICS.houseInteriorBounds.ceiling2FY - 0.32,
           );
           tpsCamera.snapToTarget(playerPos, p.yaw, p.y);
         } else {
@@ -1549,7 +1560,7 @@ export function startGameEngine(
           tpsCamera.update(
             0.016,
             playerPos,
-            collisionWorld.getGroundHeight(playerPos.x, playerPos.z),
+            collisionWorld.getGroundHeightAtY(playerPos.x, playerPos.z, playerPos.y),
           );
         }
       } else {
@@ -1557,7 +1568,7 @@ export function startGameEngine(
         tpsCamera.update(
           0.016,
           playerPos,
-          collisionWorld.getGroundHeight(playerPos.x, playerPos.z),
+          collisionWorld.getGroundHeightAtY(playerPos.x, playerPos.z, playerPos.y),
         );
       }
       emitStatus();
@@ -2022,7 +2033,11 @@ export function startGameEngine(
       }
       focusPos.copy(playerPos);
 
-      const groundY = collisionWorld.getGroundHeight(playerPos.x, playerPos.z);
+      const groundY = collisionWorld.getGroundHeightAtY(
+        playerPos.x,
+        playerPos.z,
+        playerPos.y,
+      );
       tpsCamera.update(dt, playerPos, groundY);
 
       const nextNearby =
@@ -2493,14 +2508,17 @@ export function startGameEngine(
       modeOrPromptChanged = true;
     }
 
-    // 5-HOME1: 主人公の自宅（自動玄関ドア・ガレージシャッター・室内カメラ補正）＆ベッド/マイガレージ状態更新
+    // 5-HOME2: 2階建て高級和モダン自宅（28m内装距離カリング・玄関/バルコニー自動引戸・シャッター・1F/2F/ガレージ室内カメラ補正）＆ベッド/マイガレージ状態更新
     playerHome.update(
       dt,
       playerPos.x,
+      playerPos.y,
       playerPos.z,
       isOnFootNow,
       focusPos.x,
       focusPos.z,
+      camera.position.x,
+      camera.position.z,
       canOpenGarageShutter,
       homeUpdateScratch,
     );
@@ -2508,13 +2526,13 @@ export function startGameEngine(
       tpsCamera.setIndoorConstraint(
         true,
         2.35,
-        PLAYER_HOME_METRICS.houseInteriorBounds.ceilingY - 0.34,
+        homeUpdateScratch.indoorCeilingY,
       );
     } else if (homeUpdateScratch.isInsideGarage) {
       tpsCamera.setIndoorConstraint(
         true,
-        controlMode === 'vehicle' ? 3.85 : 2.85,
-        PLAYER_HOME_METRICS.garageInteriorBounds.ceilingY - 0.34,
+        controlMode === 'vehicle' ? 3.85 : 2.75,
+        homeUpdateScratch.indoorCeilingY,
       );
     } else {
       tpsCamera.setIndoorConstraint(false);

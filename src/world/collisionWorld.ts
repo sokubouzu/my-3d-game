@@ -466,12 +466,42 @@ export class CollisionWorld {
    * 指定 (x, z) における地面の高さを返す。
    * - 内側コア市街地の4街区（6 < |x| < 80 かつ 6 < |z| < 80）は Y = 0.12 の歩道高とし、縁石付近を滑らかに補間する。
    * - 外側拡張エリアでは登録済み外部プロバイダ（西側新都心の車道 Y=0 / 歩道 Y=0.20 等）を参照し、該当外は Y = 0。
-   * - さらに登録済み歩行可能サーフェス（住宅敷地床・玄関ポーチ・外階段スロープ等）の最大上面高を統合する。
+   * - さらに登録済み歩行可能サーフェス（住宅敷地床・玄関ポーチ・外階段スロープ・2F床等）の最大上面高を統合する。
+   * - PHASE 5-HOME2: options.currentY 指定時は 2階建て等の重畳フロアで上階へワープしないよう
+   *   `surfY <= currentY + 0.58` の到達可能サーフェスのみを評価する。
    */
   public getGroundHeight(
     x: number,
     z: number,
-    options?: { forVehicle?: boolean },
+    options?: { forVehicle?: boolean; currentY?: number },
+  ): number {
+    const forVehicle = options?.forVehicle === true;
+    const currentY = options?.currentY;
+    if (currentY !== undefined && Number.isFinite(currentY)) {
+      return this.getGroundHeightAtY(x, z, currentY, forVehicle);
+    }
+    return this.getGroundHeightInternal(x, z, forVehicle, false, 0);
+  }
+
+  /**
+   * PHASE 5-HOME2: 毎フレーム新規オブジェクト確保ゼロで現在高さ currentY を考慮した地面高さを返す。
+   * 1F床・小上がり琉球畳・階段スロープ・2F床・バルコニーなど上下に重なる歩行可能サーフェスを安全に分離する。
+   */
+  public getGroundHeightAtY(
+    x: number,
+    z: number,
+    currentY: number,
+    forVehicle = false,
+  ): number {
+    return this.getGroundHeightInternal(x, z, forVehicle, true, currentY);
+  }
+
+  private getGroundHeightInternal(
+    x: number,
+    z: number,
+    forVehicle: boolean,
+    hasCurrentY: boolean,
+    currentY: number,
   ): number {
     const ax = Math.abs(x);
     const az = Math.abs(z);
@@ -505,7 +535,7 @@ export class CollisionWorld {
       return baseY;
     }
 
-    const forVehicle = options?.forVehicle === true;
+    const maxReachableY = hasCurrentY ? currentY + 0.58 : Infinity;
     let bestY = baseY;
 
     for (const surf of this.walkableSurfaces.values()) {
@@ -537,6 +567,10 @@ export class CollisionWorld {
           Math.min(1, (localZ + surf.halfD) / (surf.halfD * 2)),
         );
         surfY = surf.startY + (surf.endY - surf.startY) * t;
+      }
+
+      if (hasCurrentY && surfY > maxReachableY) {
+        continue;
       }
 
       if (surfY > bestY) {
