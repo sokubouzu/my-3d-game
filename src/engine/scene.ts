@@ -1768,7 +1768,18 @@ export function startGameEngine(
       for (let i = 0; i < vehicleControllers.length; i += 1) {
         const vc = vehicleControllers[i];
         if (vc.isGarageStored()) continue;
-        drivableObstacles.push(vc.getTrafficObstacle());
+        vc.getPosition(tempVehiclePos);
+        const dims = vc.getDimensions();
+        const slot = drivableObstaclesPool[i];
+        if (slot) {
+          slot.id = vc.getId();
+          slot.x = tempVehiclePos.x;
+          slot.z = tempVehiclePos.z;
+          slot.yaw = vc.getYaw();
+          slot.halfW = dims.width * 0.5;
+          slot.halfD = dims.length * 0.5;
+          drivableObstacles.push(slot);
+        }
       }
       pedestrianObstacles.length = 0;
       pedestrianManager.appendPedestrianObstacles(pedestrianObstacles);
@@ -1806,10 +1817,12 @@ export function startGameEngine(
       if (wildlifeSystem) {
         wildlifeSystem.update(
           dt,
-          focusPos,
-          0,
-          false,
           timeOfDayController?.getMode() ?? 'day',
+          null,
+          0,
+          allVehicleObstacles,
+          focusPos,
+          wildlifeTickScratch,
         );
       }
     } else if (isArrestCinematicActive && arrestCinematic) {
@@ -3170,7 +3183,8 @@ export function startGameEngine(
 
       if (controlMode === 'vehicle' && activeVehicle) {
         const wasTwoWheeled = isTwoWheeledVehicle(activeVehicle.getType());
-        activeVehicle.setDriverActive(false);
+        activeVehicle.setOccupied(false);
+        activeVehicle.stopImmediately();
         activeVehicle = null;
         if (playerController) {
           if (wasTwoWheeled) {
