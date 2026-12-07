@@ -792,11 +792,11 @@ export function TouchControls({
           </button>
         )}
 
-        {/* 5-HOME1: 主人公の自宅ベッド＆マイガレージ管理ボタン（徒歩時） */}
+        {/* 5-HOME1 / 5-HOME3: 主人公の自宅ベッド・生活ギミック（TV/水道/冷蔵庫/トイレ/浴室）・マイガレージ管理ボタン（徒歩時） */}
         {isFootMode &&
           !playground.isPlaying &&
-          (homeGarage.promptKind === 'bed' ||
-            homeGarage.promptKind === 'garage_manage') && (
+          homeGarage.promptKind !== 'none' &&
+          homeGarage.promptKind !== 'garage_store' && (
             <button
               type="button"
               className={`home-interact-btn is-kind-${homeGarage.promptKind}${

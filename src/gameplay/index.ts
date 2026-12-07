@@ -62,6 +62,7 @@ export {
 
 export {
   HomeGarageSystem,
+  getHomeGimmickFromPrompt,
   isVehicleGarageCompatible,
   type HomeGarageActionContext,
   type HomeGarageSlotView,

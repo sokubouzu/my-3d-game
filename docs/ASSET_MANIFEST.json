@@ -1,12 +1,13 @@
 {
-  "schemaVersion": "1.40.0",
-  "taskId": "5-HOME2",
+  "schemaVersion": "1.41.0",
+  "taskId": "5-HOME3",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
-    "playerHomeLuxury5Home2": {
-      "glbPath": "public/assets/buildings/player_home_luxury_v2.glb",
-      "movedFromStaging": "assets_staging/player_home_luxury_v2.glb",
+    "playerHomeLuxury5Home3": {
+      "glbPath": "public/assets/buildings/player_home_luxury_v3.glb",
+      "movedFromStaging": "assets_staging/player_home_luxury_v3.glb",
       "stagingSourceRemoved": true,
+      "previousV2GlbRemoved": "public/assets/buildings/player_home_luxury_v2.glb",
       "otherStagingFilesUntouched": true,
       "lotId": "lot_nw_milestone",
       "worldOrigin": [
@@ -15,15 +16,13 @@
         -20.8
       ],
       "rotationY": 0,
-      "fileSizeBytes": 21499068,
-      "vertices": 115942,
-      "triangles": 100572,
-      "rawMeshes": 607,
-      "batchedDrawCallsFarApprox": 21,
-      "batchedDrawCallsNearApprox": 68,
+      "fileSizeBytes": 21189840,
+      "vertices": 123310,
+      "triangles": 106198,
+      "rawMeshes": 722,
       "interiorCullingRadiusMeters": 28,
       "interiorDrawCallsWhenCulled": 0,
-      "imageCount": 47,
+      "imageCount": 42,
       "maxTexturePx": 1024,
       "resolutions": [
         "512x512",
@@ -34,6 +33,7 @@
       "glassStandardPbrTransparent": [
         "Mat_GlassClear",
         "Mat_GlassRail",
+        "Mat_GlassFrosted",
         "Lantern_01_glass"
       ],
       "hierarchyGroups": [
@@ -42,10 +42,41 @@
         "Home_Interior_2F",
         "Door_Entrance_Sliding",
         "Door_Balcony_Sliding",
+        "Door_Toilet_1F",
+        "Door_Washroom_2F",
+        "Door_Bath_2F",
+        "Door_Fridge_Upper",
+        "Garage_Shutter",
+        "Genkan_Player_Shoes",
+        "Bath_Water_Surface"
+      ],
+      "dynamicNodesExcludedFromStaticBatch": [
+        "TV_Screen_Dynamic",
+        "Genkan_Player_Shoes",
+        "Bath_Water_Surface",
+        "Door_Entrance_Sliding",
+        "Door_Balcony_Sliding",
+        "Door_Toilet_1F",
+        "Door_Washroom_2F",
+        "Door_Bath_2F",
+        "Door_Fridge_Upper",
         "Garage_Shutter"
       ],
-      "walkableSurfaceCount": 19,
-      "multiStoryFloorAwareGroundHeight": "CollisionWorld.getGroundHeightAtY",
+      "walkableSurfaceCount": 22,
+      "newRoomSurfaces": [
+        "1f_toilet_floor (y=0.332)",
+        "2f_washroom_floor (y=3.432)",
+        "2f_bath_floor (y=3.432)"
+      ],
+      "livingGimmicks": {
+        "genkanShoesOff": "Zero-raycast coordinate threshold + Genkan_Player_Shoes toggle + indoor soft footsteps + cooldown toast/SE",
+        "livingTv": "512x256 single CanvasTexture (0.50MB, 2fps update only when ON & <28m), OFF -> Ch.1 Weather -> Ch.2 News -> Ch.3 Scenic",
+        "kitchenAndVanityFaucet": "Pre-created water stream + ripple ring + persistent Web Audio water bus (0 per-frame nodes)",
+        "fridgeUpperDoor": "Door_Fridge_Upper hinged open (+1.71 rad) with magnet gasket SE & auto-close on departure",
+        "toilet1F": "Door_Toilet_1F auto-hinge (+1.58 rad) + one-shot procedural flush Web Audio",
+        "hotelBath2F": "Door_Washroom_2F (-1.55 rad washer-safe) & Door_Bath_2F (-1.58 rad) + Bath_Water_Surface fill + rain shower stream + 4 steam sprites + persistent Web Audio shower bus"
+      },
+      "extraRuntimeVramMBApprox": 0.77,
       "bedRestSavePointLocal": [
         -1.6,
         3.42,
@@ -72,6 +103,11 @@
             "name": "concrete_wall_008",
             "url": "https://polyhaven.com/a/concrete_wall_008",
             "license": "CC0 1.0"
+          },
+          {
+            "name": "marble_01",
+            "url": "https://polyhaven.com/a/marble_01",
+            "license": "CC0 1.0"
           }
         ],
         "models": [
@@ -96,18 +132,8 @@
             "license": "CC0 1.0"
           },
           {
-            "name": "BarberShopChair_01",
-            "url": "https://polyhaven.com/a/BarberShopChair_01",
-            "license": "CC0 1.0"
-          },
-          {
-            "name": "rubber_boots",
-            "url": "https://polyhaven.com/a/rubber_boots",
-            "license": "CC0 1.0"
-          },
-          {
-            "name": "anthurium_botany_01",
-            "url": "https://polyhaven.com/a/anthurium_botany_01",
+            "name": "GreenChair_01",
+            "url": "https://polyhaven.com/a/GreenChair_01",
             "license": "CC0 1.0"
           },
           {
@@ -116,8 +142,13 @@
             "license": "CC0 1.0"
           },
           {
-            "name": "Shelf_01",
-            "url": "https://polyhaven.com/a/Shelf_01",
+            "name": "anthurium_botany_01",
+            "url": "https://polyhaven.com/a/anthurium_botany_01",
+            "license": "CC0 1.0"
+          },
+          {
+            "name": "binder_notebook",
+            "url": "https://polyhaven.com/a/binder_notebook",
             "license": "CC0 1.0"
           }
         ]
@@ -4151,16 +4182,16 @@
         }
       },
       {
-        "id": "player_home_luxury_v2",
+        "id": "player_home_luxury_v3",
         "category": "buildings",
-        "path": "public/assets/buildings/player_home_luxury_v2.glb",
+        "path": "public/assets/buildings/player_home_luxury_v3.glb",
         "format": "glb",
-        "fileSizeBytes": 21499068,
-        "title": "Luxury 2-Story Modern Japanese Player Home (v2)",
+        "fileSizeBytes": 21189840,
+        "title": "Luxury 2-Story Modern Japanese Player Home (v3)",
         "author": "Colab/Blender + Poly Haven (CC0 1.0) PBR Textures & Furniture",
         "license": "CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)",
         "source": "https://polyhaven.com/ (CC0 1.0 textures & models)",
-        "placementStatus": "配置済み（PHASE 5-HOME2）",
+        "placementStatus": "配置済み（PHASE 5-HOME3）",
         "hasDracoCompression": false,
         "extensionsUsed": [
           "KHR_materials_emissive_strength",
@@ -4169,11 +4200,11 @@
           "KHR_texture_transform"
         ],
         "geometry": {
-          "vertices": 115942,
-          "triangles": 100572
+          "vertices": 123310,
+          "triangles": 106198
         },
         "textures": {
-          "imageCount": 47,
+          "imageCount": 42,
           "maxTexturePx": 1024,
           "resolutions": [
             "512x512",
@@ -4202,6 +4233,11 @@
               "name": "concrete_wall_008",
               "url": "https://polyhaven.com/a/concrete_wall_008",
               "license": "CC0 1.0"
+            },
+            {
+              "name": "marble_01",
+              "url": "https://polyhaven.com/a/marble_01",
+              "license": "CC0 1.0"
             }
           ],
           "models": [
@@ -4226,18 +4262,8 @@
               "license": "CC0 1.0"
             },
             {
-              "name": "BarberShopChair_01",
-              "url": "https://polyhaven.com/a/BarberShopChair_01",
-              "license": "CC0 1.0"
-            },
-            {
-              "name": "rubber_boots",
-              "url": "https://polyhaven.com/a/rubber_boots",
-              "license": "CC0 1.0"
-            },
-            {
-              "name": "anthurium_botany_01",
-              "url": "https://polyhaven.com/a/anthurium_botany_01",
+              "name": "GreenChair_01",
+              "url": "https://polyhaven.com/a/GreenChair_01",
               "license": "CC0 1.0"
             },
             {
@@ -4246,15 +4272,20 @@
               "license": "CC0 1.0"
             },
             {
-              "name": "Shelf_01",
-              "url": "https://polyhaven.com/a/Shelf_01",
+              "name": "anthurium_botany_01",
+              "url": "https://polyhaven.com/a/anthurium_botany_01",
+              "license": "CC0 1.0"
+            },
+            {
+              "name": "binder_notebook",
+              "url": "https://polyhaven.com/a/binder_notebook",
               "license": "CC0 1.0"
             }
           ]
         },
         "verification": {
           "rank": "B",
-          "note": "PHASE 5-HOME2採用・lot_nw_milestone([-41.8, 0.12, -20.8])配置。2階建て高級和モダン自宅（玄関たたき・上がり框・小上がり琉球畳・歩いて登れる連続階段スロープ・2F主寝室＆南バルコニー・28m内装距離カリング・自動玄関/バルコニー引戸＆ガレージシャッター・1F/2F/ガレージ室内カメラ対応・castShadow=false・全テクスチャ<=1024px・グループ別静的結合）"
+          "note": "PHASE 5-HOME3採用・旧v2置換＆ステージング重複削除済。西住宅区画 lot_nw_milestone 原点[-41.8, 0.12, -20.8]配置。1F独立トイレ・2F洗面脱衣所・2Fホテル浴室・階段動線確保・玄関/バルコニー9cmアウトセット＆1F天井スラブ40mm分離・靴脱ぎ/TV放映/水道/冷蔵庫/トイレ/2F浴室ギミック対応・castShadow=false・28m内装距離カリング"
         }
       }
     ],

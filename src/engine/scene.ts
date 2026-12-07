@@ -46,6 +46,7 @@ import {
 import {
   PLAYER_HOME_METRICS,
   buildPlayerHomeAndGarage,
+  type HomeTvLiveContext,
   type PlayerHomeHandle,
   type PlayerHomeUpdateResult,
 } from '../world/playerHomeBuilder';
@@ -128,6 +129,7 @@ import {
   findNearestSafeRoadPose,
   formatYen,
   getCustomPaintSpec,
+  getHomeGimmickFromPrompt,
   isBusVehicle,
   type CoinStatusSnapshot,
   type HomeGarageActionContext,
@@ -461,6 +463,23 @@ export function startGameEngine(
     isDoorOpen: false,
     isBalconyDoorOpen: false,
     isShutterOpen: false,
+    isShoesOff: false,
+    shoesTransition: 'none',
+    nearbyGimmick: 'none',
+    tvChannel: 0,
+    kitchenFaucetOn: false,
+    fridgeOpen: false,
+    bathOn: false,
+    vanityFaucetOn: false,
+    faucetAudioLevel: 0,
+    showerAudioLevel: 0,
+  };
+  const tvLiveCtxScratch: HomeTvLiveContext = {
+    timeOfDay: 'day',
+    weather: 'sunny',
+    walletBalance: walletSystem.getBalance(),
+    cityRankLevel: 1,
+    cityRankTitle: 'ビギナー市民',
   };
   let canOpenGarageShutter = true;
   const playgroundInputScratch: PlaygroundFrameInput = {
@@ -734,7 +753,12 @@ export function startGameEngine(
       streetLife: streetLifeSystem.getStatus(),
       playground: playgroundPlaySystem.getStatus(),
       homeGarage: homeGarageSystem.getStatus(),
-      missionLoop: missionLoopSystem.getStatus(),
+      missionLoop: (() => {
+        const m = missionLoopSystem.getStatus();
+        tvLiveCtxScratch.cityRankLevel = m.cityRankLevel;
+        tvLiveCtxScratch.cityRankTitle = m.cityRankTitle;
+        return m;
+      })(),
     });
   };
 
@@ -925,7 +949,7 @@ export function startGameEngine(
       },
     },
   );
-  // 5-HOME2: 2階建て高級和モダン自宅（player_home_luxury_v2.glb・距離カリング・自動引戸・階段・琉球畳・2F主寝室）＆マイガレージ
+  // 5-HOME3: 2階建て高級和モダン自宅（player_home_luxury_v3.glb・靴脱ぎ・TV放映・水道・冷蔵庫・1Fトイレ・2F浴室＆洗面）＆マイガレージ
   const playerHome: PlayerHomeHandle = buildPlayerHomeAndGarage(
     scene,
     collisionWorld,
@@ -941,6 +965,33 @@ export function startGameEngine(
     weatherController.registerExtraRoadMaterial(homeWetMat);
   }
   playerHome.setNightFactor(timeOfDayController.getNightFactor());
+
+  const triggerActiveHomeGimmick = (): boolean => {
+    const gimmickKind = getHomeGimmickFromPrompt(homeGarageSystem.getPromptKind());
+    if (gimmickKind === 'none') return false;
+    tvLiveCtxScratch.timeOfDay = timeOfDayController?.getMode() ?? 'day';
+    tvLiveCtxScratch.weather = weatherController?.getMode() ?? 'sunny';
+    tvLiveCtxScratch.walletBalance = walletSystem.getBalance();
+    const res = playerHome.triggerGimmick(gimmickKind, tvLiveCtxScratch);
+    if (!res) return false;
+    if (res.soundEvent === 'tv_on') {
+      soundManager.playTvSwitch(true);
+    } else if (res.soundEvent === 'tv_off') {
+      soundManager.playTvSwitch(false);
+    } else if (res.soundEvent === 'fridge_open') {
+      soundManager.playFridgeDoor(true);
+    } else if (res.soundEvent === 'fridge_close') {
+      soundManager.playFridgeDoor(false);
+    } else if (res.soundEvent === 'toilet_flush') {
+      soundManager.playToiletFlush();
+    } else if (res.soundEvent === 'faucet_on' || res.soundEvent === 'bath_on') {
+      soundManager.playTvSwitch(true);
+    } else if (res.soundEvent === 'faucet_off' || res.soundEvent === 'bath_off') {
+      soundManager.playTvSwitch(false);
+    }
+    homeGarageSystem.showToast(res.toastMessage, res.toastSubText, 'save', 2400);
+    return true;
+  };
   // 5-G2 / 5-F3c-1: 既存エリアのGLB差し替え＆景観リアル化（ベンチ・公園遊具空間再統合・ガソリンスタンド・遠景ビル群・道路小物抜粋）
   const g2Enhancements = buildG2GlbEnhancements(
     scene,
@@ -1611,6 +1662,7 @@ export function startGameEngine(
       vehicleAudioFrame.handbrake = false;
       vehicleAudioFrame.isReversing = false;
       soundManager.updateVehicleAudio(vehicleAudioFrame);
+      soundManager.updateHomeWaterAudio(0, 0);
 
       damageEffects.update(dt, currentDpr);
       trafficLights.update(dt);
@@ -1728,7 +1780,11 @@ export function startGameEngine(
       if (controlMode === 'foot') {
         const nearest = findNearestEnterableVehicle(playerPos);
         const homePrompt = homeGarageSystem.getPromptKind();
-        if (
+        if (getHomeGimmickFromPrompt(homePrompt) !== 'none') {
+          if (triggerActiveHomeGimmick()) {
+            modeOrPromptChanged = true;
+          }
+        } else if (
           homePrompt === 'bed' ||
           (!nearest && homePrompt === 'garage_manage')
         ) {
@@ -2090,6 +2146,7 @@ export function startGameEngine(
           playerController.getIsGrounded(),
           footSpeed,
           isRunningNow,
+          homeUpdateScratch.isShoesOff,
         );
         if (
           steppedNow &&
@@ -2508,7 +2565,10 @@ export function startGameEngine(
       modeOrPromptChanged = true;
     }
 
-    // 5-HOME2: 2階建て高級和モダン自宅（28m内装距離カリング・玄関/バルコニー自動引戸・シャッター・1F/2F/ガレージ室内カメラ補正）＆ベッド/マイガレージ状態更新
+    // 5-HOME3: 2階建て高級和モダン自宅（28m内装距離カリング・自動5扉＆シャッター・靴脱ぎ・TV放映・水道・冷蔵庫・トイレ・2F浴室）＆ベッド/マイガレージ状態更新
+    tvLiveCtxScratch.timeOfDay = timeOfDayController?.getMode() ?? 'day';
+    tvLiveCtxScratch.weather = weatherController?.getMode() ?? 'sunny';
+    tvLiveCtxScratch.walletBalance = walletSystem.getBalance();
     playerHome.update(
       dt,
       playerPos.x,
@@ -2520,8 +2580,27 @@ export function startGameEngine(
       camera.position.x,
       camera.position.z,
       canOpenGarageShutter,
+      tvLiveCtxScratch,
       homeUpdateScratch,
     );
+    soundManager.updateHomeWaterAudio(
+      homeUpdateScratch.faucetAudioLevel,
+      homeUpdateScratch.showerAudioLevel,
+    );
+    if (homeUpdateScratch.shoesTransition === 'took_off') {
+      soundManager.playShoeChange(true);
+      homeGarageSystem.showToast(
+        '👟 玄関で靴を脱ぎました',
+        '室内は靴下・スリッパの静かな足音になります',
+        'save',
+        2200,
+      );
+      modeOrPromptChanged = true;
+    } else if (homeUpdateScratch.shoesTransition === 'put_on') {
+      soundManager.playShoeChange(false);
+      homeGarageSystem.showToast('👟 靴を履きました', null, 'save', 1800);
+      modeOrPromptChanged = true;
+    }
     if (homeUpdateScratch.isInsideHome && controlMode === 'foot') {
       tpsCamera.setIndoorConstraint(
         true,
@@ -2922,6 +3001,10 @@ export function startGameEngine(
       inputManager.setTouchPlaygroundAction(active);
     },
     triggerHomeGarageInteract: () => {
+      if (triggerActiveHomeGimmick()) {
+        emitStatus();
+        return;
+      }
       if (
         homeGarageSystem.triggerPromptAction(
           policeSystem?.getWantedLevel() ?? 0,

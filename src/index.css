@@ -2366,6 +2366,27 @@ body,
   color: #f0f9ff;
 }
 
+.home-interact-btn.is-kind-home_tv {
+  border-color: rgba(129, 140, 248, 0.9);
+  background: linear-gradient(135deg, rgba(30, 27, 75, 0.92), rgba(49, 46, 129, 0.88));
+  color: #eef2ff;
+}
+
+.home-interact-btn.is-kind-home_kitchen_faucet,
+.home-interact-btn.is-kind-home_vanity_faucet,
+.home-interact-btn.is-kind-home_toilet,
+.home-interact-btn.is-kind-home_bath {
+  border-color: rgba(34, 211, 238, 0.9);
+  background: linear-gradient(135deg, rgba(8, 51, 68, 0.92), rgba(14, 116, 144, 0.88));
+  color: #ecfeff;
+}
+
+.home-interact-btn.is-kind-home_fridge {
+  border-color: rgba(147, 197, 253, 0.9);
+  background: linear-gradient(135deg, rgba(30, 58, 138, 0.92), rgba(29, 78, 216, 0.86));
+  color: #eff6ff;
+}
+
 .home-interact-btn.is-stacked-above-enter {
   bottom: calc(env(safe-area-inset-bottom, 0px) + 218px);
 }

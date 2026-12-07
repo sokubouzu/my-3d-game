@@ -18,13 +18,43 @@ import {
 import type { CollisionWorld } from '../world/collisionWorld';
 import {
   PLAYER_HOME_METRICS,
+  type HomeGimmickKind,
   type PlayerHomeUpdateResult,
 } from '../world/playerHomeBuilder';
 import type { TimeOfDayMode } from '../world/timeOfDay';
 import type { WeatherMode } from '../world/weather';
 
-export type HomePromptKind = 'none' | 'bed' | 'garage_manage' | 'garage_store';
+export type HomePromptKind =
+  | 'none'
+  | 'bed'
+  | 'garage_manage'
+  | 'garage_store'
+  | 'home_tv'
+  | 'home_kitchen_faucet'
+  | 'home_fridge'
+  | 'home_toilet'
+  | 'home_bath'
+  | 'home_vanity_faucet';
 export type HomeModalKind = 'none' | 'bed' | 'garage';
+
+export function getHomeGimmickFromPrompt(prompt: HomePromptKind): HomeGimmickKind {
+  switch (prompt) {
+    case 'home_tv':
+      return 'tv';
+    case 'home_kitchen_faucet':
+      return 'kitchen_faucet';
+    case 'home_fridge':
+      return 'fridge';
+    case 'home_toilet':
+      return 'toilet';
+    case 'home_bath':
+      return 'bath';
+    case 'home_vanity_faucet':
+      return 'vanity_faucet';
+    default:
+      return 'none';
+  }
+}
 
 export interface HomeGarageSlotView {
   readonly index: number;
@@ -44,6 +74,7 @@ export interface HomeGarageStatusSnapshot {
   isInsideHome: boolean;
   isInsideGarage: boolean;
   isOnSecondFloor: boolean;
+  isShoesOff: boolean;
   /** ベッド休憩時の暗転フェード不透明度 (0..1) */
   restFadeOpacity: number;
   isRestingFade: boolean;
@@ -114,6 +145,7 @@ export class HomeGarageSystem {
   private isInsideHome = false;
   private isInsideGarage = false;
   private isOnSecondFloor = false;
+  private isShoesOff = false;
 
   // ガレージ内で保管対象として認識されている車両キャッシュ
   private storableVehicle: VehicleController | null = null;
@@ -346,11 +378,13 @@ export class HomeGarageSystem {
     if (
       this.isInsideHome !== homeState.isInsideHome ||
       this.isInsideGarage !== homeState.isInsideGarage ||
-      this.isOnSecondFloor !== homeState.isOnSecondFloor
+      this.isOnSecondFloor !== homeState.isOnSecondFloor ||
+      this.isShoesOff !== homeState.isShoesOff
     ) {
       this.isInsideHome = homeState.isInsideHome;
       this.isInsideGarage = homeState.isInsideGarage;
       this.isOnSecondFloor = homeState.isOnSecondFloor;
+      this.isShoesOff = homeState.isShoesOff;
       stateChanged = true;
     }
 
@@ -416,7 +450,7 @@ export class HomeGarageSystem {
       stateChanged = true;
     }
 
-    // コンテキストプロンプト決定
+    // コンテキストプロンプト決定（既存ベッド・ガレージと同一UI枠を共用・競合なし）
     let nextPrompt: HomePromptKind = 'none';
     let nextLabel = '';
     let nextSub = '';
@@ -435,6 +469,60 @@ export class HomeGarageSystem {
         nextPrompt = 'garage_store';
         nextLabel = '🚗 ガレージに保管';
         nextSub = `${activeVehicle.getDisplayName()} を保管`;
+      } else if (isOnFoot && homeState.nearbyGimmick !== 'none') {
+        switch (homeState.nearbyGimmick) {
+          case 'tv':
+            nextPrompt = 'home_tv';
+            if (homeState.tvChannel === 0) {
+              nextLabel = '📺 テレビをつける';
+              nextSub = 'Ch.1 天気予報へ (E / F)';
+            } else if (homeState.tvChannel === 1) {
+              nextLabel = '📺 チャンネル切替';
+              nextSub = 'Ch.1 天気予報 → Ch.2 ニュース (E / F)';
+            } else if (homeState.tvChannel === 2) {
+              nextLabel = '📺 チャンネル切替';
+              nextSub = 'Ch.2 ニュース → Ch.3 風景 (E / F)';
+            } else {
+              nextLabel = '📺 テレビを消す';
+              nextSub = 'Ch.3 リラックス風景 → OFF (E / F)';
+            }
+            break;
+          case 'kitchen_faucet':
+            nextPrompt = 'home_kitchen_faucet';
+            nextLabel = homeState.kitchenFaucetOn
+              ? '🚰 水道を止める'
+              : '🚰 水道を出す';
+            nextSub = 'キッチン流し台 (E / F)';
+            break;
+          case 'fridge':
+            nextPrompt = 'home_fridge';
+            nextLabel = homeState.fridgeOpen
+              ? '🧊 冷蔵庫を閉める'
+              : '🧊 冷蔵庫を開ける';
+            nextSub = 'キッチン冷蔵庫 (E / F)';
+            break;
+          case 'toilet':
+            nextPrompt = 'home_toilet';
+            nextLabel = '🚽 水を流す';
+            nextSub = '1F 独立トイレ (E / F)';
+            break;
+          case 'bath':
+            nextPrompt = 'home_bath';
+            nextLabel = homeState.bathOn
+              ? '🛁 お湯＆シャワー OFF'
+              : '🛁 お湯＆シャワー ON';
+            nextSub = '2F ホテル浴室 (E / F)';
+            break;
+          case 'vanity_faucet':
+            nextPrompt = 'home_vanity_faucet';
+            nextLabel = homeState.vanityFaucetOn
+              ? '🧼 洗面台の水を止める'
+              : '🧼 洗面台の水を出す';
+            nextSub = '2F 洗面化粧台 (E / F)';
+            break;
+          default:
+            break;
+        }
       } else if (isOnFoot && homeState.isNearGaragePanel) {
         nextPrompt = 'garage_manage';
         nextLabel = '🔧 ガレージ管理';
@@ -877,6 +965,7 @@ export class HomeGarageSystem {
       isInsideHome: this.isInsideHome,
       isInsideGarage: this.isInsideGarage,
       isOnSecondFloor: this.isOnSecondFloor,
+      isShoesOff: this.isShoesOff,
       restFadeOpacity: this.restFadeOpacity,
       isRestingFade: this.restPhase !== 'idle',
       hasSavedData: this.hasSavedData,

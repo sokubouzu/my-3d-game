@@ -150,6 +150,18 @@ export class SoundManager {
   private fountainLfo: OscillatorNode | null = null;
   private fountainGain: GainNode | null = null;
 
+  // 7b. 5-HOME3: 自宅水道・2Fレインシャワー常設水音バス（初期化時1回構築・ゼロアロケーション）
+  private homeFaucetSource: AudioBufferSourceNode | null = null;
+  private homeFaucetHissSource: AudioBufferSourceNode | null = null;
+  private homeFaucetGain: GainNode | null = null;
+  private homeShowerSource: AudioBufferSourceNode | null = null;
+  private homeShowerMistSource: AudioBufferSourceNode | null = null;
+  private homeShowerGain: GainNode | null = null;
+  private lastShoeChangeTimeMs = -1000;
+  private lastTvSwitchTimeMs = -1000;
+  private lastFridgeDoorTimeMs = -1000;
+  private lastToiletFlushTimeMs = -4000;
+
   // 8. 5-F2: 時間帯連動の鳥・夕暮れカラス・夜の虫の声環境音スケジューラ＆街歩きSEクールダウン
   private lastWildlifeTimeMode: TimeOfDayMode | null = null;
   private wildlifeEventTimerSec = 2.6;
@@ -1554,6 +1566,7 @@ export class SoundManager {
 
   /**
    * 徒歩移動中の足音テンポを更新し、Walk (~0.50s) / Run (~0.32s) 間隔で足音を鳴らす。
+   * PHASE 5-HOME3: isIndoorSoft=true（自宅室内・靴脱ぎ状態）時はフローリング／畳を靴下・スリッパで歩く柔らかな静音ソフトステップ音へ自動切替。
    * 足音が発生したフレームは true を返す（水たまり水しぶき同期用）。
    */
   public updateFootsteps(
@@ -1561,6 +1574,7 @@ export class SoundManager {
     isGrounded: boolean,
     horizontalSpeed: number,
     isRunning: boolean,
+    isIndoorSoft = false,
   ): boolean {
     if (!isGrounded || horizontalSpeed < 0.35) {
       this.wasMovingOnFoot = false;
@@ -1579,14 +1593,14 @@ export class SoundManager {
     this.footstepTimer += dt;
     if (this.footstepTimer >= interval) {
       this.footstepTimer -= interval;
-      this.playFootstep(isRunning);
+      this.playFootstep(isRunning, isIndoorSoft);
       return true;
     }
     return false;
   }
 
-  /** 足音ワンショット（アスファルト／歩道を踏む靴音、iPad スピーカー中音域最適化） */
-  public playFootstep(isRunning: boolean): void {
+  /** 足音ワンショット（屋外アスファルト靴音 / 室内靴下・スリッパソフトステップ音、iPad スピーカー中音域最適化） */
+  public playFootstep(isRunning: boolean, isIndoorSoft = false): void {
     if (
       !this.ctx ||
       this.ctx.state !== 'running' ||
@@ -1605,6 +1619,47 @@ export class SoundManager {
 
     const jitter = 0.92 + Math.random() * 0.16;
     const sideTone = this.footstepAlternate ? 1.04 : 0.96;
+
+    if (isIndoorSoft) {
+      // PHASE 5-HOME3: 自宅室内（靴脱ぎ状態）のフローリング／畳ソフトステップ音
+      const brushSrc = ctx.createBufferSource();
+      brushSrc.buffer = this.pinkNoiseBuffer ?? this.whiteNoiseBuffer;
+
+      const brushLp = ctx.createBiquadFilter();
+      brushLp.type = 'lowpass';
+      brushLp.frequency.setValueAtTime((isRunning ? 560 : 410) * jitter * sideTone, now);
+      brushLp.Q.setValueAtTime(0.7, now);
+
+      const brushGain = ctx.createGain();
+      const peakBrush = isRunning ? 0.115 : 0.072;
+      brushGain.gain.setValueAtTime(0.0001, now);
+      brushGain.gain.linearRampToValueAtTime(peakBrush, now + 0.012);
+      brushGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.078);
+
+      brushSrc.connect(brushLp);
+      brushLp.connect(brushGain);
+      brushGain.connect(this.masterGain);
+      const offset = Math.random() * Math.max(0.1, brushSrc.buffer.duration - 0.15);
+      brushSrc.start(now, offset, 0.09);
+
+      // 柔らかい木床・畳の低めソフトタップ（132Hz → 64Hz）
+      const softOsc = ctx.createOscillator();
+      softOsc.type = 'sine';
+      softOsc.frequency.setValueAtTime((isRunning ? 142 : 122) * jitter, now);
+      softOsc.frequency.exponentialRampToValueAtTime(62, now + 0.055);
+
+      const softGain = ctx.createGain();
+      const peakSoft = isRunning ? 0.19 : 0.125;
+      softGain.gain.setValueAtTime(0.0001, now);
+      softGain.gain.linearRampToValueAtTime(peakSoft, now + 0.009);
+      softGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.068);
+
+      softOsc.connect(softGain);
+      softGain.connect(this.masterGain);
+      softOsc.start(now);
+      softOsc.stop(now + 0.074);
+      return;
+    }
 
     // 1. 地面の擦れ・靴底のアタック（中音域バンドパスノイズ 680Hz〜1100Hz）
     const noiseSrc = ctx.createBufferSource();
@@ -1648,6 +1703,246 @@ export class SoundManager {
     thudGain.connect(this.masterGain);
     thudOsc.start(now);
     thudOsc.stop(now + 0.064);
+  }
+
+  /**
+   * PHASE 5-HOME3: 自宅水道（キッチン／洗面）＆2Fレインシャワーの常設連続水音更新（ゼロアロケーション・毎フレーム新規ノード生成0）。
+   * 自宅28m以遠・停止・ミュート時は 0.0001 へ高速減衰し100%無音復帰する。
+   */
+  public updateHomeWaterAudio(faucetLevel01: number, showerLevel01: number): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.disposed
+    ) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const fLvl = this.muted ? 0 : Math.max(0, Math.min(1, faucetLevel01));
+    const sLvl = this.muted ? 0 : Math.max(0, Math.min(1, showerLevel01));
+
+    if (this.homeFaucetGain) {
+      const targetF = fLvl > 0.005 ? fLvl * 0.26 : 0.0001;
+      this.homeFaucetGain.gain.setTargetAtTime(targetF, now, fLvl > 0.005 ? 0.07 : 0.06);
+    }
+    if (this.homeShowerGain) {
+      const targetS = sLvl > 0.005 ? sLvl * 0.28 : 0.0001;
+      this.homeShowerGain.gain.setTargetAtTime(targetS, now, sLvl > 0.005 ? 0.1 : 0.08);
+    }
+  }
+
+  /** PHASE 5-HOME3: 玄関で靴を脱ぐ／履くときの軽い布・スニーカー着脱SE */
+  public playShoeChange(takingOff: boolean): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const nowMs = performance.now();
+    if (nowMs - this.lastShoeChangeTimeMs < 350) return;
+    this.lastShoeChangeTimeMs = nowMs;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const buf = this.pinkNoiseBuffer ?? this.whiteNoiseBuffer;
+    if (buf) {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(takingOff ? 640 : 820, now);
+      bp.Q.setValueAtTime(1.1, now);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.14, now + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+      src.connect(bp);
+      bp.connect(gain);
+      gain.connect(this.masterGain);
+      src.start(now, Math.random() * Math.max(0.1, buf.duration - 0.2), 0.18);
+    }
+
+    // 2回トントンと靴を揃える／履くソフトタップ
+    for (let i = 0; i < 2; i += 1) {
+      const t = now + i * 0.095;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      const f0 = takingOff ? 185 - i * 24 : 155 + i * 28;
+      osc.frequency.setValueAtTime(f0, t);
+      osc.frequency.exponentialRampToValueAtTime(75, t + 0.05);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.15, t + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.068);
+    }
+  }
+
+  /** PHASE 5-HOME3: リビングTVの電源ON/チャンネル切替/OFFリモコン電子音 */
+  public playTvSwitch(turningOn: boolean): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const nowMs = performance.now();
+    if (nowMs - this.lastTvSwitchTimeMs < 180) return;
+    this.lastTvSwitchTimeMs = nowMs;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    const gain = ctx.createGain();
+    if (turningOn) {
+      osc.frequency.setValueAtTime(587.3, now);
+      osc.frequency.setValueAtTime(880.0, now + 0.055);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.13, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.17);
+    } else {
+      osc.frequency.setValueAtTime(660, now);
+      osc.frequency.exponentialRampToValueAtTime(310, now + 0.09);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.11, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.12);
+    }
+  }
+
+  /** PHASE 5-HOME3: 冷蔵庫マグネットパッキン扉の開閉SE */
+  public playFridgeDoor(opening: boolean): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const nowMs = performance.now();
+    if (nowMs - this.lastFridgeDoorTimeMs < 220) return;
+    this.lastFridgeDoorTimeMs = nowMs;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    const gain = ctx.createGain();
+    if (opening) {
+      // マグネットパッキンが外れる軽い「ポフッ」
+      osc.frequency.setValueAtTime(145, now);
+      osc.frequency.exponentialRampToValueAtTime(240, now + 0.045);
+      osc.frequency.exponentialRampToValueAtTime(95, now + 0.095);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.18, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+    } else {
+      // パッキンが吸い付く重めの「ドスンッ」
+      osc.frequency.setValueAtTime(165, now);
+      osc.frequency.exponentialRampToValueAtTime(68, now + 0.085);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.24, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.115);
+    }
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.125);
+  }
+
+  /** PHASE 5-HOME3: 1F 独立トイレのリアルな洗浄流水＋タンク給水ワンショットSE */
+  public playToiletFlush(): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const nowMs = performance.now();
+    if (nowMs - this.lastToiletFlushTimeMs < 2600) return;
+    this.lastToiletFlushTimeMs = nowMs;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const pink = this.pinkNoiseBuffer ?? this.whiteNoiseBuffer;
+    const white = this.whiteNoiseBuffer ?? this.pinkNoiseBuffer;
+    if (!pink || !white) return;
+
+    // 1. 渦を巻くメイン洗浄水流（0.0s -> 2.4s、低〜中域周波数スイープ）
+    const rushSrc = ctx.createBufferSource();
+    rushSrc.buffer = pink;
+    rushSrc.loop = true;
+
+    const rushBp = ctx.createBiquadFilter();
+    rushBp.type = 'bandpass';
+    rushBp.frequency.setValueAtTime(620, now);
+    rushBp.frequency.exponentialRampToValueAtTime(1180, now + 0.45);
+    rushBp.frequency.exponentialRampToValueAtTime(420, now + 1.55);
+    rushBp.frequency.exponentialRampToValueAtTime(260, now + 2.35);
+    rushBp.Q.setValueAtTime(1.15, now);
+
+    const rushGain = ctx.createGain();
+    rushGain.gain.setValueAtTime(0.0001, now);
+    rushGain.gain.linearRampToValueAtTime(0.32, now + 0.16);
+    rushGain.gain.setValueAtTime(0.28, now + 0.95);
+    rushGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.45);
+
+    rushSrc.connect(rushBp);
+    rushBp.connect(rushGain);
+    rushGain.connect(this.masterGain);
+    rushSrc.start(now, 0.1);
+    rushSrc.stop(now + 2.5);
+
+    // 2. 給水・しぶき高域（0.35s -> 2.7s、静かにタンクへ給水して止まる余韻）
+    const fillSrc = ctx.createBufferSource();
+    fillSrc.buffer = white;
+    fillSrc.loop = true;
+
+    const fillBp = ctx.createBiquadFilter();
+    fillBp.type = 'bandpass';
+    fillBp.frequency.setValueAtTime(2400, now + 0.15);
+    fillBp.frequency.exponentialRampToValueAtTime(3200, now + 1.8);
+    fillBp.Q.setValueAtTime(1.8, now);
+
+    const fillGain = ctx.createGain();
+    fillGain.gain.setValueAtTime(0.0001, now);
+    fillGain.gain.linearRampToValueAtTime(0.075, now + 0.4);
+    fillGain.gain.setValueAtTime(0.05, now + 1.9);
+    fillGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.75);
+
+    fillSrc.connect(fillBp);
+    fillBp.connect(fillGain);
+    fillGain.connect(this.masterGain);
+    fillSrc.start(now, 0.4);
+    fillSrc.stop(now + 2.8);
   }
 
   /**
@@ -2906,6 +3201,10 @@ export class SoundManager {
     stopSafely(this.fountainFlowSource);
     stopSafely(this.fountainSplashSource);
     stopSafely(this.fountainLfo);
+    stopSafely(this.homeFaucetSource);
+    stopSafely(this.homeFaucetHissSource);
+    stopSafely(this.homeShowerSource);
+    stopSafely(this.homeShowerMistSource);
     this.rainBodySource = null;
     this.rainPatterSource = null;
 
@@ -3528,6 +3827,83 @@ export class SoundManager {
     this.fountainSplashSource = fountainSplashSource;
     this.fountainLfo = fountainLfo;
     this.fountainGain = fountainGain;
+
+    // --- 7b. 5-HOME3: 自宅水道（キッチン／洗面）＆2Fレインシャワー常設水音バス（毎フレーム生成ゼロ） ---
+    const homeFaucetGain = ctx.createGain();
+    homeFaucetGain.gain.setValueAtTime(0.0001, now);
+    homeFaucetGain.connect(masterGain);
+
+    const homeFaucetSource = ctx.createBufferSource();
+    homeFaucetSource.buffer = this.pinkNoiseBuffer;
+    homeFaucetSource.loop = true;
+    const homeFaucetHp = ctx.createBiquadFilter();
+    homeFaucetHp.type = 'highpass';
+    homeFaucetHp.frequency.setValueAtTime(780, now);
+    homeFaucetHp.Q.setValueAtTime(0.7, now);
+    const homeFaucetBp = ctx.createBiquadFilter();
+    homeFaucetBp.type = 'bandpass';
+    homeFaucetBp.frequency.setValueAtTime(2150, now);
+    homeFaucetBp.Q.setValueAtTime(1.05, now);
+    homeFaucetSource.connect(homeFaucetHp);
+    homeFaucetHp.connect(homeFaucetBp);
+    homeFaucetBp.connect(homeFaucetGain);
+
+    const homeFaucetHissSource = ctx.createBufferSource();
+    homeFaucetHissSource.buffer = this.whiteNoiseBuffer;
+    homeFaucetHissSource.loop = true;
+    const homeFaucetHissBp = ctx.createBiquadFilter();
+    homeFaucetHissBp.type = 'bandpass';
+    homeFaucetHissBp.frequency.setValueAtTime(4200, now);
+    homeFaucetHissBp.Q.setValueAtTime(1.5, now);
+    const homeFaucetHissMix = ctx.createGain();
+    homeFaucetHissMix.gain.setValueAtTime(0.24, now);
+    homeFaucetHissSource.connect(homeFaucetHissBp);
+    homeFaucetHissBp.connect(homeFaucetHissMix);
+    homeFaucetHissMix.connect(homeFaucetGain);
+
+    homeFaucetSource.start(now, 0.7);
+    homeFaucetHissSource.start(now, 1.1);
+    this.homeFaucetSource = homeFaucetSource;
+    this.homeFaucetHissSource = homeFaucetHissSource;
+    this.homeFaucetGain = homeFaucetGain;
+
+    const homeShowerGain = ctx.createGain();
+    homeShowerGain.gain.setValueAtTime(0.0001, now);
+    homeShowerGain.connect(masterGain);
+
+    const homeShowerSource = ctx.createBufferSource();
+    homeShowerSource.buffer = this.pinkNoiseBuffer;
+    homeShowerSource.loop = true;
+    const homeShowerHp = ctx.createBiquadFilter();
+    homeShowerHp.type = 'highpass';
+    homeShowerHp.frequency.setValueAtTime(420, now);
+    homeShowerHp.Q.setValueAtTime(0.65, now);
+    const homeShowerLp = ctx.createBiquadFilter();
+    homeShowerLp.type = 'lowpass';
+    homeShowerLp.frequency.setValueAtTime(3100, now);
+    homeShowerLp.Q.setValueAtTime(0.75, now);
+    homeShowerSource.connect(homeShowerHp);
+    homeShowerHp.connect(homeShowerLp);
+    homeShowerLp.connect(homeShowerGain);
+
+    const homeShowerMistSource = ctx.createBufferSource();
+    homeShowerMistSource.buffer = this.whiteNoiseBuffer;
+    homeShowerMistSource.loop = true;
+    const homeShowerMistBp = ctx.createBiquadFilter();
+    homeShowerMistBp.type = 'bandpass';
+    homeShowerMistBp.frequency.setValueAtTime(2800, now);
+    homeShowerMistBp.Q.setValueAtTime(0.9, now);
+    const homeShowerMistMix = ctx.createGain();
+    homeShowerMistMix.gain.setValueAtTime(0.28, now);
+    homeShowerMistSource.connect(homeShowerMistBp);
+    homeShowerMistBp.connect(homeShowerMistMix);
+    homeShowerMistMix.connect(homeShowerGain);
+
+    homeShowerSource.start(now, 1.45);
+    homeShowerMistSource.start(now, 0.35);
+    this.homeShowerSource = homeShowerSource;
+    this.homeShowerMistSource = homeShowerMistSource;
+    this.homeShowerGain = homeShowerGain;
 
     if (this.rainActive) {
       this.syncRainPlayback();

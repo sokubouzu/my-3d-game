@@ -5,11 +5,45 @@ import {
   type CollisionWorld,
   type WalkableSlopeAxis,
 } from './collisionWorld';
+import {
+  HOME_TV_CHANNEL_TITLES,
+  HomeTvScreenController,
+  type HomeTvChannel,
+  type HomeTvLiveContext,
+} from './homeTvScreen';
 import { mergeSimpleGeometries } from './infraGeometry';
 import {
   isSharedPbrTexture,
   type SharedPbrTexturePack,
 } from './sharedPbrTextures';
+
+export type { HomeTvChannel, HomeTvLiveContext };
+
+export type HomeGimmickKind =
+  | 'none'
+  | 'tv'
+  | 'kitchen_faucet'
+  | 'fridge'
+  | 'toilet'
+  | 'bath'
+  | 'vanity_faucet';
+
+export interface HomeGimmickTriggerResult {
+  kind: HomeGimmickKind;
+  toastMessage: string;
+  toastSubText: string | null;
+  soundEvent:
+    | 'none'
+    | 'tv_on'
+    | 'tv_off'
+    | 'faucet_on'
+    | 'faucet_off'
+    | 'fridge_open'
+    | 'fridge_close'
+    | 'toilet_flush'
+    | 'bath_on'
+    | 'bath_off';
+}
 
 export interface HomeMinimapRect {
   readonly minX: number;
@@ -111,22 +145,40 @@ const SW_Y = CITY_METRICS.sidewalkHeight; // 0.12
 const LOT_ORIGIN_X = -41.8;
 const LOT_ORIGIN_Z = -20.8;
 
-const HOME_GLB_URL = './assets/buildings/player_home_luxury_v2.glb';
+const HOME_GLB_URL = './assets/buildings/player_home_luxury_v3.glb';
 
-// 距離カリング設定（自宅中心から約 28m 以内のみ 1F/2F 内装を表示、遠方走行中は 0 DC）
+// 距離カリング設定（自宅中心から約 28m 以内のみ 1F/2F 内装・生活ギミックを表示・更新、遠方走行中は 0 DC）
 const HOME_CENTER_WORLD_X = LOT_ORIGIN_X + 2.0; // -39.8
 const HOME_CENTER_WORLD_Z = LOT_ORIGIN_Z - 1.1; // -21.9
 const INTERIOR_SHOW_DIST_SQ = 28.0 * 28.0;
 const INTERIOR_HIDE_DIST_SQ = 30.0 * 30.0;
 
-// ドア・シャッター実測スライド量／巻き上げ上端（GLB ローカル基準）
+// ドア・シャッター・冷蔵庫の実測スライド量／ヒンジ回転角（v3 GLB ローカル基準）
 const ENTRANCE_DOOR_SLIDE_X = 1.48;
 const BALCONY_DOOR_SLIDE_X = 2.45;
 const SHUTTER_TOP_LOCAL_Y = 2.82;
+const TOILET_DOOR_OPEN_RAD = 1.58; // 1Fトイレ内西壁沿いへ開く（便器・ペーパーホルダー非干渉）
+const WASHROOM_DOOR_OPEN_RAD = -1.55; // 2F洗面所：洗濯機(Z[-5.10,-4.45])干渉ゼロの2F廊下側へ開く
+const BATH_DOOR_OPEN_RAD = -1.58; // 2F浴室：南壁沿い内側へ開く（浴槽・椅子非干渉）
+const FRIDGE_DOOR_OPEN_RAD = 1.71; // 冷蔵庫上扉：前面右開き（棚・牛乳・ドリンク・果物・LED視認）
+
+// 静的結合（batchGroupByMaterial）から必ず除外する動的制御ノード名
+const DYNAMIC_NODE_EXCLUDE_NAMES = new Set<string>([
+  'TV_Screen_Dynamic',
+  'Genkan_Player_Shoes',
+  'Bath_Water_Surface',
+  'Door_Entrance_Sliding',
+  'Door_Balcony_Sliding',
+  'Door_Toilet_1F',
+  'Door_Washroom_2F',
+  'Door_Bath_2F',
+  'Door_Fridge_Upper',
+  'Garage_Shutter',
+]);
 
 /**
- * PHASE 5-HOME2: 西ニュータウン住宅区画（lot_nw_milestone）へ配置する
- * 2階建て高級和モダン自宅（player_home_luxury_v2.glb）＆マイガレージの単一基準座標定義。
+ * PHASE 5-HOME3: 西ニュータウン住宅区画（lot_nw_milestone）へ配置する
+ * 2階建て高級和モダン自宅（player_home_luxury_v3.glb）＆マイガレージの単一基準座標定義。
  * すべての室内1F/2F判定・ガレージ判定・ミニマップ・セーブ復帰・雨宿り判定がこの単一ソースを参照する。
  */
 export const PLAYER_HOME_METRICS: PlayerHomeMetrics = {
@@ -258,6 +310,37 @@ export function isPositionInsideGarageInterior(x: number, z: number): boolean {
   return x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
 }
 
+/**
+ * PHASE 5-HOME3: 玄関で靴を脱ぐ／履く軽量座標判定（レイキャスト 0・ゼロアロケーション）。
+ * - 玄関たたき・ポーチ・ガレージ・屋外（ローカル Y <= 0.22）は靴あり（false）
+ * - 上がり框を越えた 1F LDK・琉球畳・1Fトイレ・階段・2Fフロア・洗面・浴室（建物内フットプリントかつローカル Y >= 0.26）は靴脱ぎ（true）
+ * - 2F バルコニーに出た際も室内スリッパ扱いで自然に維持（true）
+ */
+export function evaluateHomeShoesOff(
+  worldX: number,
+  worldY: number,
+  worldZ: number,
+  isOnFoot: boolean,
+  prevShoesOff: boolean,
+): boolean {
+  if (!isOnFoot) return false;
+  const lx = worldX - LOT_ORIGIN_X;
+  const ly = worldY - SW_Y;
+  const lz = worldZ - LOT_ORIGIN_Z;
+
+  const inMainFootprint = lx >= -4.2 && lx <= 8.4 && lz >= -6.4 && lz <= 4.2;
+  const onBalcony2F =
+    lx >= -4.1 && lx <= 0.4 && lz > 4.2 && lz <= 6.1 && ly >= 2.8;
+
+  if (onBalcony2F) return true;
+  if (!inMainFootprint) return false;
+
+  // 上がり框でのチャタリングを防ぐ 4cm ヒステリシス（0.22〜0.26）
+  if (ly >= 0.26) return true;
+  if (ly <= 0.22) return false;
+  return prevShoesOff;
+}
+
 export interface PlayerHomeUpdateResult {
   isInsideHome: boolean;
   isInsideGarage: boolean;
@@ -268,6 +351,21 @@ export interface PlayerHomeUpdateResult {
   isDoorOpen: boolean;
   isBalconyDoorOpen: boolean;
   isShutterOpen: boolean;
+  /** PHASE 5-HOME3: 日本式靴脱ぎ状態（true=室内靴下・スリッパ） */
+  isShoesOff: boolean;
+  /** PHASE 5-HOME3: 当フレームの靴脱ぎ／履き切替イベント（クールダウン適用後） */
+  shoesTransition: 'none' | 'took_off' | 'put_on';
+  /** PHASE 5-HOME3: 徒歩近接中の生活ギミック種別 */
+  nearbyGimmick: HomeGimmickKind;
+  tvChannel: HomeTvChannel;
+  kitchenFaucetOn: boolean;
+  fridgeOpen: boolean;
+  bathOn: boolean;
+  vanityFaucetOn: boolean;
+  /** 常設Web Audio水道音レベル (0..1、28m以遠・OFF時は0) */
+  faucetAudioLevel: number;
+  /** 常設Web Audio 2Fシャワー音レベル (0..1、28m以遠・OFF時は0) */
+  showerAudioLevel: number;
 }
 
 export interface PlayerHomeStats {
@@ -295,8 +393,13 @@ export interface PlayerHomeHandle {
     cameraX: number,
     cameraZ: number,
     canOpenGarageShutter: boolean,
+    tvLiveCtx: HomeTvLiveContext,
     out: PlayerHomeUpdateResult,
   ) => void;
+  triggerGimmick: (
+    kind: HomeGimmickKind,
+    tvLiveCtx: HomeTvLiveContext,
+  ) => HomeGimmickTriggerResult | null;
   setNightFactor: (factor: number) => void;
   getWettableMaterials: () => readonly THREE.MeshStandardMaterial[];
   getMinimapRect: () => HomeMinimapRect;
@@ -325,6 +428,7 @@ const WETTABLE_MATERIAL_NAMES = new Set<string>([
 const GLASS_MATERIAL_NAMES = new Set<string>([
   'Mat_GlassClear',
   'Mat_GlassRail',
+  'Mat_GlassFrosted',
   'Lantern_01_glass',
 ]);
 
@@ -332,6 +436,7 @@ const EMISSIVE_MATERIAL_NAMES = new Set<string>([
   'Mat_LEDWarm',
   'Mat_LEDCool',
   'Mat_WashiGlow',
+  'Mat_FridgeLED',
 ]);
 
 function createContactAoTexture(): THREE.CanvasTexture {
@@ -356,15 +461,86 @@ function createContactAoTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** PHASE 5-HOME3: 2F レインシャワー水流用の軽量 128x128 縦筋テクスチャ（約 0.08MB） */
+function createShowerStreamTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    for (let i = 0; i < 24; i += 1) {
+      const x = (i / 24) * size + ((i * 19) % 5);
+      const y = (i * 29) % size;
+      const h = 26 + ((i * 17) % 34);
+      const grad = ctx.createLinearGradient(0, y, 0, y + h);
+      grad.addColorStop(0, 'rgba(215, 242, 255, 0.0)');
+      grad.addColorStop(0.35, 'rgba(224, 245, 255, 0.65)');
+      grad.addColorStop(0.8, 'rgba(186, 230, 253, 0.42)');
+      grad.addColorStop(1, 'rgba(186, 230, 253, 0.0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(x, y, 2.2, h);
+      if (y + h > size) {
+        ctx.fillRect(x, y - size, 2.2, h);
+      }
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 3);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** PHASE 5-HOME3: 2F 浴室湯気用の軽量 64x64 柔らかパフテクスチャ（約 0.02MB） */
+function createBathSteamTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    const half = size * 0.5;
+    const grad = ctx.createRadialGradient(half, half, 4, half, half, half - 2);
+    grad.addColorStop(0, 'rgba(248, 252, 255, 0.42)');
+    grad.addColorStop(0.55, 'rgba(241, 248, 255, 0.18)');
+    grad.addColorStop(1, 'rgba(241, 248, 255, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function hasExcludedAncestor(
+  obj: THREE.Object3D,
+  stopAt: THREE.Object3D,
+  excludeNames: ReadonlySet<string>,
+): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur && cur !== stopAt) {
+    if (cur.name && excludeNames.has(cur.name)) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
 /**
  * 同一グループ内で同一マテリアルを共有する静的メッシュ（2メッシュ以上）を
  * グループ基準ローカル空間へベイク＆静的結合し、ドローコールを大幅削減する。
  * - 反転鏡像ノード（det < 0）の三角形巻き順を自動反転補正。
- * - 単一メッシュマテリアル・vertexColors 使用マテリアルはそのまま保持して質感劣化ゼロ。
+ * - 動的制御ノード（TV_Screen_Dynamic / Genkan_Player_Shoes / Bath_Water_Surface / 全ドア等）は結合から厳密除外。
  */
 function batchGroupByMaterial(
   group: THREE.Object3D,
   ownedGeos: THREE.BufferGeometry[],
+  excludeNames: ReadonlySet<string>,
 ): number {
   group.updateMatrixWorld(true);
   const groupInv = new THREE.Matrix4().copy(group.matrixWorld).invert();
@@ -375,8 +551,8 @@ function batchGroupByMaterial(
   group.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
     if (!obj.geometry || Array.isArray(obj.material)) return;
+    if (hasExcludedAncestor(obj, group, excludeNames)) return;
     const mat = obj.material;
-    // vertexColors 使用や特殊属性付きメッシュは安全に単独維持
     const stdMat = mat as THREE.MeshStandardMaterial;
     if (stdMat.vertexColors) return;
     let list = meshesByMat.get(mat);
@@ -442,7 +618,6 @@ function batchGroupByMaterial(
     }
   }
 
-  // 結合後の実ドローコール数を集計
   let dc = 0;
   group.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
@@ -454,16 +629,9 @@ function batchGroupByMaterial(
 }
 
 /**
- * PHASE 5-HOME2b: 静的結合（batchGroupByMaterial）前に GLB 実 Object3D 行列基準で
- * 同一面重なり（Z-fighting）を事前分離する。
- * - 主原因: Home_Interior_1F の Slab_2F_West / Slab_2F_NorthEast（白色 Mat_CeilingInt, Y[3.18, 3.42]）と
- *   Home_Interior_2F の Floor_2F_West / Floor_2F_NE（茶色 Mat_WalnutFloor, Y[3.39, 3.42]）の上面完全一致（0mm）。
- *   → 1F天井下面 (Y=3.180m) を厳密維持したままスラブ上面を Y=3.350m (-70mm) へ縮小し、
- *     2F床下面 (3.390m) と 40mm・2F床上面 (3.420m) と 70mm の安全クリアランスを確保。
- * - 併発箇所監査による予防分離:
- *   - Roof_Main (Y=6.620) vs Wall2F_*_Ext_* (Y=6.620): Roof_Main を +15mm 上げて屋根面の白黒チラつきを防止。
- *   - Kitchen_Sink (Y=1.235) vs Kitchen_Top (Y=1.230): Kitchen_Sink を +6mm 上げて計 11mm 分離。
- *   - Bed_LED_Under (Y=3.438) vs Bed_Base (Y=3.440): Bed_LED_Under を -4mm 下げて計 6mm 分離。
+ * PHASE 5-HOME2b / 5-HOME3: 静的結合前の同一面 Z-fighting ガード。
+ * v3 GLB では 1F天井スラブ 40mm 分離・玄関/バルコニー引戸 9cm アウトセット分離・屋根分離が本体組込済みだが、
+ * 万一同一面重なりが検出された場合のみ条件付きで安全分離する。
  */
 function preventCoplanarZFighting(
   root: THREE.Object3D,
@@ -473,7 +641,7 @@ function preventCoplanarZFighting(
   const rootInv = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const box = new THREE.Box3();
   const localBox = new THREE.Box3();
-  const SLAB_TARGET_MAX_Y = 3.35; // 1F天井下面 3.18m 維持、2F床下面 3.39m から 40mm / 上面 3.42m から 70mm 分離
+  const SLAB_TARGET_MAX_Y = 3.35;
 
   glbSceneRoot.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
@@ -492,7 +660,7 @@ function preventCoplanarZFighting(
       const minY = localBox.min.y;
       const maxY = localBox.max.y;
       const origH = maxY - minY;
-      if (origH > 0.05 && maxY > SLAB_TARGET_MAX_Y + 0.001) {
+      if (origH > 0.05 && maxY > SLAB_TARGET_MAX_Y + 0.005) {
         const targetH = Math.max(0.04, SLAB_TARGET_MAX_Y - minY);
         const scaleFactor = targetH / origH;
         obj.scale.y *= scaleFactor;
@@ -503,20 +671,12 @@ function preventCoplanarZFighting(
     }
 
     if (name === 'Roof_Main') {
-      obj.position.y += 0.015;
-      obj.updateMatrixWorld(true);
-      return;
-    }
-
-    if (name === 'Kitchen_Sink') {
-      obj.position.y += 0.006;
-      obj.updateMatrixWorld(true);
-      return;
-    }
-
-    if (name === 'Bed_LED_Under') {
-      obj.position.y -= 0.004;
-      obj.updateMatrixWorld(true);
+      box.setFromObject(obj);
+      localBox.copy(box).applyMatrix4(rootInv);
+      if (localBox.min.y < 6.205) {
+        obj.position.y += 0.015;
+        obj.updateMatrixWorld(true);
+      }
     }
   });
 
@@ -524,16 +684,13 @@ function preventCoplanarZFighting(
 }
 
 /**
- * PHASE 5-HOME2: 2階建て高級和モダン自宅（player_home_luxury_v2.glb）＆マイガレージを構築する。
+ * PHASE 5-HOME3: 2階建て高級和モダン自宅（player_home_luxury_v3.glb）＆マイガレージ・生活ギミック一式を構築する。
  *
  * M1 iPad Air (8GB / 60FPS) 最適化仕様:
  * - 全メッシュ・ライトで castShadow = false 強制（リアルタイム影追加 0）
- * - KHR_materials_transmission を完全無効化し、Mat_GlassClear / Mat_GlassRail を安全PBR透過化
- * - 全テクスチャ <= 1024px 確認済み
- * - 階層グループ別（Home_Exterior / Home_Interior_1F / Home_Interior_2F / Garage_Shutter / Doors）の
- *   マテリアル別静的結合により遠方表示時 ~21 DC（Home_Interior_1F/2F は 28m 以遠で visible=false / 0 DC）
- * - 1F/小上がり琉球畳/階段スロープ/2F/バルコニーの全歩行サーフェス＆外壁・手すり・家具 OBB を
- *   root.updateMatrixWorld(true) 後の実 Object3D 変換行列 (localToWorld) から 1mm 精度で登録
+ * - KHR_materials_transmission 完全無効化、全テクスチャ <= 1024px 確認（TV 動的テクスチャは 512x256・2fps 更新）
+ * - 階層グループ別静的結合（動的制御ノード TV_Screen_Dynamic / Genkan_Player_Shoes / Bath_Water_Surface / 全ドアは除外）
+ * - 自宅中心 28m 以遠で内装・ドア・水流・湯気・TV更新・水道音を完全停止（0 DC / 0 負荷）
  * - 毎フレーム update() 内の新規オブジェクト確保 0・レイキャスト 0
  */
 export function buildPlayerHomeAndGarage(
@@ -543,7 +700,7 @@ export function buildPlayerHomeAndGarage(
   options: PlayerHomeOptions = {},
 ): PlayerHomeHandle {
   const root = new THREE.Group();
-  root.name = 'Phase5Home2LuxuryPlayerHome';
+  root.name = 'Phase5Home3LuxuryPlayerHome';
   root.position.set(LOT_ORIGIN_X, SW_Y, LOT_ORIGIN_Z);
   scene.add(root);
   root.updateMatrixWorld(true);
@@ -558,23 +715,44 @@ export function buildPlayerHomeAndGarage(
   const colliderIds: string[] = [];
   const surfaceIds: string[] = [];
 
-  // 動的ロード後に紐づく GLB 階層グループ参照
+  // 動的ロード後に紐づく GLB 階層グループ・動的ノード参照
   let glbSceneRoot: THREE.Object3D | null = null;
   let interior1FGroup: THREE.Object3D | null = null;
   let interior2FGroup: THREE.Object3D | null = null;
   let entranceDoorGroup: THREE.Object3D | null = null;
   let balconyDoorGroup: THREE.Object3D | null = null;
   let garageShutterGroup: THREE.Object3D | null = null;
+  let toiletDoorGroup: THREE.Object3D | null = null;
+  let washroomDoorGroup: THREE.Object3D | null = null;
+  let bathDoorGroup: THREE.Object3D | null = null;
+  let fridgeDoorGroup: THREE.Object3D | null = null;
+  let genkanShoesGroup: THREE.Object3D | null = null;
+  let bathWaterGroup: THREE.Object3D | null = null;
 
   let entDoorBaseX = 0;
   let balDoorBaseX = 0;
   let shutterBaseY = 0;
+  let toiletDoorBaseRotY = 0;
+  let washroomDoorBaseRotY = 0;
+  let bathDoorBaseRotY = 0;
+  let fridgeDoorBaseRotY = 0;
+  let bathWaterBaseY = 0;
+
   let interiorsVisible = true;
   let isDisposed = false;
+
+  // TV 動的コントローラ（512x256 1枚・2fps更新）
+  const tvController = new HomeTvScreenController(aniso);
 
   // ローカル座標 -> 実 Object3D 行列 (localToWorld) 変換スクラッチ（初期化時のみ使用）
   const localMinScratch = new THREE.Vector3();
   const localMaxScratch = new THREE.Vector3();
+
+  const toWorldPoint = (lx: number, ly: number, lz: number): { x: number; y: number; z: number } => {
+    localMinScratch.set(lx, ly, lz);
+    root.localToWorld(localMinScratch);
+    return { x: localMinScratch.x, y: localMinScratch.y, z: localMinScratch.z };
+  };
 
   const registerLocalCollider = (
     suffix: string,
@@ -637,11 +815,10 @@ export function buildPlayerHomeAndGarage(
   };
 
   // =========================================================================
-  // 1. 歩行サーフェス＆階段スロープ登録（GLB ローカル実測 1mm 精度・非同期ロード前でも即時有効）
+  // 1. 歩行サーフェス＆階段スロープ登録（v3 新間取り完全対応・localToWorld 1mm 精度）
   // =========================================================================
   // ガレージ床 (y=0.06) ＋ 歩道 (y=0.00) からの滑らかな車路接続スロープ
   registerLocalSurface('garage_floor', -10.0, -4.2, 0.06, -5.2, 4.5, true);
-  // localZ: startY は minZ (z=4.5, y=0.06), endY は maxZ (z=5.6, y=0.00)
   registerLocalSurface('garage_apron_ramp', -9.8, -4.4, 0.06, 4.5, 5.6, true, 'localZ', 0.0);
 
   // 玄関ポーチ（2段ステップ: y=0.08 -> y=0.16）＆ 玄関たたき (y=0.16)
@@ -661,11 +838,13 @@ export function buildPlayerHomeAndGarage(
   registerLocalSurface('1f_ldk_tatami_rim_n', 4.82, 8.25, 0.32, -6.25, -6.15, false);
   registerLocalSurface('1f_ldk_tatami_rim_e', 8.15, 8.25, 0.32, -6.15, -2.72, false);
 
+  // PHASE 5-HOME3: 1F 独立トイレ床 (y=0.332)
+  registerLocalSurface('1f_toilet_floor', 1.85, 3.55, 0.332, -6.22, -4.35, false);
+
   // 小上がり琉球畳コーナー (x∈[4.82, 8.15], z∈[-6.15, -2.72], y=0.50: 1F床から +18cm)
   registerLocalSurface('1f_ryukyu_tatami', 4.82, 8.15, 0.5, -6.15, -2.72, false);
 
   // 歩いて登れる階段スロープ（x∈[6.25, 8.25], 始点 z=3.35 [y=0.32] -> 終点 z=-1.95 [y=3.42]）
-  // ※ CollisionWorld の localZ スロープは minZ(-1.95)=startY(3.42), maxZ(+3.35)=endY(0.32)
   registerLocalSurface(
     'stair_slope_1f_to_2f',
     6.25,
@@ -677,19 +856,22 @@ export function buildPlayerHomeAndGarage(
     'localZ',
     0.32,
   );
-  // 階段最上段 (z=-1.95) と 2F 北東床 (z=-2.15) の接続踊り場ブリッジ（段差・隙間ゼロ）
   registerLocalSurface('stair_top_bridge', 6.25, 8.25, 3.42, -2.18, -1.92, false);
 
   // 2F フロア（吹き抜け開口 x∈[4.6, 8.25], z∈[-2.15, 3.95] を床にしない）
   registerLocalSurface('2f_floor_west', -4.05, 4.55, 3.42, -6.25, 4.05, false);
   registerLocalSurface('2f_floor_ne', 4.55, 8.25, 3.42, -6.25, -2.15, false);
 
+  // PHASE 5-HOME3: 2F 洗面脱衣所床＆2F ホテル浴室床 (y=3.432)
+  registerLocalSurface('2f_washroom_floor', 3.25, 5.45, 3.432, -6.22, -3.65, false);
+  registerLocalSurface('2f_bath_floor', 5.45, 8.22, 3.432, -6.22, -3.65, false);
+
   // 2F 南バルコニー＆バルコニー戸敷居ブリッジ (y=3.42)
   registerLocalSurface('2f_balcony_threshold', -3.22, -0.38, 3.42, 4.02, 4.24, false);
   registerLocalSurface('2f_balcony_deck', -3.95, 0.25, 3.42, 4.2, 5.95, false);
 
   // =========================================================================
-  // 2. 薄い静的 OBB コライダー（外壁・手すり・大型家具・車両進入ガード）
+  // 2. 薄い静的 OBB コライダー（外壁・新設仕切り壁・手すり・大型家具・車両進入ガード）
   // =========================================================================
   // --- 2-A. ガレージ外壁・柱・キャビネット ---
   registerLocalCollider('garage_wall_w', -10.02, -9.72, 0, 3.35, -5.22, 4.02);
@@ -711,6 +893,15 @@ export function buildPlayerHomeAndGarage(
   registerLocalCollider('porch_vehicle_guard', 0.4, 4.8, 0, 2.4, 4.05, 5.4, true);
   registerLocalCollider('gate_pillar', 4.63, 5.47, 0, 1.58, 6.03, 6.37);
 
+  // --- 2-C2. PHASE 5-HOME3: 1F 独立トイレ仕切り壁＆便器・ミニ手洗い ---
+  // 開口部 x∈[2.18, 3.12] を確保し、プレイヤー半径(0.38m)でも引っかからずスムーズに入室可能
+  registerLocalCollider('wall1f_toilet_w', 1.85, 1.95, 0.32, 3.18, -6.22, -4.35);
+  registerLocalCollider('wall1f_toilet_e', 3.45, 3.55, 0.32, 3.18, -6.22, -4.35);
+  registerLocalCollider('wall1f_toilet_s_l', 1.85, 2.18, 0.32, 3.18, -4.4, -4.3);
+  registerLocalCollider('wall1f_toilet_s_r', 3.12, 3.55, 0.32, 3.18, -4.4, -4.3);
+  registerLocalCollider('furn1f_toilet_bowl', 2.48, 2.92, 0.33, 0.96, -6.01, -5.3);
+  registerLocalCollider('furn1f_toilet_counter', 3.22, 3.45, 0.33, 1.18, -5.35, -4.7);
+
   // --- 2-D. 2F 外壁（バルコニー戸開口 x∈[-3.20, -0.40] を除く） ---
   registerLocalCollider('wall2f_n', -4.22, 8.42, 3.42, 6.62, -6.54, -6.25);
   registerLocalCollider('wall2f_e', 8.25, 8.54, 3.42, 6.62, -6.42, 4.22);
@@ -718,36 +909,47 @@ export function buildPlayerHomeAndGarage(
   registerLocalCollider('wall2f_s_left', -4.22, -3.2, 3.42, 6.62, 4.05, 4.34);
   registerLocalCollider('wall2f_s_right', -0.4, 8.42, 3.42, 6.62, 4.05, 4.34);
 
+  // --- 2-D2. PHASE 5-HOME3: 2F 洗面脱衣所＆ホテル浴室の仕切り壁・洗面台・洗濯機・バスタブ ---
+  // 洗面所開口 x∈[3.60, 4.60]・浴室ガラス扉開口 z∈[-4.84, -3.84] をゆったり確保
+  registerLocalCollider('wall2f_wash_w', 3.25, 3.35, 3.42, 6.18, -6.22, -3.65);
+  registerLocalCollider('wall2f_wash_s_l', 3.25, 3.6, 3.42, 6.18, -3.7, -3.6);
+  registerLocalCollider('wall2f_wash_s_r', 4.6, 5.45, 3.42, 6.18, -3.7, -3.6);
+  registerLocalCollider('wall2f_bath_s', 5.45, 8.22, 3.42, 6.18, -3.75, -3.65);
+  registerLocalCollider('wall2f_bath_div_n', 5.42, 5.48, 3.42, 6.18, -6.22, -4.84);
+  registerLocalCollider('wall2f_bath_div_s', 5.42, 5.48, 3.42, 6.18, -3.84, -3.65);
+  registerLocalCollider('furn2f_vanity', 3.42, 4.98, 3.43, 4.39, -6.16, -5.52);
+  registerLocalCollider('furn2f_washer', 3.38, 4.02, 3.43, 4.38, -5.1, -4.45);
+  registerLocalCollider('furn2f_bathtub', 6.32, 8.06, 3.43, 4.04, -6.06, -5.0);
+
   // --- 2-E. 2F バルコニー手すり・吹き抜けガラス手すり・階段西側手すり ---
   registerLocalCollider('balcony_rail_s', -4.04, 0.34, 3.42, 4.62, 5.92, 6.06);
   registerLocalCollider('balcony_rail_w', -4.04, -3.92, 3.42, 4.62, 4.18, 6.04);
   registerLocalCollider('balcony_rail_e', 0.22, 0.34, 3.42, 4.62, 4.18, 6.04);
   registerLocalCollider('void_rail_n', 4.54, 6.26, 3.42, 4.55, -2.2, -2.08);
   registerLocalCollider('void_rail_w', 4.52, 4.66, 3.42, 4.55, -2.18, 4.05);
-  // 階段手すり3分割（下段・中段・上段でY範囲を階段勾配に一致させ、1F側の通行と階段落下防止を両立）
   registerLocalCollider('stair_rail_lower', 6.2, 6.34, 0.32, 2.55, 1.15, 2.9);
   registerLocalCollider('stair_rail_mid', 6.2, 6.34, 1.35, 3.45, -0.45, 1.15);
   registerLocalCollider('stair_rail_upper', 6.2, 6.34, 2.45, 4.48, -2.12, -0.45);
 
-  // --- 2-F. 1F 大型家具コライダー ---
-  registerLocalCollider('furn1f_kitchen_island', -3.45, 0.35, 0.32, 1.25, -4.6, -3.6);
-  registerLocalCollider('furn1f_kitchen_cupboard', -3.52, -0.68, 0.32, 1.35, -6.22, -5.62);
-  registerLocalCollider('furn1f_kitchen_fridge', -0.57, 0.32, 0.32, 2.26, -6.22, -5.48);
+  // --- 2-F. 1F 大型家具コライダー（v3 実測同期・階段登り口前の旧観葉植物は完全撤去済み） ---
+  registerLocalCollider('furn1f_kitchen_island', -3.45, 0.4, 0.32, 1.25, -4.55, -3.55);
+  registerLocalCollider('furn1f_kitchen_cupboard', -3.56, -0.74, 0.32, 1.35, -6.18, -5.6);
+  registerLocalCollider('furn1f_kitchen_fridge', -0.6, 0.3, 0.32, 2.26, -6.2, -5.37);
   registerLocalCollider('furn1f_sofa', -2.35, -0.65, 0.32, 1.2, -0.71, 0.01);
   registerLocalCollider('furn1f_coffee_table', -2.17, -0.93, 0.32, 0.78, 0.86, 1.64);
-  registerLocalCollider('furn1f_tv_board', -2.8, -0.2, 0.32, 1.94, 3.45, 3.98);
+  registerLocalCollider('furn1f_tv_board', -2.8, -0.2, 0.32, 1.94, 3.46, 3.96);
   registerLocalCollider('furn1f_shoe_cabinet', 3.68, 4.08, 0.32, 2.75, 1.95, 3.85);
   registerLocalCollider('furn1f_tatami_table', 5.85, 7.15, 0.5, 0.88, -4.85, -3.9);
-  registerLocalCollider('furn1f_plant_sw', -3.82, -3.08, 0.32, 1.27, 2.82, 3.58);
-  registerLocalCollider('furn1f_plant_se', 5.15, 5.95, 0.32, 1.77, 2.84, 3.66);
+  registerLocalCollider('furn1f_plant_sw', -3.98, -3.12, 0.32, 1.72, 2.71, 3.59);
+  registerLocalCollider('furn1f_plant_n', 3.77, 4.53, 0.32, 1.27, -5.96, -5.14);
 
-  // --- 2-G. 2F 大型家具コライダー（minY=3.42 のため 1F 移動と完全非干渉） ---
+  // --- 2-G. 2F 大型家具コライダー（v3 実測同期・minY=3.42 のため 1F 移動と完全非干渉） ---
   registerLocalCollider('furn2f_bed', -2.75, -0.45, 3.42, 4.68, -3.94, -1.35);
   registerLocalCollider('furn2f_nightstand_l', -3.43, -2.87, 3.42, 4.28, -3.74, -3.28);
   registerLocalCollider('furn2f_nightstand_r', -0.33, 0.23, 3.42, 4.28, -3.74, -3.28);
-  registerLocalCollider('furn2f_desk', 1.55, 3.65, 3.42, 4.78, -5.95, -5.15);
-  registerLocalCollider('furn2f_chair', 2.38, 2.83, 3.42, 4.3, -5.04, -4.26);
-  registerLocalCollider('furn2f_plant', 0.34, 0.97, 3.42, 4.72, -3.7, -3.07);
+  registerLocalCollider('furn2f_desk', 0.65, 2.65, 3.42, 4.78, -5.95, -5.15);
+  registerLocalCollider('furn2f_chair', 1.37, 1.93, 3.42, 4.28, -4.87, -4.33);
+  registerLocalCollider('furn2f_plant', -3.95, -3.15, 3.42, 4.77, -5.83, -5.07);
 
   // =========================================================================
   // 3. 建物・ガレージ外周ベイク接地影 AO デカール（1 DC InstancedMesh / castShadow=0）
@@ -769,7 +971,6 @@ export function buildPlayerHomeAndGarage(
   ownedGeos.push(aoGeo);
 
   const aoEntries: ReadonlyArray<readonly [number, number, number, number, number]> = [
-    // [localX, localY, localZ, width, depth]
     [2.1, 0.008, -1.1, 14.2, 12.0], // 母屋基礎外周 AO
     [-7.1, 0.008, -0.6, 7.2, 10.6], // ガレージ基礎外周 AO
     [2.6, 0.01, 5.2, 5.2, 2.6], // 玄関ポーチ外周 AO
@@ -809,115 +1010,291 @@ export function buildPlayerHomeAndGarage(
   root.add(interiorLight2F);
 
   // =========================================================================
-  // 5. 動的ドア／シャッター OBB コライダー（実 Object3D 行列 localToWorld 連動）
+  // 4b. PHASE 5-HOME3: 軽量生活ギミック水流・波紋・湯気メッシュ（初期化時1回生成・castShadow=false）
   // =========================================================================
-  const DOOR_COLLIDER_ID = 'player_home__front_sliding_door';
-  const BALCONY_DOOR_COLLIDER_ID = 'player_home__balcony_sliding_door';
-  const SHUTTER_COLLIDER_ID = 'player_home__garage_shutter_door';
+  const faucetStreamMat = new THREE.MeshStandardMaterial({
+    color: 0xd8f3ff,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.16,
+    roughness: 0.08,
+    metalness: 0.05,
+    transparent: true,
+    opacity: 0.74,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  ownedMats.push(faucetStreamMat);
 
-  let doorColliderActive = false;
-  let balconyDoorColliderActive = false;
-  let shutterColliderActive = false;
+  const rippleMat = new THREE.MeshBasicMaterial({
+    color: 0xe0f7ff,
+    transparent: true,
+    opacity: 0.56,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  ownedMats.push(rippleMat);
 
+  // キッチン流し台（吐水口 [-1.42, 1.49, -4.14] → シンク底 y = 1.03）
+  const kitchenStreamGeo = new THREE.CylinderGeometry(0.01, 0.017, 0.46, 10, 1, true);
+  ownedGeos.push(kitchenStreamGeo);
+  const kitchenStreamMesh = new THREE.Mesh(kitchenStreamGeo, faucetStreamMat);
+  kitchenStreamMesh.name = 'HomeGimmick_KitchenWaterStream';
+  kitchenStreamMesh.position.set(-1.42, 1.26, -4.14);
+  kitchenStreamMesh.castShadow = false;
+  kitchenStreamMesh.receiveShadow = false;
+  kitchenStreamMesh.visible = false;
+  root.add(kitchenStreamMesh);
+
+  const sinkRippleGeo = new THREE.RingGeometry(0.022, 0.088, 18);
+  sinkRippleGeo.rotateX(-Math.PI * 0.5);
+  ownedGeos.push(sinkRippleGeo);
+  const kitchenRippleMesh = new THREE.Mesh(sinkRippleGeo, rippleMat);
+  kitchenRippleMesh.name = 'HomeGimmick_KitchenSinkRipple';
+  kitchenRippleMesh.position.set(-1.42, 1.038, -4.14);
+  kitchenRippleMesh.castShadow = false;
+  kitchenRippleMesh.receiveShadow = false;
+  kitchenRippleMesh.visible = false;
+  root.add(kitchenRippleMesh);
+
+  // 2F 洗面台（吐水口 [4.20, 4.47, -5.88] → ボウル底 y = 4.26）
+  const vanityStreamGeo = new THREE.CylinderGeometry(0.008, 0.013, 0.21, 8, 1, true);
+  ownedGeos.push(vanityStreamGeo);
+  const vanityStreamMesh = new THREE.Mesh(vanityStreamGeo, faucetStreamMat);
+  vanityStreamMesh.name = 'HomeGimmick_VanityWaterStream';
+  vanityStreamMesh.position.set(4.2, 4.365, -5.88);
+  vanityStreamMesh.castShadow = false;
+  vanityStreamMesh.receiveShadow = false;
+  vanityStreamMesh.visible = false;
+  root.add(vanityStreamMesh);
+
+  const vanityRippleMesh = new THREE.Mesh(sinkRippleGeo, rippleMat);
+  vanityRippleMesh.name = 'HomeGimmick_VanityBasinRipple';
+  vanityRippleMesh.position.set(4.2, 4.268, -5.88);
+  vanityRippleMesh.scale.setScalar(0.75);
+  vanityRippleMesh.castShadow = false;
+  vanityRippleMesh.receiveShadow = false;
+  vanityRippleMesh.visible = false;
+  root.add(vanityRippleMesh);
+
+  // 2F ホテル浴室レインシャワー（ヘッド [6.84, 5.57, -4.13] → 浴室床 y = 3.44）
+  const showerTex = createShowerStreamTexture();
+  ownedTexs.push(showerTex);
+  const showerMat = new THREE.MeshBasicMaterial({
+    map: showerTex,
+    color: 0xe0f4ff,
+    transparent: true,
+    opacity: 0.62,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  ownedMats.push(showerMat);
+
+  const showerGeo = new THREE.CylinderGeometry(0.11, 0.22, 2.13, 12, 1, true);
+  ownedGeos.push(showerGeo);
+  const showerCurtainMesh = new THREE.Mesh(showerGeo, showerMat);
+  showerCurtainMesh.name = 'HomeGimmick_BathRainShower';
+  showerCurtainMesh.position.set(6.84, 4.505, -4.13);
+  showerCurtainMesh.castShadow = false;
+  showerCurtainMesh.receiveShadow = false;
+  showerCurtainMesh.visible = false;
+  root.add(showerCurtainMesh);
+
+  const showerFloorRippleGeo = new THREE.RingGeometry(0.08, 0.28, 20);
+  showerFloorRippleGeo.rotateX(-Math.PI * 0.5);
+  ownedGeos.push(showerFloorRippleGeo);
+  const showerFloorRippleMesh = new THREE.Mesh(showerFloorRippleGeo, rippleMat);
+  showerFloorRippleMesh.name = 'HomeGimmick_BathFloorRipple';
+  showerFloorRippleMesh.position.set(6.84, 3.446, -4.13);
+  showerFloorRippleMesh.castShadow = false;
+  showerFloorRippleMesh.receiveShadow = false;
+  showerFloorRippleMesh.visible = false;
+  root.add(showerFloorRippleMesh);
+
+  // 2F 浴室の柔らかな湯気スプライト（軽量4枚固定・castShadow=false・OFF/28m以遠は非表示）
+  const steamTex = createBathSteamTexture();
+  ownedTexs.push(steamTex);
+  const steamSprites: THREE.Sprite[] = [];
+  const steamMats: THREE.SpriteMaterial[] = [];
+  const steamBases: ReadonlyArray<readonly [number, number, number]> = [
+    [6.82, 4.02, -5.54],
+    [7.24, 4.08, -5.42],
+    [7.58, 4.04, -5.66],
+    [6.96, 4.1, -4.35],
+  ];
+  for (let i = 0; i < steamBases.length; i += 1) {
+    const sMat = new THREE.SpriteMaterial({
+      map: steamTex,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+    ownedMats.push(sMat);
+    steamMats.push(sMat);
+    const sp = new THREE.Sprite(sMat);
+    sp.name = `HomeGimmick_BathSteam_${i}`;
+    sp.position.set(steamBases[i][0], steamBases[i][1], steamBases[i][2]);
+    sp.scale.set(0.75, 0.75, 1);
+    sp.castShadow = false;
+    sp.visible = false;
+    root.add(sp);
+    steamSprites.push(sp);
+  }
+
+  // =========================================================================
+  // 5. 動的ドア（5扉）＆ガレージシャッター OBB コライダー（実 Object3D 行列 localToWorld 連動）
+  // =========================================================================
+  interface DynamicDoorCollider {
+    readonly id: string;
+    readonly cx: number;
+    readonly cz: number;
+    readonly w: number;
+    readonly d: number;
+    readonly minY: number;
+    readonly maxY: number;
+    active: boolean;
+  }
+
+  const createDynamicDoorCollider = (
+    id: string,
+    minX: number,
+    maxX: number,
+    minY: number,
+    maxY: number,
+    minZ: number,
+    maxZ: number,
+  ): DynamicDoorCollider => {
+    localMinScratch.set(minX, minY, minZ);
+    localMaxScratch.set(maxX, maxY, maxZ);
+    root.localToWorld(localMinScratch);
+    root.localToWorld(localMaxScratch);
+    return {
+      id,
+      cx: (localMinScratch.x + localMaxScratch.x) * 0.5,
+      cz: (localMinScratch.z + localMaxScratch.z) * 0.5,
+      w: Math.abs(localMaxScratch.x - localMinScratch.x),
+      d: Math.abs(localMaxScratch.z - localMinScratch.z),
+      minY: Math.min(localMinScratch.y, localMaxScratch.y),
+      maxY: Math.max(localMinScratch.y, localMaxScratch.y),
+      active: false,
+    };
+  };
+
+  const setDynamicDoorCollider = (col: DynamicDoorCollider, active: boolean): void => {
+    if (col.active === active) return;
+    col.active = active;
+    if (active) {
+      collisionWorld.upsertCollider(
+        col.id,
+        col.cx,
+        col.cz,
+        col.w,
+        col.d,
+        0,
+        col.minY,
+        col.maxY,
+      );
+    } else {
+      collisionWorld.removeCollider(col.id);
+    }
+  };
+
+  const entDoorCol = createDynamicDoorCollider(
+    'player_home__front_sliding_door',
+    1.68,
+    3.32,
+    0.16,
+    2.45,
+    4.08,
+    4.3,
+  );
+  const balDoorCol = createDynamicDoorCollider(
+    'player_home__balcony_sliding_door',
+    -3.2,
+    -0.4,
+    3.42,
+    5.74,
+    4.1,
+    4.3,
+  );
+  const shutterCol = createDynamicDoorCollider(
+    'player_home__garage_shutter_door',
+    -9.54,
+    -4.66,
+    0.06,
+    2.85,
+    3.78,
+    4.0,
+  );
+  const toiletDoorCol = createDynamicDoorCollider(
+    'player_home__toilet_1f_door',
+    2.2,
+    3.1,
+    0.32,
+    2.42,
+    -4.41,
+    -4.29,
+  );
+  const washroomDoorCol = createDynamicDoorCollider(
+    'player_home__washroom_2f_door',
+    3.62,
+    4.58,
+    3.42,
+    5.54,
+    -3.71,
+    -3.59,
+  );
+  const bathDoorCol = createDynamicDoorCollider(
+    'player_home__bath_2f_door',
+    5.39,
+    5.51,
+    3.42,
+    5.54,
+    -4.82,
+    -3.86,
+  );
+
+  setDynamicDoorCollider(entDoorCol, true);
+  setDynamicDoorCollider(balDoorCol, true);
+  setDynamicDoorCollider(shutterCol, true);
+  setDynamicDoorCollider(toiletDoorCol, true);
+  setDynamicDoorCollider(washroomDoorCol, true);
+  setDynamicDoorCollider(bathDoorCol, true);
+
+  // 室内ドア・生活ギミックのワールドアンカー（初期化時1回 localToWorld で確定・毎フレーム確保0）
+  const toiletDoorAnchor = toWorldPoint(2.65, 0.32, -4.35);
+  const washroomDoorAnchor = toWorldPoint(4.1, 3.42, -3.65);
+  const bathDoorAnchor = toWorldPoint(5.45, 3.42, -4.35);
+
+  const tvAnchor = toWorldPoint(-1.5, 0.32, 2.55);
+  const kitchenFaucetAnchor = toWorldPoint(-1.42, 0.32, -3.15);
+  const kitchenSpoutWorld = toWorldPoint(-1.42, 1.49, -4.14);
+  const fridgeAnchor = toWorldPoint(-0.15, 0.32, -4.95);
+  const toiletInteractAnchor = toWorldPoint(2.7, 0.32, -5.1);
+  const bathInteractAnchor = toWorldPoint(6.45, 3.42, -4.65);
+  const showerWorldPos = toWorldPoint(6.84, 5.57, -4.13);
+  const vanityFaucetAnchor = toWorldPoint(4.2, 3.42, -5.15);
+  const vanitySpoutWorld = toWorldPoint(4.2, 4.47, -5.88);
+
+  // 状態変数
   let doorOpen01 = 0;
   let balconyDoorOpen01 = 0;
   let shutterOpen01 = 0;
+  let toiletDoorOpen01 = 0;
+  let washroomDoorOpen01 = 0;
+  let bathDoorOpen01 = 0;
+  let fridgeDoorOpen01 = 0;
+  let bathWaterFill01 = 0;
+  let gimmickAnimTime = 0;
+
+  let kitchenFaucetOn = false;
+  let fridgeOpen = false;
+  let bathOn = false;
+  let vanityFaucetOn = false;
+
+  let shoesInitialized = false;
+  let shoesOff = false;
+  let shoesToastCooldownSec = 0;
   let currentNightFactor = 0;
-
-  // 動的コライダー座標も root.localToWorld から事前算出キャッシュ（毎フレーム確保ゼロ）
-  localMinScratch.set(1.68, 0.16, 4.08);
-  localMaxScratch.set(3.32, 2.45, 4.3);
-  root.localToWorld(localMinScratch);
-  root.localToWorld(localMaxScratch);
-  const entDoorColCx = (localMinScratch.x + localMaxScratch.x) * 0.5;
-  const entDoorColCz = (localMinScratch.z + localMaxScratch.z) * 0.5;
-  const entDoorColW = Math.abs(localMaxScratch.x - localMinScratch.x);
-  const entDoorColD = Math.abs(localMaxScratch.z - localMinScratch.z);
-  const entDoorColMinY = Math.min(localMinScratch.y, localMaxScratch.y);
-  const entDoorColMaxY = Math.max(localMinScratch.y, localMaxScratch.y);
-
-  localMinScratch.set(-3.2, 3.42, 4.1);
-  localMaxScratch.set(-0.4, 5.74, 4.3);
-  root.localToWorld(localMinScratch);
-  root.localToWorld(localMaxScratch);
-  const balDoorColCx = (localMinScratch.x + localMaxScratch.x) * 0.5;
-  const balDoorColCz = (localMinScratch.z + localMaxScratch.z) * 0.5;
-  const balDoorColW = Math.abs(localMaxScratch.x - localMinScratch.x);
-  const balDoorColD = Math.abs(localMaxScratch.z - localMinScratch.z);
-  const balDoorColMinY = Math.min(localMinScratch.y, localMaxScratch.y);
-  const balDoorColMaxY = Math.max(localMinScratch.y, localMaxScratch.y);
-
-  localMinScratch.set(-9.54, 0.06, 3.78);
-  localMaxScratch.set(-4.66, 2.85, 4.0);
-  root.localToWorld(localMinScratch);
-  root.localToWorld(localMaxScratch);
-  const shutterColCx = (localMinScratch.x + localMaxScratch.x) * 0.5;
-  const shutterColCz = (localMinScratch.z + localMaxScratch.z) * 0.5;
-  const shutterColW = Math.abs(localMaxScratch.x - localMinScratch.x);
-  const shutterColD = Math.abs(localMaxScratch.z - localMinScratch.z);
-  const shutterColMinY = Math.min(localMinScratch.y, localMaxScratch.y);
-  const shutterColMaxY = Math.max(localMinScratch.y, localMaxScratch.y);
-
-  const setDoorCollider = (active: boolean): void => {
-    if (active === doorColliderActive) return;
-    doorColliderActive = active;
-    if (active) {
-      collisionWorld.upsertCollider(
-        DOOR_COLLIDER_ID,
-        entDoorColCx,
-        entDoorColCz,
-        entDoorColW,
-        entDoorColD,
-        0,
-        entDoorColMinY,
-        entDoorColMaxY,
-      );
-    } else {
-      collisionWorld.removeCollider(DOOR_COLLIDER_ID);
-    }
-  };
-
-  const setBalconyDoorCollider = (active: boolean): void => {
-    if (active === balconyDoorColliderActive) return;
-    balconyDoorColliderActive = active;
-    if (active) {
-      collisionWorld.upsertCollider(
-        BALCONY_DOOR_COLLIDER_ID,
-        balDoorColCx,
-        balDoorColCz,
-        balDoorColW,
-        balDoorColD,
-        0,
-        balDoorColMinY,
-        balDoorColMaxY,
-      );
-    } else {
-      collisionWorld.removeCollider(BALCONY_DOOR_COLLIDER_ID);
-    }
-  };
-
-  const setShutterCollider = (active: boolean): void => {
-    if (active === shutterColliderActive) return;
-    shutterColliderActive = active;
-    if (active) {
-      collisionWorld.upsertCollider(
-        SHUTTER_COLLIDER_ID,
-        shutterColCx,
-        shutterColCz,
-        shutterColW,
-        shutterColD,
-        0,
-        shutterColMinY,
-        shutterColMaxY,
-      );
-    } else {
-      collisionWorld.removeCollider(SHUTTER_COLLIDER_ID);
-    }
-  };
-
-  setDoorCollider(true);
-  setBalconyDoorCollider(true);
-  setShutterCollider(true);
 
   const applyNightFactorToEmissives = (f: number): void => {
     const scale = 0.38 + f * 1.02;
@@ -929,19 +1306,19 @@ export function buildPlayerHomeAndGarage(
   };
 
   const stats: PlayerHomeStats = {
-    drawCallsExterior: 1, // AO のみ（GLB 読込後に更新）
+    drawCallsExterior: 1,
     drawCallsInterior1F: 0,
     drawCallsInterior2F: 0,
     drawCallsTotalNear: 1,
     castShadowCount: 0,
-    colliderCount: colliderIds.length + 3,
+    colliderCount: colliderIds.length + 6,
     walkableSurfaceCount: surfaceIds.length,
     maxTexturePx: 1024,
     loaded: false,
   };
 
   // =========================================================================
-  // 6. player_home_luxury_v2.glb 非同期ロード・サニタイズ・階層別静的バッチ化
+  // 6. player_home_luxury_v3.glb 非同期ロード・サニタイズ・階層別静的バッチ化
   // =========================================================================
   const loader = getGltfLoader();
   loader.load(
@@ -959,7 +1336,7 @@ export function buildPlayerHomeAndGarage(
       }
 
       glbSceneRoot = gltf.scene;
-      glbSceneRoot.name = 'LuxuryJapaneseHomeGLB';
+      glbSceneRoot.name = 'LuxuryJapaneseHomeV3GLB';
       root.add(glbSceneRoot);
       root.updateMatrixWorld(true);
 
@@ -983,9 +1360,14 @@ export function buildPlayerHomeAndGarage(
         }
       };
 
+      let tvScreenMesh: THREE.Mesh | null = null;
+
       glbSceneRoot.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh)) return;
         obj.castShadow = false;
+        if (obj.name === 'TV_Screen_Dynamic') {
+          tvScreenMesh = obj;
+        }
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         let isGlassOrEmissive = false;
 
@@ -993,7 +1375,11 @@ export function buildPlayerHomeAndGarage(
           const mat = mats[i];
           if (!mat) continue;
           const matName = mat.name || '';
-          if (GLASS_MATERIAL_NAMES.has(matName) || EMISSIVE_MATERIAL_NAMES.has(matName)) {
+          if (
+            GLASS_MATERIAL_NAMES.has(matName) ||
+            EMISSIVE_MATERIAL_NAMES.has(matName) ||
+            matName === 'Mat_BathWater'
+          ) {
             isGlassOrEmissive = true;
           }
           if (seenMats.has(mat)) continue;
@@ -1019,11 +1405,13 @@ export function buildPlayerHomeAndGarage(
             }
 
             if (GLASS_MATERIAL_NAMES.has(matName)) {
-              // 窓ガラス・吹き抜け手すりガラスは標準 PBR 透過で安全に描画（遠距離 Z-fighting 予防の軽量 polygonOffset 付き）
               mat.transparent = true;
               mat.depthWrite = false;
               mat.side = THREE.DoubleSide;
-              mat.roughness = Math.max(0.06, mat.roughness);
+              mat.roughness =
+                matName === 'Mat_GlassFrosted'
+                  ? Math.max(0.36, mat.roughness)
+                  : Math.max(0.06, mat.roughness);
               mat.envMapIntensity = 1.05;
               mat.polygonOffset = true;
               mat.polygonOffsetFactor = -1;
@@ -1032,7 +1420,21 @@ export function buildPlayerHomeAndGarage(
                 mat.opacity = Math.min(mat.opacity, 0.24);
               } else if (matName === 'Mat_GlassRail') {
                 mat.opacity = Math.min(mat.opacity, 0.3);
+              } else if (matName === 'Mat_GlassFrosted') {
+                mat.opacity = Math.min(Math.max(mat.opacity, 0.42), 0.56);
               }
+            } else if (matName === 'Mat_BathWater') {
+              mat.transparent = true;
+              mat.depthWrite = false;
+              mat.side = THREE.DoubleSide;
+              mat.opacity = 0.72;
+              mat.roughness = 0.08;
+              mat.metalness = 0.06;
+              mat.envMapIntensity = 1.25;
+            } else if (matName === 'Mat_Mirror') {
+              mat.metalness = 0.92;
+              mat.roughness = 0.06;
+              mat.envMapIntensity = 1.35;
             } else {
               mat.envMapIntensity = 0.82;
             }
@@ -1057,52 +1459,102 @@ export function buildPlayerHomeAndGarage(
         obj.receiveShadow = !isGlassOrEmissive;
       });
 
-      // PHASE 5-HOME2b: 静的結合前に 2F床 vs 1F天井スラブ等の同一面重なり（Z-fighting）を完全分離
+      // TV_Screen_Dynamic へ動的 512x256 テクスチャマテリアルを接続（OFF 初期状態）
+      if (tvScreenMesh) {
+        tvController.attachToMesh(tvScreenMesh);
+      }
+
+      // 結合前 Z-fighting ガード
       preventCoplanarZFighting(root, glbSceneRoot);
 
-      // 階層グループ取得
+      // 階層グループ＆動的ノード取得
       const exteriorGroup = glbSceneRoot.getObjectByName('Home_Exterior') ?? null;
       interior1FGroup = glbSceneRoot.getObjectByName('Home_Interior_1F') ?? null;
       interior2FGroup = glbSceneRoot.getObjectByName('Home_Interior_2F') ?? null;
       entranceDoorGroup = glbSceneRoot.getObjectByName('Door_Entrance_Sliding') ?? null;
       balconyDoorGroup = glbSceneRoot.getObjectByName('Door_Balcony_Sliding') ?? null;
       garageShutterGroup = glbSceneRoot.getObjectByName('Garage_Shutter') ?? null;
+      toiletDoorGroup = glbSceneRoot.getObjectByName('Door_Toilet_1F') ?? null;
+      washroomDoorGroup = glbSceneRoot.getObjectByName('Door_Washroom_2F') ?? null;
+      bathDoorGroup = glbSceneRoot.getObjectByName('Door_Bath_2F') ?? null;
+      fridgeDoorGroup = glbSceneRoot.getObjectByName('Door_Fridge_Upper') ?? null;
+      genkanShoesGroup = glbSceneRoot.getObjectByName('Genkan_Player_Shoes') ?? null;
+      bathWaterGroup = glbSceneRoot.getObjectByName('Bath_Water_Surface') ?? null;
 
-      // 各階層グループ内をマテリアル別静的結合してドローコールを大幅削減（607 -> ~67 DC、遠方 ~21 DC）
+      // 各静的階層グループ内をマテリアル別静的結合（動的制御ノードは厳密除外）
       let dcExt = 1; // AO InstancedMesh
       let dc1F = 0;
       let dc2F = 0;
       if (exteriorGroup) {
         exteriorGroup.visible = true;
-        dcExt += batchGroupByMaterial(exteriorGroup, ownedGeos);
+        dcExt += batchGroupByMaterial(exteriorGroup, ownedGeos, DYNAMIC_NODE_EXCLUDE_NAMES);
       }
       if (interior1FGroup) {
-        dc1F = batchGroupByMaterial(interior1FGroup, ownedGeos);
+        dc1F = batchGroupByMaterial(interior1FGroup, ownedGeos, DYNAMIC_NODE_EXCLUDE_NAMES);
         interior1FGroup.visible = interiorsVisible;
       }
       if (interior2FGroup) {
-        dc2F = batchGroupByMaterial(interior2FGroup, ownedGeos);
+        dc2F = batchGroupByMaterial(interior2FGroup, ownedGeos, DYNAMIC_NODE_EXCLUDE_NAMES);
         interior2FGroup.visible = interiorsVisible;
       }
+
+      // スライド扉・ガレージシャッターは自身のグループ内のみ結合して独立スライド／ロールアップ維持
+      const emptyExclude = new Set<string>();
       if (entranceDoorGroup) {
         entDoorBaseX = entranceDoorGroup.position.x;
-        dcExt += batchGroupByMaterial(entranceDoorGroup, ownedGeos);
+        dcExt += batchGroupByMaterial(entranceDoorGroup, ownedGeos, emptyExclude);
         entranceDoorGroup.position.x = entDoorBaseX + ENTRANCE_DOOR_SLIDE_X * doorOpen01;
       }
       if (balconyDoorGroup) {
         balDoorBaseX = balconyDoorGroup.position.x;
-        dcExt += batchGroupByMaterial(balconyDoorGroup, ownedGeos);
+        dcExt += batchGroupByMaterial(balconyDoorGroup, ownedGeos, emptyExclude);
         balconyDoorGroup.position.x = balDoorBaseX + BALCONY_DOOR_SLIDE_X * balconyDoorOpen01;
       }
       if (garageShutterGroup) {
         shutterBaseY = garageShutterGroup.position.y;
-        dcExt += batchGroupByMaterial(garageShutterGroup, ownedGeos);
+        dcExt += batchGroupByMaterial(garageShutterGroup, ownedGeos, emptyExclude);
         const sy = Math.max(0.05, 1 - shutterOpen01 * 0.95);
         garageShutterGroup.scale.y = sy;
         garageShutterGroup.position.y = shutterBaseY + SHUTTER_TOP_LOCAL_Y * (1 - sy);
       }
 
-      // 現在の夜間発光ファクタを即時反映
+      // ヒンジ開閉ドア・冷蔵庫・靴・浴槽水面は独立制御のまま初期値キャッシュ
+      if (toiletDoorGroup) {
+        toiletDoorBaseRotY = toiletDoorGroup.rotation.y;
+        toiletDoorGroup.visible = interiorsVisible;
+        toiletDoorGroup.traverse((c) => {
+          if (c instanceof THREE.Mesh) dc1F += 1;
+        });
+      }
+      if (washroomDoorGroup) {
+        washroomDoorBaseRotY = washroomDoorGroup.rotation.y;
+        washroomDoorGroup.visible = interiorsVisible;
+        washroomDoorGroup.traverse((c) => {
+          if (c instanceof THREE.Mesh) dc2F += 1;
+        });
+      }
+      if (bathDoorGroup) {
+        bathDoorBaseRotY = bathDoorGroup.rotation.y;
+        bathDoorGroup.visible = interiorsVisible;
+        bathDoorGroup.traverse((c) => {
+          if (c instanceof THREE.Mesh) dc2F += 1;
+        });
+      }
+      if (fridgeDoorGroup) {
+        fridgeDoorBaseRotY = fridgeDoorGroup.rotation.y;
+        fridgeDoorGroup.visible = interiorsVisible;
+        fridgeDoorGroup.traverse((c) => {
+          if (c instanceof THREE.Mesh) dc1F += 1;
+        });
+      }
+      if (genkanShoesGroup) {
+        genkanShoesGroup.visible = interiorsVisible && shoesOff;
+      }
+      if (bathWaterGroup) {
+        bathWaterBaseY = bathWaterGroup.position.y;
+        bathWaterGroup.visible = interiorsVisible && bathWaterFill01 > 0.02;
+      }
+
       applyNightFactorToEmissives(currentNightFactor);
 
       stats.drawCallsExterior = dcExt;
@@ -1114,7 +1566,7 @@ export function buildPlayerHomeAndGarage(
     },
     undefined,
     (err) => {
-      console.warn('[PHASE 5-HOME2] Failed to load player_home_luxury_v2.glb:', err);
+      console.warn('[PHASE 5-HOME3] Failed to load player_home_luxury_v3.glb:', err);
     },
   );
 
@@ -1131,9 +1583,14 @@ export function buildPlayerHomeAndGarage(
       cameraX,
       cameraZ,
       canOpenGarageShutter,
+      tvLiveCtx,
       out,
     ) => {
       const clampedDt = Math.min(dt, 0.05);
+      gimmickAnimTime += clampedDt;
+      if (shoesToastCooldownSec > 0) {
+        shoesToastCooldownSec = Math.max(0, shoesToastCooldownSec - clampedDt);
+      }
 
       const insideHome = isPositionInsideHomeInterior(playerX, playerZ);
       const isOnSecondFloor = playerY >= SW_Y + 2.3;
@@ -1141,7 +1598,7 @@ export function buildPlayerHomeAndGarage(
         isPositionInsideGarageInterior(actorX, actorZ) &&
         (!isOnFoot || playerY < SW_Y + 2.8);
 
-      // 1. 内装距離カリング（自宅中心から 28m 以内のみ Home_Interior_1F/2F を描画、遠方走行中は 0 DC）
+      // 1. 内装距離カリング（自宅中心から 28m 以内のみ内装・室内扉・生活ギミックを表示・更新）
       const actorHomeDx = actorX - HOME_CENTER_WORLD_X;
       const actorHomeDz = actorZ - HOME_CENTER_WORLD_Z;
       const actorDistSq = actorHomeDx * actorHomeDx + actorHomeDz * actorHomeDz;
@@ -1153,6 +1610,8 @@ export function buildPlayerHomeAndGarage(
       if (interiorsVisible) {
         if (minDistSq > INTERIOR_HIDE_DIST_SQ) {
           interiorsVisible = false;
+          // 自宅から離れたら冷蔵庫を静かに閉じておく
+          fridgeOpen = false;
         }
       } else if (minDistSq <= INTERIOR_SHOW_DIST_SQ) {
         interiorsVisible = true;
@@ -1164,6 +1623,19 @@ export function buildPlayerHomeAndGarage(
       if (interior2FGroup && interior2FGroup.visible !== interiorsVisible) {
         interior2FGroup.visible = interiorsVisible;
       }
+      if (toiletDoorGroup && toiletDoorGroup.visible !== interiorsVisible) {
+        toiletDoorGroup.visible = interiorsVisible;
+      }
+      if (washroomDoorGroup && washroomDoorGroup.visible !== interiorsVisible) {
+        washroomDoorGroup.visible = interiorsVisible;
+      }
+      if (bathDoorGroup && bathDoorGroup.visible !== interiorsVisible) {
+        bathDoorGroup.visible = interiorsVisible;
+      }
+      if (fridgeDoorGroup && fridgeDoorGroup.visible !== interiorsVisible) {
+        fridgeDoorGroup.visible = interiorsVisible;
+      }
+
       interiorLight1F.visible = interiorsVisible;
       interiorLight2F.visible = interiorsVisible;
       if (interiorsVisible) {
@@ -1171,7 +1643,32 @@ export function buildPlayerHomeAndGarage(
         interiorLight2F.intensity = 0.55 + currentNightFactor * 1.25;
       }
 
-      // 2. 玄関引戸（Door_Entrance_Sliding）の徒歩接近自動開閉（約 2.6m 以内・1F）
+      // 2. 日本式「玄関で靴を脱ぐ」自動判定（レイキャスト 0）
+      const nextShoesOff = evaluateHomeShoesOff(
+        playerX,
+        playerY,
+        playerZ,
+        isOnFoot,
+        shoesOff,
+      );
+      let shoesTransition: 'none' | 'took_off' | 'put_on' = 'none';
+      if (!shoesInitialized) {
+        shoesOff = nextShoesOff;
+        shoesInitialized = true;
+      } else if (nextShoesOff !== shoesOff) {
+        shoesOff = nextShoesOff;
+        if (shoesToastCooldownSec <= 0 && interiorsVisible) {
+          shoesTransition = shoesOff ? 'took_off' : 'put_on';
+          shoesToastCooldownSec = 2.0;
+        }
+      }
+      if (genkanShoesGroup) {
+        genkanShoesGroup.visible = interiorsVisible && shoesOff;
+      }
+
+      // 3. 玄関引戸＆2Fバルコニー引戸（徒歩接近自動スライド開閉＆OBB解除）
+      const doorAlpha = 1 - Math.exp(-7.5 * clampedDt);
+
       const doorDx = playerX - PLAYER_HOME_METRICS.frontDoorCenter.x;
       const doorDz = playerZ - PLAYER_HOME_METRICS.frontDoorCenter.z;
       const nearFrontDoor =
@@ -1179,16 +1676,14 @@ export function buildPlayerHomeAndGarage(
         playerY < SW_Y + 2.1 &&
         doorDx * doorDx + doorDz * doorDz <= 2.6 * 2.6;
       const doorTarget = nearFrontDoor ? 1 : 0;
-      const doorAlpha = 1 - Math.exp(-7.5 * clampedDt);
       doorOpen01 += (doorTarget - doorOpen01) * doorAlpha;
       if (Math.abs(doorOpen01 - doorTarget) < 0.004) doorOpen01 = doorTarget;
       if (entranceDoorGroup) {
         entranceDoorGroup.position.x =
           entDoorBaseX + ENTRANCE_DOOR_SLIDE_X * doorOpen01;
       }
-      setDoorCollider(doorOpen01 < 0.62);
+      setDynamicDoorCollider(entDoorCol, doorOpen01 < 0.55);
 
-      // 3. 2F バルコニーガラス戸（Door_Balcony_Sliding）の徒歩接近自動開閉（約 2.6m 以内・2F）
       const balDx = playerX - PLAYER_HOME_METRICS.balconyDoorCenter.x;
       const balDz = playerZ - PLAYER_HOME_METRICS.balconyDoorCenter.z;
       const nearBalconyDoor =
@@ -1204,7 +1699,79 @@ export function buildPlayerHomeAndGarage(
         balconyDoorGroup.position.x =
           balDoorBaseX + BALCONY_DOOR_SLIDE_X * balconyDoorOpen01;
       }
-      setBalconyDoorCollider(balconyDoorOpen01 < 0.62);
+      setDynamicDoorCollider(balDoorCol, balconyDoorOpen01 < 0.55);
+
+      // 3b. PHASE 5-HOME3: 室内ヒンジ扉3枚（1Fトイレ・2F洗面所・2F浴室）徒歩接近自動開閉＆OBB解除
+      const hingeAlpha = 1 - Math.exp(-8.2 * clampedDt);
+
+      const tdDx = playerX - toiletDoorAnchor.x;
+      const tdDz = playerZ - toiletDoorAnchor.z;
+      const nearToiletDoor =
+        interiorsVisible &&
+        isOnFoot &&
+        Math.abs(playerY - toiletDoorAnchor.y) <= 1.2 &&
+        tdDx * tdDx + tdDz * tdDz <= 1.85 * 1.85;
+      const tdTarget = nearToiletDoor ? 1 : 0;
+      toiletDoorOpen01 += (tdTarget - toiletDoorOpen01) * hingeAlpha;
+      if (Math.abs(toiletDoorOpen01 - tdTarget) < 0.004) toiletDoorOpen01 = tdTarget;
+      if (toiletDoorGroup) {
+        toiletDoorGroup.rotation.y =
+          toiletDoorBaseRotY + TOILET_DOOR_OPEN_RAD * toiletDoorOpen01;
+      }
+      setDynamicDoorCollider(toiletDoorCol, toiletDoorOpen01 < 0.45);
+
+      const wdDx = playerX - washroomDoorAnchor.x;
+      const wdDz = playerZ - washroomDoorAnchor.z;
+      const nearWashroomDoor =
+        interiorsVisible &&
+        isOnFoot &&
+        Math.abs(playerY - washroomDoorAnchor.y) <= 1.2 &&
+        wdDx * wdDx + wdDz * wdDz <= 1.85 * 1.85;
+      const wdTarget = nearWashroomDoor ? 1 : 0;
+      washroomDoorOpen01 += (wdTarget - washroomDoorOpen01) * hingeAlpha;
+      if (Math.abs(washroomDoorOpen01 - wdTarget) < 0.004) {
+        washroomDoorOpen01 = wdTarget;
+      }
+      if (washroomDoorGroup) {
+        washroomDoorGroup.rotation.y =
+          washroomDoorBaseRotY + WASHROOM_DOOR_OPEN_RAD * washroomDoorOpen01;
+      }
+      setDynamicDoorCollider(washroomDoorCol, washroomDoorOpen01 < 0.45);
+
+      const bdDx = playerX - bathDoorAnchor.x;
+      const bdDz = playerZ - bathDoorAnchor.z;
+      const nearBathDoor =
+        interiorsVisible &&
+        isOnFoot &&
+        Math.abs(playerY - bathDoorAnchor.y) <= 1.2 &&
+        bdDx * bdDx + bdDz * bdDz <= 1.85 * 1.85;
+      const bdTarget = nearBathDoor ? 1 : 0;
+      bathDoorOpen01 += (bdTarget - bathDoorOpen01) * hingeAlpha;
+      if (Math.abs(bathDoorOpen01 - bdTarget) < 0.004) bathDoorOpen01 = bdTarget;
+      if (bathDoorGroup) {
+        bathDoorGroup.rotation.y =
+          bathDoorBaseRotY + BATH_DOOR_OPEN_RAD * bathDoorOpen01;
+      }
+      setDynamicDoorCollider(bathDoorCol, bathDoorOpen01 < 0.45);
+
+      // 冷蔵庫扉の滑らかな開閉アニメ（10m以遠に離れたら自動で閉める）
+      if (fridgeOpen) {
+        const fDistSq =
+          (playerX - fridgeAnchor.x) * (playerX - fridgeAnchor.x) +
+          (playerZ - fridgeAnchor.z) * (playerZ - fridgeAnchor.z);
+        if (fDistSq > 10.0 * 10.0 || playerY > SW_Y + 2.4) {
+          fridgeOpen = false;
+        }
+      }
+      const fridgeTarget = fridgeOpen ? 1 : 0;
+      fridgeDoorOpen01 += (fridgeTarget - fridgeDoorOpen01) * hingeAlpha;
+      if (Math.abs(fridgeDoorOpen01 - fridgeTarget) < 0.004) {
+        fridgeDoorOpen01 = fridgeTarget;
+      }
+      if (fridgeDoorGroup) {
+        fridgeDoorGroup.rotation.y =
+          fridgeDoorBaseRotY + FRIDGE_DOOR_OPEN_RAD * fridgeDoorOpen01;
+      }
 
       // 4. ガレージシャッター（Garage_Shutter）の自動ロールアップ開閉（大型車ガード維持）
       const shutterDx = actorX - (LOT_ORIGIN_X - 7.1);
@@ -1225,9 +1792,113 @@ export function buildPlayerHomeAndGarage(
         garageShutterGroup.scale.y = sy;
         garageShutterGroup.position.y = shutterBaseY + SHUTTER_TOP_LOCAL_Y * (1 - sy);
       }
-      setShutterCollider(shutterOpen01 < 0.68);
+      setDynamicDoorCollider(shutterCol, shutterOpen01 < 0.68);
 
-      // 5. 1F / 2F / 吹き抜け / ガレージ対応の室内カメラ天井高算出
+      // 5. 生活ギミック映像・流水・湯気・常設オーディオレベル更新（28m以遠は完全停止・0負荷）
+      tvController.update(clampedDt, interiorsVisible, tvLiveCtx);
+
+      const showKitchenWater = interiorsVisible && kitchenFaucetOn;
+      kitchenStreamMesh.visible = showKitchenWater;
+      kitchenRippleMesh.visible = showKitchenWater;
+      if (showKitchenWater) {
+        const pulse = 1 + Math.sin(gimmickAnimTime * 19.0) * 0.08;
+        kitchenStreamMesh.scale.set(pulse, 1, 2 - pulse);
+        const rPhase = (gimmickAnimTime * 1.9) % 1;
+        kitchenRippleMesh.scale.setScalar(0.65 + rPhase * 0.65);
+      }
+
+      const showVanityWater = interiorsVisible && vanityFaucetOn;
+      vanityStreamMesh.visible = showVanityWater;
+      vanityRippleMesh.visible = showVanityWater;
+      if (showVanityWater) {
+        const pulse = 1 + Math.sin(gimmickAnimTime * 21.0 + 1.1) * 0.08;
+        vanityStreamMesh.scale.set(pulse, 1, 2 - pulse);
+        const rPhase = (gimmickAnimTime * 2.1 + 0.4) % 1;
+        vanityRippleMesh.scale.setScalar(0.5 + rPhase * 0.52);
+      }
+
+      const bathFillTarget = bathOn ? 1 : 0;
+      const bathFillRate = bathOn ? 1.45 : 2.2;
+      bathWaterFill01 +=
+        (bathFillTarget - bathWaterFill01) * (1 - Math.exp(-bathFillRate * clampedDt));
+      if (Math.abs(bathWaterFill01 - bathFillTarget) < 0.005) {
+        bathWaterFill01 = bathFillTarget;
+      }
+
+      const showBathWater = interiorsVisible && bathWaterFill01 > 0.02;
+      if (bathWaterGroup) {
+        bathWaterGroup.visible = showBathWater;
+        if (showBathWater) {
+          const gentleBob = Math.sin(gimmickAnimTime * 2.2) * 0.004;
+          bathWaterGroup.position.y =
+            bathWaterBaseY - (1 - bathWaterFill01) * 0.3 + gentleBob;
+        }
+      }
+
+      const showShower = interiorsVisible && bathOn;
+      showerCurtainMesh.visible = showShower;
+      showerFloorRippleMesh.visible = showShower;
+      if (showShower) {
+        showerTex.offset.y = (gimmickAnimTime * 2.4) % 1;
+        const sPulse = 0.94 + Math.sin(gimmickAnimTime * 14.0) * 0.06;
+        showerCurtainMesh.scale.set(sPulse, 1, sPulse);
+        const rPhase = (gimmickAnimTime * 2.3) % 1;
+        showerFloorRippleMesh.scale.setScalar(0.72 + rPhase * 0.48);
+      }
+
+      const showSteam = interiorsVisible && (bathOn || bathWaterFill01 > 0.35);
+      for (let i = 0; i < steamSprites.length; i += 1) {
+        const sp = steamSprites[i];
+        sp.visible = showSteam;
+        if (showSteam) {
+          const cycle = (gimmickAnimTime * 0.28 + i * 0.27) % 1;
+          const base = steamBases[i];
+          sp.position.set(
+            base[0] + Math.sin(gimmickAnimTime * 0.9 + i * 1.7) * 0.09,
+            base[1] + cycle * 0.88,
+            base[2] + Math.cos(gimmickAnimTime * 0.8 + i * 1.3) * 0.07,
+          );
+          const sc = 0.52 + cycle * 0.72;
+          sp.scale.set(sc, sc, 1);
+          const alphaFade = Math.sin(cycle * Math.PI);
+          steamMats[i].opacity = 0.28 * alphaFade * (bathOn ? 1.0 : bathWaterFill01);
+        }
+      }
+
+      // 常設 Web Audio 水道・シャワー音量（距離減衰、28m以遠やOFF時は厳密に0）
+      let faucetAudioLevel = 0;
+      if (interiorsVisible && (kitchenFaucetOn || vanityFaucetOn)) {
+        if (kitchenFaucetOn) {
+          const d = Math.hypot(
+            playerX - kitchenSpoutWorld.x,
+            (playerY - kitchenSpoutWorld.y) * 1.4,
+            playerZ - kitchenSpoutWorld.z,
+          );
+          const lvl = Math.max(0, 1 - d / 11.5);
+          if (lvl > faucetAudioLevel) faucetAudioLevel = lvl;
+        }
+        if (vanityFaucetOn) {
+          const d = Math.hypot(
+            playerX - vanitySpoutWorld.x,
+            (playerY - vanitySpoutWorld.y) * 1.4,
+            playerZ - vanitySpoutWorld.z,
+          );
+          const lvl = Math.max(0, 1 - d / 10.0);
+          if (lvl > faucetAudioLevel) faucetAudioLevel = lvl;
+        }
+      }
+
+      let showerAudioLevel = 0;
+      if (interiorsVisible && bathOn) {
+        const d = Math.hypot(
+          playerX - showerWorldPos.x,
+          (playerY - (showerWorldPos.y - 1.2)) * 1.35,
+          playerZ - showerWorldPos.z,
+        );
+        showerAudioLevel = Math.max(0, 1 - d / 12.5);
+      }
+
+      // 6. 1F / 2F / 吹き抜け / ガレージ対応の室内カメラ天井高算出
       let indoorCeilingY = PLAYER_HOME_METRICS.houseInteriorBounds.ceiling2FY - 0.32;
       if (insideHome) {
         if (isOnSecondFloor || isPositionInHomeAtrium(playerX, playerZ)) {
@@ -1239,7 +1910,7 @@ export function buildPlayerHomeAndGarage(
         indoorCeilingY = PLAYER_HOME_METRICS.garageInteriorBounds.ceilingY - 0.24; // ~2.90m
       }
 
-      // 6. 2F 主寝室ベッド近接判定（高さ差 <= 1.2m で 1F からの誤反応を完全防止）
+      // 7. 2F 主寝室ベッド近接判定（高さ差 <= 1.2m で 1F からの誤反応を完全防止）
       const bedDx = playerX - PLAYER_HOME_METRICS.homeBedInteractPos.x;
       const bedDz = playerZ - PLAYER_HOME_METRICS.homeBedInteractPos.z;
       const bedDy = Math.abs(playerY - PLAYER_HOME_METRICS.homeBedInteractPos.y);
@@ -1249,7 +1920,7 @@ export function buildPlayerHomeAndGarage(
         bedDy <= 1.2 &&
         bedDx * bedDx + bedDz * bedDz <= 2.35 * 2.35;
 
-      // 7. ガレージ操作パネル近接判定（1F/地上のみ）
+      // 8. ガレージ操作パネル近接判定（1F/地上のみ）
       const extPanelDx = playerX - PLAYER_HOME_METRICS.garagePanelPos.x;
       const extPanelDz = playerZ - PLAYER_HOME_METRICS.garagePanelPos.z;
       const intPanelDx = playerX - PLAYER_HOME_METRICS.garageInteriorPanelPos.x;
@@ -1261,15 +1932,159 @@ export function buildPlayerHomeAndGarage(
           extPanelDx * extPanelDx + extPanelDz * extPanelDz <= 2.5 * 2.5 ||
           intPanelDx * intPanelDx + intPanelDz * intPanelDz <= 2.5 * 2.5);
 
+      // 9. PHASE 5-HOME3: 生活ギミック近接判定（同フロア高さかつ最近接優先・競合なし・ゼロアロケーション）
+      let nearbyGimmick: HomeGimmickKind = 'none';
+      if (isOnFoot && insideHome && interiorsVisible && !nearBed) {
+        let bestDistSq = Infinity;
+
+        // 1F ギミック
+        if (Math.abs(playerY - tvAnchor.y) <= 1.2) {
+          const dx = playerX - tvAnchor.x;
+          const dz = playerZ - tvAnchor.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 <= 2.2 * 2.2 && d2 < bestDistSq) {
+            bestDistSq = d2;
+            nearbyGimmick = 'tv';
+          }
+        }
+        if (Math.abs(playerY - kitchenFaucetAnchor.y) <= 1.2) {
+          const dx = playerX - kitchenFaucetAnchor.x;
+          const dz = playerZ - kitchenFaucetAnchor.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 <= 2.0 * 2.0 && d2 < bestDistSq) {
+            bestDistSq = d2;
+            nearbyGimmick = 'kitchen_faucet';
+          }
+        }
+        if (Math.abs(playerY - fridgeAnchor.y) <= 1.2) {
+          const dx = playerX - fridgeAnchor.x;
+          const dz = playerZ - fridgeAnchor.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 <= 1.75 * 1.75 && d2 < bestDistSq) {
+            bestDistSq = d2;
+            nearbyGimmick = 'fridge';
+          }
+        }
+        if (Math.abs(playerY - toiletInteractAnchor.y) <= 1.2) {
+          const dx = playerX - toiletInteractAnchor.x;
+          const dz = playerZ - toiletInteractAnchor.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 <= 1.65 * 1.65 && d2 < bestDistSq) {
+            bestDistSq = d2;
+            nearbyGimmick = 'toilet';
+          }
+        }
+
+        // 2F ギミック（洗面台・ホテル浴室）
+        if (Math.abs(playerY - vanityFaucetAnchor.y) <= 1.2) {
+          const dx = playerX - vanityFaucetAnchor.x;
+          const dz = playerZ - vanityFaucetAnchor.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 <= 1.55 * 1.55 && d2 < bestDistSq) {
+            bestDistSq = d2;
+            nearbyGimmick = 'vanity_faucet';
+          }
+        }
+        if (Math.abs(playerY - bathInteractAnchor.y) <= 1.2) {
+          const dx = playerX - bathInteractAnchor.x;
+          const dz = playerZ - bathInteractAnchor.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 <= 2.05 * 2.05 && d2 < bestDistSq) {
+            bestDistSq = d2;
+            nearbyGimmick = 'bath';
+          }
+        }
+      }
+
       out.isInsideHome = insideHome;
       out.isInsideGarage = insideGarage;
       out.isOnSecondFloor = isOnSecondFloor;
       out.indoorCeilingY = indoorCeilingY;
       out.isNearBed = nearBed;
       out.isNearGaragePanel = nearGaragePanel;
-      out.isDoorOpen = doorOpen01 >= 0.62;
-      out.isBalconyDoorOpen = balconyDoorOpen01 >= 0.62;
+      out.isDoorOpen = doorOpen01 >= 0.55;
+      out.isBalconyDoorOpen = balconyDoorOpen01 >= 0.55;
       out.isShutterOpen = shutterOpen01 >= 0.68;
+      out.isShoesOff = shoesOff;
+      out.shoesTransition = shoesTransition;
+      out.nearbyGimmick = nearbyGimmick;
+      out.tvChannel = tvController.getChannel();
+      out.kitchenFaucetOn = kitchenFaucetOn;
+      out.fridgeOpen = fridgeOpen;
+      out.bathOn = bathOn;
+      out.vanityFaucetOn = vanityFaucetOn;
+      out.faucetAudioLevel = faucetAudioLevel;
+      out.showerAudioLevel = showerAudioLevel;
+    },
+    triggerGimmick: (kind, tvLiveCtx) => {
+      if (kind === 'tv') {
+        const nextCh = tvController.cycleChannel(tvLiveCtx);
+        if (nextCh === 0) {
+          return {
+            kind,
+            toastMessage: '📺 テレビを消しました',
+            toastSubText: null,
+            soundEvent: 'tv_off',
+          };
+        }
+        return {
+          kind,
+          toastMessage: `📺 ${HOME_TV_CHANNEL_TITLES[nextCh]}`,
+          toastSubText: 'リビングTV放映中（再度操作でチャンネル切替）',
+          soundEvent: 'tv_on',
+        };
+      }
+      if (kind === 'kitchen_faucet') {
+        kitchenFaucetOn = !kitchenFaucetOn;
+        return {
+          kind,
+          toastMessage: kitchenFaucetOn
+            ? '🚰 キッチンの水道を出しました'
+            : '🚰 キッチンの水道を止めました',
+          toastSubText: null,
+          soundEvent: kitchenFaucetOn ? 'faucet_on' : 'faucet_off',
+        };
+      }
+      if (kind === 'vanity_faucet') {
+        vanityFaucetOn = !vanityFaucetOn;
+        return {
+          kind,
+          toastMessage: vanityFaucetOn
+            ? '🧼 2F 洗面台の水を出しました'
+            : '🧼 2F 洗面台の水を止めました',
+          toastSubText: null,
+          soundEvent: vanityFaucetOn ? 'faucet_on' : 'faucet_off',
+        };
+      }
+      if (kind === 'fridge') {
+        fridgeOpen = !fridgeOpen;
+        return {
+          kind,
+          toastMessage: fridgeOpen ? '🧊 冷蔵庫を開けました' : '🧊 冷蔵庫を閉めました',
+          toastSubText: fridgeOpen ? '牛乳・ドリンク・フルーツが入っています' : null,
+          soundEvent: fridgeOpen ? 'fridge_open' : 'fridge_close',
+        };
+      }
+      if (kind === 'toilet') {
+        return {
+          kind,
+          toastMessage: '🚽 トイレの水を流しました',
+          toastSubText: '1F 独立トイレ',
+          soundEvent: 'toilet_flush',
+        };
+      }
+      if (kind === 'bath') {
+        bathOn = !bathOn;
+        return {
+          kind,
+          toastMessage: bathOn
+            ? '🛁 お湯はり＆レインシャワーをONにしました'
+            : '🛁 お湯はり＆レインシャワーを止めました',
+          toastSubText: bathOn ? '2F ホテル浴室に温かいお湯と湯気が広がります' : null,
+          soundEvent: bathOn ? 'bath_on' : 'bath_off',
+        };
+      }
+      return null;
     },
     setNightFactor: (factor) => {
       const f = Math.max(0, Math.min(1, factor));
@@ -1283,9 +2098,13 @@ export function buildPlayerHomeAndGarage(
     dispose: () => {
       isDisposed = true;
       scene.remove(root);
-      collisionWorld.removeCollider(DOOR_COLLIDER_ID);
-      collisionWorld.removeCollider(BALCONY_DOOR_COLLIDER_ID);
-      collisionWorld.removeCollider(SHUTTER_COLLIDER_ID);
+      tvController.dispose();
+      collisionWorld.removeCollider(entDoorCol.id);
+      collisionWorld.removeCollider(balDoorCol.id);
+      collisionWorld.removeCollider(shutterCol.id);
+      collisionWorld.removeCollider(toiletDoorCol.id);
+      collisionWorld.removeCollider(washroomDoorCol.id);
+      collisionWorld.removeCollider(bathDoorCol.id);
       for (const id of colliderIds) {
         collisionWorld.removeCollider(id);
       }

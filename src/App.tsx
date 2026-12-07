@@ -168,6 +168,7 @@ const INITIAL_STATUS: EngineStatus = {
     isInsideHome: false,
     isInsideGarage: false,
     isOnSecondFloor: false,
+    isShoesOff: false,
     restFadeOpacity: 0,
     isRestingFade: false,
     hasSavedData: false,
@@ -1410,7 +1411,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-HOME2b
+        BUILD: 5-HOME3
       </div>
     </div>
   );
