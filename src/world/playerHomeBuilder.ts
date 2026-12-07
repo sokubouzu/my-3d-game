@@ -454,6 +454,76 @@ function batchGroupByMaterial(
 }
 
 /**
+ * PHASE 5-HOME2b: 静的結合（batchGroupByMaterial）前に GLB 実 Object3D 行列基準で
+ * 同一面重なり（Z-fighting）を事前分離する。
+ * - 主原因: Home_Interior_1F の Slab_2F_West / Slab_2F_NorthEast（白色 Mat_CeilingInt, Y[3.18, 3.42]）と
+ *   Home_Interior_2F の Floor_2F_West / Floor_2F_NE（茶色 Mat_WalnutFloor, Y[3.39, 3.42]）の上面完全一致（0mm）。
+ *   → 1F天井下面 (Y=3.180m) を厳密維持したままスラブ上面を Y=3.350m (-70mm) へ縮小し、
+ *     2F床下面 (3.390m) と 40mm・2F床上面 (3.420m) と 70mm の安全クリアランスを確保。
+ * - 併発箇所監査による予防分離:
+ *   - Roof_Main (Y=6.620) vs Wall2F_*_Ext_* (Y=6.620): Roof_Main を +15mm 上げて屋根面の白黒チラつきを防止。
+ *   - Kitchen_Sink (Y=1.235) vs Kitchen_Top (Y=1.230): Kitchen_Sink を +6mm 上げて計 11mm 分離。
+ *   - Bed_LED_Under (Y=3.438) vs Bed_Base (Y=3.440): Bed_LED_Under を -4mm 下げて計 6mm 分離。
+ */
+function preventCoplanarZFighting(
+  root: THREE.Object3D,
+  glbSceneRoot: THREE.Object3D,
+): void {
+  root.updateMatrixWorld(true);
+  const rootInv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const box = new THREE.Box3();
+  const localBox = new THREE.Box3();
+  const SLAB_TARGET_MAX_Y = 3.35; // 1F天井下面 3.18m 維持、2F床下面 3.39m から 40mm / 上面 3.42m から 70mm 分離
+
+  glbSceneRoot.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const name = obj.name || '';
+    const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+    const matName = mat?.name || '';
+
+    const isSecondFloorCeilingSlab =
+      name === 'Slab_2F_West' ||
+      name === 'Slab_2F_NorthEast' ||
+      (name.startsWith('Slab_2F') && matName === 'Mat_CeilingInt');
+
+    if (isSecondFloorCeilingSlab) {
+      box.setFromObject(obj);
+      localBox.copy(box).applyMatrix4(rootInv);
+      const minY = localBox.min.y;
+      const maxY = localBox.max.y;
+      const origH = maxY - minY;
+      if (origH > 0.05 && maxY > SLAB_TARGET_MAX_Y + 0.001) {
+        const targetH = Math.max(0.04, SLAB_TARGET_MAX_Y - minY);
+        const scaleFactor = targetH / origH;
+        obj.scale.y *= scaleFactor;
+        obj.position.y -= (maxY - SLAB_TARGET_MAX_Y) * 0.5;
+        obj.updateMatrixWorld(true);
+      }
+      return;
+    }
+
+    if (name === 'Roof_Main') {
+      obj.position.y += 0.015;
+      obj.updateMatrixWorld(true);
+      return;
+    }
+
+    if (name === 'Kitchen_Sink') {
+      obj.position.y += 0.006;
+      obj.updateMatrixWorld(true);
+      return;
+    }
+
+    if (name === 'Bed_LED_Under') {
+      obj.position.y -= 0.004;
+      obj.updateMatrixWorld(true);
+    }
+  });
+
+  root.updateMatrixWorld(true);
+}
+
+/**
  * PHASE 5-HOME2: 2階建て高級和モダン自宅（player_home_luxury_v2.glb）＆マイガレージを構築する。
  *
  * M1 iPad Air (8GB / 60FPS) 最適化仕様:
@@ -949,12 +1019,15 @@ export function buildPlayerHomeAndGarage(
             }
 
             if (GLASS_MATERIAL_NAMES.has(matName)) {
-              // 窓ガラス・吹き抜け手すりガラスは標準 PBR 透過で安全に描画
+              // 窓ガラス・吹き抜け手すりガラスは標準 PBR 透過で安全に描画（遠距離 Z-fighting 予防の軽量 polygonOffset 付き）
               mat.transparent = true;
               mat.depthWrite = false;
               mat.side = THREE.DoubleSide;
               mat.roughness = Math.max(0.06, mat.roughness);
               mat.envMapIntensity = 1.05;
+              mat.polygonOffset = true;
+              mat.polygonOffsetFactor = -1;
+              mat.polygonOffsetUnits = -1;
               if (matName === 'Mat_GlassClear') {
                 mat.opacity = Math.min(mat.opacity, 0.24);
               } else if (matName === 'Mat_GlassRail') {
@@ -983,6 +1056,9 @@ export function buildPlayerHomeAndGarage(
 
         obj.receiveShadow = !isGlassOrEmissive;
       });
+
+      // PHASE 5-HOME2b: 静的結合前に 2F床 vs 1F天井スラブ等の同一面重なり（Z-fighting）を完全分離
+      preventCoplanarZFighting(root, glbSceneRoot);
 
       // 階層グループ取得
       const exteriorGroup = glbSceneRoot.getObjectByName('Home_Exterior') ?? null;

@@ -1410,7 +1410,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-HOME2
+        BUILD: 5-HOME2b
       </div>
     </div>
   );
