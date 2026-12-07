@@ -62,6 +62,7 @@ export {
   PedestrianManager,
   createNpcFootAoTexture,
   type LoadedPedestrianTemplate,
+  type NearbyTalkableCitizenOut,
   type PedestrianHitCheckResult,
   type PedestrianStatus,
 } from './pedestrianManager';

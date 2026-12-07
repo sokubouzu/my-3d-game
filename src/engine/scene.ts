@@ -112,9 +112,15 @@ import {
 import {
   PEDESTRIAN_CONFIGS,
   PedestrianManager,
+  type NearbyTalkableCitizenOut,
   type PedestrianHitCheckResult,
   type PedestrianStatus,
 } from '../pedestrians';
+import {
+  NpcDialogueSession,
+  resolveCitizenSpeakerInfo,
+  type NpcDialogueStatusSnapshot,
+} from '../data/npcDialogues';
 import {
   ArrestCinematicController,
   POLICE_CRUISER_GLB_URL,
@@ -231,6 +237,8 @@ export interface EngineStatus {
   hasActiveSession: boolean;
   settings: GameSettingsV1;
   titleSaveSummary: TitleSaveSummary;
+  /** PHASE 5-NPC3a: 一般市民NPC近接会話プロンプト＆会話状態 */
+  npcDialogue: NpcDialogueStatusSnapshot;
 }
 
 export interface GameEngineHandle {
@@ -241,6 +249,11 @@ export interface GameEngineHandle {
   resumeFromPause: () => void;
   returnToTitle: () => void;
   updateSettings: (patch: Partial<Omit<GameSettingsV1, 'version'>>) => void;
+  /** PHASE 5-NPC3a: 一般市民NPC会話制御 API */
+  triggerNpcTalk: () => void;
+  advanceNpcDialogue: () => void;
+  selectNpcDialogueChoice: (choiceIndex: number) => void;
+  closeNpcDialogue: () => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
   setTouchSprint: (active: boolean) => void;
@@ -636,6 +649,20 @@ export function startGameEngine(
   let currentSettings: GameSettingsV1 = loadGameSettings();
   let titleSaveSummary: TitleSaveSummary = extractTitleSaveSummary(loadGameSave());
 
+  // PHASE 5-NPC3a: 一般市民NPC近接会話セッション＆ゼロアロケーション近接検知バッファ
+  const NPC_TALK_RANGE_METERS = 2.8;
+  const npcDialogueSession = new NpcDialogueSession();
+  const nearbyTalkableCitizenScratch: NearbyTalkableCitizenOut = {
+    found: false,
+    npcId: '',
+    npcRole: 'resident',
+    x: 0,
+    y: 0,
+    z: 0,
+    distanceMeters: Infinity,
+  };
+  let lastNearbyTalkNpcId: string | null = null;
+
   const refreshTitleSaveSummary = () => {
     titleSaveSummary = extractTitleSaveSummary(loadGameSave());
   };
@@ -834,6 +861,21 @@ export function startGameEngine(
       hasActiveSession,
       settings: { ...currentSettings },
       titleSaveSummary,
+      npcDialogue: npcDialogueSession.buildStatusSnapshot(
+        nearbyTalkableCitizenScratch.found,
+        nearbyTalkableCitizenScratch.found
+          ? nearbyTalkableCitizenScratch.npcId
+          : null,
+        nearbyTalkableCitizenScratch.found
+          ? resolveCitizenSpeakerInfo(
+              nearbyTalkableCitizenScratch.npcId,
+              nearbyTalkableCitizenScratch.npcRole,
+            ).name
+          : '',
+        nearbyTalkableCitizenScratch.found
+          ? nearbyTalkableCitizenScratch.distanceMeters
+          : Infinity,
+      ),
     });
   };
 
@@ -1261,6 +1303,72 @@ export function startGameEngine(
     focusPos.copy(playerPos);
   };
 
+  /** PHASE 5-NPC3a: 会話終了・中断時の100%クリーン復帰（NPC歩行AI・入力・HUD） */
+  const closeNpcDialogueInternal = (playSe: boolean): boolean => {
+    const activeNpcId = npcDialogueSession.getActiveNpcId();
+    const wasActive = npcDialogueSession.close();
+    pedestrianManager.endCitizenDialogue(activeNpcId);
+    if (wasActive) {
+      inputManager.clearAllInputs();
+      if (playSe) {
+        soundManager.playDialogueUiSe('close');
+      }
+      return true;
+    }
+    return false;
+  };
+
+  /** PHASE 5-NPC3a: 近接している最寄り市民NPCとの状況連動会話を開始する */
+  const startNpcDialogueWithNearby = (): boolean => {
+    if (
+      appScreenMode !== 'playing' ||
+      controlMode !== 'foot' ||
+      !playerController ||
+      arrestCinematic?.isActive() ||
+      homeGarageSystem.isModalOpen() ||
+      homeGarageSystem.isRestFadeActive() ||
+      missionLoopSystem.isModalOpen() ||
+      playgroundPlaySystem.isPlaying() ||
+      streetLifeSystem.isSittingOnBench() ||
+      npcDialogueSession.isActive()
+    ) {
+      return false;
+    }
+    // 最新の徒歩座標で2.8m以内を再確認（ゼロアロケーション）
+    playerController.getPosition(playerPos);
+    if (
+      !pedestrianManager.findNearestTalkableCitizen(
+        playerPos.x,
+        playerPos.z,
+        NPC_TALK_RANGE_METERS,
+        nearbyTalkableCitizenScratch,
+      )
+    ) {
+      return false;
+    }
+    const npcId = nearbyTalkableCitizenScratch.npcId;
+    const npcRole = nearbyTalkableCitizenScratch.npcRole;
+    if (!pedestrianManager.beginCitizenDialogue(npcId, playerPos.x, playerPos.z)) {
+      return false;
+    }
+    const missionSnap = missionLoopSystem.getStatus();
+    npcDialogueSession.start({
+      npcId,
+      npcKind: 'citizen',
+      npcRole,
+      timeOfDay: timeOfDayController?.getMode() ?? 'day',
+      weather: weatherController?.getMode() ?? 'sunny',
+      playerX: playerPos.x,
+      playerZ: playerPos.z,
+      cityRankLevel: missionSnap.cityRankLevel,
+      totalClears: missionSnap.totalClears,
+    });
+    inputManager.clearAllInputs();
+    soundManager.updateFootsteps(0, false, 0, false);
+    soundManager.playDialogueUiSe('open');
+    return true;
+  };
+
   /** 5-F2: 犬なで・自販機購入・ベンチ着座/起立のコンテキストアクション実行 */
   const handleStreetLifeAction = (): boolean => {
     if (!playerController || controlMode !== 'foot') return false;
@@ -1341,6 +1449,7 @@ export function startGameEngine(
 
       // エッジケース保護: 入力クリア・自宅モーダル閉鎖・タイムアタック中断・車両発火鎮火＆完全停止・既存バナー消去
       inputManager.clearAllInputs();
+      closeNpcDialogueInternal(false);
       homeGarageSystem.closeModal();
       // 5-LOOP1: 逮捕連行中はミッションメニュー閉鎖＆進行中ミッションを安全中断
       missionLoopSystem.closeModal();
@@ -1863,7 +1972,8 @@ export function startGameEngine(
     const isHomeUiBlocking =
       homeGarageSystem.isModalOpen() ||
       homeGarageSystem.isRestFadeActive() ||
-      missionLoopSystem.isModalOpen();
+      missionLoopSystem.isModalOpen() ||
+      npcDialogueSession.isActive();
     if (isHomeUiBlocking) {
       input.moveX = 0;
       input.moveY = 0;
@@ -1947,7 +2057,7 @@ export function startGameEngine(
       streetInputConsumed = true;
     }
 
-    // 2-B3 / 2-C / 5-F1 / 5-F3c-2 / 5-HOME1: 徒歩 <-> 運転の乗降・自宅ベッド/ガレージ・遊具・街歩きインタラクト（E/F キーまたはタッチボタン）
+    // 2-B3 / 2-C / 5-F1 / 5-F3c-2 / 5-HOME1 / 5-NPC3a: 徒歩 <-> 運転の乗降・自宅・遊具・街歩き・NPC会話インタラクト（E/F キーまたはタッチボタン）
     if (input.interactPressed && playerController && !streetInputConsumed) {
       if (controlMode === 'foot') {
         const nearest = findNearestEnterableVehicle(playerPos);
@@ -1992,6 +2102,11 @@ export function startGameEngine(
         } else if (!nearest && streetLifeSystem.getPromptKind() !== 'none') {
           // 5-F2: 乗車可能な車両が近くに無ければ E/F で街歩きアクションを実行
           if (handleStreetLifeAction()) {
+            modeOrPromptChanged = true;
+          }
+        } else if (!nearest && nearbyTalkableCitizenScratch.found) {
+          // 5-NPC3a: 近くに会話可能な市民NPCがいれば E/F で話しかける
+          if (startNpcDialogueWithNearby()) {
             modeOrPromptChanged = true;
           }
         } else if (nearest) {
@@ -2716,6 +2831,32 @@ export function startGameEngine(
       modeOrPromptChanged = true;
     }
 
+    // PHASE 5-NPC3a: 徒歩時の最寄り会話可能市民NPC検知（2.8m以内・毎フレーム新規確保ゼロ）
+    const canDetectTalkNpc =
+      isOnFootNow &&
+      !isHomeUiBlocking &&
+      !streetLifeSystem.isSittingOnBench() &&
+      !npcDialogueSession.isActive();
+    if (canDetectTalkNpc) {
+      pedestrianManager.findNearestTalkableCitizen(
+        playerPos.x,
+        playerPos.z,
+        NPC_TALK_RANGE_METERS,
+        nearbyTalkableCitizenScratch,
+      );
+    } else {
+      nearbyTalkableCitizenScratch.found = false;
+      nearbyTalkableCitizenScratch.npcId = '';
+      nearbyTalkableCitizenScratch.distanceMeters = Infinity;
+    }
+    const curNearbyTalkNpcId = nearbyTalkableCitizenScratch.found
+      ? nearbyTalkableCitizenScratch.npcId
+      : null;
+    if (curNearbyTalkNpcId !== lastNearbyTalkNpcId) {
+      lastNearbyTalkNpcId = curNearbyTalkNpcId;
+      modeOrPromptChanged = true;
+    }
+
     const nearestDog =
       isOnFootNow && dogSystem && !streetLifeSystem.isSittingOnBench()
         ? dogSystem.findPettableDog(playerPos.x, playerPos.z)
@@ -3170,6 +3311,8 @@ export function startGameEngine(
       coinSystem.respawnAll();
 
       // プレイ中セッション状態をクリーンリセット
+      closeNpcDialogueInternal(false);
+      npcDialogueSession.resetHistory();
       missionLoopSystem.abortActiveMission(true);
       missionLoopSystem.closeModal();
       homeGarageSystem.closeModal();
@@ -3225,6 +3368,7 @@ export function startGameEngine(
     openPauseMenu: () => {
       if (arrestCinematic?.isActive()) return;
       if (appScreenMode !== 'playing') return;
+      closeNpcDialogueInternal(false);
       homeGarageSystem.closeModal();
       missionLoopSystem.closeModal();
       appScreenMode = transitionAppScreenMode(appScreenMode, 'open_pause');
@@ -3242,6 +3386,7 @@ export function startGameEngine(
     },
     returnToTitle: () => {
       if (arrestCinematic?.isActive()) return;
+      closeNpcDialogueInternal(false);
       homeGarageSystem.closeModal();
       missionLoopSystem.closeModal();
       appScreenMode = transitionAppScreenMode(appScreenMode, 'return_to_title');
@@ -3262,6 +3407,42 @@ export function startGameEngine(
         true,
       );
       emitStatus();
+    },
+    triggerNpcTalk: () => {
+      if (startNpcDialogueWithNearby()) {
+        emitStatus();
+      }
+    },
+    advanceNpcDialogue: () => {
+      if (!npcDialogueSession.isActive()) return;
+      const outcome = npcDialogueSession.advance();
+      if (outcome === 'next_page') {
+        soundManager.playDialogueUiSe('advance');
+        emitStatus();
+      } else if (outcome === 'ended') {
+        pedestrianManager.endCitizenDialogue(null);
+        inputManager.clearAllInputs();
+        soundManager.playDialogueUiSe('close');
+        emitStatus();
+      }
+    },
+    selectNpcDialogueChoice: (choiceIndex: number) => {
+      if (!npcDialogueSession.isActive()) return;
+      if (npcDialogueSession.selectChoice(choiceIndex)) {
+        if (!npcDialogueSession.isActive()) {
+          pedestrianManager.endCitizenDialogue(null);
+          inputManager.clearAllInputs();
+          soundManager.playDialogueUiSe('close');
+        } else {
+          soundManager.playDialogueUiSe('choice');
+        }
+        emitStatus();
+      }
+    },
+    closeNpcDialogue: () => {
+      if (closeNpcDialogueInternal(true)) {
+        emitStatus();
+      }
     },
     setTouchMove: (x: number, y: number) => {
       inputManager.setTouchMove(x, y);
@@ -3384,6 +3565,7 @@ export function startGameEngine(
         emitStatus();
         return;
       }
+      closeNpcDialogueInternal(false);
       if (playgroundPlaySystem.isPlaying()) {
         playgroundPlaySystem.forceExit(playerController, collisionWorld);
       }
@@ -3415,6 +3597,7 @@ export function startGameEngine(
     },
     openMissionModal: () => {
       if (arrestCinematic?.isActive()) return;
+      closeNpcDialogueInternal(false);
       homeGarageSystem.closeModal();
       missionLoopSystem.openModal();
       inputManager.clearAllInputs();
@@ -3427,6 +3610,7 @@ export function startGameEngine(
     toggleMissionModal: () => {
       if (arrestCinematic?.isActive()) return;
       if (missionLoopSystem.toggleModal()) {
+        closeNpcDialogueInternal(false);
         homeGarageSystem.closeModal();
         inputManager.clearAllInputs();
       }
@@ -3714,6 +3898,7 @@ export function startGameEngine(
       arrestCinematic = null;
       policeSystem?.dispose();
       policeSystem = null;
+      closeNpcDialogueInternal(false);
       pedestrianManager.dispose();
       dogSystem?.dispose();
       dogSystem = null;

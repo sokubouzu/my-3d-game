@@ -67,7 +67,8 @@ export type CitizenActivityState =
   | 'jog_cooldown'
   | 'startle'
   | 'dodge'
-  | 'tumble';
+  | 'tumble'
+  | 'player_talk';
 
 export type BenchSitSubPhase =
   | 'none'
@@ -305,6 +306,11 @@ export class CitizenSimAgent {
   private startleDirZ = 0;
   private startleLookYaw = 0;
 
+  // PHASE 5-NPC3a: プレイヤーとの近接会話ステート（歩行一時停止・プレイヤー方向へ滑らか旋回・終了時完全復帰）
+  private playerTalkActive = false;
+  private playerTalkTargetYaw = 0;
+  private activityBeforeTalk: CitizenActivityState = 'walk';
+
   private readonly obstacleSnapshot: TrafficObstacle;
 
   constructor(
@@ -530,6 +536,74 @@ export class CitizenSimAgent {
     return this.benchSubPhase === 'seated' || this.benchSubPhase === 'sit_down';
   }
 
+  /** PHASE 5-NPC3a: プレイヤーと近接会話中か */
+  public isTalkingToPlayer(): boolean {
+    return this.playerTalkActive;
+  }
+
+  /** PHASE 5-NPC3a: プレイヤーが話しかけられる状態か（可視3Dプール割当中・非転倒・非夜間休止） */
+  public canTalkToPlayer(): boolean {
+    if (
+      this.isNightDormant ||
+      this.reactionKind !== 'none' ||
+      this.startleTimer > 0 ||
+      this.assignedPoolSlot < 0
+    ) {
+      return false;
+    }
+    if (
+      this.benchSubPhase === 'sit_down' ||
+      this.benchSubPhase === 'stand_up'
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * PHASE 5-NPC3a: プレイヤーとの会話を開始する。
+   * 歩行を一時停止し、actualSpeed を即時 0 にして足踏み残りを防止する。
+   */
+  public beginPlayerTalk(playerX: number, playerZ: number): boolean {
+    if (!this.canTalkToPlayer()) return false;
+    if (this.chatSubPhase !== 'none') {
+      this.chatSubPhase = 'none';
+      this.chatTimer = 0;
+      this.chatCooldown = 8.0;
+      if (this.chatPartner && this.chatPartner.chatSubPhase !== 'none') {
+        this.chatPartner.chatSubPhase = 'none';
+        this.chatPartner.chatTimer = 0;
+        this.chatPartner.chatCooldown = 8.0;
+      }
+    }
+    this.activityBeforeTalk =
+      this.activity === 'player_talk' ? 'walk' : this.activity;
+    this.playerTalkActive = true;
+    this.currentSpeed = 0;
+    this.actualSpeed = 0;
+    this.detourActive = false;
+    this.stuckTimer = 0;
+    this.playerTalkTargetYaw = Math.atan2(playerX - this.x, playerZ - this.z);
+    if (!this.isSeatedOnBench()) {
+      this.activity = 'player_talk';
+    }
+    return true;
+  }
+
+  /** PHASE 5-NPC3a: 会話終了時に歩行AI・ステートを100%正常復帰させる */
+  public endPlayerTalk(): void {
+    if (!this.playerTalkActive) return;
+    this.playerTalkActive = false;
+    if (this.activity === 'player_talk') {
+      this.activity =
+        this.activityBeforeTalk === 'jog' ? 'jog' : 'walk';
+    }
+    this.stuckAnchorX = this.x;
+    this.stuckAnchorZ = this.z;
+    this.stuckTimer = 0;
+    this.dwellCooldown = Math.max(this.dwellCooldown, 2.5);
+  }
+
   private cancelBenchAndChat(benchManager?: BenchOccupancyManager): void {
     if (this.reservedBench) {
       if (this.benchSubPhase === 'seated' || this.benchSubPhase === 'sit_down') {
@@ -561,6 +635,7 @@ export class CitizenSimAgent {
     benchManager?: BenchOccupancyManager,
   ): boolean {
     if (this.reactionCooldown > 0 || this.isNightDormant) return false;
+    this.playerTalkActive = false;
     this.cancelBenchAndChat(benchManager);
 
     const len = Math.hypot(pushDirX, pushDirZ);
@@ -602,6 +677,7 @@ export class CitizenSimAgent {
     benchManager?: BenchOccupancyManager,
   ): boolean {
     if (
+      this.playerTalkActive ||
       this.reactionKind !== 'none' ||
       this.startleCooldown > 0 ||
       this.isNightDormant ||
@@ -656,8 +732,9 @@ export class CitizenSimAgent {
     if (dt <= 0) return;
     this.lifeTimeSec += dt;
 
-    // 時間帯連動: 夜間は暗い公園奥・静かな住宅奥の住民を落ち着かせる
-    const nextNightDormant = timeOfDay === 'night' && !this.config.nightActive;
+    // 時間帯連動: 夜間は暗い公園奥・静かな住宅奥の住民を落ち着かせる（プレイヤー会話中は維持）
+    const nextNightDormant =
+      !this.playerTalkActive && timeOfDay === 'night' && !this.config.nightActive;
     if (nextNightDormant && !this.isNightDormant) {
       this.cancelBenchAndChat(benchManager);
     }
@@ -692,6 +769,29 @@ export class CitizenSimAgent {
 
     const underRoofNow = rainAmount > 0.02 && isPositionUnderRoof(this.x, this.z);
     const exposedRain = underRoofNow ? 0 : clamp(rainAmount, 0, 1);
+
+    // PHASE 5-NPC3a: プレイヤーとの近接会話中は歩行を完全停止（actualSpeed=0 → Idle）し、プレイヤーへ滑らかに旋回
+    if (this.playerTalkActive) {
+      this.currentSpeed = 0;
+      this.actualSpeed = 0;
+      if (playerPos) {
+        const tdx = playerPos.x - this.x;
+        const tdz = playerPos.z - this.z;
+        if (tdx * tdx + tdz * tdz > 1e-4) {
+          this.playerTalkTargetYaw = Math.atan2(tdx, tdz);
+        }
+      }
+      if (!this.isSeatedOnBench()) {
+        this.yaw = moveAngleToward(
+          this.yaw,
+          this.playerTalkTargetYaw,
+          MAX_TURN_RATE_RAD_S * 1.45 * dt,
+        );
+      }
+      this.updateRainState(dt, rainAmount, !underRoofNow);
+      this.updateExpressionBlends(dt, playerPos, true);
+      return;
+    }
 
     // 急接近するダッシュプレイヤーへの自然な驚き回避
     if (
@@ -1778,7 +1878,16 @@ export class CitizenSimAgent {
       this.idlePhonePeekTimer = 0;
     }
 
-    if (this.startleTimer > 0) {
+    if (this.playerTalkActive) {
+      targetHeadYaw = clamp(
+        normalizeAngle(this.playerTalkTargetYaw - this.yaw) * 0.85,
+        -0.72,
+        0.72,
+      );
+      targetHeadPitch = -0.02 + Math.sin(this.lifeTimeSec * 1.9 + this.pacePhaseOffset) * 0.035;
+      targetTorsoYaw = Math.sin(this.lifeTimeSec * 0.9 + this.pacePhaseOffset) * 0.04;
+      targetChatGesture = holdingUmbrella || hurryingInRain || this.isSeatedOnBench() ? 0 : 0.24;
+    } else if (this.startleTimer > 0) {
       targetHeadYaw = clamp(
         normalizeAngle(this.startleLookYaw - this.yaw) * 0.72,
         -0.68,

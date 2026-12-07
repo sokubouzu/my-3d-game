@@ -12,6 +12,7 @@ import type {
   PlaygroundStatusSnapshot,
   StreetLifeStatusSnapshot,
 } from '../gameplay';
+import type { NpcDialogueStatusSnapshot } from '../data/npcDialogues';
 import {
   DRIVE_SPEED_MODE_CONFIGS,
   type DriveSpeedMode,
@@ -54,6 +55,9 @@ export interface TouchControlsProps {
   /** 5-HOME1: 主人公の自宅ベッド＆マイガレージのコンテキスト状態 */
   homeGarage: HomeGarageStatusSnapshot;
   onHomeGarageInteract: () => void;
+  /** 5-NPC3a: 一般市民NPC近接会話プロンプト＆状態 */
+  npcDialogue: NpcDialogueStatusSnapshot;
+  onNpcTalk: () => void;
   onHorn: () => void;
 }
 
@@ -116,6 +120,8 @@ export function TouchControls({
   onPlaygroundActionChange,
   homeGarage,
   onHomeGarageInteract,
+  npcDialogue,
+  onNpcTalk,
   onHorn,
 }: TouchControlsProps) {
   // タッチ対応端末フラグ（常に UI を保持し、マウス/キーボード入力で絶対に非表示にしない）
@@ -564,6 +570,15 @@ export function TouchControls({
     onHomeGarageInteract();
   };
 
+  const handleNpcTalkDown = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => {
+    if (controlMode !== 'foot') return;
+    event.preventDefault();
+    event.stopPropagation();
+    onNpcTalk();
+  };
+
   const handlePlaygroundActionDown = (
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => {
@@ -740,7 +755,7 @@ export function TouchControls({
         </div>
 
         {/* 徒歩: 車両近接時の乗車ボタン */}
-        {isFootMode && !playground.isPlaying && canEnterVehicle && (
+        {isFootMode && !playground.isPlaying && !npcDialogue.active && canEnterVehicle && (
           <button
             type="button"
             className="interact-btn interact-btn-enter"
@@ -755,46 +770,53 @@ export function TouchControls({
         )}
 
         {/* 5-F2: 徒歩 犬なで / 自販機購入 / ベンチ座る・立つ コンテキストボタン（乗るボタンと重ならないよう段違い配置） */}
-        {isFootMode && !playground.isPlaying && streetLife.promptKind !== 'none' && (
-          <button
-            type="button"
-            className={`street-interact-btn is-kind-${streetLife.promptKind}${
-              canEnterVehicle ? ' is-stacked-above-enter' : ''
-            }`}
-            onPointerDown={handleStreetInteractDown}
-            aria-label={streetLife.promptLabel}
-          >
-            <span className="street-interact-main">{streetLife.promptLabel}</span>
-            {streetLife.promptSubLabel && (
-              <span className="street-interact-sub">{streetLife.promptSubLabel}</span>
-            )}
-          </button>
-        )}
+        {isFootMode &&
+          !playground.isPlaying &&
+          !npcDialogue.active &&
+          streetLife.promptKind !== 'none' && (
+            <button
+              type="button"
+              className={`street-interact-btn is-kind-${streetLife.promptKind}${
+                canEnterVehicle ? ' is-stacked-above-enter' : ''
+              }`}
+              onPointerDown={handleStreetInteractDown}
+              aria-label={streetLife.promptLabel}
+            >
+              <span className="street-interact-main">{streetLife.promptLabel}</span>
+              {streetLife.promptSubLabel && (
+                <span className="street-interact-sub">{streetLife.promptSubLabel}</span>
+              )}
+            </button>
+          )}
 
         {/* 5-F3c-2: 公園遊具 近接インタラクトボタン（ブランコ・すべり台・スプリング木馬） */}
-        {isFootMode && !playground.isPlaying && playground.promptKind !== null && (
-          <button
-            type="button"
-            className={`playground-interact-btn is-kind-${playground.promptKind}${
-              canEnterVehicle && streetLife.promptKind !== 'none'
-                ? ' is-stacked-2'
-                : canEnterVehicle || streetLife.promptKind !== 'none'
-                  ? ' is-stacked-1'
-                  : ''
-            }`}
-            onPointerDown={handlePlaygroundInteractDown}
-            aria-label={playground.promptLabel}
-          >
-            <span className="street-interact-main">{playground.promptLabel}</span>
-            {playground.promptSubLabel && (
-              <span className="street-interact-sub">{playground.promptSubLabel}</span>
-            )}
-          </button>
-        )}
+        {isFootMode &&
+          !playground.isPlaying &&
+          !npcDialogue.active &&
+          playground.promptKind !== null && (
+            <button
+              type="button"
+              className={`playground-interact-btn is-kind-${playground.promptKind}${
+                canEnterVehicle && streetLife.promptKind !== 'none'
+                  ? ' is-stacked-2'
+                  : canEnterVehicle || streetLife.promptKind !== 'none'
+                    ? ' is-stacked-1'
+                    : ''
+              }`}
+              onPointerDown={handlePlaygroundInteractDown}
+              aria-label={playground.promptLabel}
+            >
+              <span className="street-interact-main">{playground.promptLabel}</span>
+              {playground.promptSubLabel && (
+                <span className="street-interact-sub">{playground.promptSubLabel}</span>
+              )}
+            </button>
+          )}
 
         {/* 5-HOME1 / 5-HOME3: 主人公の自宅ベッド・生活ギミック（TV/水道/冷蔵庫/トイレ/浴室）・マイガレージ管理ボタン（徒歩時） */}
         {isFootMode &&
           !playground.isPlaying &&
+          !npcDialogue.active &&
           homeGarage.promptKind !== 'none' &&
           homeGarage.promptKind !== 'garage_store' && (
             <button
@@ -809,6 +831,43 @@ export function TouchControls({
               {homeGarage.promptSubLabel && (
                 <span className="street-interact-sub">{homeGarage.promptSubLabel}</span>
               )}
+            </button>
+          )}
+
+        {/* 5-NPC3a: 一般市民NPC近接時の「話しかける」ボタン（既存アクションボタンと非重複段違い配置） */}
+        {isFootMode &&
+          !playground.isPlaying &&
+          !npcDialogue.active &&
+          npcDialogue.canTalk && (
+            <button
+              type="button"
+              className={`npc-talk-btn${
+                (canEnterVehicle ? 1 : 0) +
+                  (streetLife.promptKind !== 'none' ? 1 : 0) +
+                  (playground.promptKind !== null ? 1 : 0) +
+                  (homeGarage.promptKind !== 'none' &&
+                  homeGarage.promptKind !== 'garage_store'
+                    ? 1
+                    : 0) >=
+                2
+                  ? ' is-stacked-2'
+                  : canEnterVehicle ||
+                      streetLife.promptKind !== 'none' ||
+                      playground.promptKind !== null ||
+                      (homeGarage.promptKind !== 'none' &&
+                        homeGarage.promptKind !== 'garage_store')
+                    ? ' is-stacked-1'
+                    : ''
+              }`}
+              onPointerDown={handleNpcTalkDown}
+              aria-label={`${npcDialogue.nearbySpeakerName}に話しかける`}
+            >
+              <span className="street-interact-main">💬 話しかける</span>
+              <span className="street-interact-sub">
+                {npcDialogue.nearbySpeakerName
+                  ? `${npcDialogue.nearbySpeakerName} (E/F)`
+                  : 'E / F'}
+              </span>
             </button>
           )}
 

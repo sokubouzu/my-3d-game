@@ -4447,5 +4447,243 @@ body,
   }
 }
 
+/* =====================================================================
+ * PHASE 5-NPC3a: 一般市民NPC近接「話しかける」ボタン＆日本語会話ウィンドウ
+ * - iPad 横画面最適化（下部ダークグラス配置で街並み＆NPCの顔の視認性を確保）
+ * ===================================================================== */
+.npc-talk-btn {
+  position: absolute;
+  right: calc(env(safe-area-inset-right, 0px) + 32px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 132px);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 142px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  border: 2px solid rgba(56, 189, 248, 0.9);
+  background: rgba(15, 23, 42, 0.84);
+  color: #f0f9ff;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 6px 20px rgba(2, 132, 199, 0.28);
+  transition: transform 0.08s ease, background-color 0.12s ease;
+  z-index: 3;
+}
+
+.npc-talk-btn:active {
+  transform: scale(0.94);
+}
+
+.npc-talk-btn.is-stacked-1 {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 204px);
+}
+
+.npc-talk-btn.is-stacked-2 {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 276px);
+}
+
+.npc-dialogue-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 42;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px calc(env(safe-area-inset-right, 0px) + 16px)
+    calc(env(safe-area-inset-bottom, 0px) + 18px)
+    calc(env(safe-area-inset-left, 0px) + 16px);
+  background: linear-gradient(
+    to top,
+    rgba(2, 6, 23, 0.42) 0%,
+    rgba(2, 6, 23, 0.12) 28%,
+    rgba(2, 6, 23, 0) 52%
+  );
+  pointer-events: auto;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.npc-dialogue-box {
+  width: min(740px, 100%);
+  border-radius: 18px;
+  border: 1.5px solid rgba(148, 163, 184, 0.34);
+  background: rgba(10, 15, 30, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.52);
+  padding: 14px 18px 16px;
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.npc-dialogue-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.npc-dialogue-speaker-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.npc-dialogue-speaker-name {
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #38bdf8;
+}
+
+.npc-dialogue-speaker-sub {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #cbd5e1;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(51, 65, 85, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.npc-dialogue-area-pill {
+  font-size: 11px;
+  font-weight: 600;
+  color: #bae6fd;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(14, 116, 144, 0.32);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+}
+
+.npc-dialogue-header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.npc-dialogue-page-count {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #94a3b8;
+}
+
+.npc-dialogue-close-btn {
+  padding: 6px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.42);
+  background: rgba(30, 41, 59, 0.85);
+  color: #e2e8f0;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.08s ease, background-color 0.12s ease;
+}
+
+.npc-dialogue-close-btn:hover {
+  background: rgba(51, 65, 85, 0.95);
+}
+
+.npc-dialogue-close-btn:active {
+  transform: scale(0.95);
+}
+
+.npc-dialogue-text {
+  margin: 0;
+  font-size: 16.5px;
+  line-height: 1.65;
+  font-weight: 500;
+  color: #f8fafc;
+  letter-spacing: 0.015em;
+  min-height: 46px;
+}
+
+.npc-dialogue-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.npc-dialogue-choice-btn {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(148, 163, 184, 0.32);
+  background: rgba(30, 41, 59, 0.72);
+  color: #f1f5f9;
+  font-size: 14.5px;
+  font-weight: 700;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.08s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.npc-dialogue-choice-btn.is-focused,
+.npc-dialogue-choice-btn:hover {
+  border-color: rgba(56, 189, 248, 0.88);
+  background: rgba(2, 132, 199, 0.34);
+  color: #ffffff;
+}
+
+.npc-dialogue-choice-btn:active {
+  transform: scale(0.985);
+}
+
+.npc-dialogue-choice-bullet {
+  color: #38bdf8;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.npc-dialogue-choice-label {
+  flex: 1;
+}
+
+.npc-dialogue-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.npc-dialogue-next-hint {
+  font-size: 12px;
+  font-weight: 700;
+  color: #7dd3fc;
+  letter-spacing: 0.03em;
+}
+
+@media (max-width: 640px) {
+  .npc-dialogue-box {
+    padding: 12px 14px 14px;
+  }
+
+  .npc-dialogue-text {
+    font-size: 15px;
+  }
+
+  .npc-dialogue-choice-btn {
+    font-size: 13.5px;
+  }
+}
+
+
 
 

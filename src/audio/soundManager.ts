@@ -1445,6 +1445,56 @@ export class SoundManager {
     }
   }
 
+  /**
+   * PHASE 5-NPC3a: NPC会話の開始・ページ送り・選択肢決定・終了時の控えめなUI単発SE。
+   * 既存常設 masterGain へのワンショット接続のみ（新規常設ノード生成ゼロ）。
+   */
+  public playDialogueUiSe(kind: 'open' | 'advance' | 'choice' | 'close'): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const playTone = (
+      freqHz: number,
+      delaySec: number,
+      durSec: number,
+      peakGain: number,
+    ) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freqHz, now + delaySec);
+      gain.gain.setValueAtTime(0.0001, now + delaySec);
+      gain.gain.linearRampToValueAtTime(peakGain, now + delaySec + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + delaySec + durSec);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now + delaySec);
+      osc.stop(now + delaySec + durSec + 0.015);
+    };
+
+    if (kind === 'open') {
+      playTone(440.0, 0, 0.13, 0.055);
+      playTone(554.37, 0.055, 0.16, 0.052);
+    } else if (kind === 'advance') {
+      playTone(587.33, 0, 0.075, 0.042);
+    } else if (kind === 'choice') {
+      playTone(523.25, 0, 0.11, 0.048);
+      playTone(659.25, 0.05, 0.14, 0.05);
+    } else {
+      playTone(493.88, 0, 0.095, 0.04);
+      playTone(392.0, 0.055, 0.13, 0.036);
+    }
+  }
+
   /** 昼の小鳥のさえずり（スズメ・シジュウカラ風の軽快な2〜4音チープ） */
   private playDayBirdChirp(levelScale: number): void {
     if (!this.ctx || !this.masterGain) return;

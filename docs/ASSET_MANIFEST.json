@@ -1,8 +1,19 @@
 {
-  "schemaVersion": "1.42.0",
-  "taskId": "5-UI1",
+  "schemaVersion": "1.43.0",
+  "taskId": "5-NPC3a",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
+    "npcDialogue5Npc3a": {
+      "newExternalAssetsAdded": 0,
+      "externalFontCdnUsed": false,
+      "additionalVramMb": 0,
+      "castShadowAdded": 0,
+      "perFrameAllocations": 0,
+      "dialoguePatternCount": 23,
+      "branchingPatternCount": 17,
+      "saveStorageUntouched": true,
+      "note": "一般市民NPC近接会話基盤・状況連動23パターン（時間帯/天候/座標エリア/進行度＋2択分岐17種＋重複回避ローテーション）・iPad横画面ダークグラス会話UI（新規アセット・VRAM・castShadow追加ゼロ）"
+    },
     "titleMenuUi5Ui1": {
       "newExternalAssetsAdded": 0,
       "externalFontCdnUsed": false,

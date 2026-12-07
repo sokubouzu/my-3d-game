@@ -12,6 +12,7 @@ import {
 } from './gameplay';
 import { WANTED_LEVEL_LABELS } from './police';
 import { DebugHud } from './ui/DebugHud';
+import { DialogueModal } from './ui/DialogueModal';
 import { HomeGarageModal } from './ui/HomeGarageModal';
 import { HowToPlayModal } from './ui/HowToPlayModal';
 import { MissionLoopModal } from './ui/MissionLoopModal';
@@ -20,6 +21,7 @@ import { PauseMenuModal } from './ui/PauseMenuModal';
 import { SettingsModal } from './ui/SettingsModal';
 import { TitleScreen } from './ui/TitleScreen';
 import { TouchControls } from './ui/TouchControls';
+import { INITIAL_NPC_DIALOGUE_STATUS } from './data/npcDialogues';
 import type {
   CustomHornId,
   CustomPaintId,
@@ -237,6 +239,7 @@ const INITIAL_STATUS: EngineStatus = {
   hasActiveSession: false,
   settings: createDefaultSettings(),
   titleSaveSummary: createEmptyTitleSaveSummary(),
+  npcDialogue: INITIAL_NPC_DIALOGUE_STATUS,
 };
 
 export function App() {
@@ -475,22 +478,41 @@ export function App() {
     setActiveSubModal('none');
   }, []);
 
+  // PHASE 5-NPC3a: 一般市民NPC近接会話ハンドラ
+  const handleNpcTalk = useCallback(() => {
+    engineRef.current?.triggerNpcTalk();
+  }, []);
+  const handleAdvanceNpcDialogue = useCallback(() => {
+    engineRef.current?.advanceNpcDialogue();
+  }, []);
+  const handleSelectNpcDialogueChoice = useCallback((choiceIndex: number) => {
+    engineRef.current?.selectNpcDialogueChoice(choiceIndex);
+  }, []);
+  const handleCloseNpcDialogue = useCallback(() => {
+    engineRef.current?.closeNpcDialogue();
+  }, []);
+
   const arrestCinematic = status.arrestCinematic;
   const isCinematicActive = arrestCinematic.active;
   const canSkipArrestResult = arrestCinematic.canSkipResult;
   const homeModalOpen = status.homeGarage.activeModal !== 'none';
   const missionModalOpen = status.missionLoop.modalOpen;
+  const dialogueOpen = status.npcDialogue.active;
   const isTitleScreen = status.appScreenMode === 'title';
   const isPausedScreen = status.appScreenMode === 'paused';
   const isPlayingScreen = status.appScreenMode === 'playing';
   const showGameplayHud = isPlayingScreen && !isCinematicActive;
 
-  // 5-UI1: プレイ中の Esc キーでポーズメニューを開く（自宅/ミッションモーダル表示中は先にそちらを閉じる）
+  // 5-UI1 / 5-NPC3a: プレイ中の Esc キーで会話／自宅／ミッションモーダルを優先閉鎖、なければポーズメニューを開く
   useEffect(() => {
     if (!isPlayingScreen || isCinematicActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'Escape' || e.repeat) return;
       e.preventDefault();
+      if (dialogueOpen) {
+        engineRef.current?.closeNpcDialogue();
+        return;
+      }
       if (homeModalOpen) {
         engineRef.current?.closeHomeGarageModal();
         return;
@@ -505,11 +527,11 @@ export function App() {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isPlayingScreen, isCinematicActive, homeModalOpen, missionModalOpen]);
+  }, [isPlayingScreen, isCinematicActive, dialogueOpen, homeModalOpen, missionModalOpen]);
 
-  // 5-LOOP1: PC の J キーでミッションメニュー開閉（プレイ中のみ・連打リピート・入力中・連行演出中・自宅モーダル中は無視）
+  // 5-LOOP1: PC の J キーでミッションメニュー開閉（プレイ中のみ・連打リピート・入力中・連行演出中・自宅/会話モーダル中は無視）
   useEffect(() => {
-    if (!isPlayingScreen || isCinematicActive || homeModalOpen) return;
+    if (!isPlayingScreen || isCinematicActive || homeModalOpen || dialogueOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'KeyJ' || e.repeat) return;
       const target = e.target as HTMLElement | null;
@@ -528,7 +550,7 @@ export function App() {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isPlayingScreen, isCinematicActive, homeModalOpen]);
+  }, [isPlayingScreen, isCinematicActive, homeModalOpen, dialogueOpen]);
 
   // 5-C2: 罰金リザルト表示中は PC の Space / Enter でも即座に街復帰できる
   useEffect(() => {
@@ -645,6 +667,8 @@ export function App() {
         onPlaygroundActionChange={handlePlaygroundActionChange}
         homeGarage={status.homeGarage}
         onHomeGarageInteract={handleHomeGarageInteract}
+        npcDialogue={status.npcDialogue}
+        onNpcTalk={handleNpcTalk}
         onHorn={handleHorn}
       />
       <DebugHud status={status} />
@@ -1507,6 +1531,15 @@ export function App() {
           onCallMyCar={handleCallMyCar}
         />
       )}
+      {/* 5-NPC3a: 一般市民NPC状況連動会話ウィンドウ */}
+      {showGameplayHud && (
+        <DialogueModal
+          dialogue={status.npcDialogue}
+          onAdvance={handleAdvanceNpcDialogue}
+          onSelectChoice={handleSelectNpcDialogueChoice}
+          onClose={handleCloseNpcDialogue}
+        />
+      )}
       {/* 5-HOME1: ベッド休憩時の軽量CSS暗転フェード */}
       {showGameplayHud && status.homeGarage.restFadeOpacity > 0.005 && (
         <div
@@ -1550,7 +1583,7 @@ export function App() {
         onClose={handleCloseSubModal}
       />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-UI1
+        BUILD: 5-NPC3a
       </div>
     </div>
   );

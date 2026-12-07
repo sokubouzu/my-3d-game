@@ -26,6 +26,7 @@ import {
   PEDESTRIAN_MODEL_SPECS,
   SWAT_OFFICER_MODEL_SPEC,
   type PedestrianModelSpec,
+  type PedestrianRole,
 } from './pedestrianCatalog';
 import { PedestrianRainGearRenderer } from './pedestrianRainGear';
 import { PEDESTRIAN_CONFIGS, type PedestrianConfig } from './pedestrianRoutes';
@@ -55,6 +56,17 @@ export interface PedestrianHitCheckResult {
   severe: boolean;
   hitX: number;
   hitZ: number;
+}
+
+/** PHASE 5-NPC3a: ゼロアロケーション近接会話可能市民検索結果 */
+export interface NearbyTalkableCitizenOut {
+  found: boolean;
+  npcId: string;
+  npcRole: PedestrianRole;
+  x: number;
+  y: number;
+  z: number;
+  distanceMeters: number;
 }
 
 export interface LoadedPedestrianTemplate {
@@ -623,6 +635,79 @@ export class PedestrianManager {
   }
 
   /**
+   * PHASE 5-NPC3a: 徒歩プレイヤー周囲（約2.8m以内）の最寄り会話可能市民をゼロアロケーションで検索する。
+   * 可視 3D プール（最大12体）のみを走査するため O(1) 負荷・毎フレーム GC 確保 0。
+   */
+  public findNearestTalkableCitizen(
+    playerX: number,
+    playerZ: number,
+    maxRadiusMeters: number,
+    out: NearbyTalkableCitizenOut,
+  ): boolean {
+    out.found = false;
+    out.npcId = '';
+    out.npcRole = 'resident';
+    out.x = 0;
+    out.y = 0;
+    out.z = 0;
+    out.distanceMeters = Infinity;
+
+    if (this.isDisposed || this.poolActors.length === 0) return false;
+    let bestDistSq = maxRadiusMeters * maxRadiusMeters;
+    let bestCitizen: CitizenSimAgent | null = null;
+
+    for (let s = 0; s < this.poolActors.length; s += 1) {
+      const actor = this.poolActors[s];
+      if (!actor.root.visible) continue;
+      const c = actor.getBoundCitizen();
+      if (!c || !c.canTalkToPlayer()) continue;
+      const dx = c.x - playerX;
+      const dz = c.z - playerZ;
+      const distSq = dx * dx + dz * dz;
+      if (distSq <= bestDistSq) {
+        bestDistSq = distSq;
+        bestCitizen = c;
+      }
+    }
+
+    if (!bestCitizen) return false;
+    out.found = true;
+    out.npcId = bestCitizen.config.id;
+    out.npcRole = bestCitizen.variation.role;
+    out.x = bestCitizen.x;
+    out.y = bestCitizen.y;
+    out.z = bestCitizen.z;
+    out.distanceMeters = Math.sqrt(bestDistSq);
+    return true;
+  }
+
+  /** PHASE 5-NPC3a: 指定市民NPCの歩行を一時停止し、プレイヤー方向へ旋回する会話状態へ移行する */
+  public beginCitizenDialogue(
+    npcId: string,
+    playerX: number,
+    playerZ: number,
+  ): boolean {
+    if (this.isDisposed) return false;
+    for (let i = 0; i < this.citizens.length; i += 1) {
+      const c = this.citizens[i];
+      if (c.config.id === npcId) {
+        return c.beginPlayerTalk(playerX, playerZ);
+      }
+    }
+    return false;
+  }
+
+  /** PHASE 5-NPC3a: 会話終了・中断時にNPCの歩行AIを100%正常復帰させる */
+  public endCitizenDialogue(npcId?: string | null): void {
+    for (let i = 0; i < this.citizens.length; i += 1) {
+      const c = this.citizens[i];
+      if (!npcId || c.config.id === npcId) {
+        c.endPlayerTalk();
+      }
+    }
+  }
+
+  /**
    * 毎フレーム更新：
    * 1. 空間グリッド遅延同期（コライダー変更時のみ再構築＆POI自動安全スナップ）
    * 2. 全 28 名の軽量ライフ AI シミュレーション更新
@@ -704,6 +789,7 @@ export class PedestrianManager {
       const actor = this.poolActors[s];
       const bound = actor.getBoundCitizen();
       if (!bound) continue;
+      if (bound.isTalkingToPlayer()) continue;
       const dx = bound.x - focusX;
       const dz = bound.z - focusZ;
       const distSq = dx * dx + dz * dz;
@@ -773,7 +859,7 @@ export class PedestrianManager {
         for (let s = 0; s < this.poolActors.length; s += 1) {
           const actor = this.poolActors[s];
           const other = actor.getBoundCitizen();
-          if (!other || other.isReacting()) continue;
+          if (!other || other.isReacting() || other.isTalkingToPlayer()) continue;
           const odx = other.x - focusX;
           const odz = other.z - focusZ;
           const oDistSq = odx * odx + odz * odz;
