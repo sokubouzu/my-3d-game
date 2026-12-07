@@ -1583,7 +1583,7 @@ export function App() {
         onClose={handleCloseSubModal}
       />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-NPC3a
+        BUILD: 5-NPC3b
       </div>
     </div>
   );

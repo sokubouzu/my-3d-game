@@ -9,6 +9,7 @@ import {
   type GameSaveDataV1,
   type HomeSpawnPreference,
   type MissionProgressRecord,
+  type NpcRelationRecord,
 } from '../systems/saveSystem';
 import {
   DRIVABLE_VEHICLES,
@@ -166,6 +167,8 @@ export class HomeGarageSystem {
 
   private readonly tempVehPos = new THREE.Vector3();
   private progressionProvider: (() => MissionProgressRecord) | null = null;
+  private npcRelationsProvider: (() => Record<string, NpcRelationRecord>) | null =
+    null;
 
   constructor() {
     const loaded = loadGameSave(GARAGE_COMPATIBLE_IDS);
@@ -206,7 +209,19 @@ export class HomeGarageSystem {
     this.progressionProvider = provider;
   }
 
-  /** PHASE 5-LOOP1: ミッション完了・アンロック購入・カスタム切替時に my3dgame.save.v1 へ即時永続化 */
+  /** PHASE 5-NPC3b: 統合ローカルセーブ内の重要NPC信頼度＆会話記憶を取得（旧セーブ欠損時は安全に空オブジェクト） */
+  public getInitialSavedNpcRelations(): Record<string, NpcRelationRecord> {
+    return this.saveData.npcRelations ?? {};
+  }
+
+  /** PHASE 5-NPC3b: セーブ書き込み時に最新の重要NPC信頼度・会話記憶を同梱するプロバイダ登録 */
+  public setNpcRelationsProvider(
+    provider: (() => Record<string, NpcRelationRecord>) | null,
+  ): void {
+    this.npcRelationsProvider = provider;
+  }
+
+  /** PHASE 5-LOOP1 / 5-NPC3b: ミッション完了・アンロック購入・重要NPC会話進展時に my3dgame.save.v1 へ即時永続化 */
   public saveProgressionImmediate(
     timeOfDay: TimeOfDayMode,
     weather: WeatherMode,
@@ -998,6 +1013,9 @@ export class HomeGarageSystem {
     };
     if (this.progressionProvider) {
       this.saveData.progression = this.progressionProvider();
+    }
+    if (this.npcRelationsProvider) {
+      this.saveData.npcRelations = this.npcRelationsProvider();
     }
     const ok = saveGameSave(this.saveData);
     if (ok) {

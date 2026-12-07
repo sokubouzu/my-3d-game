@@ -1,8 +1,36 @@
 {
-  "schemaVersion": "1.43.0",
-  "taskId": "5-NPC3a",
+  "schemaVersion": "1.44.0",
+  "taskId": "5-NPC3b",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
+    "npcStory5Npc3b": {
+      "newExternalAssetsAdded": 0,
+      "externalFontCdnUsed": false,
+      "additionalVramMb": 0,
+      "castShadowAdded": 0,
+      "perFrameAllocations": 0,
+      "importantNpcCount": 2,
+      "importantNpcPlacements": {
+        "npc_tanaka": {
+          "name": "田中",
+          "role": "街の案内人・商店連絡役",
+          "reusedModel": "public/assets/characters/npc/Ch09_nonPBR.glb",
+          "position": [-33.2, 0.12, -9.4],
+          "homeYaw": 0.25
+        },
+        "npc_sato": {
+          "name": "佐藤",
+          "role": "ベテランドライバー・交通通",
+          "reusedModel": "public/assets/characters/npc/Ch01_nonPBR.glb",
+          "position": [-9.2, 0.12, -56.5],
+          "homeYaw": 1.5707963267948966
+        }
+      },
+      "overheadMarkerDrawCalls": 1,
+      "overheadMarkerCullRadiusMeters": 42,
+      "saveFieldBackwardCompatible": "my3dgame.save.v1#npcRelations",
+      "note": "重要NPC 2名（田中・佐藤）を既存共有モデルから常駐配置し、Stage 0→1→2 段階ストーリー会話＆信頼度セーブ連動を実装（新規GLB・テクスチャ・castShadow追加ゼロ）"
+    },
     "npcDialogue5Npc3a": {
       "newExternalAssetsAdded": 0,
       "externalFontCdnUsed": false,

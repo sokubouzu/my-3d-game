@@ -311,6 +311,13 @@ export class CitizenSimAgent {
   private playerTalkTargetYaw = 0;
   private activityBeforeTalk: CitizenActivityState = 'walk';
 
+  // PHASE 5-NPC3b: 常駐重要NPC（田中・佐藤）用アンカー座標＆基準向き
+  public readonly isImportantNpc: boolean;
+  private readonly isStationaryImportant: boolean;
+  private safeAnchorX = 0;
+  private safeAnchorZ = 0;
+  private readonly homeYaw: number;
+
   private readonly obstacleSnapshot: TrafficObstacle;
 
   constructor(
@@ -321,6 +328,9 @@ export class CitizenSimAgent {
     this.config = config;
     this.variation = variation;
     this.collisionWorld = collisionWorld;
+    this.isImportantNpc = config.isImportant === true;
+    this.isStationaryImportant = config.stationaryAnchor !== undefined;
+    this.homeYaw = config.stationaryAnchor?.homeYaw ?? 0;
     this.heightMeters = variation.heightMeters;
     this.cruiseWalkSpeedMs = config.walkSpeedMs * variation.speedFactor;
     this.cruiseJogSpeedMs =
@@ -347,45 +357,65 @@ export class CitizenSimAgent {
       this.chatIsSpeaker = config.chatPair.initialSpeaker;
     }
 
-    this.currentWpIdx = config.startWaypointIndex % wps.length;
-    this.nextWpIdx = (this.currentWpIdx + 1) % wps.length;
+    this.currentWpIdx = wps.length > 0 ? config.startWaypointIndex % wps.length : 0;
+    this.nextWpIdx = wps.length > 0 ? (this.currentWpIdx + 1) % wps.length : 0;
 
-    const startWp = wps[this.currentWpIdx];
-    const nextWp = wps[this.nextWpIdx];
-    this.x = startWp.x;
-    this.z = startWp.z;
-    this.y = collisionWorld.getGroundHeight(this.x, this.z);
-    this.yaw = Math.atan2(nextWp.x - startWp.x, nextWp.z - startWp.z);
-    this.stuckAnchorX = this.x;
-    this.stuckAnchorZ = this.z;
-
-    if (config.chatPair) {
-      // ペア個体は起動直後から自然な立ち話状態（または合流直前）として街に生活感を出す
-      this.x = this.safeChatStandX;
-      this.z = this.safeChatStandZ;
+    if (config.stationaryAnchor) {
+      this.safeAnchorX = config.stationaryAnchor.x;
+      this.safeAnchorZ = config.stationaryAnchor.z;
+      this.x = this.safeAnchorX;
+      this.z = this.safeAnchorZ;
       this.y = collisionWorld.getGroundHeight(this.x, this.z);
-      this.yaw = Math.atan2(
-        this.safeChatPartnerX - this.x,
-        this.safeChatPartnerZ - this.z,
-      );
+      this.yaw = this.homeYaw;
+      this.stuckAnchorX = this.x;
+      this.stuckAnchorZ = this.z;
       this.currentSpeed = 0;
       this.actualSpeed = 0;
-      this.activity = 'chat_pair';
-      this.chatSubPhase = 'chatting';
-      this.chatTimer = 0;
-      this.chatDuration = 18.0 + Math.random() * 10.0;
-      this.chatTurnTimer = 3.2 + Math.random() * 2.2;
-      this.dwellLookYaw = this.yaw;
+      this.activity = 'park_rest';
+      this.dwellLookYaw = this.homeYaw;
     } else {
-      this.currentSpeed =
-        config.role === 'jogger' ? this.cruiseJogSpeedMs : this.cruiseWalkSpeedMs;
-      this.actualSpeed = this.currentSpeed;
+      const startWp = wps[this.currentWpIdx];
+      const nextWp = wps[this.nextWpIdx];
+      this.x = startWp.x;
+      this.z = startWp.z;
+      this.y = collisionWorld.getGroundHeight(this.x, this.z);
+      this.yaw = Math.atan2(nextWp.x - startWp.x, nextWp.z - startWp.z);
+      this.stuckAnchorX = this.x;
+      this.stuckAnchorZ = this.z;
+
+      if (config.chatPair) {
+        // ペア個体は起動直後から自然な立ち話状態（または合流直前）として街に生活感を出す
+        this.x = this.safeChatStandX;
+        this.z = this.safeChatStandZ;
+        this.y = collisionWorld.getGroundHeight(this.x, this.z);
+        this.yaw = Math.atan2(
+          this.safeChatPartnerX - this.x,
+          this.safeChatPartnerZ - this.z,
+        );
+        this.currentSpeed = 0;
+        this.actualSpeed = 0;
+        this.activity = 'chat_pair';
+        this.chatSubPhase = 'chatting';
+        this.chatTimer = 0;
+        this.chatDuration = 18.0 + Math.random() * 10.0;
+        this.chatTurnTimer = 3.2 + Math.random() * 2.2;
+        this.dwellLookYaw = this.yaw;
+      } else {
+        this.currentSpeed =
+          config.role === 'jogger' ? this.cruiseJogSpeedMs : this.cruiseWalkSpeedMs;
+        this.actualSpeed = this.currentSpeed;
+      }
     }
 
-    if (config.role === 'caller') {
+    if (!this.isStationaryImportant && config.role === 'caller') {
       this.walkingCallTimer = 5.0 + Math.random() * 7.0;
     }
-    if (config.role === 'commuter' || config.role === 'shopper' || config.role === 'caller') {
+    if (
+      !this.isStationaryImportant &&
+      (config.role === 'commuter' ||
+        config.role === 'shopper' ||
+        config.role === 'caller')
+    ) {
       this.phoneWalkTimer = 6.0 + Math.random() * 10.0;
     }
 
@@ -418,6 +448,32 @@ export class CitizenSimAgent {
    * 空間グリッドの実コライダー外側 0.85〜1.15m へ自動安全スナップする。
    */
   public snapWaypointsToSafeGrid(spatialGrid: PedestrianSpatialGrid): void {
+    if (this.isStationaryImportant && this.config.stationaryAnchor) {
+      const anchor = this.config.stationaryAnchor;
+      if (
+        !spatialGrid.isPointClearFast(anchor.x, anchor.z, this.pedRadius + 0.06)
+      ) {
+        spatialGrid.snapPoiToSafeStandPoint(
+          anchor.x,
+          anchor.z,
+          anchor.homeYaw,
+          this.pedRadius,
+          _safePtScratch,
+        );
+        this.safeAnchorX = _safePtScratch.x;
+        this.safeAnchorZ = _safePtScratch.z;
+      } else {
+        this.safeAnchorX = anchor.x;
+        this.safeAnchorZ = anchor.z;
+      }
+      this.x = this.safeAnchorX;
+      this.z = this.safeAnchorZ;
+      this.y = this.collisionWorld.getGroundHeight(this.x, this.z);
+      this.stuckAnchorX = this.x;
+      this.stuckAnchorZ = this.z;
+      return;
+    }
+
     const wps = this.config.waypoints;
     for (let i = 0; i < wps.length; i += 1) {
       const wp = wps[i];
@@ -590,10 +646,16 @@ export class CitizenSimAgent {
     return true;
   }
 
-  /** PHASE 5-NPC3a: 会話終了時に歩行AI・ステートを100%正常復帰させる */
+  /** PHASE 5-NPC3a / 5-NPC3b: 会話終了時に歩行AI・常駐待機ステートを100%正常復帰させる */
   public endPlayerTalk(): void {
     if (!this.playerTalkActive) return;
     this.playerTalkActive = false;
+    if (this.isStationaryImportant) {
+      this.activity = 'park_rest';
+      this.currentSpeed = 0;
+      this.actualSpeed = 0;
+      return;
+    }
     if (this.activity === 'player_talk') {
       this.activity =
         this.activityBeforeTalk === 'jog' ? 'jog' : 'walk';
@@ -634,7 +696,13 @@ export class CitizenSimAgent {
     severe: boolean,
     benchManager?: BenchOccupancyManager,
   ): boolean {
-    if (this.reactionCooldown > 0 || this.isNightDormant) return false;
+    if (
+      this.isStationaryImportant ||
+      this.reactionCooldown > 0 ||
+      this.isNightDormant
+    ) {
+      return false;
+    }
     this.playerTalkActive = false;
     this.cancelBenchAndChat(benchManager);
 
@@ -677,6 +745,7 @@ export class CitizenSimAgent {
     benchManager?: BenchOccupancyManager,
   ): boolean {
     if (
+      this.isStationaryImportant ||
       this.playerTalkActive ||
       this.reactionKind !== 'none' ||
       this.startleCooldown > 0 ||
@@ -732,9 +801,12 @@ export class CitizenSimAgent {
     if (dt <= 0) return;
     this.lifeTimeSec += dt;
 
-    // 時間帯連動: 夜間は暗い公園奥・静かな住宅奥の住民を落ち着かせる（プレイヤー会話中は維持）
+    // 時間帯連動: 夜間は暗い公園奥・静かな住宅奥の住民を落ち着かせる（プレイヤー会話中・常駐重要NPCは維持）
     const nextNightDormant =
-      !this.playerTalkActive && timeOfDay === 'night' && !this.config.nightActive;
+      !this.isStationaryImportant &&
+      !this.playerTalkActive &&
+      timeOfDay === 'night' &&
+      !this.config.nightActive;
     if (nextNightDormant && !this.isNightDormant) {
       this.cancelBenchAndChat(benchManager);
     }
@@ -790,6 +862,24 @@ export class CitizenSimAgent {
       }
       this.updateRainState(dt, rainAmount, !underRoofNow);
       this.updateExpressionBlends(dt, playerPos, true);
+      return;
+    }
+
+    // PHASE 5-NPC3b: 常駐重要NPC（田中・佐藤）は安全歩道位置で自然待機し、会話終了後は元の向きへ滑らか復帰
+    if (this.isStationaryImportant) {
+      this.x = this.safeAnchorX;
+      this.z = this.safeAnchorZ;
+      this.y = this.collisionWorld.getGroundHeight(this.x, this.z);
+      this.currentSpeed = 0;
+      this.actualSpeed = 0;
+      this.activity = 'park_rest';
+      this.yaw = moveAngleToward(
+        this.yaw,
+        this.homeYaw,
+        MAX_TURN_RATE_RAD_S * 0.95 * dt,
+      );
+      this.updateRainState(dt, rainAmount, !underRoofNow);
+      this.updateExpressionBlends(dt, playerPos, isNearPlayer);
       return;
     }
 

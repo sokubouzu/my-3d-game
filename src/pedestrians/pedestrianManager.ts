@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import {
+  IMPORTANT_NPC_PROFILES,
+  type DialogueNpcKind,
+  type ImportantNpcProfile,
+} from '../data/npcDialogues';
 import { getGltfLoader } from '../engine/loaders';
 import {
   captureSourceRigRestSnapshot,
@@ -23,10 +28,13 @@ import {
 import {
   createPedestrianVariationPlan,
   FALLBACK_MIXAMO_MODEL_SPEC,
+  PEDESTRIAN_HAIR_PALETTE,
   PEDESTRIAN_MODEL_SPECS,
+  PEDESTRIAN_WARDROBE_PALETTE,
   SWAT_OFFICER_MODEL_SPEC,
   type PedestrianModelSpec,
   type PedestrianRole,
+  type PedestrianVariation,
 } from './pedestrianCatalog';
 import { PedestrianRainGearRenderer } from './pedestrianRainGear';
 import { PEDESTRIAN_CONFIGS, type PedestrianConfig } from './pedestrianRoutes';
@@ -37,10 +45,13 @@ import {
 
 /** M1 iPad Air (8GB) 60FPS 死守のための同時 3D SkinnedMesh 市民プール上限 */
 export const MAX_ACTIVE_CITIZEN_POOL = 12;
+const MAX_TOTAL_ACTIVE_NPCS =
+  MAX_ACTIVE_CITIZEN_POOL + IMPORTANT_NPC_PROFILES.length;
 const POOL_ACQUIRE_RADIUS_M = 56.0;
 const POOL_RELEASE_RADIUS_M = 64.0;
 const POOL_ACQUIRE_RADIUS_SQ = POOL_ACQUIRE_RADIUS_M * POOL_ACQUIRE_RADIUS_M;
 const POOL_RELEASE_RADIUS_SQ = POOL_RELEASE_RADIUS_M * POOL_RELEASE_RADIUS_M;
+const IMPORTANT_MARKER_MAX_DIST_SQ = 42.0 * 42.0;
 const SWAP_MIN_DIST_SQ = 38.0 * 38.0;
 const SIM_NEAR_RADIUS_SQ = 72.0 * 72.0;
 
@@ -58,10 +69,11 @@ export interface PedestrianHitCheckResult {
   hitZ: number;
 }
 
-/** PHASE 5-NPC3a: ゼロアロケーション近接会話可能市民検索結果 */
+/** PHASE 5-NPC3a / 5-NPC3b: ゼロアロケーション近接会話可能NPC検索結果（重要NPC優先） */
 export interface NearbyTalkableCitizenOut {
   found: boolean;
   npcId: string;
+  npcKind: DialogueNpcKind;
   npcRole: PedestrianRole;
   x: number;
   y: number;
@@ -88,6 +100,68 @@ const _frustum = new THREE.Frustum();
 const _projScreenMat = new THREE.Matrix4();
 const _cullSphere = new THREE.Sphere();
 const _aoDummy = new THREE.Object3D();
+const _markerDummy = new THREE.Object3D();
+
+/** PHASE 5-NPC3b: 重要NPC（田中・佐藤）用の見た目バリエーションを既存共有モデルから構築（追加GLB/テクスチャ0） */
+function buildImportantNpcVariation(
+  profile: ImportantNpcProfile,
+  spec: PedestrianModelSpec,
+  index: number,
+): PedestrianVariation {
+  const isTanaka = profile.id === 'npc_tanaka';
+  const wardrobeLabel = isTanaka ? 'beige_trench' : 'navy_business';
+  const wardrobe =
+    PEDESTRIAN_WARDROBE_PALETTE.find((w) => w.label === wardrobeLabel) ??
+    PEDESTRIAN_WARDROBE_PALETTE[0];
+  const hairHex = isTanaka
+    ? PEDESTRIAN_HAIR_PALETTE[2]
+    : PEDESTRIAN_HAIR_PALETTE[7];
+
+  return {
+    profileIndex: 100 + index,
+    profileLabel: profile.id,
+    modelSpec: spec,
+    role: 'resident',
+    ageGroup: 'adult',
+    buildKind: 'standard',
+    heightMeters: profile.heightMeters,
+    heightScaleFactor: profile.heightMeters / spec.targetBaseHeightMeters,
+    widthScale: isTanaka ? 1.0 : 1.03,
+    depthScale: isTanaka ? 1.0 : 1.02,
+    skinLumaFactor: 1.0,
+    skinHex: 0xffe0c8,
+    hairHex,
+    wardrobe,
+    accessories: isTanaka
+      ? {
+          headwear: 'none',
+          headwearHex: 0x2a2e35,
+          hairAddon: 'none',
+          eyewear: 'glasses',
+          glasses: true,
+          glassesHex: 0x2d2620,
+          bag: 'briefcase',
+          bagHex: 0x4b3525,
+          bagAccentHex: 0xc2a878,
+          defaultHandProp: 'none',
+        }
+      : {
+          headwear: 'cap',
+          headwearHex: 0x1e2e47,
+          hairAddon: 'none',
+          eyewear: 'sunglasses',
+          glasses: true,
+          glassesHex: 0x16181e,
+          bag: 'none',
+          bagHex: 0x242830,
+          bagAccentHex: 0x94a3b8,
+          defaultHandProp: 'none',
+        },
+    speedFactor: 1.0,
+    cadenceFactor: 1.0,
+    armSwingDelta: 0,
+  };
+}
 
 /**
  * 64x64 放射状ソフト接地影 AO テクスチャ（全アクティブ NPC 共有 / ~16KB VRAM / 1 DC）。
@@ -133,6 +207,8 @@ export class PedestrianManager {
 
   private readonly citizens: CitizenSimAgent[] = [];
   private readonly poolActors: RealPedestrianActor[] = [];
+  private readonly importantCitizens: CitizenSimAgent[] = [];
+  private readonly importantActors: RealPedestrianActor[] = [];
   private readonly loadedTemplates: LoadedPedestrianTemplate[] = [];
   private readonly templateById = new Map<string, LoadedPedestrianTemplate>();
   private swatTemplate: LoadedPedestrianTemplate | null = null;
@@ -149,6 +225,11 @@ export class PedestrianManager {
   private readonly footAoGeo: THREE.PlaneGeometry;
   private readonly footAoMat: THREE.MeshBasicMaterial;
   private readonly footAoInst: THREE.InstancedMesh;
+  // PHASE 5-NPC3b: 重要NPC頭上インジケータ（共有 Octahedron 1 DC・テクスチャ0・castShadow=false・42m距離カリング）
+  private readonly importantMarkerGeo: THREE.OctahedronGeometry;
+  private readonly importantMarkerMat: THREE.MeshBasicMaterial;
+  private readonly importantMarkerInst: THREE.InstancedMesh;
+  private markerElapsedSec = 0;
 
   // ゼロアロケーション近傍ソート用バッファ
   private readonly nearCitizenIndices: number[] = [];
@@ -177,11 +258,11 @@ export class PedestrianManager {
     this.benchManager = new BenchOccupancyManager();
     this.rainGearRenderer = new PedestrianRainGearRenderer(
       scene,
-      MAX_ACTIVE_CITIZEN_POOL,
+      MAX_TOTAL_ACTIVE_NPCS,
       maxAnisotropy,
     );
 
-    // 全アクティブ市民 NPC 共有の足元ベイク接地影（1 DC / castShadow = false）
+    // 全アクティブ市民＋重要NPC共有の足元ベイク接地影（1 DC / castShadow = false）
     this.footAoTex = createNpcFootAoTexture();
     this.footAoGeo = new THREE.PlaneGeometry(0.92, 0.92);
     this.footAoGeo.rotateX(-Math.PI / 2);
@@ -197,7 +278,7 @@ export class PedestrianManager {
     this.footAoInst = new THREE.InstancedMesh(
       this.footAoGeo,
       this.footAoMat,
-      MAX_ACTIVE_CITIZEN_POOL,
+      MAX_TOTAL_ACTIVE_NPCS,
     );
     this.footAoInst.name = 'NpcFootContactAoInstanced';
     this.footAoInst.castShadow = false;
@@ -207,14 +288,36 @@ export class PedestrianManager {
     this.footAoInst.visible = false;
     this.scene.add(this.footAoInst);
 
+    // 重要NPC 2名専用の控えめな頭上マーカー（共有 1 DC・テクスチャ 0・castShadow = false）
+    this.importantMarkerGeo = new THREE.OctahedronGeometry(0.105, 0);
+    this.importantMarkerGeo.scale(0.88, 1.35, 0.88);
+    this.importantMarkerMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.86,
+      depthWrite: false,
+    });
+    this.importantMarkerInst = new THREE.InstancedMesh(
+      this.importantMarkerGeo,
+      this.importantMarkerMat,
+      IMPORTANT_NPC_PROFILES.length,
+    );
+    this.importantMarkerInst.name = 'ImportantNpcMarkerInstanced';
+    this.importantMarkerInst.castShadow = false;
+    this.importantMarkerInst.receiveShadow = false;
+    this.importantMarkerInst.frustumCulled = false;
+    this.importantMarkerInst.count = 0;
+    this.importantMarkerInst.visible = false;
+    this.scene.add(this.importantMarkerInst);
+
     this.startLoading();
   }
 
   public getStatus(): PedestrianStatus {
     return {
-      loadedCount: this.citizens.length,
+      loadedCount: this.citizens.length + this.importantCitizens.length,
       activePoolCount: this.activePoolCount,
-      totalCount: this.configs.length,
+      totalCount: this.configs.length + IMPORTANT_NPC_PROFILES.length,
       failed: this.failed,
     };
   }
@@ -261,6 +364,9 @@ export class PedestrianManager {
       const c = this.citizens[i];
       if (c.isNightDormant) continue;
       out.push(c.getObstacleSnapshot());
+    }
+    for (let i = 0; i < this.importantCitizens.length; i += 1) {
+      out.push(this.importantCitizens[i].getObstacleSnapshot());
     }
   }
 
@@ -484,6 +590,14 @@ export class PedestrianManager {
       }
     }
 
+    for (let i = 0; i < this.importantActors.length; i += 1) {
+      const actor = this.importantActors[i];
+      const tpl = this.templateById.get(actor.spec.id);
+      if (tpl) {
+        actor.setRetargetedClips(tpl.retargetedClips);
+      }
+    }
+
     if (this.swatTemplate) {
       this.buildRetargetedClipsForTemplate(this.swatTemplate);
       for (let i = 0; i < this.officerReadyListeners.length; i += 1) {
@@ -495,6 +609,9 @@ export class PedestrianManager {
   private snapAllCitizenRoutes(): void {
     for (let i = 0; i < this.citizens.length; i += 1) {
       this.citizens[i].snapWaypointsToSafeGrid(this.spatialGrid);
+    }
+    for (let i = 0; i < this.importantCitizens.length; i += 1) {
+      this.importantCitizens[i].snapWaypointsToSafeGrid(this.spatialGrid);
     }
   }
 
@@ -603,6 +720,53 @@ export class PedestrianManager {
         this.scene.add(actor.root);
       }
 
+      // 3. PHASE 5-NPC3b: 重要NPC 2名（田中・佐藤）を既存共有モデルから常駐配置（追加GLB/テクスチャ 0）
+      for (let idx = 0; idx < IMPORTANT_NPC_PROFILES.length; idx += 1) {
+        const profile = IMPORTANT_NPC_PROFILES[idx];
+        const tpl =
+          this.templateById.get(profile.preferredModelId) ??
+          this.loadedTemplates[idx % templateCount];
+        if (!tpl) continue;
+
+        const impConfig: PedestrianConfig = {
+          id: profile.id,
+          role: 'resident',
+          zone: profile.id === 'npc_tanaka' ? 'west_town' : 'central',
+          nightActive: true,
+          walkSpeedMs: 0,
+          heightMeters: profile.heightMeters,
+          tintHex: 0xffffff,
+          startWaypointIndex: 0,
+          animPhaseOffsetSec: idx * 0.7,
+          isImportant: true,
+          stationaryAnchor: {
+            x: profile.homeX,
+            z: profile.homeZ,
+            homeYaw: profile.homeYaw,
+          },
+          waypoints: [{ x: profile.homeX, z: profile.homeZ, poiLookYaw: profile.homeYaw }],
+        };
+        const impVariation = buildImportantNpcVariation(profile, tpl.spec, idx);
+        const sim = new CitizenSimAgent(impConfig, impVariation, this.collisionWorld);
+        sim.snapWaypointsToSafeGrid(this.spatialGrid);
+
+        const cloned = SkeletonUtils.clone(tpl.scene);
+        const actor = new RealPedestrianActor(
+          MAX_ACTIVE_CITIZEN_POOL + idx,
+          tpl.spec,
+          cloned,
+          tpl.baseScaleFactor,
+          tpl.baseMinYOffset,
+          tpl.rawMinY,
+          tpl.rawHeight,
+        );
+        actor.setRetargetedClips(tpl.retargetedClips);
+        actor.bindCitizen(sim);
+        this.importantCitizens.push(sim);
+        this.importantActors.push(actor);
+        this.scene.add(actor.root);
+      }
+
       if (this.swatTemplate) {
         for (let i = 0; i < this.officerReadyListeners.length; i += 1) {
           this.officerReadyListeners[i](this.swatTemplate);
@@ -635,8 +799,9 @@ export class PedestrianManager {
   }
 
   /**
-   * PHASE 5-NPC3a: 徒歩プレイヤー周囲（約2.8m以内）の最寄り会話可能市民をゼロアロケーションで検索する。
-   * 可視 3D プール（最大12体）のみを走査するため O(1) 負荷・毎フレーム GC 確保 0。
+   * PHASE 5-NPC3a / 5-NPC3b: 徒歩プレイヤー周囲（約2.8m以内）の最寄り会話可能NPCをゼロアロケーションで検索する。
+   * - 重要NPC（田中・佐藤）が範囲内にいる場合は一般市民より最優先で返却する。
+   * - 可視 3D プール（最大12体＋重要NPC 2体）のみを走査するため O(1) 負荷・毎フレーム GC 確保 0。
    */
   public findNearestTalkableCitizen(
     playerX: number,
@@ -646,14 +811,47 @@ export class PedestrianManager {
   ): boolean {
     out.found = false;
     out.npcId = '';
+    out.npcKind = 'citizen';
     out.npcRole = 'resident';
     out.x = 0;
     out.y = 0;
     out.z = 0;
     out.distanceMeters = Infinity;
 
-    if (this.isDisposed || this.poolActors.length === 0) return false;
-    let bestDistSq = maxRadiusMeters * maxRadiusMeters;
+    if (this.isDisposed) return false;
+    const maxRadiusSq = maxRadiusMeters * maxRadiusMeters;
+
+    // 1. 重要NPC（田中・佐藤）を最優先チェック
+    let bestImpDistSq = maxRadiusSq;
+    let bestImp: CitizenSimAgent | null = null;
+    for (let i = 0; i < this.importantActors.length; i += 1) {
+      const actor = this.importantActors[i];
+      if (!actor.root.visible) continue;
+      const c = actor.getBoundCitizen();
+      if (!c || !c.canTalkToPlayer()) continue;
+      const dx = c.x - playerX;
+      const dz = c.z - playerZ;
+      const distSq = dx * dx + dz * dz;
+      if (distSq <= bestImpDistSq) {
+        bestImpDistSq = distSq;
+        bestImp = c;
+      }
+    }
+    if (bestImp) {
+      out.found = true;
+      out.npcId = bestImp.config.id;
+      out.npcKind = 'important';
+      out.npcRole = bestImp.variation.role;
+      out.x = bestImp.x;
+      out.y = bestImp.y;
+      out.z = bestImp.z;
+      out.distanceMeters = Math.sqrt(bestImpDistSq);
+      return true;
+    }
+
+    // 2. 範囲内に重要NPCがいなければ一般市民プールを検索
+    if (this.poolActors.length === 0) return false;
+    let bestDistSq = maxRadiusSq;
     let bestCitizen: CitizenSimAgent | null = null;
 
     for (let s = 0; s < this.poolActors.length; s += 1) {
@@ -673,6 +871,7 @@ export class PedestrianManager {
     if (!bestCitizen) return false;
     out.found = true;
     out.npcId = bestCitizen.config.id;
+    out.npcKind = 'citizen';
     out.npcRole = bestCitizen.variation.role;
     out.x = bestCitizen.x;
     out.y = bestCitizen.y;
@@ -681,13 +880,19 @@ export class PedestrianManager {
     return true;
   }
 
-  /** PHASE 5-NPC3a: 指定市民NPCの歩行を一時停止し、プレイヤー方向へ旋回する会話状態へ移行する */
+  /** PHASE 5-NPC3a / 5-NPC3b: 指定NPCの歩行を一時停止し、プレイヤー方向へ旋回する会話状態へ移行する */
   public beginCitizenDialogue(
     npcId: string,
     playerX: number,
     playerZ: number,
   ): boolean {
     if (this.isDisposed) return false;
+    for (let i = 0; i < this.importantCitizens.length; i += 1) {
+      const c = this.importantCitizens[i];
+      if (c.config.id === npcId) {
+        return c.beginPlayerTalk(playerX, playerZ);
+      }
+    }
     for (let i = 0; i < this.citizens.length; i += 1) {
       const c = this.citizens[i];
       if (c.config.id === npcId) {
@@ -697,8 +902,14 @@ export class PedestrianManager {
     return false;
   }
 
-  /** PHASE 5-NPC3a: 会話終了・中断時にNPCの歩行AIを100%正常復帰させる */
+  /** PHASE 5-NPC3a / 5-NPC3b: 会話終了・中断時にNPCの歩行AI／常駐待機状態を100%正常復帰させる */
   public endCitizenDialogue(npcId?: string | null): void {
+    for (let i = 0; i < this.importantCitizens.length; i += 1) {
+      const c = this.importantCitizens[i];
+      if (!npcId || c.config.id === npcId) {
+        c.endPlayerTalk();
+      }
+    }
     for (let i = 0; i < this.citizens.length; i += 1) {
       const c = this.citizens[i];
       if (!npcId || c.config.id === npcId) {
@@ -884,8 +1095,10 @@ export class PedestrianManager {
 
     // 6. アクティブ 3D プール個体のフラスタム判定・間引き更新・雨具＆接地影 AO 更新
     this.rainGearRenderer.beginFrame();
+    this.markerElapsedSec += dt;
     let visibleCount = 0;
     let aoCount = 0;
+    let markerCount = 0;
 
     for (let s = 0; s < this.poolActors.length; s += 1) {
       const actor = this.poolActors[s];
@@ -927,6 +1140,82 @@ export class PedestrianManager {
       }
     }
 
+    // 7. PHASE 5-NPC3b: 常駐重要NPC（田中・佐藤：最大2体）の軽量更新・距離/フラスタムカリング・頭上マーカー更新
+    for (let i = 0; i < this.importantCitizens.length; i += 1) {
+      const imp = this.importantCitizens[i];
+      const actor = this.importantActors[i];
+      const dx = imp.x - focusX;
+      const dz = imp.z - focusZ;
+      const distSq = dx * dx + dz * dz;
+
+      imp.update(
+        dt,
+        playerPos,
+        vehicleObstacles,
+        this.citizens,
+        trafficLights,
+        this.spatialGrid,
+        this.benchManager,
+        playerSpeedMs,
+        rainAmount,
+        timeOfDay,
+        distSq <= SIM_NEAR_RADIUS_SQ,
+      );
+
+      if (!actor) continue;
+      if (distSq > POOL_RELEASE_RADIUS_SQ && !imp.isTalkingToPlayer()) {
+        actor.root.visible = false;
+        continue;
+      }
+
+      let inFrustum = true;
+      if (hasFrustum) {
+        _cullSphere.center.set(imp.x, imp.y + 0.95, imp.z);
+        _cullSphere.radius = 1.45;
+        inFrustum = _frustum.intersectsSphere(_cullSphere);
+      }
+
+      actor.updateFromCitizen(dt, inFrustum, distSq, this.frameIndex);
+
+      if (actor.root.visible) {
+        visibleCount += 1;
+        if (inFrustum) {
+          actor.emitRainGearPose(this.rainGearRenderer);
+        }
+
+        // 足元ベイク接地影 AO を既存 1 DC InstancedMesh へ共有統合
+        if (aoCount < MAX_TOTAL_ACTIVE_NPCS) {
+          const aoScale = 0.88 + imp.variation.widthScale * 0.14;
+          _aoDummy.position.set(imp.x, imp.y + 0.012, imp.z);
+          _aoDummy.rotation.set(0, imp.yaw, 0);
+          _aoDummy.scale.set(aoScale, 1, aoScale);
+          _aoDummy.updateMatrix();
+          this.footAoInst.setMatrixAt(aoCount, _aoDummy.matrix);
+          aoCount += 1;
+        }
+
+        // 頭上マーカー（42m 距離カリング＋フラスタム内＋非会話時のみ表示・ゼロアロケーション）
+        if (
+          inFrustum &&
+          distSq <= IMPORTANT_MARKER_MAX_DIST_SQ &&
+          !imp.isTalkingToPlayer() &&
+          markerCount < IMPORTANT_NPC_PROFILES.length
+        ) {
+          const bob = Math.sin(this.markerElapsedSec * 2.5 + i * 1.9) * 0.045;
+          _markerDummy.position.set(
+            imp.x,
+            imp.y + imp.heightMeters + 0.36 + bob,
+            imp.z,
+          );
+          _markerDummy.rotation.set(0, this.markerElapsedSec * 1.35 + i, 0);
+          _markerDummy.scale.set(1, 1, 1);
+          _markerDummy.updateMatrix();
+          this.importantMarkerInst.setMatrixAt(markerCount, _markerDummy.matrix);
+          markerCount += 1;
+        }
+      }
+    }
+
     this.activePoolCount = visibleCount;
     this.rainGearRenderer.endFrame();
 
@@ -937,6 +1226,12 @@ export class PedestrianManager {
     this.footAoInst.visible = aoCount > 0;
     if (aoCount > 0) {
       this.footAoInst.instanceMatrix.needsUpdate = true;
+    }
+
+    this.importantMarkerInst.count = markerCount;
+    this.importantMarkerInst.visible = markerCount > 0;
+    if (markerCount > 0) {
+      this.importantMarkerInst.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -1036,6 +1331,10 @@ export class PedestrianManager {
     this.footAoMat.dispose();
     this.footAoTex.dispose();
 
+    this.scene.remove(this.importantMarkerInst);
+    this.importantMarkerGeo.dispose();
+    this.importantMarkerMat.dispose();
+
     for (let i = 0; i < this.poolActors.length; i += 1) {
       const actor = this.poolActors[i];
       this.scene.remove(actor.root);
@@ -1043,6 +1342,14 @@ export class PedestrianManager {
     }
     this.poolActors.length = 0;
     this.citizens.length = 0;
+
+    for (let i = 0; i < this.importantActors.length; i += 1) {
+      const actor = this.importantActors[i];
+      this.scene.remove(actor.root);
+      actor.dispose();
+    }
+    this.importantActors.length = 0;
+    this.importantCitizens.length = 0;
 
     const disposedGeos = new Set<THREE.BufferGeometry>();
     const disposedMats = new Set<THREE.Material>();

@@ -86,6 +86,8 @@ export function DialogueModal({
     return null;
   }
 
+  const isImportant = dialogue.activeNpcKind === 'important';
+
   return (
     <div
       className="npc-dialogue-overlay"
@@ -103,7 +105,7 @@ export function DialogueModal({
       }}
     >
       <div
-        className="npc-dialogue-box"
+        className={`npc-dialogue-box${isImportant ? ' is-important' : ''}`}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => {
           e.stopPropagation();
@@ -114,12 +116,28 @@ export function DialogueModal({
       >
         <div className="npc-dialogue-header">
           <div className="npc-dialogue-speaker-group">
-            <span className="npc-dialogue-speaker-name">
+            <span
+              className={`npc-dialogue-speaker-name${
+                isImportant ? ' is-important' : ''
+              }`}
+            >
               {dialogue.speakerName}
             </span>
             {dialogue.speakerSubtitle && (
-              <span className="npc-dialogue-speaker-sub">
+              <span
+                className={`npc-dialogue-speaker-sub${
+                  isImportant ? ' is-important' : ''
+                }`}
+              >
                 {dialogue.speakerSubtitle}
+              </span>
+            )}
+            {isImportant && dialogue.trustLevelLabel && (
+              <span
+                className="npc-dialogue-trust-pill"
+                aria-label={`信頼度 ${dialogue.trustLevelLabel}`}
+              >
+                🤝 {dialogue.trustLevelLabel}
               </span>
             )}
             {dialogue.areaLabel && (

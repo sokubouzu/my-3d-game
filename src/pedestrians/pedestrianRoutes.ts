@@ -44,6 +44,12 @@ export interface ChatPairBinding {
   readonly initialSpeaker: boolean;
 }
 
+export interface StationaryNpcAnchor {
+  readonly x: number;
+  readonly z: number;
+  readonly homeYaw: number;
+}
+
 export interface PedestrianConfig {
   id: string;
   /** PHASE 5-NPC1: 住民の職業・目的ロール（6タイプ） */
@@ -66,6 +72,10 @@ export interface PedestrianConfig {
   animPhaseOffsetSec: number;
   /** PHASE 5-NPC2: 2人組立ち話ペア設定（駅前・公園・商店街の計3組6名） */
   chatPair?: ChatPairBinding;
+  /** PHASE 5-NPC3b: 常駐する重要NPCフラグ */
+  isImportant?: boolean;
+  /** PHASE 5-NPC3b: 固定歩道位置に常駐するアンカー座標＆基準向き */
+  stationaryAnchor?: StationaryNpcAnchor;
   /** 目的駆動の巡回ウェイポイント列 */
   waypoints: readonly PedestrianWaypoint[];
 }

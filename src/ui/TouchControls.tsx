@@ -842,6 +842,8 @@ export function TouchControls({
             <button
               type="button"
               className={`npc-talk-btn${
+                npcDialogue.nearbyNpcKind === 'important' ? ' is-important' : ''
+              }${
                 (canEnterVehicle ? 1 : 0) +
                   (streetLife.promptKind !== 'none' ? 1 : 0) +
                   (playground.promptKind !== null ? 1 : 0) +
@@ -862,7 +864,12 @@ export function TouchControls({
               onPointerDown={handleNpcTalkDown}
               aria-label={`${npcDialogue.nearbySpeakerName}に話しかける`}
             >
-              <span className="street-interact-main">💬 話しかける</span>
+              <span className="street-interact-main">
+                {npcDialogue.nearbyNpcKind === 'important' &&
+                npcDialogue.nearbySpeakerName
+                  ? `💬 ${npcDialogue.nearbySpeakerName}に話しかける`
+                  : '💬 話しかける'}
+              </span>
               <span className="street-interact-sub">
                 {npcDialogue.nearbySpeakerName
                   ? `${npcDialogue.nearbySpeakerName} (E/F)`

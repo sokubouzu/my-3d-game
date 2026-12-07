@@ -649,12 +649,17 @@ export function startGameEngine(
   let currentSettings: GameSettingsV1 = loadGameSettings();
   let titleSaveSummary: TitleSaveSummary = extractTitleSaveSummary(loadGameSave());
 
-  // PHASE 5-NPC3a: 一般市民NPC近接会話セッション＆ゼロアロケーション近接検知バッファ
+  // PHASE 5-NPC3a / 5-NPC3b: NPC近接会話セッション（重要NPC信頼度セーブ連動）＆ゼロアロケーション近接検知バッファ
   const NPC_TALK_RANGE_METERS = 2.8;
   const npcDialogueSession = new NpcDialogueSession();
+  npcDialogueSession.loadRelations(homeGarageSystem.getInitialSavedNpcRelations());
+  homeGarageSystem.setNpcRelationsProvider(() =>
+    npcDialogueSession.exportRelations(),
+  );
   const nearbyTalkableCitizenScratch: NearbyTalkableCitizenOut = {
     found: false,
     npcId: '',
+    npcKind: 'citizen',
     npcRole: 'resident',
     x: 0,
     y: 0,
@@ -665,6 +670,16 @@ export function startGameEngine(
 
   const refreshTitleSaveSummary = () => {
     titleSaveSummary = extractTitleSaveSummary(loadGameSave());
+  };
+
+  const persistNpcRelationsIfDirty = () => {
+    if (!npcDialogueSession.consumeRelationsDirty()) return;
+    homeGarageSystem.saveProgressionImmediate(
+      timeOfDayController?.getMode() ?? 'day',
+      weatherController?.getMode() ?? 'sunny',
+      coinSystem.getStatus().totalCollected,
+    );
+    refreshTitleSaveSummary();
   };
 
   const applySettingsToEngine = (
@@ -875,6 +890,9 @@ export function startGameEngine(
         nearbyTalkableCitizenScratch.found
           ? nearbyTalkableCitizenScratch.distanceMeters
           : Infinity,
+        nearbyTalkableCitizenScratch.found
+          ? nearbyTalkableCitizenScratch.npcKind
+          : 'citizen',
       ),
     });
   };
@@ -1347,14 +1365,16 @@ export function startGameEngine(
       return false;
     }
     const npcId = nearbyTalkableCitizenScratch.npcId;
+    const npcKind = nearbyTalkableCitizenScratch.npcKind;
     const npcRole = nearbyTalkableCitizenScratch.npcRole;
     if (!pedestrianManager.beginCitizenDialogue(npcId, playerPos.x, playerPos.z)) {
       return false;
     }
     const missionSnap = missionLoopSystem.getStatus();
+    const homeSnap = homeGarageSystem.getStatus();
     npcDialogueSession.start({
       npcId,
-      npcKind: 'citizen',
+      npcKind,
       npcRole,
       timeOfDay: timeOfDayController?.getMode() ?? 'day',
       weather: weatherController?.getMode() ?? 'sunny',
@@ -1362,7 +1382,13 @@ export function startGameEngine(
       playerZ: playerPos.z,
       cityRankLevel: missionSnap.cityRankLevel,
       totalClears: missionSnap.totalClears,
+      deliveryClears: missionSnap.deliveryClears,
+      busClears: missionSnap.busClears,
+      timeAttackClears: missionSnap.timeAttackClears,
+      storedGarageCount: homeSnap.storedCount,
+      nowMs: Date.now(),
     });
+    persistNpcRelationsIfDirty();
     inputManager.clearAllInputs();
     soundManager.updateFootsteps(0, false, 0, false);
     soundManager.playDialogueUiSe('open');
@@ -2847,6 +2873,7 @@ export function startGameEngine(
     } else {
       nearbyTalkableCitizenScratch.found = false;
       nearbyTalkableCitizenScratch.npcId = '';
+      nearbyTalkableCitizenScratch.npcKind = 'citizen';
       nearbyTalkableCitizenScratch.distanceMeters = Infinity;
     }
     const curNearbyTalkNpcId = nearbyTalkableCitizenScratch.found
@@ -3313,6 +3340,7 @@ export function startGameEngine(
       // プレイ中セッション状態をクリーンリセット
       closeNpcDialogueInternal(false);
       npcDialogueSession.resetHistory();
+      npcDialogueSession.resetRelations();
       missionLoopSystem.abortActiveMission(true);
       missionLoopSystem.closeModal();
       homeGarageSystem.closeModal();
@@ -3415,7 +3443,8 @@ export function startGameEngine(
     },
     advanceNpcDialogue: () => {
       if (!npcDialogueSession.isActive()) return;
-      const outcome = npcDialogueSession.advance();
+      const outcome = npcDialogueSession.advance(Date.now());
+      persistNpcRelationsIfDirty();
       if (outcome === 'next_page') {
         soundManager.playDialogueUiSe('advance');
         emitStatus();
@@ -3428,7 +3457,8 @@ export function startGameEngine(
     },
     selectNpcDialogueChoice: (choiceIndex: number) => {
       if (!npcDialogueSession.isActive()) return;
-      if (npcDialogueSession.selectChoice(choiceIndex)) {
+      if (npcDialogueSession.selectChoice(choiceIndex, Date.now())) {
+        persistNpcRelationsIfDirty();
         if (!npcDialogueSession.isActive()) {
           pedestrianManager.endCitizenDialogue(null);
           inputManager.clearAllInputs();
@@ -3524,10 +3554,12 @@ export function startGameEngine(
     },
     resetHomeSaveData: () => {
       homeGarageSystem.resetAllSaveData(buildHomeGarageActionContext());
-      // 5-LOOP1: 所持金・タイムアタック記録・ミッション戦績・アンロック・カスタムペイントも初期化
+      // 5-LOOP1 / 5-NPC3b: 所持金・タイムアタック記録・ミッション戦績・アンロック・カスタムペイント・重要NPC信頼度も初期化
       walletSystem.resetToInitial();
       timeAttackSystem.resetSavedRecords();
       missionLoopSystem.resetProgression(walletSystem.getBalance());
+      npcDialogueSession.resetHistory();
+      npcDialogueSession.resetRelations();
       applySelectedPaintToAllPersonalVehicles();
       refreshTitleSaveSummary();
       emitStatus();

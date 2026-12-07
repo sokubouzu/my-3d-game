@@ -39,6 +39,15 @@ export interface GarageSlotRecord {
   savedAtIso: string;
 }
 
+/** PHASE 5-NPC3b: 重要NPCごとの信頼度・会話記憶レコード */
+export interface NpcRelationRecord {
+  trust: number;
+  talkCount: number;
+  storyStage: number;
+  seenFlags: string[];
+  lastTrustGainAt?: number;
+}
+
 export interface GameSaveDataV1 {
   version: typeof GAME_SAVE_VERSION;
   updatedAtIso: string;
@@ -54,6 +63,8 @@ export interface GameSaveDataV1 {
   };
   /** PHASE 5-LOOP1: 後方互換のミッション戦績・所持金・アンロック・カスタム設定 */
   progression?: MissionProgressRecord;
+  /** PHASE 5-NPC3b: 後方互換の重要NPC信頼度＆会話記憶 */
+  npcRelations?: Record<string, NpcRelationRecord>;
 }
 
 const VALID_TIME_MODES = new Set<string>(['morning', 'day', 'sunset', 'night']);
@@ -173,6 +184,85 @@ function sanitizeProgression(raw: unknown): MissionProgressRecord | undefined {
   };
 }
 
+const SAFE_RELATION_KEY_RE = /^[a-zA-Z0-9_-]{1,48}$/;
+const SAFE_SEEN_FLAG_RE = /^[a-zA-Z0-9_.:-]{1,64}$/;
+const MAX_NPC_RELATION_ENTRIES = 32;
+const MAX_SEEN_FLAGS_PER_NPC = 64;
+const MAX_NPC_TRUST = 100;
+const MAX_NPC_STORY_STAGE = 10;
+
+export function createDefaultNpcRelationRecord(): NpcRelationRecord {
+  return {
+    trust: 0,
+    talkCount: 0,
+    storyStage: 0,
+    seenFlags: [],
+  };
+}
+
+export function sanitizeNpcRelations(
+  raw: unknown,
+): Record<string, NpcRelationRecord> {
+  const result: Record<string, NpcRelationRecord> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return result;
+  }
+  const entries = Object.entries(raw as Record<string, unknown>);
+  let accepted = 0;
+  for (let i = 0; i < entries.length && accepted < MAX_NPC_RELATION_ENTRIES; i += 1) {
+    const [npcId, val] = entries[i];
+    if (!SAFE_RELATION_KEY_RE.test(npcId)) continue;
+    if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+    const rec = val as Record<string, unknown>;
+
+    const trust = Math.min(MAX_NPC_TRUST, sanitizeNonNegativeInt(rec.trust, 0));
+    const talkCount = sanitizeNonNegativeInt(rec.talkCount, 0);
+    const storyStage = Math.min(
+      MAX_NPC_STORY_STAGE,
+      sanitizeNonNegativeInt(rec.storyStage, 0),
+    );
+
+    const seenSet = new Set<string>();
+    if (Array.isArray(rec.seenFlags)) {
+      for (
+        let f = 0;
+        f < rec.seenFlags.length && seenSet.size < MAX_SEEN_FLAGS_PER_NPC;
+        f += 1
+      ) {
+        const flag = rec.seenFlags[f];
+        if (typeof flag === 'string' && SAFE_SEEN_FLAG_RE.test(flag)) {
+          seenSet.add(flag);
+        }
+      }
+    }
+
+    const lastTrustGainAt =
+      typeof rec.lastTrustGainAt === 'number' &&
+      Number.isFinite(rec.lastTrustGainAt) &&
+      rec.lastTrustGainAt > 0
+        ? Math.floor(rec.lastTrustGainAt)
+        : undefined;
+
+    result[npcId] =
+      lastTrustGainAt !== undefined
+        ? {
+            trust,
+            talkCount,
+            storyStage,
+            seenFlags: Array.from(seenSet),
+            lastTrustGainAt,
+          }
+        : {
+            trust,
+            talkCount,
+            storyStage,
+            seenFlags: Array.from(seenSet),
+          };
+    accepted += 1;
+  }
+  return result;
+}
+
 /**
  * 初期セーブデータ（未保存または破損時フォールバック用）を生成する。
  */
@@ -188,6 +278,7 @@ export function createDefaultSaveData(): GameSaveDataV1 {
       activeSlotIndex: null,
     },
     progression: createDefaultProgression(),
+    npcRelations: {},
   };
 }
 
@@ -306,6 +397,7 @@ export function sanitizeSaveData(
   }
 
   const progression = sanitizeProgression(obj.progression);
+  const npcRelations = sanitizeNpcRelations(obj.npcRelations);
 
   return {
     version: GAME_SAVE_VERSION,
@@ -319,6 +411,7 @@ export function sanitizeSaveData(
     },
     coinSummary,
     progression,
+    npcRelations,
   };
 }
 
