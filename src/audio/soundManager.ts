@@ -171,6 +171,8 @@ export class SoundManager {
 
   // 状態管理
   private muted = false;
+  private masterVolume01 = 1.0;
+  private menuDuckMultiplier = 1.0;
   private unlocked = false;
   private unlockChimePlayed = false;
   private lastChimeTimeMs = -1000;
@@ -297,14 +299,11 @@ export class SoundManager {
     const ctx = this.ctx;
     if (!ctx) return false;
 
-    // ミュート状態を確実に反映（ミュート ON 時は音量を 0 に維持）
+    // ミュート状態・マスター音量を確実に反映（ミュート ON 時は音量を 0 に維持）
     if (this.masterGain) {
       const now = ctx.currentTime;
       this.masterGain.gain.cancelScheduledValues(now);
-      this.masterGain.gain.setValueAtTime(
-        this.muted ? 0.0 : MASTER_GAIN_LEVEL,
-        now,
-      );
+      this.masterGain.gain.setValueAtTime(this.getEffectiveMasterGain(), now);
     }
 
     // 2. ctx.state が 'running' 以外（'suspended' / 'interrupted' 等）なら同期的に resume() を発行
@@ -327,7 +326,7 @@ export class SoundManager {
     this.playSilentUnlockBuffer(ctx);
 
     // 4. ミュート OFF かつ初回／明示フィードバック時のみ短い確認チャイム音（440Hz→660Hz）を発音
-    if (!this.muted && (playFeedbackChime || !this.unlockChimePlayed)) {
+    if (!this.muted && this.masterVolume01 > 0.01 && (playFeedbackChime || !this.unlockChimePlayed)) {
       this.playConfirmationChime(ctx, true, playFeedbackChime);
       this.unlockChimePlayed = true;
     }
@@ -346,7 +345,7 @@ export class SoundManager {
       if (this.ctx && this.masterGain) {
         const now = this.ctx.currentTime;
         this.masterGain.gain.cancelScheduledValues(now);
-        this.masterGain.gain.setValueAtTime(MASTER_GAIN_LEVEL, now);
+        this.masterGain.gain.setValueAtTime(this.getEffectiveMasterGain(), now);
       }
       // 確実なアンロック＋短いフィードバック音（440Hz→660Hz）を発音
       this.unlock(wasMuted || !this.unlockChimePlayed);
@@ -365,6 +364,54 @@ export class SoundManager {
 
   public toggleMute(): boolean {
     return this.setMuted(!this.muted);
+  }
+
+  /** PHASE 5-UI1: 設定パネルのマスター音量（0.0〜1.0）を常設 masterGain へ反映（新規ノード生成ゼロ） */
+  public setMasterVolume(volume01: number): void {
+    if (!Number.isFinite(volume01)) return;
+    this.masterVolume01 = Math.max(0, Math.min(1, volume01));
+    this.applyMasterGain();
+  }
+
+  public getMasterVolume(): number {
+    return this.masterVolume01;
+  }
+
+  /**
+   * PHASE 5-UI1: タイトル画面／ポーズ画面／プレイ中の連続音・雨音こもりフィルタをクリーンに制御する。
+   * タイトル復帰やポーズ突入時のエンジン音・サイレン・水道音・車内こもりフィルタの異常残留を防止する。
+   */
+  public setMenuAudioMode(mode: 'title' | 'paused' | 'playing'): void {
+    this.menuDuckMultiplier =
+      mode === 'paused' ? 0.32 : mode === 'title' ? 0.72 : 1.0;
+    this.applyMasterGain();
+
+    if (mode === 'playing') return;
+
+    // 足音トラッカーをリセット
+    this.wasMovingOnFoot = false;
+    this.footstepTimer = 0;
+
+    if (!this.ctx || this.disposed) return;
+    const now = this.ctx.currentTime;
+    // 走行系・サイレン・自宅水道の全常設連続音バスを滑らかに無音化
+    this.engineGain?.gain.setTargetAtTime(0.0001, now, 0.06);
+    this.bikeMasterGain?.gain.setTargetAtTime(0.0001, now, 0.06);
+    this.bikeWindGain?.gain.setTargetAtTime(0.0001, now, 0.06);
+    this.bicycleChainGain?.gain.setTargetAtTime(0.0001, now, 0.05);
+    this.roadGain?.gain.setTargetAtTime(0.0001, now, 0.06);
+    this.skidGain?.gain.setTargetAtTime(0.0001, now, 0.04);
+    this.sirenGain?.gain.setTargetAtTime(0.0001, now, 0.06);
+    this.homeFaucetGain?.gain.setTargetAtTime(0.0001, now, 0.05);
+    this.homeShowerGain?.gain.setTargetAtTime(0.0001, now, 0.05);
+    if (mode === 'paused') {
+      this.fountainGain?.gain.setTargetAtTime(0.0001, now, 0.08);
+    }
+
+    // 車内雨音こもりフィルタの残留を解除（屋外基準へ戻す）
+    if (this.rainInsideVehicle) {
+      this.updateRainAudio(this.rainIntensity, false);
+    }
   }
 
   /**
@@ -3289,10 +3336,15 @@ export class SoundManager {
     this.emitState();
   }
 
+  private getEffectiveMasterGain(): number {
+    if (this.muted) return 0.0;
+    return MASTER_GAIN_LEVEL * this.masterVolume01 * this.menuDuckMultiplier;
+  }
+
   private applyMasterGain(): void {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
-    const target = this.muted ? 0.0 : MASTER_GAIN_LEVEL;
+    const target = this.getEffectiveMasterGain();
     this.masterGain.gain.setTargetAtTime(target, now, 0.025);
   }
 
@@ -3308,7 +3360,7 @@ export class SoundManager {
 
     // マスターゲイン＋軽量コンプレッサー（iPad スピーカーで音割れを防ぎつつ音圧確保）
     const masterGain = ctx.createGain();
-    masterGain.gain.setValueAtTime(this.muted ? 0.0 : MASTER_GAIN_LEVEL, now);
+    masterGain.gain.setValueAtTime(this.getEffectiveMasterGain(), now);
 
     const compressor = ctx.createDynamicsCompressor();
     compressor.threshold.setValueAtTime(-10, now);

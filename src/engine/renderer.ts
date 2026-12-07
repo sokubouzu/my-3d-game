@@ -5,7 +5,7 @@ export interface RendererBundle {
   renderer: THREE.WebGLRenderer;
   isWebGL2: boolean;
   dpr: number;
-  setDpr: (nextDpr: number) => void;
+  setDpr: (nextDpr: number, minDpr?: number, maxDpr?: number) => void;
   resize: (width: number, height: number) => void;
   dispose: () => void;
 }
@@ -39,11 +39,14 @@ export function createWebGL2Renderer(canvas: HTMLCanvasElement): RendererBundle 
 
   let currentDpr = initialDpr;
 
-  const setDpr = (nextDpr: number) => {
-    const clamped = Math.max(
-      RENDER_CONFIG.minDpr,
-      Math.min(RENDER_CONFIG.maxDpr, nextDpr),
-    );
+  const setDpr = (
+    nextDpr: number,
+    minDpr: number = RENDER_CONFIG.minDpr,
+    maxDpr: number = RENDER_CONFIG.maxDpr,
+  ) => {
+    const safeMin = Math.max(0.5, minDpr);
+    const safeMax = Math.max(safeMin, Math.min(2.0, maxDpr));
+    const clamped = Math.max(safeMin, Math.min(safeMax, nextDpr));
     currentDpr = clamped;
     renderer.setPixelRatio(clamped);
     renderer.setSize(window.innerWidth, window.innerHeight, false);

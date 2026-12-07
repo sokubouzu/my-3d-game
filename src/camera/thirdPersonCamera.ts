@@ -41,6 +41,7 @@ export class ThirdPersonCamera {
   private readonly maxPitch: number;
   private readonly targetHeight: number;
   private readonly lookSensitivity: number;
+  private sensitivityMultiplier = 1.0;
   private readonly followSmoothing: number;
   private occlusionRaycast: CameraOcclusionRaycast | null;
 
@@ -56,6 +57,17 @@ export class ThirdPersonCamera {
   private readonly shakeTargetScratch = new THREE.Vector3();
   private initialized = false;
   private manualLookIdleTime = 99;
+
+  // 5-UI1: タイトル専用ライブカメラ＆プレイ開始スムーズ遷移用（すべて事前確保・毎フレーム新規確保ゼロ）
+  private titleOrbitTime = 0;
+  private readonly titleCamPosScratch = new THREE.Vector3();
+  private readonly titleCamTargetScratch = new THREE.Vector3();
+  private readonly transitionFromPos = new THREE.Vector3();
+  private readonly transitionFromTarget = new THREE.Vector3();
+  private readonly transitionBlendPos = new THREE.Vector3();
+  private readonly transitionBlendTarget = new THREE.Vector3();
+  private transitionDurationSec = 0;
+  private transitionElapsedSec = 0;
 
   // 5-B: 衝突・爆発時のカメラ衝撃シェイク
   private shakeIntensity = 0;
@@ -163,18 +175,65 @@ export class ThirdPersonCamera {
     this.applyCameraWithOcclusion(0.016, this.distance, minCamY, 0.75, undefined);
   }
 
+  /** PHASE 5-UI1: 設定パネルのカメラ感度（低/標準/高）を視点回転へ反映 */
+  public setSensitivityMultiplier(multiplier: number): void {
+    if (!Number.isFinite(multiplier)) return;
+    this.sensitivityMultiplier = Math.max(0.25, Math.min(2.5, multiplier));
+  }
+
+  /**
+   * PHASE 5-UI1: タイトル画面専用ライブカメラ（ゼロアロケーション）。
+   * 富士山（北西遠景）・中央大通り・西ニュータウン自宅エリアを一望する高台をゆっくり滑らかに周回・パンする。
+   */
+  public updateTitleLiveCamera(dt: number, focusPosOut?: THREE.Vector3): void {
+    const clampedDt = Math.min(Math.max(dt, 0), 0.05);
+    this.titleOrbitTime += clampedDt;
+    const t = this.titleOrbitTime;
+
+    // 南東高台から北西（自宅エリア・大通り・遠景富士山）を見渡すシネマティック周回
+    const camX = 36 + Math.sin(t * 0.105) * 30;
+    const camY = 23.5 + Math.sin(t * 0.14) * 3.2;
+    const camZ = 56 + Math.cos(t * 0.088) * 18;
+
+    // 左寄せタイトルUIを避けて画面中央〜右寄りに街並みと富士山が映える注視点
+    const targetX = -28 + Math.sin(t * 0.085) * 12;
+    const targetY = 7.2 + Math.cos(t * 0.115) * 1.4;
+    const targetZ = -26 + Math.cos(t * 0.095) * 10;
+
+    this.titleCamPosScratch.set(camX, camY, camZ);
+    this.titleCamTargetScratch.set(targetX, targetY, targetZ);
+
+    this.camera.position.copy(this.titleCamPosScratch);
+    this.camera.lookAt(this.titleCamTargetScratch);
+
+    if (focusPosOut) {
+      focusPosOut.set(-18, 2.0, -14);
+    }
+  }
+
+  /**
+   * PHASE 5-UI1: タイトルカメラから通常のプレイカメラへ滑らかに補間遷移を開始する（ゼロアロケーション）。
+   */
+  public beginTransitionFromTitle(durationSec = 0.85): void {
+    this.transitionFromPos.copy(this.camera.position);
+    this.transitionFromTarget.copy(this.titleCamTargetScratch);
+    this.transitionDurationSec = Math.max(0.15, durationSec);
+    this.transitionElapsedSec = 0;
+  }
+
   /** タッチドラッグ・マウス移動によるカメラ回転を適用 */
   public applyLookDelta(dx: number, dy: number): void {
     if (dx !== 0 || dy !== 0) {
       this.manualLookIdleTime = 0;
     }
+    const effectiveSensitivity = this.lookSensitivity * this.sensitivityMultiplier;
     if (dx !== 0) {
-      this.yaw -= dx * this.lookSensitivity;
+      this.yaw -= dx * effectiveSensitivity;
     }
     if (dy !== 0) {
       this.pitch = Math.max(
         this.minPitch,
-        Math.min(this.maxPitch, this.pitch + dy * this.lookSensitivity),
+        Math.min(this.maxPitch, this.pitch + dy * effectiveSensitivity),
       );
     }
   }
@@ -544,6 +603,31 @@ export class ThirdPersonCamera {
 
       this.camera.position.copy(this.desiredPosition);
       this.camera.lookAt(this.shakeTargetScratch);
+      return;
+    }
+
+    if (this.transitionDurationSec > 0) {
+      this.transitionElapsedSec += dt;
+      const rawT = Math.min(1, this.transitionElapsedSec / this.transitionDurationSec);
+      // easeOutCubic ベースの滑らかなイージング
+      const inv = 1 - rawT;
+      const ease = 1 - inv * inv * inv;
+      this.transitionBlendPos.lerpVectors(
+        this.transitionFromPos,
+        this.desiredPosition,
+        ease,
+      );
+      this.transitionBlendTarget.lerpVectors(
+        this.transitionFromTarget,
+        this.currentTarget,
+        ease,
+      );
+      this.camera.position.copy(this.transitionBlendPos);
+      this.camera.lookAt(this.transitionBlendTarget);
+      if (rawT >= 1) {
+        this.transitionDurationSec = 0;
+        this.transitionElapsedSec = 0;
+      }
       return;
     }
 

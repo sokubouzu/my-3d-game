@@ -50,11 +50,26 @@ import {
   type PlayerHomeHandle,
   type PlayerHomeUpdateResult,
 } from '../world/playerHomeBuilder';
-import type {
-  CustomHornId,
-  CustomPaintId,
-  HomeSpawnPreference,
+import {
+  loadGameSave,
+  type CustomHornId,
+  type CustomPaintId,
+  type HomeSpawnPreference,
 } from '../systems/saveSystem';
+import {
+  CAMERA_SENSITIVITY_SPECS,
+  QUALITY_PRESET_SPECS,
+  loadGameSettings,
+  sanitizeSettings,
+  saveGameSettings,
+  type GameSettingsV1,
+} from '../systems/settingsSystem';
+import {
+  extractTitleSaveSummary,
+  transitionAppScreenMode,
+  type AppScreenMode,
+  type TitleSaveSummary,
+} from '../systems/titleState';
 import { DogSystem } from '../world/dogSystem';
 import {
   WildlifeSystem,
@@ -211,9 +226,21 @@ export interface EngineStatus {
   playground: PlaygroundStatusSnapshot;
   homeGarage: HomeGarageStatusSnapshot;
   missionLoop: MissionLoopStatusSnapshot;
+  /** PHASE 5-UI1: 画面モード・セッション状態・独立設定・タイトルセーブ概要 */
+  appScreenMode: AppScreenMode;
+  hasActiveSession: boolean;
+  settings: GameSettingsV1;
+  titleSaveSummary: TitleSaveSummary;
 }
 
 export interface GameEngineHandle {
+  /** PHASE 5-UI1: タイトル・ポーズ・設定制御 API */
+  startContinueGame: () => void;
+  startNewGame: () => void;
+  openPauseMenu: () => void;
+  resumeFromPause: () => void;
+  returnToTitle: () => void;
+  updateSettings: (patch: Partial<Omit<GameSettingsV1, 'version'>>) => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
   setTouchSprint: (active: boolean) => void;
@@ -602,6 +629,50 @@ export function startGameEngine(
     audioUnlocked = audioState.unlocked;
     emitStatus();
   });
+
+  // PHASE 5-UI1: 起動時はタイトル画面（ライブ都市背景＋シネマティックタイトルカメラ）
+  let appScreenMode: AppScreenMode = 'title';
+  let hasActiveSession = false;
+  let currentSettings: GameSettingsV1 = loadGameSettings();
+  let titleSaveSummary: TitleSaveSummary = extractTitleSaveSummary(loadGameSave());
+
+  const refreshTitleSaveSummary = () => {
+    titleSaveSummary = extractTitleSaveSummary(loadGameSave());
+  };
+
+  const applySettingsToEngine = (
+    next: GameSettingsV1,
+    persist: boolean,
+  ): void => {
+    const prevQuality = currentSettings.qualityPreset;
+    currentSettings = sanitizeSettings(next);
+    if (persist) {
+      saveGameSettings(currentSettings);
+    }
+
+    // 1. 画質プリセット → DPR レンジと即時適用（castShadow は全プリセットで追加 0）
+    const qSpec = QUALITY_PRESET_SPECS[currentSettings.qualityPreset];
+    if (prevQuality !== currentSettings.qualityPreset || !persist) {
+      const targetDpr = Math.min(window.devicePixelRatio || 1, qSpec.defaultDpr);
+      currentDpr = Math.max(qSpec.minDpr, Math.min(qSpec.maxDpr, Number(targetDpr.toFixed(2))));
+      rendererBundle.setDpr(currentDpr, qSpec.minDpr, qSpec.maxDpr);
+    }
+
+    // 2. カメラ感度 → ThirdPersonCamera へ反映
+    const sensSpec = CAMERA_SENSITIVITY_SPECS[currentSettings.cameraSensitivity];
+    tpsCamera.setSensitivityMultiplier(sensSpec.multiplier);
+
+    // 3. オーディオ設定 → 既存常設 masterGain へ反映（新規ノード生成ゼロ）
+    soundManager.setMasterVolume(currentSettings.masterVolume / 100);
+    if (soundManager.isMuted() !== currentSettings.muted) {
+      soundManager.setMuted(currentSettings.muted);
+    }
+    audioMuted = soundManager.isMuted();
+  };
+
+  applySettingsToEngine(currentSettings, false);
+  soundManager.setMenuAudioMode('title');
+  tpsCamera.updateTitleLiveCamera(0, focusPos);
   const playgroundAudioCallbacks: PlaygroundAudioCallbacks = {
     onSwingCreak: (lvl) => soundManager.playSwingCreak(lvl),
     onSwingWhoosh: (lvl) => soundManager.playSwingWhoosh(lvl),
@@ -759,6 +830,10 @@ export function startGameEngine(
         tvLiveCtxScratch.cityRankTitle = m.cityRankTitle;
         return m;
       })(),
+      appScreenMode,
+      hasActiveSession,
+      settings: { ...currentSettings },
+      titleSaveSummary,
     });
   };
 
@@ -1595,7 +1670,11 @@ export function startGameEngine(
           const p = PLAYER_HOME_METRICS.homeFrontSpawnPose;
           playerController.teleportTo(p.x, p.y, p.z, p.yaw);
           playerController.getPosition(playerPos);
-          tpsCamera.snapToTarget(playerPos, p.yaw, p.y);
+          if (appScreenMode === 'playing') {
+            tpsCamera.snapToTarget(playerPos, p.yaw, p.y);
+          } else {
+            tpsCamera.alignBehind(p.yaw);
+          }
         } else if (pref === 'home_bed') {
           const p = PLAYER_HOME_METRICS.homeBedSpawnPose;
           playerController.teleportTo(p.x, p.y, p.z, p.yaw);
@@ -1605,22 +1684,30 @@ export function startGameEngine(
             2.35,
             PLAYER_HOME_METRICS.houseInteriorBounds.ceiling2FY - 0.32,
           );
-          tpsCamera.snapToTarget(playerPos, p.yaw, p.y);
+          if (appScreenMode === 'playing') {
+            tpsCamera.snapToTarget(playerPos, p.yaw, p.y);
+          } else {
+            tpsCamera.alignBehind(p.yaw);
+          }
         } else {
           playerController.getPosition(playerPos);
+          if (appScreenMode === 'playing') {
+            tpsCamera.update(
+              0.016,
+              playerPos,
+              collisionWorld.getGroundHeightAtY(playerPos.x, playerPos.z, playerPos.y),
+            );
+          }
+        }
+      } else {
+        playerController.getPosition(playerPos);
+        if (appScreenMode === 'playing') {
           tpsCamera.update(
             0.016,
             playerPos,
             collisionWorld.getGroundHeightAtY(playerPos.x, playerPos.z, playerPos.y),
           );
         }
-      } else {
-        playerController.getPosition(playerPos);
-        tpsCamera.update(
-          0.016,
-          playerPos,
-          collisionWorld.getGroundHeightAtY(playerPos.x, playerPos.z, playerPos.y),
-        );
       }
       emitStatus();
     })
@@ -1651,9 +1738,81 @@ export function startGameEngine(
 
     const input = inputManager.consumeSnapshot();
     let modeOrPromptChanged = false;
-    const isArrestCinematicActive = arrestCinematic?.isActive() ?? false;
 
-    if (isArrestCinematicActive && arrestCinematic) {
+    // PHASE 5-UI1: ポーズ中は入力ロック＆シミュレーション進行停止、現在の静止シーン描画のみ継続
+    if (appScreenMode === 'paused') {
+      renderer.render(scene, camera);
+      frameCount += 1;
+      const fpsElapsedPaused = now - lastFpsTime;
+      if (fpsElapsedPaused >= 500) {
+        currentFps = Math.round((frameCount * 1000) / fpsElapsedPaused);
+        frameCount = 0;
+        lastFpsTime = now;
+      }
+      if (now - lastHudUpdateTime >= 250) {
+        lastHudUpdateTime = now;
+        emitStatus();
+      }
+      return;
+    }
+
+    const isArrestCinematicActive = arrestCinematic?.isActive() ?? false;
+    const isTitleMode = appScreenMode === 'title';
+
+    if (isTitleMode) {
+      // PHASE 5-UI1: ライブ都市背景＋シネマティックタイトルカメラ（毎フレーム新規確保ゼロ・入力完全ロック）
+      tpsCamera.updateTitleLiveCamera(dt, focusPos);
+      trafficLights.update(dt);
+
+      drivableObstacles.length = 0;
+      for (let i = 0; i < vehicleControllers.length; i += 1) {
+        const vc = vehicleControllers[i];
+        if (vc.isGarageStored()) continue;
+        drivableObstacles.push(vc.getTrafficObstacle());
+      }
+      pedestrianObstacles.length = 0;
+      pedestrianManager.appendPedestrianObstacles(pedestrianObstacles);
+
+      trafficManager.update(
+        dt,
+        null,
+        drivableObstacles,
+        pedestrianObstacles,
+        trafficLights,
+      );
+
+      allVehicleObstacles.length = 0;
+      for (let i = 0; i < drivableObstacles.length; i += 1) {
+        allVehicleObstacles.push(drivableObstacles[i]);
+      }
+      trafficManager.appendVehicleObstacles(allVehicleObstacles);
+
+      const rainAmountTitle = weatherController?.getRainAmount() ?? 0;
+      pedestrianManager.update(
+        dt,
+        null,
+        allVehicleObstacles,
+        trafficLights,
+        0,
+        rainAmountTitle,
+        focusPos,
+        camera,
+        timeOfDayController?.getMode() ?? 'day',
+        timeOfDayController?.getNightFactor() ?? 0,
+        null,
+      );
+      pedestrianStatus.activePoolCount = pedestrianManager.getStatus().activePoolCount;
+
+      if (wildlifeSystem) {
+        wildlifeSystem.update(
+          dt,
+          focusPos,
+          0,
+          false,
+          timeOfDayController?.getMode() ?? 'day',
+        );
+      }
+    } else if (isArrestCinematicActive && arrestCinematic) {
       // 5-C2: 逮捕・連行シネマティック中（入力ロック・AI交通＆爆発＆タイムアタック安全停止）
       vehicleAudioFrame.isDriving = false;
       vehicleAudioFrame.speedKmh = 0;
@@ -2759,13 +2918,14 @@ export function startGameEngine(
       // 5-F3a: 地面の水たまり（広がり・乾燥・鏡面反射・GPU雨粒波紋・水しぶき更新）
       rainPuddles.update(dt, currentRainAmount, nightFactor, sunsetFactor);
       const isClosedCar =
+        !isTitleMode &&
         controlMode === 'vehicle' &&
         activeVehicle !== null &&
         !isTwoWheeledVehicle(activeVehicle.getType());
       // 5-WTH1: 雨強度（小雨/本降り連続遷移）＆車内こもりフィルタ連動の雨音更新
       soundManager.updateRainAudio(currentRainAmount, isClosedCar);
       // 5-F3a: プレイヤー濡れ表現（屋外/二輪雨天で濡れ上昇、晴/曇/霧・屋根下・四輪車内で乾燥＋しずく）
-      if (playerWetnessController) {
+      if (playerWetnessController && !isTitleMode) {
         const isPlayerVisible =
           controlMode === 'foot' ||
           (controlMode === 'vehicle' &&
@@ -2810,6 +2970,7 @@ export function startGameEngine(
       }
 
       if (
+        !isTitleMode &&
         !isArrestCinematicActive &&
         controlMode === 'vehicle' &&
         activeVehicle &&
@@ -2878,22 +3039,23 @@ export function startGameEngine(
       frameCount = 0;
       lastFpsTime = now;
 
-      // M1 iPad Air 最適化: 負荷に応じた動的 DPR 調整 (0.75〜1.25、標準 1.0)
+      // M1 iPad Air 最適化: 選択中の画質プリセット範囲内で負荷に応じた動的 DPR 調整
       if (now - lastDprAdjustTime >= 2500 && currentFps > 0) {
+        const qSpec = QUALITY_PRESET_SPECS[currentSettings.qualityPreset];
         const nativeCap = Math.min(
           window.devicePixelRatio || 1,
-          RENDER_CONFIG.maxDpr,
+          qSpec.maxDpr,
         );
-        if (currentFps < RENDER_CONFIG.targetFps - 2 && currentDpr > RENDER_CONFIG.minDpr) {
-          currentDpr = Math.max(RENDER_CONFIG.minDpr, Number((currentDpr - 0.1).toFixed(2)));
-          rendererBundle.setDpr(currentDpr);
+        if (currentFps < RENDER_CONFIG.targetFps - 2 && currentDpr > qSpec.minDpr) {
+          currentDpr = Math.max(qSpec.minDpr, Number((currentDpr - 0.1).toFixed(2)));
+          rendererBundle.setDpr(currentDpr, qSpec.minDpr, qSpec.maxDpr);
           lastDprAdjustTime = now;
         } else if (
           currentFps >= RENDER_CONFIG.idealFps - 4 &&
           currentDpr < nativeCap
         ) {
           currentDpr = Math.min(nativeCap, Number((currentDpr + 0.05).toFixed(2)));
-          rendererBundle.setDpr(currentDpr);
+          rendererBundle.setDpr(currentDpr, qSpec.minDpr, qSpec.maxDpr);
           lastDprAdjustTime = now;
         }
       }
@@ -2973,6 +3135,120 @@ export function startGameEngine(
   };
 
   return {
+    startContinueGame: () => {
+      // iPadOS / iOS WebKit 向けにユーザー操作同期コールバック内で Web Audio を安全解放
+      soundManager.unlock(false);
+      appScreenMode = transitionAppScreenMode(appScreenMode, 'continue_game');
+      hasActiveSession = true;
+      inputManager.clearAllInputs();
+      tpsCamera.beginTransitionFromTitle(0.85);
+      soundManager.setMenuAudioMode('playing');
+      lastFrameTime = performance.now();
+      emitStatus();
+    },
+    startNewGame: () => {
+      soundManager.unlock(false);
+      // 既存セーブ（my3dgame.save.v1）のみを初期化し、独立設定（my3dgame.settings.v1）は完全維持
+      homeGarageSystem.resetAllSaveData(buildHomeGarageActionContext());
+      walletSystem.resetToInitial();
+      timeAttackSystem.resetSavedRecords();
+      missionLoopSystem.resetProgression(walletSystem.getBalance());
+      applySelectedPaintToAllPersonalVehicles();
+      coinSystem.respawnAll();
+
+      // プレイ中セッション状態をクリーンリセット
+      missionLoopSystem.abortActiveMission(true);
+      missionLoopSystem.closeModal();
+      homeGarageSystem.closeModal();
+      if (playgroundPlaySystem.isPlaying()) {
+        playgroundPlaySystem.forceExit(playerController, collisionWorld);
+      }
+      if (streetLifeSystem.isSittingOnBench()) {
+        standUpFromBench();
+      }
+      policeSystem?.completeArrestResolution();
+
+      if (controlMode === 'vehicle' && activeVehicle) {
+        const wasTwoWheeled = isTwoWheeledVehicle(activeVehicle.getType());
+        activeVehicle.setDriverActive(false);
+        activeVehicle = null;
+        if (playerController) {
+          if (wasTwoWheeled) {
+            playerController.exitBikeRide(scene, 0, 0, 0, 0);
+          } else {
+            playerController.setVisible(true);
+          }
+        }
+        controlMode = 'foot';
+        canEnterVehicle = false;
+        canExitVehicle = false;
+        nearbyVehicle = null;
+      }
+
+      if (playerController) {
+        const startY = Math.max(0, collisionWorld.getGroundHeight(0, 0));
+        playerController.teleportTo(0, startY, 0, 0);
+        playerController.setVisible(true);
+        playerController.getPosition(playerPos);
+        focusPos.copy(playerPos);
+        tpsCamera.setIndoorConstraint(false);
+        tpsCamera.alignBehind(0);
+      }
+
+      timeOfDayController?.setModeImmediate('day');
+      weatherController?.setModeImmediate('sunny');
+      soundManager.updateRainAudio(0, false);
+
+      refreshTitleSaveSummary();
+      appScreenMode = transitionAppScreenMode(appScreenMode, 'new_game');
+      hasActiveSession = true;
+      inputManager.clearAllInputs();
+      tpsCamera.beginTransitionFromTitle(0.85);
+      soundManager.setMenuAudioMode('playing');
+      lastFrameTime = performance.now();
+      emitStatus();
+    },
+    openPauseMenu: () => {
+      if (arrestCinematic?.isActive()) return;
+      if (appScreenMode !== 'playing') return;
+      homeGarageSystem.closeModal();
+      missionLoopSystem.closeModal();
+      appScreenMode = transitionAppScreenMode(appScreenMode, 'open_pause');
+      inputManager.clearAllInputs();
+      soundManager.setMenuAudioMode('paused');
+      emitStatus();
+    },
+    resumeFromPause: () => {
+      if (appScreenMode !== 'paused') return;
+      appScreenMode = transitionAppScreenMode(appScreenMode, 'resume_game');
+      inputManager.clearAllInputs();
+      soundManager.setMenuAudioMode('playing');
+      lastFrameTime = performance.now();
+      emitStatus();
+    },
+    returnToTitle: () => {
+      if (arrestCinematic?.isActive()) return;
+      homeGarageSystem.closeModal();
+      missionLoopSystem.closeModal();
+      appScreenMode = transitionAppScreenMode(appScreenMode, 'return_to_title');
+      inputManager.clearAllInputs();
+      soundManager.setMenuAudioMode('title');
+      refreshTitleSaveSummary();
+      tpsCamera.updateTitleLiveCamera(0, focusPos);
+      lastFrameTime = performance.now();
+      emitStatus();
+    },
+    updateSettings: (patch: Partial<Omit<GameSettingsV1, 'version'>>) => {
+      applySettingsToEngine(
+        {
+          ...currentSettings,
+          ...patch,
+          version: 1,
+        },
+        true,
+      );
+      emitStatus();
+    },
     setTouchMove: (x: number, y: number) => {
       inputManager.setTouchMove(x, y);
     },
@@ -3038,6 +3314,7 @@ export function startGameEngine(
         coinSystem.getStatus().totalCollected,
         () => soundManager.playSaveChime(),
       );
+      refreshTitleSaveSummary();
       emitStatus();
     },
     setHomeSpawnPreference: (pref: HomeSpawnPreference) => {
@@ -3047,6 +3324,7 @@ export function startGameEngine(
         weatherController?.getMode() ?? 'sunny',
         coinSystem.getStatus().totalCollected,
       );
+      refreshTitleSaveSummary();
       emitStatus();
     },
     resetHomeSaveData: () => {
@@ -3056,6 +3334,7 @@ export function startGameEngine(
       timeAttackSystem.resetSavedRecords();
       missionLoopSystem.resetProgression(walletSystem.getBalance());
       applySelectedPaintToAllPersonalVehicles();
+      refreshTitleSaveSummary();
       emitStatus();
     },
     storeGarageVehicleInSlot: (slotIndex: number | null) => {
@@ -3387,7 +3666,16 @@ export function startGameEngine(
     unlockAudio: () => {
       soundManager.unlock();
     },
-    toggleAudioMute: () => soundManager.toggleMute(),
+    toggleAudioMute: () => {
+      const nextMuted = soundManager.toggleMute();
+      currentSettings = sanitizeSettings({
+        ...currentSettings,
+        muted: nextMuted,
+      });
+      saveGameSettings(currentSettings);
+      emitStatus();
+      return nextMuted;
+    },
     dispose: () => {
       isDisposed = true;
       cancelAnimationFrame(rafId);

@@ -1,8 +1,18 @@
 {
-  "schemaVersion": "1.41.0",
-  "taskId": "5-HOME3",
+  "schemaVersion": "1.42.0",
+  "taskId": "5-UI1",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
+    "titleMenuUi5Ui1": {
+      "newExternalAssetsAdded": 0,
+      "externalFontCdnUsed": false,
+      "additionalVramMb": 0,
+      "castShadowAdded": 0,
+      "perFrameAllocations": 0,
+      "settingsStorageKey": "my3dgame.settings.v1",
+      "saveStorageKeyBackwardCompatible": "my3dgame.save.v1",
+      "note": "タイトル画面・設定・操作ガイド・ポーズ導線（すべてシステムフォント＋CSS＋既存3D都市ライブ背景で構築、外部アセット追加ゼロ）"
+    },
     "playerHomeLuxury5Home3": {
       "glbPath": "public/assets/buildings/player_home_luxury_v3.glb",
       "movedFromStaging": "assets_staging/player_home_luxury_v3.glb",

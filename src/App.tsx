@@ -13,14 +13,23 @@ import {
 import { WANTED_LEVEL_LABELS } from './police';
 import { DebugHud } from './ui/DebugHud';
 import { HomeGarageModal } from './ui/HomeGarageModal';
+import { HowToPlayModal } from './ui/HowToPlayModal';
 import { MissionLoopModal } from './ui/MissionLoopModal';
 import { Minimap, type MinimapSnapshot } from './ui/Minimap';
+import { PauseMenuModal } from './ui/PauseMenuModal';
+import { SettingsModal } from './ui/SettingsModal';
+import { TitleScreen } from './ui/TitleScreen';
 import { TouchControls } from './ui/TouchControls';
 import type {
   CustomHornId,
   CustomPaintId,
   HomeSpawnPreference,
 } from './systems/saveSystem';
+import {
+  createDefaultSettings,
+  type GameSettingsV1,
+} from './systems/settingsSystem';
+import { createEmptyTitleSaveSummary } from './systems/titleState';
 import { TIME_OF_DAY_LABELS, type TimeOfDayMode } from './world/timeOfDay';
 import { WEATHER_LABELS } from './world/weather';
 
@@ -224,12 +233,19 @@ const INITIAL_STATUS: EngineStatus = {
     toastSubText: null,
     toastTone: 'mission',
   },
+  appScreenMode: 'title',
+  hasActiveSession: false,
+  settings: createDefaultSettings(),
+  titleSaveSummary: createEmptyTitleSaveSummary(),
 };
 
 export function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GameEngineHandle | null>(null);
   const [status, setStatus] = useState<EngineStatus>(INITIAL_STATUS);
+  const [activeSubModal, setActiveSubModal] = useState<
+    'none' | 'settings' | 'guide'
+  >('none');
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -422,14 +438,78 @@ export function App() {
     engineRef.current?.callMyGarageCar();
   }, []);
 
+  // PHASE 5-UI1: タイトル・ポーズ・設定・操作ガイド制御
+  const handleStartContinue = useCallback(() => {
+    setActiveSubModal('none');
+    engineRef.current?.startContinueGame();
+  }, []);
+  const handleStartNewGame = useCallback(() => {
+    setActiveSubModal('none');
+    engineRef.current?.startNewGame();
+  }, []);
+  const handleOpenPauseMenu = useCallback(() => {
+    setActiveSubModal('none');
+    engineRef.current?.openPauseMenu();
+  }, []);
+  const handleResumeFromPause = useCallback(() => {
+    setActiveSubModal('none');
+    engineRef.current?.resumeFromPause();
+  }, []);
+  const handleReturnToTitle = useCallback(() => {
+    setActiveSubModal('none');
+    engineRef.current?.returnToTitle();
+  }, []);
+  const handleUpdateSettings = useCallback(
+    (patch: Partial<Omit<GameSettingsV1, 'version'>>) => {
+      engineRef.current?.updateSettings(patch);
+    },
+    [],
+  );
+  const handleOpenSettings = useCallback(() => {
+    setActiveSubModal('settings');
+  }, []);
+  const handleOpenGuide = useCallback(() => {
+    setActiveSubModal('guide');
+  }, []);
+  const handleCloseSubModal = useCallback(() => {
+    setActiveSubModal('none');
+  }, []);
+
   const arrestCinematic = status.arrestCinematic;
   const isCinematicActive = arrestCinematic.active;
   const canSkipArrestResult = arrestCinematic.canSkipResult;
   const homeModalOpen = status.homeGarage.activeModal !== 'none';
+  const missionModalOpen = status.missionLoop.modalOpen;
+  const isTitleScreen = status.appScreenMode === 'title';
+  const isPausedScreen = status.appScreenMode === 'paused';
+  const isPlayingScreen = status.appScreenMode === 'playing';
+  const showGameplayHud = isPlayingScreen && !isCinematicActive;
 
-  // 5-LOOP1: PC の J キーでミッションメニュー開閉（連打リピート・テキスト入力中・連行演出中・自宅モーダル中は無視）
+  // 5-UI1: プレイ中の Esc キーでポーズメニューを開く（自宅/ミッションモーダル表示中は先にそちらを閉じる）
   useEffect(() => {
-    if (isCinematicActive || homeModalOpen) return;
+    if (!isPlayingScreen || isCinematicActive) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Escape' || e.repeat) return;
+      e.preventDefault();
+      if (homeModalOpen) {
+        engineRef.current?.closeHomeGarageModal();
+        return;
+      }
+      if (missionModalOpen) {
+        engineRef.current?.closeMissionModal();
+        return;
+      }
+      engineRef.current?.openPauseMenu();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isPlayingScreen, isCinematicActive, homeModalOpen, missionModalOpen]);
+
+  // 5-LOOP1: PC の J キーでミッションメニュー開閉（プレイ中のみ・連打リピート・入力中・連行演出中・自宅モーダル中は無視）
+  useEffect(() => {
+    if (!isPlayingScreen || isCinematicActive || homeModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'KeyJ' || e.repeat) return;
       const target = e.target as HTMLElement | null;
@@ -448,7 +528,7 @@ export function App() {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isCinematicActive, homeModalOpen]);
+  }, [isPlayingScreen, isCinematicActive, homeModalOpen]);
 
   // 5-C2: 罰金リザルト表示中は PC の Space / Enter でも即座に街復帰できる
   useEffect(() => {
@@ -532,7 +612,7 @@ export function App() {
           aria-hidden="true"
         />
       )}
-      {!isCinematicActive && (
+      {showGameplayHud && (
         <>
           <TouchControls
         controlMode={status.controlMode}
@@ -568,6 +648,31 @@ export function App() {
         onHorn={handleHorn}
       />
       <DebugHud status={status} />
+      {/* 5-UI1: プレイ画面の邪魔にならない控えめなポーズメニューボタン（PC: Esc キー対応） */}
+      <button
+        type="button"
+        className="pause-menu-trigger-btn"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={handleOpenPauseMenu}
+        aria-label="ポーズメニューを開く"
+        title="メニューを開く（Esc）"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.3"
+          strokeLinecap="round"
+          aria-hidden="true"
+        >
+          <line x1="4" y1="7" x2="20" y2="7" />
+          <line x1="4" y1="12" x2="20" y2="12" />
+          <line x1="4" y1="17" x2="20" y2="17" />
+        </svg>
+        <span>MENU</span>
+      </button>
 
       {/* 5-B: 車両発火カウントダウン緊急警告バナー / 爆発＆自動リスポーン通知トースト */}
       {isVehicleBurning ? (
@@ -1361,7 +1466,7 @@ export function App() {
         </>
       )}
       {/* 5-HOME1 / 5-LOOP1: ベッド休憩・セーブ＆マイガレージ管理モーダル */}
-      {!isCinematicActive && (
+      {showGameplayHud && (
         <HomeGarageModal
           homeGarage={status.homeGarage}
           currentTimeOfDay={status.timeOfDay}
@@ -1379,7 +1484,7 @@ export function App() {
         />
       )}
       {/* 5-LOOP1: 統合ミッション受注・アンロック＆特典・戦績＆シティランクモーダル */}
-      {!isCinematicActive && (
+      {showGameplayHud && (
         <MissionLoopModal
           mission={status.missionLoop}
           timeAttack={status.timeAttack}
@@ -1403,15 +1508,49 @@ export function App() {
         />
       )}
       {/* 5-HOME1: ベッド休憩時の軽量CSS暗転フェード */}
-      {status.homeGarage.restFadeOpacity > 0.005 && (
+      {showGameplayHud && status.homeGarage.restFadeOpacity > 0.005 && (
         <div
           className="home-rest-fade-overlay"
           style={{ opacity: status.homeGarage.restFadeOpacity }}
           aria-hidden="true"
         />
       )}
+      {/* 5-UI1: ライブ都市背景＋シネマティックタイトル画面 */}
+      {isTitleScreen && (
+        <TitleScreen
+          saveSummary={status.titleSaveSummary}
+          hasActiveSession={status.hasActiveSession}
+          subModalOpen={activeSubModal !== 'none'}
+          onContinue={handleStartContinue}
+          onNewGame={handleStartNewGame}
+          onOpenSettings={handleOpenSettings}
+          onOpenGuide={handleOpenGuide}
+        />
+      )}
+      {/* 5-UI1: ポーズメニューモーダル */}
+      <PauseMenuModal
+        open={isPausedScreen}
+        subModalOpen={activeSubModal !== 'none'}
+        onResume={handleResumeFromPause}
+        onOpenSettings={handleOpenSettings}
+        onOpenGuide={handleOpenGuide}
+        onReturnToTitle={handleReturnToTitle}
+      />
+      {/* 5-UI1: タイトル／ポーズ共通 設定モーダル */}
+      <SettingsModal
+        open={activeSubModal === 'settings'}
+        settings={status.settings}
+        currentDpr={status.dpr}
+        onUpdateSettings={handleUpdateSettings}
+        onClose={handleCloseSubModal}
+      />
+      {/* 5-UI1: タイトル／ポーズ共通 操作ガイドモーダル */}
+      <HowToPlayModal
+        open={activeSubModal === 'guide'}
+        onClose={handleCloseSubModal}
+      />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-HOME3
+        BUILD: 5-UI1
       </div>
     </div>
   );
