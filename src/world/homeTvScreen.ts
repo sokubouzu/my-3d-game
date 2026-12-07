@@ -88,7 +88,6 @@ const NEWS_HEADLINES: readonly string[] = [
  * - GLB の TV_Screen_Dynamic 頂点 UV（v=0 が上端、u=0 が視聴者左端）に合わせて flipY = false を適用。
  */
 export class HomeTvScreenController {
-  private readonly canvas: HTMLCanvasElement | null;
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly texture: THREE.CanvasTexture | null;
   private screenMat: THREE.MeshStandardMaterial | null = null;
@@ -102,7 +101,6 @@ export class HomeTvScreenController {
       const canvas = document.createElement('canvas');
       canvas.width = TV_WIDTH;
       canvas.height = TV_HEIGHT;
-      this.canvas = canvas;
       this.ctx = canvas.getContext('2d');
       const tex = new THREE.CanvasTexture(canvas);
       // TV_Screen_Dynamic は glTF 標準 UV（v=0 が画面上端・u=0 が視聴者左端）のため flipY=false
@@ -114,7 +112,6 @@ export class HomeTvScreenController {
       tex.anisotropy = Math.min(4, Math.max(1, maxAnisotropy));
       this.texture = tex;
     } else {
-      this.canvas = null;
       this.ctx = null;
       this.texture = null;
     }
