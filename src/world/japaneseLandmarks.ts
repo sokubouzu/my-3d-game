@@ -1,12 +1,32 @@
 import * as THREE from 'three';
 import { getGltfLoader } from '../engine/loaders';
-import { CITY_METRICS, type CollisionWorld } from './collisionWorld';
+import {
+  CITY_METRICS,
+  type CollisionWorld,
+  type WalkableSlopeAxis,
+} from './collisionWorld';
 import { mergeSimpleGeometries } from './infraGeometry';
+import {
+  KONBINI_NORTH_COLLIDERS,
+  KONBINI_NORTH_DOOR_SPEC,
+  KONBINI_NORTH_ID,
+  KONBINI_NORTH_METRICS,
+  KONBINI_NORTH_SURFACES,
+  KONBINI_NORTH_TRANSFORM,
+  classifyKonbiniNorthMesh,
+  createKonbiniNorthRuntimeState,
+  isKonbiniNorthGlassPaneMeshName,
+  resetKonbiniNorthRuntimeState,
+  stepKonbiniNorthState,
+  type KonbiniNorthUpdateResult,
+} from './konbiniNorthConfig';
 import {
   isSharedPbrTexture,
   type SharedPbrTexturePack,
 } from './sharedPbrTextures';
 import type { WeatherLightingModifier } from './weather';
+
+export { KONBINI_NORTH_METRICS, type KonbiniNorthUpdateResult };
 
 export interface JapaneseLandmarkMinimapRect {
   readonly minX: number;
@@ -30,6 +50,22 @@ export interface JapaneseLandmarksHandle {
     nightFactor: number,
     weatherMod: WeatherLightingModifier | null,
   ) => void;
+  /** PHASE 5-KONBINI1: 北通りコンビニの28m内装カリング・自動ドア開閉・入店ゾーン＆チャイム判定（ゼロアロケーション） */
+  updateKonbiniNorth: (
+    dt: number,
+    nowMs: number,
+    playerX: number,
+    playerZ: number,
+    isOnFoot: boolean,
+    actorX: number,
+    actorZ: number,
+    cameraX: number,
+    cameraZ: number,
+    allowTriggers: boolean,
+    out: KonbiniNorthUpdateResult,
+  ) => void;
+  /** PHASE 5-KONBINI1: タイトル復帰・ニューゲーム・車両乗車時に店内状態とドアを即時リセット */
+  resetKonbiniNorthState: (out?: KonbiniNorthUpdateResult) => void;
   getMinimapBuildings: () => readonly JapaneseLandmarkMinimapRect[];
   dispose: () => void;
 }
@@ -362,6 +398,7 @@ function registerColliderViaObjectMatrix(
   maxZ: number,
   minY: number,
   maxY: number,
+  vehicleOnly = false,
 ): void {
   refObject.updateMatrixWorld(true);
   const rcx = (minX + maxX) * 0.5;
@@ -378,12 +415,78 @@ function registerColliderViaObjectMatrix(
   refObject.localToWorld(pZ0);
   refObject.localToWorld(pZ1);
 
-  const width = Math.max(0.28, Math.hypot(pX1.x - pX0.x, pX1.z - pX0.z));
-  const depth = Math.max(0.28, Math.hypot(pZ1.x - pZ0.x, pZ1.z - pZ0.z));
+  const width = Math.max(0.2, Math.hypot(pX1.x - pX0.x, pX1.z - pX0.z));
+  const depth = Math.max(0.2, Math.hypot(pZ1.x - pZ0.x, pZ1.z - pZ0.z));
   const yaw = Math.atan2(pZ1.x - pZ0.x, pZ1.z - pZ0.z);
 
-  collisionWorld.upsertCollider(id, pC.x, pC.z, width, depth, yaw, minY, maxY);
-  colliderIds.push(id);
+  collisionWorld.upsertCollider(
+    id,
+    pC.x,
+    pC.z,
+    width,
+    depth,
+    yaw,
+    minY,
+    maxY,
+    vehicleOnly,
+  );
+  if (!colliderIds.includes(id)) {
+    colliderIds.push(id);
+  }
+}
+
+/**
+ * PHASE 5-KONBINI1: 実 Object3D の updateMatrixWorld(true) + localToWorld 基準で
+ * 軽量歩行可能サーフェスをワールド座標へ登録する（手動回転式禁止）。
+ */
+function registerWalkableSurfaceViaObjectMatrix(
+  collisionWorld: CollisionWorld,
+  surfaceIds: string[],
+  id: string,
+  refObject: THREE.Object3D,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+  slopeAxis: WalkableSlopeAxis,
+  startLocalY: number,
+  endLocalY: number,
+  allowVehicle: boolean,
+): void {
+  refObject.updateMatrixWorld(true);
+  const rcx = (minX + maxX) * 0.5;
+  const rcz = (minZ + maxZ) * 0.5;
+  const pC = new THREE.Vector3(rcx, 0, rcz);
+  const pX0 = new THREE.Vector3(minX, 0, rcz);
+  const pX1 = new THREE.Vector3(maxX, 0, rcz);
+  const pZ0 = new THREE.Vector3(rcx, startLocalY, minZ);
+  const pZ1 = new THREE.Vector3(rcx, endLocalY, maxZ);
+
+  refObject.localToWorld(pC);
+  refObject.localToWorld(pX0);
+  refObject.localToWorld(pX1);
+  refObject.localToWorld(pZ0);
+  refObject.localToWorld(pZ1);
+
+  const width = Math.max(0.1, Math.hypot(pX1.x - pX0.x, pX1.z - pX0.z));
+  const depth = Math.max(0.1, Math.hypot(pZ1.x - pZ0.x, pZ1.z - pZ0.z));
+  const yaw = Math.atan2(pZ1.x - pZ0.x, pZ1.z - pZ0.z);
+
+  collisionWorld.upsertWalkableSurface(
+    id,
+    pC.x,
+    pC.z,
+    width,
+    depth,
+    yaw,
+    slopeAxis,
+    pZ0.y,
+    pZ1.y,
+    allowVehicle,
+  );
+  if (!surfaceIds.includes(id)) {
+    surfaceIds.push(id);
+  }
 }
 
 /**
@@ -452,12 +555,66 @@ export function buildJapaneseLandmarks(
   let currentNightFactor = 0;
 
   const colliderIds: string[] = [];
+  const surfaceIds: string[] = [];
   const ownedGeometries: THREE.BufferGeometry[] = [];
   const ownedMaterials: THREE.Material[] = [];
   const ownedTextures: THREE.Texture[] = [];
   const ownedInstancedMeshes: THREE.InstancedMesh[] = [];
   const loadedTemplates: THREE.Object3D[] = [];
   const trackedEmissives: TrackedEmissiveMat[] = [];
+
+  // PHASE 5-KONBINI1: 北通りコンビニ（旗艦店）ランタイム参照（毎フレーム新規確保ゼロ）
+  const konbiniNorthState = createKonbiniNorthRuntimeState();
+  let konbiniNorthInteriorGroup: THREE.Group | null = null;
+  let konbiniNorthDoorLeftGroup: THREE.Group | null = null;
+  let konbiniNorthDoorRightGroup: THREE.Group | null = null;
+  let konbiniNorthInteriorLight: THREE.PointLight | null = null;
+
+  const syncKonbiniNorthLightIntensity = (): void => {
+    if (!konbiniNorthInteriorLight) return;
+    konbiniNorthInteriorLight.intensity = konbiniNorthState.interiorVisible
+      ? 1.35 + currentNightFactor * 1.45
+      : 0;
+  };
+
+  const registerKonbiniNorthPhysics = (
+    refObject: THREE.Object3D,
+    baseY: number,
+  ): void => {
+    for (let i = 0; i < KONBINI_NORTH_COLLIDERS.length; i += 1) {
+      const def = KONBINI_NORTH_COLLIDERS[i];
+      registerColliderViaObjectMatrix(
+        collisionWorld,
+        colliderIds,
+        `${KONBINI_NORTH_ID}__${def.suffix}`,
+        refObject,
+        def.minX,
+        def.maxX,
+        def.minZ,
+        def.maxZ,
+        baseY + def.minLocalY,
+        baseY + def.maxLocalY,
+        def.vehicleOnly === true,
+      );
+    }
+    for (let i = 0; i < KONBINI_NORTH_SURFACES.length; i += 1) {
+      const surf = KONBINI_NORTH_SURFACES[i];
+      registerWalkableSurfaceViaObjectMatrix(
+        collisionWorld,
+        surfaceIds,
+        `${KONBINI_NORTH_ID}__surf_${surf.suffix}`,
+        refObject,
+        surf.minX,
+        surf.maxX,
+        surf.minZ,
+        surf.maxZ,
+        surf.slopeAxis,
+        surf.startLocalY,
+        surf.endLocalY,
+        surf.allowVehicle,
+      );
+    }
+  };
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     ownedGeometries.push(g);
@@ -591,21 +748,26 @@ export function buildJapaneseLandmarks(
   // =========================================================================
   const tempRef = new THREE.Object3D();
   for (const k of KONBINI_PLACEMENTS) {
-    tempRef.position.set(k.x, 0, k.z);
+    tempRef.position.set(k.x, k.baseY, k.z);
     tempRef.rotation.set(0, k.yaw, 0);
     tempRef.scale.set(1, 1, 1);
-    registerColliderViaObjectMatrix(
-      collisionWorld,
-      colliderIds,
-      `${k.id}__body`,
-      tempRef,
-      -4.3,
-      4.3,
-      -8.85,
-      8.85,
-      k.baseY,
-      k.baseY + 3.5,
-    );
+    if (k.id === KONBINI_NORTH_ID) {
+      // PHASE 5-KONBINI1: 北通りコンビニは最初から外壁分割＋什器OBB＆店内歩行サーフェスを登録
+      registerKonbiniNorthPhysics(tempRef, k.baseY);
+    } else {
+      registerColliderViaObjectMatrix(
+        collisionWorld,
+        colliderIds,
+        `${k.id}__body`,
+        tempRef,
+        -4.3,
+        4.3,
+        -8.85,
+        8.85,
+        k.baseY,
+        k.baseY + 3.5,
+      );
+    }
   }
   for (const s of STAND_PLACEMENTS) {
     tempRef.position.set(s.x, 0, s.z);
@@ -857,7 +1019,10 @@ export function buildJapaneseLandmarks(
   };
 
   // =========================================================================
-  // 4. コンビニ（convenience_store.glb — 348ノード→マテリアル別静的結合 InstancedMesh 共有）
+  // 4. コンビニ（convenience_store.glb）
+  //    - 南通り（city2_konbini_south）: 従来どおり外観専用・scale 0.78・1枚OBBを完全保護
+  //    - 北通り（city2_konbini_north / PHASE 5-KONBINI1）:
+  //      外観常時表示＋店内什器28m距離カリング＋実GLB自動ドア分離スライド＋透過店舗ガラス＋分割OBB＆歩行サーフェス
   // =========================================================================
   const loadConvenienceStores = async (): Promise<void> => {
     try {
@@ -879,18 +1044,10 @@ export function buildJapaneseLandmarks(
       rawBox.getSize(rawSize);
       if (rawSize.y < 1e-4) return;
 
-      // 建物本体外壁: raw X[-8.40..2.60] (11.0m), Z[-28.20..-5.50] (22.7m), Y[0..4.40]
-      // 前面エプロン Z[-5.50..0.00] は非衝突（駐車・徒歩アプローチ開放）
-      const scale = 0.78; // 実高 3.43m / 幅 8.58m / 建物奥行 17.71m
-      const coreCenterX = -2.9;
-      const coreCenterZ = -16.85;
-      const normMatrix = new THREE.Matrix4().compose(
-        new THREE.Vector3(-coreCenterX * scale, -rawBox.min.y * scale, -coreCenterZ * scale),
-        new THREE.Quaternion(),
-        new THREE.Vector3(scale, scale, scale),
-      );
+      const coreCenterX = KONBINI_NORTH_TRANSFORM.coreCenterX; // -2.9
+      const coreCenterZ = KONBINI_NORTH_TRANSFORM.coreCenterZ; // -16.85
 
-      // 夜間発光対象（看板帯 MaterialView18_6・正面店舗ガラス/店内照明）を登録
+      // 夜間・店内発光対象（看板帯 MaterialView18_6・店内蛍光灯 MaterialView18_8・飲料ケース MaterialView18_12）を登録
       const seenNightMats = new Set<THREE.Material>();
       template.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh)) return;
@@ -902,79 +1059,284 @@ export function buildJapaneseLandmarks(
             trackedEmissives.push({
               mat,
               color: WARM_KONBINI_GLOW,
-              dayIntensity: 0.04,
-              nightIntensity: 0.92,
+              dayIntensity: 0.06,
+              nightIntensity: 0.94,
             });
-          } else if (mat.name === 'MaterialView18_8' || mat.name === 'MaterialView18_12') {
+          } else if (mat.name === 'MaterialView18_8') {
+            // 24時間コンビニの天井蛍光灯パネル（昼も穏やかに点灯・夜間は明るく売場を演出）
             trackedEmissives.push({
               mat,
               color: WARM_KONBINI_GLOW,
-              dayIntensity: 0.0,
-              nightIntensity: 0.65,
+              dayIntensity: 0.42,
+              nightIntensity: 1.05,
+            });
+          } else if (mat.name === 'MaterialView18_12') {
+            // 店内飲料冷蔵ケース発光
+            trackedEmissives.push({
+              mat,
+              color: WARM_KONBINI_GLOW,
+              dayIntensity: 0.22,
+              nightIntensity: 0.78,
             });
           }
         }
       });
       applyEmissives(currentNightFactor);
 
-      const mergedBuckets = bakeAndMergeByMaterial(template, normMatrix);
       const konbiniGroup = new THREE.Group();
       konbiniGroup.name = 'City2ConvenienceStores';
-      const dummy = new THREE.Object3D();
 
-      for (const bucket of mergedBuckets) {
-        trackGeo(bucket.geometry);
-        const inst = new THREE.InstancedMesh(
-          bucket.geometry,
-          bucket.material,
-          KONBINI_PLACEMENTS.length,
+      // --- A. 南通りコンビニ（city2_konbini_south）: 従来仕様・scale=0.78・1枚OBB完全保護 ---
+      const southPlacement = KONBINI_PLACEMENTS.find(
+        (p) => p.id !== KONBINI_NORTH_ID,
+      );
+      if (southPlacement) {
+        const southScale = 0.78;
+        const southNormMatrix = new THREE.Matrix4().compose(
+          new THREE.Vector3(
+            -coreCenterX * southScale,
+            -rawBox.min.y * southScale,
+            -coreCenterZ * southScale,
+          ),
+          new THREE.Quaternion(),
+          new THREE.Vector3(southScale, southScale, southScale),
         );
-        inst.castShadow = false;
-        inst.receiveShadow = true;
+        const southBuckets = bakeAndMergeByMaterial(template, southNormMatrix);
+        const southGroup = new THREE.Group();
+        southGroup.name = 'City2KonbiniSouthExterior';
+        southGroup.position.set(
+          southPlacement.x,
+          southPlacement.baseY,
+          southPlacement.z,
+        );
+        southGroup.rotation.y = southPlacement.yaw;
 
-        for (let i = 0; i < KONBINI_PLACEMENTS.length; i += 1) {
-          const k = KONBINI_PLACEMENTS[i];
-          dummy.position.set(k.x, k.baseY, k.z);
-          dummy.rotation.set(0, k.yaw, 0);
-          dummy.scale.set(1, 1, 1);
-          dummy.updateMatrix();
-          inst.setMatrixAt(i, dummy.matrix);
+        for (const bucket of southBuckets) {
+          trackGeo(bucket.geometry);
+          const mesh = new THREE.Mesh(bucket.geometry, bucket.material);
+          mesh.castShadow = false;
+          mesh.receiveShadow = true;
+          mesh.frustumCulled = true;
+          southGroup.add(mesh);
         }
-        inst.instanceMatrix.needsUpdate = true;
-        inst.computeBoundingBox();
-        inst.computeBoundingSphere();
-        inst.frustumCulled = true;
-        konbiniGroup.add(inst);
-        ownedInstancedMeshes.push(inst);
-      }
+        konbiniGroup.add(southGroup);
 
-      // 実測外壁フットプリント (norm 空間 X[-4.29..4.29], Z[-8.85..8.85]) を実 Object3D 変換行列で OBB 確定
-      const wallMinX = (-8.4 - coreCenterX) * scale;
-      const wallMaxX = (2.6 - coreCenterX) * scale;
-      const wallMinZ = (-28.2 - coreCenterZ) * scale;
-      const wallMaxZ = (-5.5 - coreCenterZ) * scale;
-      const wallHeight = rawSize.y * scale;
-      const colliderRef = new THREE.Object3D();
-      konbiniGroup.add(colliderRef);
-
-      for (const k of KONBINI_PLACEMENTS) {
-        colliderRef.position.set(k.x, k.baseY, k.z);
-        colliderRef.rotation.set(0, k.yaw, 0);
-        colliderRef.scale.set(1, 1, 1);
+        const wallMinX = (-8.4 - coreCenterX) * southScale;
+        const wallMaxX = (2.6 - coreCenterX) * southScale;
+        const wallMinZ = (-28.2 - coreCenterZ) * southScale;
+        const wallMaxZ = (-5.5 - coreCenterZ) * southScale;
+        const wallHeight = rawSize.y * southScale;
         registerColliderViaObjectMatrix(
           collisionWorld,
           colliderIds,
-          `${k.id}__body`,
-          colliderRef,
+          `${southPlacement.id}__body`,
+          southGroup,
           wallMinX,
           wallMaxX,
           wallMinZ,
           wallMaxZ,
-          k.baseY,
-          k.baseY + wallHeight,
+          southPlacement.baseY,
+          southPlacement.baseY + wallHeight,
         );
       }
-      konbiniGroup.remove(colliderRef);
+
+      // --- B. 北通りコンビニ（city2_konbini_north / PHASE 5-KONBINI1）: 入店可能・自動ドア・28m内装カリング ---
+      const northPlacement = KONBINI_PLACEMENTS.find(
+        (p) => p.id === KONBINI_NORTH_ID,
+      );
+      if (northPlacement) {
+        const scaleXZ = KONBINI_NORTH_TRANSFORM.scaleXZ;
+        const scaleY = KONBINI_NORTH_TRANSFORM.scaleY;
+        const northNormMatrix = new THREE.Matrix4().compose(
+          new THREE.Vector3(
+            -coreCenterX * scaleXZ,
+            -rawBox.min.y * scaleY,
+            -coreCenterZ * scaleXZ,
+          ),
+          new THREE.Quaternion(),
+          new THREE.Vector3(scaleXZ, scaleY, scaleXZ),
+        );
+
+        // 透過店舗ガラス（正面窓 _3DGeom318・自動ドアガラス _3DGeom311 用、transmission=0・追加テクスチャ0）
+        const storefrontGlassMat = trackMat(
+          new THREE.MeshStandardMaterial({
+            color: 0xcbe8ff,
+            transparent: true,
+            opacity: 0.28,
+            roughness: 0.14,
+            metalness: 0.08,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+            envMapIntensity: 0.92,
+          }),
+        );
+
+        // 左右自動ドア葉を元蝶番（90°内開き状態）から開口面裏トラック（raw Z=-8.125）の閉状態へ整列する行列
+        const doorSpec = KONBINI_NORTH_DOOR_SPEC;
+        const leftDoorAlignRaw = new THREE.Matrix4()
+          .makeTranslation(doorSpec.leftClosedAnchorRawX, 0, doorSpec.closedTrackRawZ)
+          .multiply(new THREE.Matrix4().makeRotationY(-Math.PI / 2))
+          .multiply(
+            new THREE.Matrix4().makeTranslation(
+              -doorSpec.leftHingeRawX,
+              0,
+              -doorSpec.leftHingeRawZ,
+            ),
+          );
+        const rightDoorAlignRaw = new THREE.Matrix4()
+          .makeTranslation(doorSpec.rightClosedAnchorRawX, 0, doorSpec.closedTrackRawZ)
+          .multiply(new THREE.Matrix4().makeRotationY(Math.PI / 2))
+          .multiply(
+            new THREE.Matrix4().makeTranslation(
+              -doorSpec.rightHingeRawX,
+              0,
+              -doorSpec.rightHingeRawZ,
+            ),
+          );
+
+        const leftDoorBakeMatrix = new THREE.Matrix4().multiplyMatrices(
+          northNormMatrix,
+          leftDoorAlignRaw,
+        );
+        const rightDoorBakeMatrix = new THREE.Matrix4().multiplyMatrices(
+          northNormMatrix,
+          rightDoorAlignRaw,
+        );
+
+        const exteriorBuckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+        const interiorBuckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+        const doorLeftBuckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+        const doorRightBuckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+
+        const meshBox = new THREE.Box3();
+        const combined = new THREE.Matrix4();
+
+        const pushToBucket = (
+          map: Map<THREE.Material, THREE.BufferGeometry[]>,
+          mat: THREE.Material,
+          geo: THREE.BufferGeometry,
+        ): void => {
+          const list = map.get(mat);
+          if (list) {
+            list.push(geo);
+          } else {
+            map.set(mat, [geo]);
+          }
+        };
+
+        template.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+          const origMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+          if (!origMat) return;
+
+          meshBox.setFromObject(obj);
+          const rawCenterX = (meshBox.min.x + meshBox.max.x) * 0.5;
+          const role = classifyKonbiniNorthMesh(
+            obj.name || '',
+            rawCenterX,
+            meshBox.min.z,
+            meshBox.max.z,
+          );
+          if (role === 'hidden_backroom') return;
+
+          const targetMat = isKonbiniNorthGlassPaneMeshName(obj.name || '')
+            ? storefrontGlassMat
+            : origMat;
+
+          const baseMatrix =
+            role === 'door_left'
+              ? leftDoorBakeMatrix
+              : role === 'door_right'
+                ? rightDoorBakeMatrix
+                : northNormMatrix;
+          combined.multiplyMatrices(baseMatrix, obj.matrixWorld);
+
+          const baked = obj.geometry.clone();
+          baked.applyMatrix4(combined);
+          if (combined.determinant() < 0) {
+            flipGeometryWinding(baked);
+            baked.computeVertexNormals();
+          }
+
+          if (role === 'door_left') {
+            pushToBucket(doorLeftBuckets, targetMat, baked);
+          } else if (role === 'door_right') {
+            pushToBucket(doorRightBuckets, targetMat, baked);
+          } else if (role === 'interior') {
+            pushToBucket(interiorBuckets, targetMat, baked);
+          } else {
+            pushToBucket(exteriorBuckets, targetMat, baked);
+          }
+        });
+
+        const buildMergedGroup = (
+          groupName: string,
+          buckets: Map<THREE.Material, THREE.BufferGeometry[]>,
+        ): THREE.Group => {
+          const grp = new THREE.Group();
+          grp.name = groupName;
+          for (const [material, geos] of buckets.entries()) {
+            const geo = trackGeo(
+              geos.length === 1 ? geos[0] : mergeSimpleGeometries(geos, true),
+            );
+            geo.computeBoundingBox();
+            geo.computeBoundingSphere();
+            const mesh = new THREE.Mesh(geo, material);
+            mesh.castShadow = false;
+            mesh.receiveShadow = true;
+            mesh.frustumCulled = true;
+            if (material === storefrontGlassMat) {
+              mesh.renderOrder = 2;
+            }
+            grp.add(mesh);
+          }
+          return grp;
+        };
+
+        const northRoot = new THREE.Group();
+        northRoot.name = 'City2KonbiniNorthFlagship';
+        northRoot.position.set(
+          northPlacement.x,
+          northPlacement.baseY,
+          northPlacement.z,
+        );
+        northRoot.rotation.y = northPlacement.yaw;
+
+        const extGroup = buildMergedGroup('KonbiniNorthExterior', exteriorBuckets);
+        const intGroup = buildMergedGroup('KonbiniNorthInterior', interiorBuckets);
+        const doorLeftGroup = buildMergedGroup('KonbiniNorthDoorLeft', doorLeftBuckets);
+        const doorRightGroup = buildMergedGroup('KonbiniNorthDoorRight', doorRightBuckets);
+
+        intGroup.visible = konbiniNorthState.interiorVisible;
+        const slideNow =
+          KONBINI_NORTH_DOOR_SPEC.slideDistanceNormX * konbiniNorthState.doorOpen01;
+        doorLeftGroup.position.x = -slideNow;
+        doorRightGroup.position.x = slideNow;
+
+        // 軽量店内照明（影なし・常設・28m以遠は intensity=0 でシェーダ再コンパイル回避）
+        const indoorLight = new THREE.PointLight(0xfff7ea, 0, 14, 1.5);
+        indoorLight.position.set(0.0, 2.75, 2.2);
+        indoorLight.castShadow = false;
+        northRoot.add(indoorLight);
+
+        northRoot.add(extGroup);
+        northRoot.add(intGroup);
+        northRoot.add(doorLeftGroup);
+        northRoot.add(doorRightGroup);
+        konbiniGroup.add(northRoot);
+
+        konbiniNorthInteriorGroup = intGroup;
+        konbiniNorthDoorLeftGroup = doorLeftGroup;
+        konbiniNorthDoorRightGroup = doorRightGroup;
+        konbiniNorthInteriorLight = indoorLight;
+        syncKonbiniNorthLightIntensity();
+
+        // 実 Object3D の matrixWorld を基準に外壁分割＋店内什器OBB＆店内歩行サーフェスを確定同期
+        root.add(konbiniGroup);
+        registerKonbiniNorthPhysics(northRoot, northPlacement.baseY);
+        return;
+      }
+
       root.add(konbiniGroup);
     } catch (err: unknown) {
       console.warn('[City2] Failed to load convenience_store.glb:', err);
@@ -1566,6 +1928,61 @@ export function buildJapaneseLandmarks(
     lastNightFactor = clamped;
     currentNightFactor = clamped;
     applyEmissives(clamped);
+    syncKonbiniNorthLightIntensity();
+  };
+
+  /**
+   * PHASE 5-KONBINI1: 北通りコンビニ（旗艦店）の 28m 内装距離カリング・自動ドア水平スライド・
+   * 売場店内ゾーン＆入店チャイム判定をゼロアロケーションで毎フレーム更新する。
+   */
+  const updateKonbiniNorth = (
+    dt: number,
+    nowMs: number,
+    playerX: number,
+    playerZ: number,
+    isOnFoot: boolean,
+    actorX: number,
+    actorZ: number,
+    cameraX: number,
+    cameraZ: number,
+    allowTriggers: boolean,
+    out: KonbiniNorthUpdateResult,
+  ): void => {
+    const prevVisible = konbiniNorthState.interiorVisible;
+    stepKonbiniNorthState(
+      konbiniNorthState,
+      dt,
+      nowMs,
+      playerX,
+      playerZ,
+      isOnFoot,
+      actorX,
+      actorZ,
+      cameraX,
+      cameraZ,
+      allowTriggers,
+      out,
+    );
+
+    if (konbiniNorthInteriorGroup && konbiniNorthInteriorGroup.visible !== out.interiorVisible) {
+      konbiniNorthInteriorGroup.visible = out.interiorVisible;
+    }
+    if (prevVisible !== out.interiorVisible) {
+      syncKonbiniNorthLightIntensity();
+    }
+    if (konbiniNorthDoorLeftGroup && konbiniNorthDoorRightGroup) {
+      const slide = KONBINI_NORTH_DOOR_SPEC.slideDistanceNormX * out.doorOpen01;
+      konbiniNorthDoorLeftGroup.position.x = -slide;
+      konbiniNorthDoorRightGroup.position.x = slide;
+    }
+  };
+
+  const resetKonbiniNorthState = (out?: KonbiniNorthUpdateResult): void => {
+    resetKonbiniNorthRuntimeState(konbiniNorthState, out);
+    if (konbiniNorthDoorLeftGroup && konbiniNorthDoorRightGroup) {
+      konbiniNorthDoorLeftGroup.position.x = 0;
+      konbiniNorthDoorRightGroup.position.x = 0;
+    }
   };
 
   /**
@@ -1620,6 +2037,8 @@ export function buildJapaneseLandmarks(
     group: root,
     setNightFactor,
     updateAtmosphere,
+    updateKonbiniNorth,
+    resetKonbiniNorthState,
     getMinimapBuildings: () => LANDMARK_MINIMAP_RECTS,
     dispose: () => {
       isDisposed = true;
@@ -1627,6 +2046,14 @@ export function buildJapaneseLandmarks(
         collisionWorld.removeCollider(id);
       }
       colliderIds.length = 0;
+      for (const sid of surfaceIds) {
+        collisionWorld.removeWalkableSurface(sid);
+      }
+      surfaceIds.length = 0;
+      konbiniNorthInteriorGroup = null;
+      konbiniNorthDoorLeftGroup = null;
+      konbiniNorthDoorRightGroup = null;
+      konbiniNorthInteriorLight = null;
       trackedEmissives.length = 0;
       fujiState.uniforms = null;
       fujiState.baseMat = null;

@@ -1,8 +1,30 @@
 {
-  "schemaVersion": "1.45.0",
-  "taskId": "5-NPC4",
+  "schemaVersion": "1.46.0",
+  "taskId": "5-KONBINI1",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
+    "konbiniNorth5Konbini1": {
+      "targetBuildingId": "city2_konbini_north",
+      "protectedExteriorOnlyId": "city2_konbini_south",
+      "reusedAsset": "public/assets/buildings/convenience_store.glb",
+      "newExternalAssetsAdded": 0,
+      "additionalVramMb": 0,
+      "castShadowAdded": 0,
+      "perFrameAllocations": 0,
+      "doorNodesSeparated": ["_3DGeom309", "_3DGeom311", "_3DGeom312"],
+      "translucentGlassNodes": ["_3DGeom311", "_3DGeom318"],
+      "excludedHiddenBackroomMeshes": 67,
+      "openingMeters": { "width": 1.56, "height": 2.01 },
+      "colliderCount": { "exteriorWallsAndPorch": 7, "vehicleOnlyGuards": 2, "interiorFixtures": 7, "total": 16 },
+      "walkableSurfaceCount": 3,
+      "interiorFloorWorldY": 0.321,
+      "drawCalls": { "exterior": 11, "doors": 4, "interior28mCulled": 15, "farTotal": 15, "nearTotal": 30 },
+      "interiorCullMeters": { "show": 28, "hide": 30 },
+      "autoDoorTriggerMeters": 3.4,
+      "entryChimeCooldownMs": 3500,
+      "buildLabel": "BUILD: 5-KONBINI1",
+      "verificationRank": "B (Node 22 GLB/collision/state/static audit + remote CI build/deploy; E unverified on iPad Air 5th gen)"
+    },
     "npcExpansion5Npc4": {
       "newExternalAssetsAdded": 0,
       "additionalVramMb": 0,

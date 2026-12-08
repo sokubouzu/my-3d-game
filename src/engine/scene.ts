@@ -40,8 +40,10 @@ import {
   type CityLotExteriorsHandle,
 } from '../world/cityLotExteriors';
 import {
+  KONBINI_NORTH_METRICS,
   buildJapaneseLandmarks,
   type JapaneseLandmarksHandle,
+  type KonbiniNorthUpdateResult,
 } from '../world/japaneseLandmarks';
 import {
   PLAYER_HOME_METRICS,
@@ -513,6 +515,13 @@ export function startGameEngine(
     vanityFaucetOn: false,
     faucetAudioLevel: 0,
     showerAudioLevel: 0,
+  };
+  const konbiniNorthScratch: KonbiniNorthUpdateResult = {
+    isInsideKonbini: false,
+    enteredThisFrame: false,
+    doorOpen01: 0,
+    interiorVisible: false,
+    indoorCeilingY: KONBINI_NORTH_METRICS.indoorCeilingY,
   };
   const tvLiveCtxScratch: HomeTvLiveContext = {
     timeOfDay: 'day',
@@ -1960,6 +1969,19 @@ export function startGameEngine(
           wildlifeTickScratch,
         );
       }
+      japaneseLandmarks.updateKonbiniNorth(
+        dt,
+        now,
+        playerPos.x,
+        playerPos.z,
+        false,
+        focusPos.x,
+        focusPos.z,
+        camera.position.x,
+        camera.position.z,
+        false,
+        konbiniNorthScratch,
+      );
     } else if (isArrestCinematicActive && arrestCinematic) {
       // 5-C2: 逮捕・連行シネマティック中（入力ロック・AI交通＆爆発＆タイムアタック安全停止）
       vehicleAudioFrame.isDriving = false;
@@ -2136,6 +2158,7 @@ export function startGameEngine(
             modeOrPromptChanged = true;
           }
         } else if (nearest) {
+          japaneseLandmarks.resetKonbiniNorthState(konbiniNorthScratch);
           controlMode = 'vehicle';
           activeVehicle = nearest;
           nearbyVehicle = null;
@@ -2460,6 +2483,7 @@ export function startGameEngine(
           footSpeed,
           isRunningNow,
           homeUpdateScratch.isShoesOff,
+          konbiniNorthScratch.isInsideKonbini,
         );
         if (
           steppedNow &&
@@ -2941,6 +2965,23 @@ export function startGameEngine(
       homeGarageSystem.showToast('👟 靴を履きました', null, 'save', 1800);
       modeOrPromptChanged = true;
     }
+    // 5-KONBINI1: 北通りコンビニ（28m内装距離カリング・自動ドア開閉・売場入店チャイム＆屋内カメラ制御）
+    japaneseLandmarks.updateKonbiniNorth(
+      dt,
+      now,
+      playerPos.x,
+      playerPos.z,
+      isOnFootNow,
+      focusPos.x,
+      focusPos.z,
+      camera.position.x,
+      camera.position.z,
+      true,
+      konbiniNorthScratch,
+    );
+    if (konbiniNorthScratch.enteredThisFrame) {
+      soundManager.playKonbiniChime();
+    }
     if (homeUpdateScratch.isInsideHome && controlMode === 'foot') {
       tpsCamera.setIndoorConstraint(
         true,
@@ -2952,6 +2993,12 @@ export function startGameEngine(
         true,
         controlMode === 'vehicle' ? 3.85 : 2.75,
         homeUpdateScratch.indoorCeilingY,
+      );
+    } else if (konbiniNorthScratch.isInsideKonbini && controlMode === 'foot') {
+      tpsCamera.setIndoorConstraint(
+        true,
+        2.35,
+        konbiniNorthScratch.indoorCeilingY,
       );
     } else {
       tpsCamera.setIndoorConstraint(false);
@@ -3103,8 +3150,15 @@ export function startGameEngine(
         controlMode === 'vehicle' &&
         activeVehicle !== null &&
         !isTwoWheeledVehicle(activeVehicle.getType());
-      // 5-WTH1: 雨強度（小雨/本降り連続遷移）＆車内こもりフィルタ連動の雨音更新
-      soundManager.updateRainAudio(currentRainAmount, isClosedCar);
+      const isShelteredIndoorAudio =
+        !isTitleMode &&
+        !isArrestCinematicActive &&
+        (isClosedCar ||
+          (controlMode === 'foot' &&
+            (homeUpdateScratch.isInsideHome ||
+              konbiniNorthScratch.isInsideKonbini)));
+      // 5-WTH1 / 5-KONBINI1: 雨強度（小雨/本降り連続遷移）＆車内／屋内（自宅・コンビニ）こもりフィルタ連動の雨音更新
+      soundManager.updateRainAudio(currentRainAmount, isShelteredIndoorAudio);
       // 5-F3a: プレイヤー濡れ表現（屋外/二輪雨天で濡れ上昇、晴/曇/霧・屋根下・四輪車内で乾燥＋しずく）
       if (playerWetnessController && !isTitleMode) {
         const isPlayerVisible =
@@ -3382,6 +3436,7 @@ export function startGameEngine(
 
       timeOfDayController?.setModeImmediate('day');
       weatherController?.setModeImmediate('sunny');
+      japaneseLandmarks.resetKonbiniNorthState(konbiniNorthScratch);
       soundManager.updateRainAudio(0, false);
 
       refreshTitleSaveSummary();
@@ -3417,6 +3472,8 @@ export function startGameEngine(
       closeNpcDialogueInternal(false);
       homeGarageSystem.closeModal();
       missionLoopSystem.closeModal();
+      japaneseLandmarks.resetKonbiniNorthState(konbiniNorthScratch);
+      tpsCamera.setIndoorConstraint(false);
       appScreenMode = transitionAppScreenMode(appScreenMode, 'return_to_title');
       inputManager.clearAllInputs();
       soundManager.setMenuAudioMode('title');
@@ -3756,8 +3813,14 @@ export function startGameEngine(
         controlMode === 'vehicle' &&
         activeVehicle !== null &&
         !isTwoWheeledVehicle(activeVehicle.getType());
+      const isShelteredIndoor =
+        appScreenMode === 'playing' &&
+        (isClosedCar ||
+          (controlMode === 'foot' &&
+            (homeUpdateScratch.isInsideHome ||
+              konbiniNorthScratch.isInsideKonbini)));
       const targetRain = next === 'rain' ? 1.0 : next === 'drizzle' ? 0.34 : 0.0;
-      soundManager.updateRainAudio(targetRain, isClosedCar);
+      soundManager.updateRainAudio(targetRain, isShelteredIndoor);
       emitStatus();
       return next;
     },

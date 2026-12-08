@@ -161,6 +161,7 @@ export class SoundManager {
   private lastTvSwitchTimeMs = -1000;
   private lastFridgeDoorTimeMs = -1000;
   private lastToiletFlushTimeMs = -4000;
+  private lastKonbiniChimeTimeMs = -4000;
 
   // 8. 5-F2: 時間帯連動の鳥・夕暮れカラス・夜の虫の声環境音スケジューラ＆街歩きSEクールダウン
   private lastWildlifeTimeMode: TimeOfDayMode | null = null;
@@ -1663,7 +1664,8 @@ export class SoundManager {
 
   /**
    * 徒歩移動中の足音テンポを更新し、Walk (~0.50s) / Run (~0.32s) 間隔で足音を鳴らす。
-   * PHASE 5-HOME3: isIndoorSoft=true（自宅室内・靴脱ぎ状態）時はフローリング／畳を靴下・スリッパで歩く柔らかな静音ソフトステップ音へ自動切替。
+   * PHASE 5-HOME3: isIndoorSoft=true（自宅室内・靴脱ぎ状態）時はフローリング／畳の静音ソフトステップ音へ切替。
+   * PHASE 5-KONBINI1: isIndoorHard=true（コンビニ店内ハードフロア）時は落ち着いた屋内タイル床靴音へ切替。
    * 足音が発生したフレームは true を返す（水たまり水しぶき同期用）。
    */
   public updateFootsteps(
@@ -1672,6 +1674,7 @@ export class SoundManager {
     horizontalSpeed: number,
     isRunning: boolean,
     isIndoorSoft = false,
+    isIndoorHard = false,
   ): boolean {
     if (!isGrounded || horizontalSpeed < 0.35) {
       this.wasMovingOnFoot = false;
@@ -1690,14 +1693,18 @@ export class SoundManager {
     this.footstepTimer += dt;
     if (this.footstepTimer >= interval) {
       this.footstepTimer -= interval;
-      this.playFootstep(isRunning, isIndoorSoft);
+      this.playFootstep(isRunning, isIndoorSoft, isIndoorHard);
       return true;
     }
     return false;
   }
 
-  /** 足音ワンショット（屋外アスファルト靴音 / 室内靴下・スリッパソフトステップ音、iPad スピーカー中音域最適化） */
-  public playFootstep(isRunning: boolean, isIndoorSoft = false): void {
+  /** 足音ワンショット（屋外アスファルト / 自宅靴下ソフト / コンビニ屋内ハードタイル、iPad スピーカー中音域最適化） */
+  public playFootstep(
+    isRunning: boolean,
+    isIndoorSoft = false,
+    isIndoorHard = false,
+  ): void {
     if (
       !this.ctx ||
       this.ctx.state !== 'running' ||
@@ -1758,6 +1765,46 @@ export class SoundManager {
       return;
     }
 
+    if (isIndoorHard) {
+      // PHASE 5-KONBINI1: コンビニ店内のPタイル／ハードフロア靴音（アスファルト砂利感を抑えた落ち着いたクリアなタップ）
+      const scuffSrc = ctx.createBufferSource();
+      scuffSrc.buffer = this.pinkNoiseBuffer ?? this.whiteNoiseBuffer;
+
+      const scuffBp = ctx.createBiquadFilter();
+      scuffBp.type = 'bandpass';
+      scuffBp.frequency.setValueAtTime((isRunning ? 1320 : 1080) * jitter * sideTone, now);
+      scuffBp.Q.setValueAtTime(2.1, now);
+
+      const scuffGain = ctx.createGain();
+      const peakScuff = isRunning ? 0.14 : 0.095;
+      scuffGain.gain.setValueAtTime(0.0001, now);
+      scuffGain.gain.linearRampToValueAtTime(peakScuff, now + 0.005);
+      scuffGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.048);
+
+      scuffSrc.connect(scuffBp);
+      scuffBp.connect(scuffGain);
+      scuffGain.connect(this.masterGain);
+      const offset = Math.random() * Math.max(0.1, scuffSrc.buffer.duration - 0.12);
+      scuffSrc.start(now, offset, 0.06);
+
+      const tileOsc = ctx.createOscillator();
+      tileOsc.type = 'triangle';
+      tileOsc.frequency.setValueAtTime((isRunning ? 290 : 245) * jitter * sideTone, now);
+      tileOsc.frequency.exponentialRampToValueAtTime(115, now + 0.036);
+
+      const tileGain = ctx.createGain();
+      const peakTile = isRunning ? 0.24 : 0.175;
+      tileGain.gain.setValueAtTime(0.0001, now);
+      tileGain.gain.linearRampToValueAtTime(peakTile, now + 0.004);
+      tileGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.044);
+
+      tileOsc.connect(tileGain);
+      tileGain.connect(this.masterGain);
+      tileOsc.start(now);
+      tileOsc.stop(now + 0.05);
+      return;
+    }
+
     // 1. 地面の擦れ・靴底のアタック（中音域バンドパスノイズ 680Hz〜1100Hz）
     const noiseSrc = ctx.createBufferSource();
     noiseSrc.buffer = this.whiteNoiseBuffer;
@@ -1800,6 +1847,72 @@ export class SoundManager {
     thudGain.connect(this.masterGain);
     thudOsc.start(now);
     thudOsc.stop(now + 0.064);
+  }
+
+  /**
+   * PHASE 5-KONBINI1: 日本のコンビニ風・爽やかな2音電子入店チャイム（イベント発火単発SE・3.5秒クールダウン）。
+   * - 消音時・未アンロック時・破棄済みでも安全にノーオペレーション。
+   * - 新規常設 Web Audio ノードは一切追加しない。
+   */
+  public playKonbiniChime(): boolean {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return false;
+    }
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastKonbiniChimeTimeMs < 3500) {
+      return false;
+    }
+    this.lastKonbiniChimeTimeMs = nowMs;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    // 爽やかな2音電子チャイム（ピン・ポーン: A5 880.0Hz → F#5 739.99Hz、ベル倍音付き）
+    const notes = [
+      { start: 0.0, freq: 880.0, dur: 0.26, gain: 0.22 },
+      { start: 0.17, freq: 739.99, dur: 0.38, gain: 0.24 },
+    ];
+
+    for (let i = 0; i < notes.length; i += 1) {
+      const n = notes[i];
+      const t0 = now + n.start;
+
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(n.freq, t0);
+
+      const overtone = ctx.createOscillator();
+      overtone.type = 'triangle';
+      overtone.frequency.setValueAtTime(n.freq * 2.0, t0);
+
+      const overGain = ctx.createGain();
+      overGain.gain.setValueAtTime(0.0001, t0);
+      overGain.gain.linearRampToValueAtTime(n.gain * 0.22, t0 + 0.008);
+      overGain.gain.exponentialRampToValueAtTime(0.0001, t0 + n.dur * 0.55);
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.linearRampToValueAtTime(n.gain, t0 + 0.01);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + n.dur);
+
+      osc.connect(env);
+      overtone.connect(overGain);
+      overGain.connect(env);
+      env.connect(this.masterGain);
+
+      osc.start(t0);
+      osc.stop(t0 + n.dur + 0.02);
+      overtone.start(t0);
+      overtone.stop(t0 + n.dur * 0.6 + 0.02);
+    }
+
+    return true;
   }
 
   /**

@@ -31,6 +31,8 @@ const SHELTER_RECTS: readonly RoofRect[] = [
   { minX: -46.55, maxX: -32.95, minZ: -27.65, maxZ: -15.65 },
   { minX: -41.6, maxX: -36.8, minZ: -16.65, maxZ: -15.0 },
   { minX: -51.9, maxX: -46.0, minZ: -26.1, maxZ: -16.45 },
+  // PHASE 5-KONBINI1: 北通りコンビニ（旗艦店・屋根＋軒先庇）
+  { minX: -35.65, maxX: -18.0, minZ: -62.25, maxZ: -53.75 },
 ];
 
 const SHELTER_CIRCLES: readonly RoofCircle[] = [
