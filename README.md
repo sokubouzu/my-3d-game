@@ -98,9 +98,21 @@ iPad Air 第5世代（Apple M1 / 8GB RAM）での実プレイをターゲット�
 | 3D Model | `anthurium_botany_01` | https://polyhaven.com/a/anthurium_botany_01 | CC0 1.0 | `public/assets/buildings/player_home_luxury_v3.glb` |
 | 3D Model | `binder_notebook` | https://polyhaven.com/a/binder_notebook | CC0 1.0 | `public/assets/buildings/player_home_luxury_v3.glb` |
 
+### CC0 1.0 (Poly Haven) — 共通家具ライブラリ `public/assets/props/furniture/`（PHASE 5-HOME4）
+
+自宅 v3 家具リアル化（第1弾）および将来の施設で共有再利用する Poly Haven（CC0 1.0 Public Domain）家具5種（全テクスチャ `1024px` 以下・`KHR_materials_transmission` なし）です。
+
+| モデル名 | 配布元 URL | ライセンス | 容量 | 三角形数 | 格納パス |
+| :--- | :--- | :--- | ---: | ---: | :--- |
+| `modern_wooden_cabinet_1k` | https://polyhaven.com/a/modern_wooden_cabinet | CC0 1.0 | 2,784.0 KB | 24,976 | `public/assets/props/furniture/modern_wooden_cabinet_1k.glb` |
+| `modern_ceiling_lamp_01_1k` | https://polyhaven.com/a/modern_ceiling_lamp_01 | CC0 1.0 | 423.5 KB | 5,602 | `public/assets/props/furniture/modern_ceiling_lamp_01_1k.glb` |
+| `side_table_01_1k` | https://polyhaven.com/a/side_table_01 | CC0 1.0 | 492.5 KB | 2,756 | `public/assets/props/furniture/side_table_01_1k.glb` |
+| `wooden_display_shelves_01_1k` | https://polyhaven.com/a/wooden_display_shelves_01 | CC0 1.0 | 457.4 KB | 3,174 | `public/assets/props/furniture/wooden_display_shelves_01_1k.glb` |
+| `steel_frame_shelves_02_1k` | https://polyhaven.com/a/steel_frame_shelves_02 | CC0 1.0 | 526.6 KB | 4,348 | `public/assets/props/furniture/steel_frame_shelves_02_1k.glb` |
+
 ## 現在のビルド
 
-- 最新ビルド表記: `BUILD: 5-KONBINI1`（北通りコンビニ旗艦店入店可能化［自動スライドドア・透過店舗ガラス・外壁/什器16 OBB＆店内歩行床・28m内装距離カリング・2音入店チャイム＆屋内足音＆雨音こもり連動・南通りコンビニ完全保護］＋ 市民NPC増員［同時3Dプール20体・36名］・4段階LOD ＋ 重要NPC田中・佐藤段階ストーリー会話＆信頼度セーブ ＋ ライブ都市背景タイトル画面・設定・ポーズ導線）
+- 最新ビルド表記: `BUILD: 5-HOME4`（自宅 v3 家具リアル化 第1弾［Poly Haven CC0 5種を共通家具ライブラリ化・1F TVキャビネット＆TV再整列・1F/2F天井ペンダント照明・2Fナイトテーブル×2＆1Fサイドテーブル・1F飾り棚・2F書斎スチール収納棚を28m内装距離カリング配下へ非破壊配置］＋ 北通りコンビニ旗艦店入店可能化 ＋ 市民NPC増員［同時3Dプール20体・36名］・4段階LOD ＋ 重要NPC田中・佐藤段階ストーリー会話＆信頼度セーブ ＋ ライブ都市背景タイトル画面・設定・ポーズ導線）
 - 操作ショートカット: 左上「MENU」ボタン（PC: `Esc` キー）でポーズメニュー、重要NPC・市民NPC接近で「💬 話しかける」（PC: `E` / `F` キー・重要NPC優先）、右上「🏠 自宅」ボタンで自宅へ移動、「📋 ミッション」ボタン（PC: `J` キー）でミッション受注・アンロック購入・戦績確認モーダルを開閉
 - 進捗詳細: [docs/PROGRESS.md](./docs/PROGRESS.md)
 

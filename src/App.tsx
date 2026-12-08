@@ -1583,7 +1583,7 @@ export function App() {
         onClose={handleCloseSubModal}
       />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-KONBINI1
+        BUILD: 5-HOME4
       </div>
     </div>
   );

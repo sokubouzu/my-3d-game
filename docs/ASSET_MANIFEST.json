@@ -1,8 +1,93 @@
 {
-  "schemaVersion": "1.46.0",
-  "taskId": "5-KONBINI1",
+  "schemaVersion": "1.47.0",
+  "taskId": "5-HOME4",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
+    "homeFurniture5Home4": {
+      "sharedLibraryDir": "public/assets/props/furniture/",
+      "sharedLoaderModule": "src/world/furnitureLibrary.ts",
+      "placementConfigModule": "src/world/playerHomeFurnitureConfig.ts",
+      "homeGlbUntouched": "public/assets/buildings/player_home_luxury_v3.glb",
+      "replacedPrimitiveNodesHidden": [
+        "TV_Board",
+        "TV_Board_LED",
+        "Downlight_-0.8_-1.6",
+        "Downlight_-2.6_-1.6",
+        "Downlight_-0.8_0.8",
+        "Downlight_-2.6_0.8",
+        "Downlight2F_-1.6_0.2",
+        "Downlight2F_-1.6_2.5",
+        "Bed_Nightstand_-0.05",
+        "Bed_Nightstand_-3.15"
+      ],
+      "tvRealignDeltaY": -0.12,
+      "placementCount": 8,
+      "interior28mCullingInherited": true,
+      "castShadowAdded": 0,
+      "perFrameAllocations": 0,
+      "khrTransmissionDisabled": true,
+      "maxTexturePx": 1024,
+      "extraObbCount": 3,
+      "assets": [
+        {
+          "id": "modern_wooden_cabinet_1k",
+          "path": "public/assets/props/furniture/modern_wooden_cabinet_1k.glb",
+          "sourceUrl": "https://polyhaven.com/a/modern_wooden_cabinet",
+          "license": "CC0 1.0",
+          "fileSizeBytes": 2850852,
+          "triangles": 24976,
+          "vertices": 31535,
+          "maxTexturePx": 1024,
+          "placements": ["home4_1f_tv_cabinet"]
+        },
+        {
+          "id": "modern_ceiling_lamp_01_1k",
+          "path": "public/assets/props/furniture/modern_ceiling_lamp_01_1k.glb",
+          "sourceUrl": "https://polyhaven.com/a/modern_ceiling_lamp_01",
+          "license": "CC0 1.0",
+          "fileSizeBytes": 433620,
+          "triangles": 5602,
+          "vertices": 3538,
+          "maxTexturePx": 1024,
+          "placements": ["home4_1f_ceiling_lamp", "home4_2f_ceiling_lamp"]
+        },
+        {
+          "id": "side_table_01_1k",
+          "path": "public/assets/props/furniture/side_table_01_1k.glb",
+          "sourceUrl": "https://polyhaven.com/a/side_table_01",
+          "license": "CC0 1.0",
+          "fileSizeBytes": 504300,
+          "triangles": 2756,
+          "vertices": 3164,
+          "maxTexturePx": 1024,
+          "placements": ["home4_2f_nightstand_r", "home4_2f_nightstand_l", "home4_1f_sofa_side_table"]
+        },
+        {
+          "id": "wooden_display_shelves_01_1k",
+          "path": "public/assets/props/furniture/wooden_display_shelves_01_1k.glb",
+          "sourceUrl": "https://polyhaven.com/a/wooden_display_shelves_01",
+          "license": "CC0 1.0",
+          "fileSizeBytes": 468428,
+          "triangles": 3174,
+          "vertices": 2717,
+          "maxTexturePx": 1024,
+          "placements": ["home4_1f_display_shelves"]
+        },
+        {
+          "id": "steel_frame_shelves_02_1k",
+          "path": "public/assets/props/furniture/steel_frame_shelves_02_1k.glb",
+          "sourceUrl": "https://polyhaven.com/a/steel_frame_shelves_02",
+          "license": "CC0 1.0",
+          "fileSizeBytes": 539256,
+          "triangles": 4348,
+          "vertices": 3633,
+          "maxTexturePx": 1024,
+          "placements": ["home4_2f_steel_shelves"]
+        }
+      ],
+      "buildLabel": "BUILD: 5-HOME4",
+      "verificationRank": "B (Node 22 GLB binary/1024px/placement/TV-realign/clearance/static-60fps audit + remote CI build/deploy; E unverified on iPad Air 5th gen)"
+    },
     "konbiniNorth5Konbini1": {
       "targetBuildingId": "city2_konbini_north",
       "protectedExteriorOnlyId": "city2_konbini_south",

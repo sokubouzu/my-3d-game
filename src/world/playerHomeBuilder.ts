@@ -16,6 +16,18 @@ import {
   isSharedPbrTexture,
   type SharedPbrTexturePack,
 } from './sharedPbrTextures';
+import {
+  instantiateSharedFurniture,
+  loadFurnitureTemplate,
+  type FurnitureTemplate,
+} from './furnitureLibrary';
+import {
+  FURNITURE_ASSET_IDS,
+  HOME_CC0_FURNITURE_PLACEMENTS,
+  HOME_REPLACED_PRIMITIVE_NODE_NAMES,
+  HOME_TV_REALIGN_DELTA_Y,
+  type FurnitureAssetId,
+} from './playerHomeFurnitureConfig';
 
 export type { HomeTvChannel, HomeTvLiveContext };
 
@@ -174,6 +186,12 @@ const DYNAMIC_NODE_EXCLUDE_NAMES = new Set<string>([
   'Door_Bath_2F',
   'Door_Fridge_Upper',
   'Garage_Shutter',
+]);
+
+// PHASE 5-HOME4: 動的ノード＋CC0置換対象の旧図形家具ノードを静的結合から厳密除外
+const BATCH_EXCLUDE_NAMES = new Set<string>([
+  ...DYNAMIC_NODE_EXCLUDE_NAMES,
+  ...HOME_REPLACED_PRIMITIVE_NODE_NAMES,
 ]);
 
 /**
@@ -622,7 +640,9 @@ function batchGroupByMaterial(
   group.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
       obj.castShadow = false;
-      dc += 1;
+      if (obj.visible) {
+        dc += 1;
+      }
     }
   });
   return dc;
@@ -712,6 +732,8 @@ export function buildPlayerHomeAndGarage(
   const ownedTexs: THREE.Texture[] = [];
   const wettableMats: THREE.MeshStandardMaterial[] = [];
   const trackedEmissives: TrackedEmissiveMat[] = [];
+  const trackedEmissiveMatSet = new Set<THREE.Material>();
+  const home4FurnitureGroups: THREE.Object3D[] = [];
   const colliderIds: string[] = [];
   const surfaceIds: string[] = [];
 
@@ -950,6 +972,21 @@ export function buildPlayerHomeAndGarage(
   registerLocalCollider('furn2f_desk', 0.65, 2.65, 3.42, 4.78, -5.95, -5.15);
   registerLocalCollider('furn2f_chair', 1.37, 1.93, 3.42, 4.28, -4.87, -4.33);
   registerLocalCollider('furn2f_plant', -3.95, -3.15, 3.42, 4.77, -5.83, -5.07);
+
+  // --- 2-H. PHASE 5-HOME4: 追加配置した CC0 家具（サイドテーブル・飾り棚・スチール棚）の最小限 OBB ---
+  for (let i = 0; i < HOME_CC0_FURNITURE_PLACEMENTS.length; i += 1) {
+    const obb = HOME_CC0_FURNITURE_PLACEMENTS[i].extraObb;
+    if (!obb) continue;
+    registerLocalCollider(
+      obb.colliderSuffix,
+      obb.minX,
+      obb.maxX,
+      obb.minY,
+      obb.maxY,
+      obb.minZ,
+      obb.maxZ,
+    );
+  }
 
   // =========================================================================
   // 3. 建物・ガレージ外周ベイク接地影 AO デカール（1 DC InstancedMesh / castShadow=0）
@@ -1444,7 +1481,10 @@ export function buildPlayerHomeAndGarage(
                 Number.isFinite(mat.emissiveIntensity) && mat.emissiveIntensity > 0
                   ? mat.emissiveIntensity
                   : 1.0;
-              trackedEmissives.push({ mat, baseIntensity });
+              if (!trackedEmissiveMatSet.has(mat)) {
+                trackedEmissiveMatSet.add(mat);
+                trackedEmissives.push({ mat, baseIntensity });
+              }
             }
 
             if (WETTABLE_MATERIAL_NAMES.has(matName)) {
@@ -1457,6 +1497,16 @@ export function buildPlayerHomeAndGarage(
         }
 
         obj.receiveShadow = !isGlassOrEmissive;
+      });
+
+      // PHASE 5-HOME4: 原本 v3 GLB は壊さず、置換対象の旧図形家具・簡易照明のみ非表示化＋TV再整列
+      glbSceneRoot.traverse((obj) => {
+        if (obj.name && HOME_REPLACED_PRIMITIVE_NODE_NAMES.has(obj.name)) {
+          obj.visible = false;
+        } else if (obj.name === 'TV_Frame' || obj.name === 'TV_Screen_Dynamic') {
+          obj.position.y += HOME_TV_REALIGN_DELTA_Y;
+          obj.updateMatrixWorld(true);
+        }
       });
 
       // TV_Screen_Dynamic へ動的 512x256 テクスチャマテリアルを接続（OFF 初期状態）
@@ -1481,20 +1531,20 @@ export function buildPlayerHomeAndGarage(
       genkanShoesGroup = glbSceneRoot.getObjectByName('Genkan_Player_Shoes') ?? null;
       bathWaterGroup = glbSceneRoot.getObjectByName('Bath_Water_Surface') ?? null;
 
-      // 各静的階層グループ内をマテリアル別静的結合（動的制御ノードは厳密除外）
+      // 各静的階層グループ内をマテリアル別静的結合（動的制御ノード＋CC0置換対象は厳密除外）
       let dcExt = 1; // AO InstancedMesh
       let dc1F = 0;
       let dc2F = 0;
       if (exteriorGroup) {
         exteriorGroup.visible = true;
-        dcExt += batchGroupByMaterial(exteriorGroup, ownedGeos, DYNAMIC_NODE_EXCLUDE_NAMES);
+        dcExt += batchGroupByMaterial(exteriorGroup, ownedGeos, BATCH_EXCLUDE_NAMES);
       }
       if (interior1FGroup) {
-        dc1F = batchGroupByMaterial(interior1FGroup, ownedGeos, DYNAMIC_NODE_EXCLUDE_NAMES);
+        dc1F = batchGroupByMaterial(interior1FGroup, ownedGeos, BATCH_EXCLUDE_NAMES);
         interior1FGroup.visible = interiorsVisible;
       }
       if (interior2FGroup) {
-        dc2F = batchGroupByMaterial(interior2FGroup, ownedGeos, DYNAMIC_NODE_EXCLUDE_NAMES);
+        dc2F = batchGroupByMaterial(interior2FGroup, ownedGeos, BATCH_EXCLUDE_NAMES);
         interior2FGroup.visible = interiorsVisible;
       }
 
@@ -1563,6 +1613,64 @@ export function buildPlayerHomeAndGarage(
       stats.drawCallsTotalNear = dcExt + dc1F + dc2F;
       stats.maxTexturePx = measuredMaxTexPx > 0 ? measuredMaxTexPx : 1024;
       stats.loaded = true;
+
+      // PHASE 5-HOME4: 共通家具ライブラリ（Poly Haven CC0 5種）を共有キャッシュ経由で配置
+      // すべて Home_Interior_1F / Home_Interior_2F 配下へ格納し、28m 内装距離カリングへ自動追従
+      const target1F = interior1FGroup;
+      const target2F = interior2FGroup;
+      void Promise.all(
+        FURNITURE_ASSET_IDS.map((assetId) => loadFurnitureTemplate(assetId, aniso)),
+      ).then((templates) => {
+        if (isDisposed) return;
+        const tplMap = new Map<FurnitureAssetId, FurnitureTemplate>();
+        for (let i = 0; i < FURNITURE_ASSET_IDS.length; i += 1) {
+          const tpl = templates[i];
+          if (tpl) {
+            tplMap.set(FURNITURE_ASSET_IDS[i], tpl);
+            if (tpl.maxTexturePx > stats.maxTexturePx) {
+              stats.maxTexturePx = tpl.maxTexturePx;
+            }
+          }
+        }
+
+        let addedDc1F = 0;
+        let addedDc2F = 0;
+        for (let i = 0; i < HOME_CC0_FURNITURE_PLACEMENTS.length; i += 1) {
+          const spec = HOME_CC0_FURNITURE_PLACEMENTS[i];
+          const tpl = tplMap.get(spec.assetId);
+          if (!tpl) continue;
+          const parentTarget =
+            spec.parentGroup === 'Home_Interior_1F' ? target1F : target2F;
+          if (!parentTarget) continue;
+
+          const instance = instantiateSharedFurniture(tpl, spec);
+          parentTarget.add(instance);
+          home4FurnitureGroups.push(instance);
+
+          for (let j = 0; j < tpl.emissiveMaterials.length; j += 1) {
+            const em = tpl.emissiveMaterials[j];
+            if (!trackedEmissiveMatSet.has(em.mat)) {
+              trackedEmissiveMatSet.add(em.mat);
+              trackedEmissives.push({
+                mat: em.mat,
+                baseIntensity: em.baseIntensity,
+              });
+            }
+          }
+
+          if (spec.parentGroup === 'Home_Interior_1F') {
+            addedDc1F += tpl.meshCount;
+          } else {
+            addedDc2F += tpl.meshCount;
+          }
+        }
+
+        applyNightFactorToEmissives(currentNightFactor);
+        stats.drawCallsInterior1F += addedDc1F;
+        stats.drawCallsInterior2F += addedDc2F;
+        stats.drawCallsTotalNear =
+          stats.drawCallsExterior + stats.drawCallsInterior1F + stats.drawCallsInterior2F;
+      });
     },
     undefined,
     (err) => {
@@ -2111,6 +2219,11 @@ export function buildPlayerHomeAndGarage(
       for (const id of surfaceIds) {
         collisionWorld.removeWalkableSurface(id);
       }
+      // PHASE 5-HOME4: 共有キャッシュ家具のジオメトリ／テクスチャを保護するため、自宅 GLB 破棄前に切り離す
+      for (let i = 0; i < home4FurnitureGroups.length; i += 1) {
+        home4FurnitureGroups[i].parent?.remove(home4FurnitureGroups[i]);
+      }
+      home4FurnitureGroups.length = 0;
       if (glbSceneRoot) {
         glbSceneRoot.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
