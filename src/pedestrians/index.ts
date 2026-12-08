@@ -7,9 +7,15 @@ export {
   type PedestrianWaypoint,
 } from './pedestrianRoutes';
 export {
+  DETERMINISTIC_CITIZEN_RECIPE_COUNT,
+  PEDESTRIAN_HAIR_PALETTE,
+  PEDESTRIAN_HEIGHT_SCALE_MAX,
+  PEDESTRIAN_HEIGHT_SCALE_MIN,
   PEDESTRIAN_MODEL_SPECS,
+  PEDESTRIAN_WARDROBE_PALETTE,
   SWAT_OFFICER_MODEL_SPEC,
   createPedestrianVariationPlan,
+  normalizeBoneNameKey,
   type PedestrianAccessoryLoadout,
   type PedestrianAgeGroup,
   type PedestrianBuildKind,
@@ -22,6 +28,24 @@ export {
   type PedestrianRole,
   type PedestrianVariation,
 } from './pedestrianCatalog';
+export {
+  NPC_LOD_FAR_DIST_M,
+  NPC_LOD_FAR_DIST_SQ,
+  NPC_LOD_FAR_INTERVAL,
+  NPC_LOD_MID_DIST_M,
+  NPC_LOD_MID_DIST_SQ,
+  NPC_LOD_MID_INTERVAL,
+  NPC_LOD_NEAR_DIST_M,
+  NPC_LOD_NEAR_DIST_SQ,
+  NPC_LOD_NEAR_INTERVAL,
+  classifyNpcLodTier,
+  createNpcLodStepOut,
+  createNpcLodTracker,
+  stepNpcLodAnimation,
+  type NpcLodStepOut,
+  type NpcLodTier,
+  type NpcLodTracker,
+} from './pedestrianLod';
 export {
   PedestrianAccessoryRig,
   attachPedestrianAccessories,

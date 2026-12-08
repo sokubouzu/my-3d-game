@@ -18,6 +18,11 @@ import type {
   PedestrianVariation,
 } from './pedestrianCatalog';
 import {
+  createNpcLodStepOut,
+  createNpcLodTracker,
+  stepNpcLodAnimation,
+} from './pedestrianLod';
+import {
   assignPedestrianRainBehavior,
   type PedestrianRainBehavior,
   type PedestrianRainGearRenderer,
@@ -42,11 +47,13 @@ const VEHICLE_STOP_DIST = 2.85;
 const HUMAN_AVOID_DIST = 1.95;
 const HUMAN_STOP_DIST = 0.82;
 const CROSSFADE_SEC = 0.20;
-const MID_DIST_THROTTLE_SQ = 25.0 * 25.0;
 const ACTUAL_SPEED_IDLE_THRESHOLD = 0.15;
 const STUCK_WINDOW_SEC = 0.80;
 const STUCK_MIN_PROGRESS_M = 0.15;
 const MAX_TURN_RATE_RAD_S = 4.6;
+
+/** PHASE 5-NPC4: 距離別 LOD 判定用ゼロアロケーション再利用バッファ */
+const _lodStepOut = createNpcLodStepOut();
 
 const ATLAS_WARDROBE_SHADER_KEY = 'pedestrian-real-atlas-v3';
 const CLOTH_TINT_SHADER_KEY = 'pedestrian-real-cloth-tint-v1';
@@ -2328,7 +2335,7 @@ export class RealPedestrianActor {
 
   private boundCitizen: CitizenSimAgent | null = null;
   private procCyclePhase = 0;
-  private pendingAnimDt = 0;
+  private readonly lodTracker = createNpcLodTracker();
   private lastRainSig = -1;
 
   constructor(
@@ -2378,6 +2385,27 @@ export class RealPedestrianActor {
       node.receiveShadow = true;
 
       const processMat = (origMat: THREE.Material): THREE.Material => {
+        // PHASE 5-NPC4: 顔・目・まつ毛など色替え不要マテリアルは複製せず共有テンプレートをそのまま再利用
+        if (origMat instanceof THREE.MeshStandardMaterial) {
+          const preRole = classifyNpcMeshMaterialRole(
+            node.name,
+            origMat.name,
+            this.spec.recolorMode,
+          );
+          if (preRole === 'face_fixed') {
+            origMat.metalness = Math.min(origMat.metalness, 0.05);
+            origMat.roughness = clamp(origMat.roughness, 0.62, 0.86);
+            origMat.envMapIntensity = 0.80;
+            const lower = (node.name + origMat.name).toLowerCase();
+            if (lower.includes('lash')) {
+              origMat.transparent = false;
+              origMat.alphaTest = 0.35;
+              origMat.depthWrite = true;
+            }
+            return origMat;
+          }
+        }
+
         const cloned = origMat.clone();
         this.ownedMaterials.push(cloned);
         if (!(cloned instanceof THREE.MeshStandardMaterial)) {
@@ -2393,16 +2421,6 @@ export class RealPedestrianActor {
         cloned.metalness = Math.min(cloned.metalness, 0.05);
         cloned.roughness = clamp(cloned.roughness, 0.62, 0.86);
         cloned.envMapIntensity = 0.80;
-
-        if (slotRole === 'face_fixed') {
-          const lower = (node.name + cloned.name).toLowerCase();
-          if (lower.includes('lash')) {
-            cloned.transparent = false;
-            cloned.alphaTest = 0.35;
-            cloned.depthWrite = true;
-          }
-          return cloned;
-        }
 
         if (this.spec.id === 'ch29') {
           cloned.transparent = false;
@@ -2635,7 +2653,8 @@ uniform float uClothIsTop;`,
     this.boundCitizen = citizen;
     citizen.assignedPoolSlot = this.poolSlotIndex;
     this.root.visible = true;
-    this.pendingAnimDt = 0;
+    this.lodTracker.pendingAnimDt = 0;
+    this.lodTracker.lastTier = 'near';
     this.lastRainSig = -1;
     this.procCyclePhase = citizen.pacePhaseOffset;
     this.activeClipKind = 'none';
@@ -2700,7 +2719,8 @@ uniform float uClothIsTop;`,
       this.boundCitizen = null;
     }
     this.root.visible = false;
-    this.pendingAnimDt = 0;
+    this.lodTracker.pendingAnimDt = 0;
+    this.lodTracker.lastTier = 'culled';
   }
 
   public updateFromCitizen(
@@ -2712,31 +2732,36 @@ uniform float uClothIsTop;`,
     const citizen = this.boundCitizen;
     if (!citizen || citizen.isNightDormant) {
       this.root.visible = false;
+      this.lodTracker.pendingAnimDt = 0;
       return;
     }
+
+    // PHASE 5-NPC4: 4段階距離LOD（<=28m 毎F / 28-55m 2F / 55-85m 4F / >85m 非表示、会話中は常に毎F）
+    stepNpcLodAnimation(
+      this.lodTracker,
+      distSq,
+      frameIndex,
+      this.poolSlotIndex,
+      dt,
+      inFrustum,
+      citizen.isTalkingToPlayer(),
+      _lodStepOut,
+    );
+
+    if (!_lodStepOut.visible) {
+      this.root.visible = false;
+      return;
+    }
+
     this.root.visible = true;
     this.syncRootTransform(citizen);
     this.syncRainMaterials(citizen);
 
-    if (!inFrustum) {
-      this.pendingAnimDt = Math.min(0.1, this.pendingAnimDt + dt);
+    if (!_lodStepOut.shouldUpdateAnim) {
       return;
     }
 
-    if (distSq > MID_DIST_THROTTLE_SQ) {
-      this.pendingAnimDt += dt;
-      if (((frameIndex + this.poolSlotIndex) & 1) !== 0) {
-        return;
-      }
-      const stepDt = Math.min(0.08, this.pendingAnimDt);
-      this.pendingAnimDt = 0;
-      this.updateAnimationAndBones(citizen, stepDt);
-      return;
-    }
-
-    const stepDt = Math.min(0.06, dt + this.pendingAnimDt);
-    this.pendingAnimDt = 0;
-    this.updateAnimationAndBones(citizen, stepDt);
+    this.updateAnimationAndBones(citizen, _lodStepOut.stepDt);
   }
 
   private syncRootTransform(citizen: CitizenSimAgent): void {
@@ -2924,7 +2949,7 @@ uniform float uClothIsTop;`,
     const leftCarryingBag =
       !showCoffee &&
       !isSeatedBench &&
-      (bagKind === 'briefcase' || bagKind === 'tote_bag' || bagKind === 'shoulder_bag');
+      (bagKind === 'briefcase' || bagKind === 'tote_bag');
 
     this.accessories.setDynamicHandProps(showPhone, showCoffee, bagKind);
 

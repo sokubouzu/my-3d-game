@@ -24,9 +24,21 @@ export type PedestrianBuildKind = 'child' | 'slim' | 'standard' | 'stocky';
 
 export type PedestrianHeadwearKind = 'none' | 'cap' | 'beanie' | 'headband';
 
-export type PedestrianHairAddonKind = 'none' | 'ponytail' | 'bun';
+export type PedestrianHairAddonKind = 'none' | 'ponytail' | 'bun' | 'bob_volume';
 
 export type PedestrianEyewearKind = 'none' | 'glasses' | 'sunglasses';
+
+/** PHASE 5-NPC4: 実世界の大人〜若者の自然な身長レンジ（基準比 0.94〜1.05 倍） */
+export const PEDESTRIAN_HEIGHT_SCALE_MIN = 0.94;
+export const PEDESTRIAN_HEIGHT_SCALE_MAX = 1.05;
+
+/**
+ * コロン（`:`）・記号・空白・大文字小文字を吸収するボーン名正規化キー。
+ * `createNormalizedBoneLookup` と同一規約の純粋関数。
+ */
+export function normalizeBoneNameKey(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
 
 export type PedestrianBagKind =
   | 'none'
@@ -448,6 +460,28 @@ export const PEDESTRIAN_WARDROBE_PALETTE: readonly PedestrianWardrobePalette[] =
     bottomHex: 0x28303d,
     shoesHex: 0x2b231e,
     accentHex: 0x6b3a2e,
+    topStrength: 0.64,
+    bottomStrength: 0.72,
+    hairStrength: 0.74,
+  },
+  {
+    label: 'burgundy_coat_denim',
+    roles: ['shopper', 'park_visitor', 'resident'],
+    topHex: 0x6b2232,
+    bottomHex: 0x2b4566,
+    shoesHex: 0x2b211c,
+    accentHex: 0xc9b59c,
+    topStrength: 0.68,
+    bottomStrength: 0.72,
+    hairStrength: 0.74,
+  },
+  {
+    label: 'white_shirt_charcoal',
+    roles: ['commuter', 'resident', 'caller'],
+    topHex: 0xe8e6e0,
+    bottomHex: 0x333942,
+    shoesHex: 0x1d1e22,
+    accentHex: 0x243b59,
     topStrength: 0.64,
     bottomStrength: 0.72,
     hairStrength: 0.74,
@@ -1080,12 +1114,186 @@ const DETERMINISTIC_CITIZEN_RECIPES: readonly DeterministicProfileRecipe[] = [
     speedFactor: 0.95,
     cadenceFactor: 0.96,
   },
+
+  // --- 29..36: PHASE 5-NPC4 増員住民（自宅周辺・コンビニ・日本寺院＆参道・公園・東側大通り 8名） ---
+  {
+    label: 'home_claire_burgundy_shoulder',
+    modelId: 'claire',
+    role: 'resident',
+    wardrobeLabel: 'burgundy_coat_denim',
+    hairIdx: 2,
+    heightScale: 0.96,
+    widthScale: 0.98,
+    skinLuma: 1.01,
+    headwear: 'none',
+    headwearHex: 0x3b2c2a,
+    hairAddon: 'bob_volume',
+    eyewear: 'glasses',
+    glassesHex: 0x3b2c20,
+    bag: 'shoulder_bag',
+    bagHex: 0x5c3e29,
+    bagAccentHex: 0xc2a878,
+    defaultHandProp: 'none',
+    speedFactor: 0.95,
+    cadenceFactor: 0.96,
+  },
+  {
+    label: 'west_ch09_whiteshirt_shoulder',
+    modelId: 'ch09',
+    role: 'resident',
+    wardrobeLabel: 'white_shirt_charcoal',
+    hairIdx: 1,
+    heightScale: 1.02,
+    widthScale: 1.01,
+    skinLuma: 0.99,
+    headwear: 'cap',
+    headwearHex: 0x1e2e47,
+    hairAddon: 'none',
+    eyewear: 'none',
+    glassesHex: 0x222429,
+    bag: 'shoulder_bag',
+    bagHex: 0x283242,
+    bagAccentHex: 0x6b7c94,
+    defaultHandProp: 'coffee_cup',
+    speedFactor: 0.98,
+    cadenceFactor: 0.98,
+  },
+  {
+    label: 'konbini_s_ch29_olive_bob',
+    modelId: 'ch29',
+    role: 'shopper',
+    wardrobeLabel: 'olive_jacket',
+    hairIdx: 4,
+    heightScale: 0.94,
+    widthScale: 0.97,
+    skinLuma: 1.02,
+    headwear: 'none',
+    headwearHex: 0x4b5d40,
+    hairAddon: 'bob_volume',
+    eyewear: 'none',
+    glassesHex: 0x2a2420,
+    bag: 'shoulder_bag',
+    bagHex: 0xb8a386,
+    bagAccentHex: 0x4f3e2d,
+    defaultHandProp: 'none',
+    speedFactor: 0.94,
+    cadenceFactor: 0.95,
+  },
+  {
+    label: 'konbini_n_ch01_navy_beanie',
+    modelId: 'ch01',
+    role: 'shopper',
+    wardrobeLabel: 'navy_business',
+    hairIdx: 0,
+    heightScale: 1.04,
+    widthScale: 1.02,
+    skinLuma: 0.98,
+    headwear: 'beanie',
+    headwearHex: 0x3a404a,
+    hairAddon: 'none',
+    eyewear: 'glasses',
+    glassesHex: 0x202329,
+    bag: 'backpack',
+    bagHex: 0x232830,
+    bagAccentHex: 0x6c7582,
+    defaultHandProp: 'coffee_cup',
+    speedFactor: 0.99,
+    cadenceFactor: 1.0,
+  },
+  {
+    label: 'temple_talking_beige_bob',
+    modelId: 'talking_phone',
+    role: 'park_visitor',
+    wardrobeLabel: 'beige_trench',
+    hairIdx: 0,
+    heightScale: 0.97,
+    widthScale: 0.99,
+    skinLuma: 1.01,
+    headwear: 'none',
+    headwearHex: 0x6d4e39,
+    hairAddon: 'bob_volume',
+    eyewear: 'none',
+    glassesHex: 0x3b2c20,
+    bag: 'shoulder_bag',
+    bagHex: 0x4a3524,
+    bagAccentHex: 0xc2ab8e,
+    defaultHandProp: 'none',
+    speedFactor: 0.91,
+    cadenceFactor: 0.93,
+  },
+  {
+    label: 'temple_ch42_sage_cap',
+    modelId: 'ch42',
+    role: 'resident',
+    wardrobeLabel: 'sage_park_stroll',
+    hairIdx: 3,
+    heightScale: 1.01,
+    widthScale: 0.97,
+    skinLuma: 1.0,
+    headwear: 'cap',
+    headwearHex: 0xc9b99e,
+    hairAddon: 'none',
+    eyewear: 'sunglasses',
+    glassesHex: 0x24201c,
+    bag: 'backpack',
+    bagHex: 0x4b5d40,
+    bagAccentHex: 0xc2b59e,
+    defaultHandProp: 'none',
+    speedFactor: 0.95,
+    cadenceFactor: 0.96,
+  },
+  {
+    label: 'park_sw_claire_offwhite_bun',
+    modelId: 'claire',
+    role: 'park_visitor',
+    wardrobeLabel: 'offwhite_denim',
+    hairIdx: 5,
+    heightScale: 0.95,
+    widthScale: 0.98,
+    skinLuma: 1.02,
+    headwear: 'headband',
+    headwearHex: 0x2c486b,
+    hairAddon: 'bun',
+    eyewear: 'none',
+    glassesHex: 0x2a2420,
+    bag: 'shoulder_bag',
+    bagHex: 0x2c486b,
+    bagAccentHex: 0xe2ddd4,
+    defaultHandProp: 'coffee_cup',
+    speedFactor: 0.93,
+    cadenceFactor: 0.94,
+  },
+  {
+    label: 'ave_e_ch01_whiteshirt_briefcase',
+    modelId: 'ch01',
+    role: 'commuter',
+    wardrobeLabel: 'white_shirt_charcoal',
+    hairIdx: 2,
+    heightScale: 1.05,
+    widthScale: 1.01,
+    skinLuma: 0.99,
+    headwear: 'none',
+    headwearHex: 0x1e2e47,
+    hairAddon: 'none',
+    eyewear: 'glasses',
+    glassesHex: 0x2b2e36,
+    bag: 'briefcase',
+    bagHex: 0x23201e,
+    bagAccentHex: 0x9b8964,
+    defaultHandProp: 'none',
+    speedFactor: 1.07,
+    cadenceFactor: 1.05,
+  },
 ];
 
+/** 定義済み市民外見レシピ総数（36パターン） */
+export const DETERMINISTIC_CITIZEN_RECIPE_COUNT =
+  DETERMINISTIC_CITIZEN_RECIPES.length;
+
 /**
- * 住民 count 人分のバリエーションプランを決定的に生成する（28種類の個性あるプロファイル保証）。
+ * 住民 count 人分のバリエーションプランを決定的に生成する（36種類の個性あるプロファイル保証）。
  * - 利用可能なロード済みモデル一覧（availableSpecs）に基づき、ロード失敗モデルがあれば自動で代替素体へフォールバック。
- * - 各個体は 0.94〜1.06 倍の自然な身長差、肌色保護カラーパレット、髪型/帽子/メガネ/バッグ/持ち物を持つ。
+ * - 各個体は 0.94〜1.05 倍の自然な身長差、肌色保護カラーパレット、髪型/帽子/メガネ/バッグ/持ち物を持つ。
  */
 export function createPedestrianVariationPlan(
   count: number,
@@ -1119,7 +1327,10 @@ export function createPedestrianVariationPlan(
     const hairHex =
       PEDESTRIAN_HAIR_PALETTE[recipe.hairIdx % PEDESTRIAN_HAIR_PALETTE.length];
 
-    const heightScaleFactor = Math.max(0.94, Math.min(1.06, recipe.heightScale));
+    const heightScaleFactor = Math.max(
+      PEDESTRIAN_HEIGHT_SCALE_MIN,
+      Math.min(PEDESTRIAN_HEIGHT_SCALE_MAX, recipe.heightScale),
+    );
     const heightMeters =
       Math.round(modelSpec.targetBaseHeightMeters * heightScaleFactor * 100) /
       100;

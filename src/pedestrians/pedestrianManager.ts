@@ -36,6 +36,7 @@ import {
   type PedestrianRole,
   type PedestrianVariation,
 } from './pedestrianCatalog';
+import { NPC_LOD_FAR_DIST_SQ } from './pedestrianLod';
 import { PedestrianRainGearRenderer } from './pedestrianRainGear';
 import { PEDESTRIAN_CONFIGS, type PedestrianConfig } from './pedestrianRoutes';
 import {
@@ -43,17 +44,19 @@ import {
   PedestrianSpatialGrid,
 } from './pedestrianSpatialGrid';
 
-/** M1 iPad Air (8GB) 60FPS 死守のための同時 3D SkinnedMesh 市民プール上限 */
-export const MAX_ACTIVE_CITIZEN_POOL = 12;
+/**
+ * PHASE 5-NPC4: 同時 3D SkinnedMesh 市民プール上限（12 -> 20体へ増員・重要NPC田中/佐藤2名と警察は別枠保護）。
+ * 4段階距離LOD（<=28m 1F / 28-55m 2F / 55-85m 4F / >85m 非表示）により M1 iPad Air 60FPS を維持。
+ */
+export const MAX_ACTIVE_CITIZEN_POOL = 20;
 const MAX_TOTAL_ACTIVE_NPCS =
   MAX_ACTIVE_CITIZEN_POOL + IMPORTANT_NPC_PROFILES.length;
-const POOL_ACQUIRE_RADIUS_M = 56.0;
-const POOL_RELEASE_RADIUS_M = 64.0;
+const POOL_ACQUIRE_RADIUS_M = 78.0;
 const POOL_ACQUIRE_RADIUS_SQ = POOL_ACQUIRE_RADIUS_M * POOL_ACQUIRE_RADIUS_M;
-const POOL_RELEASE_RADIUS_SQ = POOL_RELEASE_RADIUS_M * POOL_RELEASE_RADIUS_M;
+const POOL_RELEASE_RADIUS_SQ = NPC_LOD_FAR_DIST_SQ;
 const IMPORTANT_MARKER_MAX_DIST_SQ = 42.0 * 42.0;
-const SWAP_MIN_DIST_SQ = 38.0 * 38.0;
-const SIM_NEAR_RADIUS_SQ = 72.0 * 72.0;
+const SWAP_MIN_DIST_SQ = 46.0 * 46.0;
+const SIM_NEAR_RADIUS_SQ = 88.0 * 88.0;
 
 export interface PedestrianStatus {
   loadedCount: number;
@@ -700,11 +703,17 @@ export class PedestrianManager {
       this.spatialGrid.syncIfDirty();
       this.snapAllCitizenRoutes();
 
-      // 2. 3D 描画プール：最大 12 体（6素体 × 各2スロット）のみ SkinnedMesh を事前生成して再利用
+      // 2. 3D 描画プール：最大 20 体（6素体×各3スロット + 軽量2スロット）のみ SkinnedMesh を事前生成して再利用
       const templateCount = this.loadedTemplates.length;
       const poolLimit = Math.min(MAX_ACTIVE_CITIZEN_POOL, this.configs.length);
+      const extraLightweightIds = ['claire', 'talking_phone'];
       for (let slot = 0; slot < poolLimit; slot += 1) {
-        const tpl = this.loadedTemplates[slot % templateCount];
+        let tpl = this.loadedTemplates[slot % templateCount];
+        if (slot >= templateCount * 3) {
+          const preferredId =
+            extraLightweightIds[(slot - templateCount * 3) % extraLightweightIds.length];
+          tpl = this.templateById.get(preferredId) ?? tpl;
+        }
         const cloned = SkeletonUtils.clone(tpl.scene);
         const actor = new RealPedestrianActor(
           slot,
@@ -1025,7 +1034,7 @@ export class PedestrianManager {
     // 5. 未割当の近傍住民へ同一素体プールスロットを優先割り当て
     const nightCap =
       timeOfDay === 'night'
-        ? Math.min(10, this.poolActors.length)
+        ? Math.min(16, this.poolActors.length)
         : this.poolActors.length;
 
     let currentBoundTotal = 0;

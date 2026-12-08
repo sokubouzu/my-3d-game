@@ -1,8 +1,33 @@
 {
-  "schemaVersion": "1.44.0",
-  "taskId": "5-NPC3b",
+  "schemaVersion": "1.45.0",
+  "taskId": "5-NPC4",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
+    "npcExpansion5Npc4": {
+      "newExternalAssetsAdded": 0,
+      "additionalVramMb": 0,
+      "castShadowAdded": 0,
+      "perFrameAllocations": 0,
+      "activeCitizenPoolCount": 20,
+      "previousActiveCitizenPoolCount": 12,
+      "totalSimCitizens": 36,
+      "importantNpcCountProtected": 2,
+      "wardrobePaletteCount": 18,
+      "hairColorCount": 8,
+      "deterministicRecipeCount": 36,
+      "heightScaleRange": [0.94, 1.05],
+      "sharedAccessoryMaterialPalette": true,
+      "newLightweightAttachments": ["shoulder_bag", "bob_volume"],
+      "distanceLodMeters": {
+        "nearFullRate": 28,
+        "midHalfRate": 55,
+        "farQuarterRate": 85,
+        "cullBeyond": 85,
+        "talkingForcesNear": true
+      },
+      "buildLabel": "BUILD: 5-NPC4",
+      "verificationRank": "B (Node 22 unit/static/scale audit + remote CI build/deploy; E unverified on iPad Air 5th gen)"
+    },
     "npcStory5Npc3b": {
       "newExternalAssetsAdded": 0,
       "externalFontCdnUsed": false,
