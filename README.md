@@ -118,9 +118,23 @@ iPad Air 第5世代（Apple M1 / 8GB RAM）での実プレイをターゲット�
 | :--- | :--- | ---: | ---: | ---: | :--- |
 | `atm_6_mb_lite` | ユーザー提供軽量化済み ATM GLB（`assets_staging/atm_6_mb_lite.glb` より配置） | 529.2 KB | 9,999 | 1024×1024 | `public/assets/props/facilities/atm_6_mb_lite.glb` |
 
+### 共通住宅設備・家電ライブラリ `public/assets/props/home_fixtures/`（PHASE 5-HOME5）
+
+自宅 v3 ホテルライク化 第2弾（寝室・水回り・家電）および将来の住宅・ホテル施設で共有再利用する軽量化済み GLB 7種（全テクスチャ `1024px` 以下・`KHR_materials_transmission` なし）です。
+
+| モデル名 | 出典・備考 | 容量 | 三角形数 | 最大テクスチャ | 格納パス |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| `modern_bedroom_bed__3d_model_lite` | ユーザー提供軽量化済みベッド GLB（`assets_staging/modern_bedroom_bed__3d_model_lite.glb` より配置） | 1,680.8 KB | 25,580 | 1024×1024 | `public/assets/props/home_fixtures/modern_bedroom_bed__3d_model_lite.glb` |
+| `toilet__bathroom_3d_model_lite` | ユーザー提供軽量化済みトイレ GLB（`assets_staging/toilet__bathroom_3d_model_lite.glb` より配置） | 106.2 KB | 2,609 | 0 (PBR単色) | `public/assets/props/home_fixtures/toilet__bathroom_3d_model_lite.glb` |
+| `toilet_paper_holder_-_12mb_lite` | ユーザー提供軽量化済みペーパーホルダー GLB（`assets_staging/toilet_paper_holder_-_12mb_lite.glb` より配置） | 695.7 KB | 2,899 | 1024×1024 | `public/assets/props/home_fixtures/toilet_paper_holder_-_12mb_lite.glb` |
+| `modern_basin_with_cabinet_lite` | ユーザー提供軽量化済みダブルボウル洗面化粧台 GLB（`assets_staging/modern_basin_with_cabinet_lite.glb` より配置） | 2,399.6 KB | 7,336 | 1024×1024 | `public/assets/props/home_fixtures/modern_basin_with_cabinet_lite.glb` |
+| `freestanding_bathtub_in_white_acrylic_finish_lite` | ユーザー提供軽量化済み独立型バスタブ GLB（`assets_staging/freestanding_bathtub_in_white_acrylic_finish_lite.glb` より配置） | 663.7 KB | 28,324 | 0 (PBR単色) | `public/assets/props/home_fixtures/freestanding_bathtub_in_white_acrylic_finish_lite.glb` |
+| `washing_machine_lite` | ユーザー提供軽量化済み洗濯機 GLB（`assets_staging/washing_machine_lite.glb` より配置・余剰地面板除外後 10,478 tris） | 3,508.6 KB | 10,478 | 1024×1024 | `public/assets/props/home_fixtures/washing_machine_lite.glb` |
+| `air_conditioner_lite` | ユーザー提供軽量化済みエアコン室内機 GLB（`assets_staging/air_conditioner_lite.glb` より配置・1F/2F共有クローン） | 163.0 KB | 2,779 | 0 (PBR単色) | `public/assets/props/home_fixtures/air_conditioner_lite.glb` |
+
 ## 現在のビルド
 
-- 最新ビルド表記: `BUILD: 5-ATM1`（北通りコンビニ店内リアル ATM 設置［`atm_6_mb_lite.glb` 共通配置・28m内装カリング連動・最小OBB 1基］＋ 銀行口座システム［預入・引出・直近15件履歴・`my3dgame.save.v1` 完全後方互換・iPad横画面日本語 ATM モーダル＆単発電子音SE］＋ 自宅 v3 家具リアル化 第1弾 ＋ 北通りコンビニ旗艦店入店可能化 ＋ 市民NPC増員［同時3Dプール20体・36名］・4段階LOD ＋ 重要NPC田中・佐藤段階ストーリー会話＆信頼度セーブ ＋ ライブ都市背景タイトル画面・設定・ポーズ導線）
+- 最新ビルド表記: `BUILD: 5-HOME5`（自宅 v3 ホテルライク化 第2弾［寝室ベッド・1Fトイレ＆ペーパーホルダー・2Fダブルボウル洗面化粧台＆グースネック水栓・2F独立型オーバルバスタブ＆水面楕円同期・2Fドラム洗濯機・1F/2F共有エアコンの7種8箇所を `public/assets/props/home_fixtures/` 共通配置・28m内装カリング完全連動］＋ 北通りコンビニ店内リアル ATM ＆銀行口座 ＋ 自宅 v3 家具リアル化 第1弾 ＋ 北通りコンビニ旗艦店入店可能化 ＋ 市民NPC増員［同時3Dプール20体・36名］・4段階LOD ＋ 重要NPC田中・佐藤段階ストーリー会話＆信頼度セーブ ＋ ライブ都市背景タイトル画面・設定・ポーズ導線）
 - 操作ショートカット: 北通りコンビニ店内 ATM 接近で「🏧 ATMを使う」、左上「MENU」ボタン（PC: `Esc` キー）でポーズメニュー、重要NPC・市民NPC接近で「💬 話しかける」（PC: `E` / `F` キー・重要NPC優先）、右上「🏠 自宅」ボタンで自宅へ移動、「📋 ミッション」ボタン（PC: `J` キー）でミッション受注・アンロック購入・戦績確認モーダルを開閉
 - 進捗詳細: [docs/PROGRESS.md](./docs/PROGRESS.md)
 

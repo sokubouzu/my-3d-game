@@ -1,8 +1,106 @@
 {
-  "schemaVersion": "1.48.0",
-  "taskId": "5-ATM1",
+  "schemaVersion": "1.49.0",
+  "taskId": "5-HOME5",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
+    "homeFixtures5Home5": {
+      "sharedLibraryDir": "public/assets/props/home_fixtures/",
+      "sharedLoaderModule": "src/world/homeFixturesLibrary.ts",
+      "placementConfigModule": "src/world/playerHomeFixturesConfig.ts",
+      "homeGlbUntouched": "public/assets/buildings/player_home_luxury_v3.glb",
+      "replacedPrimitiveNodesHiddenCount": 45,
+      "replacedBedTotalWithHome4": 18,
+      "placementCount": 8,
+      "sharedTemplateReuse": ["air_conditioner_lite (1F + 2F)"],
+      "interior28mCullingInherited": true,
+      "castShadowAdded": 0,
+      "perFrameAllocations": 0,
+      "khrTransmissionDisabled": true,
+      "maxTexturePx": 1024,
+      "bathWaterOvalSync": {
+        "centerX": 7.18,
+        "centerZ": -5.58,
+        "fullY": 3.872,
+        "emptyY": 3.592,
+        "fullRadiusX": 0.704,
+        "fullRadiusZ": 0.374
+      },
+      "vanityFaucetSync": {
+        "spoutTipX": 4.788,
+        "spoutTipY": 4.445,
+        "spoutTipZ": -5.921,
+        "bowlInnerBottomY": 4.248,
+        "mergedChromeFaucetsDrawCalls": 1
+      },
+      "assets": [
+        {
+          "id": "modern_bedroom_bed__3d_model_lite",
+          "path": "public/assets/props/home_fixtures/modern_bedroom_bed__3d_model_lite.glb",
+          "sourceStagingPath": "assets_staging/modern_bedroom_bed__3d_model_lite.glb",
+          "fileSizeBytes": 1721172,
+          "triangles": 25580,
+          "maxTexturePx": 1024,
+          "placements": ["home5_2f_bed"]
+        },
+        {
+          "id": "toilet__bathroom_3d_model_lite",
+          "path": "public/assets/props/home_fixtures/toilet__bathroom_3d_model_lite.glb",
+          "sourceStagingPath": "assets_staging/toilet__bathroom_3d_model_lite.glb",
+          "fileSizeBytes": 108744,
+          "triangles": 2609,
+          "maxTexturePx": 0,
+          "placements": ["home5_1f_toilet"]
+        },
+        {
+          "id": "toilet_paper_holder_-_12mb_lite",
+          "path": "public/assets/props/home_fixtures/toilet_paper_holder_-_12mb_lite.glb",
+          "sourceStagingPath": "assets_staging/toilet_paper_holder_-_12mb_lite.glb",
+          "fileSizeBytes": 712444,
+          "triangles": 2899,
+          "maxTexturePx": 1024,
+          "placements": ["home5_1f_toilet_paper_holder"]
+        },
+        {
+          "id": "modern_basin_with_cabinet_lite",
+          "path": "public/assets/props/home_fixtures/modern_basin_with_cabinet_lite.glb",
+          "sourceStagingPath": "assets_staging/modern_basin_with_cabinet_lite.glb",
+          "fileSizeBytes": 2457160,
+          "triangles": 7336,
+          "maxTexturePx": 1024,
+          "placements": ["home5_2f_vanity"]
+        },
+        {
+          "id": "freestanding_bathtub_in_white_acrylic_finish_lite",
+          "path": "public/assets/props/home_fixtures/freestanding_bathtub_in_white_acrylic_finish_lite.glb",
+          "sourceStagingPath": "assets_staging/freestanding_bathtub_in_white_acrylic_finish_lite.glb",
+          "fileSizeBytes": 679612,
+          "triangles": 28324,
+          "maxTexturePx": 0,
+          "placements": ["home5_2f_bathtub"]
+        },
+        {
+          "id": "washing_machine_lite",
+          "path": "public/assets/props/home_fixtures/washing_machine_lite.glb",
+          "sourceStagingPath": "assets_staging/washing_machine_lite.glb",
+          "fileSizeBytes": 3592840,
+          "triangles": 10478,
+          "maxTexturePx": 1024,
+          "note": "Excludes 20.4m raw ground shadow plane (Object_5 / ground) at load time",
+          "placements": ["home5_2f_washer"]
+        },
+        {
+          "id": "air_conditioner_lite",
+          "path": "public/assets/props/home_fixtures/air_conditioner_lite.glb",
+          "sourceStagingPath": "assets_staging/air_conditioner_lite.glb",
+          "fileSizeBytes": 166876,
+          "triangles": 2779,
+          "maxTexturePx": 0,
+          "placements": ["home5_1f_ac", "home5_2f_ac"]
+        }
+      ],
+      "buildLabel": "BUILD: 5-HOME5",
+      "verificationRank": "B (Node 22 GLB binary/1024px/placement/door-clearance/gimmick-sync/static-60fps audit + remote CI build/deploy; E unverified on iPad Air 5th gen)"
+    },
     "konbiniAtm5Atm1": {
       "assetPath": "public/assets/props/facilities/atm_6_mb_lite.glb",
       "sourceStagingPath": "assets_staging/atm_6_mb_lite.glb",
