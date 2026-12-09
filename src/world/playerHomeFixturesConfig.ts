@@ -1,7 +1,7 @@
 /**
- * PHASE 5-HOME5: 自宅 v3（player_home_luxury_v3.glb）ホテルライク化 第2弾
- * 寝室・水回り・家電 7種 GLB（public/assets/props/home_fixtures/）の単一配置定義・
- * 旧図形ノード除外一覧・生活ギミック座標同期定数・OBB 整合定義。
+ * PHASE 5-HOME5 / 5-HOME6: 自宅 v3（player_home_luxury_v3.glb）ホテルライク化 第2弾＆第3弾
+ * 寝室・水回り・家電7種＋1Fキッチン・シンク・冷蔵庫3種＝計10種 GLB（public/assets/props/home_fixtures/）の
+ * 単一配置定義・旧図形ノード除外一覧・生活ギミック座標同期定数・OBB 整合定義。
  *
  * - 純粋データ定義モジュール（Node 22 `--experimental-strip-types` ユニットテストから
  *   Three.js / DOM なしで直接インポート＆検証可能）
@@ -16,7 +16,10 @@ export type HomeFixtureAssetId =
   | 'modern_basin_with_cabinet_lite'
   | 'freestanding_bathtub_in_white_acrylic_finish_lite'
   | 'washing_machine_lite'
-  | 'air_conditioner_lite';
+  | 'air_conditioner_lite'
+  | 'small_kitchen_with_oven_lite'
+  | 'kitchen_sink_lite'
+  | 'refrigerator_3d_model_-_kitchen_appliance_lite';
 
 export interface HomeFixtureAssetMeta {
   readonly id: HomeFixtureAssetId;
@@ -209,6 +212,76 @@ export const HOME_FIXTURE_LIBRARY_MANIFEST: Readonly<
     rawCenterY: 5.0889,
     rawCenterZ: 0,
   },
+  small_kitchen_with_oven_lite: {
+    id: 'small_kitchen_with_oven_lite',
+    url: './assets/props/home_fixtures/small_kitchen_with_oven_lite.glb',
+    repoRelPath: 'public/assets/props/home_fixtures/small_kitchen_with_oven_lite.glb',
+    sourceStagingPath: 'assets_staging/small_kitchen_with_oven_lite.glb',
+    fileSizeBytes: 1683036,
+    triangles: 18000,
+    maxTexturePx: 1024,
+    excludedMeshNames: [],
+    excludedMaterialNames: [],
+    rawMinX: -0.805,
+    rawMaxX: 0.805,
+    rawMinY: 0,
+    rawMaxY: 0.9825,
+    rawMinZ: -0.258,
+    rawMaxZ: 0.3581,
+    rawSizeX: 1.61,
+    rawSizeY: 0.9825,
+    rawSizeZ: 0.6161,
+    rawCenterX: 0,
+    rawCenterY: 0.4912,
+    rawCenterZ: 0.05,
+  },
+  kitchen_sink_lite: {
+    id: 'kitchen_sink_lite',
+    url: './assets/props/home_fixtures/kitchen_sink_lite.glb',
+    repoRelPath: 'public/assets/props/home_fixtures/kitchen_sink_lite.glb',
+    sourceStagingPath: 'assets_staging/kitchen_sink_lite.glb',
+    fileSizeBytes: 281984,
+    triangles: 4822,
+    maxTexturePx: 1024,
+    excludedMeshNames: [],
+    excludedMaterialNames: [],
+    rawMinX: -0.2926,
+    rawMaxX: 0.2748,
+    rawMinY: -0.3045,
+    rawMaxY: 0.3266,
+    rawMinZ: -0.4166,
+    rawMaxZ: 0.4166,
+    rawSizeX: 0.5674,
+    rawSizeY: 0.6311,
+    rawSizeZ: 0.8332,
+    rawCenterX: -0.0089,
+    rawCenterY: 0.0111,
+    rawCenterZ: 0,
+  },
+  'refrigerator_3d_model_-_kitchen_appliance_lite': {
+    id: 'refrigerator_3d_model_-_kitchen_appliance_lite',
+    url: './assets/props/home_fixtures/refrigerator_3d_model_-_kitchen_appliance_lite.glb',
+    repoRelPath:
+      'public/assets/props/home_fixtures/refrigerator_3d_model_-_kitchen_appliance_lite.glb',
+    sourceStagingPath: 'assets_staging/refrigerator_3d_model_-_kitchen_appliance_lite.glb',
+    fileSizeBytes: 159576,
+    triangles: 1963,
+    maxTexturePx: 512,
+    excludedMeshNames: [],
+    excludedMaterialNames: [],
+    rawMinX: -8.6612,
+    rawMaxX: -5.7885,
+    rawMinY: -0.01,
+    rawMaxY: 7.3875,
+    rawMinZ: 5.7054,
+    rawMaxZ: 9.9097,
+    rawSizeX: 2.8727,
+    rawSizeY: 7.3976,
+    rawSizeZ: 4.2043,
+    rawCenterX: -7.2249,
+    rawCenterY: 3.6887,
+    rawCenterZ: 7.8076,
+  },
 };
 
 export const HOME_FIXTURE_ASSET_IDS: readonly HomeFixtureAssetId[] = [
@@ -219,6 +292,9 @@ export const HOME_FIXTURE_ASSET_IDS: readonly HomeFixtureAssetId[] = [
   'freestanding_bathtub_in_white_acrylic_finish_lite',
   'washing_machine_lite',
   'air_conditioner_lite',
+  'small_kitchen_with_oven_lite',
+  'kitchen_sink_lite',
+  'refrigerator_3d_model_-_kitchen_appliance_lite',
 ];
 
 /**
@@ -546,6 +622,222 @@ export const HOME5_OBB_OVERRIDES: Readonly<
     maxY: 4.63,
     minZ: -3.94,
     maxZ: -1.52,
+  },
+};
+
+/**
+ * PHASE 5-HOME6: 自宅 v3 GLB 原本は無変更のまま、1F アイランドキッチン＆冷蔵庫の
+ * 旧図形ノード（34静的ノード＋動的 Door_Fridge_Upper 1件＝計35ノード）を結合除外・非表示化。
+ * - 壁装飾として活きる Kitchen_Backsplash、レンジフード（Kitchen_Hood_*）、北側背面カップボード＆電子レンジ＆ケトル、
+ *   冷蔵庫庫内の飲食物＆LED（Fridge_Bottle/Can/Fruit/Milk/LED_Strip）およびまな板/洗剤類は非破壊維持・再整列する。
+ */
+export const HOME6_REPLACED_PRIMITIVE_NODE_NAMES: ReadonlySet<string> = new Set<string>([
+  // 1F アイランドキッチン本体・天板・引出線・旧IH・鍋フライパン（16ノード）
+  'Kitchen_BaseCab',
+  'Kitchen_DrawerLine_-2.55',
+  'Kitchen_DrawerLine_-1.65',
+  'Kitchen_DrawerLine_-0.75',
+  'Kitchen_DrawerLine_0.05',
+  'KTop_Left',
+  'KTop_Back',
+  'KTop_Front',
+  'KTop_Right',
+  'IH_GlassTop',
+  'IH_Ring_L',
+  'IH_Ring_R',
+  'Kitchen_Pan',
+  'Kitchen_PanHandle',
+  'Kitchen_Pot',
+  'Kitchen_PotLid',
+  // 1F アイランド旧流し台＆旧水栓（9ノード）
+  'Sink_Bottom',
+  'Sink_Drain',
+  'Sink_Wall_B',
+  'Sink_Wall_F',
+  'Sink_Wall_L',
+  'Sink_Wall_R',
+  'Faucet_Base',
+  'Faucet_Gooseneck',
+  'Faucet_Lever',
+  // 1F 旧冷蔵庫外装シェル＆旧大型棚（9ノード、Door_Fridge_Upper は別途動的非表示）
+  'Fridge_FreezerBox',
+  'Fridge_Back',
+  'Fridge_Top',
+  'Fridge_WallL',
+  'Fridge_WallR',
+  'Fridge_InnerBack',
+  'Fridge_Shelf_1.28',
+  'Fridge_Shelf_1.58',
+  'Fridge_Shelf_1.88',
+]);
+
+/**
+ * PHASE 5-HOME6: 1F システムキッチン（オーブン付き調理台）・ダブルボウル流し台＆蛇口・
+ * 両開きステンレス冷蔵庫の 3 種 GLB 配置定義（すべて Home_Interior_1F 配下＝28m 内装距離カリング連動）。
+ * - すべてのカウンター天板高さを Y = 1.220m（1F 床 Y = 0.320m + 0.900m）へ厳密統一
+ * - 冷蔵庫と流し台は scaleX === scaleZ の等方 XZ スケールとし、扉/蛇口回転時のシア歪みを 0 に抑制
+ */
+export const HOME6_FIXTURE_PLACEMENTS: readonly HomeFixturePlacementSpec[] = [
+  // 1. 1F オーブン付きシステムキッチン（西側アイランド・1F床 Y=0.32m 接地・天板 Y=1.220m・オーブン前面 -Z 通路向き・換気フード直下）
+  {
+    id: 'home6_1f_kitchen_oven',
+    assetId: 'small_kitchen_with_oven_lite',
+    parentGroup: 'Home_Interior_1F',
+    alignX: 'center',
+    alignY: 'min',
+    alignZ: 'center',
+    x: -2.49,
+    y: 0.32,
+    z: -4.16,
+    rotY: Math.PI,
+    scaleX: 1.155,
+    scaleY: 1.0465,
+    scaleZ: 1.22,
+  },
+  // 2. 1F ダブルボウルステンレスシンク＆蛇口（中央〜東側アイランド・リム下面 Y=1.220m 厳密着座・専用アンダーキャビネット内へ収容）
+  {
+    id: 'home6_1f_kitchen_sink',
+    assetId: 'kitchen_sink_lite',
+    parentGroup: 'Home_Interior_1F',
+    alignX: 'center',
+    alignY: 'min',
+    alignZ: 'center',
+    x: -1.0,
+    y: 0.89723,
+    z: -4.08,
+    rotY: Math.PI * 0.5,
+    scaleX: 1.06,
+    scaleY: 1.06,
+    scaleZ: 1.06,
+  },
+  // 3. 1F 両開きステンレス冷蔵庫（北壁 Z=-6.22m 寄せ・1F床 Y=0.32m 接地・正面 +Z 通路向き・scaleX===scaleZ で両扉ヒンジ無歪み開閉）
+  {
+    id: 'home6_1f_fridge',
+    assetId: 'refrigerator_3d_model_-_kitchen_appliance_lite',
+    parentGroup: 'Home_Interior_1F',
+    alignX: 'min',
+    alignY: 'min',
+    alignZ: 'center',
+    x: -0.15,
+    y: 0.32,
+    z: -6.22,
+    rotY: -Math.PI * 0.5,
+    scaleX: 0.222,
+    scaleY: 0.2622,
+    scaleZ: 0.222,
+  },
+];
+
+export const HOME_ALL_FIXTURE_PLACEMENTS: readonly HomeFixturePlacementSpec[] = [
+  ...HOME5_FIXTURE_PLACEMENTS,
+  ...HOME6_FIXTURE_PLACEMENTS,
+];
+
+/**
+ * PHASE 5-HOME6: kitchen_sink_lite.glb 蛇口（KitchenSinkFaucet）の 0mm 吐水同期定義。
+ * 中央仕切り上（Z=0）ではなく西側ディープボウル内底面へ自然に着水するよう、
+ * 蛇口ノードを垂直軸周りに +0.74 rad 旋回させた実測吐水先端座標（自宅 GLB ローカル基準）へ水流・波紋・水音を同期する。
+ */
+export const HOME6_KITCHEN_FAUCET_SYNC = {
+  faucetNodeName: 'KitchenSinkFaucet',
+  /** ダブルボウルの中央仕切りを避け西ボウル内へ正確に注水する旋回角（rad） */
+  faucetSwivelRad: 0.74,
+  counterTopY: 1.22,
+  /** 旋回後 KitchenSinkFaucet_KitchenSink_0 の実測吐水口先端（自宅ローカル） */
+  spoutTipX: -1.1402,
+  spoutTipY: 1.4464,
+  spoutTipZ: -3.9873,
+  /** 吐水直下のステンレスボウル内底上面（自宅ローカル） */
+  sinkInnerBottomY: 0.9469,
+  /** 波紋リング高さ（底面 +4mm・Z-fighting 回避） */
+  rippleY: 0.951,
+  /** キッチン通路（北側）＆リビング側（南側）の双方から操作可能なインタラクト基準 */
+  interactLocalX: -1.0,
+  interactLocalY: 0.32,
+  interactLocalZ: -4.08,
+  interactRadius: 2.05,
+} as const;
+
+/**
+ * PHASE 5-HOME6: refrigerator_3d_model_-_kitchen_appliance_lite.glb（9メッシュ・1,963 tris）の
+ * ロード時 Union-Find 分離による両開きステンレス扉ヒンジ＆インタラクト同期定義。
+ * - Object_4 は 3 連結島（外殻本体 44 tris / 右扉 119 tris / 左扉 150 tris）へ完全分離可能であり、
+ *   ハンドル・トリム・ディスペンサー・温度表示（Object_5〜13）と統合して両側外開きピボットを構築する。
+ */
+export const HOME6_FRIDGE_SYNC = {
+  bodyGroupName: 'Home6_FridgeCabinetBody',
+  rightDoorPivotName: 'Home6_FridgeDoorRightPivot',
+  leftDoorPivotName: 'Home6_FridgeDoorLeftPivot',
+  /** raw GLB 座標系での左右扉ヒンジ位置 */
+  rightDoorHingeRawX: -6.254,
+  rightDoorHingeRawZ: 5.815,
+  leftDoorHingeRawX: -6.254,
+  leftDoorHingeRawZ: 9.678,
+  /** 左右扉の境界（raw Z） */
+  doorSplitMidRawZ: 7.745,
+  /** 右扉（+X側）の外開き角度（東側通路へ開放） */
+  rightDoorOpenRad: 1.65,
+  /** 左扉（-X側）の外開き角度（北側カップボード非干渉の -83° 開放） */
+  leftDoorOpenRad: -1.45,
+  /** 徒歩インタラクト基準（冷蔵庫正面・キッチン通路側） */
+  interactLocalX: -0.15,
+  interactLocalY: 0.32,
+  interactLocalZ: -5.18,
+  interactRadius: 1.75,
+} as const;
+
+/**
+ * 既存アイランド上のまな板・洗剤・スポンジを新ダブルボウルシンク東側の石天板（X∈[-0.55,+0.38], Y=1.22m）へ 0 DC 再整列。
+ */
+export const HOME6_KITCHEN_PROP_REALIGN = {
+  nodeNames: ['Cutting_Board', 'Dish_Soap', 'Dish_Soap_Pump', 'Dish_Sponge'] as readonly string[],
+  deltaX: 0.52,
+  deltaY: 0.0,
+  deltaZ: 0.0,
+} as const;
+
+/**
+ * 既存冷蔵庫内の LED・牛乳・ドリンク・缶・フルーツを新カウンターデプス冷蔵庫の庫内（Z∈[-6.16,-5.71]）へ 0 DC 再整列。
+ */
+export const HOME6_FRIDGE_ITEM_REALIGN = {
+  nodeNames: [
+    'Fridge_LED_Strip',
+    'Fridge_Bottle1',
+    'Fridge_Bottle2',
+    'Fridge_Can1',
+    'Fridge_Can2',
+    'Fridge_Can3',
+    'Fridge_Fruit1',
+    'Fridge_Fruit2',
+    'Fridge_Milk1',
+    'Fridge_Milk2',
+  ] as readonly string[],
+  deltaX: 0.0,
+  deltaY: 0.0,
+  deltaZ: -0.2,
+} as const;
+
+/**
+ * PHASE 5-HOME6: 1F キッチンアイランド＆冷蔵庫の自宅ローカル基準 OBB 整合定義。
+ */
+export const HOME6_OBB_OVERRIDES: Readonly<
+  Record<'furn1f_kitchen_island' | 'furn1f_kitchen_fridge', HomeFixtureObbLocal>
+> = {
+  furn1f_kitchen_island: {
+    minX: -3.45,
+    maxX: 0.4,
+    minY: 0.32,
+    maxY: 1.25,
+    minZ: -4.55,
+    maxZ: -3.55,
+  },
+  furn1f_kitchen_fridge: {
+    minX: -0.62,
+    maxX: 0.32,
+    minY: 0.32,
+    maxY: 2.26,
+    minZ: -6.22,
+    maxZ: -5.58,
   },
 };
 

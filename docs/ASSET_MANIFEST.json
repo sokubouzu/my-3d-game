@@ -1,8 +1,86 @@
 {
-  "schemaVersion": "1.49.0",
-  "taskId": "5-HOME5",
+  "schemaVersion": "1.50.0",
+  "taskId": "5-HOME6",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
+    "homeFixtures5Home6": {
+      "sharedLibraryDir": "public/assets/props/home_fixtures/",
+      "sharedLoaderModule": "src/world/homeFixturesLibrary.ts",
+      "placementConfigModule": "src/world/playerHomeFixturesConfig.ts",
+      "homeGlbUntouched": "public/assets/buildings/player_home_luxury_v3.glb",
+      "replacedStaticPrimitiveNodesHiddenCount": 34,
+      "replacedDynamicNodesHidden": ["Door_Fridge_Upper"],
+      "keptKitchenNodes": [
+        "Kitchen_Backsplash",
+        "Kitchen_Hood_Canopy",
+        "Kitchen_Hood_Shaft",
+        "Kitchen_Cupboard",
+        "Kitchen_Cupboard_Top",
+        "Kitchen_UpperCab",
+        "Kitchen_Microwave",
+        "Kitchen_MW_Glass",
+        "Kitchen_Kettle"
+      ],
+      "placementCount": 3,
+      "interior28mCullingInherited": true,
+      "castShadowAdded": 0,
+      "perFrameAllocations": 0,
+      "khrTransmissionDisabledAtRuntime": true,
+      "maxTexturePx": 1024,
+      "kitchenFaucetSync": {
+        "faucetNodeName": "KitchenSinkFaucet",
+        "faucetSwivelRad": 0.74,
+        "counterTopY": 1.22,
+        "spoutTipX": -1.1402,
+        "spoutTipY": 1.4464,
+        "spoutTipZ": -3.9873,
+        "sinkInnerBottomY": 0.9469,
+        "rippleY": 0.951,
+        "mergedIslandEnclosureDrawCalls": 2
+      },
+      "fridgeDoubleDoorSync": {
+        "partitionMethod": "load-time Union-Find connected-island split on Object_4 (body 44 tris / right 119 tris / left 150 tris) + Z-split on Object_5..13",
+        "rightDoorPivotName": "Home6_FridgeDoorRightPivot",
+        "leftDoorPivotName": "Home6_FridgeDoorLeftPivot",
+        "rightDoorOpenRad": 1.65,
+        "leftDoorOpenRad": -1.45,
+        "mergedInteriorLinerAndShelvesDrawCalls": 2
+      },
+      "assets": [
+        {
+          "id": "small_kitchen_with_oven_lite",
+          "path": "public/assets/props/home_fixtures/small_kitchen_with_oven_lite.glb",
+          "sourceStagingPath": "assets_staging/small_kitchen_with_oven_lite.glb",
+          "fileSizeBytes": 1683036,
+          "triangles": 18000,
+          "maxTexturePx": 1024,
+          "note": "Runtime disables KHR_materials_transmission and enforces opaque depthWrite=true on CAB0001_Textures",
+          "placements": ["home6_1f_kitchen_oven"]
+        },
+        {
+          "id": "kitchen_sink_lite",
+          "path": "public/assets/props/home_fixtures/kitchen_sink_lite.glb",
+          "sourceStagingPath": "assets_staging/kitchen_sink_lite.glb",
+          "fileSizeBytes": 281984,
+          "triangles": 4822,
+          "maxTexturePx": 1024,
+          "note": "KitchenSinkFaucet swiveled +0.74 rad into west stainless bowl for 0mm water stream sync",
+          "placements": ["home6_1f_kitchen_sink"]
+        },
+        {
+          "id": "refrigerator_3d_model_-_kitchen_appliance_lite",
+          "path": "public/assets/props/home_fixtures/refrigerator_3d_model_-_kitchen_appliance_lite.glb",
+          "sourceStagingPath": "assets_staging/refrigerator_3d_model_-_kitchen_appliance_lite.glb",
+          "fileSizeBytes": 159576,
+          "triangles": 1963,
+          "maxTexturePx": 512,
+          "note": "Uniform XZ scale 0.222 + Union-Find double-door hinge separation + ice-blue LED normalization",
+          "placements": ["home6_1f_fridge"]
+        }
+      ],
+      "buildLabel": "BUILD: 5-HOME6",
+      "verificationRank": "B (Node 22 GLB binary/1024px/placement/faucet-0mm-sync/fridge-Union-Find-hinge/OBB/static-60fps audit + remote CI build/deploy; E unverified on iPad Air 5th gen)"
+    },
     "homeFixtures5Home5": {
       "sharedLibraryDir": "public/assets/props/home_fixtures/",
       "sharedLoaderModule": "src/world/homeFixturesLibrary.ts",

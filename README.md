@@ -118,9 +118,9 @@ iPad Air 第5世代（Apple M1 / 8GB RAM）での実プレイをターゲット�
 | :--- | :--- | ---: | ---: | ---: | :--- |
 | `atm_6_mb_lite` | ユーザー提供軽量化済み ATM GLB（`assets_staging/atm_6_mb_lite.glb` より配置） | 529.2 KB | 9,999 | 1024×1024 | `public/assets/props/facilities/atm_6_mb_lite.glb` |
 
-### 共通住宅設備・家電ライブラリ `public/assets/props/home_fixtures/`（PHASE 5-HOME5）
+### 共通住宅設備・家電ライブラリ `public/assets/props/home_fixtures/`（PHASE 5-HOME5 / 5-HOME6）
 
-自宅 v3 ホテルライク化 第2弾（寝室・水回り・家電）および将来の住宅・ホテル施設で共有再利用する軽量化済み GLB 7種（全テクスチャ `1024px` 以下・`KHR_materials_transmission` なし）です。
+自宅 v3 ホテルライク化 第2弾（寝室・水回り・家電）＆第3弾（1F システムキッチン・シンク・冷蔵庫）および将来の住宅・ホテル施設で共有再利用する軽量化済み GLB 10種（全テクスチャ `1024px` 以下・`KHR_materials_transmission` 無効化徹底）です。
 
 | モデル名 | 出典・備考 | 容量 | 三角形数 | 最大テクスチャ | 格納パス |
 | :--- | :--- | ---: | ---: | ---: | :--- |
@@ -131,10 +131,13 @@ iPad Air 第5世代（Apple M1 / 8GB RAM）での実プレイをターゲット�
 | `freestanding_bathtub_in_white_acrylic_finish_lite` | ユーザー提供軽量化済み独立型バスタブ GLB（`assets_staging/freestanding_bathtub_in_white_acrylic_finish_lite.glb` より配置） | 663.7 KB | 28,324 | 0 (PBR単色) | `public/assets/props/home_fixtures/freestanding_bathtub_in_white_acrylic_finish_lite.glb` |
 | `washing_machine_lite` | ユーザー提供軽量化済み洗濯機 GLB（`assets_staging/washing_machine_lite.glb` より配置・余剰地面板除外後 10,478 tris） | 3,508.6 KB | 10,478 | 1024×1024 | `public/assets/props/home_fixtures/washing_machine_lite.glb` |
 | `air_conditioner_lite` | ユーザー提供軽量化済みエアコン室内機 GLB（`assets_staging/air_conditioner_lite.glb` より配置・1F/2F共有クローン） | 163.0 KB | 2,779 | 0 (PBR単色) | `public/assets/props/home_fixtures/air_conditioner_lite.glb` |
+| `small_kitchen_with_oven_lite` | ユーザー提供軽量化済みオーブン付きキッチン GLB（`assets_staging/small_kitchen_with_oven_lite.glb` より配置・ランタイム `transmission` 無効化＆不透明化） | 1,643.6 KB | 18,000 | 1024×1024 | `public/assets/props/home_fixtures/small_kitchen_with_oven_lite.glb` |
+| `kitchen_sink_lite` | ユーザー提供軽量化済みダブルボウルシンク＆蛇口 GLB（`assets_staging/kitchen_sink_lite.glb` より配置・蛇口 `+0.74 rad` 旋回＆吐水 0mm 同期） | 275.4 KB | 4,822 | 1024×1024 | `public/assets/props/home_fixtures/kitchen_sink_lite.glb` |
+| `refrigerator_3d_model_-_kitchen_appliance_lite` | ユーザー提供軽量化済み両開きステンレス冷蔵庫 GLB（`assets_staging/refrigerator_3d_model_-_kitchen_appliance_lite.glb` より配置・ロード時 Union-Find 両開きヒンジ分離） | 155.8 KB | 1,963 | 512×256 | `public/assets/props/home_fixtures/refrigerator_3d_model_-_kitchen_appliance_lite.glb` |
 
 ## 現在のビルド
 
-- 最新ビルド表記: `BUILD: 5-HOME5`（自宅 v3 ホテルライク化 第2弾［寝室ベッド・1Fトイレ＆ペーパーホルダー・2Fダブルボウル洗面化粧台＆グースネック水栓・2F独立型オーバルバスタブ＆水面楕円同期・2Fドラム洗濯機・1F/2F共有エアコンの7種8箇所を `public/assets/props/home_fixtures/` 共通配置・28m内装カリング完全連動］＋ 北通りコンビニ店内リアル ATM ＆銀行口座 ＋ 自宅 v3 家具リアル化 第1弾 ＋ 北通りコンビニ旗艦店入店可能化 ＋ 市民NPC増員［同時3Dプール20体・36名］・4段階LOD ＋ 重要NPC田中・佐藤段階ストーリー会話＆信頼度セーブ ＋ ライブ都市背景タイトル画面・設定・ポーズ導線）
+- 最新ビルド表記: `BUILD: 5-HOME6`（自宅 v3 ホテルライク化 第3弾［1F オーブン付きシステムキッチン・ダブルボウルステンレスシンク＆蛇口水道 0mm 同期・両開きステンレス冷蔵庫＆ヒンジ開閉＋庫内ライナー/棚連動の 3 種を `public/assets/props/home_fixtures/` 共通配置・28m内装カリング連動］＋ 自宅 v3 ホテルライク化 第2弾［寝室・トイレ・洗面・浴槽・洗濯機・エアコン 7種8箇所］＋ 北通りコンビニ店内リアル ATM ＆銀行口座 ＋ 自宅 v3 家具リアル化 第1弾 ＋ 北通りコンビニ旗艦店入店可能化 ＋ 市民NPC増員［同時3Dプール20体・36名］・4段階LOD ＋ 重要NPC田中・佐藤段階ストーリー会話＆信頼度セーブ ＋ ライブ都市背景タイトル画面・設定・ポーズ導線）
 - 操作ショートカット: 北通りコンビニ店内 ATM 接近で「🏧 ATMを使う」、左上「MENU」ボタン（PC: `Esc` キー）でポーズメニュー、重要NPC・市民NPC接近で「💬 話しかける」（PC: `E` / `F` キー・重要NPC優先）、右上「🏠 自宅」ボタンで自宅へ移動、「📋 ミッション」ボタン（PC: `J` キー）でミッション受注・アンロック購入・戦績確認モーダルを開閉
 - 進捗詳細: [docs/PROGRESS.md](./docs/PROGRESS.md)
 

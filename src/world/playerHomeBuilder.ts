@@ -35,11 +35,17 @@ import {
 } from './homeFixturesLibrary';
 import {
   HOME5_BATH_WATER_SYNC,
-  HOME5_FIXTURE_PLACEMENTS,
   HOME5_OBB_OVERRIDES,
   HOME5_REPLACED_PRIMITIVE_NODE_NAMES,
   HOME5_VANITY_FAUCET_SYNC,
   HOME5_WASH_TOWEL_REALIGN,
+  HOME6_FRIDGE_ITEM_REALIGN,
+  HOME6_FRIDGE_SYNC,
+  HOME6_KITCHEN_FAUCET_SYNC,
+  HOME6_KITCHEN_PROP_REALIGN,
+  HOME6_OBB_OVERRIDES,
+  HOME6_REPLACED_PRIMITIVE_NODE_NAMES,
+  HOME_ALL_FIXTURE_PLACEMENTS,
   HOME_FIXTURE_ASSET_IDS,
   type HomeFixtureAssetId,
 } from './playerHomeFixturesConfig';
@@ -203,12 +209,16 @@ const DYNAMIC_NODE_EXCLUDE_NAMES = new Set<string>([
   'Garage_Shutter',
 ]);
 
-// PHASE 5-HOME4 / 5-HOME5: 動的ノード＋置換対象の旧図形家具・水回り・家電ノードを静的結合から厳密除外
+// PHASE 5-HOME4 / 5-HOME5 / 5-HOME6: 動的ノード＋置換対象の旧図形家具・水回り・キッチン・冷蔵庫ノードを静的結合から厳密除外
 const BATCH_EXCLUDE_NAMES = new Set<string>([
   ...DYNAMIC_NODE_EXCLUDE_NAMES,
   ...HOME_REPLACED_PRIMITIVE_NODE_NAMES,
   ...HOME5_REPLACED_PRIMITIVE_NODE_NAMES,
+  ...HOME6_REPLACED_PRIMITIVE_NODE_NAMES,
 ]);
+
+const HOME6_KITCHEN_PROP_REALIGN_SET = new Set<string>(HOME6_KITCHEN_PROP_REALIGN.nodeNames);
+const HOME6_FRIDGE_ITEM_REALIGN_SET = new Set<string>(HOME6_FRIDGE_ITEM_REALIGN.nodeNames);
 
 /**
  * PHASE 5-HOME3: 西ニュータウン住宅区画（lot_nw_milestone）へ配置する
@@ -598,6 +608,95 @@ function createDualVanityGooseneckFaucetGeometry(): THREE.BufferGeometry {
   return mergeSimpleGeometries(parts, true);
 }
 
+function makeLocalBoxGeo(
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  minZ: number,
+  maxZ: number,
+): THREE.BufferGeometry {
+  const geo = new THREE.BoxGeometry(maxX - minX, maxY - minY, maxZ - minZ);
+  geo.translate((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5);
+  return geo;
+}
+
+/**
+ * PHASE 5-HOME6: 1F アイランドキッチン（small_kitchen_with_oven_lite＋kitchen_sink_lite）を
+ * ホテルライクな一体対面キッチンへ仕上げる 2 DC 統合ジオメトリ（既存 Mat_WalnutWood / Mat_StoneBlack 再利用・追加テクスチャ 0・castShadow = false）。
+ * - small_kitchen_with_oven_lite の南面（リビング側）背面をシームレスに覆い、シンク下はステンレスボウルと非干渉の中空構造とする。
+ */
+function createHome6KitchenIslandEnclosureGeometries(): {
+  walnutGeo: THREE.BufferGeometry;
+  stoneGeo: THREE.BufferGeometry;
+} {
+  const walnutParts: THREE.BufferGeometry[] = [
+    // オーブン付きキッチンユニットのリビング側（南面 +Z）背面パネル（床 Y=0.32..1.17）
+    makeLocalBoxGeo(-3.43, -1.56, 0.32, 1.17, -3.79, -3.59),
+    // シンク＆東側調理台アンダーキャビネット：蹴込み巾木（床 Y=0.32..0.41）
+    makeLocalBoxGeo(-1.56, 0.36, 0.32, 0.41, -4.41, -3.59),
+    // シンク下・北面（キッチン通路側フロント化粧パネル）
+    makeLocalBoxGeo(-1.56, 0.36, 0.41, 1.17, -4.48, -4.43),
+    // シンク下・南面（リビング側背面パネル）
+    makeLocalBoxGeo(-1.56, 0.36, 0.41, 1.17, -3.64, -3.59),
+    // シンク下・東側エンドパネル＆西側仕切りパネル
+    makeLocalBoxGeo(0.31, 0.36, 0.41, 1.17, -4.48, -3.59),
+    makeLocalBoxGeo(-1.56, -1.51, 0.41, 1.17, -4.48, -3.59),
+    // 東側調理台内部（シンクボウル X[-1.45,-0.55] 外の充実部）
+    makeLocalBoxGeo(-0.55, 0.31, 0.41, 1.17, -4.43, -3.64),
+  ];
+
+  const stoneParts: THREE.BufferGeometry[] = [
+    // オーブン側リビング寄りカウンター天板（Y=1.17..1.22、オーブンユニット天板 Y=1.220m と 0mm 面一）
+    makeLocalBoxGeo(-3.45, -1.56, 1.17, 1.22, -3.79, -3.55),
+    // シンク周囲4辺の黒石天板（ダブルボウル開口 X[-1.41,-0.59] Z[-4.34,-3.82] を4cm重ねて厳密着座）
+    makeLocalBoxGeo(-1.56, -1.41, 1.17, 1.22, -4.5, -3.55),
+    makeLocalBoxGeo(-0.59, 0.4, 1.17, 1.22, -4.5, -3.55),
+    makeLocalBoxGeo(-1.41, -0.59, 1.17, 1.22, -4.5, -4.34),
+    makeLocalBoxGeo(-1.41, -0.59, 1.17, 1.22, -3.82, -3.55),
+  ];
+
+  return {
+    walnutGeo: mergeSimpleGeometries(walnutParts, true),
+    stoneGeo: mergeSimpleGeometries(stoneParts, true),
+  };
+}
+
+/**
+ * PHASE 5-HOME6: 新両開きステンレス冷蔵庫（カウンターデプス Z[-6.22,-5.58]）用の
+ * 明るい白色庫内ライナー＆強化ガラス棚 4 段（2 DC 統合・既存 Mat_FridgeInner / Mat_GlassClear 再利用・追加テクスチャ 0・castShadow = false）。
+ */
+function createHome6FridgeInteriorGeometries(): {
+  linerGeo: THREE.BufferGeometry;
+  shelfGeo: THREE.BufferGeometry;
+} {
+  const linerParts: THREE.BufferGeometry[] = [
+    // 庫内背面壁
+    makeLocalBoxGeo(-0.56, 0.26, 0.36, 2.21, -6.17, -6.14),
+    // 庫内底面＆天井
+    makeLocalBoxGeo(-0.56, 0.26, 0.36, 0.39, -6.16, -5.73),
+    makeLocalBoxGeo(-0.56, 0.26, 2.18, 2.21, -6.16, -5.73),
+    // 庫内左右内壁
+    makeLocalBoxGeo(-0.56, -0.53, 0.36, 2.21, -6.16, -5.73),
+    makeLocalBoxGeo(0.23, 0.26, 0.36, 2.21, -6.16, -5.73),
+    // 下段チルド／野菜室ケース前板（Y=0.39..0.72）
+    makeLocalBoxGeo(-0.53, 0.23, 0.39, 0.72, -5.78, -5.75),
+    makeLocalBoxGeo(-0.53, 0.23, 0.72, 0.74, -6.14, -5.75),
+  ];
+
+  const shelfParts: THREE.BufferGeometry[] = [
+    makeLocalBoxGeo(-0.53, 0.23, 0.96, 0.976, -6.14, -5.76),
+    makeLocalBoxGeo(-0.53, 0.23, 1.28, 1.296, -6.14, -5.76),
+    makeLocalBoxGeo(-0.53, 0.23, 1.58, 1.596, -6.14, -5.76),
+    makeLocalBoxGeo(-0.53, 0.23, 1.88, 1.896, -6.14, -5.76),
+  ];
+
+  return {
+    linerGeo: mergeSimpleGeometries(linerParts, true),
+    shelfGeo: mergeSimpleGeometries(shelfParts, true),
+  };
+}
+
 function hasExcludedAncestor(
   obj: THREE.Object3D,
   stopAt: THREE.Object3D,
@@ -811,6 +910,8 @@ export function buildPlayerHomeAndGarage(
   let washroomDoorGroup: THREE.Object3D | null = null;
   let bathDoorGroup: THREE.Object3D | null = null;
   let fridgeDoorGroup: THREE.Object3D | null = null;
+  let fridgeRightDoorPivot: THREE.Object3D | null = null;
+  let fridgeLeftDoorPivot: THREE.Object3D | null = null;
   let genkanShoesGroup: THREE.Object3D | null = null;
   let bathWaterGroup: THREE.Object3D | null = null;
 
@@ -1047,10 +1148,26 @@ export function buildPlayerHomeAndGarage(
   registerLocalCollider('stair_rail_mid', 6.2, 6.34, 1.35, 3.45, -0.45, 1.15);
   registerLocalCollider('stair_rail_upper', 6.2, 6.34, 2.45, 4.48, -2.12, -0.45);
 
-  // --- 2-F. 1F 大型家具コライダー（v3 実測同期・階段登り口前の旧観葉植物は完全撤去済み） ---
-  registerLocalCollider('furn1f_kitchen_island', -3.45, 0.4, 0.32, 1.25, -4.55, -3.55);
+  // --- 2-F. 1F 大型家具コライダー（v3 / 5-HOME6 実測同期・階段登り口前の旧観葉植物は完全撤去済み） ---
+  registerLocalCollider(
+    'furn1f_kitchen_island',
+    HOME6_OBB_OVERRIDES.furn1f_kitchen_island.minX,
+    HOME6_OBB_OVERRIDES.furn1f_kitchen_island.maxX,
+    HOME6_OBB_OVERRIDES.furn1f_kitchen_island.minY,
+    HOME6_OBB_OVERRIDES.furn1f_kitchen_island.maxY,
+    HOME6_OBB_OVERRIDES.furn1f_kitchen_island.minZ,
+    HOME6_OBB_OVERRIDES.furn1f_kitchen_island.maxZ,
+  );
   registerLocalCollider('furn1f_kitchen_cupboard', -3.56, -0.74, 0.32, 1.35, -6.18, -5.6);
-  registerLocalCollider('furn1f_kitchen_fridge', -0.6, 0.3, 0.32, 2.26, -6.2, -5.37);
+  registerLocalCollider(
+    'furn1f_kitchen_fridge',
+    HOME6_OBB_OVERRIDES.furn1f_kitchen_fridge.minX,
+    HOME6_OBB_OVERRIDES.furn1f_kitchen_fridge.maxX,
+    HOME6_OBB_OVERRIDES.furn1f_kitchen_fridge.minY,
+    HOME6_OBB_OVERRIDES.furn1f_kitchen_fridge.maxY,
+    HOME6_OBB_OVERRIDES.furn1f_kitchen_fridge.minZ,
+    HOME6_OBB_OVERRIDES.furn1f_kitchen_fridge.maxZ,
+  );
   registerLocalCollider('furn1f_sofa', -2.35, -0.65, 0.32, 1.2, -0.71, 0.01);
   registerLocalCollider('furn1f_coffee_table', -2.17, -0.93, 0.32, 0.78, 0.86, 1.64);
   registerLocalCollider('furn1f_tv_board', -2.8, -0.2, 0.32, 1.94, 3.46, 3.96);
@@ -1173,12 +1290,29 @@ export function buildPlayerHomeAndGarage(
   });
   ownedMats.push(rippleMat);
 
-  // キッチン流し台（吐水口 [-1.42, 1.49, -4.14] → シンク底 y = 1.03）
-  const kitchenStreamGeo = new THREE.CylinderGeometry(0.01, 0.017, 0.46, 10, 1, true);
+  // PHASE 5-HOME6: 1F ダブルボウルキッチン流し台（新蛇口吐水口 [-1.1402, 1.4464, -3.9873] → 西ボウル内底 y = 0.9469）
+  const kitchenStreamHeight = Math.max(
+    0.08,
+    HOME6_KITCHEN_FAUCET_SYNC.spoutTipY - HOME6_KITCHEN_FAUCET_SYNC.sinkInnerBottomY,
+  );
+  const kitchenStreamCenterY =
+    (HOME6_KITCHEN_FAUCET_SYNC.spoutTipY + HOME6_KITCHEN_FAUCET_SYNC.sinkInnerBottomY) * 0.5;
+  const kitchenStreamGeo = new THREE.CylinderGeometry(
+    0.0085,
+    0.015,
+    kitchenStreamHeight,
+    10,
+    1,
+    true,
+  );
   ownedGeos.push(kitchenStreamGeo);
   const kitchenStreamMesh = new THREE.Mesh(kitchenStreamGeo, faucetStreamMat);
   kitchenStreamMesh.name = 'HomeGimmick_KitchenWaterStream';
-  kitchenStreamMesh.position.set(-1.42, 1.26, -4.14);
+  kitchenStreamMesh.position.set(
+    HOME6_KITCHEN_FAUCET_SYNC.spoutTipX,
+    kitchenStreamCenterY,
+    HOME6_KITCHEN_FAUCET_SYNC.spoutTipZ,
+  );
   kitchenStreamMesh.castShadow = false;
   kitchenStreamMesh.receiveShadow = false;
   kitchenStreamMesh.visible = false;
@@ -1189,7 +1323,11 @@ export function buildPlayerHomeAndGarage(
   ownedGeos.push(sinkRippleGeo);
   const kitchenRippleMesh = new THREE.Mesh(sinkRippleGeo, rippleMat);
   kitchenRippleMesh.name = 'HomeGimmick_KitchenSinkRipple';
-  kitchenRippleMesh.position.set(-1.42, 1.038, -4.14);
+  kitchenRippleMesh.position.set(
+    HOME6_KITCHEN_FAUCET_SYNC.spoutTipX,
+    HOME6_KITCHEN_FAUCET_SYNC.rippleY,
+    HOME6_KITCHEN_FAUCET_SYNC.spoutTipZ,
+  );
   kitchenRippleMesh.castShadow = false;
   kitchenRippleMesh.receiveShadow = false;
   kitchenRippleMesh.visible = false;
@@ -1426,9 +1564,21 @@ export function buildPlayerHomeAndGarage(
   const bathDoorAnchor = toWorldPoint(5.45, 3.42, -4.35);
 
   const tvAnchor = toWorldPoint(-1.5, 0.32, 2.55);
-  const kitchenFaucetAnchor = toWorldPoint(-1.42, 0.32, -3.15);
-  const kitchenSpoutWorld = toWorldPoint(-1.42, 1.49, -4.14);
-  const fridgeAnchor = toWorldPoint(-0.15, 0.32, -4.95);
+  const kitchenFaucetAnchor = toWorldPoint(
+    HOME6_KITCHEN_FAUCET_SYNC.interactLocalX,
+    HOME6_KITCHEN_FAUCET_SYNC.interactLocalY,
+    HOME6_KITCHEN_FAUCET_SYNC.interactLocalZ,
+  );
+  const kitchenSpoutWorld = toWorldPoint(
+    HOME6_KITCHEN_FAUCET_SYNC.spoutTipX,
+    HOME6_KITCHEN_FAUCET_SYNC.spoutTipY,
+    HOME6_KITCHEN_FAUCET_SYNC.spoutTipZ,
+  );
+  const fridgeAnchor = toWorldPoint(
+    HOME6_FRIDGE_SYNC.interactLocalX,
+    HOME6_FRIDGE_SYNC.interactLocalY,
+    HOME6_FRIDGE_SYNC.interactLocalZ,
+  );
   const toiletInteractAnchor = toWorldPoint(2.7, 0.32, -5.1);
   const bathInteractAnchor = toWorldPoint(6.45, 3.42, -4.65);
   const showerWorldPos = toWorldPoint(6.84, 5.57, -4.13);
@@ -1530,6 +1680,10 @@ export function buildPlayerHomeAndGarage(
 
       let tvScreenMesh: THREE.Mesh | null = null;
       let chromeMatRef: THREE.MeshStandardMaterial | null = null;
+      let walnutMatRef: THREE.MeshStandardMaterial | null = null;
+      let stoneBlackMatRef: THREE.MeshStandardMaterial | null = null;
+      let fridgeInnerMatRef: THREE.MeshStandardMaterial | null = null;
+      let glassClearMatRef: THREE.MeshStandardMaterial | null = null;
 
       glbSceneRoot.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh)) return;
@@ -1544,8 +1698,12 @@ export function buildPlayerHomeAndGarage(
           const mat = mats[i];
           if (!mat) continue;
           const matName = mat.name || '';
-          if (matName === 'Mat_Chrome' && mat instanceof THREE.MeshStandardMaterial) {
-            chromeMatRef = mat;
+          if (mat instanceof THREE.MeshStandardMaterial) {
+            if (matName === 'Mat_Chrome') chromeMatRef = mat;
+            else if (matName === 'Mat_WalnutWood') walnutMatRef = mat;
+            else if (matName === 'Mat_StoneBlack') stoneBlackMatRef = mat;
+            else if (matName === 'Mat_FridgeInner') fridgeInnerMatRef = mat;
+            else if (matName === 'Mat_GlassClear') glassClearMatRef = mat;
           }
           if (
             GLASS_MATERIAL_NAMES.has(matName) ||
@@ -1634,12 +1792,13 @@ export function buildPlayerHomeAndGarage(
         obj.receiveShadow = !isGlassOrEmissive;
       });
 
-      // PHASE 5-HOME4 / 5-HOME5: 原本 v3 GLB は壊さず、置換対象の旧図形ノードを非表示化＋TV・タオル再整列
+      // PHASE 5-HOME4 / 5-HOME5 / 5-HOME6: 原本 v3 GLB は壊さず、置換対象の旧図形ノードを非表示化＋TV・タオル・小物・冷蔵庫庫内品を再整列
       glbSceneRoot.traverse((obj) => {
         if (
           obj.name &&
           (HOME_REPLACED_PRIMITIVE_NODE_NAMES.has(obj.name) ||
-            HOME5_REPLACED_PRIMITIVE_NODE_NAMES.has(obj.name))
+            HOME5_REPLACED_PRIMITIVE_NODE_NAMES.has(obj.name) ||
+            HOME6_REPLACED_PRIMITIVE_NODE_NAMES.has(obj.name))
         ) {
           obj.visible = false;
         } else if (obj.name === 'TV_Frame' || obj.name === 'TV_Screen_Dynamic') {
@@ -1652,6 +1811,16 @@ export function buildPlayerHomeAndGarage(
           obj.position.x += HOME5_WASH_TOWEL_REALIGN.deltaX;
           obj.position.y += HOME5_WASH_TOWEL_REALIGN.deltaY;
           obj.position.z += HOME5_WASH_TOWEL_REALIGN.deltaZ;
+          obj.updateMatrixWorld(true);
+        } else if (obj.name && HOME6_KITCHEN_PROP_REALIGN_SET.has(obj.name)) {
+          obj.position.x += HOME6_KITCHEN_PROP_REALIGN.deltaX;
+          obj.position.y += HOME6_KITCHEN_PROP_REALIGN.deltaY;
+          obj.position.z += HOME6_KITCHEN_PROP_REALIGN.deltaZ;
+          obj.updateMatrixWorld(true);
+        } else if (obj.name && HOME6_FRIDGE_ITEM_REALIGN_SET.has(obj.name)) {
+          obj.position.x += HOME6_FRIDGE_ITEM_REALIGN.deltaX;
+          obj.position.y += HOME6_FRIDGE_ITEM_REALIGN.deltaY;
+          obj.position.z += HOME6_FRIDGE_ITEM_REALIGN.deltaZ;
           obj.updateMatrixWorld(true);
         }
       });
@@ -1678,7 +1847,7 @@ export function buildPlayerHomeAndGarage(
       genkanShoesGroup = glbSceneRoot.getObjectByName('Genkan_Player_Shoes') ?? null;
       bathWaterGroup = glbSceneRoot.getObjectByName('Bath_Water_Surface') ?? null;
 
-      // 各静的階層グループ内をマテリアル別静的結合（動的制御ノード＋HOME4/HOME5置換対象は厳密除外）
+      // 各静的階層グループ内をマテリアル別静的結合（動的制御ノード＋HOME4/HOME5/HOME6置換対象は厳密除外）
       let dcExt = 1; // AO InstancedMesh
       let dc1F = 0;
       let dc2F = 0;
@@ -1693,6 +1862,105 @@ export function buildPlayerHomeAndGarage(
       if (interior2FGroup) {
         dc2F = batchGroupByMaterial(interior2FGroup, ownedGeos, BATCH_EXCLUDE_NAMES);
         interior2FGroup.visible = interiorsVisible;
+      }
+
+      // PHASE 5-HOME6: 1F アイランドキッチン一体キャビネット＆石天板（2 DC）＋新冷蔵庫庫内ライナー＆ガラス棚（2 DC）
+      // 既存 GLB マテリアルを再利用し、追加テクスチャ 0・castShadow = false・Home_Interior_1F 配下で 28m カリング連動
+      if (interior1FGroup) {
+        const { walnutGeo, stoneGeo } = createHome6KitchenIslandEnclosureGeometries();
+        ownedGeos.push(walnutGeo, stoneGeo);
+
+        const foundWalnut = walnutMatRef as THREE.MeshStandardMaterial | null;
+        let islandWalnutMat: THREE.MeshStandardMaterial;
+        if (foundWalnut) {
+          islandWalnutMat = foundWalnut;
+        } else {
+          islandWalnutMat = new THREE.MeshStandardMaterial({
+            color: 0x3b2a1e,
+            roughness: 0.56,
+            metalness: 0.04,
+            envMapIntensity: 0.82,
+          });
+          ownedMats.push(islandWalnutMat);
+        }
+
+        const foundStone = stoneBlackMatRef as THREE.MeshStandardMaterial | null;
+        let islandStoneMat: THREE.MeshStandardMaterial;
+        if (foundStone) {
+          islandStoneMat = foundStone;
+        } else {
+          islandStoneMat = new THREE.MeshStandardMaterial({
+            color: 0x1f242c,
+            roughness: 0.24,
+            metalness: 0.08,
+            envMapIntensity: 0.9,
+          });
+          ownedMats.push(islandStoneMat);
+        }
+
+        const islandWalnutMesh = new THREE.Mesh(walnutGeo, islandWalnutMat);
+        islandWalnutMesh.name = 'Home6_KitchenIslandWalnut';
+        islandWalnutMesh.castShadow = false;
+        islandWalnutMesh.receiveShadow = true;
+        islandWalnutMesh.frustumCulled = true;
+        interior1FGroup.add(islandWalnutMesh);
+
+        const islandStoneMesh = new THREE.Mesh(stoneGeo, islandStoneMat);
+        islandStoneMesh.name = 'Home6_KitchenIslandStoneTop';
+        islandStoneMesh.castShadow = false;
+        islandStoneMesh.receiveShadow = true;
+        islandStoneMesh.frustumCulled = true;
+        interior1FGroup.add(islandStoneMesh);
+
+        const { linerGeo, shelfGeo } = createHome6FridgeInteriorGeometries();
+        ownedGeos.push(linerGeo, shelfGeo);
+
+        const foundInner = fridgeInnerMatRef as THREE.MeshStandardMaterial | null;
+        let linerMat: THREE.MeshStandardMaterial;
+        if (foundInner) {
+          linerMat = foundInner;
+        } else {
+          linerMat = new THREE.MeshStandardMaterial({
+            color: 0xf1f5f9,
+            roughness: 0.32,
+            metalness: 0.04,
+            envMapIntensity: 0.85,
+          });
+          ownedMats.push(linerMat);
+        }
+
+        const foundGlass = glassClearMatRef as THREE.MeshStandardMaterial | null;
+        let shelfMat: THREE.MeshStandardMaterial;
+        if (foundGlass) {
+          shelfMat = foundGlass;
+        } else {
+          shelfMat = new THREE.MeshStandardMaterial({
+            color: 0xdbeafe,
+            roughness: 0.08,
+            metalness: 0.05,
+            transparent: true,
+            opacity: 0.28,
+            depthWrite: false,
+            envMapIntensity: 1.05,
+          });
+          ownedMats.push(shelfMat);
+        }
+
+        const fridgeLinerMesh = new THREE.Mesh(linerGeo, linerMat);
+        fridgeLinerMesh.name = 'Home6_FridgeInteriorLiner';
+        fridgeLinerMesh.castShadow = false;
+        fridgeLinerMesh.receiveShadow = true;
+        fridgeLinerMesh.frustumCulled = true;
+        interior1FGroup.add(fridgeLinerMesh);
+
+        const fridgeShelfMesh = new THREE.Mesh(shelfGeo, shelfMat);
+        fridgeShelfMesh.name = 'Home6_FridgeInteriorShelves';
+        fridgeShelfMesh.castShadow = false;
+        fridgeShelfMesh.receiveShadow = false;
+        fridgeShelfMesh.frustumCulled = true;
+        interior1FGroup.add(fridgeShelfMesh);
+
+        dc1F += 4;
       }
 
       // PHASE 5-HOME5: 2F ダブルボウル洗面台用のクロームグースネック水栓（1 DC 統合・28m内装カリング連動）
@@ -1764,11 +2032,9 @@ export function buildPlayerHomeAndGarage(
         });
       }
       if (fridgeDoorGroup) {
+        // PHASE 5-HOME6: 旧 Door_Fridge_Upper は原本非破壊のまま非表示化し、新両開きステンレス冷蔵庫のヒンジ扉へ切替
         fridgeDoorBaseRotY = fridgeDoorGroup.rotation.y;
-        fridgeDoorGroup.visible = interiorsVisible;
-        fridgeDoorGroup.traverse((c) => {
-          if (c instanceof THREE.Mesh) dc1F += 1;
-        });
+        fridgeDoorGroup.visible = false;
       }
       if (genkanShoesGroup) {
         genkanShoesGroup.visible = interiorsVisible && shoesOff;
@@ -1875,7 +2141,7 @@ export function buildPlayerHomeAndGarage(
           stats.drawCallsExterior + stats.drawCallsInterior1F + stats.drawCallsInterior2F;
       });
 
-      // PHASE 5-HOME5: 共通住宅設備・家電ライブラリ（7種8箇所、1F/2Fエアコン共有クローン）を配置
+      // PHASE 5-HOME5 / 5-HOME6: 共通住宅設備・家電ライブラリ（10種11箇所、1F/2Fエアコン共有クローン）を配置
       // すべて Home_Interior_1F / Home_Interior_2F 配下へ格納し、28m 内装距離カリングへ自動追従
       void Promise.all(
         HOME_FIXTURE_ASSET_IDS.map((assetId) => loadHomeFixtureTemplate(assetId, aniso)),
@@ -1894,8 +2160,8 @@ export function buildPlayerHomeAndGarage(
 
         let addedDc1F = 0;
         let addedDc2F = 0;
-        for (let i = 0; i < HOME5_FIXTURE_PLACEMENTS.length; i += 1) {
-          const spec = HOME5_FIXTURE_PLACEMENTS[i];
+        for (let i = 0; i < HOME_ALL_FIXTURE_PLACEMENTS.length; i += 1) {
+          const spec = HOME_ALL_FIXTURE_PLACEMENTS[i];
           const tpl = tplMap.get(spec.assetId);
           if (!tpl) continue;
           const parentTarget =
@@ -1905,6 +2171,22 @@ export function buildPlayerHomeAndGarage(
           const instance = instantiateSharedHomeFixture(tpl, spec);
           parentTarget.add(instance);
           home5FixtureGroups.push(instance);
+
+          // PHASE 5-HOME6: 新両開きステンレス冷蔵庫の左右扉ピボットを既存開閉ギミックへ接続
+          if (spec.id === 'home6_1f_fridge') {
+            fridgeRightDoorPivot =
+              instance.getObjectByName(HOME6_FRIDGE_SYNC.rightDoorPivotName) ?? null;
+            fridgeLeftDoorPivot =
+              instance.getObjectByName(HOME6_FRIDGE_SYNC.leftDoorPivotName) ?? null;
+            if (fridgeRightDoorPivot) {
+              fridgeRightDoorPivot.rotation.y =
+                HOME6_FRIDGE_SYNC.rightDoorOpenRad * fridgeDoorOpen01;
+            }
+            if (fridgeLeftDoorPivot) {
+              fridgeLeftDoorPivot.rotation.y =
+                HOME6_FRIDGE_SYNC.leftDoorOpenRad * fridgeDoorOpen01;
+            }
+          }
 
           if (spec.parentGroup === 'Home_Interior_1F') {
             addedDc1F += tpl.meshCount;
@@ -1987,8 +2269,8 @@ export function buildPlayerHomeAndGarage(
       if (bathDoorGroup && bathDoorGroup.visible !== interiorsVisible) {
         bathDoorGroup.visible = interiorsVisible;
       }
-      if (fridgeDoorGroup && fridgeDoorGroup.visible !== interiorsVisible) {
-        fridgeDoorGroup.visible = interiorsVisible;
+      if (fridgeDoorGroup && fridgeDoorGroup.visible) {
+        fridgeDoorGroup.visible = false;
       }
 
       interiorLight1F.visible = interiorsVisible;
@@ -2122,6 +2404,14 @@ export function buildPlayerHomeAndGarage(
       fridgeDoorOpen01 += (fridgeTarget - fridgeDoorOpen01) * hingeAlpha;
       if (Math.abs(fridgeDoorOpen01 - fridgeTarget) < 0.004) {
         fridgeDoorOpen01 = fridgeTarget;
+      }
+      if (fridgeRightDoorPivot) {
+        fridgeRightDoorPivot.rotation.y =
+          HOME6_FRIDGE_SYNC.rightDoorOpenRad * fridgeDoorOpen01;
+      }
+      if (fridgeLeftDoorPivot) {
+        fridgeLeftDoorPivot.rotation.y =
+          HOME6_FRIDGE_SYNC.leftDoorOpenRad * fridgeDoorOpen01;
       }
       if (fridgeDoorGroup) {
         fridgeDoorGroup.rotation.y =
@@ -2312,7 +2602,9 @@ export function buildPlayerHomeAndGarage(
           const dx = playerX - kitchenFaucetAnchor.x;
           const dz = playerZ - kitchenFaucetAnchor.z;
           const d2 = dx * dx + dz * dz;
-          if (d2 <= 2.0 * 2.0 && d2 < bestDistSq) {
+          const kitchenRadiusSq =
+            HOME6_KITCHEN_FAUCET_SYNC.interactRadius * HOME6_KITCHEN_FAUCET_SYNC.interactRadius;
+          if (d2 <= kitchenRadiusSq && d2 < bestDistSq) {
             bestDistSq = d2;
             nearbyGimmick = 'kitchen_faucet';
           }
@@ -2321,7 +2613,9 @@ export function buildPlayerHomeAndGarage(
           const dx = playerX - fridgeAnchor.x;
           const dz = playerZ - fridgeAnchor.z;
           const d2 = dx * dx + dz * dz;
-          if (d2 <= 1.75 * 1.75 && d2 < bestDistSq) {
+          const fridgeRadiusSq =
+            HOME6_FRIDGE_SYNC.interactRadius * HOME6_FRIDGE_SYNC.interactRadius;
+          if (d2 <= fridgeRadiusSq && d2 < bestDistSq) {
             bestDistSq = d2;
             nearbyGimmick = 'fridge';
           }
@@ -2474,7 +2768,7 @@ export function buildPlayerHomeAndGarage(
       for (const id of surfaceIds) {
         collisionWorld.removeWalkableSurface(id);
       }
-      // PHASE 5-HOME4 / 5-HOME5: 共有キャッシュ家具・住宅設備のジオメトリ／テクスチャを保護するため、自宅 GLB 破棄前に切り離す
+      // PHASE 5-HOME4 / 5-HOME5 / 5-HOME6: 共有キャッシュ家具・住宅設備のジオメトリ／テクスチャを保護するため、自宅 GLB 破棄前に切り離す
       for (let i = 0; i < home4FurnitureGroups.length; i += 1) {
         home4FurnitureGroups[i].parent?.remove(home4FurnitureGroups[i]);
       }
@@ -2483,6 +2777,8 @@ export function buildPlayerHomeAndGarage(
         home5FixtureGroups[i].parent?.remove(home5FixtureGroups[i]);
       }
       home5FixtureGroups.length = 0;
+      fridgeRightDoorPivot = null;
+      fridgeLeftDoorPivot = null;
       if (glbSceneRoot) {
         glbSceneRoot.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {

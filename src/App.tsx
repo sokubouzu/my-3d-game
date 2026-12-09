@@ -1617,7 +1617,7 @@ export function App() {
         onClose={handleCloseSubModal}
       />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-HOME5
+        BUILD: 5-HOME6
       </div>
     </div>
   );
