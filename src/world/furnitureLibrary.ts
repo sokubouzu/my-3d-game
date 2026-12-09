@@ -29,6 +29,27 @@ export interface FurnitureTemplate {
 
 const templateCache = new Map<FurnitureAssetId, Promise<FurnitureTemplate | null>>();
 
+/**
+ * PHASE 5-HOME6-FIX1: 回転ノードを含む GLB でも 8 頂点 AABB 膨張による浮き・沈みを防止するため、
+ * ロード時 1 回のみ全実頂点を mesh.matrixWorld で変換して厳密な実測 Box3 を算出する。
+ */
+function computePreciseVertexBounds(root: THREE.Object3D): THREE.Box3 {
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  const v = new THREE.Vector3();
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const posAttr = obj.geometry?.getAttribute('position');
+    if (!posAttr) return;
+    const matWorld = obj.matrixWorld;
+    for (let i = 0; i < posAttr.count; i += 1) {
+      v.fromBufferAttribute(posAttr, i).applyMatrix4(matWorld);
+      box.expandByPoint(v);
+    }
+  });
+  return box;
+}
+
 function sanitizeFurnitureTemplate(
   id: FurnitureAssetId,
   sceneRoot: THREE.Object3D,
@@ -52,8 +73,7 @@ function sanitizeFurnitureTemplate(
     }
   };
 
-  sceneRoot.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(sceneRoot);
+  const box = computePreciseVertexBounds(sceneRoot);
 
   sceneRoot.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;

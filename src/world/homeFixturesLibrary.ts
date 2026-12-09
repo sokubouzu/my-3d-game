@@ -543,6 +543,29 @@ function buildRefrigeratorDoubleDoorHierarchy(sceneRoot: THREE.Object3D): boolea
   return true;
 }
 
+/**
+ * PHASE 5-HOME6-FIX1: 回転した親ノードを持つ GLB（例: modern_bedroom_bed__3d_model_lite の布団 Plane.012_2、
+ * toilet__bathroom_3d_model_lite の便器本体 Object_4）で THREE.Box3().setFromObject()（既定 precise=false）が
+ * ローカル AABB の 8 頂点変換により存在しない床下余白を生成し空中浮遊を起こす不具合を根絶するため、
+ * ロード時 1 回のみ全実頂点を mesh.matrixWorld で変換して厳密な実測 Box3 を算出する（毎フレーム確保 0）。
+ */
+function computePreciseVertexBounds(root: THREE.Object3D): THREE.Box3 {
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  const v = new THREE.Vector3();
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const posAttr = obj.geometry?.getAttribute('position');
+    if (!posAttr) return;
+    const matWorld = obj.matrixWorld;
+    for (let i = 0; i < posAttr.count; i += 1) {
+      v.fromBufferAttribute(posAttr, i).applyMatrix4(matWorld);
+      box.expandByPoint(v);
+    }
+  });
+  return box;
+}
+
 function sanitizeHomeFixtureTemplate(
   id: HomeFixtureAssetId,
   sceneRoot: THREE.Object3D,
@@ -588,8 +611,7 @@ function sanitizeHomeFixtureTemplate(
     }
   }
 
-  sceneRoot.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(sceneRoot);
+  const box = computePreciseVertexBounds(sceneRoot);
 
   if (id === 'refrigerator_3d_model_-_kitchen_appliance_lite') {
     buildRefrigeratorDoubleDoorHierarchy(sceneRoot);
