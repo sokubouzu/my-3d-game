@@ -1342,10 +1342,7 @@ export function buildJapaneseLandmarks(
         void (async () => {
           try {
             const atmGltf = await gltfLoader.loadAsync(KONBINI_ATM_GLB_URL);
-            if (isDisposed) {
-              disposeObjectSubtree(atmGltf.scene);
-              return;
-            }
+            if (isDisposed) return;
             const atmModel = atmGltf.scene;
             loadedTemplates.push(atmModel);
             sanitizeLandmarkMaterials(atmModel, anisotropy, {
