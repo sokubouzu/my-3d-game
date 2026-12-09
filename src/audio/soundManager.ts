@@ -1916,6 +1916,59 @@ export class SoundManager {
   }
 
   /**
+   * PHASE 5-ATM1: コンビニ ATM 操作・取引確定用の軽量電子音 SE（イベント発火単発のみ・常設ノード増加0）。
+   * - 消音時・未アンロック時・破棄済みでも無エラーで false を返す。
+   */
+  public playAtmBeep(kind: 'tap' | 'success' | 'error' = 'success'): boolean {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return false;
+    }
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const notes =
+      kind === 'tap'
+        ? [{ start: 0, freq: 1174.66, dur: 0.055, gain: 0.14 }]
+        : kind === 'error'
+          ? [
+              { start: 0, freq: 329.63, dur: 0.09, gain: 0.16 },
+              { start: 0.095, freq: 246.94, dur: 0.14, gain: 0.16 },
+            ]
+          : [
+              // 取引完了: ピッ・ポーン（C6 → E6 の清潔な電子確認音）
+              { start: 0, freq: 1046.5, dur: 0.085, gain: 0.16 },
+              { start: 0.085, freq: 1318.51, dur: 0.16, gain: 0.18 },
+            ];
+
+    for (let i = 0; i < notes.length; i += 1) {
+      const n = notes[i];
+      const t0 = now + n.start;
+      const osc = ctx.createOscillator();
+      osc.type = kind === 'error' ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(n.freq, t0);
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.linearRampToValueAtTime(n.gain, t0 + 0.008);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + n.dur);
+
+      osc.connect(env);
+      env.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + n.dur + 0.015);
+    }
+
+    return true;
+  }
+
+  /**
    * PHASE 5-HOME3: 自宅水道（キッチン／洗面）＆2Fレインシャワーの常設連続水音更新（ゼロアロケーション・毎フレーム新規ノード生成0）。
    * 自宅28m以遠・停止・ミュート時は 0.0001 へ高速減衰し100%無音復帰する。
    */

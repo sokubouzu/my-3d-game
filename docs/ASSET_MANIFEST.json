@@ -1,8 +1,29 @@
 {
-  "schemaVersion": "1.47.0",
-  "taskId": "5-HOME4",
+  "schemaVersion": "1.48.0",
+  "taskId": "5-ATM1",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
+    "konbiniAtm5Atm1": {
+      "assetPath": "public/assets/props/facilities/atm_6_mb_lite.glb",
+      "sourceStagingPath": "assets_staging/atm_6_mb_lite.glb",
+      "fileSizeBytes": 541888,
+      "triangles": 9999,
+      "drawCalls": 1,
+      "maxTexturePx": 1024,
+      "khrTransmissionDisabled": true,
+      "castShadowAdded": 0,
+      "perFrameAllocations": 0,
+      "konbiniHostId": "city2_konbini_north",
+      "interior28mCullingInherited": true,
+      "targetHeightMeters": 1.7,
+      "placementLocalNorm": { "x": 3.28, "y": 0.196, "z": 2.2, "yaw": -1.5707963267948966 },
+      "placementWorld": { "x": -24.6, "y": 0.321, "z": -61.28 },
+      "interactPointWorld": { "x": -24.6, "y": 0.321, "z": -60.84, "radiusMeters": 2.2 },
+      "obbId": "city2_konbini_north__atm_unit",
+      "bankModule": "src/gameplay/bankSystem.ts",
+      "uiModule": "src/ui/AtmModal.tsx",
+      "saveField": "GameSaveDataV1.bank (optional, backward-compatible, max 15 history)"
+    },
     "homeFurniture5Home4": {
       "sharedLibraryDir": "public/assets/props/furniture/",
       "sharedLoaderModule": "src/world/furnitureLibrary.ts",

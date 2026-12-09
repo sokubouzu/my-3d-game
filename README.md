@@ -110,10 +110,18 @@ iPad Air 第5世代（Apple M1 / 8GB RAM）での実プレイをターゲット�
 | `wooden_display_shelves_01_1k` | https://polyhaven.com/a/wooden_display_shelves_01 | CC0 1.0 | 457.4 KB | 3,174 | `public/assets/props/furniture/wooden_display_shelves_01_1k.glb` |
 | `steel_frame_shelves_02_1k` | https://polyhaven.com/a/steel_frame_shelves_02 | CC0 1.0 | 526.6 KB | 4,348 | `public/assets/props/furniture/steel_frame_shelves_02_1k.glb` |
 
+### 共通施設プロップ `public/assets/props/facilities/`（PHASE 5-ATM1）
+
+北通りコンビニ（`city2_konbini_north`）店内および将来の銀行・スーパー・駅等で共有再利用する軽量化済みリアル施設プロップです。
+
+| モデル名 | 出典・備考 | 容量 | 三角形数 | 最大テクスチャ | 格納パス |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| `atm_6_mb_lite` | ユーザー提供軽量化済み ATM GLB（`assets_staging/atm_6_mb_lite.glb` より配置） | 529.2 KB | 9,999 | 1024×1024 | `public/assets/props/facilities/atm_6_mb_lite.glb` |
+
 ## 現在のビルド
 
-- 最新ビルド表記: `BUILD: 5-HOME4`（自宅 v3 家具リアル化 第1弾［Poly Haven CC0 5種を共通家具ライブラリ化・1F TVキャビネット＆TV再整列・1F/2F天井ペンダント照明・2Fナイトテーブル×2＆1Fサイドテーブル・1F飾り棚・2F書斎スチール収納棚を28m内装距離カリング配下へ非破壊配置］＋ 北通りコンビニ旗艦店入店可能化 ＋ 市民NPC増員［同時3Dプール20体・36名］・4段階LOD ＋ 重要NPC田中・佐藤段階ストーリー会話＆信頼度セーブ ＋ ライブ都市背景タイトル画面・設定・ポーズ導線）
-- 操作ショートカット: 左上「MENU」ボタン（PC: `Esc` キー）でポーズメニュー、重要NPC・市民NPC接近で「💬 話しかける」（PC: `E` / `F` キー・重要NPC優先）、右上「🏠 自宅」ボタンで自宅へ移動、「📋 ミッション」ボタン（PC: `J` キー）でミッション受注・アンロック購入・戦績確認モーダルを開閉
+- 最新ビルド表記: `BUILD: 5-ATM1`（北通りコンビニ店内リアル ATM 設置［`atm_6_mb_lite.glb` 共通配置・28m内装カリング連動・最小OBB 1基］＋ 銀行口座システム［預入・引出・直近15件履歴・`my3dgame.save.v1` 完全後方互換・iPad横画面日本語 ATM モーダル＆単発電子音SE］＋ 自宅 v3 家具リアル化 第1弾 ＋ 北通りコンビニ旗艦店入店可能化 ＋ 市民NPC増員［同時3Dプール20体・36名］・4段階LOD ＋ 重要NPC田中・佐藤段階ストーリー会話＆信頼度セーブ ＋ ライブ都市背景タイトル画面・設定・ポーズ導線）
+- 操作ショートカット: 北通りコンビニ店内 ATM 接近で「🏧 ATMを使う」、左上「MENU」ボタン（PC: `Esc` キー）でポーズメニュー、重要NPC・市民NPC接近で「💬 話しかける」（PC: `E` / `F` キー・重要NPC優先）、右上「🏠 自宅」ボタンで自宅へ移動、「📋 ミッション」ボタン（PC: `J` キー）でミッション受注・アンロック購入・戦績確認モーダルを開閉
 - 進捗詳細: [docs/PROGRESS.md](./docs/PROGRESS.md)
 
 

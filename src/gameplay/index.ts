@@ -35,6 +35,15 @@ export {
 } from './wallet';
 
 export {
+  BANK_STORAGE_KEY,
+  BankSystem,
+  INITIAL_BANK_STATUS,
+  type BankOperationResult,
+  type BankStatusSnapshot,
+  type BankWalletPort,
+} from './bankSystem';
+
+export {
   DRINK_BUFF_DURATION_SEC,
   DRINK_BUFF_SPEED_MULTIPLIER,
   SCENIC_DISCOVERY_REWARD_YEN,

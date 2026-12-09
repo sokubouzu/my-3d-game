@@ -7,6 +7,8 @@ import {
 } from './collisionWorld';
 import { mergeSimpleGeometries } from './infraGeometry';
 import {
+  KONBINI_NORTH_ATM_ASSET_PATH,
+  KONBINI_NORTH_ATM_SPEC,
   KONBINI_NORTH_COLLIDERS,
   KONBINI_NORTH_DOOR_SPEC,
   KONBINI_NORTH_ID,
@@ -108,6 +110,7 @@ const POSTBOX_GLB_URL = './assets/props/japanese_red_post_box.glb';
 const CHERRY_TREE_GLB_URL = './assets/props/japanese_cherry_tree_low-poly.glb';
 const STONE_LANTERN_GLB_URL = './assets/props/japanese_stone_lantern.glb';
 const JAPANESE_SET_GLB_URL = './assets/props/japanese_set.glb';
+const KONBINI_ATM_GLB_URL = `./${KONBINI_NORTH_ATM_ASSET_PATH}`;
 
 // ---------------------------------------------------------------------------
 // 2. 配置定義（5-CITY1 外構・開口部・全NPC/AIバス/犬/コイン/公園遊具と完全非干渉）
@@ -1331,9 +1334,58 @@ export function buildJapaneseLandmarks(
         konbiniNorthInteriorLight = indoorLight;
         syncKonbiniNorthLightIntensity();
 
-        // 実 Object3D の matrixWorld を基準に外壁分割＋店内什器OBB＆店内歩行サーフェスを確定同期
+        // 実 Object3D の matrixWorld を基準に外壁分割＋店内什器OBB（ATM含む）＆店内歩行サーフェスを確定同期
         root.add(konbiniGroup);
         registerKonbiniNorthPhysics(northRoot, northPlacement.baseY);
+
+        // PHASE 5-ATM1: 北通りコンビニ店内 ATM コーナー設置（28m内装距離カリング連動・castShadow=false・追加テクスチャ0）
+        void (async () => {
+          try {
+            const atmGltf = await gltfLoader.loadAsync(KONBINI_ATM_GLB_URL);
+            if (isDisposed) {
+              disposeObjectSubtree(atmGltf.scene);
+              return;
+            }
+            const atmModel = atmGltf.scene;
+            loadedTemplates.push(atmModel);
+            sanitizeLandmarkMaterials(atmModel, anisotropy, {
+              receiveShadow: true,
+              clampMetalnessMax: 0.45,
+              minRoughness: 0.32,
+              envMapIntensity: 0.85,
+            });
+            atmModel.updateMatrixWorld(true);
+
+            const atmBox = new THREE.Box3().setFromObject(atmModel);
+            const atmSize = new THREE.Vector3();
+            const atmCenter = new THREE.Vector3();
+            atmBox.getSize(atmSize);
+            atmBox.getCenter(atmCenter);
+
+            const safeHeight = atmSize.y > 0.001 ? atmSize.y : 1;
+            const normScale = KONBINI_NORTH_ATM_SPEC.targetHeightMeters / safeHeight;
+
+            atmModel.scale.multiplyScalar(normScale);
+            atmModel.position.set(
+              -atmCenter.x * normScale,
+              -atmBox.min.y * normScale,
+              -atmCenter.z * normScale,
+            );
+
+            const atmWrapper = new THREE.Group();
+            atmWrapper.name = 'KonbiniNorthAtmCorner';
+            atmWrapper.position.set(
+              KONBINI_NORTH_ATM_SPEC.localX,
+              KONBINI_NORTH_ATM_SPEC.localY,
+              KONBINI_NORTH_ATM_SPEC.localZ,
+            );
+            atmWrapper.rotation.y = KONBINI_NORTH_ATM_SPEC.localYaw;
+            atmWrapper.add(atmModel);
+            intGroup.add(atmWrapper);
+          } catch (atmErr: unknown) {
+            console.warn('[City2] Failed to load atm_6_mb_lite.glb:', atmErr);
+          }
+        })();
         return;
       }
 

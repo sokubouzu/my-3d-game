@@ -4719,6 +4719,385 @@ body,
   border: 1px solid rgba(251, 191, 36, 0.38);
 }
 
+/* =====================================================================
+ * PHASE 5-ATM1: 北通りコンビニ店内 ATM 近接ボタン＆日本語銀行 ATM モーダル
+ * - iPad 横画面最適化（キーボード不要・清潔な銀行トーン・高コントラスト）
+ * ===================================================================== */
+.atm-interact-btn {
+  position: absolute;
+  right: calc(env(safe-area-inset-right, 0px) + 32px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 132px);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 156px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  border: 2px solid rgba(16, 185, 129, 0.94);
+  background: rgba(6, 42, 36, 0.88);
+  color: #ecfdf5;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 6px 22px rgba(5, 150, 105, 0.34);
+  transition: transform 0.08s ease, background-color 0.12s ease;
+  z-index: 4;
+}
+
+.atm-interact-btn:active {
+  transform: scale(0.94);
+}
+
+.atm-interact-btn.is-stacked-1 {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 204px);
+}
+
+.atm-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 48;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(env(safe-area-inset-top, 0px) + 14px)
+    calc(env(safe-area-inset-right, 0px) + 16px)
+    calc(env(safe-area-inset-bottom, 0px) + 14px)
+    calc(env(safe-area-inset-left, 0px) + 16px);
+  background: rgba(2, 6, 23, 0.62);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  pointer-events: auto;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.atm-modal-card {
+  width: min(760px, 100%);
+  max-height: min(92vh, 620px);
+  overflow-y: auto;
+  border-radius: 20px;
+  border: 1.5px solid rgba(16, 185, 129, 0.42);
+  background: linear-gradient(165deg, #f8fafc 0%, #eef6f4 100%);
+  color: #0f172a;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.46);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.atm-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.atm-modal-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.atm-modal-badge {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #047857;
+  color: #ecfdf5;
+}
+
+.atm-modal-title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.atm-modal-close-btn {
+  min-height: 40px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.atm-modal-close-btn:active {
+  transform: scale(0.95);
+}
+
+.atm-balance-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.atm-balance-box {
+  border-radius: 14px;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+}
+
+.atm-balance-box.is-bank {
+  border-color: rgba(5, 150, 105, 0.45);
+  background: linear-gradient(135deg, #ecfdf5 0%, #ffffff 100%);
+}
+
+.atm-balance-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #475569;
+}
+
+.atm-balance-value {
+  font-size: 26px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  color: #0f172a;
+}
+
+.atm-balance-box.is-bank .atm-balance-value {
+  color: #047857;
+}
+
+.atm-security-note {
+  font-size: 12px;
+  font-weight: 600;
+  color: #0f766e;
+  background: rgba(20, 184, 166, 0.1);
+  border: 1px solid rgba(13, 148, 136, 0.22);
+  border-radius: 10px;
+  padding: 7px 12px;
+}
+
+.atm-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.atm-mode-tab {
+  min-height: 44px;
+  border-radius: 12px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #475569;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.08s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.atm-mode-tab.is-active.is-deposit {
+  border-color: #059669;
+  background: #059669;
+  color: #ffffff;
+}
+
+.atm-mode-tab.is-active.is-withdraw {
+  border-color: #0284c7;
+  background: #0284c7;
+  color: #ffffff;
+}
+
+.atm-body-columns {
+  display: grid;
+  grid-template-columns: 1.1fr 0.9fr;
+  gap: 14px;
+  align-items: start;
+}
+
+.atm-section-label {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #334155;
+  margin-bottom: 8px;
+}
+
+.atm-amount-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.atm-amount-btn {
+  min-height: 58px;
+  border-radius: 14px;
+  border: 1.5px solid rgba(5, 150, 105, 0.45);
+  background: #ffffff;
+  color: #065f46;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.06);
+  transition: transform 0.08s ease, background-color 0.12s ease;
+}
+
+.atm-amount-btn.is-withdraw {
+  border-color: rgba(2, 132, 199, 0.45);
+  color: #075985;
+}
+
+.atm-amount-btn.is-all {
+  background: #ecfdf5;
+}
+
+.atm-amount-btn.is-all.is-withdraw {
+  background: #f0f9ff;
+}
+
+.atm-amount-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.atm-amount-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.atm-amount-main {
+  font-size: 17px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.atm-amount-sub {
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0.8;
+}
+
+.atm-feedback-banner {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.atm-feedback-banner.is-success {
+  background: #d1fae5;
+  color: #065f46;
+  border: 1px solid #6ee7b7;
+}
+
+.atm-feedback-banner.is-error {
+  background: #fee2e2;
+  color: #991b1b;
+  border: 1px solid #fca5a5;
+}
+
+.atm-feedback-banner.is-info {
+  background: #e0f2fe;
+  color: #075985;
+  border: 1px solid #7dd3fc;
+}
+
+.atm-history-pane {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 10px 12px;
+}
+
+.atm-history-empty {
+  font-size: 12.5px;
+  color: #64748b;
+  padding: 16px 4px;
+  text-align: center;
+}
+
+.atm-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.atm-history-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding: 5px 6px;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.atm-history-tag {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.atm-history-tag.is-deposit {
+  background: #d1fae5;
+  color: #065f46;
+}
+
+.atm-history-tag.is-withdraw {
+  background: #e0f2fe;
+  color: #075985;
+}
+
+.atm-history-amount {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #0f172a;
+}
+
+.atm-history-after {
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
+.atm-history-time {
+  font-size: 10.5px;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 680px) {
+  .atm-body-columns {
+    grid-template-columns: 1fr;
+  }
+
+  .atm-balance-value {
+    font-size: 21px;
+  }
+}
+
+
 
 
 

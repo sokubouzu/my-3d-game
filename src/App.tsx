@@ -6,11 +6,13 @@ import {
 } from './engine/scene';
 import {
   COIN_PLACEMENTS,
+  INITIAL_BANK_STATUS,
   TIME_ATTACK_CHECKPOINTS,
   formatTimeAttackMs,
   formatYen,
 } from './gameplay';
 import { WANTED_LEVEL_LABELS } from './police';
+import { AtmModal } from './ui/AtmModal';
 import { DebugHud } from './ui/DebugHud';
 import { DialogueModal } from './ui/DialogueModal';
 import { HomeGarageModal } from './ui/HomeGarageModal';
@@ -240,6 +242,7 @@ const INITIAL_STATUS: EngineStatus = {
   settings: createDefaultSettings(),
   titleSaveSummary: createEmptyTitleSaveSummary(),
   npcDialogue: INITIAL_NPC_DIALOGUE_STATUS,
+  bank: INITIAL_BANK_STATUS,
 };
 
 export function App() {
@@ -492,23 +495,42 @@ export function App() {
     engineRef.current?.closeNpcDialogue();
   }, []);
 
+  // PHASE 5-ATM1: 北通りコンビニ店内 ATM 操作ハンドラ
+  const handleAtmInteract = useCallback(() => {
+    engineRef.current?.triggerAtmInteract();
+  }, []);
+  const handleCloseAtmModal = useCallback(() => {
+    engineRef.current?.closeAtmModal();
+  }, []);
+  const handleDepositToBank = useCallback((amount: number) => {
+    engineRef.current?.depositToBank(amount);
+  }, []);
+  const handleWithdrawFromBank = useCallback((amount: number) => {
+    engineRef.current?.withdrawFromBank(amount);
+  }, []);
+
   const arrestCinematic = status.arrestCinematic;
   const isCinematicActive = arrestCinematic.active;
   const canSkipArrestResult = arrestCinematic.canSkipResult;
   const homeModalOpen = status.homeGarage.activeModal !== 'none';
   const missionModalOpen = status.missionLoop.modalOpen;
   const dialogueOpen = status.npcDialogue.active;
+  const atmModalOpen = status.bank.modalOpen;
   const isTitleScreen = status.appScreenMode === 'title';
   const isPausedScreen = status.appScreenMode === 'paused';
   const isPlayingScreen = status.appScreenMode === 'playing';
   const showGameplayHud = isPlayingScreen && !isCinematicActive;
 
-  // 5-UI1 / 5-NPC3a: プレイ中の Esc キーで会話／自宅／ミッションモーダルを優先閉鎖、なければポーズメニューを開く
+  // 5-UI1 / 5-NPC3a / 5-ATM1: プレイ中の Esc キーで ATM／会話／自宅／ミッションモーダルを優先閉鎖、なければポーズメニューを開く
   useEffect(() => {
     if (!isPlayingScreen || isCinematicActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'Escape' || e.repeat) return;
       e.preventDefault();
+      if (atmModalOpen) {
+        engineRef.current?.closeAtmModal();
+        return;
+      }
       if (dialogueOpen) {
         engineRef.current?.closeNpcDialogue();
         return;
@@ -527,11 +549,11 @@ export function App() {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isPlayingScreen, isCinematicActive, dialogueOpen, homeModalOpen, missionModalOpen]);
+  }, [isPlayingScreen, isCinematicActive, atmModalOpen, dialogueOpen, homeModalOpen, missionModalOpen]);
 
-  // 5-LOOP1: PC の J キーでミッションメニュー開閉（プレイ中のみ・連打リピート・入力中・連行演出中・自宅/会話モーダル中は無視）
+  // 5-LOOP1: PC の J キーでミッションメニュー開閉（プレイ中のみ・連打リピート・入力中・連行演出中・自宅/会話/ATMモーダル中は無視）
   useEffect(() => {
-    if (!isPlayingScreen || isCinematicActive || homeModalOpen || dialogueOpen) return;
+    if (!isPlayingScreen || isCinematicActive || homeModalOpen || dialogueOpen || atmModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'KeyJ' || e.repeat) return;
       const target = e.target as HTMLElement | null;
@@ -550,7 +572,7 @@ export function App() {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isPlayingScreen, isCinematicActive, homeModalOpen, dialogueOpen]);
+  }, [isPlayingScreen, isCinematicActive, homeModalOpen, dialogueOpen, atmModalOpen]);
 
   // 5-C2: 罰金リザルト表示中は PC の Space / Enter でも即座に街復帰できる
   useEffect(() => {
@@ -669,6 +691,8 @@ export function App() {
         onHomeGarageInteract={handleHomeGarageInteract}
         npcDialogue={status.npcDialogue}
         onNpcTalk={handleNpcTalk}
+        bank={status.bank}
+        onAtmInteract={handleAtmInteract}
         onHorn={handleHorn}
       />
       <DebugHud status={status} />
@@ -1540,6 +1564,16 @@ export function App() {
           onClose={handleCloseNpcDialogue}
         />
       )}
+      {/* 5-ATM1: 北通りコンビニ店内 銀行ATM操作モーダル */}
+      {showGameplayHud && (
+        <AtmModal
+          bank={status.bank}
+          walletBalance={status.wallet.balance}
+          onDeposit={handleDepositToBank}
+          onWithdraw={handleWithdrawFromBank}
+          onClose={handleCloseAtmModal}
+        />
+      )}
       {/* 5-HOME1: ベッド休憩時の軽量CSS暗転フェード */}
       {showGameplayHud && status.homeGarage.restFadeOpacity > 0.005 && (
         <div
@@ -1583,7 +1617,7 @@ export function App() {
         onClose={handleCloseSubModal}
       />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-HOME4
+        BUILD: 5-ATM1
       </div>
     </div>
   );

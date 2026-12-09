@@ -8,6 +8,7 @@ import {
 import type { ControlMode } from '../engine/scene';
 import { isTouchCapableDevice } from '../input/inputManager';
 import type {
+  BankStatusSnapshot,
   HomeGarageStatusSnapshot,
   PlaygroundStatusSnapshot,
   StreetLifeStatusSnapshot,
@@ -58,6 +59,9 @@ export interface TouchControlsProps {
   /** 5-NPC3a: 一般市民NPC近接会話プロンプト＆状態 */
   npcDialogue: NpcDialogueStatusSnapshot;
   onNpcTalk: () => void;
+  /** 5-ATM1: 北通りコンビニ店内 ATM 近接＆モーダル状態 */
+  bank: BankStatusSnapshot;
+  onAtmInteract: () => void;
   onHorn: () => void;
 }
 
@@ -122,6 +126,8 @@ export function TouchControls({
   onHomeGarageInteract,
   npcDialogue,
   onNpcTalk,
+  bank,
+  onAtmInteract,
   onHorn,
 }: TouchControlsProps) {
   // タッチ対応端末フラグ（常に UI を保持し、マウス/キーボード入力で絶対に非表示にしない）
@@ -228,6 +234,13 @@ export function TouchControls({
       onPlaygroundActionChange(false);
     }
   }, [playground.isPlaying, onPlaygroundActionChange]);
+
+  // 5-ATM1: ATM モーダル表示中はタッチスティック・視点スワイプ等の押しっぱなし状態を確実に解除
+  useEffect(() => {
+    if (bank.modalOpen) {
+      resetAllActivePointers();
+    }
+  }, [bank.modalOpen, resetAllActivePointers]);
 
   // マルチタッチ・touchcancel・pointercancel・Safari ジェスチャー割り込みに対する保護
   useEffect(() => {
@@ -579,6 +592,15 @@ export function TouchControls({
     onNpcTalk();
   };
 
+  const handleAtmInteractDown = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => {
+    if (controlMode !== 'foot') return;
+    event.preventDefault();
+    event.stopPropagation();
+    onAtmInteract();
+  };
+
   const handlePlaygroundActionDown = (
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => {
@@ -875,6 +897,25 @@ export function TouchControls({
                   ? `${npcDialogue.nearbySpeakerName} (E/F)`
                   : 'E / F'}
               </span>
+            </button>
+          )}
+
+        {/* 5-ATM1: 北通りコンビニ店内 ATM 近接時の「ATMを使う」ボタン */}
+        {isFootMode &&
+          !playground.isPlaying &&
+          !npcDialogue.active &&
+          !bank.modalOpen &&
+          bank.canUseAtm && (
+            <button
+              type="button"
+              className={`atm-interact-btn${
+                npcDialogue.canTalk || canEnterVehicle ? ' is-stacked-1' : ''
+              }`}
+              onPointerDown={handleAtmInteractDown}
+              aria-label="ATMを使う"
+            >
+              <span className="street-interact-main">🏧 ATMを使う</span>
+              <span className="street-interact-sub">北通りコンビニ 銀行ATM</span>
             </button>
           )}
 

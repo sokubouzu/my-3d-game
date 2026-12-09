@@ -139,10 +139,12 @@ import {
   type VehicleAudioFrame,
 } from '../audio/soundManager';
 import {
+  BankSystem,
   CoinCollectibleSystem,
   HomeGarageSystem,
   MissionLoopSystem,
   ParkPlaygroundPlaySystem,
+  type BankStatusSnapshot,
   SCENIC_DISCOVERY_REWARD_YEN,
   StreetLifeSystem,
   TIME_ATTACK_RETRY_POSE,
@@ -241,6 +243,8 @@ export interface EngineStatus {
   titleSaveSummary: TitleSaveSummary;
   /** PHASE 5-NPC3a: 一般市民NPC近接会話プロンプト＆会話状態 */
   npcDialogue: NpcDialogueStatusSnapshot;
+  /** PHASE 5-ATM1: 北通りコンビニ店内 ATM 近接・口座残高・取引履歴状態 */
+  bank: BankStatusSnapshot;
 }
 
 export interface GameEngineHandle {
@@ -256,6 +260,11 @@ export interface GameEngineHandle {
   advanceNpcDialogue: () => void;
   selectNpcDialogueChoice: (choiceIndex: number) => void;
   closeNpcDialogue: () => void;
+  /** PHASE 5-ATM1: 銀行ATMモーダル＆預入・引出 API */
+  triggerAtmInteract: () => void;
+  closeAtmModal: () => void;
+  depositToBank: (amount: number) => void;
+  withdrawFromBank: (amount: number) => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
   setTouchSprint: (active: boolean) => void;
@@ -460,6 +469,13 @@ export function startGameEngine(
   const playgroundPlaySystem = new ParkPlaygroundPlaySystem();
   // 5-HOME1: 主人公の自宅（ベッド休憩＆ローカルセーブ）＆マイガレージ（愛車4スロット保管・展示1台）
   const homeGarageSystem = new HomeGarageSystem();
+  // 5-ATM1: 北通りコンビニ店内 ATM ＆ 銀行口座（旧セーブ欠損時は 0円・空履歴へ安全初期化）
+  const bankSystem = new BankSystem(
+    homeGarageSystem.hasInitialSave()
+      ? homeGarageSystem.getInitialSavedBank()
+      : undefined,
+  );
+  homeGarageSystem.setBankProvider(() => bankSystem.exportSaveRecord());
   // 5-LOOP1: 統合ミッション（配達・バス運行・タイムアタック報酬連携）＆アンロック／カスタムペイント／シティランク
   const savedProgression = homeGarageSystem.getInitialSavedProgression();
   if (savedProgression) {
@@ -522,6 +538,7 @@ export function startGameEngine(
     doorOpen01: 0,
     interiorVisible: false,
     indoorCeilingY: KONBINI_NORTH_METRICS.indoorCeilingY,
+    isNearAtm: false,
   };
   const tvLiveCtxScratch: HomeTvLiveContext = {
     timeOfDay: 'day',
@@ -903,6 +920,7 @@ export function startGameEngine(
           ? nearbyTalkableCitizenScratch.npcKind
           : 'citizen',
       ),
+      bank: bankSystem.getStatusSnapshot(),
     });
   };
 
@@ -1355,6 +1373,7 @@ export function startGameEngine(
       homeGarageSystem.isModalOpen() ||
       homeGarageSystem.isRestFadeActive() ||
       missionLoopSystem.isModalOpen() ||
+      bankSystem.isModalOpen() ||
       playgroundPlaySystem.isPlaying() ||
       streetLifeSystem.isSittingOnBench() ||
       npcDialogueSession.isActive()
@@ -2021,6 +2040,7 @@ export function startGameEngine(
       homeGarageSystem.isModalOpen() ||
       homeGarageSystem.isRestFadeActive() ||
       missionLoopSystem.isModalOpen() ||
+      bankSystem.isModalOpen() ||
       npcDialogueSession.isActive();
     if (isHomeUiBlocking) {
       input.moveX = 0;
@@ -2982,6 +3002,19 @@ export function startGameEngine(
     if (konbiniNorthScratch.enteredThisFrame) {
       soundManager.playKonbiniChime();
     }
+    const canUseAtmNow =
+      appScreenMode === 'playing' &&
+      isOnFootNow &&
+      konbiniNorthScratch.isNearAtm &&
+      !arrestCinematic?.isActive() &&
+      !homeGarageSystem.isModalOpen() &&
+      !missionLoopSystem.isModalOpen() &&
+      !npcDialogueSession.isActive() &&
+      !isPlayingPlaygroundNow &&
+      !streetLifeSystem.isSittingOnBench();
+    if (bankSystem.setCanUseAtm(canUseAtmNow)) {
+      modeOrPromptChanged = true;
+    }
     if (homeUpdateScratch.isInsideHome && controlMode === 'foot') {
       tpsCamera.setIndoorConstraint(
         true,
@@ -3386,6 +3419,7 @@ export function startGameEngine(
       // 既存セーブ（my3dgame.save.v1）のみを初期化し、独立設定（my3dgame.settings.v1）は完全維持
       homeGarageSystem.resetAllSaveData(buildHomeGarageActionContext());
       walletSystem.resetToInitial();
+      bankSystem.resetToInitial();
       timeAttackSystem.resetSavedRecords();
       missionLoopSystem.resetProgression(walletSystem.getBalance());
       applySelectedPaintToAllPersonalVehicles();
@@ -3398,6 +3432,8 @@ export function startGameEngine(
       missionLoopSystem.abortActiveMission(true);
       missionLoopSystem.closeModal();
       homeGarageSystem.closeModal();
+      bankSystem.closeModal();
+      bankSystem.setCanUseAtm(false);
       if (playgroundPlaySystem.isPlaying()) {
         playgroundPlaySystem.forceExit(playerController, collisionWorld);
       }
@@ -3454,6 +3490,7 @@ export function startGameEngine(
       closeNpcDialogueInternal(false);
       homeGarageSystem.closeModal();
       missionLoopSystem.closeModal();
+      bankSystem.closeModal();
       appScreenMode = transitionAppScreenMode(appScreenMode, 'open_pause');
       inputManager.clearAllInputs();
       soundManager.setMenuAudioMode('paused');
@@ -3472,6 +3509,8 @@ export function startGameEngine(
       closeNpcDialogueInternal(false);
       homeGarageSystem.closeModal();
       missionLoopSystem.closeModal();
+      bankSystem.closeModal();
+      bankSystem.setCanUseAtm(false);
       japaneseLandmarks.resetKonbiniNorthState(konbiniNorthScratch);
       tpsCamera.setIndoorConstraint(false);
       appScreenMode = transitionAppScreenMode(appScreenMode, 'return_to_title');
@@ -3491,6 +3530,66 @@ export function startGameEngine(
         },
         true,
       );
+      emitStatus();
+    },
+    triggerAtmInteract: () => {
+      if (
+        appScreenMode !== 'playing' ||
+        controlMode !== 'foot' ||
+        arrestCinematic?.isActive() ||
+        homeGarageSystem.isModalOpen() ||
+        homeGarageSystem.isRestFadeActive() ||
+        missionLoopSystem.isModalOpen() ||
+        npcDialogueSession.isActive() ||
+        playgroundPlaySystem.isPlaying() ||
+        streetLifeSystem.isSittingOnBench() ||
+        !bankSystem.canOpenAtm()
+      ) {
+        return;
+      }
+      if (bankSystem.openModal()) {
+        inputManager.clearAllInputs();
+        soundManager.playAtmBeep('tap');
+        emitStatus();
+      }
+    },
+    closeAtmModal: () => {
+      if (bankSystem.closeModal()) {
+        inputManager.clearAllInputs();
+        soundManager.playAtmBeep('tap');
+        emitStatus();
+      }
+    },
+    depositToBank: (amount: number) => {
+      if (!bankSystem.isModalOpen()) return;
+      const res = bankSystem.deposit(amount, walletSystem);
+      if (res.ok) {
+        soundManager.playAtmBeep('success');
+        homeGarageSystem.saveProgressionImmediate(
+          timeOfDayController?.getMode() ?? 'day',
+          weatherController?.getMode() ?? 'sunny',
+          coinSystem.getStatus().totalCollected,
+        );
+        refreshTitleSaveSummary();
+      } else {
+        soundManager.playAtmBeep('error');
+      }
+      emitStatus();
+    },
+    withdrawFromBank: (amount: number) => {
+      if (!bankSystem.isModalOpen()) return;
+      const res = bankSystem.withdraw(amount, walletSystem);
+      if (res.ok) {
+        soundManager.playAtmBeep('success');
+        homeGarageSystem.saveProgressionImmediate(
+          timeOfDayController?.getMode() ?? 'day',
+          weatherController?.getMode() ?? 'sunny',
+          coinSystem.getStatus().totalCollected,
+        );
+        refreshTitleSaveSummary();
+      } else {
+        soundManager.playAtmBeep('error');
+      }
       emitStatus();
     },
     triggerNpcTalk: () => {
@@ -3611,8 +3710,9 @@ export function startGameEngine(
     },
     resetHomeSaveData: () => {
       homeGarageSystem.resetAllSaveData(buildHomeGarageActionContext());
-      // 5-LOOP1 / 5-NPC3b: 所持金・タイムアタック記録・ミッション戦績・アンロック・カスタムペイント・重要NPC信頼度も初期化
+      // 5-LOOP1 / 5-NPC3b / 5-ATM1: 所持金・銀行口座・タイムアタック記録・ミッション戦績・アンロック・カスタムペイント・重要NPC信頼度も初期化
       walletSystem.resetToInitial();
+      bankSystem.resetToInitial();
       timeAttackSystem.resetSavedRecords();
       missionLoopSystem.resetProgression(walletSystem.getBalance());
       npcDialogueSession.resetHistory();

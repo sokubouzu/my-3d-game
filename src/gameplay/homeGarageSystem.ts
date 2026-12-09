@@ -6,6 +6,7 @@ import {
   formatSaveTimestamp,
   loadGameSave,
   saveGameSave,
+  type BankSaveRecord,
   type GameSaveDataV1,
   type HomeSpawnPreference,
   type MissionProgressRecord,
@@ -169,6 +170,7 @@ export class HomeGarageSystem {
   private progressionProvider: (() => MissionProgressRecord) | null = null;
   private npcRelationsProvider: (() => Record<string, NpcRelationRecord>) | null =
     null;
+  private bankProvider: (() => BankSaveRecord) | null = null;
 
   constructor() {
     const loaded = loadGameSave(GARAGE_COMPATIBLE_IDS);
@@ -219,6 +221,16 @@ export class HomeGarageSystem {
     provider: (() => Record<string, NpcRelationRecord>) | null,
   ): void {
     this.npcRelationsProvider = provider;
+  }
+
+  /** PHASE 5-ATM1: 統合ローカルセーブ内の銀行口座データ（旧セーブ欠損時は undefined） */
+  public getInitialSavedBank(): BankSaveRecord | undefined {
+    return this.saveData.bank;
+  }
+
+  /** PHASE 5-ATM1: セーブ書き込み時に最新の銀行口座残高＆履歴を同梱するプロバイダ登録 */
+  public setBankProvider(provider: (() => BankSaveRecord) | null): void {
+    this.bankProvider = provider;
   }
 
   /** PHASE 5-LOOP1 / 5-NPC3b: ミッション完了・アンロック購入・重要NPC会話進展時に my3dgame.save.v1 へ即時永続化 */
@@ -1016,6 +1028,9 @@ export class HomeGarageSystem {
     }
     if (this.npcRelationsProvider) {
       this.saveData.npcRelations = this.npcRelationsProvider();
+    }
+    if (this.bankProvider) {
+      this.saveData.bank = this.bankProvider();
     }
     const ok = saveGameSave(this.saveData);
     if (ok) {

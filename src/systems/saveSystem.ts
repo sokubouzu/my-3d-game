@@ -48,6 +48,22 @@ export interface NpcRelationRecord {
   lastTrustGainAt?: number;
 }
 
+/** PHASE 5-ATM1: 銀行口座の入出金履歴レコード */
+export type BankTransactionType = 'deposit' | 'withdraw';
+
+export interface BankTransactionRecord {
+  timestamp: string;
+  type: BankTransactionType;
+  amount: number;
+  balanceAfter: number;
+}
+
+/** PHASE 5-ATM1: 後方互換の銀行口座セーブレコード */
+export interface BankSaveRecord {
+  balance: number;
+  history: BankTransactionRecord[];
+}
+
 export interface GameSaveDataV1 {
   version: typeof GAME_SAVE_VERSION;
   updatedAtIso: string;
@@ -65,6 +81,8 @@ export interface GameSaveDataV1 {
   progression?: MissionProgressRecord;
   /** PHASE 5-NPC3b: 後方互換の重要NPC信頼度＆会話記憶 */
   npcRelations?: Record<string, NpcRelationRecord>;
+  /** PHASE 5-ATM1: 後方互換の銀行口座残高＆直近取引履歴（最大15件） */
+  bank?: BankSaveRecord;
 }
 
 const VALID_TIME_MODES = new Set<string>(['morning', 'day', 'sunset', 'night']);
@@ -263,6 +281,61 @@ export function sanitizeNpcRelations(
   return result;
 }
 
+export const MAX_BANK_HISTORY_RECORDS = 15;
+
+export function createDefaultBankRecord(): BankSaveRecord {
+  return {
+    balance: 0,
+    history: [],
+  };
+}
+
+/**
+ * PHASE 5-ATM1: 銀行口座セーブデータ（残高＋直近15件の入出金履歴）を無例外で検証・正規化する。
+ * 旧セーブ（bank 欠損）や破損値に対しても安全に { balance: 0, history: [] } を返す。
+ */
+export function sanitizeBankRecord(raw: unknown): BankSaveRecord {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return createDefaultBankRecord();
+  }
+  const obj = raw as Record<string, unknown>;
+  const balance = sanitizeNonNegativeInt(obj.balance, 0);
+  const history: BankTransactionRecord[] = [];
+  if (Array.isArray(obj.history)) {
+    for (
+      let i = 0;
+      i < obj.history.length && history.length < MAX_BANK_HISTORY_RECORDS;
+      i += 1
+    ) {
+      const item = obj.history[i];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const rec = item as Record<string, unknown>;
+      if (rec.type !== 'deposit' && rec.type !== 'withdraw') continue;
+      if (
+        typeof rec.amount !== 'number' ||
+        !Number.isFinite(rec.amount) ||
+        rec.amount <= 0
+      ) {
+        continue;
+      }
+      const amount = Math.floor(rec.amount);
+      if (amount <= 0) continue;
+      const balanceAfter = sanitizeNonNegativeInt(rec.balanceAfter, 0);
+      const timestamp =
+        typeof rec.timestamp === 'string' && rec.timestamp.length <= 64
+          ? rec.timestamp
+          : '';
+      history.push({
+        timestamp,
+        type: rec.type,
+        amount,
+        balanceAfter,
+      });
+    }
+  }
+  return { balance, history };
+}
+
 /**
  * 初期セーブデータ（未保存または破損時フォールバック用）を生成する。
  */
@@ -279,6 +352,7 @@ export function createDefaultSaveData(): GameSaveDataV1 {
     },
     progression: createDefaultProgression(),
     npcRelations: {},
+    bank: createDefaultBankRecord(),
   };
 }
 
@@ -398,6 +472,7 @@ export function sanitizeSaveData(
 
   const progression = sanitizeProgression(obj.progression);
   const npcRelations = sanitizeNpcRelations(obj.npcRelations);
+  const bank = sanitizeBankRecord(obj.bank);
 
   return {
     version: GAME_SAVE_VERSION,
@@ -412,6 +487,7 @@ export function sanitizeSaveData(
     coinSummary,
     progression,
     npcRelations,
+    bank,
   };
 }
 

@@ -245,7 +245,55 @@ export const KONBINI_NORTH_COLLIDERS: readonly KonbiniLocalColliderDef[] = [
     minLocalY: 0,
     maxLocalY: 1.3,
   },
+  // --- PHASE 5-ATM1: 北通りコンビニ店内 銀行ATMコーナー（1基・北壁際・通路幅1.90m確保） ---
+  {
+    suffix: 'atm_unit',
+    minX: 2.84,
+    maxX: 3.72,
+    minZ: 1.86,
+    maxZ: 2.54,
+    minLocalY: FLOOR_TOP_LOCAL_Y,
+    maxLocalY: FLOOR_TOP_LOCAL_Y + 1.72,
+  },
 ];
+
+/** PHASE 5-ATM1: 将来の銀行・スーパー・駅等でも再利用可能な共通 ATM GLB アセットパス */
+export const KONBINI_NORTH_ATM_ASSET_PATH =
+  'assets/props/facilities/atm_6_mb_lite.glb';
+
+/**
+ * PHASE 5-ATM1: 北通りコンビニ店内 ATM コーナーの実測配置仕様（norm 空間 & ワールド座標）。
+ * - 入口自動ドア（norm X=+1.52, Z=+6.86）から入ってすぐ右前方・レジ奥の北壁際（norm X=+3.28, Z=+2.20）。
+ * - 正面（+Z モデルのローカル yaw = -PI/2 → norm -X / world +Z）を 1.90m 幅の広い店内通路側へ向け、
+ *   陳列棚（gondola_4 maxZ=0.98）・レジ（cashier_counter minZ=3.34）・自動ドア動線を一切塞がない。
+ * - `northRoot` 配下の `KonbiniNorthInterior` へ子要素として組み込み、28m 内装距離カリングへ自動連動。
+ */
+export const KONBINI_NORTH_ATM_SPEC = {
+  colliderSuffix: 'atm_unit',
+  /** norm ローカル配置中心（床面 Y = FLOOR_TOP_LOCAL_Y = 0.196m → world Y = 0.321m 厳密接地） */
+  localX: 3.28,
+  localY: FLOOR_TOP_LOCAL_Y,
+  localZ: 2.2,
+  /** モデル正面(+Z)を norm -X（店内通路側 = world +Z）へ向けるローカル Y 回転 */
+  localYaw: -Math.PI / 2,
+  /** 実寸正規化ターゲット高さ（1.65〜1.75m 基準 → 1.70m: 幅 0.675m × 奥行 0.872m × 高 1.700m） */
+  targetHeightMeters: 1.7,
+  /** ATM 筐体ワールド中心（worldX = -26.8 + localZ, worldZ = -58.0 - localX） */
+  centerWorld: {
+    x: KONBINI_NORTH_TRANSFORM.x + 2.2, // -24.60
+    y: KONBINI_NORTH_TRANSFORM.baseY + FLOOR_TOP_LOCAL_Y, // 0.321
+    z: KONBINI_NORTH_TRANSFORM.z - 3.28, // -61.28
+  },
+  /** ATM 正面操作面のワールド座標（norm X=2.84, Z=2.20 → world (-24.60, 0.321, -60.84)） */
+  interactPointWorld: {
+    x: KONBINI_NORTH_TRANSFORM.x + 2.2, // -24.60
+    y: KONBINI_NORTH_TRANSFORM.baseY + FLOOR_TOP_LOCAL_Y, // 0.321
+    z: KONBINI_NORTH_TRANSFORM.z - 2.84, // -60.84
+  },
+  /** 徒歩プレイヤー近接インタラクト半径（ATM 正面から 2.2m 以内） */
+  interactRadiusMeters: 2.2,
+  interactRadiusSq: 2.2 * 2.2,
+} as const;
 
 /**
  * 北通りコンビニ（norm 空間）の歩行可能サーフェス定義（計 3 面）。
@@ -473,6 +521,23 @@ export function isPositionInsideKonbiniNorth(x: number, z: number): boolean {
   return x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
 }
 
+/**
+ * PHASE 5-ATM1: 徒歩プレイヤーが北通りコンビニ店内 ATM の正面操作圏内（約 2.2m 以内）にいるか O(1) 判定する。
+ * - 店内滞在判定と併用するため、外壁の裏（屋外）からの誤反応を 100% 防止する。
+ */
+export function isPlayerNearKonbiniNorthAtm(
+  playerX: number,
+  playerZ: number,
+  isOnFoot: boolean,
+  allowTriggers: boolean,
+): boolean {
+  if (!allowTriggers || !isOnFoot) return false;
+  if (!isPositionInsideKonbiniNorth(playerX, playerZ)) return false;
+  const dx = playerX - KONBINI_NORTH_ATM_SPEC.interactPointWorld.x;
+  const dz = playerZ - KONBINI_NORTH_ATM_SPEC.interactPointWorld.z;
+  return dx * dx + dz * dz <= KONBINI_NORTH_ATM_SPEC.interactRadiusSq;
+}
+
 export interface KonbiniNorthUpdateResult {
   /** 徒歩プレイヤーが北通りコンビニ売場店内に滞在しているか */
   isInsideKonbini: boolean;
@@ -484,6 +549,8 @@ export interface KonbiniNorthUpdateResult {
   interiorVisible: boolean;
   /** 店内滞在時の 3人称カメラ上限天井高 (m) */
   indoorCeilingY: number;
+  /** PHASE 5-ATM1: 徒歩プレイヤーが店内 ATM 操作圏内（約 2.2m 以内）にいるか */
+  isNearAtm: boolean;
 }
 
 export interface KonbiniNorthRuntimeState {
@@ -514,11 +581,12 @@ export function resetKonbiniNorthRuntimeState(
     out.doorOpen01 = 0;
     out.interiorVisible = state.interiorVisible;
     out.indoorCeilingY = KONBINI_NORTH_METRICS.indoorCeilingY;
+    out.isNearAtm = false;
   }
 }
 
 /**
- * 毎フレームの北通りコンビニ状態更新（28m内装距離カリング・自動ドア開閉・入店ゾーン＆チャイムクールダウン判定）。
+ * 毎フレームの北通りコンビニ状態更新（28m内装距離カリング・自動ドア開閉・入店ゾーン＆チャイムクールダウン判定・ATM近接判定）。
  * - 新規オブジェクト確保 0（`out` へインプレース書込）。
  * - タイトル画面・車両乗車中・ポーズ復帰時の誤発火や残留を防止。
  */
@@ -589,9 +657,18 @@ export function stepKonbiniNorthState(
   }
   state.wasInsideKonbini = isInsideNow;
 
+  // 5. PHASE 5-ATM1: 店内 ATM 近接判定（店内滞在・徒歩・プレイ中・正面 2.2m 以内）
+  let isNearAtm = false;
+  if (isInsideNow) {
+    const atmDx = playerX - KONBINI_NORTH_ATM_SPEC.interactPointWorld.x;
+    const atmDz = playerZ - KONBINI_NORTH_ATM_SPEC.interactPointWorld.z;
+    isNearAtm = atmDx * atmDx + atmDz * atmDz <= KONBINI_NORTH_ATM_SPEC.interactRadiusSq;
+  }
+
   out.isInsideKonbini = isInsideNow;
   out.enteredThisFrame = enteredThisFrame;
   out.doorOpen01 = state.doorOpen01;
   out.interiorVisible = state.interiorVisible;
   out.indoorCeilingY = KONBINI_NORTH_METRICS.indoorCeilingY;
+  out.isNearAtm = isNearAtm;
 }
