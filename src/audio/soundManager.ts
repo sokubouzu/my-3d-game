@@ -1969,6 +1969,195 @@ export class SoundManager {
   }
 
   /**
+   * PHASE 5-KONBINI2: コンビニレジ操作・購入確定用の単発効果音 SE（常設ノード追加 0）。
+   * - purchase: バーコードスキャン音（ピッ）＋軽やかなレジベル音（チーン）
+   * - error: 残高不足・操作不可の低い2音ブザー
+   * - tap: 軽い操作タップ音
+   */
+  public playKonbiniRegisterSe(
+    kind: 'purchase' | 'error' | 'tap' = 'purchase',
+  ): boolean {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return false;
+    }
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    if (kind === 'purchase') {
+      // バーコード「ピッ」(2093Hz) → 明るいレジベル「チーン」(1568Hz + 3136Hz)
+      const scanOsc = ctx.createOscillator();
+      scanOsc.type = 'sine';
+      scanOsc.frequency.setValueAtTime(2093.0, now);
+      const scanEnv = ctx.createGain();
+      scanEnv.gain.setValueAtTime(0.0001, now);
+      scanEnv.gain.linearRampToValueAtTime(0.14, now + 0.006);
+      scanEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.068);
+      scanOsc.connect(scanEnv);
+      scanEnv.connect(this.masterGain);
+      scanOsc.start(now);
+      scanOsc.stop(now + 0.08);
+
+      const bellStart = now + 0.085;
+      const bellOsc = ctx.createOscillator();
+      bellOsc.type = 'sine';
+      bellOsc.frequency.setValueAtTime(1567.98, bellStart);
+      const bellOver = ctx.createOscillator();
+      bellOver.type = 'triangle';
+      bellOver.frequency.setValueAtTime(3135.96, bellStart);
+
+      const overGain = ctx.createGain();
+      overGain.gain.setValueAtTime(0.0001, bellStart);
+      overGain.gain.linearRampToValueAtTime(0.07, bellStart + 0.008);
+      overGain.gain.exponentialRampToValueAtTime(0.0001, bellStart + 0.16);
+
+      const bellEnv = ctx.createGain();
+      bellEnv.gain.setValueAtTime(0.0001, bellStart);
+      bellEnv.gain.linearRampToValueAtTime(0.18, bellStart + 0.008);
+      bellEnv.gain.exponentialRampToValueAtTime(0.0001, bellStart + 0.28);
+
+      bellOsc.connect(bellEnv);
+      bellOver.connect(overGain);
+      overGain.connect(bellEnv);
+      bellEnv.connect(this.masterGain);
+
+      bellOsc.start(bellStart);
+      bellOsc.stop(bellStart + 0.3);
+      bellOver.start(bellStart);
+      bellOver.stop(bellStart + 0.18);
+      return true;
+    }
+
+    const notes =
+      kind === 'tap'
+        ? [{ start: 0, freq: 1174.66, dur: 0.05, gain: 0.13 }]
+        : [
+            { start: 0, freq: 329.63, dur: 0.085, gain: 0.15 },
+            { start: 0.09, freq: 246.94, dur: 0.13, gain: 0.15 },
+          ];
+    for (let i = 0; i < notes.length; i += 1) {
+      const n = notes[i];
+      const t0 = now + n.start;
+      const osc = ctx.createOscillator();
+      osc.type = kind === 'error' ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(n.freq, t0);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.linearRampToValueAtTime(n.gain, t0 + 0.008);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + n.dur);
+      osc.connect(env);
+      env.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + n.dur + 0.015);
+    }
+
+    return true;
+  }
+
+  /**
+   * PHASE 5-KONBINI2: コンビニ商品の飲食時単発効果音 SE（常設ノード追加 0）。
+   * - food: 軽やかな2拍のもぐもぐ・満足トーン
+   * - drink: 爽やかなごくりスイープ（エナジードリンク時は明るい上昇和音を付与）
+   */
+  public playKonbiniConsumeSe(
+    category: 'food' | 'drink',
+    isBoost = false,
+  ): boolean {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return false;
+    }
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    if (category === 'drink') {
+      const gulps = [
+        { start: 0.0, f0: 420, f1: 640, dur: 0.085, gain: 0.14 },
+        { start: 0.11, f0: 490, f1: 760, dur: 0.095, gain: 0.15 },
+      ];
+      for (let i = 0; i < gulps.length; i += 1) {
+        const g = gulps[i];
+        const t0 = now + g.start;
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(g.f0, t0);
+        osc.frequency.exponentialRampToValueAtTime(g.f1, t0 + g.dur);
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, t0);
+        env.gain.linearRampToValueAtTime(g.gain, t0 + 0.012);
+        env.gain.exponentialRampToValueAtTime(0.0001, t0 + g.dur);
+        osc.connect(env);
+        env.connect(this.masterGain);
+        osc.start(t0);
+        osc.stop(t0 + g.dur + 0.015);
+      }
+
+      if (isBoost) {
+        // エナジードリンク専用：爽快な上昇アルペジオ (C6 -> E6 -> G6)
+        const boostNotes = [
+          { start: 0.21, freq: 1046.5, dur: 0.1, gain: 0.14 },
+          { start: 0.27, freq: 1318.51, dur: 0.11, gain: 0.15 },
+          { start: 0.33, freq: 1567.98, dur: 0.18, gain: 0.16 },
+        ];
+        for (let i = 0; i < boostNotes.length; i += 1) {
+          const n = boostNotes[i];
+          const t0 = now + n.start;
+          const osc = ctx.createOscillator();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(n.freq, t0);
+          const env = ctx.createGain();
+          env.gain.setValueAtTime(0.0001, t0);
+          env.gain.linearRampToValueAtTime(n.gain, t0 + 0.008);
+          env.gain.exponentialRampToValueAtTime(0.0001, t0 + n.dur);
+          osc.connect(env);
+          env.connect(this.masterGain);
+          osc.start(t0);
+          osc.stop(t0 + n.dur + 0.015);
+        }
+      }
+      return true;
+    }
+
+    // food: 柔らかく軽やかな2拍の食事音＋ほっとする余韻
+    const bites = [
+      { start: 0.0, freq: 330, dur: 0.07, gain: 0.13 },
+      { start: 0.095, freq: 440, dur: 0.08, gain: 0.14 },
+      { start: 0.195, freq: 587.33, dur: 0.14, gain: 0.12 },
+    ];
+    for (let i = 0; i < bites.length; i += 1) {
+      const b = bites[i];
+      const t0 = now + b.start;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(b.freq, t0);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.linearRampToValueAtTime(b.gain, t0 + 0.01);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + b.dur);
+      osc.connect(env);
+      env.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + b.dur + 0.015);
+    }
+
+    return true;
+  }
+
+  /**
    * PHASE 5-HOME3: 自宅水道（キッチン／洗面）＆2Fレインシャワーの常設連続水音更新（ゼロアロケーション・毎フレーム新規ノード生成0）。
    * 自宅28m以遠・停止・ミュート時は 0.0001 へ高速減衰し100%無音復帰する。
    */

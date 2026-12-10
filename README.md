@@ -117,6 +117,9 @@ iPad Air 第5世代（Apple M1 / 8GB RAM）での実プレイをターゲット�
 | モデル名 | 出典・備考 | 容量 | 三角形数 | 最大テクスチャ | 格納パス |
 | :--- | :--- | ---: | ---: | ---: | :--- |
 | `atm_6_mb_lite` | ユーザー提供軽量化済み ATM GLB（`assets_staging/atm_6_mb_lite.glb` より配置） | 529.2 KB | 9,999 | 1024×1024 | `public/assets/props/facilities/atm_6_mb_lite.glb` |
+| `triple_door_commercial_refrigerator_lite` | ユーザー提供軽量化済み業務用3ドア冷蔵ケース GLB（`assets_staging/triple_door_commercial_refrigerator_lite.glb` より配置） | 644.0 KB | 9,999 | 1024×1024 | `public/assets/props/facilities/triple_door_commercial_refrigerator_lite.glb` |
+| `cash_register_lite` | ユーザー提供軽量化済みリアルレジ GLB（`assets_staging/cash_register_lite.glb` より配置・2台共有） | 1,349.1 KB | 5,256 | 1024×1024 | `public/assets/props/facilities/cash_register_lite.glb` |
+| `3d_shopping_basket_lite` | ユーザー提供軽量化済み買い物カゴ GLB（`assets_staging/3d_shopping_basket_lite.glb` より配置・1 DC InstancedMesh 4個共有） | 477.2 KB | 8,000 | 0 (PBR単色) | `public/assets/props/facilities/3d_shopping_basket_lite.glb` |
 
 ### 共通住宅設備・家電ライブラリ `public/assets/props/home_fixtures/`（PHASE 5-HOME5 / 5-HOME6）
 
@@ -137,9 +140,6 @@ iPad Air 第5世代（Apple M1 / 8GB RAM）での実プレイをターゲット�
 
 ## 現在のビルド
 
-- 最新ビルド表記: `BUILD: 5-HOME6`（自宅 v3 ホテルライク化 第3弾［1F オーブン付きシステムキッチン・ダブルボウルステンレスシンク＆蛇口水道 0mm 同期・両開きステンレス冷蔵庫＆ヒンジ開閉＋庫内ライナー/棚連動の 3 種を `public/assets/props/home_fixtures/` 共通配置・28m内装カリング連動］＋ 自宅 v3 ホテルライク化 第2弾［寝室・トイレ・洗面・浴槽・洗濯機・エアコン 7種8箇所］＋ 北通りコンビニ店内リアル ATM ＆銀行口座 ＋ 自宅 v3 家具リアル化 第1弾 ＋ 北通りコンビニ旗艦店入店可能化 ＋ 市民NPC増員［同時3Dプール20体・36名］・4段階LOD ＋ 重要NPC田中・佐藤段階ストーリー会話＆信頼度セーブ ＋ ライブ都市背景タイトル画面・設定・ポーズ導線）
-- 操作ショートカット: 北通りコンビニ店内 ATM 接近で「🏧 ATMを使う」、左上「MENU」ボタン（PC: `Esc` キー）でポーズメニュー、重要NPC・市民NPC接近で「💬 話しかける」（PC: `E` / `F` キー・重要NPC優先）、右上「🏠 自宅」ボタンで自宅へ移動、「📋 ミッション」ボタン（PC: `J` キー）でミッション受注・アンロック購入・戦績確認モーダルを開閉
+- 最新ビルド表記: `BUILD: 5-KONBINI2`（北通りコンビニ什器リアル化［業務用3ドア冷蔵ケース・リアルレジ2台・買い物カゴ1 DC InstancedMesh 4個・すべて0mm接地＆28m内装カリング連動］＋ レジ店員NPC配置［既存共有 Mixamo モデル再利用・Idle＆接近向き直り］＋ 買い物＆もちもの使用システム［全6品・エナジードリンク30秒+18%ブースト・連打二重引き落とし防止・ATM案内・`my3dgame.save.v1`後方互換・単発SE］＋ 自宅 v3 ホテルライク化＆0mm接地修正 ＋ 北通りコンビニATM＆銀行口座 ＋ 市民NPC増員＆会話 ＋ ライブ都市タイトル画面）
+- 操作ショートカット: 北通りコンビニ店内レジ前接近で「🛒 買い物する」、店内 ATM 接近で「🏧 ATMを使う」、左上「MENU」ボタン（PC: `Esc` キー）でポーズメニュー、重要NPC・市民NPC接近で「💬 話しかける」（PC: `E` / `F` キー・重要NPC優先）、右上「🏠 自宅」ボタンで自宅へ移動、「📋 ミッション」ボタン（PC: `J` キー）でミッション受注・アンロック購入・戦績確認モーダルを開閉
 - 進捗詳細: [docs/PROGRESS.md](./docs/PROGRESS.md)
-
-
-

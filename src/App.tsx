@@ -7,6 +7,7 @@ import {
 import {
   COIN_PLACEMENTS,
   INITIAL_BANK_STATUS,
+  INITIAL_KONBINI_SHOP_STATUS,
   TIME_ATTACK_CHECKPOINTS,
   formatTimeAttackMs,
   formatYen,
@@ -17,6 +18,7 @@ import { DebugHud } from './ui/DebugHud';
 import { DialogueModal } from './ui/DialogueModal';
 import { HomeGarageModal } from './ui/HomeGarageModal';
 import { HowToPlayModal } from './ui/HowToPlayModal';
+import { KonbiniShopModal } from './ui/KonbiniShopModal';
 import { MissionLoopModal } from './ui/MissionLoopModal';
 import { Minimap, type MinimapSnapshot } from './ui/Minimap';
 import { PauseMenuModal } from './ui/PauseMenuModal';
@@ -243,6 +245,7 @@ const INITIAL_STATUS: EngineStatus = {
   titleSaveSummary: createEmptyTitleSaveSummary(),
   npcDialogue: INITIAL_NPC_DIALOGUE_STATUS,
   bank: INITIAL_BANK_STATUS,
+  konbiniShop: INITIAL_KONBINI_SHOP_STATUS,
 };
 
 export function App() {
@@ -509,6 +512,20 @@ export function App() {
     engineRef.current?.withdrawFromBank(amount);
   }, []);
 
+  // PHASE 5-KONBINI2: 北通りコンビニ レジ買い物＆もちもの操作ハンドラ
+  const handleKonbiniShopInteract = useCallback(() => {
+    engineRef.current?.triggerKonbiniShopInteract();
+  }, []);
+  const handleCloseKonbiniShopModal = useCallback(() => {
+    engineRef.current?.closeKonbiniShopModal();
+  }, []);
+  const handleBuyKonbiniItem = useCallback((itemId: string) => {
+    engineRef.current?.buyKonbiniItem(itemId);
+  }, []);
+  const handleUseKonbiniItem = useCallback((itemId: string) => {
+    engineRef.current?.useKonbiniItem(itemId);
+  }, []);
+
   const arrestCinematic = status.arrestCinematic;
   const isCinematicActive = arrestCinematic.active;
   const canSkipArrestResult = arrestCinematic.canSkipResult;
@@ -516,17 +533,22 @@ export function App() {
   const missionModalOpen = status.missionLoop.modalOpen;
   const dialogueOpen = status.npcDialogue.active;
   const atmModalOpen = status.bank.modalOpen;
+  const konbiniShopModalOpen = status.konbiniShop.modalOpen;
   const isTitleScreen = status.appScreenMode === 'title';
   const isPausedScreen = status.appScreenMode === 'paused';
   const isPlayingScreen = status.appScreenMode === 'playing';
   const showGameplayHud = isPlayingScreen && !isCinematicActive;
 
-  // 5-UI1 / 5-NPC3a / 5-ATM1: プレイ中の Esc キーで ATM／会話／自宅／ミッションモーダルを優先閉鎖、なければポーズメニューを開く
+  // 5-UI1 / 5-NPC3a / 5-ATM1 / 5-KONBINI2: プレイ中の Esc キーでコンビニレジ／ATM／会話／自宅／ミッションモーダルを優先閉鎖、なければポーズメニューを開く
   useEffect(() => {
     if (!isPlayingScreen || isCinematicActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'Escape' || e.repeat) return;
       e.preventDefault();
+      if (konbiniShopModalOpen) {
+        engineRef.current?.closeKonbiniShopModal();
+        return;
+      }
       if (atmModalOpen) {
         engineRef.current?.closeAtmModal();
         return;
@@ -549,11 +571,28 @@ export function App() {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isPlayingScreen, isCinematicActive, atmModalOpen, dialogueOpen, homeModalOpen, missionModalOpen]);
+  }, [
+    isPlayingScreen,
+    isCinematicActive,
+    konbiniShopModalOpen,
+    atmModalOpen,
+    dialogueOpen,
+    homeModalOpen,
+    missionModalOpen,
+  ]);
 
-  // 5-LOOP1: PC の J キーでミッションメニュー開閉（プレイ中のみ・連打リピート・入力中・連行演出中・自宅/会話/ATMモーダル中は無視）
+  // 5-LOOP1: PC の J キーでミッションメニュー開閉（プレイ中のみ・連打リピート・入力中・連行演出中・各種モーダル中は無視）
   useEffect(() => {
-    if (!isPlayingScreen || isCinematicActive || homeModalOpen || dialogueOpen || atmModalOpen) return;
+    if (
+      !isPlayingScreen ||
+      isCinematicActive ||
+      homeModalOpen ||
+      dialogueOpen ||
+      atmModalOpen ||
+      konbiniShopModalOpen
+    ) {
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'KeyJ' || e.repeat) return;
       const target = e.target as HTMLElement | null;
@@ -572,7 +611,14 @@ export function App() {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isPlayingScreen, isCinematicActive, homeModalOpen, dialogueOpen, atmModalOpen]);
+  }, [
+    isPlayingScreen,
+    isCinematicActive,
+    homeModalOpen,
+    dialogueOpen,
+    atmModalOpen,
+    konbiniShopModalOpen,
+  ]);
 
   // 5-C2: 罰金リザルト表示中は PC の Space / Enter でも即座に街復帰できる
   useEffect(() => {
@@ -631,14 +677,24 @@ export function App() {
   );
 
   const streetLife = status.streetLife;
-  const drinkBuffSecCeil = Math.ceil(streetLife.drinkBuffRemainingSec);
+  const konbiniShop = status.konbiniShop;
+  const activeBoostRemainingSec = Math.max(
+    streetLife.drinkBuffRemainingSec,
+    konbiniShop.speedBoostRemainingSec,
+  );
+  const isEnergyBoostDominant =
+    konbiniShop.speedBoostRemainingSec > streetLife.drinkBuffRemainingSec;
+  const activeBoostDurationSec = isEnergyBoostDominant
+    ? konbiniShop.speedBoostDurationSec
+    : streetLife.drinkBuffDurationSec;
+  const drinkBuffSecCeil = Math.ceil(activeBoostRemainingSec);
   const drinkBuffPct =
-    streetLife.drinkBuffDurationSec > 0
+    activeBoostDurationSec > 0
       ? Math.max(
           0,
           Math.min(
             100,
-            (streetLife.drinkBuffRemainingSec / streetLife.drinkBuffDurationSec) * 100,
+            (activeBoostRemainingSec / activeBoostDurationSec) * 100,
           ),
         )
       : 0;
@@ -693,6 +749,8 @@ export function App() {
         onNpcTalk={handleNpcTalk}
         bank={status.bank}
         onAtmInteract={handleAtmInteract}
+        konbiniShop={konbiniShop}
+        onKonbiniShopInteract={handleKonbiniShopInteract}
         onHorn={handleHorn}
       />
       <DebugHud status={status} />
@@ -789,6 +847,26 @@ export function App() {
           <div className="street-life-toast-main">{status.homeGarage.toastMessage}</div>
           {status.homeGarage.toastSubText && (
             <div className="street-life-toast-sub">{status.homeGarage.toastSubText}</div>
+          )}
+        </div>
+      )}
+
+      {/* 5-KONBINI2: コンビニ飲食使用時の軽量トースト（モーダルを閉じた直後も読める） */}
+      {!konbiniShopModalOpen && konbiniShop.toastMessage && (
+        <div
+          className={`street-life-toast is-tone-drink${
+            hasTopAlertBanner ||
+            streetLife.toastMessage !== null ||
+            status.homeGarage.toastMessage !== null
+              ? ' is-stacked'
+              : ''
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="street-life-toast-main">{konbiniShop.toastMessage}</div>
+          {konbiniShop.toastSubText && (
+            <div className="street-life-toast-sub">{konbiniShop.toastSubText}</div>
           )}
         </div>
       )}
@@ -938,13 +1016,15 @@ export function App() {
           </span>
         </div>
 
-        {streetLife.drinkBuffRemainingSec > 0 && (
+        {activeBoostRemainingSec > 0 && (
           <div
             className="drink-buff-pill"
-            aria-label={`ドリンクバフ 残り ${drinkBuffSecCeil} 秒`}
+            aria-label={`${isEnergyBoostDominant ? 'エナジーブースト' : 'ドリンクバフ'} 残り ${drinkBuffSecCeil} 秒`}
           >
-            <span aria-hidden="true">🥤</span>
-            <span>DASH UP {drinkBuffSecCeil}s</span>
+            <span aria-hidden="true">{isEnergyBoostDominant ? '⚡' : '🥤'}</span>
+            <span>
+              {isEnergyBoostDominant ? 'ENERGY UP' : 'DASH UP'} {drinkBuffSecCeil}s
+            </span>
             <div
               className="drink-buff-fill"
               style={{ width: `${drinkBuffPct.toFixed(1)}%` }}
@@ -1574,6 +1654,16 @@ export function App() {
           onClose={handleCloseAtmModal}
         />
       )}
+      {/* 5-KONBINI2: 北通りコンビニ レジ買い物＆もちもの操作モーダル */}
+      {showGameplayHud && (
+        <KonbiniShopModal
+          shop={konbiniShop}
+          walletBalance={status.wallet.balance}
+          onBuy={handleBuyKonbiniItem}
+          onUse={handleUseKonbiniItem}
+          onClose={handleCloseKonbiniShopModal}
+        />
+      )}
       {/* 5-HOME1: ベッド休憩時の軽量CSS暗転フェード */}
       {showGameplayHud && status.homeGarage.restFadeOpacity > 0.005 && (
         <div
@@ -1617,7 +1707,7 @@ export function App() {
         onClose={handleCloseSubModal}
       />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-HOME6-FIX1
+        BUILD: 5-KONBINI2
       </div>
     </div>
   );

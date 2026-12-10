@@ -10,6 +10,7 @@ import { isTouchCapableDevice } from '../input/inputManager';
 import type {
   BankStatusSnapshot,
   HomeGarageStatusSnapshot,
+  KonbiniShopStatusSnapshot,
   PlaygroundStatusSnapshot,
   StreetLifeStatusSnapshot,
 } from '../gameplay';
@@ -62,6 +63,9 @@ export interface TouchControlsProps {
   /** 5-ATM1: 北通りコンビニ店内 ATM 近接＆モーダル状態 */
   bank: BankStatusSnapshot;
   onAtmInteract: () => void;
+  /** 5-KONBINI2: 北通りコンビニ レジ前買い物近接＆モーダル状態 */
+  konbiniShop: KonbiniShopStatusSnapshot;
+  onKonbiniShopInteract: () => void;
   onHorn: () => void;
 }
 
@@ -128,6 +132,8 @@ export function TouchControls({
   onNpcTalk,
   bank,
   onAtmInteract,
+  konbiniShop,
+  onKonbiniShopInteract,
   onHorn,
 }: TouchControlsProps) {
   // タッチ対応端末フラグ（常に UI を保持し、マウス/キーボード入力で絶対に非表示にしない）
@@ -235,12 +241,12 @@ export function TouchControls({
     }
   }, [playground.isPlaying, onPlaygroundActionChange]);
 
-  // 5-ATM1: ATM モーダル表示中はタッチスティック・視点スワイプ等の押しっぱなし状態を確実に解除
+  // 5-ATM1 / 5-KONBINI2: ATM・コンビニレジモーダル表示中はタッチスティック・視点スワイプ等の押しっぱなし状態を確実に解除
   useEffect(() => {
-    if (bank.modalOpen) {
+    if (bank.modalOpen || konbiniShop.modalOpen) {
       resetAllActivePointers();
     }
-  }, [bank.modalOpen, resetAllActivePointers]);
+  }, [bank.modalOpen, konbiniShop.modalOpen, resetAllActivePointers]);
 
   // マルチタッチ・touchcancel・pointercancel・Safari ジェスチャー割り込みに対する保護
   useEffect(() => {
@@ -601,6 +607,15 @@ export function TouchControls({
     onAtmInteract();
   };
 
+  const handleKonbiniShopInteractDown = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => {
+    if (controlMode !== 'foot') return;
+    event.preventDefault();
+    event.stopPropagation();
+    onKonbiniShopInteract();
+  };
+
   const handlePlaygroundActionDown = (
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => {
@@ -905,6 +920,7 @@ export function TouchControls({
           !playground.isPlaying &&
           !npcDialogue.active &&
           !bank.modalOpen &&
+          !konbiniShop.modalOpen &&
           bank.canUseAtm && (
             <button
               type="button"
@@ -916,6 +932,28 @@ export function TouchControls({
             >
               <span className="street-interact-main">🏧 ATMを使う</span>
               <span className="street-interact-sub">北通りコンビニ 銀行ATM</span>
+            </button>
+          )}
+
+        {/* 5-KONBINI2: 北通りコンビニ店内 レジ前接近時の「買い物する」ボタン */}
+        {isFootMode &&
+          !playground.isPlaying &&
+          !npcDialogue.active &&
+          !bank.modalOpen &&
+          !konbiniShop.modalOpen &&
+          konbiniShop.canOpenShop && (
+            <button
+              type="button"
+              className={`konbini-shop-interact-btn${
+                bank.canUseAtm || npcDialogue.canTalk || canEnterVehicle
+                  ? ' is-stacked-1'
+                  : ''
+              }`}
+              onPointerDown={handleKonbiniShopInteractDown}
+              aria-label="買い物する"
+            >
+              <span className="street-interact-main">🛒 買い物する</span>
+              <span className="street-interact-sub">北通りコンビニ レジ</span>
             </button>
           )}
 

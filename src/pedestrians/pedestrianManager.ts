@@ -220,6 +220,10 @@ export class PedestrianManager {
   private sharedPlayerRestSnapshot: SourceRigRestSnapshot | null = null;
   private sharedPlayerClips: readonly THREE.AnimationClip[] | null = null;
   private officerReadyListeners: Array<(template: LoadedPedestrianTemplate) => void> = [];
+  private citizenReadyListeners: Array<{
+    preferredId: string;
+    listener: (template: LoadedPedestrianTemplate) => void;
+  }> = [];
 
   private readonly spatialGrid: PedestrianSpatialGrid;
   private readonly benchManager: BenchOccupancyManager;
@@ -358,6 +362,29 @@ export class PedestrianManager {
     this.officerReadyListeners.push(listener);
     if (this.swatTemplate) {
       listener(this.swatTemplate);
+    }
+  }
+
+  /**
+   * PHASE 5-KONBINI2: 既存ロード済みリアル市民 NPC テンプレートを共有参照で取得する（追加GLB/テクスチャ0）。
+   */
+  public getCitizenTemplate(
+    preferredId: string,
+  ): LoadedPedestrianTemplate | null {
+    const exact = this.templateById.get(preferredId);
+    if (exact) return exact;
+    return this.loadedTemplates[0] ?? null;
+  }
+
+  /** PHASE 5-KONBINI2: 市民テンプレート準備完了（または Idle リターゲット完了）時の通知購読 */
+  public onCitizenTemplateReady(
+    preferredId: string,
+    listener: (template: LoadedPedestrianTemplate) => void,
+  ): void {
+    this.citizenReadyListeners.push({ preferredId, listener });
+    const tpl = this.getCitizenTemplate(preferredId);
+    if (tpl) {
+      listener(tpl);
     }
   }
 
@@ -605,6 +632,16 @@ export class PedestrianManager {
       this.buildRetargetedClipsForTemplate(this.swatTemplate);
       for (let i = 0; i < this.officerReadyListeners.length; i += 1) {
         this.officerReadyListeners[i](this.swatTemplate);
+      }
+    }
+
+    if (this.loadedTemplates.length > 0 && this.citizenReadyListeners.length > 0) {
+      for (let i = 0; i < this.citizenReadyListeners.length; i += 1) {
+        const sub = this.citizenReadyListeners[i];
+        const tpl = this.getCitizenTemplate(sub.preferredId);
+        if (tpl) {
+          sub.listener(tpl);
+        }
       }
     }
   }
@@ -1409,5 +1446,7 @@ export class PedestrianManager {
     this.loadedTemplates.length = 0;
     this.templateById.clear();
     this.phoneSourceTemplate = null;
+    this.officerReadyListeners.length = 0;
+    this.citizenReadyListeners.length = 0;
   }
 }

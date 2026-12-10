@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { getGltfLoader } from '../engine/loaders';
+import type { LoadedPedestrianTemplate } from '../pedestrians/pedestrianManager';
 import {
   CITY_METRICS,
   type CollisionWorld,
@@ -9,13 +11,22 @@ import { mergeSimpleGeometries } from './infraGeometry';
 import {
   KONBINI_NORTH_ATM_ASSET_PATH,
   KONBINI_NORTH_ATM_SPEC,
+  KONBINI_NORTH_BASKET_ASSET_PATH,
+  KONBINI_NORTH_BASKET_SCALE,
+  KONBINI_NORTH_BASKET_SPECS,
+  KONBINI_NORTH_CLERK_SPEC,
   KONBINI_NORTH_COLLIDERS,
+  KONBINI_NORTH_COOLER_ASSET_PATH,
+  KONBINI_NORTH_COOLER_SPEC,
   KONBINI_NORTH_DOOR_SPEC,
   KONBINI_NORTH_ID,
   KONBINI_NORTH_METRICS,
+  KONBINI_NORTH_REGISTER_ASSET_PATH,
+  KONBINI_NORTH_REGISTER_SPECS,
   KONBINI_NORTH_SURFACES,
   KONBINI_NORTH_TRANSFORM,
   classifyKonbiniNorthMesh,
+  computeKonbiniClerkTargetLocalYaw,
   createKonbiniNorthRuntimeState,
   isKonbiniNorthGlassPaneMeshName,
   resetKonbiniNorthRuntimeState,
@@ -52,7 +63,7 @@ export interface JapaneseLandmarksHandle {
     nightFactor: number,
     weatherMod: WeatherLightingModifier | null,
   ) => void;
-  /** PHASE 5-KONBINI1: 北通りコンビニの28m内装カリング・自動ドア開閉・入店ゾーン＆チャイム判定（ゼロアロケーション） */
+  /** PHASE 5-KONBINI1 / 5-KONBINI2: 北通りコンビニの28m内装カリング・自動ドア開閉・店員更新・入店＆近接判定（ゼロアロケーション） */
   updateKonbiniNorth: (
     dt: number,
     nowMs: number,
@@ -66,6 +77,8 @@ export interface JapaneseLandmarksHandle {
     allowTriggers: boolean,
     out: KonbiniNorthUpdateResult,
   ) => void;
+  /** PHASE 5-KONBINI2: 既存共有 NPC テンプレートを北通りコンビニ店内レジ店員として装着（28m内装カリング配下・追加VRAM 0） */
+  attachKonbiniNorthClerkTemplate: (template: LoadedPedestrianTemplate) => void;
   /** PHASE 5-KONBINI1: タイトル復帰・ニューゲーム・車両乗車時に店内状態とドアを即時リセット */
   resetKonbiniNorthState: (out?: KonbiniNorthUpdateResult) => void;
   getMinimapBuildings: () => readonly JapaneseLandmarkMinimapRect[];
@@ -100,7 +113,7 @@ interface FujiShaderUniforms {
 const SW_Y = CITY_METRICS.sidewalkHeight; // 0.12
 
 // ---------------------------------------------------------------------------
-// 1. アセットパス定義（PHASE 5-CITY2: ステージングから正式採用した8 GLB）
+// 1. アセットパス定義（PHASE 5-CITY2 / 5-ATM1 / 5-KONBINI2）
 // ---------------------------------------------------------------------------
 const FUJI_GLB_URL = './assets/buildings/mount_fuji_volcano_wide_area_model_-_japan.glb';
 const KONBINI_GLB_URL = './assets/buildings/convenience_store.glb';
@@ -111,6 +124,9 @@ const CHERRY_TREE_GLB_URL = './assets/props/japanese_cherry_tree_low-poly.glb';
 const STONE_LANTERN_GLB_URL = './assets/props/japanese_stone_lantern.glb';
 const JAPANESE_SET_GLB_URL = './assets/props/japanese_set.glb';
 const KONBINI_ATM_GLB_URL = `./${KONBINI_NORTH_ATM_ASSET_PATH}`;
+const KONBINI_COOLER_GLB_URL = `./${KONBINI_NORTH_COOLER_ASSET_PATH}`;
+const KONBINI_REGISTER_GLB_URL = `./${KONBINI_NORTH_REGISTER_ASSET_PATH}`;
+const KONBINI_BASKET_GLB_URL = `./${KONBINI_NORTH_BASKET_ASSET_PATH}`;
 
 // ---------------------------------------------------------------------------
 // 2. 配置定義（5-CITY1 外構・開口部・全NPC/AIバス/犬/コイン/公園遊具と完全非干渉）
@@ -302,6 +318,27 @@ function sanitizeLandmarkMaterials(
       }
     }
   });
+}
+
+/**
+ * PHASE 5-KONBINI2: ロード時 1 回のみ全実頂点を mesh.matrixWorld で走査して
+ * 厳密な実測 Box3 を算出し、回転ノードを含む GLB でも 0mm 接地を保証する（毎フレーム確保 0）。
+ */
+function computePreciseVertexBounds(root: THREE.Object3D): THREE.Box3 {
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  const v = new THREE.Vector3();
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const posAttr = obj.geometry?.getAttribute('position');
+    if (!posAttr) return;
+    const matWorld = obj.matrixWorld;
+    for (let i = 0; i < posAttr.count; i += 1) {
+      v.fromBufferAttribute(posAttr, i).applyMatrix4(matWorld);
+      box.expandByPoint(v);
+    }
+  });
+  return box;
 }
 
 /**
@@ -566,12 +603,79 @@ export function buildJapaneseLandmarks(
   const loadedTemplates: THREE.Object3D[] = [];
   const trackedEmissives: TrackedEmissiveMat[] = [];
 
-  // PHASE 5-KONBINI1: 北通りコンビニ（旗艦店）ランタイム参照（毎フレーム新規確保ゼロ）
+  // PHASE 5-KONBINI1 / 5-KONBINI2: 北通りコンビニ（旗艦店）ランタイム参照（毎フレーム新規確保ゼロ）
   const konbiniNorthState = createKonbiniNorthRuntimeState();
   let konbiniNorthInteriorGroup: THREE.Group | null = null;
   let konbiniNorthDoorLeftGroup: THREE.Group | null = null;
   let konbiniNorthDoorRightGroup: THREE.Group | null = null;
   let konbiniNorthInteriorLight: THREE.PointLight | null = null;
+
+  // PHASE 5-KONBINI2: 北通りコンビニ レジ店員 NPC（既存共有 NPC テンプレート流用・28m内装距離カリング連動）
+  let pendingClerkTemplate: LoadedPedestrianTemplate | null = null;
+  let konbiniNorthClerkGroup: THREE.Group | null = null;
+  let konbiniNorthClerkMixer: THREE.AnimationMixer | null = null;
+  let konbiniNorthClerkIdleClip: THREE.AnimationClip | null = null;
+  let konbiniNorthClerkIdleAction: THREE.AnimationAction | null = null;
+  let konbiniNorthClerkYaw: number = KONBINI_NORTH_CLERK_SPEC.defaultLocalYaw;
+
+  const syncKonbiniNorthClerk = (): void => {
+    if (isDisposed || !konbiniNorthInteriorGroup || !pendingClerkTemplate) return;
+    const tpl = pendingClerkTemplate;
+
+    if (!konbiniNorthClerkGroup) {
+      const clonedModel = SkeletonUtils.clone(tpl.scene);
+      clonedModel.scale.setScalar(tpl.baseScaleFactor);
+      clonedModel.position.set(0, tpl.baseMinYOffset, 0);
+      clonedModel.traverse((node) => {
+        if (node instanceof THREE.SkinnedMesh) {
+          node.frustumCulled = false;
+        }
+        if (node instanceof THREE.Mesh) {
+          node.castShadow = false;
+          node.receiveShadow = true;
+        }
+      });
+
+      const clerkWrapper = new THREE.Group();
+      clerkWrapper.name = 'KonbiniNorthCashierClerk';
+      clerkWrapper.position.set(
+        KONBINI_NORTH_CLERK_SPEC.localX,
+        KONBINI_NORTH_CLERK_SPEC.localY,
+        KONBINI_NORTH_CLERK_SPEC.localZ,
+      );
+      clerkWrapper.rotation.y = KONBINI_NORTH_CLERK_SPEC.defaultLocalYaw;
+      clerkWrapper.add(clonedModel);
+      konbiniNorthInteriorGroup.add(clerkWrapper);
+
+      konbiniNorthClerkGroup = clerkWrapper;
+      konbiniNorthClerkMixer = new THREE.AnimationMixer(clonedModel);
+      konbiniNorthClerkYaw = KONBINI_NORTH_CLERK_SPEC.defaultLocalYaw;
+    }
+
+    const idleClip = tpl.retargetedClips.idle;
+    if (
+      konbiniNorthClerkMixer &&
+      idleClip &&
+      idleClip !== konbiniNorthClerkIdleClip
+    ) {
+      if (konbiniNorthClerkIdleAction) {
+        konbiniNorthClerkIdleAction.stop();
+      }
+      konbiniNorthClerkIdleClip = idleClip;
+      konbiniNorthClerkIdleAction = konbiniNorthClerkMixer.clipAction(idleClip);
+      konbiniNorthClerkIdleAction.setLoop(THREE.LoopRepeat, Infinity);
+      konbiniNorthClerkIdleAction.reset().play();
+      konbiniNorthClerkMixer.update(0);
+    }
+  };
+
+  const attachKonbiniNorthClerkTemplate = (
+    template: LoadedPedestrianTemplate,
+  ): void => {
+    if (isDisposed) return;
+    pendingClerkTemplate = template;
+    syncKonbiniNorthClerk();
+  };
 
   const syncKonbiniNorthLightIntensity = (): void => {
     if (!konbiniNorthInteriorLight) return;
@@ -1240,7 +1344,7 @@ export function buildJapaneseLandmarks(
             meshBox.min.z,
             meshBox.max.z,
           );
-          if (role === 'hidden_backroom') return;
+          if (role === 'hidden_backroom' || role === 'replaced_fixture') return;
 
           const targetMat = isKonbiniNorthGlassPaneMeshName(obj.name || '')
             ? storefrontGlassMat
@@ -1333,8 +1437,9 @@ export function buildJapaneseLandmarks(
         konbiniNorthDoorRightGroup = doorRightGroup;
         konbiniNorthInteriorLight = indoorLight;
         syncKonbiniNorthLightIntensity();
+        syncKonbiniNorthClerk();
 
-        // 実 Object3D の matrixWorld を基準に外壁分割＋店内什器OBB（ATM含む）＆店内歩行サーフェスを確定同期
+        // 実 Object3D の matrixWorld を基準に外壁分割＋店内什器OBB（ATM・冷蔵ケース・買い物カゴ含む）＆店内歩行サーフェスを確定同期
         root.add(konbiniGroup);
         registerKonbiniNorthPhysics(northRoot, northPlacement.baseY);
 
@@ -1381,6 +1486,176 @@ export function buildJapaneseLandmarks(
             intGroup.add(atmWrapper);
           } catch (atmErr: unknown) {
             console.warn('[City2] Failed to load atm_6_mb_lite.glb:', atmErr);
+          }
+        })();
+
+        // PHASE 5-KONBINI2: 業務用3ドア冷蔵ケース（triple_door_commercial_refrigerator_lite.glb）
+        // 28m内装カリング配下・Box3実頂点下端を店内床面 Y=0.196m (world 0.321m) に 0mm 接地
+        void (async () => {
+          try {
+            const coolerGltf = await gltfLoader.loadAsync(KONBINI_COOLER_GLB_URL);
+            if (isDisposed) return;
+            const coolerModel = coolerGltf.scene;
+            loadedTemplates.push(coolerModel);
+            sanitizeLandmarkMaterials(coolerModel, anisotropy, {
+              receiveShadow: true,
+              clampMetalnessMax: 0.35,
+              minRoughness: 0.28,
+              envMapIntensity: 0.85,
+            });
+
+            const coolerBox = computePreciseVertexBounds(coolerModel);
+            const coolerSize = new THREE.Vector3();
+            const coolerCenter = new THREE.Vector3();
+            coolerBox.getSize(coolerSize);
+            coolerBox.getCenter(coolerCenter);
+            if (coolerSize.x < 1e-4 || coolerSize.y < 1e-4 || coolerSize.z < 1e-4) {
+              return;
+            }
+
+            const sx = KONBINI_NORTH_COOLER_SPEC.targetWidthMeters / coolerSize.x;
+            const sy = KONBINI_NORTH_COOLER_SPEC.targetHeightMeters / coolerSize.y;
+            const sz = KONBINI_NORTH_COOLER_SPEC.targetDepthMeters / coolerSize.z;
+
+            coolerModel.scale.set(sx, sy, sz);
+            coolerModel.position.set(
+              -coolerCenter.x * sx,
+              -coolerBox.min.y * sy,
+              -coolerCenter.z * sz,
+            );
+
+            const coolerWrapper = new THREE.Group();
+            coolerWrapper.name = 'KonbiniNorthTripleDoorCooler';
+            coolerWrapper.position.set(
+              KONBINI_NORTH_COOLER_SPEC.localX,
+              KONBINI_NORTH_COOLER_SPEC.localY,
+              KONBINI_NORTH_COOLER_SPEC.localZ,
+            );
+            coolerWrapper.rotation.y = KONBINI_NORTH_COOLER_SPEC.localYaw;
+            coolerWrapper.add(coolerModel);
+            intGroup.add(coolerWrapper);
+          } catch (coolerErr: unknown) {
+            console.warn(
+              '[City2] Failed to load triple_door_commercial_refrigerator_lite.glb:',
+              coolerErr,
+            );
+          }
+        })();
+
+        // PHASE 5-KONBINI2: リアルレジ（cash_register_lite.glb）2台（ジオメトリ/マテリアル共有・天板 Y=0.980m に 0mm 接地）
+        void (async () => {
+          try {
+            const regGltf = await gltfLoader.loadAsync(KONBINI_REGISTER_GLB_URL);
+            if (isDisposed) return;
+            const regTemplate = regGltf.scene;
+            loadedTemplates.push(regTemplate);
+            sanitizeLandmarkMaterials(regTemplate, anisotropy, {
+              receiveShadow: true,
+              clampMetalnessMax: 0.5,
+              minRoughness: 0.28,
+              envMapIntensity: 0.85,
+            });
+
+            const regBox = computePreciseVertexBounds(regTemplate);
+            const regSize = new THREE.Vector3();
+            const regCenter = new THREE.Vector3();
+            regBox.getSize(regSize);
+            regBox.getCenter(regCenter);
+            if (regSize.y < 1e-4) return;
+
+            for (let i = 0; i < KONBINI_NORTH_REGISTER_SPECS.length; i += 1) {
+              const spec = KONBINI_NORTH_REGISTER_SPECS[i];
+              const instance = regTemplate.clone(true);
+              const s = spec.targetScale;
+              instance.scale.setScalar(s);
+              instance.position.set(
+                -regCenter.x * s,
+                -regBox.min.y * s,
+                -regCenter.z * s,
+              );
+
+              const regWrapper = new THREE.Group();
+              regWrapper.name = `KonbiniNorthCashRegister_${i}`;
+              regWrapper.position.set(spec.localX, spec.localY, spec.localZ);
+              regWrapper.rotation.y = spec.localYaw;
+              regWrapper.add(instance);
+              intGroup.add(regWrapper);
+            }
+          } catch (regErr: unknown) {
+            console.warn(
+              '[City2] Failed to load cash_register_lite.glb:',
+              regErr,
+            );
+          }
+        })();
+
+        // PHASE 5-KONBINI2: 買い物カゴ（3d_shopping_basket_lite.glb）4個を 1 DC InstancedMesh で共有配置
+        // 床置き3個は床面 Y=0.196m (world 0.321m)・カウンター上1個は天板 Y=0.980m (world 1.105m) に 0mm 接地
+        void (async () => {
+          try {
+            const basketGltf = await gltfLoader.loadAsync(KONBINI_BASKET_GLB_URL);
+            if (isDisposed) return;
+            const basketTemplate = basketGltf.scene;
+            loadedTemplates.push(basketTemplate);
+            sanitizeLandmarkMaterials(basketTemplate, anisotropy, {
+              receiveShadow: true,
+              clampMetalnessMax: 0.15,
+              minRoughness: 0.38,
+              envMapIntensity: 0.8,
+            });
+
+            const basketBox = computePreciseVertexBounds(basketTemplate);
+            const basketSize = new THREE.Vector3();
+            const basketCenter = new THREE.Vector3();
+            basketBox.getSize(basketSize);
+            basketBox.getCenter(basketCenter);
+            if (basketSize.y < 1e-4) return;
+
+            const s = KONBINI_NORTH_BASKET_SCALE;
+            const normMatrix = new THREE.Matrix4().compose(
+              new THREE.Vector3(
+                -basketCenter.x * s,
+                -basketBox.min.y * s,
+                -basketCenter.z * s,
+              ),
+              new THREE.Quaternion(),
+              new THREE.Vector3(s, s, s),
+            );
+            const buckets = bakeAndMergeByMaterial(basketTemplate, normMatrix);
+            const basketGroup = new THREE.Group();
+            basketGroup.name = 'KonbiniNorthShoppingBaskets';
+            const dummy = new THREE.Object3D();
+
+            for (const bucket of buckets) {
+              trackGeo(bucket.geometry);
+              const inst = new THREE.InstancedMesh(
+                bucket.geometry,
+                bucket.material,
+                KONBINI_NORTH_BASKET_SPECS.length,
+              );
+              inst.castShadow = false;
+              inst.receiveShadow = true;
+              inst.frustumCulled = true;
+              for (let i = 0; i < KONBINI_NORTH_BASKET_SPECS.length; i += 1) {
+                const spec = KONBINI_NORTH_BASKET_SPECS[i];
+                dummy.position.set(spec.localX, spec.localY, spec.localZ);
+                dummy.rotation.set(0, spec.localYaw, 0);
+                dummy.scale.set(1, 1, 1);
+                dummy.updateMatrix();
+                inst.setMatrixAt(i, dummy.matrix);
+              }
+              inst.instanceMatrix.needsUpdate = true;
+              inst.computeBoundingBox();
+              inst.computeBoundingSphere();
+              basketGroup.add(inst);
+              ownedInstancedMeshes.push(inst);
+            }
+            intGroup.add(basketGroup);
+          } catch (basketErr: unknown) {
+            console.warn(
+              '[City2] Failed to load 3d_shopping_basket_lite.glb:',
+              basketErr,
+            );
           }
         })();
         return;
@@ -1981,8 +2256,8 @@ export function buildJapaneseLandmarks(
   };
 
   /**
-   * PHASE 5-KONBINI1: 北通りコンビニ（旗艦店）の 28m 内装距離カリング・自動ドア水平スライド・
-   * 売場店内ゾーン＆入店チャイム判定をゼロアロケーションで毎フレーム更新する。
+   * PHASE 5-KONBINI1 / 5-KONBINI2: 北通りコンビニ（旗艦店）の 28m 内装距離カリング・自動ドア水平スライド・
+   * 店員 Idle ＆プレイヤー接近向き直り・売場店内ゾーン＆入店チャイム＆ATM/レジ近接判定をゼロアロケーションで毎フレーム更新する。
    */
   const updateKonbiniNorth = (
     dt: number,
@@ -2024,6 +2299,21 @@ export function buildJapaneseLandmarks(
       konbiniNorthDoorLeftGroup.position.x = -slide;
       konbiniNorthDoorRightGroup.position.x = slide;
     }
+    // PHASE 5-KONBINI2: 28m 内装表示中のみ店員の Idle アニメーション＆プレイヤー向き直りを更新（ゼロアロケーション）
+    if (out.interiorVisible && konbiniNorthClerkGroup) {
+      const clampedDt = dt > 0 ? Math.min(dt, 0.05) : 0;
+      if (konbiniNorthClerkMixer && konbiniNorthClerkIdleAction && clampedDt > 0) {
+        konbiniNorthClerkMixer.update(clampedDt);
+      }
+      const targetYaw = computeKonbiniClerkTargetLocalYaw(
+        playerX,
+        playerZ,
+        out.isInsideKonbini,
+      );
+      const yawAlpha = 1 - Math.exp(-KONBINI_NORTH_CLERK_SPEC.turnLerpRate * clampedDt);
+      konbiniNorthClerkYaw += (targetYaw - konbiniNorthClerkYaw) * yawAlpha;
+      konbiniNorthClerkGroup.rotation.y = konbiniNorthClerkYaw;
+    }
   };
 
   const resetKonbiniNorthState = (out?: KonbiniNorthUpdateResult): void => {
@@ -2031,6 +2321,10 @@ export function buildJapaneseLandmarks(
     if (konbiniNorthDoorLeftGroup && konbiniNorthDoorRightGroup) {
       konbiniNorthDoorLeftGroup.position.x = 0;
       konbiniNorthDoorRightGroup.position.x = 0;
+    }
+    konbiniNorthClerkYaw = KONBINI_NORTH_CLERK_SPEC.defaultLocalYaw;
+    if (konbiniNorthClerkGroup) {
+      konbiniNorthClerkGroup.rotation.y = konbiniNorthClerkYaw;
     }
   };
 
@@ -2087,6 +2381,7 @@ export function buildJapaneseLandmarks(
     setNightFactor,
     updateAtmosphere,
     updateKonbiniNorth,
+    attachKonbiniNorthClerkTemplate,
     resetKonbiniNorthState,
     getMinimapBuildings: () => LANDMARK_MINIMAP_RECTS,
     dispose: () => {
@@ -2099,6 +2394,18 @@ export function buildJapaneseLandmarks(
         collisionWorld.removeWalkableSurface(sid);
       }
       surfaceIds.length = 0;
+      // PHASE 5-KONBINI2: PedestrianManager 共有 NPC ジオメトリ/テクスチャを保護するため root 破棄前に店員を切り離す
+      if (konbiniNorthClerkMixer) {
+        konbiniNorthClerkMixer.stopAllAction();
+        konbiniNorthClerkMixer = null;
+      }
+      konbiniNorthClerkIdleAction = null;
+      konbiniNorthClerkIdleClip = null;
+      if (konbiniNorthClerkGroup && konbiniNorthClerkGroup.parent) {
+        konbiniNorthClerkGroup.parent.remove(konbiniNorthClerkGroup);
+      }
+      konbiniNorthClerkGroup = null;
+      pendingClerkTemplate = null;
       konbiniNorthInteriorGroup = null;
       konbiniNorthDoorLeftGroup = null;
       konbiniNorthDoorRightGroup = null;

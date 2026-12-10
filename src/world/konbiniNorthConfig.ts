@@ -81,16 +81,18 @@ export interface KonbiniLocalSurfaceDef {
 
 const WALL_TOP_LOCAL_Y = 4.4 * KONBINI_NORTH_TRANSFORM.scaleY; // 4.312m
 const APRON_TOP_LOCAL_Y = 0.15 * KONBINI_NORTH_TRANSFORM.scaleY; // 0.147m (world 0.272m)
-const FLOOR_TOP_LOCAL_Y = 0.2 * KONBINI_NORTH_TRANSFORM.scaleY; // 0.196m (world 0.321m)
+export const KONBINI_NORTH_FLOOR_TOP_LOCAL_Y = 0.2 * KONBINI_NORTH_TRANSFORM.scaleY; // 0.196m (world 0.321m)
+export const KONBINI_NORTH_COUNTER_TOP_LOCAL_Y = 1.0 * KONBINI_NORTH_TRANSFORM.scaleY; // 0.980m (world 1.105m)
+const FLOOR_TOP_LOCAL_Y = KONBINI_NORTH_FLOOR_TOP_LOCAL_Y;
 
 /**
- * 北通りコンビニ（norm 空間）の外壁分割 OBB・車両進入ガード・店内什器 OBB 一覧（計 16 基）。
+ * 北通りコンビニ（norm 空間）の外壁分割 OBB・車両進入ガード・店内什器 OBB 一覧（計 19 基）。
  * すべて実 Object3D の updateMatrixWorld(true) + localToWorld 経由でワールド OBB へ変換登録する。
  *
- * - 通路幅検証（プレイヤー衝突半径 0.38m / 直径 0.76m に対して全通路 >= 1.14m 確保・閉じ込めゼロ）:
+ * - 通路幅検証（プレイヤー衝突半径 0.38m / 直径 0.76m に対して全通路 >= 1.06m 確保・閉じ込めゼロ）:
  *   - 正面自動ドア開口: norm X[+0.72..+2.32] = 1.60m（視覚開口 1.56m と一致）
  *   - 棚間通路（4列ゴンドラ）: 各 1.24m
- *   - レジ前メイン通路: 1.42m
+ *   - レジ前メイン通路: 1.40m / ATM 正面通路: 1.90m
  *   - 入口ロビー横断通路: 2.71m / 奥横断通路: 1.14m
  */
 export const KONBINI_NORTH_COLLIDERS: readonly KonbiniLocalColliderDef[] = [
@@ -181,15 +183,15 @@ export const KONBINI_NORTH_COLLIDERS: readonly KonbiniLocalColliderDef[] = [
     vehicleOnly: true,
   },
 
-  // --- 店内什器（7基: 冷蔵ケース・窓際什器・4列陳列棚・レジカウンター） ---
+  // --- 店内什器（7基: 業務用3ドア冷蔵ケース・窓際什器・4列陳列棚・レジカウンター） ---
   {
     suffix: 'cooler_south',
     minX: -3.9,
-    maxX: -3.38,
-    minZ: 4.06,
+    maxX: -3.34,
+    minZ: 4.02,
     maxZ: 6.78,
-    minLocalY: 0,
-    maxLocalY: 2.05,
+    minLocalY: FLOOR_TOP_LOCAL_Y,
+    maxLocalY: FLOOR_TOP_LOCAL_Y + 1.88,
   },
   {
     suffix: 'front_display',
@@ -238,12 +240,12 @@ export const KONBINI_NORTH_COLLIDERS: readonly KonbiniLocalColliderDef[] = [
   },
   {
     suffix: 'cashier_counter',
-    minX: 2.36,
-    maxX: 2.88,
-    minZ: 3.34,
-    maxZ: 6.78,
+    minX: 2.34,
+    maxX: 2.89,
+    minZ: 3.31,
+    maxZ: 6.82,
     minLocalY: 0,
-    maxLocalY: 1.3,
+    maxLocalY: 1.44,
   },
   // --- PHASE 5-ATM1: 北通りコンビニ店内 銀行ATMコーナー（1基・北壁際・通路幅1.90m確保） ---
   {
@@ -254,6 +256,25 @@ export const KONBINI_NORTH_COLLIDERS: readonly KonbiniLocalColliderDef[] = [
     maxZ: 2.54,
     minLocalY: FLOOR_TOP_LOCAL_Y,
     maxLocalY: FLOOR_TOP_LOCAL_Y + 1.72,
+  },
+  // --- PHASE 5-KONBINI2: 入口脇＆レジ奥の床置き買い物カゴ（2基・自動ドア/ATM/レジ動線完全非干渉） ---
+  {
+    suffix: 'basket_entrance',
+    minX: 0.28,
+    maxX: 0.64,
+    minZ: 5.48,
+    maxZ: 6.58,
+    minLocalY: FLOOR_TOP_LOCAL_Y,
+    maxLocalY: FLOOR_TOP_LOCAL_Y + 0.18,
+  },
+  {
+    suffix: 'basket_counter_end',
+    minX: 2.34,
+    maxX: 2.86,
+    minZ: 2.88,
+    maxZ: 3.2,
+    minLocalY: FLOOR_TOP_LOCAL_Y,
+    maxLocalY: FLOOR_TOP_LOCAL_Y + 0.18,
   },
 ];
 
@@ -293,6 +314,161 @@ export const KONBINI_NORTH_ATM_SPEC = {
   /** 徒歩プレイヤー近接インタラクト半径（ATM 正面から 2.2m 以内） */
   interactRadiusMeters: 2.2,
   interactRadiusSq: 2.2 * 2.2,
+} as const;
+
+/** PHASE 5-KONBINI2: 北通りコンビニ什器 GLB アセットパス（共通 public/assets/props/facilities/ 配置） */
+export const KONBINI_NORTH_COOLER_ASSET_PATH =
+  'assets/props/facilities/triple_door_commercial_refrigerator_lite.glb';
+export const KONBINI_NORTH_REGISTER_ASSET_PATH =
+  'assets/props/facilities/cash_register_lite.glb';
+export const KONBINI_NORTH_BASKET_ASSET_PATH =
+  'assets/props/facilities/3d_shopping_basket_lite.glb';
+
+/**
+ * PHASE 5-KONBINI2: 業務用3ドア冷蔵ケース（triple_door_commercial_refrigerator_lite.glb）の配置仕様。
+ * - 旧箱型飲料ケース（_3DGeom231 / _3DGeom232, norm X[-3.905..-3.429], Z[4.032..5.841]）を非破壊置換。
+ * - 扉正面 (+Z) を localYaw = +PI/2 で店内通路 (+X) 側へ向け、Box3 実頂点下端を床面 Y = 0.196m (world 0.321m) に 0mm 接地。
+ */
+export const KONBINI_NORTH_COOLER_SPEC = {
+  id: 'konbini_north_cooler_triple',
+  colliderSuffix: 'cooler_south',
+  localX: -3.62,
+  localY: FLOOR_TOP_LOCAL_Y,
+  localZ: 4.93,
+  localYaw: Math.PI / 2,
+  targetWidthMeters: 1.8,
+  targetHeightMeters: 1.86,
+  targetDepthMeters: 0.56,
+  worldGroundY: KONBINI_NORTH_TRANSFORM.baseY + FLOOR_TOP_LOCAL_Y, // 0.321m
+} as const;
+
+export interface KonbiniRegisterPlacementSpec {
+  readonly id: string;
+  readonly localX: number;
+  readonly localY: number;
+  readonly localZ: number;
+  readonly localYaw: number;
+  readonly targetScale: number;
+  readonly worldGroundY: number;
+}
+
+/**
+ * PHASE 5-KONBINI2: リアルレジ（cash_register_lite.glb）2台の配置仕様。
+ * - 旧簡易レジ（_3DGeom235..242）を非破壊置換。
+ * - 操作側 (+Z: キーパッド＆ドロワー) を localYaw = +PI/2 でカウンター内側店員 (+X) 側、
+ *   背面側 (-Z: 客向けディスプレイ) を来店客 (-X) 側へ向け、天板上面 localY = 0.980m (world 1.105m) に 0mm 接地。
+ */
+export const KONBINI_NORTH_REGISTER_SPECS: readonly KonbiniRegisterPlacementSpec[] = [
+  {
+    id: 'konbini_north_register_front',
+    localX: 2.62,
+    localY: KONBINI_NORTH_COUNTER_TOP_LOCAL_Y,
+    localZ: 5.65,
+    localYaw: Math.PI / 2,
+    targetScale: 1.0,
+    worldGroundY: KONBINI_NORTH_TRANSFORM.baseY + KONBINI_NORTH_COUNTER_TOP_LOCAL_Y, // 1.105m
+  },
+  {
+    id: 'konbini_north_register_inner',
+    localX: 2.62,
+    localY: KONBINI_NORTH_COUNTER_TOP_LOCAL_Y,
+    localZ: 4.32,
+    localYaw: Math.PI / 2,
+    targetScale: 1.0,
+    worldGroundY: KONBINI_NORTH_TRANSFORM.baseY + KONBINI_NORTH_COUNTER_TOP_LOCAL_Y, // 1.105m
+  },
+] as const;
+
+export interface KonbiniBasketPlacementSpec {
+  readonly id: string;
+  readonly surface: 'floor' | 'counter';
+  readonly localX: number;
+  readonly localY: number;
+  readonly localZ: number;
+  readonly localYaw: number;
+  readonly worldGroundY: number;
+}
+
+/**
+ * PHASE 5-KONBINI2: 買い物カゴ（3d_shopping_basket_lite.glb）の InstancedMesh（1 DC）配置仕様。
+ * - 入口脇2個＋レジ奥脇1個は店内床面 (world Y = 0.321m) に 0mm 接地。
+ * - レジカウンター上の精算用1個はカウンター天板上面 (world Y = 1.105m) に 0mm 接地。
+ * - 自動ドア開口 (X[0.72..2.32])・店内メイン通路・ATM・レジ前立ち位置を一切塞がない。
+ */
+export const KONBINI_NORTH_BASKET_SCALE = 0.074;
+export const KONBINI_NORTH_BASKET_SPECS: readonly KonbiniBasketPlacementSpec[] = [
+  {
+    id: 'konbini_north_basket_entrance_1',
+    surface: 'floor',
+    localX: 0.46,
+    localY: FLOOR_TOP_LOCAL_Y,
+    localZ: 6.32,
+    localYaw: 0.08,
+    worldGroundY: KONBINI_NORTH_TRANSFORM.baseY + FLOOR_TOP_LOCAL_Y,
+  },
+  {
+    id: 'konbini_north_basket_entrance_2',
+    surface: 'floor',
+    localX: 0.46,
+    localY: FLOOR_TOP_LOCAL_Y,
+    localZ: 5.74,
+    localYaw: -0.05,
+    worldGroundY: KONBINI_NORTH_TRANSFORM.baseY + FLOOR_TOP_LOCAL_Y,
+  },
+  {
+    id: 'konbini_north_basket_counter_end',
+    surface: 'floor',
+    localX: 2.6,
+    localY: FLOOR_TOP_LOCAL_Y,
+    localZ: 3.04,
+    localYaw: Math.PI / 2,
+    worldGroundY: KONBINI_NORTH_TRANSFORM.baseY + FLOOR_TOP_LOCAL_Y,
+  },
+  {
+    id: 'konbini_north_basket_counter_top',
+    surface: 'counter',
+    localX: 2.58,
+    localY: KONBINI_NORTH_COUNTER_TOP_LOCAL_Y,
+    localZ: 4.98,
+    localYaw: 0.05,
+    worldGroundY: KONBINI_NORTH_TRANSFORM.baseY + KONBINI_NORTH_COUNTER_TOP_LOCAL_Y,
+  },
+] as const;
+
+/**
+ * PHASE 5-KONBINI2: レジカウンター内側店員 NPC の配置仕様（既存リアル NPC モデル再利用・28m 内装カリング配下）。
+ * - カウンター背面 (norm X=2.886) と北壁 (norm X=3.74) の中央 norm X=3.30, Z=4.98 に 0mm 接地配置。
+ * - 通常時は norm -X（レジ前通路側）向きで自然な Idle 待機、プレイヤー接近時は滑らかにプレイヤー方向へ向き直る。
+ */
+export const KONBINI_NORTH_CLERK_SPEC = {
+  preferredModelId: 'claire',
+  localX: 3.3,
+  localY: FLOOR_TOP_LOCAL_Y,
+  localZ: 4.98,
+  defaultLocalYaw: -Math.PI / 2,
+  maxTurnOffsetRad: 0.72,
+  lookAtRadiusMeters: 4.8,
+  lookAtRadiusSq: 4.8 * 4.8,
+  turnLerpRate: 6.5,
+  worldPos: {
+    x: KONBINI_NORTH_TRANSFORM.x + 4.98, // -21.82
+    y: KONBINI_NORTH_TRANSFORM.baseY + FLOOR_TOP_LOCAL_Y, // 0.321
+    z: KONBINI_NORTH_TRANSFORM.z - 3.3, // -61.30
+  },
+} as const;
+
+/**
+ * PHASE 5-KONBINI2: レジカウンター前「買い物する」インタラクト範囲仕様。
+ * - カウンター前面中央（norm X=2.10, Z=4.98 → world (-21.82, 0.321, -60.10)）から 2.3m 以内かつ店内滞在時のみ反応。
+ */
+export const KONBINI_NORTH_SHOP_SPEC = {
+  interactPointWorld: {
+    x: KONBINI_NORTH_TRANSFORM.x + 4.98, // -21.82
+    y: KONBINI_NORTH_TRANSFORM.baseY + FLOOR_TOP_LOCAL_Y, // 0.321
+    z: KONBINI_NORTH_TRANSFORM.z - 2.1, // -60.10
+  },
+  interactRadiusMeters: 2.3,
+  interactRadiusSq: 2.3 * 2.3,
 } as const;
 
 /**
@@ -388,7 +564,8 @@ export type KonbiniNorthMeshRole =
   | 'door_right'
   | 'exterior'
   | 'interior'
-  | 'hidden_backroom';
+  | 'hidden_backroom'
+  | 'replaced_fixture';
 
 /** 自動ドア可動パネルを構成する GLB メッシュ名（ハンドル・ドアガラス・アルミドア枠） */
 export const KONBINI_NORTH_DOOR_MESH_NAMES: ReadonlySet<string> = new Set([
@@ -413,6 +590,25 @@ export const KONBINI_NORTH_EXCLUDED_BACKROOM_MESH_NAMES: ReadonlySet<string> = n
   '_3DGeom284',
   '_3DGeom291',
   '_3DGeom292',
+]);
+
+/**
+ * PHASE 5-KONBINI2: 北通りコンビニ（city2_konbini_north）でのみ軽量化リアル GLB へ置換する旧箱型什器メッシュ名。
+ * - _3DGeom231 / _3DGeom232: 南壁側の旧箱型飲料ケース2基 → triple_door_commercial_refrigerator_lite.glb へ置換
+ * - _3DGeom235〜_3DGeom242: レジカウンター上の旧簡易レジ2基 → cash_register_lite.glb へ置換
+ * - 南通りコンビニ（city2_konbini_south）には一切適用せず保護する。
+ */
+export const KONBINI_NORTH_REPLACED_FIXTURE_MESH_NAMES: ReadonlySet<string> = new Set([
+  '_3DGeom231',
+  '_3DGeom232',
+  '_3DGeom235',
+  '_3DGeom236',
+  '_3DGeom237',
+  '_3DGeom238',
+  '_3DGeom239',
+  '_3DGeom240',
+  '_3DGeom241',
+  '_3DGeom242',
 ]);
 
 /** 常時表示の外観・建築躯体メッシュ名 */
@@ -482,6 +678,9 @@ export function classifyKonbiniNorthMesh(
   if (KONBINI_NORTH_EXCLUDED_BACKROOM_MESH_NAMES.has(baseName)) {
     return 'hidden_backroom';
   }
+  if (KONBINI_NORTH_REPLACED_FIXTURE_MESH_NAMES.has(baseName)) {
+    return 'replaced_fixture';
+  }
   // 軒先（raw Z > -7.2）の蛍光灯・防犯カメラは外観グループとして常時表示
   if (
     (baseName === '_3DGeom119' ||
@@ -538,6 +737,54 @@ export function isPlayerNearKonbiniNorthAtm(
   return dx * dx + dz * dz <= KONBINI_NORTH_ATM_SPEC.interactRadiusSq;
 }
 
+/**
+ * PHASE 5-KONBINI2: 徒歩プレイヤーが北通りコンビニのレジ前（店員付近・約 2.3m 以内）にいるか O(1) 判定する。
+ * - 店内滞在判定と併用するため、外壁の裏（屋外）からの誤反応を 100% 防止する。
+ */
+export function isPlayerNearKonbiniNorthShop(
+  playerX: number,
+  playerZ: number,
+  isOnFoot: boolean,
+  allowTriggers: boolean,
+): boolean {
+  if (!allowTriggers || !isOnFoot) return false;
+  if (!isPositionInsideKonbiniNorth(playerX, playerZ)) return false;
+  const dx = playerX - KONBINI_NORTH_SHOP_SPEC.interactPointWorld.x;
+  const dz = playerZ - KONBINI_NORTH_SHOP_SPEC.interactPointWorld.z;
+  return dx * dx + dz * dz <= KONBINI_NORTH_SHOP_SPEC.interactRadiusSq;
+}
+
+/**
+ * PHASE 5-KONBINI2: プレイヤー接近時のレジ店員の目標ローカル Y 回転角を算出する（ゼロアロケーション）。
+ * - プレイヤーが店内で店員から 4.8m 以内にいる場合のみ、レジ正面 -PI/2 基準 ±0.72 rad の自然な範囲でプレイヤー方向へ向き直る。
+ */
+export function computeKonbiniClerkTargetLocalYaw(
+  playerX: number,
+  playerZ: number,
+  isInsideKonbini: boolean,
+): number {
+  const baseYaw = KONBINI_NORTH_CLERK_SPEC.defaultLocalYaw;
+  if (!isInsideKonbini) return baseYaw;
+  const dxW = playerX - KONBINI_NORTH_CLERK_SPEC.worldPos.x;
+  const dzW = playerZ - KONBINI_NORTH_CLERK_SPEC.worldPos.z;
+  const distSq = dxW * dxW + dzW * dzW;
+  if (distSq > KONBINI_NORTH_CLERK_SPEC.lookAtRadiusSq || distSq < 0.04) {
+    return baseYaw;
+  }
+  const playerLocalX = KONBINI_NORTH_TRANSFORM.z - playerZ;
+  const playerLocalZ = playerX - KONBINI_NORTH_TRANSFORM.x;
+  const dlx = playerLocalX - KONBINI_NORTH_CLERK_SPEC.localX;
+  const dlz = playerLocalZ - KONBINI_NORTH_CLERK_SPEC.localZ;
+  const desired = Math.atan2(dlx, dlz);
+  let diff = desired - baseYaw;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  const maxOff = KONBINI_NORTH_CLERK_SPEC.maxTurnOffsetRad;
+  if (diff > maxOff) diff = maxOff;
+  if (diff < -maxOff) diff = -maxOff;
+  return baseYaw + diff;
+}
+
 export interface KonbiniNorthUpdateResult {
   /** 徒歩プレイヤーが北通りコンビニ売場店内に滞在しているか */
   isInsideKonbini: boolean;
@@ -551,6 +798,8 @@ export interface KonbiniNorthUpdateResult {
   indoorCeilingY: number;
   /** PHASE 5-ATM1: 徒歩プレイヤーが店内 ATM 操作圏内（約 2.2m 以内）にいるか */
   isNearAtm: boolean;
+  /** PHASE 5-KONBINI2: 徒歩プレイヤーが店内レジ前（買い物圏内・約 2.3m 以内）にいるか */
+  isNearShop: boolean;
 }
 
 export interface KonbiniNorthRuntimeState {
@@ -582,11 +831,12 @@ export function resetKonbiniNorthRuntimeState(
     out.interiorVisible = state.interiorVisible;
     out.indoorCeilingY = KONBINI_NORTH_METRICS.indoorCeilingY;
     out.isNearAtm = false;
+    out.isNearShop = false;
   }
 }
 
 /**
- * 毎フレームの北通りコンビニ状態更新（28m内装距離カリング・自動ドア開閉・入店ゾーン＆チャイムクールダウン判定・ATM近接判定）。
+ * 毎フレームの北通りコンビニ状態更新（28m内装距離カリング・自動ドア開閉・入店ゾーン＆チャイムクールダウン判定・ATM＆レジ近接判定）。
  * - 新規オブジェクト確保 0（`out` へインプレース書込）。
  * - タイトル画面・車両乗車中・ポーズ復帰時の誤発火や残留を防止。
  */
@@ -659,10 +909,17 @@ export function stepKonbiniNorthState(
 
   // 5. PHASE 5-ATM1: 店内 ATM 近接判定（店内滞在・徒歩・プレイ中・正面 2.2m 以内）
   let isNearAtm = false;
+  // 6. PHASE 5-KONBINI2: 店内レジ前（買い物）近接判定（店内滞在・徒歩・プレイ中・正面 2.3m 以内）
+  let isNearShop = false;
   if (isInsideNow) {
     const atmDx = playerX - KONBINI_NORTH_ATM_SPEC.interactPointWorld.x;
     const atmDz = playerZ - KONBINI_NORTH_ATM_SPEC.interactPointWorld.z;
     isNearAtm = atmDx * atmDx + atmDz * atmDz <= KONBINI_NORTH_ATM_SPEC.interactRadiusSq;
+
+    const shopDx = playerX - KONBINI_NORTH_SHOP_SPEC.interactPointWorld.x;
+    const shopDz = playerZ - KONBINI_NORTH_SHOP_SPEC.interactPointWorld.z;
+    isNearShop =
+      shopDx * shopDx + shopDz * shopDz <= KONBINI_NORTH_SHOP_SPEC.interactRadiusSq;
   }
 
   out.isInsideKonbini = isInsideNow;
@@ -671,4 +928,5 @@ export function stepKonbiniNorthState(
   out.interiorVisible = state.interiorVisible;
   out.indoorCeilingY = KONBINI_NORTH_METRICS.indoorCeilingY;
   out.isNearAtm = isNearAtm;
+  out.isNearShop = isNearShop;
 }

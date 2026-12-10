@@ -110,4 +110,28 @@ export {
   type MissionWaypointDef,
 } from './missionLoopSystem';
 
+export {
+  KONBINI_ENERGY_BOOST_DURATION_SEC,
+  KONBINI_ENERGY_BOOST_MULTIPLIER,
+  KONBINI_MAX_STACK_PER_ITEM,
+  KONBINI_SHOP_ITEMS,
+  KONBINI_SHOP_ITEM_MAP,
+  VALID_KONBINI_ITEM_IDS,
+  getKonbiniShopItem,
+  type KonbiniItemCategory,
+  type KonbiniItemId,
+  type KonbiniShopItemDef,
+} from './konbiniShopData';
 
+export {
+  INITIAL_KONBINI_SHOP_STATUS,
+  KONBINI_INVENTORY_STORAGE_KEY,
+  KONBINI_PURCHASE_COOLDOWN_MS,
+  KonbiniShopSystem,
+  type KonbiniPurchaseFailReason,
+  type KonbiniPurchaseResult,
+  type KonbiniShopStatusSnapshot,
+  type KonbiniUseFailReason,
+  type KonbiniUseResult,
+  type KonbiniWalletPort,
+} from './konbiniShopSystem';

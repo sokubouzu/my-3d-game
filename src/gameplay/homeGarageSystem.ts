@@ -9,6 +9,7 @@ import {
   type BankSaveRecord,
   type GameSaveDataV1,
   type HomeSpawnPreference,
+  type KonbiniInventorySaveRecord,
   type MissionProgressRecord,
   type NpcRelationRecord,
 } from '../systems/saveSystem';
@@ -171,6 +172,7 @@ export class HomeGarageSystem {
   private npcRelationsProvider: (() => Record<string, NpcRelationRecord>) | null =
     null;
   private bankProvider: (() => BankSaveRecord) | null = null;
+  private inventoryProvider: (() => KonbiniInventorySaveRecord) | null = null;
 
   constructor() {
     const loaded = loadGameSave(GARAGE_COMPATIBLE_IDS);
@@ -231,6 +233,18 @@ export class HomeGarageSystem {
   /** PHASE 5-ATM1: セーブ書き込み時に最新の銀行口座残高＆履歴を同梱するプロバイダ登録 */
   public setBankProvider(provider: (() => BankSaveRecord) | null): void {
     this.bankProvider = provider;
+  }
+
+  /** PHASE 5-KONBINI2: 統合ローカルセーブ内のコンビニ所持アイテム（旧セーブ欠損時は undefined） */
+  public getInitialSavedInventory(): KonbiniInventorySaveRecord | undefined {
+    return this.saveData.inventory;
+  }
+
+  /** PHASE 5-KONBINI2: セーブ書き込み時に最新のコンビニ所持アイテムを同梱するプロバイダ登録 */
+  public setInventoryProvider(
+    provider: (() => KonbiniInventorySaveRecord) | null,
+  ): void {
+    this.inventoryProvider = provider;
   }
 
   /** PHASE 5-LOOP1 / 5-NPC3b: ミッション完了・アンロック購入・重要NPC会話進展時に my3dgame.save.v1 へ即時永続化 */
@@ -1031,6 +1045,9 @@ export class HomeGarageSystem {
     }
     if (this.bankProvider) {
       this.saveData.bank = this.bankProvider();
+    }
+    if (this.inventoryProvider) {
+      this.saveData.inventory = this.inventoryProvider();
     }
     const ok = saveGameSave(this.saveData);
     if (ok) {

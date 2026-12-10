@@ -1,8 +1,91 @@
 {
-  "schemaVersion": "1.50.0",
-  "taskId": "5-HOME6",
+  "schemaVersion": "1.51.0",
+  "taskId": "5-KONBINI2",
   "targetDevice": "iPad Air (5th gen, Apple M1 / 8GB RAM)",
   "summary": {
+    "konbiniFixtures5Konbini2": {
+      "targetStoreId": "city2_konbini_north",
+      "protectedSouthStoreId": "city2_konbini_south",
+      "sharedFacilitiesDir": "public/assets/props/facilities/",
+      "configModule": "src/world/konbiniNorthConfig.ts",
+      "loaderModule": "src/world/japaneseLandmarks.ts",
+      "shopDataModule": "src/gameplay/konbiniShopData.ts",
+      "shopSystemModule": "src/gameplay/konbiniShopSystem.ts",
+      "shopUiModule": "src/ui/KonbiniShopModal.tsx",
+      "replacedNorthMeshNames": [
+        "_3DGeom231",
+        "_3DGeom232",
+        "_3DGeom235",
+        "_3DGeom236",
+        "_3DGeom237",
+        "_3DGeom238",
+        "_3DGeom239",
+        "_3DGeom240",
+        "_3DGeom241",
+        "_3DGeom242"
+      ],
+      "floorWorldY": 0.321,
+      "counterTopWorldY": 1.105,
+      "groundingMethod": "computePreciseVertexBounds (exact vertex walk, 0.00mm error)",
+      "obbMethod": "northRoot.updateMatrixWorld(true) + localToWorld",
+      "interior28mCullingInherited": true,
+      "cashierClerk": {
+        "reusedNpcModelId": "claire",
+        "reusedNpcPath": "public/assets/characters/npc/claire.glb",
+        "triangles": 8181,
+        "extraVramBytes": 0,
+        "worldPos": [-21.82, 0.321, -61.3],
+        "interior28mCullingInherited": true
+      },
+      "shopItemCount": 6,
+      "saveBackwardCompatibleField": "inventory",
+      "castShadowAdded": 0,
+      "realtimeLightsAdded": 0,
+      "perFrameAllocations": 0,
+      "khrTransmissionEnabled": false,
+      "maxTexturePx": 1024,
+      "assets": [
+        {
+          "id": "triple_door_commercial_refrigerator_lite",
+          "path": "public/assets/props/facilities/triple_door_commercial_refrigerator_lite.glb",
+          "sourceStagingPath": "assets_staging/triple_door_commercial_refrigerator_lite.glb",
+          "fileSizeBytes": 659448,
+          "triangles": 9999,
+          "maxTexturePx": 1024,
+          "groundWorldY": 0.321,
+          "placements": ["konbini_north_cooler_triple"]
+        },
+        {
+          "id": "cash_register_lite",
+          "path": "public/assets/props/facilities/cash_register_lite.glb",
+          "sourceStagingPath": "assets_staging/cash_register_lite.glb",
+          "fileSizeBytes": 1381436,
+          "triangles": 5256,
+          "maxTexturePx": 1024,
+          "groundWorldY": 1.105,
+          "placements": ["konbini_north_register_front", "konbini_north_register_inner"]
+        },
+        {
+          "id": "3d_shopping_basket_lite",
+          "path": "public/assets/props/facilities/3d_shopping_basket_lite.glb",
+          "sourceStagingPath": "assets_staging/3d_shopping_basket_lite.glb",
+          "fileSizeBytes": 488672,
+          "triangles": 8000,
+          "maxTexturePx": 0,
+          "instancedDrawCalls": 1,
+          "groundWorldYFloor": 0.321,
+          "groundWorldYCounter": 1.105,
+          "placements": [
+            "konbini_north_basket_entrance_1",
+            "konbini_north_basket_entrance_2",
+            "konbini_north_basket_counter_end",
+            "konbini_north_basket_counter_top"
+          ]
+        }
+      ],
+      "buildLabel": "BUILD: 5-KONBINI2",
+      "verificationRank": "B (Node 22 unit tests & static audit + remote CI tsc/vite build/Pages deploy; E unverified on iPad Air 5th gen)"
+    },
     "homeFixtures5Home6": {
       "sharedLibraryDir": "public/assets/props/home_fixtures/",
       "sharedLoaderModule": "src/world/homeFixturesLibrary.ts",

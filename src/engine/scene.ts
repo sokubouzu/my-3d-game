@@ -45,6 +45,7 @@ import {
   type JapaneseLandmarksHandle,
   type KonbiniNorthUpdateResult,
 } from '../world/japaneseLandmarks';
+import { KONBINI_NORTH_CLERK_SPEC } from '../world/konbiniNorthConfig';
 import {
   PLAYER_HOME_METRICS,
   buildPlayerHomeAndGarage,
@@ -142,9 +143,11 @@ import {
   BankSystem,
   CoinCollectibleSystem,
   HomeGarageSystem,
+  KonbiniShopSystem,
   MissionLoopSystem,
   ParkPlaygroundPlaySystem,
   type BankStatusSnapshot,
+  type KonbiniShopStatusSnapshot,
   SCENIC_DISCOVERY_REWARD_YEN,
   StreetLifeSystem,
   TIME_ATTACK_RETRY_POSE,
@@ -245,6 +248,8 @@ export interface EngineStatus {
   npcDialogue: NpcDialogueStatusSnapshot;
   /** PHASE 5-ATM1: 北通りコンビニ店内 ATM 近接・口座残高・取引履歴状態 */
   bank: BankStatusSnapshot;
+  /** PHASE 5-KONBINI2: 北通りコンビニ レジ買い物・所持アイテム・ブースト状態 */
+  konbiniShop: KonbiniShopStatusSnapshot;
 }
 
 export interface GameEngineHandle {
@@ -265,6 +270,11 @@ export interface GameEngineHandle {
   closeAtmModal: () => void;
   depositToBank: (amount: number) => void;
   withdrawFromBank: (amount: number) => void;
+  /** PHASE 5-KONBINI2: コンビニショップモーダル＆購入・使用 API */
+  triggerKonbiniShopInteract: () => void;
+  closeKonbiniShopModal: () => void;
+  buyKonbiniItem: (itemId: string) => void;
+  useKonbiniItem: (itemId: string) => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
   setTouchSprint: (active: boolean) => void;
@@ -476,6 +486,15 @@ export function startGameEngine(
       : undefined,
   );
   homeGarageSystem.setBankProvider(() => bankSystem.exportSaveRecord());
+  // 5-KONBINI2: 北通りコンビニ買い物・所持アイテム・一時ブースト（旧セーブ欠損時は空状態へ安全初期化）
+  const konbiniShopSystem = new KonbiniShopSystem(
+    homeGarageSystem.hasInitialSave()
+      ? homeGarageSystem.getInitialSavedInventory()
+      : undefined,
+  );
+  homeGarageSystem.setInventoryProvider(() =>
+    konbiniShopSystem.exportSaveRecord(),
+  );
   // 5-LOOP1: 統合ミッション（配達・バス運行・タイムアタック報酬連携）＆アンロック／カスタムペイント／シティランク
   const savedProgression = homeGarageSystem.getInitialSavedProgression();
   if (savedProgression) {
@@ -539,6 +558,7 @@ export function startGameEngine(
     interiorVisible: false,
     indoorCeilingY: KONBINI_NORTH_METRICS.indoorCeilingY,
     isNearAtm: false,
+    isNearShop: false,
   };
   const tvLiveCtxScratch: HomeTvLiveContext = {
     timeOfDay: 'day',
@@ -921,6 +941,7 @@ export function startGameEngine(
           : 'citizen',
       ),
       bank: bankSystem.getStatusSnapshot(),
+      konbiniShop: konbiniShopSystem.getStatusSnapshot(),
     });
   };
 
@@ -1331,6 +1352,13 @@ export function startGameEngine(
       emitStatus();
     },
   );
+  // PHASE 5-KONBINI2: 既存リアル NPC モデル（claire）を北通りコンビニ店内レジ店員として共有再利用
+  pedestrianManager.onCitizenTemplateReady(
+    KONBINI_NORTH_CLERK_SPEC.preferredModelId,
+    (clerkTemplate) => {
+      japaneseLandmarks.attachKonbiniNorthClerkTemplate(clerkTemplate);
+    },
+  );
 
   // 5-F2: 散歩する犬3匹（dog_opt.glb 共有・GPU プロシージャル骨格）＆ 空の鳥16羽＋公園/駅前ハト12羽（各1DC）
   dogSystem = new DogSystem(scene, collisionWorld, maxAnisotropy);
@@ -1374,6 +1402,7 @@ export function startGameEngine(
       homeGarageSystem.isRestFadeActive() ||
       missionLoopSystem.isModalOpen() ||
       bankSystem.isModalOpen() ||
+      konbiniShopSystem.isModalOpen() ||
       playgroundPlaySystem.isPlaying() ||
       streetLifeSystem.isSittingOnBench() ||
       npcDialogueSession.isActive()
@@ -2041,6 +2070,7 @@ export function startGameEngine(
       homeGarageSystem.isRestFadeActive() ||
       missionLoopSystem.isModalOpen() ||
       bankSystem.isModalOpen() ||
+      konbiniShopSystem.isModalOpen() ||
       npcDialogueSession.isActive();
     if (isHomeUiBlocking) {
       input.moveX = 0;
@@ -2436,8 +2466,13 @@ export function startGameEngine(
         vc.update(dt, null);
       }
       if (playerController) {
-        // 5-F2: 自販機ドリンクバフ中は徒歩・ダッシュ速度アップ
-        playerController.setSpeedMultiplier(streetLifeSystem.getPlayerSpeedMultiplier());
+        // 5-F2 / 5-KONBINI2: 自販機ドリンクバフ・コンビニエナジードリンクバフ中は徒歩・ダッシュ速度アップ
+        playerController.setSpeedMultiplier(
+          Math.max(
+            streetLifeSystem.getPlayerSpeedMultiplier(),
+            konbiniShopSystem.getPlayerSpeedMultiplier(),
+          ),
+        );
         if (!streetInputConsumed) {
           playerController.update(dt, input, tpsCamera.getYaw());
         }
@@ -3009,10 +3044,28 @@ export function startGameEngine(
       !arrestCinematic?.isActive() &&
       !homeGarageSystem.isModalOpen() &&
       !missionLoopSystem.isModalOpen() &&
+      !konbiniShopSystem.isModalOpen() &&
       !npcDialogueSession.isActive() &&
       !isPlayingPlaygroundNow &&
       !streetLifeSystem.isSittingOnBench();
     if (bankSystem.setCanUseAtm(canUseAtmNow)) {
+      modeOrPromptChanged = true;
+    }
+    const canOpenShopNow =
+      appScreenMode === 'playing' &&
+      isOnFootNow &&
+      konbiniNorthScratch.isNearShop &&
+      !arrestCinematic?.isActive() &&
+      !homeGarageSystem.isModalOpen() &&
+      !missionLoopSystem.isModalOpen() &&
+      !bankSystem.isModalOpen() &&
+      !npcDialogueSession.isActive() &&
+      !isPlayingPlaygroundNow &&
+      !streetLifeSystem.isSittingOnBench();
+    if (konbiniShopSystem.setCanOpenShop(canOpenShopNow)) {
+      modeOrPromptChanged = true;
+    }
+    if (konbiniShopSystem.tick(dt, now)) {
       modeOrPromptChanged = true;
     }
     if (homeUpdateScratch.isInsideHome && controlMode === 'foot') {
@@ -3420,6 +3473,7 @@ export function startGameEngine(
       homeGarageSystem.resetAllSaveData(buildHomeGarageActionContext());
       walletSystem.resetToInitial();
       bankSystem.resetToInitial();
+      konbiniShopSystem.resetToInitial();
       timeAttackSystem.resetSavedRecords();
       missionLoopSystem.resetProgression(walletSystem.getBalance());
       applySelectedPaintToAllPersonalVehicles();
@@ -3434,6 +3488,8 @@ export function startGameEngine(
       homeGarageSystem.closeModal();
       bankSystem.closeModal();
       bankSystem.setCanUseAtm(false);
+      konbiniShopSystem.closeModal();
+      konbiniShopSystem.setCanOpenShop(false);
       if (playgroundPlaySystem.isPlaying()) {
         playgroundPlaySystem.forceExit(playerController, collisionWorld);
       }
@@ -3491,6 +3547,7 @@ export function startGameEngine(
       homeGarageSystem.closeModal();
       missionLoopSystem.closeModal();
       bankSystem.closeModal();
+      konbiniShopSystem.closeModal();
       appScreenMode = transitionAppScreenMode(appScreenMode, 'open_pause');
       inputManager.clearAllInputs();
       soundManager.setMenuAudioMode('paused');
@@ -3511,6 +3568,8 @@ export function startGameEngine(
       missionLoopSystem.closeModal();
       bankSystem.closeModal();
       bankSystem.setCanUseAtm(false);
+      konbiniShopSystem.closeModal();
+      konbiniShopSystem.setCanOpenShop(false);
       japaneseLandmarks.resetKonbiniNorthState(konbiniNorthScratch);
       tpsCamera.setIndoorConstraint(false);
       appScreenMode = transitionAppScreenMode(appScreenMode, 'return_to_title');
@@ -3540,6 +3599,7 @@ export function startGameEngine(
         homeGarageSystem.isModalOpen() ||
         homeGarageSystem.isRestFadeActive() ||
         missionLoopSystem.isModalOpen() ||
+        konbiniShopSystem.isModalOpen() ||
         npcDialogueSession.isActive() ||
         playgroundPlaySystem.isPlaying() ||
         streetLifeSystem.isSittingOnBench() ||
@@ -3589,6 +3649,71 @@ export function startGameEngine(
         refreshTitleSaveSummary();
       } else {
         soundManager.playAtmBeep('error');
+      }
+      emitStatus();
+    },
+    triggerKonbiniShopInteract: () => {
+      if (
+        appScreenMode !== 'playing' ||
+        controlMode !== 'foot' ||
+        arrestCinematic?.isActive() ||
+        homeGarageSystem.isModalOpen() ||
+        homeGarageSystem.isRestFadeActive() ||
+        missionLoopSystem.isModalOpen() ||
+        bankSystem.isModalOpen() ||
+        npcDialogueSession.isActive() ||
+        playgroundPlaySystem.isPlaying() ||
+        streetLifeSystem.isSittingOnBench() ||
+        !konbiniShopSystem.canOpen()
+      ) {
+        return;
+      }
+      if (konbiniShopSystem.openModal()) {
+        inputManager.clearAllInputs();
+        soundManager.playKonbiniRegisterSe('tap');
+        emitStatus();
+      }
+    },
+    closeKonbiniShopModal: () => {
+      if (konbiniShopSystem.closeModal()) {
+        inputManager.clearAllInputs();
+        soundManager.playKonbiniRegisterSe('tap');
+        emitStatus();
+      }
+    },
+    buyKonbiniItem: (itemId: string) => {
+      if (!konbiniShopSystem.isModalOpen()) return;
+      const res = konbiniShopSystem.purchaseItem(
+        itemId,
+        walletSystem,
+        performance.now(),
+      );
+      if (res.ok) {
+        soundManager.playKonbiniRegisterSe('purchase');
+        homeGarageSystem.saveProgressionImmediate(
+          timeOfDayController?.getMode() ?? 'day',
+          weatherController?.getMode() ?? 'sunny',
+          coinSystem.getStatus().totalCollected,
+        );
+        refreshTitleSaveSummary();
+      } else if (res.reason !== 'cooldown') {
+        soundManager.playKonbiniRegisterSe('error');
+      }
+      emitStatus();
+    },
+    useKonbiniItem: (itemId: string) => {
+      if (!konbiniShopSystem.isModalOpen()) return;
+      const res = konbiniShopSystem.useItem(itemId, performance.now());
+      if (res.ok && res.category) {
+        soundManager.playKonbiniConsumeSe(res.category, res.boostApplied);
+        homeGarageSystem.saveProgressionImmediate(
+          timeOfDayController?.getMode() ?? 'day',
+          weatherController?.getMode() ?? 'sunny',
+          coinSystem.getStatus().totalCollected,
+        );
+        refreshTitleSaveSummary();
+      } else {
+        soundManager.playKonbiniRegisterSe('error');
       }
       emitStatus();
     },
@@ -3710,9 +3835,10 @@ export function startGameEngine(
     },
     resetHomeSaveData: () => {
       homeGarageSystem.resetAllSaveData(buildHomeGarageActionContext());
-      // 5-LOOP1 / 5-NPC3b / 5-ATM1: 所持金・銀行口座・タイムアタック記録・ミッション戦績・アンロック・カスタムペイント・重要NPC信頼度も初期化
+      // 5-LOOP1 / 5-NPC3b / 5-ATM1 / 5-KONBINI2: 所持金・銀行口座・コンビニ所持品・タイムアタック記録・ミッション戦績・アンロック・カスタムペイント・重要NPC信頼度も初期化
       walletSystem.resetToInitial();
       bankSystem.resetToInitial();
+      konbiniShopSystem.resetToInitial();
       timeAttackSystem.resetSavedRecords();
       missionLoopSystem.resetProgression(walletSystem.getBalance());
       npcDialogueSession.resetHistory();

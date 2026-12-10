@@ -64,6 +64,11 @@ export interface BankSaveRecord {
   history: BankTransactionRecord[];
 }
 
+/** PHASE 5-KONBINI2: 後方互換のコンビニ所持アイテムセーブレコード */
+export interface KonbiniInventorySaveRecord {
+  items: Record<string, number>;
+}
+
 export interface GameSaveDataV1 {
   version: typeof GAME_SAVE_VERSION;
   updatedAtIso: string;
@@ -83,6 +88,8 @@ export interface GameSaveDataV1 {
   npcRelations?: Record<string, NpcRelationRecord>;
   /** PHASE 5-ATM1: 後方互換の銀行口座残高＆直近取引履歴（最大15件） */
   bank?: BankSaveRecord;
+  /** PHASE 5-KONBINI2: 後方互換のコンビニ所持アイテム数マップ */
+  inventory?: KonbiniInventorySaveRecord;
 }
 
 const VALID_TIME_MODES = new Set<string>(['morning', 'day', 'sunset', 'night']);
@@ -336,6 +343,50 @@ export function sanitizeBankRecord(raw: unknown): BankSaveRecord {
   return { balance, history };
 }
 
+const VALID_INVENTORY_ITEM_IDS = new Set<string>([
+  'salmon_onigiri',
+  'green_tea',
+  'fresh_coffee',
+  'karaage_skewer',
+  'energy_drink',
+  'makunouchi_bento',
+]);
+const MAX_INVENTORY_ITEM_STACK = 99;
+
+export function createDefaultInventoryRecord(): KonbiniInventorySaveRecord {
+  return {
+    items: {},
+  };
+}
+
+/**
+ * PHASE 5-KONBINI2: コンビニ所持アイテムセーブデータを無例外で検証・正規化する。
+ * 旧セーブ（inventory 欠損）や破損値・未知アイテムID・負数・小数は安全に空/除外へ吸収する。
+ */
+export function sanitizeInventoryRecord(raw: unknown): KonbiniInventorySaveRecord {
+  const items: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { items };
+  }
+  const obj = raw as Record<string, unknown>;
+  // `{ items: { ... } }` 形式（標準）と、フラットな Record<string, number> 形式の双方を安全に受容
+  const source =
+    obj.items && typeof obj.items === 'object' && !Array.isArray(obj.items)
+      ? (obj.items as Record<string, unknown>)
+      : obj;
+  const entries = Object.entries(source);
+  for (let i = 0; i < entries.length; i += 1) {
+    const [itemId, countVal] = entries[i];
+    if (!VALID_INVENTORY_ITEM_IDS.has(itemId)) continue;
+    if (typeof countVal !== 'number' || !Number.isFinite(countVal)) continue;
+    const count = Math.min(MAX_INVENTORY_ITEM_STACK, Math.floor(countVal));
+    if (count > 0) {
+      items[itemId] = count;
+    }
+  }
+  return { items };
+}
+
 /**
  * 初期セーブデータ（未保存または破損時フォールバック用）を生成する。
  */
@@ -353,6 +404,7 @@ export function createDefaultSaveData(): GameSaveDataV1 {
     progression: createDefaultProgression(),
     npcRelations: {},
     bank: createDefaultBankRecord(),
+    inventory: createDefaultInventoryRecord(),
   };
 }
 
@@ -473,6 +525,7 @@ export function sanitizeSaveData(
   const progression = sanitizeProgression(obj.progression);
   const npcRelations = sanitizeNpcRelations(obj.npcRelations);
   const bank = sanitizeBankRecord(obj.bank);
+  const inventory = sanitizeInventoryRecord(obj.inventory);
 
   return {
     version: GAME_SAVE_VERSION,
@@ -488,6 +541,7 @@ export function sanitizeSaveData(
     progression,
     npcRelations,
     bank,
+    inventory,
   };
 }
 
