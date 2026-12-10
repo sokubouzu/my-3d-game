@@ -1,0 +1,17 @@
+Source / 出典:
+「東京都サンプルデータ（竹芝モデル）（2023年度）」国土交通省 Project PLATEAU
+https://www.geospatial.jp/ckan/dataset/plateau-tokyo-takeshiba-2023
+
+Processed by / 加工者:
+Authentic Japan 3D Assets
+
+Changes / 加工内容:
+Geographic crop; selected-layer extraction; B3DM/GLB conversion; CESIUM_RTC/ECEF-to-local ENU coordinate conversion; origin recentering; boundary cleanup; layer organization; BLEND/FBX/GLB format conversion; render-scene setup.
+
+License / ライセンス:
+Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+This derivative product is not endorsed by the Ministry of Land, Infrastructure, Transport and Tourism or Project PLATEAU.
+本加工物は、国土交通省またはProject PLATEAUによる承認・推奨を示すものではありません。
+
