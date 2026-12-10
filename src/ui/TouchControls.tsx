@@ -7,12 +7,14 @@ import {
 } from 'react';
 import type { ControlMode } from '../engine/scene';
 import { isTouchCapableDevice } from '../input/inputManager';
-import type {
-  BankStatusSnapshot,
-  HomeGarageStatusSnapshot,
-  KonbiniShopStatusSnapshot,
-  PlaygroundStatusSnapshot,
-  StreetLifeStatusSnapshot,
+import {
+  formatYen,
+  getKonbiniShelfZone,
+  type BankStatusSnapshot,
+  type HomeGarageStatusSnapshot,
+  type KonbiniShopStatusSnapshot,
+  type PlaygroundStatusSnapshot,
+  type StreetLifeStatusSnapshot,
 } from '../gameplay';
 import type { NpcDialogueStatusSnapshot } from '../data/npcDialogues';
 import {
@@ -63,8 +65,9 @@ export interface TouchControlsProps {
   /** 5-ATM1: 北通りコンビニ店内 ATM 近接＆モーダル状態 */
   bank: BankStatusSnapshot;
   onAtmInteract: () => void;
-  /** 5-KONBINI2: 北通りコンビニ レジ前買い物近接＆モーダル状態 */
+  /** 5-KONBINI2 / 5-KONBINI3a: 北通りコンビニ 棚＆レジ近接＆カゴ・モーダル状態 */
   konbiniShop: KonbiniShopStatusSnapshot;
+  onKonbiniShelfInteract: () => void;
   onKonbiniShopInteract: () => void;
   onHorn: () => void;
 }
@@ -133,6 +136,7 @@ export function TouchControls({
   bank,
   onAtmInteract,
   konbiniShop,
+  onKonbiniShelfInteract,
   onKonbiniShopInteract,
   onHorn,
 }: TouchControlsProps) {
@@ -607,6 +611,15 @@ export function TouchControls({
     onAtmInteract();
   };
 
+  const handleKonbiniShelfInteractDown = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => {
+    if (controlMode !== 'foot') return;
+    event.preventDefault();
+    event.stopPropagation();
+    onKonbiniShelfInteract();
+  };
+
   const handleKonbiniShopInteractDown = (
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => {
@@ -935,7 +948,35 @@ export function TouchControls({
             </button>
           )}
 
-        {/* 5-KONBINI2: 北通りコンビニ店内 レジ前接近時の「買い物する」ボタン */}
+        {/* 5-KONBINI3a: 北通りコンビニ店内 陳列棚ゾーン接近時の「棚を見る」ボタン */}
+        {(() => {
+          const shelfZone =
+            isFootMode &&
+            !playground.isPlaying &&
+            !npcDialogue.active &&
+            !bank.modalOpen &&
+            !konbiniShop.modalOpen &&
+            !konbiniShop.canOpenShop &&
+            !bank.canUseAtm
+              ? getKonbiniShelfZone(konbiniShop.nearbyShelfZoneId)
+              : null;
+          if (!shelfZone) return null;
+          return (
+            <button
+              type="button"
+              className={`konbini-shelf-interact-btn${
+                npcDialogue.canTalk || canEnterVehicle ? ' is-stacked-1' : ''
+              }`}
+              onPointerDown={handleKonbiniShelfInteractDown}
+              aria-label={shelfZone.promptLabel}
+            >
+              <span className="street-interact-main">{shelfZone.promptLabel}</span>
+              <span className="street-interact-sub">{shelfZone.promptSubLabel}</span>
+            </button>
+          );
+        })()}
+
+        {/* 5-KONBINI2 / 5-KONBINI3a: 北通りコンビニ店内 レジ前接近時の状況連動ボタン */}
         {isFootMode &&
           !playground.isPlaying &&
           !npcDialogue.active &&
@@ -945,14 +986,24 @@ export function TouchControls({
             <button
               type="button"
               className={`konbini-shop-interact-btn${
+                konbiniShop.basketTotalCount > 0 ? ' is-has-basket' : ''
+              }${
                 bank.canUseAtm || npcDialogue.canTalk || canEnterVehicle
                   ? ' is-stacked-1'
                   : ''
               }`}
               onPointerDown={handleKonbiniShopInteractDown}
-              aria-label="買い物する"
+              aria-label={
+                konbiniShop.basketTotalCount > 0
+                  ? `レジで会計する（${konbiniShop.basketTotalCount}点・${formatYen(konbiniShop.basketTotalYen)}）`
+                  : 'もちもの／レジ'
+              }
             >
-              <span className="street-interact-main">🛒 買い物する</span>
+              <span className="street-interact-main">
+                {konbiniShop.basketTotalCount > 0
+                  ? `💴 レジで会計する（${konbiniShop.basketTotalCount}点・${formatYen(konbiniShop.basketTotalYen)}）`
+                  : '🛒 もちもの／レジ'}
+              </span>
               <span className="street-interact-sub">北通りコンビニ レジ</span>
             </button>
           )}

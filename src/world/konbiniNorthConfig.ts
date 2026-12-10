@@ -1,8 +1,9 @@
+import type { KonbiniShelfZoneId } from '../gameplay/konbiniShopData';
 import type { WalkableSlopeAxis } from './collisionWorld';
 
 /**
- * PHASE 5-KONBINI1: 北通りコンビニ（旗艦店 `city2_konbini_north`）専用の
- * 実測ベース座標定義・メッシュ分類・自動ドア制御・OBB／歩行サーフェス定義・28m内装距離カリング＆入店判定ロジック。
+ * PHASE 5-KONBINI1 / 5-KONBINI2 / 5-KONBINI3a: 北通りコンビニ（旗艦店 `city2_konbini_north`）専用の
+ * 実測ベース座標定義・メッシュ分類・自動ドア制御・OBB／歩行サーフェス定義・3棚ゾーン接近判定・28m内装距離カリング＆入店判定ロジック。
  *
  * - `public/assets/buildings/convenience_store.glb` の全348インスタンスを Node 22 で厳密実測した座標に準拠。
  * - `city2_konbini_south`（南通りコンビニ）には一切適用せず、北通り旗艦店のみを入店可能化する。
@@ -447,9 +448,15 @@ export const KONBINI_NORTH_CLERK_SPEC = {
   localZ: 4.98,
   defaultLocalYaw: -Math.PI / 2,
   maxTurnOffsetRad: 0.72,
+  alertMaxTurnOffsetRad: 1.38,
   lookAtRadiusMeters: 4.8,
   lookAtRadiusSq: 4.8 * 4.8,
+  alertLookAtRadiusMeters: 14.0,
+  alertLookAtRadiusSq: 14.0 * 14.0,
   turnLerpRate: 6.5,
+  alertTurnLerpRate: 12.5,
+  /** PHASE 5-KONBINI3a: 未精算引き止め時のカウンター内安全一歩前進 Z（壁・レジ非干渉） */
+  alertStepLocalZ: 5.26,
   worldPos: {
     x: KONBINI_NORTH_TRANSFORM.x + 4.98, // -21.82
     y: KONBINI_NORTH_TRANSFORM.baseY + FLOOR_TOP_LOCAL_Y, // 0.321
@@ -458,7 +465,7 @@ export const KONBINI_NORTH_CLERK_SPEC = {
 } as const;
 
 /**
- * PHASE 5-KONBINI2: レジカウンター前「買い物する」インタラクト範囲仕様。
+ * PHASE 5-KONBINI2: レジカウンター前「レジで会計／もちもの」インタラクト範囲仕様。
  * - カウンター前面中央（norm X=2.10, Z=4.98 → world (-21.82, 0.321, -60.10)）から 2.3m 以内かつ店内滞在時のみ反応。
  */
 export const KONBINI_NORTH_SHOP_SPEC = {
@@ -470,6 +477,77 @@ export const KONBINI_NORTH_SHOP_SPEC = {
   interactRadiusMeters: 2.3,
   interactRadiusSq: 2.3 * 2.3,
 } as const;
+
+export interface KonbiniShelfZoneSpatialSpec {
+  readonly zoneId: KonbiniShelfZoneId;
+  /** 通路側の代表立ち位置（norm 空間・全 OBB と非交差） */
+  readonly localX: number;
+  readonly localZ: number;
+  /** 接近判定用の通路側 norm 矩形（ATM 2.2m・レジ 2.3m・他棚ゾーンと 0mm 重複なし） */
+  readonly minLocalX: number;
+  readonly maxLocalX: number;
+  readonly minLocalZ: number;
+  readonly maxLocalZ: number;
+  /** 代表立ち位置のワールド座標 */
+  readonly interactPointWorld: {
+    readonly x: number;
+    readonly y: number;
+    readonly z: number;
+  };
+}
+
+/**
+ * PHASE 5-KONBINI3a: 北通りコンビニ店内の 3 陳列棚ゾーン接近判定定義（norm 空間 & ワールド座標）。
+ * - すべての代表座標は歩行可能通路上に配置（プレイヤー半径 0.38m で全什器 OBB と非干渉）。
+ * - ATM（norm (2.84, 2.20), r=2.2m）・レジ前（norm (2.10, 4.98), r=2.3m）・各棚ゾーン間で重複ゼロ。
+ */
+export const KONBINI_NORTH_SHELF_ZONE_SPECS: readonly KonbiniShelfZoneSpatialSpec[] = [
+  {
+    // 1. 冷蔵ケースゾーン（業務用3ドア冷蔵ケース cooler_south 前通路）
+    zoneId: 'cooler',
+    localX: -2.75,
+    localZ: 4.93,
+    minLocalX: -3.4,
+    maxLocalX: -1.95,
+    minLocalZ: 3.85,
+    maxLocalZ: 6.45,
+    interactPointWorld: {
+      x: KONBINI_NORTH_TRANSFORM.x + 4.93, // -21.87
+      y: KONBINI_NORTH_TRANSFORM.baseY + FLOOR_TOP_LOCAL_Y, // 0.321
+      z: KONBINI_NORTH_TRANSFORM.z - -2.75, // -55.25
+    },
+  },
+  {
+    // 2. 中央陳列棚ゾーン（gondola_1〜3 中央食品棚通路）
+    zoneId: 'food_shelf',
+    localX: 0.0,
+    localZ: 1.5,
+    minLocalX: -2.2,
+    maxLocalX: 0.28,
+    minLocalZ: -1.6,
+    maxLocalZ: 3.55,
+    interactPointWorld: {
+      x: KONBINI_NORTH_TRANSFORM.x + 1.5, // -25.30
+      y: KONBINI_NORTH_TRANSFORM.baseY + FLOOR_TOP_LOCAL_Y, // 0.321
+      z: KONBINI_NORTH_TRANSFORM.z - 0.0, // -58.00
+    },
+  },
+  {
+    // 3. ホット＆コーヒーゾーン（レジ横・入口脇カウンター棚 front_display 前通路）
+    zoneId: 'hot_coffee',
+    localX: -1.05,
+    localZ: 5.65,
+    minLocalX: -1.9,
+    maxLocalX: -0.25,
+    minLocalZ: 4.55,
+    maxLocalZ: 6.45,
+    interactPointWorld: {
+      x: KONBINI_NORTH_TRANSFORM.x + 5.65, // -21.15
+      y: KONBINI_NORTH_TRANSFORM.baseY + FLOOR_TOP_LOCAL_Y, // 0.321
+      z: KONBINI_NORTH_TRANSFORM.z - -1.05, // -56.95
+    },
+  },
+] as const;
 
 /**
  * 北通りコンビニ（norm 空間）の歩行可能サーフェス定義（計 3 面）。
@@ -755,20 +833,64 @@ export function isPlayerNearKonbiniNorthShop(
 }
 
 /**
- * PHASE 5-KONBINI2: プレイヤー接近時のレジ店員の目標ローカル Y 回転角を算出する（ゼロアロケーション）。
- * - プレイヤーが店内で店員から 4.8m 以内にいる場合のみ、レジ正面 -PI/2 基準 ±0.72 rad の自然な範囲でプレイヤー方向へ向き直る。
+ * PHASE 5-KONBINI3a: 徒歩プレイヤーが北通りコンビニ店内の 3 陳列棚ゾーン（冷蔵ケース／食品棚／ホット＆コーヒー）の
+ * いずれかに接近しているか O(1) ゼロアロケーション判定する。
+ * - 店内滞在判定と併用し、外壁の裏（屋外）からの誤反応を 100% 防止。
+ * - ATM（2.2m）およびレジ前（2.3m）と重複しない通路矩形のみに反応する。
+ */
+export function findNearbyKonbiniNorthShelfZone(
+  playerX: number,
+  playerZ: number,
+  isOnFoot: boolean,
+  allowTriggers: boolean,
+): KonbiniShelfZoneId | null {
+  if (!allowTriggers || !isOnFoot) return null;
+  if (!isPositionInsideKonbiniNorth(playerX, playerZ)) return null;
+  const localX = KONBINI_NORTH_TRANSFORM.z - playerZ;
+  const localZ = playerX - KONBINI_NORTH_TRANSFORM.x;
+
+  let bestZone: KonbiniShelfZoneId | null = null;
+  let bestDistSq = Infinity;
+  for (let i = 0; i < KONBINI_NORTH_SHELF_ZONE_SPECS.length; i += 1) {
+    const spec = KONBINI_NORTH_SHELF_ZONE_SPECS[i];
+    if (
+      localX >= spec.minLocalX &&
+      localX <= spec.maxLocalX &&
+      localZ >= spec.minLocalZ &&
+      localZ <= spec.maxLocalZ
+    ) {
+      const dx = localX - spec.localX;
+      const dz = localZ - spec.localZ;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestZone = spec.zoneId;
+      }
+    }
+  }
+  return bestZone;
+}
+
+/**
+ * PHASE 5-KONBINI2 / 5-KONBINI3a: プレイヤー接近時・未精算引き止め警告時のレジ店員の目標ローカル Y 回転角を算出する（ゼロアロケーション）。
+ * - 通常時: プレイヤーが店内で店員から 4.8m 以内にいる場合、レジ正面 -PI/2 基準 ±0.72 rad の自然な範囲でプレイヤー方向へ向き直る。
+ * - 未精算引き止め警告中 (`isAlertingUnpaid === true`): 店外へ出たプレイヤーに対しても 14m 以内・±1.38 rad で強く向き直って呼び止める。
  */
 export function computeKonbiniClerkTargetLocalYaw(
   playerX: number,
   playerZ: number,
   isInsideKonbini: boolean,
+  isAlertingUnpaid = false,
 ): number {
   const baseYaw = KONBINI_NORTH_CLERK_SPEC.defaultLocalYaw;
-  if (!isInsideKonbini) return baseYaw;
+  if (!isInsideKonbini && !isAlertingUnpaid) return baseYaw;
   const dxW = playerX - KONBINI_NORTH_CLERK_SPEC.worldPos.x;
   const dzW = playerZ - KONBINI_NORTH_CLERK_SPEC.worldPos.z;
   const distSq = dxW * dxW + dzW * dzW;
-  if (distSq > KONBINI_NORTH_CLERK_SPEC.lookAtRadiusSq || distSq < 0.04) {
+  const maxRadiusSq = isAlertingUnpaid
+    ? KONBINI_NORTH_CLERK_SPEC.alertLookAtRadiusSq
+    : KONBINI_NORTH_CLERK_SPEC.lookAtRadiusSq;
+  if (distSq > maxRadiusSq || distSq < 0.04) {
     return baseYaw;
   }
   const playerLocalX = KONBINI_NORTH_TRANSFORM.z - playerZ;
@@ -779,7 +901,9 @@ export function computeKonbiniClerkTargetLocalYaw(
   let diff = desired - baseYaw;
   while (diff > Math.PI) diff -= Math.PI * 2;
   while (diff < -Math.PI) diff += Math.PI * 2;
-  const maxOff = KONBINI_NORTH_CLERK_SPEC.maxTurnOffsetRad;
+  const maxOff = isAlertingUnpaid
+    ? KONBINI_NORTH_CLERK_SPEC.alertMaxTurnOffsetRad
+    : KONBINI_NORTH_CLERK_SPEC.maxTurnOffsetRad;
   if (diff > maxOff) diff = maxOff;
   if (diff < -maxOff) diff = -maxOff;
   return baseYaw + diff;
@@ -798,8 +922,10 @@ export interface KonbiniNorthUpdateResult {
   indoorCeilingY: number;
   /** PHASE 5-ATM1: 徒歩プレイヤーが店内 ATM 操作圏内（約 2.2m 以内）にいるか */
   isNearAtm: boolean;
-  /** PHASE 5-KONBINI2: 徒歩プレイヤーが店内レジ前（買い物圏内・約 2.3m 以内）にいるか */
+  /** PHASE 5-KONBINI2: 徒歩プレイヤーが店内レジ前（精算・もちもの圏内・約 2.3m 以内）にいるか */
   isNearShop: boolean;
+  /** PHASE 5-KONBINI3a: 徒歩プレイヤーが接近中の店内陳列棚ゾーンID（該当なしは null） */
+  nearbyShelfZoneId: KonbiniShelfZoneId | null;
 }
 
 export interface KonbiniNorthRuntimeState {
@@ -832,11 +958,12 @@ export function resetKonbiniNorthRuntimeState(
     out.indoorCeilingY = KONBINI_NORTH_METRICS.indoorCeilingY;
     out.isNearAtm = false;
     out.isNearShop = false;
+    out.nearbyShelfZoneId = null;
   }
 }
 
 /**
- * 毎フレームの北通りコンビニ状態更新（28m内装距離カリング・自動ドア開閉・入店ゾーン＆チャイムクールダウン判定・ATM＆レジ近接判定）。
+ * 毎フレームの北通りコンビニ状態更新（28m内装距離カリング・自動ドア開閉・入店ゾーン＆チャイムクールダウン判定・ATM/レジ/3棚ゾーン近接判定）。
  * - 新規オブジェクト確保 0（`out` へインプレース書込）。
  * - タイトル画面・車両乗車中・ポーズ復帰時の誤発火や残留を防止。
  */
@@ -909,8 +1036,10 @@ export function stepKonbiniNorthState(
 
   // 5. PHASE 5-ATM1: 店内 ATM 近接判定（店内滞在・徒歩・プレイ中・正面 2.2m 以内）
   let isNearAtm = false;
-  // 6. PHASE 5-KONBINI2: 店内レジ前（買い物）近接判定（店内滞在・徒歩・プレイ中・正面 2.3m 以内）
+  // 6. PHASE 5-KONBINI2: 店内レジ前（精算・もちもの）近接判定（店内滞在・徒歩・プレイ中・正面 2.3m 以内）
   let isNearShop = false;
+  // 7. PHASE 5-KONBINI3a: 店内3陳列棚ゾーン近接判定（ATM・レジ前と完全非干渉）
+  let nearbyShelfZoneId: KonbiniShelfZoneId | null = null;
   if (isInsideNow) {
     const atmDx = playerX - KONBINI_NORTH_ATM_SPEC.interactPointWorld.x;
     const atmDz = playerZ - KONBINI_NORTH_ATM_SPEC.interactPointWorld.z;
@@ -920,6 +1049,15 @@ export function stepKonbiniNorthState(
     const shopDz = playerZ - KONBINI_NORTH_SHOP_SPEC.interactPointWorld.z;
     isNearShop =
       shopDx * shopDx + shopDz * shopDz <= KONBINI_NORTH_SHOP_SPEC.interactRadiusSq;
+
+    if (!isNearAtm && !isNearShop) {
+      nearbyShelfZoneId = findNearbyKonbiniNorthShelfZone(
+        playerX,
+        playerZ,
+        isOnFoot,
+        allowTriggers,
+      );
+    }
   }
 
   out.isInsideKonbini = isInsideNow;
@@ -929,4 +1067,5 @@ export function stepKonbiniNorthState(
   out.indoorCeilingY = KONBINI_NORTH_METRICS.indoorCeilingY;
   out.isNearAtm = isNearAtm;
   out.isNearShop = isNearShop;
+  out.nearbyShelfZoneId = nearbyShelfZoneId;
 }

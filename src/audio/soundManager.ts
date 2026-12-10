@@ -2158,6 +2158,80 @@ export class SoundManager {
   }
 
   /**
+   * PHASE 5-KONBINI3a: コンビニ買い物カゴ操作・未精算引き止め警告・警察通報の単発効果音 SE（常設ノード追加 0）。
+   * - basket_add: カゴへ入れる軽快な上向きトーン
+   * - basket_remove: 棚へ戻す穏やかな下向きトーン
+   * - clerk_stop: 未精算退出時の店員引き止め単発警告音
+   * - police_report: 逃走確定・通報時の緊急単発アラート音
+   */
+  public playKonbiniAlertSe(
+    kind: 'basket_add' | 'basket_remove' | 'clerk_stop' | 'police_report',
+  ): boolean {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return false;
+    }
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    if (kind === 'basket_add' || kind === 'basket_remove') {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      const f0 = kind === 'basket_add' ? 660 : 620;
+      const f1 = kind === 'basket_add' ? 920 : 440;
+      const dur = 0.065;
+      osc.frequency.setValueAtTime(f0, now);
+      osc.frequency.exponentialRampToValueAtTime(f1, now + dur);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, now);
+      env.gain.linearRampToValueAtTime(0.12, now + 0.008);
+      env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      osc.connect(env);
+      env.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + dur + 0.015);
+      return true;
+    }
+
+    const notes =
+      kind === 'clerk_stop'
+        ? [
+            { start: 0.0, freq: 987.77, dur: 0.09, gain: 0.16 },
+            { start: 0.105, freq: 739.99, dur: 0.09, gain: 0.16 },
+            { start: 0.21, freq: 987.77, dur: 0.13, gain: 0.17 },
+          ]
+        : [
+            { start: 0.0, freq: 1174.66, dur: 0.085, gain: 0.18 },
+            { start: 0.095, freq: 1567.98, dur: 0.085, gain: 0.19 },
+            { start: 0.19, freq: 1174.66, dur: 0.085, gain: 0.18 },
+            { start: 0.285, freq: 1567.98, dur: 0.15, gain: 0.2 },
+          ];
+    for (let i = 0; i < notes.length; i += 1) {
+      const n = notes[i];
+      const t0 = now + n.start;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(n.freq, t0);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t0);
+      env.gain.linearRampToValueAtTime(n.gain, t0 + 0.007);
+      env.gain.exponentialRampToValueAtTime(0.0001, t0 + n.dur);
+      osc.connect(env);
+      env.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + n.dur + 0.015);
+    }
+    return true;
+  }
+
+  /**
    * PHASE 5-HOME3: 自宅水道（キッチン／洗面）＆2Fレインシャワーの常設連続水音更新（ゼロアロケーション・毎フレーム新規ノード生成0）。
    * 自宅28m以遠・停止・ミュート時は 0.0001 へ高速減衰し100%無音復帰する。
    */

@@ -5453,3 +5453,388 @@ body,
     grid-template-columns: 1fr;
   }
 }
+
+/* =====================================================================
+ * PHASE 5-KONBINI3a: 棚選択・買い物カゴミニHUD・レジ精算・未精算引き止め警告バナー
+ * ===================================================================== */
+.konbini-shelf-interact-btn {
+  position: absolute;
+  right: calc(env(safe-area-inset-right, 0px) + 32px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 132px);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 174px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  border: 2px solid rgba(16, 185, 129, 0.95);
+  background: rgba(6, 56, 42, 0.9);
+  color: #ecfdf5;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 6px 22px rgba(5, 150, 105, 0.36);
+  transition: transform 0.08s ease, background-color 0.12s ease;
+  z-index: 4;
+}
+
+.konbini-shelf-interact-btn:active {
+  transform: scale(0.94);
+}
+
+.konbini-shelf-interact-btn.is-stacked-1 {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 204px);
+}
+
+.konbini-shop-interact-btn.is-has-basket {
+  border-color: rgba(250, 204, 21, 0.98);
+  background: rgba(124, 45, 18, 0.94);
+  box-shadow: 0 6px 24px rgba(245, 158, 11, 0.44);
+}
+
+.konbini-basket-hud-pill {
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(251, 146, 60, 0.85);
+  background: rgba(30, 20, 10, 0.84);
+  color: #ffedd5;
+  font-size: 12.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+
+.konbini-basket-hud-pill.is-shortfall {
+  border-color: rgba(248, 113, 113, 0.95);
+  background: rgba(127, 29, 29, 0.9);
+  color: #fee2e2;
+}
+
+.konbini-unpaid-warning-banner {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 41;
+  padding: 10px 18px;
+  border-radius: 16px;
+  border: 2px solid rgba(251, 191, 36, 0.95);
+  background: linear-gradient(
+    135deg,
+    rgba(153, 27, 27, 0.94) 0%,
+    rgba(124, 45, 18, 0.94) 100%
+  );
+  color: #fffbeb;
+  text-align: center;
+  max-width: min(92vw, 560px);
+  box-shadow: 0 10px 30px rgba(153, 27, 27, 0.5);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.konbini-unpaid-warning-banner.is-stacked {
+  top: calc(env(safe-area-inset-top, 0px) + 114px);
+}
+
+.konbini-unpaid-warning-main {
+  font-size: 13.5px;
+  font-weight: 900;
+  line-height: 1.35;
+}
+
+.konbini-unpaid-warning-sub {
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #fde68a;
+  font-variant-numeric: tabular-nums;
+}
+
+.konbini-summary-pill.is-basket {
+  border-color: rgba(5, 150, 105, 0.42);
+  background: linear-gradient(135deg, #ecfdf5 0%, #ffffff 100%);
+}
+
+.konbini-summary-pill.is-basket .konbini-summary-value {
+  color: #047857;
+}
+
+.konbini-summary-pill.is-remaining {
+  border-color: rgba(2, 132, 199, 0.42);
+  background: linear-gradient(135deg, #f0f9ff 0%, #ffffff 100%);
+}
+
+.konbini-summary-pill.is-remaining .konbini-summary-value {
+  color: #0369a1;
+}
+
+.konbini-summary-pill.is-shortfall {
+  border-color: rgba(239, 68, 68, 0.72);
+  background: linear-gradient(135deg, #fef2f2 0%, #fff1f2 100%);
+}
+
+.konbini-summary-pill.is-shortfall .konbini-summary-label {
+  color: #b91c1c;
+}
+
+.konbini-summary-pill.is-shortfall .konbini-summary-value {
+  color: #dc2626;
+  font-size: 15.5px;
+}
+
+.konbini-shelf-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.konbini-shelf-subtitle {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #475569;
+}
+
+.konbini-item-grid.is-shelf-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.konbini-item-card.is-in-basket {
+  border-color: rgba(234, 88, 12, 0.52);
+  background: linear-gradient(160deg, #fff7ed 0%, #ffffff 100%);
+}
+
+.konbini-card-badges {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.konbini-basket-qty-badge {
+  font-size: 11px;
+  font-weight: 900;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #ffedd5;
+  color: #c2410c;
+  border: 1px solid rgba(234, 88, 12, 0.45);
+}
+
+.konbini-basket-stepper {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.konbini-stepper-btn {
+  min-height: 40px;
+  border-radius: 10px;
+  border: 1.5px solid transparent;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.08s ease, opacity 0.12s ease;
+}
+
+.konbini-stepper-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.konbini-stepper-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.konbini-stepper-btn.is-minus {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #334155;
+}
+
+.konbini-stepper-btn.is-plus {
+  background: #059669;
+  color: #ffffff;
+}
+
+.konbini-stepper-btn.is-plus.is-over-budget {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.konbini-stepper-count {
+  min-width: 38px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: #0f172a;
+}
+
+.konbini-shelf-guide {
+  border-radius: 12px;
+  border: 1.5px dashed rgba(234, 88, 12, 0.42);
+  background: #fff7ed;
+  color: #9a3412;
+  font-size: 12.5px;
+  font-weight: 800;
+  padding: 9px 12px;
+  text-align: center;
+}
+
+.konbini-checkout-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.konbini-checkout-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.konbini-checkout-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1.5px solid #e2e8f0;
+  background: #ffffff;
+}
+
+.konbini-checkout-row-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.konbini-checkout-icon {
+  font-size: 24px;
+  line-height: 1;
+}
+
+.konbini-checkout-name {
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.konbini-checkout-unit {
+  font-size: 12px;
+  font-weight: 700;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+
+.konbini-checkout-row-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.konbini-checkout-subtotal {
+  font-size: 15px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: #c2410c;
+}
+
+.konbini-checkout-return-btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.konbini-checkout-return-btn:active {
+  transform: scale(0.95);
+}
+
+.konbini-shortfall-notice {
+  border-radius: 12px;
+  border: 1.5px solid rgba(239, 68, 68, 0.55);
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 13px;
+  font-weight: 800;
+  padding: 10px 12px;
+  line-height: 1.45;
+}
+
+.konbini-checkout-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1.5px solid #e2e8f0;
+}
+
+.konbini-checkout-total-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.konbini-checkout-total-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: #475569;
+}
+
+.konbini-checkout-total-value {
+  font-size: 22px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: #0f172a;
+}
+
+.konbini-action-btn.is-checkout {
+  flex: 1 1 220px;
+  max-width: 340px;
+  min-height: 46px;
+  background: linear-gradient(135deg, #ea580c 0%, #d97706 100%);
+  color: #ffffff;
+  font-size: 15px;
+}
+
+.konbini-action-btn.is-checkout:disabled,
+.konbini-action-btn.is-checkout.is-insufficient {
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+  color: #64748b;
+  cursor: not-allowed;
+}
+
+@media (max-width: 560px) {
+  .konbini-item-grid.is-shelf-grid {
+    grid-template-columns: 1fr;
+  }
+}

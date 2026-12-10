@@ -318,7 +318,10 @@ export class PoliceSystem {
       return true;
     }
 
-    if (this.escalationCooldown > 0 || this.wantedLevel >= 3) {
+    if (
+      (offense !== 'konbini_shoplifting' && this.escalationCooldown > 0) ||
+      this.wantedLevel >= 3
+    ) {
       return false;
     }
 

@@ -20,7 +20,8 @@ export type PolicePursuitPhase =
 export type PoliceOffenseKind =
   | 'pedestrian_hit'
   | 'traffic_crash'
-  | 'police_collision';
+  | 'police_collision'
+  | 'konbini_shoplifting';
 
 /** リポジトリ内既存の街区配置済みパトカー GLB（ジオメトリ・マテリアルを cityBuilder と共有） */
 export const POLICE_CRUISER_GLB_URL =

@@ -63,7 +63,7 @@ export interface JapaneseLandmarksHandle {
     nightFactor: number,
     weatherMod: WeatherLightingModifier | null,
   ) => void;
-  /** PHASE 5-KONBINI1 / 5-KONBINI2: 北通りコンビニの28m内装カリング・自動ドア開閉・店員更新・入店＆近接判定（ゼロアロケーション） */
+  /** PHASE 5-KONBINI1 / 5-KONBINI2 / 5-KONBINI3a: 北通りコンビニの28m内装カリング・自動ドア開閉・店員更新（未精算引き止め反応含む）・入店＆近接判定（ゼロアロケーション） */
   updateKonbiniNorth: (
     dt: number,
     nowMs: number,
@@ -76,6 +76,7 @@ export interface JapaneseLandmarksHandle {
     cameraZ: number,
     allowTriggers: boolean,
     out: KonbiniNorthUpdateResult,
+    isAlertingUnpaid?: boolean,
   ) => void;
   /** PHASE 5-KONBINI2: 既存共有 NPC テンプレートを北通りコンビニ店内レジ店員として装着（28m内装カリング配下・追加VRAM 0） */
   attachKonbiniNorthClerkTemplate: (template: LoadedPedestrianTemplate) => void;
@@ -617,6 +618,8 @@ export function buildJapaneseLandmarks(
   let konbiniNorthClerkIdleClip: THREE.AnimationClip | null = null;
   let konbiniNorthClerkIdleAction: THREE.AnimationAction | null = null;
   let konbiniNorthClerkYaw: number = KONBINI_NORTH_CLERK_SPEC.defaultLocalYaw;
+  let konbiniNorthClerkPosZ: number = KONBINI_NORTH_CLERK_SPEC.localZ;
+  let konbiniNorthClerkLeanX = 0;
 
   const syncKonbiniNorthClerk = (): void => {
     if (isDisposed || !konbiniNorthInteriorGroup || !pendingClerkTemplate) return;
@@ -2256,8 +2259,8 @@ export function buildJapaneseLandmarks(
   };
 
   /**
-   * PHASE 5-KONBINI1 / 5-KONBINI2: 北通りコンビニ（旗艦店）の 28m 内装距離カリング・自動ドア水平スライド・
-   * 店員 Idle ＆プレイヤー接近向き直り・売場店内ゾーン＆入店チャイム＆ATM/レジ近接判定をゼロアロケーションで毎フレーム更新する。
+   * PHASE 5-KONBINI1 / 5-KONBINI2 / 5-KONBINI3a: 北通りコンビニ（旗艦店）の 28m 内装距離カリング・自動ドア水平スライド・
+   * 店員 Idle ＆接近/未精算引き止め反応・売場店内ゾーン＆入店チャイム＆ATM/レジ/3棚ゾーン近接判定をゼロアロケーションで毎フレーム更新する。
    */
   const updateKonbiniNorth = (
     dt: number,
@@ -2271,6 +2274,7 @@ export function buildJapaneseLandmarks(
     cameraZ: number,
     allowTriggers: boolean,
     out: KonbiniNorthUpdateResult,
+    isAlertingUnpaid = false,
   ): void => {
     const prevVisible = konbiniNorthState.interiorVisible;
     stepKonbiniNorthState(
@@ -2299,20 +2303,40 @@ export function buildJapaneseLandmarks(
       konbiniNorthDoorLeftGroup.position.x = -slide;
       konbiniNorthDoorRightGroup.position.x = slide;
     }
-    // PHASE 5-KONBINI2: 28m 内装表示中のみ店員の Idle アニメーション＆プレイヤー向き直りを更新（ゼロアロケーション）
+    // PHASE 5-KONBINI2 / 5-KONBINI3a: 28m 内装表示中のみ店員の Idle アニメーション＆プレイヤー向き直り／未精算引き止め反応を更新（ゼロアロケーション）
     if (out.interiorVisible && konbiniNorthClerkGroup) {
       const clampedDt = dt > 0 ? Math.min(dt, 0.05) : 0;
       if (konbiniNorthClerkMixer && konbiniNorthClerkIdleAction && clampedDt > 0) {
-        konbiniNorthClerkMixer.update(clampedDt);
+        konbiniNorthClerkMixer.update(
+          isAlertingUnpaid ? clampedDt * 1.45 : clampedDt,
+        );
       }
       const targetYaw = computeKonbiniClerkTargetLocalYaw(
         playerX,
         playerZ,
         out.isInsideKonbini,
+        isAlertingUnpaid,
       );
-      const yawAlpha = 1 - Math.exp(-KONBINI_NORTH_CLERK_SPEC.turnLerpRate * clampedDt);
+      const turnRate = isAlertingUnpaid
+        ? KONBINI_NORTH_CLERK_SPEC.alertTurnLerpRate
+        : KONBINI_NORTH_CLERK_SPEC.turnLerpRate;
+      const yawAlpha = 1 - Math.exp(-turnRate * clampedDt);
       konbiniNorthClerkYaw += (targetYaw - konbiniNorthClerkYaw) * yawAlpha;
       konbiniNorthClerkGroup.rotation.y = konbiniNorthClerkYaw;
+
+      // 未精算引き止め時: 壁・カウンターを貫通しない安全範囲（norm Z 4.98 -> 5.26）で自動ドア側へ一歩寄りつつ呼び止め前傾
+      const targetPosZ = isAlertingUnpaid
+        ? KONBINI_NORTH_CLERK_SPEC.alertStepLocalZ
+        : KONBINI_NORTH_CLERK_SPEC.localZ;
+      const moveAlpha = 1 - Math.exp(-8.0 * clampedDt);
+      konbiniNorthClerkPosZ += (targetPosZ - konbiniNorthClerkPosZ) * moveAlpha;
+      konbiniNorthClerkGroup.position.z = konbiniNorthClerkPosZ;
+
+      const targetLeanX = isAlertingUnpaid
+        ? 0.075 + Math.sin(nowMs * 0.014) * 0.045
+        : 0;
+      konbiniNorthClerkLeanX += (targetLeanX - konbiniNorthClerkLeanX) * moveAlpha;
+      konbiniNorthClerkGroup.rotation.x = konbiniNorthClerkLeanX;
     }
   };
 
@@ -2323,8 +2347,12 @@ export function buildJapaneseLandmarks(
       konbiniNorthDoorRightGroup.position.x = 0;
     }
     konbiniNorthClerkYaw = KONBINI_NORTH_CLERK_SPEC.defaultLocalYaw;
+    konbiniNorthClerkPosZ = KONBINI_NORTH_CLERK_SPEC.localZ;
+    konbiniNorthClerkLeanX = 0;
     if (konbiniNorthClerkGroup) {
       konbiniNorthClerkGroup.rotation.y = konbiniNorthClerkYaw;
+      konbiniNorthClerkGroup.rotation.x = 0;
+      konbiniNorthClerkGroup.position.z = konbiniNorthClerkPosZ;
     }
   };
 

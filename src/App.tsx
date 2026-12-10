@@ -512,15 +512,24 @@ export function App() {
     engineRef.current?.withdrawFromBank(amount);
   }, []);
 
-  // PHASE 5-KONBINI2: 北通りコンビニ レジ買い物＆もちもの操作ハンドラ
+  // PHASE 5-KONBINI2 / 5-KONBINI3a: 北通りコンビニ 棚選択・買い物カゴ・レジ精算＆もちもの操作ハンドラ
+  const handleKonbiniShelfInteract = useCallback(() => {
+    engineRef.current?.triggerKonbiniShelfInteract();
+  }, []);
   const handleKonbiniShopInteract = useCallback(() => {
     engineRef.current?.triggerKonbiniShopInteract();
   }, []);
   const handleCloseKonbiniShopModal = useCallback(() => {
     engineRef.current?.closeKonbiniShopModal();
   }, []);
-  const handleBuyKonbiniItem = useCallback((itemId: string) => {
-    engineRef.current?.buyKonbiniItem(itemId);
+  const handleAddKonbiniBasketItem = useCallback((itemId: string) => {
+    engineRef.current?.addKonbiniBasketItem(itemId);
+  }, []);
+  const handleRemoveKonbiniBasketItem = useCallback((itemId: string) => {
+    engineRef.current?.removeKonbiniBasketItem(itemId);
+  }, []);
+  const handleCheckoutKonbiniBasket = useCallback(() => {
+    engineRef.current?.checkoutKonbiniBasket();
   }, []);
   const handleUseKonbiniItem = useCallback((itemId: string) => {
     engineRef.current?.useKonbiniItem(itemId);
@@ -750,6 +759,7 @@ export function App() {
         bank={status.bank}
         onAtmInteract={handleAtmInteract}
         konbiniShop={konbiniShop}
+        onKonbiniShelfInteract={handleKonbiniShelfInteract}
         onKonbiniShopInteract={handleKonbiniShopInteract}
         onHorn={handleHorn}
       />
@@ -816,6 +826,29 @@ export function App() {
           aria-live="assertive"
         >
           {status.policeAlertMessage}
+        </div>
+      )}
+
+      {/* 5-KONBINI3a: 未精算持ち出し時の店員引き止め警告バナー（猶予秒数表示） */}
+      {konbiniShop.unpaidAlertPhase === 'warning' && (
+        <div
+          className={`konbini-unpaid-warning-banner${
+            hasTopAlertBanner ? ' is-stacked' : ''
+          }`}
+          role="alert"
+          aria-live="assertive"
+        >
+          <div className="konbini-unpaid-warning-main">
+            店員：「ちょっとお客様！お会計がまだですよ！お店に戻ってください！」
+          </div>
+          <div className="konbini-unpaid-warning-sub">
+            ⚠️ あと{' '}
+            <strong>
+              {Math.max(1, Math.ceil(konbiniShop.unpaidGraceRemainingSec))}秒
+            </strong>{' '}
+            以内に店内へ戻る（カゴ {konbiniShop.basketTotalCount}点・
+            {formatYen(konbiniShop.basketTotalYen)}）
+          </div>
         </div>
       )}
 
@@ -1030,6 +1063,23 @@ export function App() {
               style={{ width: `${drinkBuffPct.toFixed(1)}%` }}
               aria-hidden="true"
             />
+          </div>
+        )}
+
+        {/* 5-KONBINI3a: 未精算商品が1点以上ある間だけ表示するコンパクトな買い物カゴミニHUD */}
+        {konbiniShop.basketTotalCount > 0 && (
+          <div
+            className={`konbini-basket-hud-pill${
+              wallet.balance < konbiniShop.basketTotalYen ? ' is-shortfall' : ''
+            }`}
+            role="status"
+            aria-label={`買い物カゴ ${konbiniShop.basketTotalCount}点 合計 ${formatYen(konbiniShop.basketTotalYen)} 残金 ${formatYen(wallet.balance)}`}
+          >
+            <span>
+              🧺 カゴ: {konbiniShop.basketTotalCount}点（合計{' '}
+              {formatYen(konbiniShop.basketTotalYen)}）｜残金{' '}
+              {formatYen(wallet.balance)}
+            </span>
           </div>
         )}
 
@@ -1654,12 +1704,14 @@ export function App() {
           onClose={handleCloseAtmModal}
         />
       )}
-      {/* 5-KONBINI2: 北通りコンビニ レジ買い物＆もちもの操作モーダル */}
+      {/* 5-KONBINI2 / 5-KONBINI3a: 北通りコンビニ 棚選択・レジ精算＆もちもの操作モーダル */}
       {showGameplayHud && (
         <KonbiniShopModal
           shop={konbiniShop}
           walletBalance={status.wallet.balance}
-          onBuy={handleBuyKonbiniItem}
+          onAddToBasket={handleAddKonbiniBasketItem}
+          onRemoveFromBasket={handleRemoveKonbiniBasketItem}
+          onCheckout={handleCheckoutKonbiniBasket}
           onUse={handleUseKonbiniItem}
           onClose={handleCloseKonbiniShopModal}
         />
@@ -1707,7 +1759,7 @@ export function App() {
         onClose={handleCloseSubModal}
       />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-KONBINI2
+        BUILD: 5-KONBINI3a
       </div>
     </div>
   );

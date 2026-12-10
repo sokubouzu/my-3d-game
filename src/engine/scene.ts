@@ -270,9 +270,13 @@ export interface GameEngineHandle {
   closeAtmModal: () => void;
   depositToBank: (amount: number) => void;
   withdrawFromBank: (amount: number) => void;
-  /** PHASE 5-KONBINI2: コンビニショップモーダル＆購入・使用 API */
+  /** PHASE 5-KONBINI2 / 5-KONBINI3a: コンビニ棚・買い物カゴ・レジ精算＆もちもの使用 API */
+  triggerKonbiniShelfInteract: () => void;
   triggerKonbiniShopInteract: () => void;
   closeKonbiniShopModal: () => void;
+  addKonbiniBasketItem: (itemId: string) => void;
+  removeKonbiniBasketItem: (itemId: string) => void;
+  checkoutKonbiniBasket: () => void;
   buyKonbiniItem: (itemId: string) => void;
   useKonbiniItem: (itemId: string) => void;
   setTouchMove: (x: number, y: number) => void;
@@ -559,6 +563,7 @@ export function startGameEngine(
     indoorCeilingY: KONBINI_NORTH_METRICS.indoorCeilingY,
     isNearAtm: false,
     isNearShop: false,
+    nearbyShelfZoneId: null,
   };
   const tvLiveCtxScratch: HomeTvLiveContext = {
     timeOfDay: 'day',
@@ -1029,19 +1034,27 @@ export function startGameEngine(
     if (ev.type === 'wanted_up') {
       soundManager.playWantedUp(ev.level);
       const label = WANTED_LEVEL_LABELS[ev.level];
-      const reason =
-        ev.offense === 'pedestrian_hit'
-          ? '歩行者への接触！'
-          : ev.offense === 'police_collision'
-            ? 'パトカーへの衝突！'
-            : '一般車両への激しい衝突！';
       const reinforceNote =
         ev.level === 3 && ev.reinforcementsSpawned ? ' パトカー増援出動！' : '';
-      showPoliceAlert(
-        `🚨 手配レベル ★${ev.level}【${label}】${reason}${reinforceNote}`,
-        'wanted',
-        4200,
-      );
+      if (ev.offense === 'konbini_shoplifting') {
+        showPoliceAlert(
+          `🚨 未精算のまま逃げたため、店員が警察に通報しました！（手配 ★${ev.level}【${label}】${reinforceNote}）`,
+          'wanted',
+          5200,
+        );
+      } else {
+        const reason =
+          ev.offense === 'pedestrian_hit'
+            ? '歩行者への接触！'
+            : ev.offense === 'police_collision'
+              ? 'パトカーへの衝突！'
+              : '一般車両への激しい衝突！';
+        showPoliceAlert(
+          `🚨 手配レベル ★${ev.level}【${label}】${reason}${reinforceNote}`,
+          'wanted',
+          4200,
+        );
+      }
       emitStatus();
     } else if (ev.type === 'phase_changed') {
       emitStatus();
@@ -1530,10 +1543,14 @@ export function startGameEngine(
         return 'default';
       }
 
-      // エッジケース保護: 入力クリア・自宅モーダル閉鎖・タイムアタック中断・車両発火鎮火＆完全停止・既存バナー消去
+      // エッジケース保護: 入力クリア・自宅モーダル閉鎖・コンビニ未精算カゴ＆警告クリア・タイムアタック中断・車両発火鎮火＆完全停止・既存バナー消去
       inputManager.clearAllInputs();
       closeNpcDialogueInternal(false);
       homeGarageSystem.closeModal();
+      bankSystem.closeModal();
+      bankSystem.setCanUseAtm(false);
+      konbiniShopSystem.clearTransientSessionState();
+      japaneseLandmarks.resetKonbiniNorthState(konbiniNorthScratch);
       // 5-LOOP1: 逮捕連行中はミッションメニュー閉鎖＆進行中ミッションを安全中断
       missionLoopSystem.closeModal();
       missionLoopSystem.abortActiveMission(
@@ -2209,6 +2226,7 @@ export function startGameEngine(
           }
         } else if (nearest) {
           japaneseLandmarks.resetKonbiniNorthState(konbiniNorthScratch);
+          konbiniShopSystem.clearTransientSessionState();
           controlMode = 'vehicle';
           activeVehicle = nearest;
           nearbyVehicle = null;
@@ -3020,7 +3038,7 @@ export function startGameEngine(
       homeGarageSystem.showToast('👟 靴を履きました', null, 'save', 1800);
       modeOrPromptChanged = true;
     }
-    // 5-KONBINI1: 北通りコンビニ（28m内装距離カリング・自動ドア開閉・売場入店チャイム＆屋内カメラ制御）
+    // 5-KONBINI1 / 5-KONBINI2 / 5-KONBINI3a: 北通りコンビニ（28m内装距離カリング・自動ドア開閉・店員反応・3棚＆レジ＆ATM近接・未精算持ち出し監視）
     japaneseLandmarks.updateKonbiniNorth(
       dt,
       now,
@@ -3033,36 +3051,80 @@ export function startGameEngine(
       camera.position.z,
       true,
       konbiniNorthScratch,
+      konbiniShopSystem.isUnpaidAlertActive(),
     );
     if (konbiniNorthScratch.enteredThisFrame) {
       soundManager.playKonbiniChime();
     }
-    const canUseAtmNow =
+    const canInteractKonbiniBase =
       appScreenMode === 'playing' &&
       isOnFootNow &&
-      konbiniNorthScratch.isNearAtm &&
       !arrestCinematic?.isActive() &&
       !homeGarageSystem.isModalOpen() &&
       !missionLoopSystem.isModalOpen() &&
-      !konbiniShopSystem.isModalOpen() &&
       !npcDialogueSession.isActive() &&
       !isPlayingPlaygroundNow &&
       !streetLifeSystem.isSittingOnBench();
+    const canUseAtmNow =
+      canInteractKonbiniBase &&
+      konbiniNorthScratch.isNearAtm &&
+      !konbiniShopSystem.isModalOpen();
     if (bankSystem.setCanUseAtm(canUseAtmNow)) {
       modeOrPromptChanged = true;
     }
     const canOpenShopNow =
-      appScreenMode === 'playing' &&
-      isOnFootNow &&
+      canInteractKonbiniBase &&
       konbiniNorthScratch.isNearShop &&
-      !arrestCinematic?.isActive() &&
-      !homeGarageSystem.isModalOpen() &&
-      !missionLoopSystem.isModalOpen() &&
-      !bankSystem.isModalOpen() &&
-      !npcDialogueSession.isActive() &&
-      !isPlayingPlaygroundNow &&
-      !streetLifeSystem.isSittingOnBench();
+      !bankSystem.isModalOpen();
     if (konbiniShopSystem.setCanOpenShop(canOpenShopNow)) {
+      modeOrPromptChanged = true;
+    }
+    const nearbyShelfZoneNow =
+      canInteractKonbiniBase &&
+      !bankSystem.isModalOpen() &&
+      !konbiniNorthScratch.isNearAtm &&
+      !konbiniNorthScratch.isNearShop
+        ? konbiniNorthScratch.nearbyShelfZoneId
+        : null;
+    if (konbiniShopSystem.setNearbyShelfZone(nearbyShelfZoneNow)) {
+      modeOrPromptChanged = true;
+    }
+    const unpaidEvent = konbiniShopSystem.updateUnpaidExitMonitor(
+      dt,
+      now,
+      konbiniNorthScratch.isInsideKonbini,
+      playerPos.x,
+      playerPos.z,
+      appScreenMode === 'playing' && isOnFootNow && !arrestCinematic?.isActive(),
+      KONBINI_NORTH_METRICS.doorCenterWorld.x,
+      KONBINI_NORTH_METRICS.doorCenterWorld.z,
+    );
+    if (unpaidEvent === 'warning_started') {
+      soundManager.playKonbiniAlertSe('clerk_stop');
+      modeOrPromptChanged = true;
+    } else if (unpaidEvent === 'warning_tick') {
+      modeOrPromptChanged = true;
+    } else if (unpaidEvent === 'returned_inside') {
+      soundManager.playKonbiniRegisterSe('tap');
+      modeOrPromptChanged = true;
+    } else if (unpaidEvent === 'reported_escape') {
+      soundManager.playKonbiniAlertSe('police_report');
+      const playerYawNow = playerController ? playerController.getYaw() : 0;
+      const wantedUp = policeSystem
+        ? policeSystem.reportOffense(
+            'konbini_shoplifting',
+            playerPos.x,
+            playerPos.z,
+            playerYawNow,
+          )
+        : false;
+      if (!wantedUp) {
+        showPoliceAlert(
+          '🚨 未精算のまま逃げたため、店員が警察に通報しました！',
+          'wanted',
+          5200,
+        );
+      }
       modeOrPromptChanged = true;
     }
     if (konbiniShopSystem.tick(dt, now)) {
@@ -3408,6 +3470,9 @@ export function startGameEngine(
     if (arrestCinematic?.isActive()) return;
     missionLoopSystem.abortForTimeAttack();
     missionLoopSystem.closeModal();
+    bankSystem.closeModal();
+    konbiniShopSystem.clearTransientSessionState();
+    japaneseLandmarks.resetKonbiniNorthState(konbiniNorthScratch);
     if (playgroundPlaySystem.isPlaying()) {
       playgroundPlaySystem.forceExit(playerController, collisionWorld);
     }
@@ -3568,8 +3633,7 @@ export function startGameEngine(
       missionLoopSystem.closeModal();
       bankSystem.closeModal();
       bankSystem.setCanUseAtm(false);
-      konbiniShopSystem.closeModal();
-      konbiniShopSystem.setCanOpenShop(false);
+      konbiniShopSystem.clearTransientSessionState();
       japaneseLandmarks.resetKonbiniNorthState(konbiniNorthScratch);
       tpsCamera.setIndoorConstraint(false);
       appScreenMode = transitionAppScreenMode(appScreenMode, 'return_to_title');
@@ -3652,6 +3716,29 @@ export function startGameEngine(
       }
       emitStatus();
     },
+    triggerKonbiniShelfInteract: () => {
+      const zoneId = konbiniShopSystem.getNearbyShelfZoneId();
+      if (
+        !zoneId ||
+        appScreenMode !== 'playing' ||
+        controlMode !== 'foot' ||
+        arrestCinematic?.isActive() ||
+        homeGarageSystem.isModalOpen() ||
+        homeGarageSystem.isRestFadeActive() ||
+        missionLoopSystem.isModalOpen() ||
+        bankSystem.isModalOpen() ||
+        npcDialogueSession.isActive() ||
+        playgroundPlaySystem.isPlaying() ||
+        streetLifeSystem.isSittingOnBench()
+      ) {
+        return;
+      }
+      if (konbiniShopSystem.openShelfModal(zoneId)) {
+        inputManager.clearAllInputs();
+        soundManager.playKonbiniRegisterSe('tap');
+        emitStatus();
+      }
+    },
     triggerKonbiniShopInteract: () => {
       if (
         appScreenMode !== 'playing' ||
@@ -3668,7 +3755,7 @@ export function startGameEngine(
       ) {
         return;
       }
-      if (konbiniShopSystem.openModal()) {
+      if (konbiniShopSystem.openRegisterModal()) {
         inputManager.clearAllInputs();
         soundManager.playKonbiniRegisterSe('tap');
         emitStatus();
@@ -3680,6 +3767,46 @@ export function startGameEngine(
         soundManager.playKonbiniRegisterSe('tap');
         emitStatus();
       }
+    },
+    addKonbiniBasketItem: (itemId: string) => {
+      if (!konbiniShopSystem.isModalOpen()) return;
+      const res = konbiniShopSystem.addToBasket(itemId);
+      if (res.ok) {
+        soundManager.playKonbiniAlertSe('basket_add');
+      } else {
+        soundManager.playKonbiniRegisterSe('error');
+      }
+      emitStatus();
+    },
+    removeKonbiniBasketItem: (itemId: string) => {
+      if (!konbiniShopSystem.isModalOpen()) return;
+      const res = konbiniShopSystem.removeFromBasket(itemId);
+      if (res.ok) {
+        soundManager.playKonbiniAlertSe('basket_remove');
+      } else {
+        soundManager.playKonbiniRegisterSe('error');
+      }
+      emitStatus();
+    },
+    checkoutKonbiniBasket: () => {
+      if (konbiniShopSystem.getModalMode() !== 'register') return;
+      const res = konbiniShopSystem.checkoutBasket(
+        walletSystem,
+        performance.now(),
+        { mode: 'standard' },
+      );
+      if (res.ok) {
+        soundManager.playKonbiniRegisterSe('purchase');
+        homeGarageSystem.saveProgressionImmediate(
+          timeOfDayController?.getMode() ?? 'day',
+          weatherController?.getMode() ?? 'sunny',
+          coinSystem.getStatus().totalCollected,
+        );
+        refreshTitleSaveSummary();
+      } else if (res.reason !== 'cooldown') {
+        soundManager.playKonbiniRegisterSe('error');
+      }
+      emitStatus();
     },
     buyKonbiniItem: (itemId: string) => {
       if (!konbiniShopSystem.isModalOpen()) return;
@@ -3888,6 +4015,10 @@ export function startGameEngine(
         standUpFromBench();
       }
       homeGarageSystem.closeModal();
+      bankSystem.closeModal();
+      bankSystem.setCanUseAtm(false);
+      konbiniShopSystem.clearTransientSessionState();
+      japaneseLandmarks.resetKonbiniNorthState(konbiniNorthScratch);
       if (controlMode === 'vehicle' && activeVehicle) {
         const road = PLAYER_HOME_METRICS.homeDrivewayRoadPose;
         activeVehicle.respawnAt(road.x, road.y, road.z, road.yaw);
