@@ -162,6 +162,7 @@ import {
   type CoinStatusSnapshot,
   type HomeGarageActionContext,
   type HomeGarageStatusSnapshot,
+  type KonbiniCheckoutOptions,
   type MissionLoopStatusSnapshot,
   type MissionLoopTickResult,
   type PlaygroundAudioCallbacks,
@@ -270,13 +271,14 @@ export interface GameEngineHandle {
   closeAtmModal: () => void;
   depositToBank: (amount: number) => void;
   withdrawFromBank: (amount: number) => void;
-  /** PHASE 5-KONBINI2 / 5-KONBINI3a: コンビニ棚・買い物カゴ・レジ精算＆もちもの使用 API */
+  /** PHASE 5-KONBINI2 / 5-KONBINI3a / 5-KONBINI3b: コンビニ棚・買い物カゴ・レジ精算（計算練習モード対応）＆もちもの使用 API */
   triggerKonbiniShelfInteract: () => void;
   triggerKonbiniShopInteract: () => void;
   closeKonbiniShopModal: () => void;
   addKonbiniBasketItem: (itemId: string) => void;
   removeKonbiniBasketItem: (itemId: string) => void;
-  checkoutKonbiniBasket: () => void;
+  checkoutKonbiniBasket: (options?: KonbiniCheckoutOptions) => void;
+  playPaymentPracticeSe: (kind: 'tap' | 'correct' | 'hint') => void;
   buyKonbiniItem: (itemId: string) => void;
   useKonbiniItem: (itemId: string) => void;
   setTouchMove: (x: number, y: number) => void;
@@ -698,6 +700,32 @@ export function startGameEngine(
   let appScreenMode: AppScreenMode = 'title';
   let hasActiveSession = false;
   let currentSettings: GameSettingsV1 = loadGameSettings();
+  // PHASE 5-KONBINI3b: 既存セーブ（my3dgame.save.v1）と独立設定（my3dgame.settings.v1）のけいさんモード後方互換同期
+  const savedPaymentPractice = homeGarageSystem.getInitialSavedPaymentPracticeEnabled();
+  if (typeof savedPaymentPractice === 'boolean') {
+    let hasExplicitSettingFlag = false;
+    try {
+      const rawSettings = window.localStorage.getItem('my3dgame.settings.v1');
+      if (rawSettings) {
+        const parsed = JSON.parse(rawSettings) as Record<string, unknown>;
+        if (parsed && typeof parsed.paymentPracticeMode === 'boolean') {
+          hasExplicitSettingFlag = true;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    if (!hasExplicitSettingFlag && currentSettings.paymentPracticeMode !== savedPaymentPractice) {
+      currentSettings = {
+        ...currentSettings,
+        paymentPracticeMode: savedPaymentPractice,
+      };
+      saveGameSettings(currentSettings);
+    }
+  }
+  homeGarageSystem.setPaymentPracticeProvider(
+    () => currentSettings.paymentPracticeMode,
+  );
   let titleSaveSummary: TitleSaveSummary = extractTitleSaveSummary(loadGameSave());
 
   // PHASE 5-NPC3a / 5-NPC3b: NPC近接会話セッション（重要NPC信頼度セーブ連動）＆ゼロアロケーション近接検知バッファ
@@ -3645,6 +3673,7 @@ export function startGameEngine(
       emitStatus();
     },
     updateSettings: (patch: Partial<Omit<GameSettingsV1, 'version'>>) => {
+      const prevPractice = currentSettings.paymentPracticeMode;
       applySettingsToEngine(
         {
           ...currentSettings,
@@ -3653,6 +3682,17 @@ export function startGameEngine(
         },
         true,
       );
+      if (
+        prevPractice !== currentSettings.paymentPracticeMode &&
+        homeGarageSystem.hasInitialSave()
+      ) {
+        homeGarageSystem.saveProgressionImmediate(
+          timeOfDayController?.getMode() ?? 'day',
+          weatherController?.getMode() ?? 'sunny',
+          coinSystem.getStatus().totalCollected,
+        );
+        refreshTitleSaveSummary();
+      }
       emitStatus();
     },
     triggerAtmInteract: () => {
@@ -3788,12 +3828,12 @@ export function startGameEngine(
       }
       emitStatus();
     },
-    checkoutKonbiniBasket: () => {
+    checkoutKonbiniBasket: (options?: KonbiniCheckoutOptions) => {
       if (konbiniShopSystem.getModalMode() !== 'register') return;
       const res = konbiniShopSystem.checkoutBasket(
         walletSystem,
         performance.now(),
-        { mode: 'standard' },
+        options ?? { mode: 'standard' },
       );
       if (res.ok) {
         soundManager.playKonbiniRegisterSe('purchase');
@@ -3807,6 +3847,9 @@ export function startGameEngine(
         soundManager.playKonbiniRegisterSe('error');
       }
       emitStatus();
+    },
+    playPaymentPracticeSe: (kind: 'tap' | 'correct' | 'hint') => {
+      soundManager.playKonbiniRegisterSe(kind);
     },
     buyKonbiniItem: (itemId: string) => {
       if (!konbiniShopSystem.isModalOpen()) return;

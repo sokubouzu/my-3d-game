@@ -173,6 +173,7 @@ export class HomeGarageSystem {
     null;
   private bankProvider: (() => BankSaveRecord) | null = null;
   private inventoryProvider: (() => KonbiniInventorySaveRecord) | null = null;
+  private paymentPracticeProvider: (() => boolean) | null = null;
 
   constructor() {
     const loaded = loadGameSave(GARAGE_COMPATIBLE_IDS);
@@ -245,6 +246,16 @@ export class HomeGarageSystem {
     provider: (() => KonbiniInventorySaveRecord) | null,
   ): void {
     this.inventoryProvider = provider;
+  }
+
+  /** PHASE 5-KONBINI3b: 統合ローカルセーブ内の「けいさんモード」ON/OFF（旧セーブ欠損時は undefined） */
+  public getInitialSavedPaymentPracticeEnabled(): boolean | undefined {
+    return this.saveData.paymentPracticeEnabled;
+  }
+
+  /** PHASE 5-KONBINI3b: セーブ書き込み時に最新の「けいさんモード」ON/OFFを同梱するプロバイダ登録 */
+  public setPaymentPracticeProvider(provider: (() => boolean) | null): void {
+    this.paymentPracticeProvider = provider;
   }
 
   /** PHASE 5-LOOP1 / 5-NPC3b: ミッション完了・アンロック購入・重要NPC会話進展時に my3dgame.save.v1 へ即時永続化 */
@@ -1048,6 +1059,9 @@ export class HomeGarageSystem {
     }
     if (this.inventoryProvider) {
       this.saveData.inventory = this.inventoryProvider();
+    }
+    if (this.paymentPracticeProvider) {
+      this.saveData.paymentPracticeEnabled = this.paymentPracticeProvider();
     }
     const ok = saveGameSave(this.saveData);
     if (ok) {

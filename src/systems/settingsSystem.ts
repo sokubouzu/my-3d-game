@@ -19,6 +19,8 @@ export interface GameSettingsV1 {
   muted: boolean;
   /** カメラ視点感度 */
   cameraSensitivity: CameraSensitivityPreset;
+  /** PHASE 5-KONBINI3b: コンビニレジ・券売機などの「けいさんモード（お金の計算練習）」ON/OFF */
+  paymentPracticeMode: boolean;
 }
 
 export interface QualityPresetSpec {
@@ -98,6 +100,7 @@ export function createDefaultSettings(): GameSettingsV1 {
     masterVolume: 100,
     muted: false,
     cameraSensitivity: 'standard',
+    paymentPracticeMode: false,
   };
 }
 
@@ -133,12 +136,18 @@ export function sanitizeSettings(raw: unknown): GameSettingsV1 {
       ? (obj.cameraSensitivity as CameraSensitivityPreset)
       : defaults.cameraSensitivity;
 
+  const paymentPracticeMode =
+    typeof obj.paymentPracticeMode === 'boolean'
+      ? obj.paymentPracticeMode
+      : defaults.paymentPracticeMode;
+
   return {
     version: GAME_SETTINGS_VERSION,
     qualityPreset,
     masterVolume,
     muted,
     cameraSensitivity,
+    paymentPracticeMode,
   };
 }
 

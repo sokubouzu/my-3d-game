@@ -37,6 +37,8 @@ export const KONBINI_UNPAID_FLEE_DISTANCE_SQ =
 export interface KonbiniWalletPort {
   getBalance(): number;
   spend(amount: number): boolean;
+  /** PHASE 5-KONBINI3b: 計算練習モード正解時のけいさんボーナス（還元）付与用（任意） */
+  addBonus?(amount: number): number;
 }
 
 export type KonbiniModalMode = 'closed' | 'shelf' | 'register';
@@ -88,6 +90,10 @@ export interface KonbiniCheckoutOptions {
   readonly mode?: KonbiniCheckoutMode;
   readonly tenderYen?: number;
   readonly validator?: KonbiniCheckoutValidator;
+  /** PHASE 5-KONBINI3b: 計算練習モード正解時のけいさんボーナス（還元額・円） */
+  readonly practiceBonusYen?: number;
+  /** PHASE 5-KONBINI3b: 正解した出題種別（ログ・演出用） */
+  readonly practiceChallengeKind?: string;
 }
 
 export type KonbiniBasketOpFailReason =
@@ -119,6 +125,8 @@ export interface KonbiniCheckoutResult {
   ok: boolean;
   reason?: KonbiniCheckoutFailReason;
   paidYen: number;
+  /** PHASE 5-KONBINI3b: 計算練習モード正解で付与されたボーナス還元額（通常購入時は 0） */
+  bonusYen: number;
   purchasedItemCount: number;
   walletBalance: number;
   message: string;
@@ -600,6 +608,7 @@ export class KonbiniShopSystem {
         ok: false,
         reason: 'cooldown',
         paidYen: 0,
+        bonusYen: 0,
         purchasedItemCount: 0,
         walletBalance: currentWallet,
         message: this.lastMessage ?? 'お会計を処理中です…',
@@ -614,6 +623,7 @@ export class KonbiniShopSystem {
         ok: false,
         reason: 'empty_basket',
         paidYen: 0,
+        bonusYen: 0,
         purchasedItemCount: 0,
         walletBalance: currentWallet,
         message: this.lastMessage,
@@ -629,6 +639,7 @@ export class KonbiniShopSystem {
           ok: false,
           reason: 'stack_full',
           paidYen: 0,
+          bonusYen: 0,
           purchasedItemCount: 0,
           walletBalance: currentWallet,
           message: this.lastMessage,
@@ -643,6 +654,7 @@ export class KonbiniShopSystem {
         ok: false,
         reason: 'insufficient_funds',
         paidYen: 0,
+        bonusYen: 0,
         purchasedItemCount: 0,
         walletBalance: currentWallet,
         message: this.lastMessage,
@@ -662,6 +674,7 @@ export class KonbiniShopSystem {
           ok: false,
           reason: 'validation_failed',
           paidYen: 0,
+          bonusYen: 0,
           purchasedItemCount: 0,
           walletBalance: currentWallet,
           message: this.lastMessage,
@@ -680,6 +693,7 @@ export class KonbiniShopSystem {
           ok: false,
           reason: 'spend_failed',
           paidYen: 0,
+          bonusYen: 0,
           purchasedItemCount: 0,
           walletBalance: wallet.getBalance(),
           message: this.lastMessage,
@@ -695,17 +709,51 @@ export class KonbiniShopSystem {
         );
       }
       this.clearBasket();
+
+      // PHASE 5-KONBINI3b: 計算練習モード正解時の「けいさんボーナス（還元）」を同一トランザクション内で1回限り付与
+      // （安全上限: 50円・合計額の20%・合計額そのものを絶対に超えず、二重付与・無限金策を構造的に防止）
+      let grantedBonusYen = 0;
+      if (
+        options?.mode === 'math_practice' &&
+        typeof options.practiceBonusYen === 'number' &&
+        Number.isFinite(options.practiceBonusYen) &&
+        options.practiceBonusYen > 0 &&
+        typeof wallet.addBonus === 'function'
+      ) {
+        const safeCap = Math.min(
+          50,
+          summary.totalYen,
+          Math.max(10, Math.floor(summary.totalYen * 0.2)),
+        );
+        const requestedBonus = Math.min(
+          safeCap,
+          Math.floor(options.practiceBonusYen),
+        );
+        if (requestedBonus > 0) {
+          grantedBonusYen = wallet.addBonus(requestedBonus);
+        }
+      }
+
       saveInventoryToLocalStorage(this.exportSaveRecord());
 
-      this.lastMessage = `💴 お会計ありがとうございました！（${summary.totalItemCount}点・合計 ${formatYen(summary.totalYen)}）`;
-      this.lastMessageTone = 'success';
-      this.toastMessage = `💴 お会計完了（${summary.totalItemCount}点・${formatYen(summary.totalYen)}）`;
-      this.toastSubText = 'もちものタブからいつでも食べたり飲んだりできます';
-      this.toastUntilMs = nowMs + 2800;
+      if (grantedBonusYen > 0) {
+        this.lastMessage = `🎉 せいかい＆お会計完了！（${summary.totalItemCount}点・合計 ${formatYen(summary.totalYen)}／🌟 けいさんボーナス +${formatYen(grantedBonusYen)} 還元！）`;
+        this.lastMessageTone = 'success';
+        this.toastMessage = `🎉 けいさんボーナス +${formatYen(grantedBonusYen)} 還元！（お会計 ${formatYen(summary.totalYen)}）`;
+        this.toastSubText = 'もちものタブからいつでも食べたり飲んだりできます';
+        this.toastUntilMs = nowMs + 3400;
+      } else {
+        this.lastMessage = `💴 お会計ありがとうございました！（${summary.totalItemCount}点・合計 ${formatYen(summary.totalYen)}）`;
+        this.lastMessageTone = 'success';
+        this.toastMessage = `💴 お会計完了（${summary.totalItemCount}点・${formatYen(summary.totalYen)}）`;
+        this.toastSubText = 'もちものタブからいつでも食べたり飲んだりできます';
+        this.toastUntilMs = nowMs + 2800;
+      }
 
       return {
         ok: true,
         paidYen: summary.totalYen,
+        bonusYen: grantedBonusYen,
         purchasedItemCount: summary.totalItemCount,
         walletBalance: wallet.getBalance(),
         message: this.lastMessage,
