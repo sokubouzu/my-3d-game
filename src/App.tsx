@@ -19,6 +19,10 @@ import { DialogueModal } from './ui/DialogueModal';
 import { HomeGarageModal } from './ui/HomeGarageModal';
 import { HowToPlayModal } from './ui/HowToPlayModal';
 import { KonbiniShopModal } from './ui/KonbiniShopModal';
+import type {
+  PaymentPracticeCompletionPayload,
+  PaymentPracticeSeKind,
+} from './ui/paymentPractice';
 import { MissionLoopModal } from './ui/MissionLoopModal';
 import { Minimap, type MinimapSnapshot } from './ui/Minimap';
 import { PauseMenuModal } from './ui/PauseMenuModal';
@@ -529,8 +533,29 @@ export function App() {
     engineRef.current?.removeKonbiniBasketItem(itemId);
   }, []);
   const handleCheckoutKonbiniBasket = useCallback(() => {
-    engineRef.current?.checkoutKonbiniBasket();
+    engineRef.current?.checkoutKonbiniBasket({ mode: 'standard' });
   }, []);
+  const handleCheckoutKonbiniWithPractice = useCallback(
+    (payload: PaymentPracticeCompletionPayload) => {
+      engineRef.current?.checkoutKonbiniBasket({
+        mode: 'math_practice',
+        tenderYen: payload.tenderYen,
+        practiceBonusYen: payload.bonusYen,
+        practiceChallengeKind: payload.challengeKind,
+      });
+    },
+    [],
+  );
+  const handleTogglePaymentPracticeMode = useCallback((enabled: boolean) => {
+    engineRef.current?.playPaymentPracticeSe('tap');
+    engineRef.current?.updateSettings({ paymentPracticeMode: enabled });
+  }, []);
+  const handlePlayPaymentPracticeSe = useCallback(
+    (kind: PaymentPracticeSeKind) => {
+      engineRef.current?.playPaymentPracticeSe(kind);
+    },
+    [],
+  );
   const handleUseKonbiniItem = useCallback((itemId: string) => {
     engineRef.current?.useKonbiniItem(itemId);
   }, []);
@@ -1704,14 +1729,18 @@ export function App() {
           onClose={handleCloseAtmModal}
         />
       )}
-      {/* 5-KONBINI2 / 5-KONBINI3a: 北通りコンビニ 棚選択・レジ精算＆もちもの操作モーダル */}
+      {/* 5-KONBINI2 / 5-KONBINI3a / 5-KONBINI3b: 北通りコンビニ 棚選択・レジ精算（けいさんモード対応）＆もちもの操作モーダル */}
       {showGameplayHud && (
         <KonbiniShopModal
           shop={konbiniShop}
           walletBalance={status.wallet.balance}
+          paymentPracticeMode={status.settings.paymentPracticeMode}
+          onTogglePaymentPracticeMode={handleTogglePaymentPracticeMode}
           onAddToBasket={handleAddKonbiniBasketItem}
           onRemoveFromBasket={handleRemoveKonbiniBasketItem}
           onCheckout={handleCheckoutKonbiniBasket}
+          onCheckoutWithPractice={handleCheckoutKonbiniWithPractice}
+          onPlayPracticeSe={handlePlayPaymentPracticeSe}
           onUse={handleUseKonbiniItem}
           onClose={handleCloseKonbiniShopModal}
         />
@@ -1759,7 +1788,7 @@ export function App() {
         onClose={handleCloseSubModal}
       />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-KONBINI3a
+        BUILD: 5-KONBINI3b
       </div>
     </div>
   );

@@ -1973,9 +1973,11 @@ export class SoundManager {
    * - purchase: バーコードスキャン音（ピッ）＋軽やかなレジベル音（チーン）
    * - error: 残高不足・操作不可の低い2音ブザー
    * - tap: 軽い操作タップ音
+   * - correct: けいさんモード正解時の明るいピンポン和音（PHASE 5-KONBINI3b）
+   * - hint: けいさんモード不正解時のやさしい促し音（PHASE 5-KONBINI3b）
    */
   public playKonbiniRegisterSe(
-    kind: 'purchase' | 'error' | 'tap' = 'purchase',
+    kind: 'purchase' | 'error' | 'tap' | 'correct' | 'hint' = 'purchase',
   ): boolean {
     if (
       !this.ctx ||
@@ -2038,10 +2040,21 @@ export class SoundManager {
     const notes =
       kind === 'tap'
         ? [{ start: 0, freq: 1174.66, dur: 0.05, gain: 0.13 }]
-        : [
-            { start: 0, freq: 329.63, dur: 0.085, gain: 0.15 },
-            { start: 0.09, freq: 246.94, dur: 0.13, gain: 0.15 },
-          ];
+        : kind === 'correct'
+          ? [
+              { start: 0, freq: 880.0, dur: 0.09, gain: 0.15 },
+              { start: 0.085, freq: 1174.66, dur: 0.11, gain: 0.16 },
+              { start: 0.175, freq: 1567.98, dur: 0.2, gain: 0.17 },
+            ]
+          : kind === 'hint'
+            ? [
+                { start: 0, freq: 523.25, dur: 0.08, gain: 0.11 },
+                { start: 0.085, freq: 440.0, dur: 0.11, gain: 0.1 },
+              ]
+            : [
+                { start: 0, freq: 329.63, dur: 0.085, gain: 0.15 },
+                { start: 0.09, freq: 246.94, dur: 0.13, gain: 0.15 },
+              ];
     for (let i = 0; i < notes.length; i += 1) {
       const n = notes[i];
       const t0 = now + n.start;

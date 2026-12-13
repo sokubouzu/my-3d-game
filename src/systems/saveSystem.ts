@@ -90,6 +90,8 @@ export interface GameSaveDataV1 {
   bank?: BankSaveRecord;
   /** PHASE 5-KONBINI2: 後方互換のコンビニ所持アイテム数マップ */
   inventory?: KonbiniInventorySaveRecord;
+  /** PHASE 5-KONBINI3b: 後方互換の「けいさんモード（お金の計算練習）」ON/OFF設定 */
+  paymentPracticeEnabled?: boolean;
 }
 
 const VALID_TIME_MODES = new Set<string>(['morning', 'day', 'sunset', 'night']);
@@ -526,6 +528,10 @@ export function sanitizeSaveData(
   const npcRelations = sanitizeNpcRelations(obj.npcRelations);
   const bank = sanitizeBankRecord(obj.bank);
   const inventory = sanitizeInventoryRecord(obj.inventory);
+  const paymentPracticeEnabled =
+    typeof obj.paymentPracticeEnabled === 'boolean'
+      ? obj.paymentPracticeEnabled
+      : undefined;
 
   return {
     version: GAME_SAVE_VERSION,
@@ -542,6 +548,7 @@ export function sanitizeSaveData(
     npcRelations,
     bank,
     inventory,
+    ...(paymentPracticeEnabled !== undefined ? { paymentPracticeEnabled } : {}),
   };
 }
 

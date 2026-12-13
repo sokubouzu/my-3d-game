@@ -5838,3 +5838,584 @@ body,
     grid-template-columns: 1fr;
   }
 }
+
+/* ============================================================================
+ * PHASE 5-KONBINI3b: けいさんモード（お金の計算練習）共通UIスタイル
+ * （コンビニレジ・将来の駅券売機共通／iPad横画面・タッチ44px以上最適化）
+ * ============================================================================ */
+
+.konbini-modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.konbini-practice-toggle-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 2px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+
+.konbini-practice-toggle-btn:active {
+  transform: scale(0.97);
+}
+
+.konbini-practice-toggle-btn.is-on {
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+  border-color: #1d4ed8;
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.28);
+}
+
+.pay-practice-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pay-practice-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pay-practice-mode-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pay-practice-mode-pill {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.pay-practice-mode-pill.is-active {
+  background: #eff6ff;
+  border-color: #2563eb;
+  color: #1d4ed8;
+}
+
+.pay-practice-input-toggle {
+  display: inline-flex;
+  border-radius: 10px;
+  border: 1.5px solid #cbd5e1;
+  overflow: hidden;
+  background: #f1f5f9;
+}
+
+.pay-practice-input-btn {
+  min-height: 44px;
+  padding: 0 12px;
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.pay-practice-input-btn.is-active {
+  background: #0f172a;
+  color: #ffffff;
+}
+
+.pay-practice-receipt {
+  border-radius: 12px;
+  border: 1.5px solid #e2e8f0;
+  background: #f8fafc;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pay-practice-receipt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 112px;
+  overflow-y: auto;
+}
+
+.pay-practice-receipt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.pay-practice-receipt-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pay-practice-receipt-icon {
+  font-size: 16px;
+}
+
+.pay-practice-receipt-name {
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.pay-practice-receipt-unit {
+  font-size: 12px;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+
+.pay-practice-receipt-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pay-practice-receipt-sub {
+  font-weight: 800;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+
+.pay-practice-remove-btn {
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.pay-practice-receipt-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px dashed #cbd5e1;
+  font-size: 13px;
+  color: #334155;
+}
+
+.pay-practice-bonus-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.pay-practice-challenge-box {
+  border-radius: 14px;
+  border: 2px solid #bfdbfe;
+  background: linear-gradient(180deg, #eff6ff 0%, #ffffff 100%);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pay-practice-question-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pay-practice-question-title {
+  font-size: 17px;
+  font-weight: 900;
+  color: #1e3a8a;
+  line-height: 1.3;
+}
+
+.pay-practice-question-sub {
+  font-size: 13px;
+  font-weight: 700;
+  color: #475569;
+}
+
+.pay-practice-hint-banner {
+  border-radius: 10px;
+  border: 1.5px solid #f59e0b;
+  background: #fffbeb;
+  color: #92400e;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.45;
+}
+
+.pay-practice-choices-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.pay-practice-choice-btn {
+  min-height: 54px;
+  border-radius: 12px;
+  border: 2px solid #93c5fd;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 20px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 2px 6px rgba(30, 58, 138, 0.08);
+  transition: transform 0.1s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.pay-practice-choice-btn:active {
+  transform: scale(0.97);
+  background: #dbeafe;
+  border-color: #2563eb;
+}
+
+.pay-practice-choice-btn.is-tried-wrong {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #94a3b8;
+  text-decoration: line-through;
+}
+
+.pay-practice-keypad-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pay-practice-keypad-display {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 2px solid #cbd5e1;
+  background: #ffffff;
+}
+
+.pay-practice-keypad-prefix {
+  font-size: 13px;
+  font-weight: 800;
+  color: #64748b;
+}
+
+.pay-practice-keypad-value {
+  font-size: 22px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: #0f172a;
+}
+
+.pay-practice-keypad-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pay-practice-key-btn {
+  min-height: 48px;
+  border-radius: 10px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 20px;
+  font-weight: 900;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.pay-practice-key-btn:active {
+  background: #e2e8f0;
+  transform: scale(0.97);
+}
+
+.pay-practice-key-btn.is-util {
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 16px;
+}
+
+.pay-practice-coin-area {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pay-practice-tray-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+}
+
+.pay-practice-tray-amount {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.pay-practice-tray-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: #64748b;
+}
+
+.pay-practice-tray-value {
+  font-size: 22px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: #0f172a;
+}
+
+.pay-practice-tray-diff {
+  font-size: 13px;
+  font-weight: 900;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pay-practice-tray-diff.is-exact {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.pay-practice-tray-diff.is-under {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.pay-practice-tray-diff.is-over {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.pay-practice-money-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.pay-practice-money-btn {
+  position: relative;
+  min-height: 54px;
+  padding: 4px;
+  border-radius: 12px;
+  border: 2px solid #cbd5e1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-weight: 900;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.1s ease;
+}
+
+.pay-practice-money-btn:active {
+  transform: scale(0.95);
+}
+
+.pay-practice-money-face {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.pay-practice-money-count {
+  font-size: 11px;
+  font-weight: 900;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  color: #ffffff;
+}
+
+.pay-practice-money-btn.is-coin-1 {
+  background: linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%);
+  border-color: #94a3b8;
+  color: #334155;
+}
+
+.pay-practice-money-btn.is-coin-5 {
+  background: linear-gradient(135deg, #fef08a 0%, #eab308 100%);
+  border-color: #ca8a04;
+  color: #713f12;
+}
+
+.pay-practice-money-btn.is-coin-10 {
+  background: linear-gradient(135deg, #fed7aa 0%, #c2410c 100%);
+  border-color: #9a3412;
+  color: #ffffff;
+}
+
+.pay-practice-money-btn.is-coin-50 {
+  background: linear-gradient(135deg, #f1f5f9 0%, #cbd5e1 100%);
+  border-color: #64748b;
+  color: #0f172a;
+}
+
+.pay-practice-money-btn.is-coin-100 {
+  background: linear-gradient(135deg, #e2e8f0 0%, #cbd5e1 100%);
+  border-color: #475569;
+  color: #0f172a;
+}
+
+.pay-practice-money-btn.is-coin-500 {
+  background: linear-gradient(135deg, #fde68a 0%, #d97706 100%);
+  border-color: #b45309;
+  color: #ffffff;
+}
+
+.pay-practice-money-btn.is-bill-1000 {
+  background: linear-gradient(135deg, #dbeafe 0%, #60a5fa 100%);
+  border-color: #1d4ed8;
+  color: #1e3a8a;
+}
+
+.pay-practice-coin-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pay-practice-util-btn {
+  min-height: 46px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.pay-practice-util-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pay-practice-submit-btn {
+  flex: 1 1 160px;
+  min-height: 48px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 2px solid #2563eb;
+  background: #3b82f6;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 900;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.pay-practice-submit-btn.is-ready {
+  background: linear-gradient(135deg, #16a34a 0%, #15803d 100%);
+  border-color: #15803d;
+}
+
+.pay-practice-submit-btn:disabled {
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+  color: #64748b;
+  cursor: not-allowed;
+}
+
+.pay-practice-celebration {
+  border-radius: 14px;
+  border: 2px solid #22c55e;
+  background: linear-gradient(180deg, #f0fdf4 0%, #dcfce7 100%);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.pay-practice-celebration-title {
+  font-size: 20px;
+  font-weight: 900;
+  color: #15803d;
+}
+
+.pay-practice-celebration-sub {
+  font-size: 14px;
+  font-weight: 800;
+  color: #166534;
+  line-height: 1.45;
+}
+
+.pay-practice-complete-btn {
+  width: 100%;
+  max-width: 420px;
+  min-height: 52px;
+  padding: 0 18px;
+  border-radius: 12px;
+  border: none;
+  background: linear-gradient(135deg, #ea580c 0%, #d97706 100%);
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 900;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 4px 12px rgba(234, 88, 12, 0.3);
+}
+
+.pay-practice-complete-btn:disabled {
+  background: #cbd5e1;
+  color: #64748b;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+@media (max-width: 720px) {
+  .pay-practice-money-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

@@ -178,6 +178,52 @@ export function SettingsModal({
               })}
             </div>
           </section>
+
+          {/* 4. PHASE 5-KONBINI3b: けいさんモード（お金の計算練習） */}
+          <section
+            className="ui1-setting-group"
+            aria-label="けいさんモード（お金の計算練習）"
+          >
+            <div className="ui1-setting-label-row">
+              <span className="ui1-setting-label">
+                🧮 けいさんモード（レジ計算練習）
+              </span>
+              <span className="ui1-setting-value-badge">
+                {settings.paymentPracticeMode ? 'ON' : 'OFF'}
+              </span>
+            </div>
+            <div
+              className="ui1-segment-row"
+              role="radiogroup"
+              aria-label="けいさんモードの切り替え"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!settings.paymentPracticeMode}
+                className={`ui1-segment-btn${
+                  !settings.paymentPracticeMode ? ' is-active' : ''
+                }`}
+                onClick={() => onUpdateSettings({ paymentPracticeMode: false })}
+              >
+                <span>OFF（通常レジ）</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={settings.paymentPracticeMode}
+                className={`ui1-segment-btn${
+                  settings.paymentPracticeMode ? ' is-active' : ''
+                }`}
+                onClick={() => onUpdateSettings({ paymentPracticeMode: true })}
+              >
+                <span>ON（計算＆お金払い）</span>
+              </button>
+            </div>
+            <p className="ui1-setting-desc">
+              ONにするとコンビニレジで合計・おつりクイズや硬貨・お札の支払い練習ができ、正解でボーナス還元がもらえます（レジ画面でも切替可）。
+            </p>
+          </section>
         </div>
 
         <div className="ui1-modal-footer">

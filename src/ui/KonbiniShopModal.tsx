@@ -1,8 +1,10 @@
 import {
   useEffect,
+  useMemo,
   useState,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type TouchEvent as ReactTouchEvent,
 } from 'react';
 import {
   KONBINI_BASKET_MAX_PER_ITEM,
@@ -16,6 +18,13 @@ import {
   type KonbiniCheckoutSummary,
   type KonbiniShopStatusSnapshot,
 } from '../gameplay';
+import {
+  PaymentPracticePanel,
+  type PaymentPracticeChallengeKind,
+  type PaymentPracticeCompletionPayload,
+  type PaymentPracticeLineItem,
+  type PaymentPracticeSeKind,
+} from './paymentPractice';
 
 /**
  * PHASE 5-KONBINI3b（お金の計算練習モード）を疎結合に差し込むためのレジ精算パネル描画コンテキスト。
@@ -29,12 +38,20 @@ export interface KonbiniRegisterCheckoutRenderContext {
 export interface KonbiniShopModalProps {
   shop: KonbiniShopStatusSnapshot;
   walletBalance: number;
+  /** PHASE 5-KONBINI3b: けいさんモード（お金の計算練習）ON/OFF */
+  paymentPracticeMode?: boolean;
+  /** PHASE 5-KONBINI3b: レジ画面からのワンタップ ON/OFF 切替コールバック */
+  onTogglePaymentPracticeMode?: (enabled: boolean) => void;
   onAddToBasket: (itemId: string) => void;
   onRemoveFromBasket: (itemId: string) => void;
   onCheckout: () => void;
+  /** PHASE 5-KONBINI3b: 計算練習正解後のボーナス付き精算コールバック */
+  onCheckoutWithPractice?: (payload: PaymentPracticeCompletionPayload) => void;
+  /** PHASE 5-KONBINI3b: 計算練習UI用の軽量単発SEコールバック */
+  onPlayPracticeSe?: (kind: PaymentPracticeSeKind) => void;
   onUse: (itemId: string) => void;
   onClose: () => void;
-  /** 次フェーズ 5-KONBINI3b 用：レジ精算エリアを差し替え可能な拡張スロット */
+  /** 拡張スロット：レジ精算エリアを差し替え可能 */
   renderCheckoutBody?: (
     ctx: KonbiniRegisterCheckoutRenderContext,
   ) => ReactNode;
@@ -71,24 +88,31 @@ function buildModalCheckoutSummary(
 }
 
 /**
- * PHASE 5-KONBINI2 / 5-KONBINI3a: iPad・スマホ横画面優先・日本語コンビニ棚選択／レジ精算＆もちものモーダル。
+ * PHASE 5-KONBINI2 / 5-KONBINI3a / 5-KONBINI3b: iPad・スマホ横画面優先・日本語コンビニ棚選択／レジ精算＆もちものモーダル。
  * - 棚モード（`modalMode === 'shelf'`）: 冷蔵ケース／食品棚／ホット＆コーヒーの各棚商品を表示し、
  *   手持ち現金・カゴ合計・残り予定残金（不足時は赤表示）を確認しながらカゴへ出し入れ可能。
  * - レジモード（`modalMode === 'register'`）: カゴあり時は「レジ精算」タブ、空時は「もちもの・使う」タブを初期表示。
- *   次フェーズ `5-KONBINI3b`（お金の計算練習モード）は `renderCheckoutBody` 経由で疎結合に差し込み可能。
- * - ポインタ伝播を完全に遮断し、背面の仮想スティック・視点スワイプとの競合を防止する。
+ *   「けいさんモード（ON/OFF）」をワンタップ切替でき、ON時は共通モジュール `PaymentPracticePanel` で
+ *   合計・お釣りクイズや硬貨・お札支払い練習＋正解ボーナス還元を体験できる。OFF時は従来の即時購入を維持。
+ * - ポインタ・タッチ伝播を完全に遮断し、背面の仮想スティック・視点スワイプとの競合を防止する。
  */
 export function KonbiniShopModal({
   shop,
   walletBalance,
+  paymentPracticeMode = false,
+  onTogglePaymentPracticeMode,
   onAddToBasket,
   onRemoveFromBasket,
   onCheckout,
+  onCheckoutWithPractice,
+  onPlayPracticeSe,
   onUse,
   onClose,
   renderCheckoutBody,
 }: KonbiniShopModalProps) {
   const [registerTab, setRegisterTab] = useState<'checkout' | 'bag'>('checkout');
+  const [activePracticeKind, setActivePracticeKind] =
+    useState<PaymentPracticeChallengeKind | null>(null);
 
   // レジモーダルを開いた瞬間、カゴに商品があれば精算タブ、空ならもちものタブを初期選択
   useEffect(() => {
@@ -97,13 +121,33 @@ export function KonbiniShopModal({
     }
   }, [shop.modalOpen, shop.modalMode]);
 
+  const summary = useMemo(
+    () => buildModalCheckoutSummary(shop, walletBalance),
+    [shop, walletBalance],
+  );
+
+  const practiceItems: readonly PaymentPracticeLineItem[] = useMemo(
+    () =>
+      summary.lines.map((line) => ({
+        id: line.item.id,
+        name: line.item.name,
+        icon: line.item.icon,
+        unitPriceYen: line.item.priceYen,
+        quantity: line.quantity,
+        subtotalYen: line.subtotalYen,
+      })),
+    [summary.lines],
+  );
+
   if (!shop.modalOpen || shop.modalMode === 'closed') return null;
 
   const stopProp = (e: ReactPointerEvent<HTMLElement>) => {
     e.stopPropagation();
   };
+  const stopTouch = (e: ReactTouchEvent<HTMLElement>) => {
+    e.stopPropagation();
+  };
 
-  const summary = buildModalCheckoutSummary(shop, walletBalance);
   const ownedItems = KONBINI_SHOP_ITEMS.filter(
     (item) => (shop.items[item.id] ?? 0) > 0,
   );
@@ -117,6 +161,13 @@ export function KonbiniShopModal({
     : [];
 
   const isBudgetOver = summary.shortfallYen > 0;
+  const hideSummaryTotalForQuiz =
+    !isShelfMode &&
+    registerTab === 'checkout' &&
+    paymentPracticeMode &&
+    activePracticeKind === 'total_quiz' &&
+    summary.canAfford;
+
   const modalTitle = isShelfMode
     ? `${activeShelfZone?.icon ?? '🧺'} ${activeShelfZone?.name ?? '店内陳列棚'}`
     : '北通りコンビニ レジ';
@@ -128,13 +179,18 @@ export function KonbiniShopModal({
       aria-modal="true"
       aria-label={modalTitle}
       onPointerDown={stopProp}
+      onTouchStart={stopTouch}
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
         }
       }}
     >
-      <div className="konbini-modal-card" onPointerDown={stopProp}>
+      <div
+        className="konbini-modal-card"
+        onPointerDown={stopProp}
+        onTouchStart={stopTouch}
+      >
         <header className="konbini-modal-header">
           <div className="konbini-modal-title-group">
             <span className="konbini-modal-badge">
@@ -142,14 +198,30 @@ export function KonbiniShopModal({
             </span>
             <h2 className="konbini-modal-title">{modalTitle}</h2>
           </div>
-          <button
-            type="button"
-            className="konbini-modal-close-btn"
-            onClick={onClose}
-            aria-label={`${modalTitle}を閉じる`}
-          >
-            閉じる
-          </button>
+          <div className="konbini-modal-header-actions">
+            {!isShelfMode && onTogglePaymentPracticeMode && (
+              <button
+                type="button"
+                className={`konbini-practice-toggle-btn${
+                  paymentPracticeMode ? ' is-on' : ''
+                }`}
+                aria-pressed={paymentPracticeMode}
+                onClick={() =>
+                  onTogglePaymentPracticeMode(!paymentPracticeMode)
+                }
+              >
+                🧮 けいさんモード: {paymentPracticeMode ? 'ON' : 'OFF'}
+              </button>
+            )}
+            <button
+              type="button"
+              className="konbini-modal-close-btn"
+              onClick={onClose}
+              aria-label={`${modalTitle}を閉じる`}
+            >
+              閉じる
+            </button>
+          </div>
         </header>
 
         {/* 手持ち現金・カゴ合計・残り予定残金（赤系オーバー警告含む） */}
@@ -165,7 +237,9 @@ export function KonbiniShopModal({
               🧺 カゴ合計（{summary.totalItemCount}点）
             </span>
             <span className="konbini-summary-value">
-              {formatYen(summary.totalYen)}
+              {hideSummaryTotalForQuiz
+                ? '？？？円'
+                : formatYen(summary.totalYen)}
             </span>
           </div>
           <div
@@ -179,7 +253,9 @@ export function KonbiniShopModal({
             <span className="konbini-summary-value">
               {isBudgetOver
                 ? `残金が ${formatYen(summary.shortfallYen)} 足りません`
-                : formatYen(summary.remainingAfterYen)}
+                : hideSummaryTotalForQuiz
+                  ? '計算してみよう！'
+                  : formatYen(summary.remainingAfterYen)}
             </span>
           </div>
           {boostSecCeil > 0 && (
@@ -319,6 +395,28 @@ export function KonbiniShopModal({
                   onRemoveFromBasket,
                   onCheckout,
                 })
+              ) : paymentPracticeMode ? (
+                <PaymentPracticePanel
+                  contextLabel="コンビニレジ"
+                  items={practiceItems}
+                  totalYen={summary.totalYen}
+                  totalItemCount={summary.totalItemCount}
+                  walletBalance={summary.walletBalance}
+                  canAfford={summary.canAfford}
+                  shortfallYen={summary.shortfallYen}
+                  shortfallHelpText="店内のATMで引き出すか、カゴから商品を減らしてください。"
+                  emptyMessage="店内の棚（冷蔵ケース・食品棚・ホットコーナー）から商品を選んでカゴに入れてレジへお持ちください。"
+                  onRemoveItem={onRemoveFromBasket}
+                  onCompleteCheckout={(payload) => {
+                    if (onCheckoutWithPractice) {
+                      onCheckoutWithPractice(payload);
+                    } else {
+                      onCheckout();
+                    }
+                  }}
+                  onPlaySe={onPlayPracticeSe}
+                  onChallengeKindChange={setActivePracticeKind}
+                />
               ) : (
                 <section
                   className="konbini-checkout-pane"
