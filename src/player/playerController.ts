@@ -55,6 +55,14 @@ const CROSS_FADE_DURATION = 0.22;
 const COYOTE_TIME = 0.12; // 秒: 接地判定の微小な猶予時間
 const STEP_OFFSET = 0.36; // m: 歩道縁石(0.12〜0.20m)および住宅外階段スロープの下り走行を接地維持のまま滑らかに吸収する最大高さ
 
+// FIX-BENCH-HEAD: ベンチ着座時の首・頭ボーンの安全な角度制限（正面基準：左右 ±45°、上下 ±20° 以内）
+const BENCH_HEAD_MAX_YAW_RAD = THREE.MathUtils.degToRad(45);
+const BENCH_HEAD_MAX_PITCH_RAD = THREE.MathUtils.degToRad(20);
+const BENCH_HEAD_MAX_ROLL_RAD = THREE.MathUtils.degToRad(10);
+const BENCH_HEAD_LOOK_YAW_AMP = THREE.MathUtils.degToRad(14);
+const BENCH_HEAD_LOOK_PITCH_AMP = THREE.MathUtils.degToRad(3.5);
+const BENCH_HEAD_RAMP_SEC = 0.35;
+
 /**
  * 1-C: 徒歩移動・加減速・Idle/Walk/Run/Jump スムーズ切替・基本地面衝突を管理する独立モジュール。
  */
@@ -119,6 +127,11 @@ export class PlayerController {
   // PHASE 5-F2: 自販機ドリンクバフ倍率 & ベンチ休憩着座経過時間
   private speedMultiplier = 1.0;
   private benchSitTimeSec = 0;
+  // FIX-BENCH-HEAD: ベンチ着座時の首・頭ボーン正面基準レスト回転＆絶対姿勢適用スクラッチ（ゼロアロケーション）
+  private readonly benchNeckRestQuat = new THREE.Quaternion();
+  private readonly benchHeadRestQuat = new THREE.Quaternion();
+  private readonly benchLookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly benchLookQuat = new THREE.Quaternion();
 
   constructor(
     player: LoadedPlayerModel,
@@ -139,6 +152,17 @@ export class PlayerController {
     this.escortLeftForeArm = bones.find('LeftForeArm');
     this.escortRightArm = bones.find('RightArm');
     this.escortRightForeArm = bones.find('RightForeArm');
+
+    // FIX-BENCH-HEAD: アニメーション未再生の正面レスト回転を凍結参照し、ベンチ着座時の累積回転を根絶
+    const neckRest = this.player.restSnapshot.bones.get('neck');
+    if (neckRest) {
+      this.benchNeckRestQuat.copy(neckRest.restLocalQ).normalize();
+    }
+    const headRest = this.player.restSnapshot.bones.get('head');
+    if (headRest) {
+      this.benchHeadRestQuat.copy(headRest.restLocalQ).normalize();
+    }
+
     this.bicyclePose = new BicycleRiderPoseController(this.player.model);
     this.playgroundPose = new PlaygroundPoseController(this.player.model);
 
@@ -324,6 +348,8 @@ export class PlayerController {
   public teleportTo(x: number, y: number, z: number, yaw?: number): void {
     this.bicyclePose.reset();
     this.playgroundPose.reset();
+    this.benchSitTimeSec = 0;
+    this.resetBenchHeadPose();
     this.player.root.position.set(x, y, z);
     this.player.root.scale.set(1, 1, 1);
     this.player.root.rotation.order = 'XYZ';
@@ -345,7 +371,7 @@ export class PlayerController {
     if (this.activeAction) {
       this.activeAction.timeScale = 1.0;
     }
-    // 降車・ワープ直後の同一フレームで全83ボーンへ正規 Idle 姿勢を即時反映
+    // 降車・ワープ・ベンチ起立直後の同一フレームで全83ボーンへ正規 Idle 姿勢を即時反映
     this.player.mixer.update(0);
     this.player.root.updateMatrixWorld(true);
   }
@@ -439,10 +465,13 @@ export class PlayerController {
     this.speedMultiplier = Math.max(0.5, Math.min(1.6, mult));
   }
 
-  /** PHASE 5-F2: 公園・駅前広場のベンチへ着座する（Mixamo Sitting クリップを着座後半からスムーズ再生） */
+  /** PHASE 5-F2 / FIX-BENCH-HEAD: 公園・駅前広場のベンチへ着座する（Mixamo Sitting クリップを着座後半からスムーズ再生） */
   public enterBenchSit(x: number, y: number, z: number, yaw: number): void {
+    this.bicyclePose.reset();
+    this.playgroundPose.reset();
     this.yaw = normalizeAngle(yaw);
     this.player.root.position.set(x, y, z);
+    this.player.root.rotation.order = 'XYZ';
     this.player.root.rotation.set(0, this.yaw, 0);
     this.player.root.visible = true;
     this.velocity.set(0, 0, 0);
@@ -463,21 +492,83 @@ export class PlayerController {
       this.activeAction.time = 1.65;
       this.activeAction.timeScale = 1.65;
     }
+    // 着座直後の1フレーム目から首・頭ボーンを正面基準の安全な範囲へ確定
+    this.player.mixer.update(0);
+    this.applyBenchHeadPose(0);
   }
 
-  /** PHASE 5-F2: ベンチ着座中のアニメーション更新＋穏やかな周囲見回し（ゼロアロケーション） */
+  /**
+   * PHASE 5-F2 / FIX-BENCH-HEAD: ベンチ着座中のアニメーション更新＋正面基準クランプ付き穏やかな周囲見回し（ゼロアロケーション）。
+   * - `Sitting` クリップは LoopOnce + clampWhenFinished で終端到達後に停止するため、
+   *   前フレームのボーン回転へ `multiply` を累積させると首が垂れて 360° 回転し続ける。
+   * - 不変の正面レスト回転（`benchNeckRestQuat` / `benchHeadRestQuat`）から毎フレーム絶対角を算出・クランプして上書きすることで根治する。
+   */
   public updateBenchSit(dt: number): void {
     const clampedDt = Math.min(Math.max(dt, 0), 0.05);
     this.benchSitTimeSec += clampedDt;
     this.player.mixer.update(clampedDt);
+    this.applyBenchHeadPose(this.benchSitTimeSec);
+  }
+
+  /** FIX-BENCH-HEAD: ベンチ着座時の首・頭ボーンを正面レスト基準の絶対回転へ安全クランプ適用（左右±45°・上下±20°以内） */
+  private applyBenchHeadPose(elapsedSec: number): void {
+    if (!this.escortNeck && !this.escortHead) return;
+
+    const rampT = Math.min(1, Math.max(0, elapsedSec / BENCH_HEAD_RAMP_SEC));
+    const smoothRamp = rampT * rampT * (3 - 2 * rampT);
+
+    const clampedYaw = THREE.MathUtils.clamp(
+      Math.sin(elapsedSec * 0.42) * BENCH_HEAD_LOOK_YAW_AMP * smoothRamp,
+      -BENCH_HEAD_MAX_YAW_RAD,
+      BENCH_HEAD_MAX_YAW_RAD,
+    );
+    const clampedPitch = THREE.MathUtils.clamp(
+      Math.sin(elapsedSec * 0.28 + 0.8) * BENCH_HEAD_LOOK_PITCH_AMP * smoothRamp,
+      -BENCH_HEAD_MAX_PITCH_RAD,
+      BENCH_HEAD_MAX_PITCH_RAD,
+    );
+    const clampedRoll = THREE.MathUtils.clamp(
+      0,
+      -BENCH_HEAD_MAX_ROLL_RAD,
+      BENCH_HEAD_MAX_ROLL_RAD,
+    );
+
+    if (this.escortNeck) {
+      this.benchLookEuler.set(
+        clampedPitch * 0.35,
+        clampedYaw * 0.35,
+        clampedRoll * 0.35,
+        'YXZ',
+      );
+      this.benchLookQuat.setFromEuler(this.benchLookEuler);
+      this.escortNeck.quaternion
+        .copy(this.benchNeckRestQuat)
+        .multiply(this.benchLookQuat);
+    }
 
     if (this.escortHead) {
-      const lookYaw = Math.sin(this.benchSitTimeSec * 0.42) * 0.24;
-      const lookPitch = Math.sin(this.benchSitTimeSec * 0.28 + 0.8) * 0.06;
-      this.escortDeltaEuler.set(lookPitch, lookYaw, 0, 'YXZ');
-      this.escortDeltaQuat.setFromEuler(this.escortDeltaEuler);
-      this.escortHead.quaternion.multiply(this.escortDeltaQuat);
-      this.player.root.updateMatrixWorld(true);
+      this.benchLookEuler.set(
+        clampedPitch * 0.65,
+        clampedYaw * 0.65,
+        clampedRoll * 0.65,
+        'YXZ',
+      );
+      this.benchLookQuat.setFromEuler(this.benchLookEuler);
+      this.escortHead.quaternion
+        .copy(this.benchHeadRestQuat)
+        .multiply(this.benchLookQuat);
+    }
+
+    this.player.root.updateMatrixWorld(true);
+  }
+
+  /** FIX-BENCH-HEAD: ベンチ起立・ワープ時に首・頭ボーンを正面レスト姿勢へ確実に復元 */
+  private resetBenchHeadPose(): void {
+    if (this.escortNeck) {
+      this.escortNeck.quaternion.copy(this.benchNeckRestQuat);
+    }
+    if (this.escortHead) {
+      this.escortHead.quaternion.copy(this.benchHeadRestQuat);
     }
   }
 

@@ -1788,7 +1788,7 @@ export function App() {
         onClose={handleCloseSubModal}
       />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: 5-KONBINI3b
+        BUILD: FIX-BENCH-HEAD
       </div>
     </div>
   );
