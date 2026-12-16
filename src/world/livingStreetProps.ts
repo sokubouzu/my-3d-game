@@ -1,14 +1,17 @@
 import * as THREE from 'three';
-import { CITY_METRICS } from './collisionWorld';
+import { CITY_METRICS, type CollisionWorld } from './collisionWorld';
 import { JAPANESE_CITY_PLACEMENTS } from './cityLayout';
 import type { PlacedAssetFootprint } from './cityBuilder';
 import type { PropAoAnchorSpecs } from './japaneseProps';
 import { mergeSimpleGeometries } from './infraGeometry';
 import { isSharedPbrTexture, type SharedPbrTexturePack } from './sharedPbrTextures';
+import type { PropImpactSystem } from './propImpactSystem';
 
 export interface LivingStreetPropsOptions {
   sharedPbr?: SharedPbrTexturePack;
   propAoAnchors?: PropAoAnchorSpecs;
+  collisionWorld?: CollisionWorld;
+  propImpactSystem?: PropImpactSystem;
 }
 
 export interface LivingStreetPropsStats {
@@ -299,7 +302,14 @@ export function buildLivingStreetProps(
   binInst.receiveShadow = true;
   binInst.frustumCulled = false;
 
-  const applyBinTransform = (idx: number, a: BinAnchor): void => {
+  const binColliderIds: string[] = [];
+  const collisionWorld = options?.collisionWorld;
+  const propImpactSystem = options?.propImpactSystem;
+
+  const applyBinTransform = (
+    idx: number,
+    a: BinAnchor,
+  ): { wx: number; wz: number } => {
     // ゴミ箱幅 0.42m（半幅 0.21m）を自販機側面から 3cm 隙間のみで密着配置
     // 前後オフセット +0.10m で自販機前面と面一に揃え、前面購入インタラクション＆歩道通行を完全維持
     const lx = a.sideSign * (a.halfMachineWidth + 0.24);
@@ -314,14 +324,51 @@ export function buildLivingStreetProps(
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     binInst.setMatrixAt(idx, dummy.matrix);
+    return { wx, wz };
   };
 
+  const binPositions: Array<{ wx: number; wz: number }> = [];
   for (let i = 0; i < binAnchors.length; i += 1) {
-    applyBinTransform(i, binAnchors[i]);
+    const a = binAnchors[i];
+    const pos = applyBinTransform(i, a);
+    binPositions.push(pos);
+    const colId = `living_bin_${i}`;
+    if (collisionWorld) {
+      collisionWorld.upsertCollider(
+        colId,
+        pos.wx,
+        pos.wz,
+        0.42,
+        0.36,
+        a.yaw,
+        a.baseY,
+        a.baseY + 0.88,
+        true,
+      );
+      binColliderIds.push(colId);
+    }
   }
   binInst.instanceMatrix.needsUpdate = true;
   ownedInsts.push(binInst);
   root.add(binInst);
+
+  if (propImpactSystem) {
+    for (let i = 0; i < binAnchors.length; i += 1) {
+      const a = binAnchors[i];
+      const pos = binPositions[i];
+      propImpactSystem.registerProp({
+        colliderId: `living_bin_${i}`,
+        category: 'bin',
+        tier: 'light',
+        kind: 'pole_fall',
+        pivotX: pos.wx,
+        pivotY: a.baseY,
+        pivotZ: pos.wz,
+        heightMeters: 0.88,
+        instancedParts: [{ mesh: binInst, index: i }],
+      });
+    }
+  }
 
   // =========================================================================
   // 3. さくら中央公園 遊歩道の石材見切り縁石（1 DC InstancedMesh / 既存石材共有PBR再利用）
@@ -429,8 +476,27 @@ export function buildLivingStreetProps(
       a.yaw = footprint.rotationY;
       a.baseY = footprint.groundY;
       a.halfMachineWidth = Math.min(1.45, Math.max(0.85, halfW));
-      applyBinTransform(binIdx, a);
+      const pos = applyBinTransform(binIdx, a);
       binInst.instanceMatrix.needsUpdate = true;
+
+      const colId = `living_bin_${binIdx}`;
+      collisionWorld?.upsertCollider(
+        colId,
+        pos.wx,
+        pos.wz,
+        0.42,
+        0.36,
+        a.yaw,
+        a.baseY,
+        a.baseY + 0.88,
+        true,
+      );
+      propImpactSystem?.updateInstancedPropBase(
+        colId,
+        pos.wx,
+        a.baseY,
+        pos.wz,
+      );
     }
   };
 
@@ -445,6 +511,12 @@ export function buildLivingStreetProps(
     syncAssetFootprint,
     getWettableMaterials: () => wettableMats,
     dispose: () => {
+      if (collisionWorld) {
+        for (const id of binColliderIds) {
+          collisionWorld.removeCollider(id);
+        }
+      }
+      binColliderIds.length = 0;
       scene.remove(root);
       for (const inst of ownedInsts) {
         inst.dispose();

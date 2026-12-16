@@ -6,6 +6,7 @@ import {
   samplePeriodicNoise,
   type SharedPbrTexturePack,
 } from './sharedPbrTextures';
+import type { PropImpactSystem } from './propImpactSystem';
 
 export type LotDistrictKind = 'residential' | 'commercial' | 'roadside_commercial';
 export type LotFenceStyle = 'block_fence' | 'hedge' | 'commercial_open' | 'existing_walls';
@@ -81,6 +82,7 @@ export interface CityLotRecord {
 export interface CityLotExteriorsOptions {
   sharedPbr?: SharedPbrTexturePack;
   asphaltMaterial?: THREE.MeshStandardMaterial;
+  propImpactSystem?: PropImpactSystem;
 }
 
 export interface CityLotExteriorsStats {
@@ -1516,6 +1518,16 @@ export function buildCityLotExteriors(
 
   // 日本式歩道ガードパイプ（商業・駅前端）
   const guardPipeMatrices: THREE.Matrix4[] = [];
+  const guardPipeBindings: Array<{
+    id: string;
+    x0: number;
+    z0: number;
+    x1: number;
+    z1: number;
+    baseY: number;
+    startIdx: number;
+    count: number;
+  }> = [];
   for (const run of PEDESTRIAN_GUARD_PIPES) {
     const dx = run.x1 - run.x0;
     const dz = run.z1 - run.z0;
@@ -1525,6 +1537,7 @@ export function buildCityLotExteriors(
     const cx = (run.x0 + run.x1) * 0.5;
     const cz = (run.z0 + run.z1) * 0.5;
 
+    const startIdx = guardPipeMatrices.length;
     const count = Math.max(1, Math.round(len / 2.0));
     const step = len / count;
     for (let k = 0; k < count; k += 1) {
@@ -1537,6 +1550,16 @@ export function buildCityLotExteriors(
     }
     // 歩道ガードパイプの薄い低め OBB (高さ 0.82m)
     addCollider(run.id, cx, cz, len, 0.22, yaw, run.baseY, run.baseY + 0.82);
+    guardPipeBindings.push({
+      id: run.id,
+      x0: run.x0,
+      z0: run.z0,
+      x1: run.x1,
+      z1: run.z1,
+      baseY: run.baseY,
+      startIdx,
+      count,
+    });
   }
 
   // 商業駐車場ポール
@@ -1614,7 +1637,13 @@ export function buildCityLotExteriors(
     gateLampMatrices,
     false,
   );
-  emitInstanced('LotExterior_GuardPipes', guardPipeGeo, guardPipeMat, guardPipeMatrices, true);
+  const guardPipeInst = emitInstanced(
+    'LotExterior_GuardPipes',
+    guardPipeGeo,
+    guardPipeMat,
+    guardPipeMatrices,
+    true,
+  );
 
   // 駐車場系 (最大 3 DC — 白線・車止めは非衝突)
   const wheelStopGeo = trackGeo(createWheelStopGeometry());
@@ -1622,7 +1651,57 @@ export function buildCityLotExteriors(
 
   emitInstanced('LotParking_WhiteLines', unitQuadGeo, parkingLineMat, lineMatrices, true);
   emitInstanced('LotParking_WheelStops', wheelStopGeo, wheelStopMat, wheelStopMatrices, true);
-  emitInstanced('LotParking_Poles', parkingPoleGeo, parkingPoleMat, parkingPoleMatrices, true);
+  const parkingPoleInst = emitInstanced(
+    'LotParking_Poles',
+    parkingPoleGeo,
+    parkingPoleMat,
+    parkingPoleMatrices,
+    true,
+  );
+
+  if (options.propImpactSystem) {
+    const impactSys = options.propImpactSystem;
+    if (guardPipeInst) {
+      for (let i = 0; i < guardPipeBindings.length; i += 1) {
+        const b = guardPipeBindings[i];
+        const parts: Array<{ mesh: THREE.InstancedMesh; index: number }> = [];
+        for (let k = 0; k < b.count; k += 1) {
+          parts.push({ mesh: guardPipeInst, index: b.startIdx + k });
+        }
+        impactSys.registerProp({
+          colliderId: b.id,
+          category: 'guardrail',
+          tier: 'medium',
+          kind: 'rail_fold',
+          pivotX: (b.x0 + b.x1) * 0.5,
+          pivotY: b.baseY,
+          pivotZ: (b.z0 + b.z1) * 0.5,
+          heightMeters: 0.82,
+          maxTiltRad: 1.38,
+          clearanceRadius: 2.3,
+          railStart: { x: b.x0, z: b.z0 },
+          railEnd: { x: b.x1, z: b.z1 },
+          instancedParts: parts,
+        });
+      }
+    }
+    if (parkingPoleInst) {
+      for (let i = 0; i < COMMERCIAL_PARKING_POLES.length; i += 1) {
+        const p = COMMERCIAL_PARKING_POLES[i];
+        impactSys.registerProp({
+          colliderId: p.id,
+          category: 'bollard',
+          tier: 'light',
+          kind: 'pole_fall',
+          pivotX: p.x,
+          pivotY: p.baseY,
+          pivotZ: p.z,
+          heightMeters: 0.94,
+          instancedParts: [{ mesh: parkingPoleInst, index: i }],
+        });
+      }
+    }
+  }
 
   // 夜間門柱表札灯の連動
   const GATE_LAMP_WARM = new THREE.Color(0xffe1a8);

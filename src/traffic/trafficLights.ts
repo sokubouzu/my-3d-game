@@ -4,6 +4,7 @@ import {
   applySharedMetalPbr,
   mergeSimpleGeometries,
 } from '../world/infraGeometry';
+import type { PropImpactSystem } from '../world/propImpactSystem';
 import {
   isSharedPbrTexture,
   type SharedPbrTexturePack,
@@ -108,6 +109,7 @@ export class TrafficLightController {
     scene: THREE.Scene,
     collisionWorld: CollisionWorld,
     sharedPbr?: SharedPbrTexturePack,
+    propImpactSystem?: PropImpactSystem,
   ) {
     this.scene = scene;
     this.collisionWorld = collisionWorld;
@@ -150,7 +152,7 @@ export class TrafficLightController {
     this.haloMatYellow = makeHaloMat(LIT_YELLOW_COLOR);
     this.haloMatRed = makeHaloMat(LIT_RED_COLOR);
 
-    this.buildIntersectionPoles(sharedPbr);
+    this.buildIntersectionPoles(sharedPbr, propImpactSystem);
     this.scene.add(this.root);
 
     this.updateSignals(0);
@@ -343,7 +345,10 @@ export class TrafficLightController {
     };
   }
 
-  private buildIntersectionPoles(sharedPbr?: SharedPbrTexturePack): void {
+  private buildIntersectionPoles(
+    sharedPbr?: SharedPbrTexturePack,
+    propImpactSystem?: PropImpactSystem,
+  ): void {
     // 共有マテリアル（5-G4c: 共有512px亜鉛メッキ鋼・塗装金属 PBR 適用）
     const poleMat = applySharedMetalPbr(
       new THREE.MeshStandardMaterial({
@@ -639,8 +644,28 @@ export class TrafficLightController {
     let pedHeadIdx = 0;
     let pedVisorIdx = 0;
 
+    const poleImpactRegistrations: Array<{
+      id: string;
+      x: number;
+      z: number;
+      isNS: boolean;
+      axisSlot: number;
+      poleIdx: number;
+      baseVehVisorIdx: number;
+      basePedHeadIdx: number;
+      basePedVisorIdx: number;
+      halos: {
+        green: THREE.Sprite[];
+        yellow: THREE.Sprite[];
+        red: THREE.Sprite[];
+      };
+    }> = [];
+
     for (let i = 0; i < poleCount; i += 1) {
       const spec = poleSpecs[i];
+      const baseVehVisorIdx = vehVisorIdx;
+      const basePedHeadIdx = pedHeadIdx;
+      const basePedVisorIdx = pedVisorIdx;
 
       mPole.makeTranslation(spec.x, baseY, spec.z);
       mRotY.makeRotationY(spec.yaw);
@@ -760,10 +785,72 @@ export class TrafficLightController {
         baseY + poleH,
       );
       this.poleColliderIds.push(spec.id);
+
+      if (propImpactSystem) {
+        poleImpactRegistrations.push({
+          id: spec.id,
+          x: spec.x,
+          z: spec.z,
+          isNS,
+          axisSlot,
+          poleIdx: i,
+          baseVehVisorIdx,
+          basePedHeadIdx,
+          basePedVisorIdx,
+          halos,
+        });
+      }
     }
 
     for (const inst of this.instancedMeshes) {
       inst.instanceMatrix.needsUpdate = true;
+    }
+
+    if (propImpactSystem) {
+      for (const reg of poleImpactRegistrations) {
+        const gInst = reg.isNS ? nsVehGreenInst : ewVehGreenInst;
+        const yInst = reg.isNS ? nsVehYellowInst : ewVehYellowInst;
+        const rInst = reg.isNS ? nsVehRedInst : ewVehRedInst;
+        propImpactSystem.registerProp({
+          colliderId: reg.id,
+          category: 'traffic_pole',
+          tier: 'heavy',
+          kind: 'pole_fall',
+          pivotX: reg.x,
+          pivotY: baseY,
+          pivotZ: reg.z,
+          heightMeters: poleH,
+          instancedParts: [
+            { mesh: poleInst, index: reg.poleIdx },
+            { mesh: ctrlBoxInst, index: reg.poleIdx },
+            { mesh: namePlateBackInst, index: reg.poleIdx },
+            { mesh: namePlateFaceInst, index: reg.poleIdx },
+            { mesh: vehHousingInst, index: reg.poleIdx },
+            { mesh: vehFaceInst, index: reg.poleIdx },
+            { mesh: vehVisorInst, index: reg.baseVehVisorIdx },
+            { mesh: vehVisorInst, index: reg.baseVehVisorIdx + 1 },
+            { mesh: vehVisorInst, index: reg.baseVehVisorIdx + 2 },
+            { mesh: gInst, index: reg.axisSlot },
+            { mesh: yInst, index: reg.axisSlot },
+            { mesh: rInst, index: reg.axisSlot },
+            { mesh: pedHousingInst, index: reg.basePedHeadIdx },
+            { mesh: pedHousingInst, index: reg.basePedHeadIdx + 1 },
+            { mesh: pedVisorInst, index: reg.basePedVisorIdx },
+            { mesh: pedVisorInst, index: reg.basePedVisorIdx + 1 },
+            { mesh: pedVisorInst, index: reg.basePedVisorIdx + 2 },
+            { mesh: pedVisorInst, index: reg.basePedVisorIdx + 3 },
+            { mesh: nsPedRedInst, index: reg.poleIdx },
+            { mesh: nsPedGreenInst, index: reg.poleIdx },
+            { mesh: ewPedRedInst, index: reg.poleIdx },
+            { mesh: ewPedGreenInst, index: reg.poleIdx },
+          ],
+          spriteParts: [
+            { sprite: reg.halos.green[reg.axisSlot], fadeWhenFallen: true },
+            { sprite: reg.halos.yellow[reg.axisSlot], fadeWhenFallen: true },
+            { sprite: reg.halos.red[reg.axisSlot], fadeWhenFallen: true },
+          ],
+        });
+      }
     }
   }
 

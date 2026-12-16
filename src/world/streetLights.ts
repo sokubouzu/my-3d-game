@@ -8,6 +8,7 @@ import {
   isSharedPbrTexture,
   type SharedPbrTexturePack,
 } from './sharedPbrTextures';
+import type { PropImpactSystem } from './propImpactSystem';
 
 export interface StreetLightPlacement {
   id: string;
@@ -209,6 +210,7 @@ export class StreetLightSystem {
   private readonly lampHeadX: Float32Array;
   private readonly lampHeadY: Float32Array;
   private readonly lampHeadZ: Float32Array;
+  private readonly lampFallen: Uint8Array;
   private readonly nearestIndices = new Int32Array(DYNAMIC_POINT_LIGHT_COUNT);
   private readonly nearestDistSq = new Float32Array(DYNAMIC_POINT_LIGHT_COUNT);
 
@@ -220,6 +222,7 @@ export class StreetLightSystem {
     scene: THREE.Scene,
     collisionWorld: CollisionWorld,
     sharedPbr?: SharedPbrTexturePack,
+    propImpactSystem?: PropImpactSystem,
   ) {
     this.scene = scene;
     this.collisionWorld = collisionWorld;
@@ -328,6 +331,7 @@ export class StreetLightSystem {
     this.lampHeadX = new Float32Array(count);
     this.lampHeadY = new Float32Array(count);
     this.lampHeadZ = new Float32Array(count);
+    this.lampFallen = new Uint8Array(count);
 
     const poleAssemblyInst = new THREE.InstancedMesh(
       poleAssemblyGeo,
@@ -479,6 +483,40 @@ export class StreetLightSystem {
 
     this.scene.add(this.root);
     this.setNightFactor(0);
+
+    if (propImpactSystem) {
+      for (let i = 0; i < count; i += 1) {
+        const spec = allPlacements[i];
+        const halo = this.haloSprites[i];
+        propImpactSystem.registerProp({
+          colliderId: spec.id,
+          category: 'lamp',
+          tier: 'medium',
+          kind: 'pole_fall',
+          pivotX: spec.x,
+          pivotY: spec.baseY,
+          pivotZ: spec.z,
+          heightMeters: poleH,
+          instancedParts: [
+            { mesh: poleAssemblyInst, index: i },
+            { mesh: headInst, index: i },
+            { mesh: lensInst, index: i },
+            { mesh: this.groundPoolInst, index: i, hideWhenFallen: true },
+          ],
+          spriteParts: halo ? [{ sprite: halo, fadeWhenFallen: true }] : undefined,
+          onStateChange: (state) => {
+            this.lampFallen[i] = state === 'upright' ? 0 : 1;
+            if (this.lastNightFactor > 0.03) {
+              this.assignNearestLights(
+                this.lastFocusX,
+                this.lastFocusZ,
+                this.lastNightFactor,
+              );
+            }
+          },
+        });
+      }
+    }
   }
 
   public setNightFactor(factor: number): void {
@@ -539,6 +577,7 @@ export class StreetLightSystem {
     }
 
     for (let i = 0; i < total; i += 1) {
+      if (this.lampFallen[i] !== 0) continue;
       const dx = this.lampHeadX[i] - focusX;
       const dz = this.lampHeadZ[i] - focusZ;
       const dSq = dx * dx + dz * dz;

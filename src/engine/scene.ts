@@ -22,6 +22,7 @@ import {
   type CityBuildProgress,
 } from '../world/cityBuilder';
 import { StreetLightSystem } from '../world/streetLights';
+import { PropImpactSystem } from '../world/propImpactSystem';
 import { buildExpandedWorld } from '../world/expandedWorld';
 import { buildJapaneseStreetProps } from '../world/japaneseProps';
 import { buildG2GlbEnhancements } from '../world/g2GlbEnhancements';
@@ -490,15 +491,65 @@ export function startGameEngine(
   const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
   const sharedPbr = createSharedPbrTextures(maxAnisotropy);
 
+  // PHASE 6-IMPACT1: 車両衝突時の街具傾き・倒壊＆45秒後自動復元システム（毎フレーム通常走査 0）
+  let impactDamageEffects: VehicleDamageEffects | null = null;
+  let impactSoundManager: SoundManager | null = null;
+  let impactPedestrianManager: PedestrianManager | null = null;
+  let impactWildlifeSystem: WildlifeSystem | null = null;
+  const propImpactSystem = new PropImpactSystem(collisionWorld, {
+    onPropKnockedDown: (ev) => {
+      const groundY = Math.max(
+        0,
+        collisionWorld.getGroundHeight(ev.contactX, ev.contactZ),
+      );
+      impactDamageEffects?.emitPropImpactEffects(
+        ev.contactX,
+        ev.contactY,
+        ev.contactZ,
+        groundY,
+        ev.fallDirX,
+        ev.fallDirZ,
+        ev.intensity01,
+        ev.category,
+      );
+      impactSoundManager?.playVehicleImpact(
+        Math.max(5.5, ev.normalSpeedMs),
+        Math.max(0.65, ev.incidence),
+        Math.max(3.0, ev.intensity01 * 14),
+      );
+      tpsCamera.addShake(0.06 + ev.intensity01 * 0.28, 7.2);
+      impactPedestrianManager?.notifyDisturbance(
+        ev.contactX,
+        ev.contactZ,
+        12.0,
+      );
+      if (
+        (impactWildlifeSystem?.triggerDisturbance(
+          ev.contactX,
+          ev.contactZ,
+          16.0,
+        ) ?? 0) > 0
+      ) {
+        impactSoundManager?.playPigeonFlush();
+      }
+    },
+  });
+
   // 3-B / 5-G4c: 日本式交差点信号機（4隅設置・青/黄/赤サイクル制御・LEDドット＆人型ピクト＆交差点名プレート）
   const trafficLights = new TrafficLightController(
     scene,
     collisionWorld,
     sharedPbr,
+    propImpactSystem,
   );
 
   // 3-G / 5-G4c: 街灯システム（計38基統合 InstancedMesh 4DC ＋ 中央交差点代表光源1基、castShadow=false）
-  const streetLights = new StreetLightSystem(scene, collisionWorld, sharedPbr);
+  const streetLights = new StreetLightSystem(
+    scene,
+    collisionWorld,
+    sharedPbr,
+    propImpactSystem,
+  );
 
   // 4-B: ゴールドコイン収集システム（38枚・InstancedMesh 2ドローコール）& タイムアタックシステム（8ゲート）
   const coinSystem = new CoinCollectibleSystem(scene, collisionWorld);
@@ -722,6 +773,8 @@ export function startGameEngine(
     audioUnlocked = audioState.unlocked;
     emitStatus();
   });
+  impactDamageEffects = damageEffects;
+  impactSoundManager = soundManager;
 
   // PHASE 5-UI1: 起動時はタイトル画面（ライブ都市背景＋シネマティックタイトルカメラ）
   let appScreenMode: AppScreenMode = 'title';
@@ -1159,6 +1212,7 @@ export function startGameEngine(
     cityEnv.pavementMaterial,
     maxAnisotropy,
     sharedPbr,
+    propImpactSystem,
   );
   const japaneseProps = buildJapaneseStreetProps(
     scene,
@@ -1169,6 +1223,7 @@ export function startGameEngine(
       'props',
     ),
     sharedPbr,
+    propImpactSystem,
   );
   // 5-G4b: ベイク接地影（AOデカール）＋L字側溝＋日本式マンホール＋黄色点字ブロック（5 DC / castShadow 0 / コライダー 0）
   groundDetails = buildGroundDetails(scene, maxAnisotropy, {
@@ -1182,6 +1237,8 @@ export function startGameEngine(
   livingStreetProps = buildLivingStreetProps(scene, maxAnisotropy, {
     sharedPbr,
     propAoAnchors: japaneseProps.getPropAoAnchors(),
+    collisionWorld,
+    propImpactSystem,
   });
   for (const stoneEdgingMat of livingStreetProps.getWettableMaterials()) {
     weatherController.registerExtraRoadMaterial(stoneEdgingMat);
@@ -1194,6 +1251,7 @@ export function startGameEngine(
     {
       sharedPbr,
       asphaltMaterial: cityEnv.asphaltMaterial,
+      propImpactSystem,
     },
   );
   for (const lotWetMat of cityLotExteriors.getWettableMaterials()) {
@@ -1210,6 +1268,7 @@ export function startGameEngine(
     maxAnisotropy,
     {
       sharedPbr,
+      propImpactSystem,
       onVegetationMaterialReady: (vegMat) => {
         weatherController?.registerVegetationMaterial(vegMat);
       },
@@ -1269,6 +1328,7 @@ export function startGameEngine(
     maxAnisotropy,
     {
       sharedPbr,
+      propImpactSystem,
       onParkBenchesLoaded: () => {
         expandedWorld.setProceduralBenchesVisible(false);
       },
@@ -1306,6 +1366,7 @@ export function startGameEngine(
     maxAnisotropy,
     {
       sharedPbr,
+      propImpactSystem,
       onRoadMaterialReady: (roadMat) => {
         weatherController?.registerExtraRoadMaterial(roadMat);
       },
@@ -1326,6 +1387,7 @@ export function startGameEngine(
     maxAnisotropy,
     {
       sharedPbr,
+      propImpactSystem,
       onRoadMaterialReady: (roadMat) => {
         weatherController?.registerExtraRoadMaterial(roadMat);
       },
@@ -1377,6 +1439,9 @@ export function startGameEngine(
         // 5-B: 運転可能車両は雨濡れ質感と損傷（傷・煤・黒焦げ）を VehicleDamageVisualController で競合なく合成制御
         const vc = new VehicleController(vehicle, collisionWorld);
         vc.setLightsIntensity(timeOfDayController?.getHeadlightFactor() ?? 0);
+        vc.setPropImpactHandler((inp, out) =>
+          propImpactSystem.tryTriggerVehicleImpact(inp, out),
+        );
         // 5-HOME1: マイガレージ保管車両の復元（展示1台はガレージベイへ、他スロットは非表示格納で重複増殖ゼロ）
         homeGarageSystem.applySavedGarageStateOnVehicleLoad(
           vc,
@@ -1439,6 +1504,7 @@ export function startGameEngine(
       emitStatus();
     },
   );
+  impactPedestrianManager = pedestrianManager;
   // PHASE 5-KONBINI2: 既存リアル NPC モデル（claire）を北通りコンビニ店内レジ店員として共有再利用
   pedestrianManager.onCitizenTemplateReady(
     KONBINI_NORTH_CLERK_SPEC.preferredModelId,
@@ -1450,6 +1516,7 @@ export function startGameEngine(
   // 5-F2: 散歩する犬3匹（dog_opt.glb 共有・GPU プロシージャル骨格）＆ 空の鳥16羽＋公園/駅前ハト12羽（各1DC）
   dogSystem = new DogSystem(scene, collisionWorld, maxAnisotropy);
   wildlifeSystem = new WildlifeSystem(scene, collisionWorld);
+  impactWildlifeSystem = wildlifeSystem;
 
   const inputManager = new InputManager(canvas);
 
@@ -3215,6 +3282,9 @@ export function startGameEngine(
       );
     }
 
+    // PHASE 6-IMPACT1: 倒壊・復元アニメーション中の街具のみ軽量更新（通常時は即リターン）
+    propImpactSystem.update(dt, focusPos.x, focusPos.z, allVehicleObstacles);
+
     pedestrianManager.update(
       dt,
       footPlayerPos,
@@ -4787,6 +4857,7 @@ export function startGameEngine(
       wildlifeSystem?.dispose();
       wildlifeSystem = null;
       trafficManager.dispose();
+      propImpactSystem.dispose();
       trafficLights.dispose();
       streetLights.dispose();
       rainPuddles.dispose();

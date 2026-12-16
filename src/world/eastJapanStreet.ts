@@ -6,6 +6,10 @@ import {
   type GuardrailSegmentSpec,
 } from './infraGeometry';
 import {
+  registerGuardrailImpactProps,
+  type PropImpactSystem,
+} from './propImpactSystem';
+import {
   isSharedPbrTexture,
   type SharedPbrTexturePack,
 } from './sharedPbrTextures';
@@ -22,6 +26,7 @@ export interface EastJapanStreetMinimapRect {
 
 export interface EastJapanStreetOptions {
   sharedPbr?: SharedPbrTexturePack;
+  propImpactSystem?: PropImpactSystem;
   onRoadMaterialReady?: (mat: THREE.MeshStandardMaterial) => void;
   onVegetationMaterialReady?: (mat: THREE.MeshStandardMaterial) => void;
   onLoaded?: (summary: {
@@ -62,12 +67,15 @@ interface PoleBase {
   x: number;
   z: number;
   maxY: number;
+  horizSpan: number;
+  mesh: THREE.Object3D;
 }
 
 interface LampHeadPos {
   x: number;
   y: number;
   z: number;
+  mesh: THREE.Object3D;
 }
 
 const EAST_JAPAN_STREET_GLB_URL =
@@ -244,6 +252,7 @@ export function buildEastJapanStreet(
     registerCollider,
     trackEmissive,
     options.sharedPbr,
+    options.propImpactSystem,
   );
 
   // =========================================================================
@@ -452,6 +461,11 @@ export function buildEastJapanStreet(
                   x: (bxMin + bxMax) * 0.5,
                   z: (bzMin + bzMax) * 0.5,
                   maxY: Math.max(8.0, tempBox.max.y),
+                  horizSpan: Math.max(
+                    tempBox.max.x - tempBox.min.x,
+                    tempBox.max.z - tempBox.min.z,
+                  ),
+                  mesh: obj,
                 });
               }
             }
@@ -461,6 +475,7 @@ export function buildEastJapanStreet(
               x: (tempBox.min.x + tempBox.max.x) * 0.5,
               y: tempBox.min.y + 0.12,
               z: (tempBox.min.z + tempBox.max.z) * 0.5,
+              mesh: obj,
             });
           }
           return;
@@ -553,8 +568,12 @@ export function buildEastJapanStreet(
       }
 
       // 4-E. 電柱街灯アーム（11基）の夜間灯具ハロー＆路面ライトプール (1DC InstancedMesh)
+      let poleNightLights: {
+        poolInst: THREE.InstancedMesh;
+        haloSprites: THREE.Sprite[];
+      } | null = null;
       if (lampHeads.length > 0) {
-        buildShotengaiPoleNightLights(
+        poleNightLights = buildShotengaiPoleNightLights(
           root,
           lampHeads,
           trackGeo,
@@ -564,6 +583,75 @@ export function buildEastJapanStreet(
           nightOnlyObjects,
           nightOpacityMats,
         );
+      }
+
+      if (options.propImpactSystem) {
+        const attachedLampIndicesByPole: number[][] = poleBases.map(() => []);
+        for (let li = 0; li < lampHeads.length; li += 1) {
+          const lh = lampHeads[li];
+          let bestIdx = -1;
+          let bestDistSq = 2.5 * 2.5;
+          for (let pi = 0; pi < poleBases.length; pi += 1) {
+            const dx = lh.x - poleBases[pi].x;
+            const dz = lh.z - poleBases[pi].z;
+            const dSq = dx * dx + dz * dz;
+            if (dSq <= bestDistSq) {
+              bestDistSq = dSq;
+              bestIdx = pi;
+            }
+          }
+          if (bestIdx >= 0 && poleBases[bestIdx].horizSpan <= 3.5) {
+            attachedLampIndicesByPole[bestIdx].push(li);
+          }
+        }
+
+        for (let i = 0; i < poleBases.length; i += 1) {
+          const p = poleBases[i];
+          if (p.horizSpan > 3.5) continue;
+
+          const objectParts: Array<{ object: THREE.Object3D }> = [
+            { object: p.mesh },
+          ];
+          const instancedParts: Array<{
+            mesh: THREE.InstancedMesh;
+            index: number;
+            hideWhenFallen: true;
+          }> = [];
+          const spriteParts: Array<{
+            sprite: THREE.Sprite;
+            fadeWhenFallen: true;
+          }> = [];
+
+          for (const li of attachedLampIndicesByPole[i]) {
+            objectParts.push({ object: lampHeads[li].mesh });
+            if (poleNightLights) {
+              instancedParts.push({
+                mesh: poleNightLights.poolInst,
+                index: li,
+                hideWhenFallen: true,
+              });
+              const sprite = poleNightLights.haloSprites[li];
+              if (sprite) {
+                spriteParts.push({ sprite, fadeWhenFallen: true });
+              }
+            }
+          }
+
+          options.propImpactSystem.registerProp({
+            colliderId: `ejs_pole_${i}`,
+            category: 'pole',
+            tier: 'heavy',
+            kind: 'pole_fall',
+            pivotX: p.x,
+            pivotY: 0,
+            pivotZ: p.z,
+            heightMeters: p.maxY,
+            objectParts,
+            instancedParts:
+              instancedParts.length > 0 ? instancedParts : undefined,
+            spriteParts: spriteParts.length > 0 ? spriteParts : undefined,
+          });
+        }
       }
 
       loaded = true;
@@ -737,6 +825,7 @@ function buildEastConnectorAndFrontage(
     nightIntensity: number,
   ) => void,
   sharedPbr?: SharedPbrTexturePack,
+  propImpactSystem?: PropImpactSystem,
 ): void {
   const m = CITY_METRICS.eastJapanStreet;
   const xWest = m.connectorStartX; // +142.0 (外周東道路外縁と厳密接続)
@@ -879,8 +968,10 @@ function buildEastConnectorAndFrontage(
   const eastRailSegments: GuardrailSegmentSpec[] = [];
 
   for (const side of [-1, 1] as const) {
+    const id = side < 0 ? 'ejs_conn_guardrail_n' : 'ejs_conn_guardrail_s';
     const rz = side * 6.05;
     eastRailSegments.push({
+      id,
       x0: 147.8,
       y0: 0,
       z0: rz,
@@ -892,7 +983,7 @@ function buildEastConnectorAndFrontage(
       reflectorStep: 1,
     });
     registerCollider(
-      side < 0 ? 'ejs_conn_guardrail_n' : 'ejs_conn_guardrail_s',
+      id,
       railMidX,
       rz,
       railLen + 0.2,
@@ -916,6 +1007,7 @@ function buildEastConnectorAndFrontage(
     },
   );
   trackEmissive(eastGuardrails.reflectorMat, REFLECTOR_EMISSIVE, 0.05, 0.85);
+  registerGuardrailImpactProps(propImpactSystem, eastGuardrails, 'heavy');
 
   // 1-F. 接続アプローチ街灯2基（X = +153.5, Z = ±6.75）
   // PHASE 5-G4c: 描画は StreetLightSystem の全38基統合 InstancedMesh (4DC) へ一元化し、
@@ -1355,7 +1447,7 @@ function buildShotengaiPoleNightLights(
   ownedInstancedMeshes: THREE.InstancedMesh[],
   nightOnlyObjects: THREE.Object3D[],
   nightOpacityMats: Array<{ mat: THREE.Material; maxOpacity: number }>,
-): void {
+): { poolInst: THREE.InstancedMesh; haloSprites: THREE.Sprite[] } {
   const poolTex = trackTex(
     createRadialGlowTexture(
       128,
@@ -1413,6 +1505,7 @@ function buildShotengaiPoleNightLights(
   const haloGroup = new THREE.Group();
   haloGroup.name = 'EastJapanStreetLampHalos';
   haloGroup.visible = false;
+  const haloSprites: THREE.Sprite[] = [];
 
   const dummy = new THREE.Object3D();
   for (let i = 0; i < lampHeads.length; i += 1) {
@@ -1427,12 +1520,15 @@ function buildShotengaiPoleNightLights(
     sp.position.set(lh.x, lh.y, lh.z);
     sp.scale.set(3.2, 3.2, 1);
     haloGroup.add(sp);
+    haloSprites.push(sp);
   }
   poolInst.instanceMatrix.needsUpdate = true;
 
   ownedInstancedMeshes.push(poolInst);
   nightOnlyObjects.push(poolInst, haloGroup);
   parent.add(poolInst, haloGroup);
+
+  return { poolInst, haloSprites };
 }
 
 // ===========================================================================
