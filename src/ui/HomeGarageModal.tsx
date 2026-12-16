@@ -12,9 +12,11 @@ import type { TimeOfDayMode } from '../world/timeOfDay';
 export interface HomeGarageModalProps {
   homeGarage: HomeGarageStatusSnapshot;
   currentTimeOfDay: TimeOfDayMode;
+  walletBalance: number;
   unlockedItemIds: readonly string[];
   selectedPaintId: CustomPaintId;
   onSelectPaint: (paintId: CustomPaintId) => void;
+  onPreviewPaint: (paintId: CustomPaintId | null) => void;
   onClose: () => void;
   onRestToTime: (mode: TimeOfDayMode, label: string) => void;
   onSaveNow: () => void;
@@ -53,15 +55,21 @@ function vehicleTypeEmoji(type: 'car' | 'bike' | 'bicycle' | null): string {
   return '🚗';
 }
 
+function formatYenLabel(amount: number): string {
+  return `¥${Math.max(0, Math.floor(amount)).toLocaleString('ja-JP')}`;
+}
+
 /**
- * PHASE 5-HOME1: iPad 横画面タッチ＆PC対応の「ベッド休憩・セーブ」＆「マイガレージ管理」モーダル。
+ * PHASE 5-HOME1 / FIX-GARAGE-PAINT: iPad 横画面タッチ＆PC対応の「ベッド休憩・セーブ」＆「マイガレージ管理」モーダル。
  */
 export function HomeGarageModal({
   homeGarage,
   currentTimeOfDay,
+  walletBalance,
   unlockedItemIds,
   selectedPaintId,
   onSelectPaint,
+  onPreviewPaint,
   onClose,
   onRestToTime,
   onSaveNow,
@@ -72,11 +80,26 @@ export function HomeGarageModal({
   onClearGarageSlot,
 }: HomeGarageModalProps) {
   const [confirmReset, setConfirmReset] = useState(false);
+  const [draftPaintId, setDraftPaintId] = useState<CustomPaintId>(selectedPaintId);
   const modal = homeGarage.activeModal;
 
   useEffect(() => {
     setConfirmReset(false);
   }, [modal]);
+
+  useEffect(() => {
+    setDraftPaintId(selectedPaintId);
+  }, [selectedPaintId, modal]);
+
+  useEffect(() => {
+    if (modal !== 'garage') {
+      onPreviewPaint(null);
+      return;
+    }
+    return () => {
+      onPreviewPaint(null);
+    };
+  }, [modal, onPreviewPaint]);
 
   useEffect(() => {
     if (modal === 'none') return;
@@ -93,6 +116,21 @@ export function HomeGarageModal({
   }, [modal, onClose]);
 
   if (modal === 'none') return null;
+
+  const draftPaint =
+    CUSTOM_PAINT_CATALOG.find((c) => c.id === draftPaintId) ??
+    CUSTOM_PAINT_CATALOG[0];
+  const draftUnlocked =
+    draftPaint.unlockItemId === null ||
+    unlockedItemIds.includes(draftPaint.unlockItemId);
+  const isDraftApplied = draftPaint.id === selectedPaintId;
+  const canAffordDraft = walletBalance >= draftPaint.priceYen;
+  const shortageYen = Math.max(0, draftPaint.priceYen - walletBalance);
+
+  const handlePickPaint = (paintId: CustomPaintId) => {
+    setDraftPaintId(paintId);
+    onPreviewPaint(paintId);
+  };
 
   const stop = (e: SyntheticEvent) => {
     e.stopPropagation();
@@ -372,27 +410,47 @@ export function HomeGarageModal({
             </div>
 
             <div className="home-garage-paint-strip">
-              <span className="home-garage-paint-label">🎨 愛車ペイント</span>
-              <div className="home-garage-paint-chips">
+              <div className="home-garage-paint-header">
+                <span className="home-garage-paint-label">🎨 愛車ペイント</span>
+                <span className="home-garage-paint-wallet">
+                  所持金 {formatYenLabel(walletBalance)}
+                </span>
+              </div>
+              <div
+                className={`home-garage-paint-target${
+                  homeGarage.storableVehiclePaintable ? ' is-ready' : ''
+                }`}
+              >
+                {homeGarage.storableVehicleName
+                  ? homeGarage.storableVehiclePaintable
+                    ? `入庫中：${homeGarage.storableVehicleName}（色をタップするとリアルタイム試着できます）`
+                    : `入庫中：${homeGarage.storableVehicleName}（※ バイク・自転車はペイント非対応。4輪個人車両へ反映されます）`
+                  : '色を選んで試着・購入できます（ガレージに車を入れるとリアルタイム試着できます）'}
+              </div>
+              <div className="home-garage-paint-chips" role="radiogroup" aria-label="愛車ペイントカラー">
                 {CUSTOM_PAINT_CATALOG.map((p) => {
                   const unlocked =
                     p.unlockItemId === null ||
                     unlockedItemIds.includes(p.unlockItemId);
                   const active = selectedPaintId === p.id;
+                  const selected = draftPaint.id === p.id;
+                  const tagText = active
+                    ? '適用中'
+                    : unlocked
+                      ? p.priceYen === 0
+                        ? '標準'
+                        : '所持済'
+                      : formatYenLabel(p.priceYen);
                   return (
                     <button
                       key={p.id}
                       type="button"
+                      role="radio"
+                      aria-checked={selected}
                       className={`home-garage-paint-chip${active ? ' is-active' : ''}${
-                        unlocked ? '' : ' is-locked'
-                      }`}
-                      disabled={!unlocked}
-                      title={
-                        unlocked
-                          ? p.name
-                          : `${p.name}（ミッション画面で解放可能）`
-                      }
-                      onClick={() => onSelectPaint(p.id)}
+                        selected ? ' is-selected' : ''
+                      }${unlocked ? '' : ' is-unowned'}`}
+                      onClick={() => handlePickPaint(p.id)}
                     >
                       <span
                         className="home-garage-paint-dot"
@@ -400,9 +458,53 @@ export function HomeGarageModal({
                         aria-hidden="true"
                       />
                       <span>{p.name}</span>
+                      <span className="home-garage-paint-chip-tag">{tagText}</span>
                     </button>
                   );
                 })}
+              </div>
+              <div className="home-garage-paint-action-bar">
+                <div className="home-garage-paint-selection-info">
+                  <span
+                    className="home-garage-paint-dot"
+                    style={{ backgroundColor: draftPaint.swatchHex }}
+                    aria-hidden="true"
+                  />
+                  <div className="home-garage-paint-selection-meta">
+                    <span className="home-garage-paint-selection-name">
+                      {draftPaint.name}
+                      {!isDraftApplied ? '（試着プレビュー中）' : ''}
+                    </span>
+                    <span className="home-garage-paint-selection-sub">
+                      {draftPaint.subtitle}
+                      {draftUnlocked
+                        ? draftPaint.priceYen === 0
+                          ? ' ・ 標準（無料）'
+                          : ' ・ 購入済み（切替無料）'
+                        : ` ・ 価格 ${formatYenLabel(draftPaint.priceYen)}`}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`home-garage-paint-apply-btn${
+                    isDraftApplied
+                      ? ' is-applied'
+                      : !draftUnlocked && !canAffordDraft
+                        ? ' is-insufficient'
+                        : ''
+                  }`}
+                  disabled={isDraftApplied || (!draftUnlocked && !canAffordDraft)}
+                  onClick={() => onSelectPaint(draftPaint.id)}
+                >
+                  {isDraftApplied
+                    ? '✓ 適用中'
+                    : draftUnlocked
+                      ? 'このカラーを適用'
+                      : canAffordDraft
+                        ? `購入して適用（${formatYenLabel(draftPaint.priceYen)}）`
+                        : `残高不足（あと ${formatYenLabel(shortageYen)} 必要）`}
+                </button>
               </div>
             </div>
 

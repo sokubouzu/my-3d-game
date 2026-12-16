@@ -205,6 +205,7 @@ const INITIAL_STATUS: EngineStatus = {
     storableVehicleId: null,
     storableVehicleName: null,
     storableVehicleType: null,
+    storableVehiclePaintable: false,
     storableAlreadySlotIndex: null,
     toastMessage: null,
     toastSubText: null,
@@ -437,6 +438,9 @@ export function App() {
   }, []);
   const handleSelectOrBuyPaint = useCallback((paintId: CustomPaintId) => {
     engineRef.current?.selectOrPurchasePaint(paintId);
+  }, []);
+  const handlePreviewPaint = useCallback((paintId: CustomPaintId | null) => {
+    engineRef.current?.previewCustomPaint(paintId);
   }, []);
   const handleSelectOrBuyHorn = useCallback((hornId: CustomHornId) => {
     engineRef.current?.selectOrPurchaseHorn(hornId);
@@ -1673,6 +1677,7 @@ export function App() {
         <HomeGarageModal
           homeGarage={status.homeGarage}
           currentTimeOfDay={status.timeOfDay}
+          walletBalance={status.wallet.balance}
           unlockedItemIds={status.missionLoop.unlockedItemIds}
           selectedPaintId={status.missionLoop.selectedPaintId}
           onClose={handleCloseHomeGarageModal}
@@ -1684,6 +1689,7 @@ export function App() {
           onActivateGarageSlot={handleActivateGarageSlot}
           onClearGarageSlot={handleClearGarageSlot}
           onSelectPaint={handleSelectOrBuyPaint}
+          onPreviewPaint={handlePreviewPaint}
         />
       )}
       {/* 5-LOOP1: 統合ミッション受注・アンロック＆特典・戦績＆シティランクモーダル */}
@@ -1788,7 +1794,7 @@ export function App() {
         onClose={handleCloseSubModal}
       />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 3-B1
+        BUILD: FIX-GARAGE-PAINT
       </div>
     </div>
   );
