@@ -79,6 +79,8 @@ import {
   type WildlifeTickResult,
 } from '../world/wildlifeSystem';
 import {
+  DAY_DEFAULT_DIR_INTENSITY,
+  DAY_DEFAULT_HEMI_INTENSITY,
   TimeOfDayController,
   type TimeOfDayMode,
 } from '../world/timeOfDay';
@@ -370,11 +372,18 @@ export function startGameEngine(
     targetHeight: 1.42,
   });
 
-  // 1-E / 5-WTH1: 軽量ライティング (M1 iPad Air 最適化: シャドウマップ 1024px、SSR/SSAO/DoF 無効)
-  const hemiLight = new THREE.HemisphereLight(0xa8d5ff, 0x787d85, 0.62);
+  // 1-E / 5-WTH1 / FIX-LIGHTING-TONE: 軽量ライティング (M1 iPad Air 最適化: シャドウマップ 1024px、SSR/SSAO/DoF 無効)
+  const hemiLight = new THREE.HemisphereLight(
+    0xb6deff,
+    0x8a929c,
+    DAY_DEFAULT_HEMI_INTENSITY,
+  );
   scene.add(hemiLight);
 
-  const dirLight = new THREE.DirectionalLight(0xfff6e5, 2.45);
+  const dirLight = new THREE.DirectionalLight(
+    0xfff7e8,
+    DAY_DEFAULT_DIR_INTENSITY,
+  );
   dirLight.position.set(26, 26, 16);
   dirLight.castShadow = true;
   dirLight.shadow.mapSize.set(
@@ -761,6 +770,11 @@ export function startGameEngine(
     refreshTitleSaveSummary();
   };
 
+  // FIX-LIGHTING-TONE: ライティング・露出・トーンマッピングの単一同期フック（初期化後に本体を接続）
+  let syncLightingAndTone = (): void => {
+    rendererBundle.syncColorManagement();
+  };
+
   const applySettingsToEngine = (
     next: GameSettingsV1,
     persist: boolean,
@@ -777,6 +791,7 @@ export function startGameEngine(
       const targetDpr = Math.min(window.devicePixelRatio || 1, qSpec.defaultDpr);
       currentDpr = Math.max(qSpec.minDpr, Math.min(qSpec.maxDpr, Number(targetDpr.toFixed(2))));
       rendererBundle.setDpr(currentDpr, qSpec.minDpr, qSpec.maxDpr);
+      syncLightingAndTone();
     }
 
     // 2. カメラ感度 → ThirdPersonCamera へ反映
@@ -984,21 +999,20 @@ export function startGameEngine(
     renderer,
     (nextEnvStatus) => {
       envStatus = nextEnvStatus;
-      timeOfDayController?.syncBackgroundVisibility(cityEnv.hasLoadedHdri());
+      syncLightingAndTone();
       emitStatus();
     },
     sharedPbr,
   );
 
-  // 3-G / 5-WTH1: 昼・夕方・夜の時間帯切替コントローラー（露出カーブ連動）
+  // 3-G / 5-WTH1 / FIX-LIGHTING-TONE: 昼・夕方・夜の時間帯切替コントローラー（露出カーブ連動）
   timeOfDayController = new TimeOfDayController(scene, dirLight, hemiLight, {
     setDayHdriBackgroundVisible: (visible) =>
       cityEnv.setDayHdriBackgroundVisible(visible),
     setToneMappingExposure: (exposure) => {
-      renderer.toneMappingExposure = exposure;
+      rendererBundle.syncColorManagement(exposure);
     },
   });
-  timeOfDayController.syncBackgroundVisibility(cityEnv.hasLoadedHdri());
 
   // 5-A: 天候切替システム（晴れ・曇り・雨・霧＋雨粒パーティクル＋濡れた路面/車体）
   weatherController = new WeatherController(scene);
@@ -1006,6 +1020,15 @@ export function startGameEngine(
     cityEnv.asphaltMaterial,
     cityEnv.pavementMaterial,
   );
+
+  syncLightingAndTone = (): void => {
+    rendererBundle.syncColorManagement();
+    timeOfDayController?.forceSync(
+      weatherController?.getLightingModifier() ?? null,
+      cityEnv.hasLoadedHdri(),
+    );
+  };
+
   // 5-HOME1: ローカルセーブがある場合は保存済み天候・時間帯を即時復元
   if (homeGarageSystem.hasInitialSave()) {
     weatherController.setModeImmediate(homeGarageSystem.getInitialSavedWeather());
@@ -1013,8 +1036,8 @@ export function startGameEngine(
       homeGarageSystem.getInitialSavedTimeOfDay(),
       weatherController.getLightingModifier(),
     );
-    timeOfDayController.syncBackgroundVisibility(cityEnv.hasLoadedHdri());
   }
+  syncLightingAndTone();
   // 5-F3a: リアルな地面の水たまり（36箇所・1 DC InstancedMesh・鏡面反射・GPU波紋・足元/タイヤ水しぶき）
   const rainPuddles = new RainPuddleSystem(scene, maxAnisotropy);
   const puddleSampleScratch: PuddleSampleResult = {
@@ -1709,7 +1732,7 @@ export function startGameEngine(
       mode,
       weatherController?.getLightingModifier() ?? null,
     );
-    timeOfDayController?.syncBackgroundVisibility(cityEnv.hasLoadedHdri());
+    syncLightingAndTone();
   };
 
   const buildHomeGarageActionContext = (): HomeGarageActionContext => ({
@@ -1961,8 +1984,23 @@ export function startGameEngine(
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     rendererBundle.resize(w, h);
+    syncLightingAndTone();
+  };
+  const handleVisibilityResume = () => {
+    if (document.visibilityState === 'visible') {
+      syncLightingAndTone();
+    }
+  };
+  const handlePageShow = () => {
+    syncLightingAndTone();
+  };
+  const handleWebGlContextRestored = () => {
+    syncLightingAndTone();
   };
   window.addEventListener('resize', handleResize);
+  document.addEventListener('visibilitychange', handleVisibilityResume);
+  window.addEventListener('pageshow', handlePageShow);
+  canvas.addEventListener('webglcontextrestored', handleWebGlContextRestored);
 
   emitStatus();
 
@@ -3557,6 +3595,7 @@ export function startGameEngine(
       inputManager.clearAllInputs();
       tpsCamera.beginTransitionFromTitle(0.85);
       soundManager.setMenuAudioMode('playing');
+      syncLightingAndTone();
       lastFrameTime = performance.now();
       emitStatus();
     },
@@ -3619,8 +3658,12 @@ export function startGameEngine(
         tpsCamera.alignBehind(0);
       }
 
-      timeOfDayController?.setModeImmediate('day');
       weatherController?.setModeImmediate('sunny');
+      timeOfDayController?.setModeImmediate(
+        'day',
+        weatherController?.getLightingModifier() ?? null,
+      );
+      syncLightingAndTone();
       japaneseLandmarks.resetKonbiniNorthState(konbiniNorthScratch);
       soundManager.updateRainAudio(0, false);
 
@@ -3651,6 +3694,7 @@ export function startGameEngine(
       appScreenMode = transitionAppScreenMode(appScreenMode, 'resume_game');
       inputManager.clearAllInputs();
       soundManager.setMenuAudioMode('playing');
+      syncLightingAndTone();
       lastFrameTime = performance.now();
       emitStatus();
     },
@@ -3669,6 +3713,7 @@ export function startGameEngine(
       soundManager.setMenuAudioMode('title');
       refreshTitleSaveSummary();
       tpsCamera.updateTitleLiveCamera(0, focusPos);
+      syncLightingAndTone();
       lastFrameTime = performance.now();
       emitStatus();
     },
@@ -4373,6 +4418,12 @@ export function startGameEngine(
       isDisposed = true;
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleResize);
+      document.removeEventListener('visibilitychange', handleVisibilityResume);
+      window.removeEventListener('pageshow', handlePageShow);
+      canvas.removeEventListener(
+        'webglcontextrestored',
+        handleWebGlContextRestored,
+      );
       inputManager.dispose();
       soundManager.dispose();
 

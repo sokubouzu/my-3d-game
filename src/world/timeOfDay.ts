@@ -54,6 +54,16 @@ export const TIME_OF_DAY_LABELS: Record<
   night: { ja: '夜', en: 'NIGHT' },
 };
 
+/** FIX-LIGHTING-TONE: 昼・晴れ基準の単一ソース定数（renderer.ts / scene.ts / environment.ts と完全統一） */
+export const DAY_DEFAULT_EXPOSURE = 1.20;
+export const DAY_DEFAULT_DIR_INTENSITY = 2.75;
+export const DAY_DEFAULT_HEMI_INTENSITY = 0.95;
+export const DAY_DEFAULT_ENV_INTENSITY = 1.0;
+export const DAY_DEFAULT_FOG_COLOR_HEX = 0xcce6fc;
+export const DAY_DEFAULT_FOG_DENSITY = 0.00145;
+/** Poly Haven 屋外 HDRI はスタジオ RoomEnvironment より拡散照度が低いため、IBL 輝度を均一化する補正係数 */
+const HDRI_IBL_COMPENSATION_SCALE = 1.28;
+
 const PRESETS: Record<TimeOfDayMode, TimeOfDayPreset> = {
   morning: {
     mode: 'morning',
@@ -70,15 +80,15 @@ const PRESETS: Record<TimeOfDayMode, TimeOfDayPreset> = {
     sunDiscStrength: 1.2,
     starStrength: 0.0,
     fogColor: new THREE.Color(0xdce4f0),
-    fogDensity: 0.0021,
+    fogDensity: 0.0019,
     dirColor: new THREE.Color(0xffe4bc),
-    dirIntensity: 1.98,
+    dirIntensity: 2.15,
     sunOffset: new THREE.Vector3(34, 15, -14),
-    hemiSkyColor: new THREE.Color(0xbcd8ff),
-    hemiGroundColor: new THREE.Color(0x707782),
-    hemiIntensity: 0.66,
-    envIntensity: 0.76,
-    exposure: 1.12,
+    hemiSkyColor: new THREE.Color(0xc2dcff),
+    hemiGroundColor: new THREE.Color(0x7a828d),
+    hemiIntensity: 0.78,
+    envIntensity: 0.86,
+    exposure: 1.14,
     nightFactor: 0.06,
     headlightFactor: 0.0,
   },
@@ -86,9 +96,9 @@ const PRESETS: Record<TimeOfDayMode, TimeOfDayPreset> = {
     mode: 'day',
     labelJa: '昼',
     labelEn: 'DAY',
-    skyZenith: new THREE.Color(0x2d74cc),
-    skyHorizon: new THREE.Color(0xd2e9fc),
-    skyGround: new THREE.Color(0x95a4b2),
+    skyZenith: new THREE.Color(0x2674d8),
+    skyHorizon: new THREE.Color(0xd8eefc),
+    skyGround: new THREE.Color(0x9aa9b8),
     overcastZenith: new THREE.Color(0x7c8a99),
     overcastHorizon: new THREE.Color(0xb2bcc7),
     overcastFog: new THREE.Color(0xa6b1bd),
@@ -96,16 +106,16 @@ const PRESETS: Record<TimeOfDayMode, TimeOfDayPreset> = {
     sunDiscColor: new THREE.Color(0xfff7df),
     sunDiscStrength: 1.05,
     starStrength: 0.0,
-    fogColor: new THREE.Color(0xc6e2fb),
-    fogDensity: 0.00165,
-    dirColor: new THREE.Color(0xfff6e5),
-    dirIntensity: 2.45,
+    fogColor: new THREE.Color(DAY_DEFAULT_FOG_COLOR_HEX),
+    fogDensity: DAY_DEFAULT_FOG_DENSITY,
+    dirColor: new THREE.Color(0xfff7e8),
+    dirIntensity: DAY_DEFAULT_DIR_INTENSITY,
     sunOffset: new THREE.Vector3(26, 26, 16),
-    hemiSkyColor: new THREE.Color(0xa8d5ff),
-    hemiGroundColor: new THREE.Color(0x787d85),
-    hemiIntensity: 0.62,
-    envIntensity: 0.88,
-    exposure: 1.16,
+    hemiSkyColor: new THREE.Color(0xb6deff),
+    hemiGroundColor: new THREE.Color(0x8a929c),
+    hemiIntensity: DAY_DEFAULT_HEMI_INTENSITY,
+    envIntensity: DAY_DEFAULT_ENV_INTENSITY,
+    exposure: DAY_DEFAULT_EXPOSURE,
     nightFactor: 0.0,
     headlightFactor: 0.0,
   },
@@ -126,13 +136,13 @@ const PRESETS: Record<TimeOfDayMode, TimeOfDayPreset> = {
     fogColor: new THREE.Color(0xd87b52),
     fogDensity: 0.0029,
     dirColor: new THREE.Color(0xff9b54),
-    dirIntensity: 1.42,
+    dirIntensity: 1.48,
     sunOffset: new THREE.Vector3(-34, 12, -16),
     hemiSkyColor: new THREE.Color(0xffb07c),
     hemiGroundColor: new THREE.Color(0x4c3c48),
     hemiIntensity: 0.68,
-    envIntensity: 0.55,
-    exposure: 1.04,
+    envIntensity: 0.56,
+    exposure: 1.05,
     nightFactor: 0.62,
     headlightFactor: 0.82,
   },
@@ -158,7 +168,7 @@ const PRESETS: Record<TimeOfDayMode, TimeOfDayPreset> = {
     hemiSkyColor: new THREE.Color(0x3a568f),
     hemiGroundColor: new THREE.Color(0x1c2536),
     hemiIntensity: 0.52,
-    envIntensity: 0.26,
+    envIntensity: 0.25,
     exposure: 1.0,
     nightFactor: 1.0,
     headlightFactor: 1.0,
@@ -407,7 +417,7 @@ export class TimeOfDayController {
   private readonly bgColor = PRESETS.day.skyHorizon.clone();
 
   private lastWeatherSig = -1;
-  private lastAllowDayHdriByWeather = true;
+  private hasLoadedHdri = false;
 
   constructor(
     scene: THREE.Scene,
@@ -697,8 +707,6 @@ export class TimeOfDayController {
     const denseFogTarget = weatherMod ? weatherMod.denseFogTargetDensity : 0.0185;
     const headlightFloor = weatherMod ? weatherMod.headlightFloor : 0;
     const exposureScale = weatherMod ? weatherMod.exposureScale : 1;
-    const allowDayHdriByWeather = weatherMod ? weatherMod.allowDayHdriBg : true;
-    this.lastAllowDayHdriByWeather = allowDayHdriByWeather;
 
     // 1. 空色・フォグ色を時間帯ベースに天候トーンを掛け合わせて合成
     this.outZenith
@@ -749,17 +757,13 @@ export class TimeOfDayController {
     this.starMat.opacity = effectiveStarStrength;
     this.starField.visible = effectiveStarStrength > 0.01;
 
-    // 昼かつ晴天かつ完全収束時のみ HDRI 背景を許可（曇り/雨/霧や遷移中はシェーダスカイドームを使用）
-    const useDayHdriBg =
-      this.mode === 'day' && !this.isTransitioning && allowDayHdriByWeather;
-    const hdriShown = this.callbacks.setDayHdriBackgroundVisible(useDayHdriBg);
-    if (hdriShown) {
-      this.skyDome.visible = false;
-    } else {
-      this.bgColor.copy(this.outHorizon);
-      this.scene.background = this.bgColor;
-      this.skyDome.visible = true;
-    }
+    // FIX-LIGHTING-TONE: 昼・晴れを含め全時間帯・全天候で統一シェーダスカイドームを維持する。
+    // 非同期で読み込まれる partly_cloudy HDRI 背景へ突然切り替わって空・全体トーンが曇天寄りへ暗転する現象を防止し、
+    // Poly Haven HDRI は scene.environment (PBR IBL 反射) 専用として活用する。
+    this.callbacks.setDayHdriBackgroundVisible(false);
+    this.bgColor.copy(this.outHorizon);
+    this.scene.background = this.bgColor;
+    this.skyDome.visible = true;
 
     // 2. FogExp2 密度＆カラー更新（常時 FogExp2 を維持しシェーダ再コンパイルを回避）
     const baseDensity = this.curFogDensity * fogDensityScale;
@@ -791,7 +795,8 @@ export class TimeOfDayController {
     this.hemiLight.groundColor.copy(this.outHemiGround);
     this.hemiLight.intensity = this.curHemiIntensity * hemiScale;
 
-    this.scene.environmentIntensity = this.curEnvIntensity * envScale;
+    const hdriIblScale = this.hasLoadedHdri ? HDRI_IBL_COMPENSATION_SCALE : 1.0;
+    this.scene.environmentIntensity = this.curEnvIntensity * envScale * hdriIblScale;
 
     // 夜間は天候による減光露出を弱め、星空・窓発光・街灯の視認性を保護
     if (this.callbacks.setToneMappingExposure) {
@@ -806,14 +811,24 @@ export class TimeOfDayController {
     );
   }
 
-  /** HDRI ロード完了時など、環境側の背景状態を再同期したいときに呼び出す */
-  public syncBackgroundVisibility(hasLoadedHdri: boolean): void {
-    const useDayHdriBg =
-      this.mode === 'day' &&
-      !this.isTransitioning &&
-      this.lastAllowDayHdriByWeather &&
-      hasLoadedHdri;
-    this.skyDome.visible = !useDayHdriBg;
+  /** FIX-LIGHTING-TONE: 画面遷移・リサイズ・復帰・HDRIロード完了時にライティング＆露出を単一ソースへ強制同期する */
+  public forceSync(
+    weatherMod?: WeatherLightingModifier | null,
+    hasLoadedHdri?: boolean,
+  ): void {
+    if (hasLoadedHdri !== undefined) {
+      this.hasLoadedHdri = hasLoadedHdri;
+    }
+    this.lastWeatherSig = -1;
+    this.applyCurrentState(weatherMod ?? null);
+  }
+
+  /** HDRI ロード完了時など、環境側の IBL・背景状態を再同期したいときに呼び出す */
+  public syncBackgroundVisibility(
+    hasLoadedHdri: boolean,
+    weatherMod?: WeatherLightingModifier | null,
+  ): void {
+    this.forceSync(weatherMod ?? null, hasLoadedHdri);
   }
 
   public dispose(): void {
