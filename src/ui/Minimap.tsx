@@ -4,6 +4,9 @@ import type { WestNewTownMinimapRect } from '../world/westNewTown';
 import type { EastJapanStreetMinimapRect } from '../world/eastJapanStreet';
 import type { JapaneseLandmarkMinimapRect } from '../world/japaneseLandmarks';
 import type { HomeMinimapRect } from '../world/playerHomeBuilder';
+import type { TrainStationMinimapRect } from '../world/trainStationBuilder';
+import type { TakeshibaBuildingRect } from '../world/takeshibaAreaBuilder';
+import type { WorldAreaId } from '../gameplay';
 
 export interface MinimapVehiclePoint {
   id: string;
@@ -78,6 +81,11 @@ export interface MinimapSnapshot {
   japaneseLandmarkBuildings: readonly JapaneseLandmarkMinimapRect[];
   /** PHASE 5-HOME1: 主人公の自宅＆マイガレージ輪郭＆アイコン（参照渡し・ゼロアロケーション） */
   homeRect: HomeMinimapRect | null;
+  /** PHASE 6-TRAIN1a: 現在エリア・中央駅＆竹芝駅マーカー・竹芝建物輪郭 */
+  activeArea: WorldAreaId;
+  cityStationRect: TrainStationMinimapRect | null;
+  takeshibaStationRect: TrainStationMinimapRect | null;
+  takeshibaBuildings: readonly TakeshibaBuildingRect[];
 }
 
 export interface MinimapProps {
@@ -163,6 +171,10 @@ function createEmptySnapshot(): MinimapSnapshot {
     eastJapanStreetBuildings: [],
     japaneseLandmarkBuildings: [],
     homeRect: null,
+    activeArea: 'city',
+    cityStationRect: null,
+    takeshibaStationRect: null,
+    takeshibaBuildings: [],
   };
 }
 
@@ -243,6 +255,84 @@ export function Minimap({ getSnapshot }: MinimapProps) {
       const toX = (wx: number) => cx + (wx - px) * scale;
       const toY = (wz: number) => cy + (wz - pz) * scale;
 
+      const drawStationIcon = (
+        rect: TrainStationMinimapRect,
+        clampToEdge: boolean,
+      ) => {
+        // 駅舎フットプリント
+        const sx = toX(rect.minX);
+        const sy = toY(rect.minZ);
+        const sw = (rect.maxX - rect.minX) * scale;
+        const sh = (rect.maxZ - rect.minZ) * scale;
+        ctx.fillStyle = 'rgba(14, 165, 233, 0.34)';
+        ctx.fillRect(sx, sy, sw, sh);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.25;
+        ctx.strokeRect(sx, sy, sw, sh);
+
+        // 駅入口「駅」バッジ（レーダー外でも方向を案内可能）
+        let bx = toX(rect.entranceX);
+        let by = toY(rect.entranceZ);
+        const dx = bx - cx;
+        const dy = by - cy;
+        const dist = Math.hypot(dx, dy);
+        const maxR = MINIMAP_HALF_PX - 11;
+        if (dist > maxR) {
+          if (!clampToEdge) return;
+          bx = cx + (dx / dist) * maxR;
+          by = cy + (dy / dist) * maxR;
+        }
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(bx, by, 7.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#0284c7';
+        ctx.fill();
+        ctx.strokeStyle = '#e0f2fe';
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 8.5px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('駅', bx, by + 0.5);
+        ctx.restore();
+      };
+
+      if (snapshot.activeArea === 'takeshiba') {
+        // PHASE 6-TRAIN1a: 竹芝エリア専用ミニマップ（東京湾＋竹芝区画＋建物＋帰還用竹芝駅）
+        ctx.fillStyle = '#0b2540';
+        ctx.fillRect(0, 0, MINIMAP_SIZE_PX, MINIMAP_SIZE_PX);
+
+        const landLeft = toX(-92);
+        const landTop = toY(-92);
+        const landW = (74 - -92) * scale;
+        const landH = (92 - -92) * scale;
+        ctx.fillStyle = '#1b273a';
+        ctx.fillRect(landLeft, landTop, landW, landH);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(landLeft, landTop, landW, landH);
+
+        // 竹芝エリアの建物輪郭
+        const tBldgs = snapshot.takeshibaBuildings;
+        for (let i = 0; i < tBldgs.length; i += 1) {
+          const b = tBldgs[i];
+          const bx = toX(b.minX);
+          const by = toY(b.minZ);
+          const bw = (b.maxX - b.minX) * scale;
+          const bh = (b.maxZ - b.minZ) * scale;
+          ctx.fillStyle = b.kind === 'hero' ? '#64748b' : '#475569';
+          ctx.fillRect(bx, by, bw, bh);
+          ctx.strokeStyle = 'rgba(226, 232, 240, 0.35)';
+          ctx.lineWidth = 0.8;
+          ctx.strokeRect(bx, by, bw, bh);
+        }
+
+        // 帰還用竹芝駅（常にレーダー端まで案内表示）
+        if (snapshot.takeshibaStationRect) {
+          drawStationIcon(snapshot.takeshibaStationRect, true);
+        }
+      } else {
       // 1. 拡張マップ全体 (既存 360m × 360m)
       const worldLeft = toX(-worldHalf);
       const worldTop = toY(-worldHalf);
@@ -944,6 +1034,12 @@ export function Minimap({ getSnapshot }: MinimapProps) {
           ctx.restore();
         }
       }
+
+      // PHASE 6-TRAIN1a: 中央駅（竹芝線）マーカー（南外周道路の南側・案内表示）
+      if (snapshot.cityStationRect) {
+        drawStationIcon(snapshot.cityStationRect, true);
+      }
+      } // end if (snapshot.activeArea === 'takeshiba') else
 
       // 8. カメラ視線方向コーン（薄い扇形）
       const camAngle = Math.atan2(

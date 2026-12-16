@@ -6809,3 +6809,248 @@ body,
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
+
+/* =========================================================================
+ * PHASE 6-TRAIN1a: 駅券売機ボタン・モーダル・竹芝エリア滞在バッジ・電車移動フェード
+ * ========================================================================= */
+
+.train-interact-btn {
+  position: absolute;
+  right: calc(env(safe-area-inset-right, 0px) + 32px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 132px);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 176px;
+  padding: 10px 20px;
+  border-radius: 999px;
+  border: 2px solid rgba(56, 189, 248, 0.95);
+  background: rgba(12, 35, 64, 0.9);
+  color: #f0f9ff;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 6px 22px rgba(2, 132, 199, 0.36);
+  transition: transform 0.08s ease, background-color 0.12s ease;
+  z-index: 4;
+}
+
+.train-interact-btn.is-ready-board {
+  border-color: rgba(52, 211, 153, 0.96);
+  background: rgba(6, 52, 43, 0.92);
+  box-shadow: 0 6px 24px rgba(16, 185, 129, 0.42);
+}
+
+.train-interact-btn:active {
+  transform: scale(0.94);
+}
+
+.train-area-badge {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(12, 35, 64, 0.84);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  pointer-events: none;
+  z-index: 12;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 4px 16px rgba(2, 132, 199, 0.25);
+}
+
+.train-area-ticket-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.22);
+  border: 1px solid rgba(52, 211, 153, 0.55);
+  color: #a7f3d0;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.train-ticket-modal-card {
+  width: min(740px, 100%);
+}
+
+.train-ticket-modal-body {
+  padding: 12px 18px 18px;
+}
+
+.train-ticket-direct-box {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 14px;
+  background: rgba(248, 250, 252, 0.96);
+  border: 1px solid #cbd5e1;
+  color: #0f172a;
+}
+
+.train-ticket-route-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #0369a1;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.train-ticket-fare-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+}
+
+.train-ticket-fare-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.train-ticket-fare-icon {
+  font-size: 26px;
+  line-height: 1;
+}
+
+.train-ticket-fare-title {
+  font-size: 16px;
+  font-weight: 900;
+  color: #0f172a;
+}
+
+.train-ticket-fare-sub {
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+  margin-top: 2px;
+}
+
+.train-ticket-fare-price {
+  font-size: 24px;
+  font-weight: 900;
+  color: #0284c7;
+  white-space: nowrap;
+}
+
+.train-ticket-balance-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #f1f5f9;
+  font-size: 14px;
+  font-weight: 700;
+  color: #334155;
+}
+
+.train-ticket-balance-summary strong.is-ok {
+  color: #047857;
+  font-size: 16px;
+}
+
+.train-ticket-balance-summary strong.is-shortfall {
+  color: #dc2626;
+  font-size: 16px;
+}
+
+.train-ticket-warn-note {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.train-ticket-buy-btn,
+.train-ticket-close-action-btn {
+  width: 100%;
+  min-height: 52px;
+  padding: 0 18px;
+  border-radius: 12px;
+  border: none;
+  background: linear-gradient(135deg, #0284c7 0%, #0ea5e9 100%);
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 900;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 4px 14px rgba(2, 132, 199, 0.34);
+}
+
+.train-ticket-buy-btn:disabled {
+  background: #cbd5e1;
+  color: #64748b;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.train-transit-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 62;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(circle at 50% 42%, #0c2340 0%, #030712 88%);
+  pointer-events: auto;
+  transition: opacity 0.08s linear;
+}
+
+.train-transit-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 26px 34px;
+  border-radius: 18px;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+}
+
+.train-transit-kicker {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: #38bdf8;
+}
+
+.train-transit-headline {
+  font-size: 24px;
+  font-weight: 900;
+  color: #f8fafc;
+}
+
+.train-transit-subline {
+  font-size: 15px;
+  font-weight: 700;
+  color: #bae6fd;
+}

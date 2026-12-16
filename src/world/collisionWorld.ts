@@ -324,6 +324,7 @@ export class CollisionWorld {
   private readonly externalGroundProviders: ExternalGroundHeightProvider[] = [];
   public readonly worldHalfExtent: number;
   public readonly worldBounds: WorldBounds;
+  private readonly useCitySidewalkProfile: boolean;
   private readonly scratchVehicleObb: ObbBox2D = {
     cx: 0,
     cz: 0,
@@ -342,8 +343,10 @@ export class CollisionWorld {
   constructor(
     worldHalfExtent: number = CITY_METRICS.worldHalfExtent,
     worldBounds?: WorldBounds,
+    useCitySidewalkProfile = true,
   ) {
     this.worldHalfExtent = worldHalfExtent;
+    this.useCitySidewalkProfile = useCitySidewalkProfile;
     this.worldBounds = worldBounds
       ? { ...worldBounds }
       : {
@@ -533,6 +536,7 @@ export class CollisionWorld {
 
     let baseY = 0;
     if (
+      !this.useCitySidewalkProfile ||
       ax <= roadEdge ||
       az <= roadEdge ||
       ax >= innerOuterEdge ||

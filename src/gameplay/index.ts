@@ -178,3 +178,17 @@ export {
   type HomeSeatSpec,
 } from '../world/playerHomeLifeConfig';
 
+export {
+  INITIAL_TRAIN_TRANSIT_STATUS,
+  TRAIN_TICKET_FARE_YEN,
+  TRAIN_TICKET_MAX_STACK,
+  TrainTransitSystem,
+  type TrainPromptKind,
+  type TrainTicketPurchaseResult,
+  type TrainTransitPhase,
+  type TrainTransitStatusSnapshot,
+  type TrainTransitTickCallbacks,
+  type WorldAreaId,
+} from './trainTransitSystem';
+
+
