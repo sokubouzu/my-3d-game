@@ -1788,7 +1788,7 @@ export function App() {
         onClose={handleCloseSubModal}
       />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: FIX-LIGHTING-TONE
+        BUILD: PHASE 3-B1
       </div>
     </div>
   );

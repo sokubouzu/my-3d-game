@@ -1473,6 +1473,50 @@ export function applyPostMixerHumanoidOverlay(
 }
 
 /**
+ * PHASE 3-B1: プール再割り当て・状態遷移時に、Hips のローカル座標オフセットや
+ * 全制御ボーン（体幹・脚・腕・指）の回転を初期レスト姿勢へ即座に復元する（ゼロアロケーション）。
+ */
+export function resetHumanoidRigToRest(rig: HumanoidBoneRig): void {
+  if (rig.hips) {
+    rig.hips.bone.position.copy(rig.hipsRestLocalPos);
+    rig.hips.bone.quaternion.copy(rig.hips.restLocalQ);
+  }
+  const resetCap = (cap: CapturedBoneRest | null): void => {
+    if (cap) {
+      cap.bone.quaternion.copy(cap.restLocalQ);
+    }
+  };
+  resetCap(rig.spine);
+  resetCap(rig.spine1);
+  resetCap(rig.spine2);
+  resetCap(rig.neck);
+  resetCap(rig.head);
+  resetCap(rig.leftUpLeg);
+  resetCap(rig.leftLeg);
+  resetCap(rig.leftFoot);
+  resetCap(rig.rightUpLeg);
+  resetCap(rig.rightLeg);
+  resetCap(rig.rightFoot);
+  resetCap(rig.leftShoulder);
+  resetCap(rig.leftArm);
+  resetCap(rig.leftForeArm);
+  resetCap(rig.leftHand);
+  resetCap(rig.rightShoulder);
+  resetCap(rig.rightArm);
+  resetCap(rig.rightForeArm);
+  resetCap(rig.rightHand);
+
+  for (let i = 0; i < rig.rightFingers.length; i += 1) {
+    rig.rightFingers[i].bone.quaternion.copy(rig.rightFingers[i].restLocalQ);
+  }
+  for (let i = 0; i < rig.leftFingers.length; i += 1) {
+    rig.leftFingers[i].bone.quaternion.copy(rig.leftFingers[i].restLocalQ);
+  }
+  rig.hadActiveOverlay = false;
+  rig.root.updateMatrixWorld(true);
+}
+
+/**
  * 任意のボーンの平均ワールドスケールを計測して、ローカル空間→メートル空間の補正倍率を返す。
  */
 export function computeBoneMeterScaleFactor(
