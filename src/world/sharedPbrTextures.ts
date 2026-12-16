@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createNormalTextureFromHeight } from './vegetationSystem';
+import { createNormalTextureFromHeight } from './normalTextureUtil';
 
 const SHARED_PBR_TAG = '__phase5G4aSharedPbr';
 

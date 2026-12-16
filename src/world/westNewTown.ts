@@ -585,8 +585,6 @@ export function buildWestNewTown(
     }
   };
 
-  void loadWestNewTownGlb();
-
   // =========================================================================
   // 5. 昼夜切替連動制御
   // =========================================================================
@@ -606,6 +604,8 @@ export function buildWestNewTown(
       nightOnlyObjects[i].visible = isLit;
     }
   };
+
+  void loadWestNewTownGlb();
 
   const setNightFactor = (factor: number): void => {
     const clamped = Math.max(0, Math.min(1, factor));

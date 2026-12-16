@@ -6,8 +6,22 @@ import {
   type SharedPbrTexturePack,
 } from './sharedPbrTextures';
 
-export const TRAIN_STATION_GLB_URL =
-  './assets/train/train_station_merged_lite.glb';
+function resolvePublicAssetUrl(relativePath: string): string {
+  const base =
+    typeof import.meta !== 'undefined' &&
+    import.meta.env &&
+    typeof import.meta.env.BASE_URL === 'string' &&
+    import.meta.env.BASE_URL.length > 0
+      ? import.meta.env.BASE_URL
+      : './';
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  const normalizedPath = relativePath.replace(/^\/+/, '');
+  return `${normalizedBase}${normalizedPath}`;
+}
+
+export const TRAIN_STATION_GLB_URL = resolvePublicAssetUrl(
+  'assets/train/train_station_merged_lite.glb',
+);
 
 /**
  * PHASE 6-TRAIN1a:
@@ -236,6 +250,98 @@ function localToWorldXZ(
   return {
     x: spec.originX + lx * cos + lz * sin,
     z: spec.originZ - lx * sin + lz * cos,
+  };
+}
+
+export interface TrainStationLayoutInfo {
+  readonly ticketMachinePos: TrainStationWorldPoint;
+  readonly boardingPos: TrainStationWorldPoint;
+  readonly arrivalSpawnPose: TrainStationSpawnPose;
+  readonly entranceSignPos: TrainStationWorldPoint;
+  readonly minimapRect: TrainStationMinimapRect;
+}
+
+const STATION_RAMP_CENTER_LZ = -0.85;
+const STATION_ARCH_LX = -15.55;
+const STATION_TICKET_LX = -9.8;
+const STATION_TICKET_LZ = 2.35;
+const STATION_BOARDING_LX = -2.45;
+const STATION_BOARDING_LZ = -0.85;
+
+/**
+ * 3D メッシュやテクスチャを生成せずに駅のインタラクト座標・到着スポーン・ミニマップ矩形のみを算出する純粋関数。
+ * 竹芝エリアの起動時遅延ロード中も安全に座標参照でき、実インスタンスと 0mm 一致を保証する。
+ */
+export function computeTrainStationLayout(
+  spec: TrainStationPlacementSpec,
+): TrainStationLayoutInfo {
+  const platformH = TRAIN_STATION_PLATFORM_HEIGHT;
+  const ticketWorldXZ = localToWorldXZ(
+    spec,
+    STATION_TICKET_LX,
+    STATION_TICKET_LZ - 1.15,
+  );
+  const boardingWorldXZ = localToWorldXZ(
+    spec,
+    STATION_BOARDING_LX - 0.35,
+    STATION_BOARDING_LZ,
+  );
+  const arrivalWorldXZ = localToWorldXZ(spec, -6.4, STATION_BOARDING_LZ);
+  const entranceWorldXZ = localToWorldXZ(
+    spec,
+    STATION_ARCH_LX,
+    STATION_RAMP_CENTER_LZ,
+  );
+
+  const corners = [
+    localToWorldXZ(spec, -15.05, -45.3),
+    localToWorldXZ(spec, 12.75, -45.3),
+    localToWorldXZ(spec, -15.05, 16.35),
+    localToWorldXZ(spec, 12.75, 16.35),
+  ];
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const c of corners) {
+    if (c.x < minX) minX = c.x;
+    if (c.x > maxX) maxX = c.x;
+    if (c.z < minZ) minZ = c.z;
+    if (c.z > maxZ) maxZ = c.z;
+  }
+
+  return {
+    ticketMachinePos: {
+      x: ticketWorldXZ.x,
+      y: spec.baseGroundY + platformH,
+      z: ticketWorldXZ.z,
+    },
+    boardingPos: {
+      x: boardingWorldXZ.x,
+      y: spec.baseGroundY + platformH,
+      z: boardingWorldXZ.z,
+    },
+    arrivalSpawnPose: {
+      x: arrivalWorldXZ.x,
+      y: spec.baseGroundY + platformH,
+      z: arrivalWorldXZ.z,
+      // ホーム出口（北 -Z 方向）を向く
+      yaw: Math.PI,
+    },
+    entranceSignPos: {
+      x: entranceWorldXZ.x,
+      y: spec.baseGroundY,
+      z: entranceWorldXZ.z,
+    },
+    minimapRect: {
+      minX,
+      maxX,
+      minZ,
+      maxZ,
+      entranceX: entranceWorldXZ.x,
+      entranceZ: entranceWorldXZ.z,
+      label: spec.stationName,
+    },
   };
 }
 
@@ -826,62 +932,15 @@ export function buildTrainStationInstance(
   // =========================================================================
   // 4. ワールド座標のインタラクトポイント・到着スポーン・ミニマップ矩形を確定
   // =========================================================================
-  const ticketWorldXZ = localToWorldXZ(spec, ticketLx, ticketLz - 1.15);
-  const boardingWorldXZ = localToWorldXZ(spec, boardingLx - 0.35, boardingLz);
-  const arrivalWorldXZ = localToWorldXZ(spec, -6.4, boardingLz);
-  const entranceWorldXZ = localToWorldXZ(spec, archLx, rampCenterLz);
-
-  // ミニマップ矩形（4隅のワールド座標から AABB を算出）
-  const corners = [
-    localToWorldXZ(spec, -15.05, -45.3),
-    localToWorldXZ(spec, 12.75, -45.3),
-    localToWorldXZ(spec, -15.05, 16.35),
-    localToWorldXZ(spec, 12.75, 16.35),
-  ];
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minZ = Infinity;
-  let maxZ = -Infinity;
-  for (const c of corners) {
-    if (c.x < minX) minX = c.x;
-    if (c.x > maxX) maxX = c.x;
-    if (c.z < minZ) minZ = c.z;
-    if (c.z > maxZ) maxZ = c.z;
-  }
+  const layout = computeTrainStationLayout(spec);
 
   return {
     group: root,
-    ticketMachinePos: {
-      x: ticketWorldXZ.x,
-      y: spec.baseGroundY + platformH,
-      z: ticketWorldXZ.z,
-    },
-    boardingPos: {
-      x: boardingWorldXZ.x,
-      y: spec.baseGroundY + platformH,
-      z: boardingWorldXZ.z,
-    },
-    arrivalSpawnPose: {
-      x: arrivalWorldXZ.x,
-      y: spec.baseGroundY + platformH,
-      z: arrivalWorldXZ.z,
-      // ホーム出口（北 -Z 方向）を向く
-      yaw: Math.PI,
-    },
-    entranceSignPos: {
-      x: entranceWorldXZ.x,
-      y: spec.baseGroundY,
-      z: entranceWorldXZ.z,
-    },
-    minimapRect: {
-      minX,
-      maxX,
-      minZ,
-      maxZ,
-      entranceX: entranceWorldXZ.x,
-      entranceZ: entranceWorldXZ.z,
-      label: spec.stationName,
-    },
+    ticketMachinePos: layout.ticketMachinePos,
+    boardingPos: layout.boardingPos,
+    arrivalSpawnPose: layout.arrivalSpawnPose,
+    entranceSignPos: layout.entranceSignPos,
+    minimapRect: layout.minimapRect,
     setNightFactor: applyNightFactor,
     dispose: () => {
       isDisposed = true;

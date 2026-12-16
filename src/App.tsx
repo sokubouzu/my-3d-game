@@ -46,7 +46,8 @@ import { createEmptyTitleSaveSummary } from './systems/titleState';
 import { TIME_OF_DAY_LABELS, type TimeOfDayMode } from './world/timeOfDay';
 import { WEATHER_LABELS } from './world/weather';
 
-const INITIAL_STATUS: EngineStatus = {
+function createInitialStatus(): EngineStatus {
+  return {
   isWebGL2: false,
   dpr: 1.0,
   dracoReady: false,
@@ -262,12 +263,13 @@ const INITIAL_STATUS: EngineStatus = {
   bank: INITIAL_BANK_STATUS,
   konbiniShop: INITIAL_KONBINI_SHOP_STATUS,
   trainTransit: INITIAL_TRAIN_TRANSIT_STATUS,
-};
+  };
+}
 
 export function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GameEngineHandle | null>(null);
-  const [status, setStatus] = useState<EngineStatus>(INITIAL_STATUS);
+  const [status, setStatus] = useState<EngineStatus>(createInitialStatus);
   const [activeSubModal, setActiveSubModal] = useState<
     'none' | 'settings' | 'guide'
   >('none');
@@ -1967,7 +1969,7 @@ export function App() {
         onClose={handleCloseSubModal}
       />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-TRAIN1a
+        BUILD: FIX-BLACK-SCREEN
       </div>
     </div>
   );
