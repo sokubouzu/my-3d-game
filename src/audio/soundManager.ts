@@ -162,6 +162,9 @@ export class SoundManager {
   private lastFridgeDoorTimeMs = -1000;
   private lastToiletFlushTimeMs = -4000;
   private lastKonbiniChimeTimeMs = -4000;
+  private lastHomeSeatTimeMs = -1000;
+  private lastHomeShowerTimeMs = -2000;
+  private lastOutfitChangeTimeMs = -1000;
 
   // 8. 5-F2: 時間帯連動の鳥・夕暮れカラス・夜の虫の声環境音スケジューラ＆街歩きSEクールダウン
   private lastWildlifeTimeMode: TimeOfDayMode | null = null;
@@ -2482,6 +2485,208 @@ export class SoundManager {
     fillGain.connect(this.masterGain);
     fillSrc.start(now, 0.4);
     fillSrc.stop(now + 2.8);
+  }
+
+  /** HOME-05: 自宅ソファ・書斎チェアへの着座・起立時のクッション音＆布擦れSE */
+  public playHomeSeat(sittingDown: boolean): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const nowMs = performance.now();
+    if (nowMs - this.lastHomeSeatTimeMs < 260) return;
+    this.lastHomeSeatTimeMs = nowMs;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    const oscGain = ctx.createGain();
+    if (sittingDown) {
+      osc.frequency.setValueAtTime(118, now);
+      osc.frequency.exponentialRampToValueAtTime(64, now + 0.14);
+      oscGain.gain.setValueAtTime(0.0001, now);
+      oscGain.gain.linearRampToValueAtTime(0.16, now + 0.015);
+      oscGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+    } else {
+      osc.frequency.setValueAtTime(84, now);
+      osc.frequency.exponentialRampToValueAtTime(132, now + 0.11);
+      oscGain.gain.setValueAtTime(0.0001, now);
+      oscGain.gain.linearRampToValueAtTime(0.12, now + 0.015);
+      oscGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.125);
+    }
+    osc.connect(oscGain);
+    oscGain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.17);
+
+    const pink = this.pinkNoiseBuffer ?? this.whiteNoiseBuffer;
+    if (pink) {
+      const rustleSrc = ctx.createBufferSource();
+      rustleSrc.buffer = pink;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(sittingDown ? 720 : 980, now);
+      bp.Q.setValueAtTime(1.2, now);
+      const rg = ctx.createGain();
+      rg.gain.setValueAtTime(0.0001, now);
+      rg.gain.linearRampToValueAtTime(0.06, now + 0.025);
+      rg.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+      rustleSrc.connect(bp);
+      bp.connect(rg);
+      rg.connect(this.masterGain);
+      rustleSrc.start(now, 0.05);
+      rustleSrc.stop(now + 0.19);
+    }
+  }
+
+  /** HOME-07B: 2F シャワー入浴開始時の水栓クリック＆温水立ち上がりSE */
+  public playHomeShowerStart(): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const nowMs = performance.now();
+    if (nowMs - this.lastHomeShowerTimeMs < 800) return;
+    this.lastHomeShowerTimeMs = nowMs;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    // 1. 混合栓レバーのカチッという操作音
+    const clickOsc = ctx.createOscillator();
+    clickOsc.type = 'triangle';
+    clickOsc.frequency.setValueAtTime(1350, now);
+    clickOsc.frequency.exponentialRampToValueAtTime(520, now + 0.045);
+    const clickGain = ctx.createGain();
+    clickGain.gain.setValueAtTime(0.0001, now);
+    clickGain.gain.linearRampToValueAtTime(0.14, now + 0.006);
+    clickGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.06);
+    clickOsc.connect(clickGain);
+    clickGain.connect(this.masterGain);
+    clickOsc.start(now);
+    clickOsc.stop(now + 0.07);
+
+    // 2. パイプを通るお湯の立ち上がりスイープ
+    const white = this.whiteNoiseBuffer ?? this.pinkNoiseBuffer;
+    if (white) {
+      const surgeSrc = ctx.createBufferSource();
+      surgeSrc.buffer = white;
+      surgeSrc.loop = true;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(480, now + 0.04);
+      bp.frequency.exponentialRampToValueAtTime(2100, now + 0.45);
+      bp.Q.setValueAtTime(1.0, now);
+      const sg = ctx.createGain();
+      sg.gain.setValueAtTime(0.0001, now + 0.03);
+      sg.gain.linearRampToValueAtTime(0.12, now + 0.24);
+      sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.68);
+      surgeSrc.connect(bp);
+      bp.connect(sg);
+      sg.connect(this.masterGain);
+      surgeSrc.start(now + 0.03, 0.15);
+      surgeSrc.stop(now + 0.72);
+    }
+  }
+
+  /** HOME-07B: シャワー完了時の清潔・リフレッシュ 3音チャイムSE */
+  public playHomeShowerComplete(): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const nowMs = performance.now();
+    if (nowMs - this.lastHomeShowerTimeMs < 800) return;
+    this.lastHomeShowerTimeMs = nowMs;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const notes = [659.25, 880.0, 1174.66]; // E5 -> A5 -> D6 の爽やかな上昇和音
+    for (let i = 0; i < notes.length; i += 1) {
+      const t0 = now + i * 0.095;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(notes[i], t0);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(0.11, t0 + 0.018);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.34);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.36);
+    }
+  }
+
+  /** HOME-12: クローゼット着替え決定時の衣擦れ＆決定トーンSE */
+  public playOutfitChange(): void {
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      !this.masterGain ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const nowMs = performance.now();
+    if (nowMs - this.lastOutfitChangeTimeMs < 220) return;
+    this.lastOutfitChangeTimeMs = nowMs;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const white = this.whiteNoiseBuffer ?? this.pinkNoiseBuffer;
+    if (white) {
+      const clothSrc = ctx.createBufferSource();
+      clothSrc.buffer = white;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1400, now);
+      bp.frequency.exponentialRampToValueAtTime(2400, now + 0.14);
+      bp.Q.setValueAtTime(1.4, now);
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.0001, now);
+      cg.gain.linearRampToValueAtTime(0.085, now + 0.025);
+      cg.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+      clothSrc.connect(bp);
+      bp.connect(cg);
+      cg.connect(this.masterGain);
+      clothSrc.start(now, 0.2);
+      clothSrc.stop(now + 0.19);
+    }
+
+    const chimeOsc = ctx.createOscillator();
+    chimeOsc.type = 'triangle';
+    chimeOsc.frequency.setValueAtTime(587.33, now + 0.04);
+    chimeOsc.frequency.setValueAtTime(880.0, now + 0.12);
+    const chimeGain = ctx.createGain();
+    chimeGain.gain.setValueAtTime(0.0001, now + 0.04);
+    chimeGain.gain.linearRampToValueAtTime(0.09, now + 0.06);
+    chimeGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.25);
+    chimeOsc.connect(chimeGain);
+    chimeGain.connect(this.masterGain);
+    chimeOsc.start(now + 0.04);
+    chimeOsc.stop(now + 0.27);
   }
 
   /**

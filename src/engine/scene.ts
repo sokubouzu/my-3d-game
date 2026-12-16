@@ -5,6 +5,8 @@ import { getGltfLoader, disposeLoaders } from './loaders';
 import { InputManager } from '../input/inputManager';
 import { loadPlayerModel, type LoadedPlayerModel } from '../player/playerModel';
 import { PlayerWetnessController } from '../player/playerWetness';
+import { PlayerOutfitAccessoriesController } from '../player/playerOutfitAccessories';
+import { getPlayerOutfitDef } from '../player/playerOutfitCatalog';
 import {
   PlayerController,
   type PlayerLocomotionState,
@@ -53,11 +55,13 @@ import {
   type PlayerHomeHandle,
   type PlayerHomeUpdateResult,
 } from '../world/playerHomeBuilder';
+import type { HomeSeatId } from '../world/playerHomeLifeConfig';
 import {
   loadGameSave,
   type CustomHornId,
   type CustomPaintId,
   type HomeSpawnPreference,
+  type PlayerOutfitId,
 } from '../systems/saveSystem';
 import {
   CAMERA_SENSITIVITY_SPECS,
@@ -291,9 +295,11 @@ export interface GameEngineHandle {
   triggerStreetInteract: () => void;
   triggerPlaygroundInteract: () => void;
   setTouchPlaygroundAction: (active: boolean) => void;
-  /** PHASE 5-HOME1: 主人公の自宅ベッド＆マイガレージ操作 API */
+  /** PHASE 5-HOME1 / HOME-12: 主人公の自宅ベッド＆マイガレージ＆クローゼット着替え操作 API */
   triggerHomeGarageInteract: () => void;
   closeHomeGarageModal: () => void;
+  selectPlayerOutfit: (outfitId: PlayerOutfitId) => void;
+  previewPlayerOutfit: (outfitId: PlayerOutfitId | null) => void;
   restAtHomeBed: (mode: TimeOfDayMode, label: string) => void;
   saveGameAtHome: () => void;
   setHomeSpawnPreference: (pref: HomeSpawnPreference) => void;
@@ -429,7 +435,18 @@ export function startGameEngine(
   let loadedPlayer: LoadedPlayerModel | null = null;
   let playerController: PlayerController | null = null;
   let playerWetnessController: PlayerWetnessController | null = null;
+  let playerOutfitAccessories: PlayerOutfitAccessoriesController | null = null;
   let playerError: string | null = null;
+  let homeSeatCameraBaseYaw = 0;
+  let homeSeatElapsedSec = 0;
+  let homeShowerCameraBaseYaw = 0;
+  let homeShowerElapsedSec = 0;
+
+  const applyPlayerOutfitVisual = (outfitId: PlayerOutfitId): void => {
+    const def = getPlayerOutfitDef(outfitId);
+    playerWetnessController?.setOutfitColors(def);
+    playerOutfitAccessories?.applyOutfit(def);
+  };
 
   const loadedVehicles: LoadedHeroVehicle[] = [];
   const vehicleControllers: VehicleController[] = [];
@@ -892,11 +909,15 @@ export function startGameEngine(
       animationName:
         controlMode === 'vehicle'
           ? `Driving ${activeVehicle?.getDisplayName() ?? ''} (${vehicleTelemetry?.gear ?? 'P'})`
-          : playgroundPlaySystem.isPlaying()
-            ? `Playground (${playgroundPlaySystem.getActiveLabel() ?? ''})`
-            : streetLifeSystem.isSittingOnBench()
-              ? 'Sitting (Bench Scenic)'
-              : (telemetry?.animationName ?? 'Loading...'),
+          : homeGarageSystem.isShowerActive()
+            ? 'Showering (Home)'
+            : homeGarageSystem.isSittingOnHomeSeat()
+              ? 'Sitting (Home)'
+              : playgroundPlaySystem.isPlaying()
+                ? `Playground (${playgroundPlaySystem.getActiveLabel() ?? ''})`
+                : streetLifeSystem.isSittingOnBench()
+                  ? 'Sitting (Bench Scenic)'
+                  : (telemetry?.animationName ?? 'Loading...'),
       speed:
         controlMode === 'vehicle'
           ? Math.abs(vehicleTelemetry?.speedMs ?? 0)
@@ -1204,6 +1225,7 @@ export function startGameEngine(
     maxAnisotropy,
     {
       sharedPbr,
+      sharedDropletTexture: rainPuddles.getSharedDropletTexture(),
       onWettableMaterialReady: (homeWetMat) => {
         weatherController?.registerExtraRoadMaterial(homeWetMat);
       },
@@ -1441,6 +1463,127 @@ export function startGameEngine(
     focusPos.copy(playerPos);
   };
 
+  /** HOME-05: 自宅 1F ソファ・2F 書斎チェアへ着座（FIX-BENCH-HEAD 安全角クランプ共通利用） */
+  const sitOnHomeSeat = (seatId: HomeSeatId): boolean => {
+    if (
+      controlMode !== 'foot' ||
+      !playerController ||
+      !playerController.getIsGrounded() ||
+      streetLifeSystem.isSittingOnBench() ||
+      playgroundPlaySystem.isPlaying() ||
+      homeGarageSystem.isShowerActive() ||
+      homeGarageSystem.isSittingOnHomeSeat()
+    ) {
+      return false;
+    }
+    const pose = playerHome.getSeatWorldPose(seatId);
+    playerController.enterHomeSeat(
+      pose.seatRootX,
+      pose.seatRootY,
+      pose.seatRootZ,
+      pose.facingYaw,
+    );
+    playerController.getPosition(playerPos);
+    focusPos.copy(playerPos);
+    homeSeatCameraBaseYaw = pose.cameraPreferredYaw;
+    homeSeatElapsedSec = 0;
+    homeGarageSystem.enterHomeSeat(seatId, pose.label);
+    soundManager.playHomeSeat(true);
+    soundManager.updateFootsteps(0, false, 0, false);
+    return true;
+  };
+
+  /** HOME-05: 自宅ソファ・椅子から家具 OBB 外安全座標へ起立 */
+  const standUpFromHomeSeat = (): void => {
+    const seatId = homeGarageSystem.getActiveHomeSeatId();
+    if (!seatId || !playerController) return;
+    const pose = playerHome.getSeatWorldPose(seatId);
+    playerController.teleportTo(
+      pose.standX,
+      pose.standY,
+      pose.standZ,
+      pose.facingYaw,
+    );
+    playerController.getPosition(playerPos);
+    focusPos.copy(playerPos);
+    homeGarageSystem.exitHomeSeat();
+    tpsCamera.alignBehind(pose.facingYaw);
+    soundManager.playHomeSeat(false);
+  };
+
+  /** HOME-07B: 2F シャワー入浴演出を開始 */
+  const startHomeShower = (): boolean => {
+    if (
+      controlMode !== 'foot' ||
+      !playerController ||
+      streetLifeSystem.isSittingOnBench() ||
+      playgroundPlaySystem.isPlaying() ||
+      homeGarageSystem.isSittingOnHomeSeat()
+    ) {
+      return false;
+    }
+    const wanted = policeSystem?.getWantedLevel() ?? 0;
+    if (!homeGarageSystem.startShowerSequence(wanted)) {
+      return wanted > 0;
+    }
+    const pose = playerHome.getShowerWorldPose();
+    playerController.teleportTo(pose.x, pose.y, pose.z, pose.yaw);
+    playerController.getPosition(playerPos);
+    focusPos.copy(playerPos);
+    homeShowerCameraBaseYaw = pose.cameraPreferredYaw;
+    homeShowerElapsedSec = 0;
+    playerHome.setShowerSequenceState(true, 0.15);
+    inputManager.clearAllInputs();
+    soundManager.updateFootsteps(0, false, 0, false);
+    soundManager.playHomeShowerStart();
+    return true;
+  };
+
+  /** HOME-07B: 入浴演出の中断クリーンアップ */
+  const cancelHomeShower = (): void => {
+    homeGarageSystem.cancelShowerSequence();
+    playerHome.setShowerSequenceState(false, 0);
+  };
+
+  /** 5-HOME1 / 5-HOME3 / HOME-05 / 07B / 12: E/F キー・タッチボタン共通の自宅プロンプト実行 */
+  const executeHomePromptAction = (): boolean => {
+    const prompt = homeGarageSystem.getPromptKind();
+    if (prompt === 'home_seat_stand') {
+      standUpFromHomeSeat();
+      return true;
+    }
+    if (prompt === 'home_seat') {
+      const seatId = homeGarageSystem.getNearbySeatId();
+      return seatId ? sitOnHomeSeat(seatId) : false;
+    }
+    if (prompt === 'home_shower') {
+      return startHomeShower();
+    }
+    if (prompt === 'home_closet') {
+      const wanted = policeSystem?.getWantedLevel() ?? 0;
+      if (homeGarageSystem.openClosetModal(wanted)) {
+        playerHome.setClosetModalOpen(true);
+        inputManager.clearAllInputs();
+        soundManager.updateFootsteps(0, false, 0, false);
+        return true;
+      }
+      return wanted > 0;
+    }
+    if (getHomeGimmickFromPrompt(prompt) !== 'none') {
+      return triggerActiveHomeGimmick();
+    }
+    if (
+      homeGarageSystem.triggerPromptAction(
+        policeSystem?.getWantedLevel() ?? 0,
+      )
+    ) {
+      inputManager.clearAllInputs();
+      soundManager.updateFootsteps(0, false, 0, false);
+      return true;
+    }
+    return false;
+  };
+
   /** PHASE 5-NPC3a: 会話終了・中断時の100%クリーン復帰（NPC歩行AI・入力・HUD） */
   const closeNpcDialogueInternal = (playSe: boolean): boolean => {
     const activeNpcId = npcDialogueSession.getActiveNpcId();
@@ -1470,6 +1613,8 @@ export function startGameEngine(
       konbiniShopSystem.isModalOpen() ||
       playgroundPlaySystem.isPlaying() ||
       streetLifeSystem.isSittingOnBench() ||
+      homeGarageSystem.isSittingOnHomeSeat() ||
+      homeGarageSystem.isShowerActive() ||
       npcDialogueSession.isActive()
     ) {
       return false;
@@ -1599,6 +1744,8 @@ export function startGameEngine(
       inputManager.clearAllInputs();
       closeNpcDialogueInternal(false);
       homeGarageSystem.closeModal();
+      playerHome.setClosetModalOpen(false);
+      applyPlayerOutfitVisual(homeGarageSystem.getSelectedOutfitId());
       bankSystem.closeModal();
       bankSystem.setCanUseAtm(false);
       konbiniShopSystem.clearTransientSessionState();
@@ -1614,6 +1761,10 @@ export function startGameEngine(
       }
       if (streetLifeSystem.isSittingOnBench()) {
         standUpFromBench();
+      }
+      cancelHomeShower();
+      if (homeGarageSystem.isSittingOnHomeSeat()) {
+        homeGarageSystem.exitHomeSeat();
       }
       if (timeAttackSystem.isRunning()) {
         timeAttackSystem.abort();
@@ -1809,11 +1960,13 @@ export function startGameEngine(
       (policeSystem?.getWantedLevel() ?? 0) > 0 ||
       playgroundPlaySystem.isPlaying() ||
       streetLifeSystem.isSittingOnBench() ||
+      homeGarageSystem.isSittingOnHomeSeat() ||
+      homeGarageSystem.isShowerActive() ||
       homeGarageSystem.isRestFadeActive()
     ) {
       missionLoopSystem.showToast(
         '⚠ 今はマイカーを呼び出せません',
-        '手配中・遊具/ベンチ利用中・休憩中は呼び出しできません',
+        '手配中・遊具/ベンチ利用中・着座/入浴・休憩中は呼び出しできません',
         'warn',
         3000,
       );
@@ -1929,6 +2082,8 @@ export function startGameEngine(
         playerModel,
         rainPuddles.getSharedDropletTexture(),
       );
+      playerOutfitAccessories = new PlayerOutfitAccessoriesController(playerModel);
+      applyPlayerOutfitVisual(homeGarageSystem.getSelectedOutfitId());
       playerController = new PlayerController(playerModel, {
         getGroundHeight: (x, z, currentY) =>
           currentY !== undefined
@@ -2173,6 +2328,7 @@ export function startGameEngine(
     const isHomeUiBlocking =
       homeGarageSystem.isModalOpen() ||
       homeGarageSystem.isRestFadeActive() ||
+      homeGarageSystem.isShowerActive() ||
       missionLoopSystem.isModalOpen() ||
       bankSystem.isModalOpen() ||
       konbiniShopSystem.isModalOpen() ||
@@ -2202,7 +2358,7 @@ export function startGameEngine(
     // 5-F3c-2: 降車後のブランコ・スプリング木馬は常に自然な減衰振動で静止状態へ戻す
     playgroundPlaySystem.updatePassiveDamping(dt);
 
-    // 5-F2 / 5-F3c-2: ベンチ着座中・公園遊具プレイ中の排他入力処理
+    // 5-F2 / 5-F3c-2 / HOME-05: ベンチ着座中・自宅ソファ着座中・公園遊具プレイ中の排他入力処理
     let streetInputConsumed = false;
     if (controlMode === 'foot' && playgroundPlaySystem.isPlaying() && playerController) {
       if (input.playgroundInteractPressed || input.interactPressed) {
@@ -2226,9 +2382,19 @@ export function startGameEngine(
         streetInputConsumed = true;
         modeOrPromptChanged = true;
       }
+    } else if (controlMode === 'foot' && homeGarageSystem.isSittingOnHomeSeat()) {
+      if (
+        Math.hypot(input.moveX, input.moveY) > 0.16 ||
+        input.jumpPressed ||
+        input.interactPressed
+      ) {
+        standUpFromHomeSeat();
+        streetInputConsumed = true;
+        modeOrPromptChanged = true;
+      }
     }
 
-    // 5-F3c-2: 公園遊具の開始（専用タッチボタン：徒歩・接地・非ベンチ・非乗車のみ許可）
+    // 5-F3c-2: 公園遊具の開始（専用タッチボタン：徒歩・接地・非ベンチ/非自宅着座・非乗車のみ許可）
     if (
       !streetInputConsumed &&
       input.playgroundInteractPressed &&
@@ -2236,6 +2402,8 @@ export function startGameEngine(
       playerController &&
       playerController.getIsGrounded() &&
       !streetLifeSystem.isSittingOnBench() &&
+      !homeGarageSystem.isSittingOnHomeSeat() &&
+      !homeGarageSystem.isShowerActive() &&
       !playgroundPlaySystem.isPlaying()
     ) {
       if (playgroundPlaySystem.startFromPrompt(playerController, playerPos, collisionWorld)) {
@@ -2252,7 +2420,9 @@ export function startGameEngine(
       !streetInputConsumed &&
       input.streetInteractPressed &&
       controlMode === 'foot' &&
-      !playgroundPlaySystem.isPlaying()
+      !playgroundPlaySystem.isPlaying() &&
+      !homeGarageSystem.isSittingOnHomeSeat() &&
+      !homeGarageSystem.isShowerActive()
     ) {
       if (handleStreetLifeAction()) {
         modeOrPromptChanged = true;
@@ -2260,26 +2430,17 @@ export function startGameEngine(
       streetInputConsumed = true;
     }
 
-    // 2-B3 / 2-C / 5-F1 / 5-F3c-2 / 5-HOME1 / 5-NPC3a: 徒歩 <-> 運転の乗降・自宅・遊具・街歩き・NPC会話インタラクト（E/F キーまたはタッチボタン）
+    // 2-B3 / 2-C / 5-F1 / 5-F3c-2 / 5-HOME1 / 5-NPC3a / HOME-05 / 07B / 12: 徒歩 <-> 運転の乗降・自宅・遊具・街歩き・NPC会話インタラクト（E/F キーまたはタッチボタン）
     if (input.interactPressed && playerController && !streetInputConsumed) {
       if (controlMode === 'foot') {
         const nearest = findNearestEnterableVehicle(playerPos);
         const homePrompt = homeGarageSystem.getPromptKind();
-        if (getHomeGimmickFromPrompt(homePrompt) !== 'none') {
-          if (triggerActiveHomeGimmick()) {
-            modeOrPromptChanged = true;
-          }
-        } else if (
-          homePrompt === 'bed' ||
-          (!nearest && homePrompt === 'garage_manage')
+        if (
+          homePrompt !== 'none' &&
+          homePrompt !== 'garage_store' &&
+          (homePrompt !== 'garage_manage' || !nearest)
         ) {
-          if (
-            homeGarageSystem.triggerPromptAction(
-              policeSystem?.getWantedLevel() ?? 0,
-            )
-          ) {
-            inputManager.clearAllInputs();
-            soundManager.updateFootsteps(0, false, 0, false);
+          if (executeHomePromptAction()) {
             modeOrPromptChanged = true;
           }
         } else if (
@@ -2287,6 +2448,8 @@ export function startGameEngine(
           playgroundPlaySystem.hasPrompt() &&
           playerController.getIsGrounded() &&
           !streetLifeSystem.isSittingOnBench() &&
+          !homeGarageSystem.isSittingOnHomeSeat() &&
+          !homeGarageSystem.isShowerActive() &&
           (streetLifeSystem.getPromptKind() === 'none' ||
             playgroundPlaySystem.getPromptDistance() <= 2.35)
         ) {
@@ -2505,6 +2668,76 @@ export function startGameEngine(
       vehicleAudioFrame.isReversing = false;
       soundManager.updateVehicleAudio(vehicleAudioFrame);
       soundManager.updateFootsteps(dt, false, 0, false);
+    } else if (playerController && homeGarageSystem.isShowerActive()) {
+      // HOME-07B: 2F シャワー入浴演出モード（その場待機＋カメラ緩やかパン＋車両/足音停止）
+      for (const vc of vehicleControllers) {
+        vc.update(dt, null);
+      }
+      playerController.update(dt, input, tpsCamera.getYaw());
+      playerController.getPosition(playerPos);
+      focusPos.copy(playerPos);
+      const groundY = collisionWorld.getGroundHeightAtY(
+        playerPos.x,
+        playerPos.z,
+        playerPos.y,
+      );
+      homeShowerElapsedSec += dt;
+      tpsCamera.updateBenchScenic(
+        dt,
+        playerPos,
+        homeShowerCameraBaseYaw,
+        groundY,
+        homeShowerElapsedSec,
+      );
+      if (canEnterVehicle || canExitVehicle || nearbyVehicle !== null) {
+        canEnterVehicle = false;
+        canExitVehicle = false;
+        nearbyVehicle = null;
+        modeOrPromptChanged = true;
+      }
+      vehicleAudioFrame.isDriving = false;
+      vehicleAudioFrame.speedKmh = 0;
+      vehicleAudioFrame.throttle = 0;
+      vehicleAudioFrame.brake = 0;
+      vehicleAudioFrame.handbrake = false;
+      vehicleAudioFrame.isReversing = false;
+      soundManager.updateVehicleAudio(vehicleAudioFrame);
+      soundManager.updateFootsteps(dt, false, 0, false);
+    } else if (playerController && homeGarageSystem.isSittingOnHomeSeat()) {
+      // HOME-05 / FIX-BENCH-HEAD: 自宅ソファ・書斎チェア着座モード（首・頭安全角クランプ＋ゆったり室内カメラ）
+      for (const vc of vehicleControllers) {
+        vc.update(dt, null);
+      }
+      playerController.updateHomeSeat(dt);
+      playerController.getPosition(playerPos);
+      focusPos.copy(playerPos);
+      const groundY = collisionWorld.getGroundHeightAtY(
+        playerPos.x,
+        playerPos.z,
+        playerPos.y,
+      );
+      homeSeatElapsedSec += dt;
+      tpsCamera.updateBenchScenic(
+        dt,
+        playerPos,
+        homeSeatCameraBaseYaw,
+        groundY,
+        homeSeatElapsedSec,
+      );
+      if (canEnterVehicle || canExitVehicle || nearbyVehicle !== null) {
+        canEnterVehicle = false;
+        canExitVehicle = false;
+        nearbyVehicle = null;
+        modeOrPromptChanged = true;
+      }
+      vehicleAudioFrame.isDriving = false;
+      vehicleAudioFrame.speedKmh = 0;
+      vehicleAudioFrame.throttle = 0;
+      vehicleAudioFrame.brake = 0;
+      vehicleAudioFrame.handbrake = false;
+      vehicleAudioFrame.isReversing = false;
+      soundManager.updateVehicleAudio(vehicleAudioFrame);
+      soundManager.updateFootsteps(dt, false, 0, false);
     } else if (playerController && playgroundPlaySystem.isPlaying()) {
       // 5-F3c-2: さくら中央公園 遊具プレイ中（ブランコこぎ・すべり台登り＆滑走・木馬ゆらし）
       for (const vc of vehicleControllers) {
@@ -2572,11 +2805,12 @@ export function startGameEngine(
         vc.update(dt, null);
       }
       if (playerController) {
-        // 5-F2 / 5-KONBINI2: 自販機ドリンクバフ・コンビニエナジードリンクバフ中は徒歩・ダッシュ速度アップ
+        // 5-F2 / 5-KONBINI2 / HOME-07B: 自販機・コンビニエナジードリンク・自宅シャワーリフレッシュバフ中は徒歩・ダッシュ速度アップ
         playerController.setSpeedMultiplier(
           Math.max(
             streetLifeSystem.getPlayerSpeedMultiplier(),
             konbiniShopSystem.getPlayerSpeedMultiplier(),
+            homeGarageSystem.getPlayerSpeedMultiplier(),
           ),
         );
         if (!streetInputConsumed) {
@@ -3025,13 +3259,17 @@ export function startGameEngine(
 
     // 5-F2 / 5-F3c-2: 街歩き寄り道（犬なで/自販機/ベンチ）＆さくら公園遊具のプロンプト・排他更新
     const isPlayingPlaygroundNow = playgroundPlaySystem.isPlaying();
+    const isHomeLifeBusyNow =
+      homeGarageSystem.isSittingOnHomeSeat() ||
+      homeGarageSystem.isShowerActive();
     const isOnFootNow =
       controlMode === 'foot' && playerController !== null && !isPlayingPlaygroundNow;
     const canTriggerPlayground =
       isOnFootNow &&
       playerController !== null &&
       playerController.getIsGrounded() &&
-      !streetLifeSystem.isSittingOnBench();
+      !streetLifeSystem.isSittingOnBench() &&
+      !isHomeLifeBusyNow;
     if (
       playgroundPlaySystem.updateProximity(
         canTriggerPlayground,
@@ -3047,6 +3285,7 @@ export function startGameEngine(
       isOnFootNow &&
       !isHomeUiBlocking &&
       !streetLifeSystem.isSittingOnBench() &&
+      !isHomeLifeBusyNow &&
       !npcDialogueSession.isActive();
     if (canDetectTalkNpc) {
       pedestrianManager.findNearestTalkableCitizen(
@@ -3070,12 +3309,15 @@ export function startGameEngine(
     }
 
     const nearestDog =
-      isOnFootNow && dogSystem && !streetLifeSystem.isSittingOnBench()
+      isOnFootNow &&
+      dogSystem &&
+      !streetLifeSystem.isSittingOnBench() &&
+      !isHomeLifeBusyNow
         ? dogSystem.findPettableDog(playerPos.x, playerPos.z)
         : null;
     const streetTick = streetLifeSystem.update(
       dt,
-      isOnFootNow,
+      isOnFootNow && !isHomeLifeBusyNow,
       playerPos.x,
       playerPos.z,
       walletSystem.getBalance(),
@@ -3152,7 +3394,9 @@ export function startGameEngine(
       !missionLoopSystem.isModalOpen() &&
       !npcDialogueSession.isActive() &&
       !isPlayingPlaygroundNow &&
-      !streetLifeSystem.isSittingOnBench();
+      !streetLifeSystem.isSittingOnBench() &&
+      !homeGarageSystem.isSittingOnHomeSeat() &&
+      !homeGarageSystem.isShowerActive();
     const canUseAtmNow =
       canInteractKonbiniBase &&
       konbiniNorthScratch.isNearAtm &&
@@ -3256,6 +3500,19 @@ export function startGameEngine(
       },
     );
     canOpenGarageShutter = homeTick.canOpenGarageShutter;
+    playerHome.setShowerSequenceState(
+      homeGarageSystem.isShowerActive(),
+      homeTick.showerIntensity01,
+    );
+    playerHome.setClosetModalOpen(homeGarageSystem.isClosetModalOpen());
+    if (homeTick.showerJustCompleted) {
+      playerWetnessController?.dryImmediately();
+      soundManager.playHomeShowerComplete();
+      if (playerController) {
+        tpsCamera.alignBehind(playerController.getYaw());
+      }
+      modeOrPromptChanged = true;
+    }
     if (homeTick.stateChanged) {
       modeOrPromptChanged = true;
     }
@@ -3643,6 +3900,7 @@ export function startGameEngine(
       missionLoopSystem.abortActiveMission(true);
       missionLoopSystem.closeModal();
       homeGarageSystem.closeModal();
+      playerHome.setClosetModalOpen(false);
       bankSystem.closeModal();
       bankSystem.setCanUseAtm(false);
       konbiniShopSystem.closeModal();
@@ -3653,6 +3911,11 @@ export function startGameEngine(
       if (streetLifeSystem.isSittingOnBench()) {
         standUpFromBench();
       }
+      cancelHomeShower();
+      if (homeGarageSystem.isSittingOnHomeSeat()) {
+        homeGarageSystem.exitHomeSeat();
+      }
+      applyPlayerOutfitVisual(homeGarageSystem.getSelectedOutfitId());
       policeSystem?.completeArrestResolution();
 
       if (controlMode === 'vehicle' && activeVehicle) {
@@ -3706,6 +3969,8 @@ export function startGameEngine(
       if (appScreenMode !== 'playing') return;
       closeNpcDialogueInternal(false);
       homeGarageSystem.closeModal();
+      playerHome.setClosetModalOpen(false);
+      applyPlayerOutfitVisual(homeGarageSystem.getSelectedOutfitId());
       missionLoopSystem.closeModal();
       bankSystem.closeModal();
       konbiniShopSystem.closeModal();
@@ -3726,7 +3991,13 @@ export function startGameEngine(
     returnToTitle: () => {
       if (arrestCinematic?.isActive()) return;
       closeNpcDialogueInternal(false);
+      cancelHomeShower();
+      if (homeGarageSystem.isSittingOnHomeSeat()) {
+        standUpFromHomeSeat();
+      }
       homeGarageSystem.closeModal();
+      playerHome.setClosetModalOpen(false);
+      applyPlayerOutfitVisual(homeGarageSystem.getSelectedOutfitId());
       missionLoopSystem.closeModal();
       bankSystem.closeModal();
       bankSystem.setCanUseAtm(false);
@@ -3777,6 +4048,8 @@ export function startGameEngine(
         npcDialogueSession.isActive() ||
         playgroundPlaySystem.isPlaying() ||
         streetLifeSystem.isSittingOnBench() ||
+        homeGarageSystem.isSittingOnHomeSeat() ||
+        homeGarageSystem.isShowerActive() ||
         !bankSystem.canOpenAtm()
       ) {
         return;
@@ -3839,7 +4112,9 @@ export function startGameEngine(
         bankSystem.isModalOpen() ||
         npcDialogueSession.isActive() ||
         playgroundPlaySystem.isPlaying() ||
-        streetLifeSystem.isSittingOnBench()
+        streetLifeSystem.isSittingOnBench() ||
+        homeGarageSystem.isSittingOnHomeSeat() ||
+        homeGarageSystem.isShowerActive()
       ) {
         return;
       }
@@ -3861,6 +4136,8 @@ export function startGameEngine(
         npcDialogueSession.isActive() ||
         playgroundPlaySystem.isPlaying() ||
         streetLifeSystem.isSittingOnBench() ||
+        homeGarageSystem.isSittingOnHomeSeat() ||
+        homeGarageSystem.isShowerActive() ||
         !konbiniShopSystem.canOpen()
       ) {
         return;
@@ -4023,24 +4300,34 @@ export function startGameEngine(
       inputManager.setTouchPlaygroundAction(active);
     },
     triggerHomeGarageInteract: () => {
-      if (triggerActiveHomeGimmick()) {
-        emitStatus();
-        return;
-      }
-      if (
-        homeGarageSystem.triggerPromptAction(
-          policeSystem?.getWantedLevel() ?? 0,
-        )
-      ) {
-        inputManager.clearAllInputs();
-        soundManager.updateFootsteps(0, false, 0, false);
+      if (executeHomePromptAction()) {
         emitStatus();
       }
     },
     closeHomeGarageModal: () => {
       homeGarageSystem.closeModal();
+      playerHome.setClosetModalOpen(false);
       applySelectedPaintToAllPersonalVehicles();
+      applyPlayerOutfitVisual(homeGarageSystem.getSelectedOutfitId());
       emitStatus();
+    },
+    selectPlayerOutfit: (outfitId: PlayerOutfitId) => {
+      const applied = homeGarageSystem.selectPlayerOutfit(
+        outfitId,
+        timeOfDayController?.getMode() ?? 'day',
+        weatherController?.getMode() ?? 'sunny',
+        coinSystem.getStatus().totalCollected,
+      );
+      applyPlayerOutfitVisual(applied);
+      playerHome.setClosetModalOpen(false);
+      soundManager.playOutfitChange();
+      refreshTitleSaveSummary();
+      emitStatus();
+    },
+    previewPlayerOutfit: (outfitId: PlayerOutfitId | null) => {
+      applyPlayerOutfitVisual(
+        outfitId ?? homeGarageSystem.getSelectedOutfitId(),
+      );
     },
     restAtHomeBed: (mode: TimeOfDayMode, label: string) => {
       if (
@@ -4075,8 +4362,13 @@ export function startGameEngine(
       emitStatus();
     },
     resetHomeSaveData: () => {
+      cancelHomeShower();
+      if (homeGarageSystem.isSittingOnHomeSeat()) {
+        standUpFromHomeSeat();
+      }
       homeGarageSystem.resetAllSaveData(buildHomeGarageActionContext());
-      // 5-LOOP1 / 5-NPC3b / 5-ATM1 / 5-KONBINI2: 所持金・銀行口座・コンビニ所持品・タイムアタック記録・ミッション戦績・アンロック・カスタムペイント・重要NPC信頼度も初期化
+      playerHome.setClosetModalOpen(false);
+      // 5-LOOP1 / 5-NPC3b / 5-ATM1 / 5-KONBINI2 / HOME-12: 所持金・銀行口座・コンビニ所持品・タイムアタック記録・ミッション戦績・アンロック・カスタムペイント・重要NPC信頼度・服装も初期化
       walletSystem.resetToInitial();
       bankSystem.resetToInitial();
       konbiniShopSystem.resetToInitial();
@@ -4085,6 +4377,7 @@ export function startGameEngine(
       npcDialogueSession.resetHistory();
       npcDialogueSession.resetRelations();
       applySelectedPaintToAllPersonalVehicles();
+      applyPlayerOutfitVisual(homeGarageSystem.getSelectedOutfitId());
       refreshTitleSaveSummary();
       emitStatus();
     },
@@ -4130,7 +4423,13 @@ export function startGameEngine(
       if (streetLifeSystem.isSittingOnBench()) {
         standUpFromBench();
       }
+      cancelHomeShower();
+      if (homeGarageSystem.isSittingOnHomeSeat()) {
+        homeGarageSystem.exitHomeSeat();
+      }
       homeGarageSystem.closeModal();
+      playerHome.setClosetModalOpen(false);
+      applyPlayerOutfitVisual(homeGarageSystem.getSelectedOutfitId());
       bankSystem.closeModal();
       bankSystem.setCanUseAtm(false);
       konbiniShopSystem.clearTransientSessionState();
@@ -4161,6 +4460,8 @@ export function startGameEngine(
       if (arrestCinematic?.isActive()) return;
       closeNpcDialogueInternal(false);
       homeGarageSystem.closeModal();
+      playerHome.setClosetModalOpen(false);
+      applyPlayerOutfitVisual(homeGarageSystem.getSelectedOutfitId());
       missionLoopSystem.openModal();
       inputManager.clearAllInputs();
       emitStatus();
@@ -4174,6 +4475,8 @@ export function startGameEngine(
       if (missionLoopSystem.toggleModal()) {
         closeNpcDialogueInternal(false);
         homeGarageSystem.closeModal();
+        playerHome.setClosetModalOpen(false);
+        applyPlayerOutfitVisual(homeGarageSystem.getSelectedOutfitId());
         inputManager.clearAllInputs();
       }
       emitStatus();
@@ -4458,6 +4761,8 @@ export function startGameEngine(
       inputManager.dispose();
       soundManager.dispose();
 
+      playerOutfitAccessories?.dispose();
+      playerOutfitAccessories = null;
       playerWetnessController?.dispose();
       playerWetnessController = null;
       if (loadedPlayer) {

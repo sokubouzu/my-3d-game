@@ -34,6 +34,7 @@ import type {
   CustomHornId,
   CustomPaintId,
   HomeSpawnPreference,
+  PlayerOutfitId,
 } from './systems/saveSystem';
 import {
   createDefaultSettings,
@@ -188,6 +189,13 @@ const INITIAL_STATUS: EngineStatus = {
     isInsideGarage: false,
     isOnSecondFloor: false,
     isShoesOff: false,
+    isSittingOnHomeSeat: false,
+    activeHomeSeatLabel: null,
+    isShowerActive: false,
+    showerProgress01: 0,
+    refreshBuffRemainingSec: 0,
+    refreshBuffDurationSec: 60,
+    selectedOutfitId: 'default',
     restFadeOpacity: 0,
     isRestingFade: false,
     hasSavedData: false,
@@ -377,6 +385,14 @@ export function App() {
 
   const handleCloseHomeGarageModal = useCallback(() => {
     engineRef.current?.closeHomeGarageModal();
+  }, []);
+
+  const handleSelectOutfit = useCallback((outfitId: PlayerOutfitId) => {
+    engineRef.current?.selectPlayerOutfit(outfitId);
+  }, []);
+
+  const handlePreviewOutfit = useCallback((outfitId: PlayerOutfitId | null) => {
+    engineRef.current?.previewPlayerOutfit(outfitId);
   }, []);
 
   const handleRestAtHomeBed = useCallback(
@@ -1030,6 +1046,13 @@ export function App() {
         </div>
       )}
 
+      {/* HOME-05: 自宅ソファ・書斎チェア着座中の下部ヒントバナー */}
+      {status.homeGarage.isSittingOnHomeSeat && !status.homeGarage.isShowerActive && (
+        <div className="bench-rest-banner" role="status" aria-live="polite">
+          🛋️ {status.homeGarage.activeHomeSeatLabel ?? '自宅'}でくつろぎ中（移動・ジャンプ・立ち上がるボタンで起立）
+        </div>
+      )}
+
       {/* 5-F3c-2: さくら中央公園 遊具プレイ中の下部ヒントバナー */}
       {status.playground.isPlaying && status.playground.bannerText && (
         <div className="playground-play-banner" role="status" aria-live="polite">
@@ -1090,6 +1113,33 @@ export function App() {
             <div
               className="drink-buff-fill"
               style={{ width: `${drinkBuffPct.toFixed(1)}%` }}
+              aria-hidden="true"
+            />
+          </div>
+        )}
+
+        {status.homeGarage.refreshBuffRemainingSec > 0 && (
+          <div
+            className="home-refresh-pill"
+            aria-label={`リフレッシュ状態 残り ${Math.ceil(status.homeGarage.refreshBuffRemainingSec)} 秒`}
+          >
+            <span aria-hidden="true">✨</span>
+            <span>
+              リフレッシュ {Math.ceil(status.homeGarage.refreshBuffRemainingSec)}s
+            </span>
+            <div
+              className="home-refresh-fill"
+              style={{
+                width: `${Math.max(
+                  0,
+                  Math.min(
+                    100,
+                    (status.homeGarage.refreshBuffRemainingSec /
+                      Math.max(1, status.homeGarage.refreshBuffDurationSec)) *
+                      100,
+                  ),
+                ).toFixed(1)}%`,
+              }}
               aria-hidden="true"
             />
           </div>
@@ -1672,7 +1722,7 @@ export function App() {
           )}
         </>
       )}
-      {/* 5-HOME1 / 5-LOOP1: ベッド休憩・セーブ＆マイガレージ管理モーダル */}
+      {/* 5-HOME1 / 5-LOOP1 / HOME-12: ベッド休憩・セーブ＆マイガレージ管理＆クローゼット着替えモーダル */}
       {showGameplayHud && (
         <HomeGarageModal
           homeGarage={status.homeGarage}
@@ -1690,6 +1740,8 @@ export function App() {
           onClearGarageSlot={handleClearGarageSlot}
           onSelectPaint={handleSelectOrBuyPaint}
           onPreviewPaint={handlePreviewPaint}
+          onSelectOutfit={handleSelectOutfit}
+          onPreviewOutfit={handlePreviewOutfit}
         />
       )}
       {/* 5-LOOP1: 統合ミッション受注・アンロック＆特典・戦績＆シティランクモーダル */}
@@ -1751,6 +1803,25 @@ export function App() {
           onClose={handleCloseKonbiniShopModal}
         />
       )}
+      {/* HOME-07B: 2F シャワー入浴演出中の軽量ミスト＆進捗バー */}
+      {showGameplayHud && status.homeGarage.isShowerActive && (
+        <div className="home-shower-overlay" role="status" aria-live="polite">
+          <div className="home-shower-card">
+            <div className="home-shower-title">🚿 シャワー入浴中…</div>
+            <div className="home-shower-bar-track">
+              <div
+                className="home-shower-bar-fill"
+                style={{
+                  width: `${Math.max(
+                    0,
+                    Math.min(100, status.homeGarage.showerProgress01 * 100),
+                  ).toFixed(1)}%`,
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
       {/* 5-HOME1: ベッド休憩時の軽量CSS暗転フェード */}
       {showGameplayHud && status.homeGarage.restFadeOpacity > 0.005 && (
         <div
@@ -1794,7 +1865,7 @@ export function App() {
         onClose={handleCloseSubModal}
       />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 4-C
+        BUILD: HOME-05-07B-12
       </div>
     </div>
   );

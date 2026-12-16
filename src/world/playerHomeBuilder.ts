@@ -49,6 +49,14 @@ import {
   HOME_FIXTURE_ASSET_IDS,
   type HomeFixtureAssetId,
 } from './playerHomeFixturesConfig';
+import {
+  HOME_CLOSET_SPEC,
+  HOME_SEAT_SPECS,
+  HOME_SHOWER_SPEC,
+  getHomeSeatSpec,
+  type HomeSeatId,
+} from './playerHomeLifeConfig';
+import { createWaterDropletParticleTexture } from './parkFountain';
 
 export type { HomeTvChannel, HomeTvLiveContext };
 
@@ -59,7 +67,32 @@ export type HomeGimmickKind =
   | 'fridge'
   | 'toilet'
   | 'bath'
-  | 'vanity_faucet';
+  | 'vanity_faucet'
+  | 'seat_sofa'
+  | 'seat_chair'
+  | 'shower'
+  | 'closet';
+
+export interface HomeSeatWorldPose {
+  readonly seatId: HomeSeatId;
+  readonly label: string;
+  readonly seatRootX: number;
+  readonly seatRootY: number;
+  readonly seatRootZ: number;
+  readonly standX: number;
+  readonly standY: number;
+  readonly standZ: number;
+  readonly facingYaw: number;
+  readonly cameraPreferredYaw: number;
+}
+
+export interface HomeShowerWorldPose {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly cameraPreferredYaw: number;
+}
 
 export interface HomeGimmickTriggerResult {
   kind: HomeGimmickKind;
@@ -444,6 +477,10 @@ export interface PlayerHomeHandle {
     kind: HomeGimmickKind,
     tvLiveCtx: HomeTvLiveContext,
   ) => HomeGimmickTriggerResult | null;
+  getSeatWorldPose: (seatId: HomeSeatId) => HomeSeatWorldPose;
+  getShowerWorldPose: () => HomeShowerWorldPose;
+  setShowerSequenceState: (active: boolean, intensity01: number) => void;
+  setClosetModalOpen: (open: boolean) => void;
   setNightFactor: (factor: number) => void;
   getWettableMaterials: () => readonly THREE.MeshStandardMaterial[];
   getMinimapRect: () => HomeMinimapRect;
@@ -453,6 +490,7 @@ export interface PlayerHomeHandle {
 
 export interface PlayerHomeOptions {
   sharedPbr?: SharedPbrTexturePack;
+  sharedDropletTexture?: THREE.Texture;
   onWettableMaterialReady?: (mat: THREE.MeshStandardMaterial) => void;
 }
 
@@ -697,6 +735,229 @@ function createHome6FridgeInteriorGeometries(): {
   };
 }
 
+function mergeVertexColoredGeometries(
+  entries: ReadonlyArray<{ geo: THREE.BufferGeometry; hex: number }>,
+): THREE.BufferGeometry {
+  let totalVerts = 0;
+  let totalIndices = 0;
+  const colorScratch = new THREE.Color();
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const g = entries[i].geo;
+    const pos = g.getAttribute('position');
+    if (!pos) continue;
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    const idx = g.getIndex();
+    totalVerts += pos.count;
+    totalIndices += idx ? idx.count : pos.count;
+  }
+
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const colors = new Float32Array(totalVerts * 3);
+  const indices =
+    totalVerts > 65535
+      ? new Uint32Array(totalIndices)
+      : new Uint16Array(totalIndices);
+
+  let vOffset = 0;
+  let iOffset = 0;
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const g = entries[i].geo;
+    const pos = g.getAttribute('position');
+    const norm = g.getAttribute('normal');
+    if (!pos || !norm) continue;
+    colorScratch.setHex(entries[i].hex);
+
+    for (let v = 0; v < pos.count; v += 1) {
+      const o = (vOffset + v) * 3;
+      positions[o] = pos.getX(v);
+      positions[o + 1] = pos.getY(v);
+      positions[o + 2] = pos.getZ(v);
+      normals[o] = norm.getX(v);
+      normals[o + 1] = norm.getY(v);
+      normals[o + 2] = norm.getZ(v);
+      colors[o] = colorScratch.r;
+      colors[o + 1] = colorScratch.g;
+      colors[o + 2] = colorScratch.b;
+    }
+
+    const idx = g.getIndex();
+    const idxCount = idx ? idx.count : pos.count;
+    if (idx) {
+      for (let k = 0; k < idxCount; k += 1) {
+        indices[iOffset + k] = idx.getX(k) + vOffset;
+      }
+    } else {
+      for (let k = 0; k < idxCount; k += 1) {
+        indices[iOffset + k] = vOffset + k;
+      }
+    }
+    vOffset += pos.count;
+    iOffset += idxCount;
+    g.dispose();
+  }
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  merged.setIndex(new THREE.BufferAttribute(indices, 1));
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/**
+ * HOME-12: 2F 主寝室南壁（X[0.85,3.15], Y[3.42,5.76], Z[3.38,4.04]）の
+ * 和モダン・ホテルライククローゼット（引戸ルーバー＋全身鏡＋照明＋ハンガー衣類）を生成する。
+ */
+function createHome12ClosetGeometries(): {
+  carcassGeo: THREE.BufferGeometry;
+  rightDoorWalnutGeo: THREE.BufferGeometry;
+  rightDoorChromeGeo: THREE.BufferGeometry;
+  mirrorGeo: THREE.BufferGeometry;
+  chromeGeo: THREE.BufferGeometry;
+  ledGeo: THREE.BufferGeometry;
+  garmentsGeo: THREE.BufferGeometry;
+} {
+  const { minX, maxX, minY, maxY, minZ, maxZ } = HOME_CLOSET_SPEC.obbLocal;
+  const midX = (minX + maxX) * 0.5; // 2.00
+
+  const carcassParts: THREE.BufferGeometry[] = [
+    // 背面パネル＆巾木＆底板＆天板＆左右側板＆中央仕切り
+    makeLocalBoxGeo(minX, maxX, minY, maxY, maxZ - 0.05, maxZ),
+    makeLocalBoxGeo(minX + 0.03, maxX - 0.03, minY, minY + 0.08, minZ + 0.08, maxZ - 0.04),
+    makeLocalBoxGeo(minX, maxX, minY + 0.08, minY + 0.12, minZ, maxZ),
+    makeLocalBoxGeo(minX, maxX, maxY - 0.07, maxY, minZ - 0.02, maxZ),
+    makeLocalBoxGeo(minX, minX + 0.05, minY + 0.08, maxY - 0.07, minZ, maxZ),
+    makeLocalBoxGeo(maxX - 0.05, maxX, minY + 0.08, maxY - 0.07, minZ, maxZ),
+    makeLocalBoxGeo(midX - 0.02, midX + 0.02, minY + 0.12, maxY - 0.07, minZ + 0.1, maxZ - 0.04),
+    // 上段天袋棚（左右通し）＆左ベイ収納棚3段
+    makeLocalBoxGeo(minX + 0.05, maxX - 0.05, maxY - 0.54, maxY - 0.51, minZ + 0.1, maxZ - 0.05),
+    makeLocalBoxGeo(minX + 0.05, midX - 0.02, minY + 0.5, minY + 0.53, minZ + 0.12, maxZ - 0.05),
+    makeLocalBoxGeo(minX + 0.05, midX - 0.02, minY + 0.92, minY + 0.95, minZ + 0.12, maxZ - 0.05),
+    makeLocalBoxGeo(minX + 0.05, midX - 0.02, minY + 1.36, minY + 1.39, minZ + 0.12, maxZ - 0.05),
+    // 左側固定引戸（Z=3.45..3.48）
+    makeLocalBoxGeo(minX + 0.04, midX + 0.02, minY + 0.13, maxY - 0.08, minZ + 0.07, minZ + 0.1),
+  ];
+
+  // 左引戸外側の縦格子ルーバー（ミラー左側 X[0.92..1.29]）
+  for (let i = 0; i < 6; i += 1) {
+    const lx = minX + 0.09 + i * 0.062;
+    carcassParts.push(
+      makeLocalBoxGeo(lx, lx + 0.022, minY + 0.2, maxY - 0.16, minZ + 0.055, minZ + 0.07),
+    );
+  }
+
+  // 右側可動引戸（Z=3.40..3.43、グループ基準 X 移動）
+  const rightDoorWalnutParts: THREE.BufferGeometry[] = [
+    makeLocalBoxGeo(midX - 0.02, maxX - 0.04, minY + 0.13, maxY - 0.08, minZ + 0.02, minZ + 0.05),
+    makeLocalBoxGeo(midX - 0.02, maxX - 0.04, minY + 0.13, minY + 0.2, minZ + 0.006, minZ + 0.02),
+    makeLocalBoxGeo(midX - 0.02, maxX - 0.04, maxY - 0.15, maxY - 0.08, minZ + 0.006, minZ + 0.02),
+    makeLocalBoxGeo(midX - 0.02, midX + 0.05, minY + 0.13, maxY - 0.08, minZ + 0.006, minZ + 0.02),
+    makeLocalBoxGeo(maxX - 0.11, maxX - 0.04, minY + 0.13, maxY - 0.08, minZ + 0.006, minZ + 0.02),
+  ];
+  for (let i = 0; i < 10; i += 1) {
+    const rx = midX + 0.18 + i * 0.084;
+    rightDoorWalnutParts.push(
+      makeLocalBoxGeo(rx, rx + 0.026, minY + 0.2, maxY - 0.15, minZ + 0.006, minZ + 0.02),
+    );
+  }
+
+  const rightDoorChromeParts: THREE.BufferGeometry[] = [];
+  const rHandleBar = new THREE.CylinderGeometry(0.011, 0.011, 0.86, 10);
+  rHandleBar.translate(midX + 0.1, minY + 1.16, minZ - 0.014);
+  rightDoorChromeParts.push(rHandleBar);
+  const rStandT = new THREE.CylinderGeometry(0.008, 0.008, 0.032, 8);
+  rStandT.rotateX(Math.PI * 0.5);
+  rStandT.translate(midX + 0.1, minY + 1.54, minZ);
+  rightDoorChromeParts.push(rStandT);
+  const rStandB = new THREE.CylinderGeometry(0.008, 0.008, 0.032, 8);
+  rStandB.rotateX(Math.PI * 0.5);
+  rStandB.translate(midX + 0.1, minY + 0.78, minZ);
+  rightDoorChromeParts.push(rStandB);
+
+  // 全身姿見ミラー（左引戸 X[1.36, 1.92], Y[3.68, 5.54]）
+  const mirrorGeo = makeLocalBoxGeo(
+    minX + 0.51,
+    midX - 0.08,
+    minY + 0.26,
+    maxY - 0.22,
+    minZ + 0.056,
+    minZ + 0.068,
+  );
+
+  // クローム製レール・姿見縁・左ドアハンドル・ハンガーパイプ・フック
+  const chromeParts: THREE.BufferGeometry[] = [
+    makeLocalBoxGeo(minX + 0.04, maxX - 0.04, minY + 0.118, minY + 0.132, minZ + 0.01, minZ + 0.1),
+    makeLocalBoxGeo(minX + 0.04, maxX - 0.04, maxY - 0.082, maxY - 0.068, minZ + 0.01, minZ + 0.1),
+    // 姿見周囲スリムフレーム
+    makeLocalBoxGeo(minX + 0.495, midX - 0.065, maxY - 0.22, maxY - 0.205, minZ + 0.055, minZ + 0.07),
+    makeLocalBoxGeo(minX + 0.495, midX - 0.065, minY + 0.245, minY + 0.26, minZ + 0.055, minZ + 0.07),
+    makeLocalBoxGeo(minX + 0.495, minX + 0.51, minY + 0.245, maxY - 0.205, minZ + 0.055, minZ + 0.07),
+    makeLocalBoxGeo(midX - 0.08, midX - 0.065, minY + 0.245, maxY - 0.205, minZ + 0.055, minZ + 0.07),
+  ];
+
+  const lHandleBar = new THREE.CylinderGeometry(0.01, 0.01, 0.86, 10);
+  lHandleBar.translate(midX - 0.03, minY + 1.16, minZ + 0.036);
+  chromeParts.push(lHandleBar);
+
+  // ハンガーパイプ（右ベイ X[2.02, 3.10], Y=5.10, Z=3.74）
+  const rodY = maxY - 0.66;
+  const rodZ = (minZ + maxZ) * 0.5 + 0.03;
+  const rod = new THREE.CylinderGeometry(0.014, 0.014, 1.06, 10);
+  rod.rotateZ(Math.PI * 0.5);
+  rod.translate(midX + 0.56, rodY, rodZ);
+  chromeParts.push(rod);
+
+  const garmentEntries: Array<{ geo: THREE.BufferGeometry; hex: number }> = [];
+  const garmentXs = [2.16, 2.36, 2.56, 2.76, 2.96];
+  const garmentHexes = [0x274060, 0xb92b27, 0xe8e4dc, 0x4d6644, 0x1f232b];
+  const garmentHeights = [0.72, 0.68, 0.7, 0.78, 0.74];
+
+  for (let i = 0; i < garmentXs.length; i += 1) {
+    const gx = garmentXs[i];
+    const gh = garmentHeights[i];
+
+    const hook = new THREE.TorusGeometry(0.022, 0.0045, 6, 10, Math.PI * 1.25);
+    hook.rotateY(Math.PI * 0.5);
+    hook.translate(gx, rodY + 0.008, rodZ);
+    chromeParts.push(hook);
+
+    // 丸みのある肩ヨーク＋自然なドレープシルエット（箱モデル不使用）
+    const shoulder = new THREE.SphereGeometry(0.11, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.56);
+    shoulder.scale(0.42, 0.75, 1.55);
+    shoulder.translate(gx, rodY - 0.1, rodZ);
+    garmentEntries.push({ geo: shoulder, hex: garmentHexes[i] });
+
+    const torso = new THREE.CylinderGeometry(0.044, 0.056, gh, 10);
+    torso.scale(0.86, 1.0, 2.75);
+    torso.translate(gx, rodY - 0.1 - gh * 0.5, rodZ);
+    garmentEntries.push({ geo: torso, hex: garmentHexes[i] });
+  }
+
+  const ledGeo = makeLocalBoxGeo(
+    minX + 0.08,
+    maxX - 0.08,
+    maxY - 0.1,
+    maxY - 0.075,
+    minZ + 0.13,
+    minZ + 0.17,
+  );
+
+  return {
+    carcassGeo: mergeSimpleGeometries(carcassParts, true),
+    rightDoorWalnutGeo: mergeSimpleGeometries(rightDoorWalnutParts, true),
+    rightDoorChromeGeo: mergeSimpleGeometries(rightDoorChromeParts, true),
+    mirrorGeo,
+    chromeGeo: mergeSimpleGeometries(chromeParts, true),
+    ledGeo,
+    garmentsGeo: mergeVertexColoredGeometries(garmentEntries),
+  };
+}
+
 function hasExcludedAncestor(
   obj: THREE.Object3D,
   stopAt: THREE.Object3D,
@@ -914,6 +1175,7 @@ export function buildPlayerHomeAndGarage(
   let fridgeLeftDoorPivot: THREE.Object3D | null = null;
   let genkanShoesGroup: THREE.Object3D | null = null;
   let bathWaterGroup: THREE.Object3D | null = null;
+  let closetRightDoorGroup: THREE.Group | null = null;
 
   let entDoorBaseX = 0;
   let balDoorBaseX = 0;
@@ -1191,6 +1453,16 @@ export function buildPlayerHomeAndGarage(
   registerLocalCollider('furn2f_desk', 0.65, 2.65, 3.42, 4.78, -5.95, -5.15);
   registerLocalCollider('furn2f_chair', 1.37, 1.93, 3.42, 4.28, -4.87, -4.33);
   registerLocalCollider('furn2f_plant', -3.95, -3.15, 3.42, 4.77, -5.83, -5.07);
+  // HOME-12: 2F 主寝室南壁クローゼット OBB
+  registerLocalCollider(
+    'furn2f_closet',
+    HOME_CLOSET_SPEC.obbLocal.minX,
+    HOME_CLOSET_SPEC.obbLocal.maxX,
+    HOME_CLOSET_SPEC.obbLocal.minY,
+    HOME_CLOSET_SPEC.obbLocal.maxY,
+    HOME_CLOSET_SPEC.obbLocal.minZ,
+    HOME_CLOSET_SPEC.obbLocal.maxZ,
+  );
 
   // --- 2-H. PHASE 5-HOME4: 追加配置した CC0 家具（サイドテーブル・飾り棚・スチール棚）の最小限 OBB ---
   for (let i = 0; i < HOME_CC0_FURNITURE_PLACEMENTS.length; i += 1) {
@@ -1438,6 +1710,82 @@ export function buildPlayerHomeAndGarage(
     steamSprites.push(sp);
   }
 
+  // HOME-07B: 2F 浴室シャワー入浴演出用 軽量水滴(48粒)＋湯気(24粒)パーティクル（非稼働時 visible=false = +0 DC）
+  const SHOWER_DROP_COUNT = 48;
+  const SHOWER_STEAM_COUNT = 24;
+  const showerDropTex =
+    options.sharedDropletTexture ?? createWaterDropletParticleTexture();
+  if (!options.sharedDropletTexture) {
+    ownedTexs.push(showerDropTex);
+  }
+  const showerDropPos = new Float32Array(SHOWER_DROP_COUNT * 3);
+  const showerDropPhases = new Float32Array(SHOWER_DROP_COUNT);
+  const showerDropRadii = new Float32Array(SHOWER_DROP_COUNT);
+  const showerDropAngles = new Float32Array(SHOWER_DROP_COUNT);
+  for (let i = 0; i < SHOWER_DROP_COUNT; i += 1) {
+    showerDropPhases[i] = i / SHOWER_DROP_COUNT;
+    showerDropRadii[i] = 0.05 + ((i * 19) % 29) / 100;
+    showerDropAngles[i] = ((i * 137.5) * Math.PI) / 180;
+    showerDropPos[i * 3 + 1] = -999;
+  }
+  const showerDropAttr = new THREE.BufferAttribute(showerDropPos, 3);
+  showerDropAttr.setUsage(THREE.DynamicDrawUsage);
+  const showerDropGeo = new THREE.BufferGeometry();
+  showerDropGeo.setAttribute('position', showerDropAttr);
+  ownedGeos.push(showerDropGeo);
+  const showerDropMat = new THREE.PointsMaterial({
+    color: 0xdff4ff,
+    map: showerDropTex,
+    size: 0.052,
+    sizeAttenuation: true,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+    blending: THREE.NormalBlending,
+  });
+  ownedMats.push(showerDropMat);
+  const showerDropPoints = new THREE.Points(showerDropGeo, showerDropMat);
+  showerDropPoints.name = 'Home07B_ShowerDroplets';
+  showerDropPoints.castShadow = false;
+  showerDropPoints.receiveShadow = false;
+  showerDropPoints.frustumCulled = false;
+  showerDropPoints.visible = false;
+  root.add(showerDropPoints);
+
+  const showerSteamPos = new Float32Array(SHOWER_STEAM_COUNT * 3);
+  const showerSteamPhases = new Float32Array(SHOWER_STEAM_COUNT);
+  const showerSteamOffsetsX = new Float32Array(SHOWER_STEAM_COUNT);
+  const showerSteamOffsetsZ = new Float32Array(SHOWER_STEAM_COUNT);
+  for (let i = 0; i < SHOWER_STEAM_COUNT; i += 1) {
+    showerSteamPhases[i] = i / SHOWER_STEAM_COUNT;
+    showerSteamOffsetsX[i] = (((i * 23) % 100) / 100 - 0.5) * 1.15;
+    showerSteamOffsetsZ[i] = (((i * 41) % 100) / 100 - 0.5) * 1.15;
+    showerSteamPos[i * 3 + 1] = -999;
+  }
+  const showerSteamAttr = new THREE.BufferAttribute(showerSteamPos, 3);
+  showerSteamAttr.setUsage(THREE.DynamicDrawUsage);
+  const showerSteamGeo = new THREE.BufferGeometry();
+  showerSteamGeo.setAttribute('position', showerSteamAttr);
+  ownedGeos.push(showerSteamGeo);
+  const showerSteamMat = new THREE.PointsMaterial({
+    color: 0xf0f9ff,
+    map: steamTex,
+    size: 0.42,
+    sizeAttenuation: true,
+    transparent: true,
+    opacity: 0.34,
+    depthWrite: false,
+    blending: THREE.NormalBlending,
+  });
+  ownedMats.push(showerSteamMat);
+  const showerSteamPoints = new THREE.Points(showerSteamGeo, showerSteamMat);
+  showerSteamPoints.name = 'Home07B_ShowerSteamPuffs';
+  showerSteamPoints.castShadow = false;
+  showerSteamPoints.receiveShadow = false;
+  showerSteamPoints.frustumCulled = false;
+  showerSteamPoints.visible = false;
+  root.add(showerSteamPoints);
+
   // =========================================================================
   // 5. 動的ドア（5扉）＆ガレージシャッター OBB コライダー（実 Object3D 行列 localToWorld 連動）
   // =========================================================================
@@ -1580,8 +1928,75 @@ export function buildPlayerHomeAndGarage(
     HOME6_FRIDGE_SYNC.interactLocalZ,
   );
   const toiletInteractAnchor = toWorldPoint(2.7, 0.32, -5.1);
-  const bathInteractAnchor = toWorldPoint(6.45, 3.42, -4.65);
+  const bathInteractAnchor = toWorldPoint(
+    HOME_SHOWER_SPEC.bathTubInteractLocal.x,
+    HOME_SHOWER_SPEC.bathTubInteractLocal.y,
+    HOME_SHOWER_SPEC.bathTubInteractLocal.z,
+  );
+  const showerInteractAnchor = toWorldPoint(
+    HOME_SHOWER_SPEC.interactLocal.x,
+    HOME_SHOWER_SPEC.interactLocal.y,
+    HOME_SHOWER_SPEC.interactLocal.z,
+  );
   const showerWorldPos = toWorldPoint(6.84, 5.57, -4.13);
+  const showerStandRaw = toWorldPoint(
+    HOME_SHOWER_SPEC.standPoseLocal.x,
+    HOME_SHOWER_SPEC.standPoseLocal.y,
+    HOME_SHOWER_SPEC.standPoseLocal.z,
+  );
+  const showerStandWorldPose: HomeShowerWorldPose = {
+    x: showerStandRaw.x,
+    y: showerStandRaw.y,
+    z: showerStandRaw.z,
+    yaw: HOME_SHOWER_SPEC.standPoseLocal.yaw,
+    cameraPreferredYaw: HOME_SHOWER_SPEC.cameraPreferredYaw,
+  };
+  const sofaSpec = getHomeSeatSpec('home_1f_sofa');
+  const studyChairSpec = getHomeSeatSpec('home_2f_study_chair');
+  const sofaAnchor = toWorldPoint(
+    sofaSpec.interactLocal.x,
+    sofaSpec.interactLocal.y,
+    sofaSpec.interactLocal.z,
+  );
+  const studyChairAnchor = toWorldPoint(
+    studyChairSpec.interactLocal.x,
+    studyChairSpec.interactLocal.y,
+    studyChairSpec.interactLocal.z,
+  );
+  const buildSeatWorldPose = (seatId: HomeSeatId): HomeSeatWorldPose => {
+    const spec = HOME_SEAT_SPECS.find((s) => s.id === seatId) ?? sofaSpec;
+    const seatRoot = toWorldPoint(
+      spec.seatRootLocal.x,
+      spec.seatRootLocal.y,
+      spec.seatRootLocal.z,
+    );
+    const stand = toWorldPoint(
+      spec.standLocal.x,
+      spec.standLocal.y,
+      spec.standLocal.z,
+    );
+    return {
+      seatId: spec.id,
+      label: spec.label,
+      seatRootX: seatRoot.x,
+      seatRootY: seatRoot.y,
+      seatRootZ: seatRoot.z,
+      standX: stand.x,
+      standY: stand.y,
+      standZ: stand.z,
+      facingYaw: spec.facingYaw,
+      cameraPreferredYaw: spec.cameraPreferredYaw,
+    };
+  };
+  const seatWorldPoses: Record<HomeSeatId, HomeSeatWorldPose> = {
+    home_1f_sofa: buildSeatWorldPose('home_1f_sofa'),
+    home_2f_study_chair: buildSeatWorldPose('home_2f_study_chair'),
+  };
+  const closetAnchor = toWorldPoint(
+    HOME_CLOSET_SPEC.interactLocal.x,
+    HOME_CLOSET_SPEC.interactLocal.y,
+    HOME_CLOSET_SPEC.interactLocal.z,
+  );
   const vanityFaucetAnchor = toWorldPoint(
     HOME5_VANITY_FAUCET_SYNC.interactLocalX,
     HOME5_VANITY_FAUCET_SYNC.interactLocalY,
@@ -1601,6 +2016,7 @@ export function buildPlayerHomeAndGarage(
   let washroomDoorOpen01 = 0;
   let bathDoorOpen01 = 0;
   let fridgeDoorOpen01 = 0;
+  let closetDoorOpen01 = 0;
   let bathWaterFill01 = 0;
   let gimmickAnimTime = 0;
 
@@ -1608,6 +2024,9 @@ export function buildPlayerHomeAndGarage(
   let fridgeOpen = false;
   let bathOn = false;
   let vanityFaucetOn = false;
+  let closetModalOpen = false;
+  let showerSeqActive = false;
+  let showerSeqIntensity01 = 0;
 
   let shoesInitialized = false;
   let shoesOff = false;
@@ -1684,6 +2103,8 @@ export function buildPlayerHomeAndGarage(
       let stoneBlackMatRef: THREE.MeshStandardMaterial | null = null;
       let fridgeInnerMatRef: THREE.MeshStandardMaterial | null = null;
       let glassClearMatRef: THREE.MeshStandardMaterial | null = null;
+      let mirrorMatRef: THREE.MeshStandardMaterial | null = null;
+      let ledWarmMatRef: THREE.MeshStandardMaterial | null = null;
 
       glbSceneRoot.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh)) return;
@@ -1704,6 +2125,8 @@ export function buildPlayerHomeAndGarage(
             else if (matName === 'Mat_StoneBlack') stoneBlackMatRef = mat;
             else if (matName === 'Mat_FridgeInner') fridgeInnerMatRef = mat;
             else if (matName === 'Mat_GlassClear') glassClearMatRef = mat;
+            else if (matName === 'Mat_Mirror') mirrorMatRef = mat;
+            else if (matName === 'Mat_LEDWarm') ledWarmMatRef = mat;
           }
           if (
             GLASS_MATERIAL_NAMES.has(matName) ||
@@ -1987,6 +2410,137 @@ export function buildPlayerHomeAndGarage(
         faucetMesh.frustumCulled = true;
         interior2FGroup.add(faucetMesh);
         dc2F += 1;
+
+        // HOME-12: 2F 主寝室南壁 ホテルライク和モダンクローゼット（28m内装距離カリング連動・追加テクスチャ0・castShadow=false）
+        const closetGeos = createHome12ClosetGeometries();
+        ownedGeos.push(
+          closetGeos.carcassGeo,
+          closetGeos.rightDoorWalnutGeo,
+          closetGeos.rightDoorChromeGeo,
+          closetGeos.mirrorGeo,
+          closetGeos.chromeGeo,
+          closetGeos.ledGeo,
+          closetGeos.garmentsGeo,
+        );
+
+        const foundWalnut2F = walnutMatRef as THREE.MeshStandardMaterial | null;
+        let closetWalnutMat: THREE.MeshStandardMaterial;
+        if (foundWalnut2F) {
+          closetWalnutMat = foundWalnut2F;
+        } else {
+          closetWalnutMat = new THREE.MeshStandardMaterial({
+            color: 0x3b2a1e,
+            roughness: 0.56,
+            metalness: 0.04,
+            envMapIntensity: 0.82,
+          });
+          ownedMats.push(closetWalnutMat);
+        }
+
+        const foundMirror = mirrorMatRef as THREE.MeshStandardMaterial | null;
+        let closetMirrorMat: THREE.MeshStandardMaterial;
+        if (foundMirror) {
+          closetMirrorMat = foundMirror;
+        } else {
+          closetMirrorMat = new THREE.MeshStandardMaterial({
+            color: 0xd8e2ec,
+            metalness: 0.92,
+            roughness: 0.06,
+            envMapIntensity: 1.35,
+          });
+          ownedMats.push(closetMirrorMat);
+        }
+
+        const foundLed = ledWarmMatRef as THREE.MeshStandardMaterial | null;
+        let closetLedMat: THREE.MeshStandardMaterial;
+        if (foundLed) {
+          closetLedMat = foundLed;
+        } else {
+          closetLedMat = new THREE.MeshStandardMaterial({
+            color: 0xfff5db,
+            emissive: 0xffd28a,
+            emissiveIntensity: 1.15,
+            roughness: 0.3,
+          });
+          ownedMats.push(closetLedMat);
+          trackedEmissiveMatSet.add(closetLedMat);
+          trackedEmissives.push({ mat: closetLedMat, baseIntensity: 1.15 });
+        }
+
+        const closetGarmentMat = new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.84,
+          metalness: 0.02,
+          envMapIntensity: 0.72,
+        });
+        ownedMats.push(closetGarmentMat);
+
+        const closetGroup = new THREE.Group();
+        closetGroup.name = 'Home12_ClosetWardrobe';
+
+        const carcassMesh = new THREE.Mesh(closetGeos.carcassGeo, closetWalnutMat);
+        carcassMesh.name = 'Home12_ClosetCarcass';
+        carcassMesh.castShadow = false;
+        carcassMesh.receiveShadow = true;
+        carcassMesh.frustumCulled = true;
+        closetGroup.add(carcassMesh);
+
+        const mirrorMesh = new THREE.Mesh(closetGeos.mirrorGeo, closetMirrorMat);
+        mirrorMesh.name = 'Home12_ClosetMirror';
+        mirrorMesh.castShadow = false;
+        mirrorMesh.receiveShadow = false;
+        mirrorMesh.frustumCulled = true;
+        closetGroup.add(mirrorMesh);
+
+        const chromeMesh = new THREE.Mesh(closetGeos.chromeGeo, faucetMat);
+        chromeMesh.name = 'Home12_ClosetHardware';
+        chromeMesh.castShadow = false;
+        chromeMesh.receiveShadow = true;
+        chromeMesh.frustumCulled = true;
+        closetGroup.add(chromeMesh);
+
+        const ledMesh = new THREE.Mesh(closetGeos.ledGeo, closetLedMat);
+        ledMesh.name = 'Home12_ClosetInteriorLED';
+        ledMesh.castShadow = false;
+        ledMesh.receiveShadow = false;
+        ledMesh.frustumCulled = true;
+        closetGroup.add(ledMesh);
+
+        const garmentsMesh = new THREE.Mesh(closetGeos.garmentsGeo, closetGarmentMat);
+        garmentsMesh.name = 'Home12_ClosetHangingGarments';
+        garmentsMesh.castShadow = false;
+        garmentsMesh.receiveShadow = true;
+        garmentsMesh.frustumCulled = true;
+        closetGroup.add(garmentsMesh);
+
+        const rightDoorGrp = new THREE.Group();
+        rightDoorGrp.name = 'Home12_ClosetRightDoor';
+        rightDoorGrp.position.x = HOME_CLOSET_SPEC.rightDoorSlideX * closetDoorOpen01;
+
+        const rightDoorWoodMesh = new THREE.Mesh(
+          closetGeos.rightDoorWalnutGeo,
+          closetWalnutMat,
+        );
+        rightDoorWoodMesh.name = 'Home12_ClosetRightDoorPanel';
+        rightDoorWoodMesh.castShadow = false;
+        rightDoorWoodMesh.receiveShadow = true;
+        rightDoorWoodMesh.frustumCulled = true;
+        rightDoorGrp.add(rightDoorWoodMesh);
+
+        const rightDoorChromeMesh = new THREE.Mesh(
+          closetGeos.rightDoorChromeGeo,
+          faucetMat,
+        );
+        rightDoorChromeMesh.name = 'Home12_ClosetRightDoorHandle';
+        rightDoorChromeMesh.castShadow = false;
+        rightDoorChromeMesh.receiveShadow = true;
+        rightDoorChromeMesh.frustumCulled = true;
+        rightDoorGrp.add(rightDoorChromeMesh);
+
+        closetGroup.add(rightDoorGrp);
+        closetRightDoorGroup = rightDoorGrp;
+        interior2FGroup.add(closetGroup);
+        dc2F += 7;
       }
 
       // スライド扉・ガレージシャッターは自身のグループ内のみ結合して独立スライド／ロールアップ維持
@@ -2418,6 +2972,24 @@ export function buildPlayerHomeAndGarage(
           fridgeDoorBaseRotY + FRIDGE_DOOR_OPEN_RAD * fridgeDoorOpen01;
       }
 
+      // HOME-12: 2F クローゼット右引戸の接近・着替えプレビュー連動スライド開閉
+      const cdDx = playerX - closetAnchor.x;
+      const cdDz = playerZ - closetAnchor.z;
+      const nearClosetDoor =
+        interiorsVisible &&
+        isOnFoot &&
+        Math.abs(playerY - closetAnchor.y) <= 1.2 &&
+        cdDx * cdDx + cdDz * cdDz <= 1.8 * 1.8;
+      const closetDoorTarget = closetModalOpen || nearClosetDoor ? 1 : 0;
+      closetDoorOpen01 += (closetDoorTarget - closetDoorOpen01) * doorAlpha;
+      if (Math.abs(closetDoorOpen01 - closetDoorTarget) < 0.004) {
+        closetDoorOpen01 = closetDoorTarget;
+      }
+      if (closetRightDoorGroup) {
+        closetRightDoorGroup.position.x =
+          HOME_CLOSET_SPEC.rightDoorSlideX * closetDoorOpen01;
+      }
+
       // 4. ガレージシャッター（Garage_Shutter）の自動ロールアップ開閉（大型車ガード維持）
       const shutterDx = actorX - (LOT_ORIGIN_X - 7.1);
       const shutterDz = actorZ - (LOT_ORIGIN_Z + 3.89);
@@ -2486,10 +3058,16 @@ export function buildPlayerHomeAndGarage(
         }
       }
 
-      const showShower = interiorsVisible && bathOn;
+      const showShower =
+        interiorsVisible &&
+        (bathOn || (showerSeqActive && showerSeqIntensity01 > 0.02));
+      const showerFxScale = showerSeqActive
+        ? Math.max(bathOn ? 1 : 0, showerSeqIntensity01)
+        : 1;
       showerCurtainMesh.visible = showShower;
       showerFloorRippleMesh.visible = showShower;
       if (showShower) {
+        showerMat.opacity = 0.62 * showerFxScale;
         showerTex.offset.y = (gimmickAnimTime * 2.4) % 1;
         const sPulse = 0.94 + Math.sin(gimmickAnimTime * 14.0) * 0.06;
         showerCurtainMesh.scale.set(sPulse, 1, sPulse);
@@ -2497,7 +3075,49 @@ export function buildPlayerHomeAndGarage(
         showerFloorRippleMesh.scale.setScalar(0.72 + rPhase * 0.48);
       }
 
-      const showSteam = interiorsVisible && (bathOn || bathWaterFill01 > 0.35);
+      // HOME-07B: シャワー入浴演出中の 48粒水滴＋24粒湯気パーティクル（ゼロアロケーション）
+      const showSeqParticles =
+        interiorsVisible && showerSeqActive && showerSeqIntensity01 > 0.02;
+      showerDropPoints.visible = showSeqParticles;
+      showerSteamPoints.visible = showSeqParticles;
+      if (showSeqParticles) {
+        const headX = HOME_SHOWER_SPEC.rainHeadLocal.x;
+        const headY = HOME_SHOWER_SPEC.rainHeadLocal.y;
+        const headZ = HOME_SHOWER_SPEC.rainHeadLocal.z;
+        const dropSpan = headY - HOME_SHOWER_SPEC.floorYLocal;
+        for (let i = 0; i < SHOWER_DROP_COUNT; i += 1) {
+          const p = (showerDropPhases[i] + gimmickAnimTime * 1.95) % 1;
+          const r = showerDropRadii[i] * (0.35 + p * 0.85);
+          const ang = showerDropAngles[i];
+          const o = i * 3;
+          showerDropPos[o] = headX + Math.cos(ang) * r;
+          showerDropPos[o + 1] = headY - p * dropSpan;
+          showerDropPos[o + 2] = headZ + Math.sin(ang) * r;
+        }
+        showerDropMat.opacity = 0.78 * showerSeqIntensity01;
+        showerDropAttr.needsUpdate = true;
+
+        for (let i = 0; i < SHOWER_STEAM_COUNT; i += 1) {
+          const p = (showerSteamPhases[i] + gimmickAnimTime * 0.38) % 1;
+          const o = i * 3;
+          showerSteamPos[o] =
+            headX -
+            0.12 +
+            showerSteamOffsetsX[i] +
+            Math.sin(gimmickAnimTime * 1.4 + i) * 0.08;
+          showerSteamPos[o + 1] = 3.72 + p * 1.75;
+          showerSteamPos[o + 2] =
+            headZ -
+            0.35 +
+            showerSteamOffsetsZ[i] +
+            Math.cos(gimmickAnimTime * 1.2 + i) * 0.08;
+        }
+        showerSteamMat.opacity = 0.34 * showerSeqIntensity01;
+        showerSteamAttr.needsUpdate = true;
+      }
+
+      const showSteam =
+        interiorsVisible && (bathOn || bathWaterFill01 > 0.35 || showerSeqActive);
       for (let i = 0; i < steamSprites.length; i += 1) {
         const sp = steamSprites[i];
         sp.visible = showSteam;
@@ -2512,7 +3132,14 @@ export function buildPlayerHomeAndGarage(
           const sc = 0.52 + cycle * 0.72;
           sp.scale.set(sc, sc, 1);
           const alphaFade = Math.sin(cycle * Math.PI);
-          steamMats[i].opacity = 0.28 * alphaFade * (bathOn ? 1.0 : bathWaterFill01);
+          steamMats[i].opacity =
+            0.28 *
+            alphaFade *
+            (bathOn
+              ? 1.0
+              : showerSeqActive
+                ? showerSeqIntensity01
+                : bathWaterFill01);
         }
       }
 
@@ -2540,13 +3167,15 @@ export function buildPlayerHomeAndGarage(
       }
 
       let showerAudioLevel = 0;
-      if (interiorsVisible && bathOn) {
+      if (interiorsVisible && (bathOn || showerSeqActive)) {
         const d = Math.hypot(
           playerX - showerWorldPos.x,
           (playerY - (showerWorldPos.y - 1.2)) * 1.35,
           playerZ - showerWorldPos.z,
         );
-        showerAudioLevel = Math.max(0, 1 - d / 12.5);
+        const bathAudio = bathOn ? Math.max(0, 1 - d / 12.5) : 0;
+        const seqAudio = showerSeqActive ? 0.92 * showerSeqIntensity01 : 0;
+        showerAudioLevel = bathAudio > seqAudio ? bathAudio : seqAudio;
       }
 
       // 6. 1F / 2F / 吹き抜け / ガレージ対応の室内カメラ天井高算出
@@ -2583,10 +3212,11 @@ export function buildPlayerHomeAndGarage(
           extPanelDx * extPanelDx + extPanelDz * extPanelDz <= 2.5 * 2.5 ||
           intPanelDx * intPanelDx + intPanelDz * intPanelDz <= 2.5 * 2.5);
 
-      // 9. PHASE 5-HOME3: 生活ギミック近接判定（同フロア高さかつ最近接優先・競合なし・ゼロアロケーション）
+      // 9. PHASE 5-HOME3 / HOME-05 / HOME-07B / HOME-12: 生活ギミック近接判定（同フロア高さかつ最近接優先・ゼロアロケーション）
       let nearbyGimmick: HomeGimmickKind = 'none';
       if (isOnFoot && insideHome && interiorsVisible && !nearBed) {
         let bestDistSq = Infinity;
+        const playerLocalX = playerX - LOT_ORIGIN_X;
 
         // 1F ギミック
         if (Math.abs(playerY - tvAnchor.y) <= 1.2) {
@@ -2629,9 +3259,43 @@ export function buildPlayerHomeAndGarage(
             nearbyGimmick = 'toilet';
           }
         }
+        if (Math.abs(playerY - sofaAnchor.y) <= 1.2) {
+          const dx = playerX - sofaAnchor.x;
+          const dz = playerZ - sofaAnchor.z;
+          const d2 = dx * dx + dz * dz;
+          const sofaR2 = sofaSpec.interactRadius * sofaSpec.interactRadius;
+          if (d2 <= sofaR2 && d2 < bestDistSq) {
+            bestDistSq = d2;
+            nearbyGimmick = 'seat_sofa';
+          }
+        }
 
-        // 2F ギミック（洗面台・ホテル浴室）
-        if (Math.abs(playerY - vanityFaucetAnchor.y) <= 1.2) {
+        // 2F ギミック（書斎チェア・クローゼット・洗面台・シャワー・バスタブ）
+        if (Math.abs(playerY - studyChairAnchor.y) <= 1.2) {
+          const dx = playerX - studyChairAnchor.x;
+          const dz = playerZ - studyChairAnchor.z;
+          const d2 = dx * dx + dz * dz;
+          const chairR2 = studyChairSpec.interactRadius * studyChairSpec.interactRadius;
+          if (d2 <= chairR2 && d2 < bestDistSq) {
+            bestDistSq = d2;
+            nearbyGimmick = 'seat_chair';
+          }
+        }
+        if (Math.abs(playerY - closetAnchor.y) <= 1.2) {
+          const dx = playerX - closetAnchor.x;
+          const dz = playerZ - closetAnchor.z;
+          const d2 = dx * dx + dz * dz;
+          const closetR2 =
+            HOME_CLOSET_SPEC.interactRadius * HOME_CLOSET_SPEC.interactRadius;
+          if (d2 <= closetR2 && d2 < bestDistSq) {
+            bestDistSq = d2;
+            nearbyGimmick = 'closet';
+          }
+        }
+        if (
+          playerLocalX <= HOME_SHOWER_SPEC.vanityMaxLocalX &&
+          Math.abs(playerY - vanityFaucetAnchor.y) <= 1.2
+        ) {
           const dx = playerX - vanityFaucetAnchor.x;
           const dz = playerZ - vanityFaucetAnchor.z;
           const d2 = dx * dx + dz * dz;
@@ -2642,11 +3306,31 @@ export function buildPlayerHomeAndGarage(
             nearbyGimmick = 'vanity_faucet';
           }
         }
-        if (Math.abs(playerY - bathInteractAnchor.y) <= 1.2) {
+        if (
+          playerLocalX >= HOME_SHOWER_SPEC.minLocalX &&
+          Math.abs(playerY - showerInteractAnchor.y) <= 1.2
+        ) {
+          const dx = playerX - showerInteractAnchor.x;
+          const dz = playerZ - showerInteractAnchor.z;
+          const d2 = dx * dx + dz * dz;
+          const showerR2 =
+            HOME_SHOWER_SPEC.interactRadius * HOME_SHOWER_SPEC.interactRadius;
+          if (d2 <= showerR2 && d2 < bestDistSq) {
+            bestDistSq = d2;
+            nearbyGimmick = 'shower';
+          }
+        }
+        if (
+          playerLocalX >= HOME_SHOWER_SPEC.bathTubMinLocalX &&
+          Math.abs(playerY - bathInteractAnchor.y) <= 1.2
+        ) {
           const dx = playerX - bathInteractAnchor.x;
           const dz = playerZ - bathInteractAnchor.z;
           const d2 = dx * dx + dz * dz;
-          if (d2 <= 2.05 * 2.05 && d2 < bestDistSq) {
+          const bathR2 =
+            HOME_SHOWER_SPEC.bathTubInteractRadius *
+            HOME_SHOWER_SPEC.bathTubInteractRadius;
+          if (d2 <= bathR2 && d2 < bestDistSq) {
             bestDistSq = d2;
             nearbyGimmick = 'bath';
           }
@@ -2743,6 +3427,15 @@ export function buildPlayerHomeAndGarage(
       }
       return null;
     },
+    getSeatWorldPose: (seatId) => seatWorldPoses[seatId],
+    getShowerWorldPose: () => showerStandWorldPose,
+    setShowerSequenceState: (active, intensity01) => {
+      showerSeqActive = active;
+      showerSeqIntensity01 = active ? Math.max(0, Math.min(1, intensity01)) : 0;
+    },
+    setClosetModalOpen: (open) => {
+      closetModalOpen = open;
+    },
     setNightFactor: (factor) => {
       const f = Math.max(0, Math.min(1, factor));
       if (Math.abs(f - currentNightFactor) < 0.005) return;
@@ -2779,6 +3472,7 @@ export function buildPlayerHomeAndGarage(
       home5FixtureGroups.length = 0;
       fridgeRightDoorPivot = null;
       fridgeLeftDoorPivot = null;
+      closetRightDoorGroup = null;
       if (glbSceneRoot) {
         glbSceneRoot.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {

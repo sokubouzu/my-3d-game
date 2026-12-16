@@ -245,12 +245,23 @@ export function TouchControls({
     }
   }, [playground.isPlaying, onPlaygroundActionChange]);
 
-  // 5-ATM1 / 5-KONBINI2: ATM・コンビニレジモーダル表示中はタッチスティック・視点スワイプ等の押しっぱなし状態を確実に解除
+  // 5-ATM1 / 5-KONBINI2 / HOME-07B / HOME-12: モーダル・シャワー入浴演出中はタッチスティック・視点スワイプ等の押しっぱなし状態を確実に解除
   useEffect(() => {
-    if (bank.modalOpen || konbiniShop.modalOpen) {
+    if (
+      bank.modalOpen ||
+      konbiniShop.modalOpen ||
+      homeGarage.activeModal !== 'none' ||
+      homeGarage.isShowerActive
+    ) {
       resetAllActivePointers();
     }
-  }, [bank.modalOpen, konbiniShop.modalOpen, resetAllActivePointers]);
+  }, [
+    bank.modalOpen,
+    konbiniShop.modalOpen,
+    homeGarage.activeModal,
+    homeGarage.isShowerActive,
+    resetAllActivePointers,
+  ]);
 
   // マルチタッチ・touchcancel・pointercancel・Safari ジェスチャー割り込みに対する保護
   useEffect(() => {
@@ -1051,7 +1062,13 @@ export function TouchControls({
         ) : (
           /* 徒歩: 画面右下 ダッシュ・ジャンプボタン */
           <div
-            className={`action-buttons${streetLife.isSittingOnBench ? ' is-dimmed' : ''}`}
+            className={`action-buttons${
+              streetLife.isSittingOnBench ||
+              homeGarage.isSittingOnHomeSeat ||
+              homeGarage.isShowerActive
+                ? ' is-dimmed'
+                : ''
+            }`}
           >
             <button
               type="button"
