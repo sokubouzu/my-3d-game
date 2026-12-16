@@ -42,8 +42,9 @@ function westConnectorSidewalkY(px: number): number {
 }
 
 /**
- * 内側市街地（14基・歩道 Y=0.12）＋ 外周道路ループ（20基・Y=0）の計34基の街灯。
- * PHASE 5-G4b の接地影 (AOデカール) 単一ソースと完全一致させるため 34 基構成を維持する。
+ * 内側市街地（18基・歩道 Y=0.12）＋ 拡張幹線延長（9基・Y=0）＋ 外周道路ループ（36基・Y=0）の計63基の街灯。
+ * PHASE 5-G4b の接地影 (AOデカール) 単一ソースと完全同期し、既存34基のID・座標はそのまま維持しつつ
+ * FIX-NIGHT-LIGHTING で真っ暗な空白区間を InstancedMesh 共有のまま補完配置する。
  */
 export const STREET_LIGHT_PLACEMENTS: readonly StreetLightPlacement[] = [
   // 内側市街地：北側通り (Z < 0)
@@ -51,40 +52,71 @@ export const STREET_LIGHT_PLACEMENTS: readonly StreetLightPlacement[] = [
   { id: 'street_light_n2', x: 6.45, z: -28, baseY: SW_Y, yaw: Math.PI },
   { id: 'street_light_n3', x: -6.45, z: -44, baseY: SW_Y, yaw: 0 },
   { id: 'street_light_n4', x: 6.45, z: -58, baseY: SW_Y, yaw: Math.PI },
+  { id: 'street_light_n5', x: -6.45, z: -72, baseY: SW_Y, yaw: 0 },
   // 内側市街地：南側通り (Z > 0)
   { id: 'street_light_s1', x: 6.45, z: 18, baseY: SW_Y, yaw: Math.PI },
   { id: 'street_light_s2', x: -6.45, z: 28, baseY: SW_Y, yaw: 0 },
   { id: 'street_light_s3', x: 6.45, z: 44, baseY: SW_Y, yaw: Math.PI },
   { id: 'street_light_s4', x: -6.45, z: 58, baseY: SW_Y, yaw: 0 },
+  { id: 'street_light_s5', x: 6.45, z: 72, baseY: SW_Y, yaw: Math.PI },
   // 内側市街地：西側通り (X < 0)
   { id: 'street_light_w1', x: -18, z: 6.45, baseY: SW_Y, yaw: Math.PI / 2 },
   { id: 'street_light_w2', x: -34, z: -6.45, baseY: SW_Y, yaw: -Math.PI / 2 },
   { id: 'street_light_w3', x: -54, z: 6.45, baseY: SW_Y, yaw: Math.PI / 2 },
+  { id: 'street_light_w4', x: -70, z: -6.45, baseY: SW_Y, yaw: -Math.PI / 2 },
   // 内側市街地：東側通り (X > 0)
   { id: 'street_light_e1', x: 18, z: -6.45, baseY: SW_Y, yaw: -Math.PI / 2 },
   { id: 'street_light_e2', x: 34, z: 6.45, baseY: SW_Y, yaw: Math.PI / 2 },
   { id: 'street_light_e3', x: 54, z: -6.45, baseY: SW_Y, yaw: -Math.PI / 2 },
+  { id: 'street_light_e4', x: 70, z: 6.45, baseY: SW_Y, yaw: Math.PI / 2 },
 
-  // 外周道路ループ：北直線 (アームを +Z 方向へ -> yaw = -PI/2)
+  // 拡張幹線延長道路（80m〜121m 歩道帯 Y=0、旧空白区間の補完）
+  { id: 'street_light_ext_n1', x: -6.65, z: -92, baseY: 0, yaw: 0 },
+  { id: 'street_light_ext_n2', x: 6.65, z: -106, baseY: 0, yaw: Math.PI },
+  { id: 'street_light_ext_n3', x: -6.65, z: -118, baseY: 0, yaw: 0 },
+  { id: 'street_light_ext_w1', x: -92, z: 6.65, baseY: 0, yaw: Math.PI / 2 },
+  { id: 'street_light_ext_w2', x: -106, z: -6.65, baseY: 0, yaw: -Math.PI / 2 },
+  { id: 'street_light_ext_w3', x: -118, z: 6.65, baseY: 0, yaw: Math.PI / 2 },
+  { id: 'street_light_ext_e1', x: 92, z: -6.65, baseY: 0, yaw: -Math.PI / 2 },
+  { id: 'street_light_ext_e2', x: 106, z: 6.65, baseY: 0, yaw: Math.PI / 2 },
+  { id: 'street_light_ext_e3', x: 118, z: -6.65, baseY: 0, yaw: -Math.PI / 2 },
+
+  // 外周道路ループ：北直線 (アームを +Z 方向へ -> yaw = -PI/2、約20〜24m間隔へ補完)
+  { id: 'street_light_rn_w0', x: -92, z: -RING_OUTER_POST, baseY: 0, yaw: -Math.PI / 2 },
   { id: 'street_light_rn1', x: -72, z: -RING_OUTER_POST, baseY: 0, yaw: -Math.PI / 2 },
+  { id: 'street_light_rn_m1', x: -48, z: -RING_OUTER_POST, baseY: 0, yaw: -Math.PI / 2 },
   { id: 'street_light_rn2', x: -24, z: -RING_OUTER_POST, baseY: 0, yaw: -Math.PI / 2 },
   { id: 'street_light_rn3', x: 24, z: -RING_OUTER_POST, baseY: 0, yaw: -Math.PI / 2 },
+  { id: 'street_light_rn_m2', x: 48, z: -RING_OUTER_POST, baseY: 0, yaw: -Math.PI / 2 },
   { id: 'street_light_rn4', x: 72, z: -RING_OUTER_POST, baseY: 0, yaw: -Math.PI / 2 },
+  { id: 'street_light_rn_e0', x: 92, z: -RING_OUTER_POST, baseY: 0, yaw: -Math.PI / 2 },
   // 外周道路ループ：南直線 (アームを -Z 方向へ -> yaw = +PI/2)
+  { id: 'street_light_rs_w0', x: -92, z: RING_OUTER_POST, baseY: 0, yaw: Math.PI / 2 },
   { id: 'street_light_rs1', x: -72, z: RING_OUTER_POST, baseY: 0, yaw: Math.PI / 2 },
+  { id: 'street_light_rs_m1', x: -48, z: RING_OUTER_POST, baseY: 0, yaw: Math.PI / 2 },
   { id: 'street_light_rs2', x: -24, z: RING_OUTER_POST, baseY: 0, yaw: Math.PI / 2 },
   { id: 'street_light_rs3', x: 24, z: RING_OUTER_POST, baseY: 0, yaw: Math.PI / 2 },
+  { id: 'street_light_rs_m2', x: 48, z: RING_OUTER_POST, baseY: 0, yaw: Math.PI / 2 },
   { id: 'street_light_rs4', x: 72, z: RING_OUTER_POST, baseY: 0, yaw: Math.PI / 2 },
+  { id: 'street_light_rs_e0', x: 92, z: RING_OUTER_POST, baseY: 0, yaw: Math.PI / 2 },
   // 外周道路ループ：西直線 (アームを +X 方向へ -> yaw = 0)
+  { id: 'street_light_rw_n0', x: -RING_OUTER_POST, z: -92, baseY: 0, yaw: 0 },
   { id: 'street_light_rw1', x: -RING_OUTER_POST, z: -72, baseY: 0, yaw: 0 },
+  { id: 'street_light_rw_m1', x: -RING_OUTER_POST, z: -48, baseY: 0, yaw: 0 },
   { id: 'street_light_rw2', x: -RING_OUTER_POST, z: -24, baseY: 0, yaw: 0 },
   { id: 'street_light_rw3', x: -RING_OUTER_POST, z: 24, baseY: 0, yaw: 0 },
+  { id: 'street_light_rw_m2', x: -RING_OUTER_POST, z: 48, baseY: 0, yaw: 0 },
   { id: 'street_light_rw4', x: -RING_OUTER_POST, z: 72, baseY: 0, yaw: 0 },
+  { id: 'street_light_rw_s0', x: -RING_OUTER_POST, z: 92, baseY: 0, yaw: 0 },
   // 外周道路ループ：東直線 (アームを -X 方向へ -> yaw = PI)
+  { id: 'street_light_re_n0', x: RING_OUTER_POST, z: -92, baseY: 0, yaw: Math.PI },
   { id: 'street_light_re1', x: RING_OUTER_POST, z: -72, baseY: 0, yaw: Math.PI },
+  { id: 'street_light_re_m1', x: RING_OUTER_POST, z: -48, baseY: 0, yaw: Math.PI },
   { id: 'street_light_re2', x: RING_OUTER_POST, z: -24, baseY: 0, yaw: Math.PI },
   { id: 'street_light_re3', x: RING_OUTER_POST, z: 24, baseY: 0, yaw: Math.PI },
+  { id: 'street_light_re_m2', x: RING_OUTER_POST, z: 48, baseY: 0, yaw: Math.PI },
   { id: 'street_light_re4', x: RING_OUTER_POST, z: 72, baseY: 0, yaw: Math.PI },
+  { id: 'street_light_re_s0', x: RING_OUTER_POST, z: 92, baseY: 0, yaw: Math.PI },
   // 外周道路ループ：四隅コーナー中央 (アームをコーナー中心向き)
   { id: 'street_light_rc_ne', x: RING_CORNER_POST, z: -RING_CORNER_POST, baseY: 0, yaw: (-3 * Math.PI) / 4 },
   { id: 'street_light_rc_se', x: RING_CORNER_POST, z: RING_CORNER_POST, baseY: 0, yaw: (3 * Math.PI) / 4 },
@@ -139,12 +171,21 @@ const LAMP_DAY_COLOR = new THREE.Color(0xdbe3eb);
 const LAMP_NIGHT_EMISSIVE = new THREE.Color(0xffdfa6);
 const LAMP_UNLIT_EMISSIVE = new THREE.Color(0x000000);
 
+/** FIX-NIGHT-LIGHTING: プレイヤー最寄り街灯へ動的割当する影なし PointLight の同時点灯上限（M1 iPad Air 60FPS 優先） */
+const DYNAMIC_POINT_LIGHT_COUNT = 4;
+const DYNAMIC_LIGHT_RANGE = 26;
+const DYNAMIC_LIGHT_DECAY = 1.45;
+const DYNAMIC_LIGHT_BASE_INTENSITY = 34;
+const DYNAMIC_LIGHT_FULL_FADE_DIST = 30;
+const DYNAMIC_LIGHT_MAX_DIST = 44;
+
 /**
- * 3-G / 4-A / PHASE 5-G4c: M1 iPad Air 60FPS 維持設計の街灯（ストリートライト）システム。
- * - 内側14基＋外周20基＋東西接続アプローチ4基（計38基）をわずか 4 InstancedMesh (4 DC) で一括描画。
+ * 3-G / 4-A / PHASE 5-G4c / FIX-NIGHT-LIGHTING: M1 iPad Air 60FPS 維持設計の街灯（ストリートライト）システム。
+ * - 内側18基＋拡張幹線9基＋外周36基＋東西接続アプローチ4基（計67基）をわずか 4 InstancedMesh (4 DC) で一括描画。
  * - 共有512px亜鉛メッキ鋼PBR・根元アンカーフランジ/点検口ディテール・ヒートシンク付きLED灯具・
  *   256x64 LEDスリット配列テクスチャを適用（castShadow = false）。
- * - 中央交差点の代表光源1基（castShadow = false）＋発光マテリアル＋加算ハロー＆路面ライトプールで夜道を演出。
+ * - ランプ emissive 発光＋加算ハロー＋柔らかな路面ライトプールを主軸に、プレイヤー最寄り最大4灯のみ
+ *   影なし動的 PointLight（castShadow = false）をゼロアロケーション割当し、昼間は完全消灯・更新停止する。
  */
 export class StreetLightSystem {
   private readonly scene: THREE.Scene;
@@ -163,10 +204,17 @@ export class StreetLightSystem {
   private readonly haloSprites: THREE.Sprite[] = [];
   private readonly groundPoolInst: THREE.InstancedMesh;
 
-  /** 中央交差点の代表光源（1基のみ、castShadow = false で軽量） */
-  private readonly intersectionLight: THREE.PointLight;
+  /** プレイヤー最寄り最大4灯へ動的割当する常設 PointLight プール（castShadow = false・昼間は intensity=0） */
+  private readonly dynamicLights: THREE.PointLight[] = [];
+  private readonly lampHeadX: Float32Array;
+  private readonly lampHeadY: Float32Array;
+  private readonly lampHeadZ: Float32Array;
+  private readonly nearestIndices = new Int32Array(DYNAMIC_POINT_LIGHT_COUNT);
+  private readonly nearestDistSq = new Float32Array(DYNAMIC_POINT_LIGHT_COUNT);
 
   private lastNightFactor = -1;
+  private lastFocusX = 0;
+  private lastFocusZ = 0;
 
   constructor(
     scene: THREE.Scene,
@@ -214,21 +262,21 @@ export class StreetLightSystem {
 
     const haloTex = createRadialGlowTexture(
       128,
-      'rgba(255, 240, 200, 1.0)',
-      'rgba(255, 198, 120, 0.42)',
+      'rgba(255, 244, 212, 1.0)',
+      'rgba(255, 204, 130, 0.46)',
       'rgba(255, 160, 64, 0.0)',
     );
     const poolTex = createRadialGlowTexture(
       128,
-      'rgba(255, 224, 168, 0.72)',
-      'rgba(255, 196, 118, 0.25)',
-      'rgba(255, 165, 80, 0.0)',
+      'rgba(255, 232, 182, 0.78)',
+      'rgba(255, 202, 128, 0.30)',
+      'rgba(255, 168, 86, 0.0)',
     );
     this.textures.push(ledSlitTex, haloTex, poolTex);
 
     this.haloSpriteMat = new THREE.SpriteMaterial({
       map: haloTex,
-      color: 0xffe4b0,
+      color: 0xffe6b8,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
@@ -238,7 +286,7 @@ export class StreetLightSystem {
 
     this.groundPoolMat = new THREE.MeshBasicMaterial({
       map: poolTex,
-      color: 0xffd596,
+      color: 0xffd9a0,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
@@ -265,8 +313,8 @@ export class StreetLightSystem {
     // 3. 発光LEDスリット下面パネル (1 DC)
     const lensGeo = new THREE.PlaneGeometry(0.54, 0.23);
     lensGeo.rotateX(Math.PI / 2);
-    // 4. 路面ライトプール (1 DC)
-    const poolGeo = new THREE.PlaneGeometry(7.8, 7.8);
+    // 4. 路面ライトプール（柔らかな光輪を広めに投影・1 DC InstancedMesh）
+    const poolGeo = new THREE.PlaneGeometry(10.8, 10.8);
     poolGeo.rotateX(-Math.PI / 2);
 
     this.geometries.push(poleAssemblyGeo, headGeo, lensGeo, poolGeo);
@@ -275,7 +323,11 @@ export class StreetLightSystem {
       ...STREET_LIGHT_PLACEMENTS,
       ...CONNECTOR_STREET_LIGHT_PLACEMENTS,
     ];
-    const count = allPlacements.length; // 34 + 4 = 38 基
+    const count = allPlacements.length; // 63 + 4 = 67 基
+
+    this.lampHeadX = new Float32Array(count);
+    this.lampHeadY = new Float32Array(count);
+    this.lampHeadZ = new Float32Array(count);
 
     const poleAssemblyInst = new THREE.InstancedMesh(
       poleAssemblyGeo,
@@ -335,14 +387,18 @@ export class StreetLightSystem {
 
       // LED 灯具フード（アーム先端）
       localOffset.set(1.66, poleH + 0.34, 0).applyQuaternion(baseQuat);
-      dummy.position.set(
-        spec.x + localOffset.x,
-        spec.baseY + localOffset.y,
-        spec.z + localOffset.z,
-      );
+      const headX = spec.x + localOffset.x;
+      const headY = spec.baseY + localOffset.y;
+      const headZ = spec.z + localOffset.z;
+      dummy.position.set(headX, headY, headZ);
       dummy.quaternion.copy(baseQuat);
       dummy.updateMatrix();
       headInst.setMatrixAt(i, dummy.matrix);
+
+      // 動的 PointLight 配置用の灯具直下座標をキャッシュ
+      this.lampHeadX[i] = headX;
+      this.lampHeadY[i] = spec.baseY + poleH + 0.05;
+      this.lampHeadZ[i] = headZ;
 
       // LED 発光ディフューザー下面（灯具底面 poleH+0.306 の直下 4mm に面一配置）
       localOffset.set(1.66, poleH + 0.302, 0).applyQuaternion(baseQuat);
@@ -363,7 +419,7 @@ export class StreetLightSystem {
         spec.baseY + localOffset.y,
         spec.z + localOffset.z,
       );
-      halo.scale.set(2.45, 2.45, 1);
+      halo.scale.set(2.75, 2.75, 1);
       halo.visible = false;
       this.root.add(halo);
       this.haloSprites.push(halo);
@@ -379,7 +435,7 @@ export class StreetLightSystem {
       dummy.updateMatrix();
       this.groundPoolInst.setMatrixAt(i, dummy.matrix);
 
-      // 支柱の当たり判定登録（既存34基分を完全維持。接続4基は東西モジュール側で登録）
+      // 支柱の当たり判定登録（接続4基は東西モジュール側で登録済みのため skipCollider）
       if (!spec.skipCollider) {
         this.collisionWorld.upsertCollider(
           spec.id,
@@ -407,11 +463,19 @@ export class StreetLightSystem {
       this.groundPoolInst,
     );
 
-    // 中央交差点の代表光源（1基のみ・影計算オフで M1 iPad Air 60FPS 維持）
-    this.intersectionLight = new THREE.PointLight(0xffdca8, 0, 36, 1.5);
-    this.intersectionLight.position.set(0, 7.2, 0);
-    this.intersectionLight.castShadow = false;
-    this.root.add(this.intersectionLight);
+    // FIX-NIGHT-LIGHTING: 常設の影なし PointLight 4灯プール（シェーダ再コンパイル回避・昼間は intensity=0）
+    for (let i = 0; i < DYNAMIC_POINT_LIGHT_COUNT; i += 1) {
+      const pt = new THREE.PointLight(
+        0xffdea8,
+        0,
+        DYNAMIC_LIGHT_RANGE,
+        DYNAMIC_LIGHT_DECAY,
+      );
+      pt.position.set(0, poleH + 0.05, 0);
+      pt.castShadow = false;
+      this.root.add(pt);
+      this.dynamicLights.push(pt);
+    }
 
     this.scene.add(this.root);
     this.setNightFactor(0);
@@ -426,21 +490,92 @@ export class StreetLightSystem {
 
     if (isLit) {
       this.lampLensMat.emissive.copy(LAMP_NIGHT_EMISSIVE);
-      this.lampLensMat.emissiveIntensity = clamped * 2.05;
+      this.lampLensMat.emissiveIntensity = clamped * 2.45;
     } else {
       this.lampLensMat.emissive.copy(LAMP_UNLIT_EMISSIVE);
       this.lampLensMat.emissiveIntensity = 0;
     }
 
-    this.haloSpriteMat.opacity = clamped * 0.56;
-    this.groundPoolMat.opacity = clamped * 0.28;
+    this.haloSpriteMat.opacity = clamped * 0.64;
+    this.groundPoolMat.opacity = clamped * 0.4;
     this.groundPoolInst.visible = isLit;
 
     for (let i = 0; i < this.haloSprites.length; i += 1) {
       this.haloSprites[i].visible = isLit;
     }
 
-    this.intersectionLight.intensity = clamped * 40;
+    if (!isLit) {
+      for (let i = 0; i < this.dynamicLights.length; i += 1) {
+        this.dynamicLights[i].intensity = 0;
+      }
+    } else {
+      this.assignNearestLights(this.lastFocusX, this.lastFocusZ, clamped);
+    }
+  }
+
+  /**
+   * 夜間のみ、プレイヤー（または運転車両）最寄りの最大4灯へ影なし PointLight をゼロアロケーション割当する。
+   * 昼間（nightFactor <= 0.03）は即時リターンして更新を完全スキップする。
+   */
+  public updateNearestLights(focusX: number, focusZ: number): void {
+    this.lastFocusX = focusX;
+    this.lastFocusZ = focusZ;
+    if (this.lastNightFactor <= 0.03) return;
+    this.assignNearestLights(focusX, focusZ, this.lastNightFactor);
+  }
+
+  private assignNearestLights(
+    focusX: number,
+    focusZ: number,
+    nightFactor: number,
+  ): void {
+    const kCount = this.dynamicLights.length;
+    const total = this.lampHeadX.length;
+    const maxDistSq = DYNAMIC_LIGHT_MAX_DIST * DYNAMIC_LIGHT_MAX_DIST;
+
+    for (let k = 0; k < kCount; k += 1) {
+      this.nearestIndices[k] = -1;
+      this.nearestDistSq[k] = maxDistSq;
+    }
+
+    for (let i = 0; i < total; i += 1) {
+      const dx = this.lampHeadX[i] - focusX;
+      const dz = this.lampHeadZ[i] - focusZ;
+      const dSq = dx * dx + dz * dz;
+      if (dSq >= this.nearestDistSq[kCount - 1]) continue;
+
+      let insertPos = kCount - 1;
+      while (insertPos > 0 && dSq < this.nearestDistSq[insertPos - 1]) {
+        this.nearestDistSq[insertPos] = this.nearestDistSq[insertPos - 1];
+        this.nearestIndices[insertPos] = this.nearestIndices[insertPos - 1];
+        insertPos -= 1;
+      }
+      this.nearestDistSq[insertPos] = dSq;
+      this.nearestIndices[insertPos] = i;
+    }
+
+    const fadeSpan = DYNAMIC_LIGHT_MAX_DIST - DYNAMIC_LIGHT_FULL_FADE_DIST;
+    const baseIntensity = nightFactor * DYNAMIC_LIGHT_BASE_INTENSITY;
+
+    for (let k = 0; k < kCount; k += 1) {
+      const idx = this.nearestIndices[k];
+      const pt = this.dynamicLights[k];
+      if (idx < 0) {
+        pt.intensity = 0;
+        continue;
+      }
+      pt.position.set(
+        this.lampHeadX[idx],
+        this.lampHeadY[idx],
+        this.lampHeadZ[idx],
+      );
+      const dist = Math.sqrt(this.nearestDistSq[k]);
+      const distFade =
+        dist <= DYNAMIC_LIGHT_FULL_FADE_DIST
+          ? 1
+          : Math.max(0, 1 - (dist - DYNAMIC_LIGHT_FULL_FADE_DIST) / fadeSpan);
+      pt.intensity = baseIntensity * distFade;
+    }
   }
 
   public dispose(): void {
@@ -460,6 +595,7 @@ export class StreetLightSystem {
     this.materials.length = 0;
     this.textures.length = 0;
     this.haloSprites.length = 0;
+    this.dynamicLights.length = 0;
   }
 }
 
