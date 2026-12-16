@@ -150,26 +150,26 @@ const PRESETS: Record<TimeOfDayMode, TimeOfDayPreset> = {
     mode: 'night',
     labelJa: '夜',
     labelEn: 'NIGHT',
-    skyZenith: new THREE.Color(0x070d20),
-    skyHorizon: new THREE.Color(0x18294d),
-    skyGround: new THREE.Color(0x101828),
-    overcastZenith: new THREE.Color(0x0d1320),
-    overcastHorizon: new THREE.Color(0x1c273b),
-    overcastFog: new THREE.Color(0x162033),
-    denseFogColor: new THREE.Color(0x223047),
-    sunDiscColor: new THREE.Color(0xc8dcff),
-    sunDiscStrength: 0.9,
+    skyZenith: new THREE.Color(0x091126),
+    skyHorizon: new THREE.Color(0x1c3158),
+    skyGround: new THREE.Color(0x141f33),
+    overcastZenith: new THREE.Color(0x101829),
+    overcastHorizon: new THREE.Color(0x223048),
+    overcastFog: new THREE.Color(0x1b283f),
+    denseFogColor: new THREE.Color(0x273752),
+    sunDiscColor: new THREE.Color(0xd2e4ff),
+    sunDiscStrength: 0.95,
     starStrength: 1.0,
-    fogColor: new THREE.Color(0x101c34),
-    fogDensity: 0.0036,
-    dirColor: new THREE.Color(0x93b8f2),
-    dirIntensity: 0.52,
+    fogColor: new THREE.Color(0x14223d),
+    fogDensity: 0.0029,
+    dirColor: new THREE.Color(0xa2c4fa),
+    dirIntensity: 0.76,
     sunOffset: new THREE.Vector3(22, 26, -24),
-    hemiSkyColor: new THREE.Color(0x3a568f),
-    hemiGroundColor: new THREE.Color(0x1c2536),
-    hemiIntensity: 0.52,
-    envIntensity: 0.25,
-    exposure: 1.0,
+    hemiSkyColor: new THREE.Color(0x4a6aa8),
+    hemiGroundColor: new THREE.Color(0x2a364c),
+    hemiIntensity: 0.82,
+    envIntensity: 0.38,
+    exposure: 1.08,
     nightFactor: 1.0,
     headlightFactor: 1.0,
   },
@@ -781,9 +781,15 @@ export class TimeOfDayController {
     }
 
     // 3. 太陽光/月光・環境光・IBL強度・露出へ天候モディファイアを適用
+    // FIX-NIGHT-LIGHTING: 夜間は曇天・雨天時でも月光/夜空拡散光が極端に落ち込んで真っ暗にならないよう下限を保護（昼間は影響ゼロ）
+    const effectiveDirScale =
+      dirScale + (Math.max(dirScale, 0.58) - dirScale) * this.curNightFactor;
+    const effectiveHemiScale =
+      hemiScale + (Math.max(hemiScale, 1.0) - hemiScale) * this.curNightFactor;
+
     this.outDirColor.copy(this.curDirColor).lerp(this.outHorizon, overcast * 0.35);
     this.dirLight.color.copy(this.outDirColor);
-    this.dirLight.intensity = this.curDirIntensity * dirScale;
+    this.dirLight.intensity = this.curDirIntensity * effectiveDirScale;
 
     this.outHemiSky
       .copy(this.curHemiSky)
@@ -793,7 +799,7 @@ export class TimeOfDayController {
       .lerp(this.outFogColor, fogAmt * 0.35);
     this.hemiLight.color.copy(this.outHemiSky);
     this.hemiLight.groundColor.copy(this.outHemiGround);
-    this.hemiLight.intensity = this.curHemiIntensity * hemiScale;
+    this.hemiLight.intensity = this.curHemiIntensity * effectiveHemiScale;
 
     const hdriIblScale = this.hasLoadedHdri ? HDRI_IBL_COMPENSATION_SCALE : 1.0;
     this.scene.environmentIntensity = this.curEnvIntensity * envScale * hdriIblScale;

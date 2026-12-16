@@ -3413,6 +3413,7 @@ export function startGameEngine(
       }
 
       streetLights.setNightFactor(nightFactor);
+      streetLights.updateNearestLights(focusPos.x, focusPos.z);
       trafficLights.setNightFactor(nightFactor);
       cityBuilder.setNightFactor(nightFactor);
       expandedWorld.setNightFactor(nightFactor);
@@ -3520,6 +3521,7 @@ export function startGameEngine(
         if (currentFps < RENDER_CONFIG.targetFps - 2 && currentDpr > qSpec.minDpr) {
           currentDpr = Math.max(qSpec.minDpr, Number((currentDpr - 0.1).toFixed(2)));
           rendererBundle.setDpr(currentDpr, qSpec.minDpr, qSpec.maxDpr);
+          rendererBundle.syncColorManagement();
           lastDprAdjustTime = now;
         } else if (
           currentFps >= RENDER_CONFIG.idealFps - 4 &&
@@ -3527,6 +3529,7 @@ export function startGameEngine(
         ) {
           currentDpr = Math.min(nativeCap, Number((currentDpr + 0.05).toFixed(2)));
           rendererBundle.setDpr(currentDpr, qSpec.minDpr, qSpec.maxDpr);
+          rendererBundle.syncColorManagement();
           lastDprAdjustTime = now;
         }
       }

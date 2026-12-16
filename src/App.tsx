@@ -1794,7 +1794,7 @@ export function App() {
         onClose={handleCloseSubModal}
       />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: FIX-GARAGE-PAINT
+        BUILD: FIX-NIGHT-LIGHTING
       </div>
     </div>
   );
