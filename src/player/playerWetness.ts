@@ -5,6 +5,7 @@ import {
 } from './playerModel';
 import { createWaterDropletParticleTexture } from '../world/parkFountain';
 import { isPositionUnderRoof } from '../world/rainShelter';
+import type { PlayerOutfitDef } from './playerOutfitCatalog';
 
 interface CachedMaterialState {
   mat: THREE.MeshStandardMaterial;
@@ -27,7 +28,7 @@ interface DripParticle {
   floorY: number;
 }
 
-const PLAYER_WETNESS_SHADER_KEY = 'phase5f3a-player-wetness-v1';
+const PLAYER_WETNESS_SHADER_KEY = 'phase5-home12-player-body-v2';
 const DRIP_PARTICLE_COUNT = 28;
 const DRIP_GRAVITY = -7.8;
 
@@ -43,18 +44,12 @@ export interface PlayerWetnessInspection {
 }
 
 /**
- * PHASE 5-F3a: プレイヤーのリアルな濡れ表現コントローラー。
+ * PHASE 5-F3a / HOME-12 / HOME-07B: プレイヤーの部位別濡れ表現＋クローゼット服装カラー切替コントローラー。
  *
  * player.glb 実構造検査結果:
  * - メッシュ4種: Boy01_Body_Geo (Boy01_Body_MAT1: 髪・肌/顔・パーカー/ズボン/リュック・靴を統合した単一SkinnedMesh),
  *   Boy01_Eyes_Geo (Boy01_Eyes_MAT2), Boy01_Mouth_Geo (Boy01_Mouth_MAT2), Boy01_Brows_Geo (Boy01_Brows_MAT2)。
- * - メガネメッシュ／マテリアルは存在しないため、髪・顔/肌・服/靴の部位別濡れシェーダ＋
- *   髪先・肩口からしたたる極小水滴パーティクル（28粒固定プール・ゼロアロケーション）でリアルな濡れ感を表現する。
- *
- * 性能特性:
- * - マテリアル濡れシェーダ: 追加 DC 0 / 追加テクスチャ 0 / castShadow 追加 0。
- * - したたる水滴 Points: 乾燥時 0 DC (visible=false) / 濡れ時 +1 DC (28粒固定配列再利用)。
- * - 晴・曇・霧および屋根下・四輪車内では滑らかに乾燥し、キャッシュした元の PBR 質感へ完全復元。
+ * - 同一 `onBeforeCompile` 内でクローゼット服装カラー（追加 VRAM 0 / 追加 DC 0）と雨天濡れ表現を競合なく統合処理する。
  */
 export class PlayerWetnessController {
   private readonly scene: THREE.Scene;
@@ -66,6 +61,14 @@ export class PlayerWetnessController {
 
   private readonly wetnessUniform = { value: 0.0 };
   private readonly timeUniform = { value: 0.0 };
+  // HOME-12: 服装カラー変更ユニフォーム（同一 onBeforeCompile で処理し、濡れシェーダと競合ゼロ）
+  private readonly outfitEnabledUniform = { value: 0.0 };
+  private readonly outfitTopColorUniform = { value: new THREE.Color(0x4b5563) };
+  private readonly outfitBottomColorUniform = { value: new THREE.Color(0x2a2e35) };
+  private readonly outfitShoesColorUniform = { value: new THREE.Color(0xd1d5db) };
+  private readonly outfitCapColorUniform = { value: new THREE.Color(0xdc2626) };
+  private readonly outfitPackColorUniform = { value: new THREE.Color(0x283d62) };
+
   private wetness = 0.0;
   private lastAppliedWetness = -1;
   private isUnderRoofNow = false;
@@ -206,20 +209,28 @@ export class PlayerWetnessController {
   }
 
   /**
-   * Boy01_Body_MAT1 へバインドポーズ座標基準の軽量な部位別濡れシェーダを注入する。
-   * - 髪（頭頂〜後頭部非肌域）：しっとり暗化（×0.72）＋鋭いスペキュラ艶（roughness -> 0.17）
-   * - 顔・肌（暖色肌マスク）：不自然に黒ずませず（×0.95）、しっとり潤った艶（roughness -> 0.28）
-   * - 服・パーカー・ズボン：水分吸収による暗化・重み感（×0.76）＋肩〜上面寄りの微かな濡れ光沢
-   * - 靴・裾（Y < 0.16m）：水跳ねによる濃い湿り感（×0.75, roughness -> 0.25）
-   * - uPlayerWetness == 0.0 で完全に元の質感と数学的に同一になる。
+   * Boy01_Body_MAT1 へバインドポーズ座標基準の軽量な服装カラー切替＋部位別濡れシェーダを統合注入する。
+   * - uOutfitEnabled == 0.0 かつ uPlayerWetness == 0.0 で元の質感と数学的に完全一致する。
    */
   private installBodyWetnessShader(mat: THREE.MeshStandardMaterial): void {
     const uWet = this.wetnessUniform;
     const uTime = this.timeUniform;
+    const uOutfitEnabled = this.outfitEnabledUniform;
+    const uOutfitTop = this.outfitTopColorUniform;
+    const uOutfitBottom = this.outfitBottomColorUniform;
+    const uOutfitShoes = this.outfitShoesColorUniform;
+    const uOutfitCap = this.outfitCapColorUniform;
+    const uOutfitPack = this.outfitPackColorUniform;
     mat.customProgramCacheKey = () => PLAYER_WETNESS_SHADER_KEY;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uPlayerWetness = uWet;
       shader.uniforms.uPlayerWetTime = uTime;
+      shader.uniforms.uOutfitEnabled = uOutfitEnabled;
+      shader.uniforms.uOutfitTop = uOutfitTop;
+      shader.uniforms.uOutfitBottom = uOutfitBottom;
+      shader.uniforms.uOutfitShoes = uOutfitShoes;
+      shader.uniforms.uOutfitCap = uOutfitCap;
+      shader.uniforms.uOutfitPack = uOutfitPack;
 
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -239,24 +250,62 @@ vPlayerBindPos = position;`,
           `#include <common>
 varying vec3 vPlayerBindPos;
 uniform float uPlayerWetness;
-uniform float uPlayerWetTime;`,
+uniform float uPlayerWetTime;
+uniform float uOutfitEnabled;
+uniform vec3 uOutfitTop;
+uniform vec3 uOutfitBottom;
+uniform vec3 uOutfitShoes;
+uniform vec3 uOutfitCap;
+uniform vec3 uOutfitPack;`,
         )
         .replace(
           '#include <map_fragment>',
           `#include <map_fragment>
+// 肌・顔の暖色クロマ判別（頭部・首・両手）
+float rgDiff = smoothstep(0.025, 0.09, diffuseColor.r - diffuseColor.g);
+float gbDiff = smoothstep(0.012, 0.065, diffuseColor.g - diffuseColor.b);
+float skinBright = smoothstep(0.11, 0.26, diffuseColor.r);
+float headOrHand = clamp(smoothstep(1.20, 1.32, vPlayerBindPos.y) + step(0.52, abs(vPlayerBindPos.x)), 0.0, 1.0);
+float pSkinMask = rgDiff * gbDiff * skinBright * headOrHand;
+float nonSkin = 1.0 - pSkinMask;
+
+if (uOutfitEnabled > 0.5) {
+  float capMask = smoothstep(1.40, 1.44, vPlayerBindPos.y)
+    * smoothstep(0.16, 0.30, diffuseColor.r)
+    * smoothstep(0.10, 0.25, diffuseColor.r - diffuseColor.g * 1.45)
+    * nonSkin;
+  float hairGuard = smoothstep(1.30, 1.38, vPlayerBindPos.y) * (1.0 - capMask);
+  float shoesMask = (1.0 - smoothstep(0.155, 0.175, vPlayerBindPos.y)) * nonSkin;
+  float bottomMask = smoothstep(0.155, 0.175, vPlayerBindPos.y)
+    * (1.0 - smoothstep(0.73, 0.77, vPlayerBindPos.y))
+    * nonSkin;
+  float packMask = smoothstep(0.78, 0.83, vPlayerBindPos.y)
+    * (1.0 - smoothstep(1.18, 1.23, vPlayerBindPos.y))
+    * (1.0 - smoothstep(-0.155, -0.125, vPlayerBindPos.z))
+    * nonSkin;
+  float topMask = smoothstep(0.73, 0.77, vPlayerBindPos.y)
+    * (1.0 - smoothstep(1.27, 1.31, vPlayerBindPos.y))
+    * (1.0 - smoothstep(0.505, 0.535, abs(vPlayerBindPos.x)))
+    * (1.0 - packMask)
+    * nonSkin
+    * (1.0 - hairGuard);
+
+  float cLuma = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+  float cShade = clamp(0.42 + sqrt(max(cLuma, 0.0)) * 1.65, 0.35, 1.35);
+
+  vec3 dyed = diffuseColor.rgb;
+  dyed = mix(dyed, uOutfitShoes * cShade, shoesMask * 0.84);
+  dyed = mix(dyed, uOutfitBottom * cShade, bottomMask * 0.88);
+  dyed = mix(dyed, uOutfitTop * cShade, topMask * 0.90);
+  dyed = mix(dyed, uOutfitPack * cShade, packMask * 0.88);
+  dyed = mix(dyed, uOutfitCap * cShade, capMask * 0.92);
+  diffuseColor.rgb = dyed;
+}
+
 float pWetRaw = clamp(uPlayerWetness, 0.0, 1.0);
-float pSkinMask = 0.0;
 float pHairMask = 0.0;
 float pShoeMask = 0.0;
 if (pWetRaw > 0.001) {
-  // 肌・顔の暖色クロマ判別（頭部・首・手元）
-  float rgDiff = smoothstep(0.025, 0.09, diffuseColor.r - diffuseColor.g);
-  float gbDiff = smoothstep(0.012, 0.065, diffuseColor.g - diffuseColor.b);
-  float skinBright = smoothstep(0.11, 0.26, diffuseColor.r);
-  float headOrHand = clamp(smoothstep(1.20, 1.32, vPlayerBindPos.y) + step(0.42, abs(vPlayerBindPos.x)), 0.0, 1.0);
-  pSkinMask = rgDiff * gbDiff * skinBright * headOrHand;
-  float nonSkin = 1.0 - pSkinMask;
-
   // 髪領域（頭頂部 Y>1.45 ＋ 後頭〜側頭部の非肌領域 Y>1.32, Z<0.05）
   float crownBand = smoothstep(1.43, 1.50, vPlayerBindPos.y);
   float backHairBand = smoothstep(1.31, 1.38, vPlayerBindPos.y) * (1.0 - smoothstep(0.01, 0.08, vPlayerBindPos.z));
@@ -300,6 +349,28 @@ if (pWetRaw > 0.001) {
         );
     };
     mat.needsUpdate = true;
+  }
+
+  public setOutfitColors(outfit: PlayerOutfitDef): void {
+    this.outfitEnabledUniform.value = outfit.recolorEnabled ? 1.0 : 0.0;
+    this.outfitTopColorUniform.value.setHex(outfit.topHex);
+    this.outfitBottomColorUniform.value.setHex(outfit.bottomHex);
+    this.outfitShoesColorUniform.value.setHex(outfit.shoesHex);
+    this.outfitCapColorUniform.value.setHex(outfit.capHex);
+    this.outfitPackColorUniform.value.setHex(outfit.packHex);
+  }
+
+  public dryImmediately(): void {
+    this.wetness = 0.0;
+    this.dripSpawnAccumulator = 0;
+    for (let i = 0; i < DRIP_PARTICLE_COUNT; i += 1) {
+      this.drips[i].active = false;
+      this.dripPosArray[i * 3 + 1] = -999;
+    }
+    this.dripPoints.visible = false;
+    this.dripPosAttr.needsUpdate = true;
+    this.lastAppliedWetness = -1;
+    this.applyMaterialWetness(0);
   }
 
   public getWetness(): number {

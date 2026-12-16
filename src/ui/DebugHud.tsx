@@ -34,7 +34,7 @@ export function DebugHud({ status }: DebugHudProps) {
 
       {expanded && (
         <div className="hud-details">
-          <div className="hud-title">my-3d-game (PHASE 4-C)</div>
+          <div className="hud-title">my-3d-game (HOME-05-07B-12)</div>
           <div>
             API: {status.isWebGL2 ? 'WebGL2' : 'WebGL1'} | DPR:{' '}
             {status.dpr.toFixed(2)} | Time: {status.timeOfDay.toUpperCase()} |
@@ -68,18 +68,24 @@ export function DebugHud({ status }: DebugHudProps) {
             Mode:{' '}
             {status.controlMode === 'vehicle'
               ? `Driving (${status.activeVehicleName ?? 'Vehicle'})`
-              : status.playground.isPlaying
-                ? `Playground (${status.playground.activeLabel ?? 'Play'} / ${status.playground.activePhase})`
-                : status.streetLife.isSittingOnBench
-                  ? `Bench Scenic (${status.streetLife.activeBenchLabel ?? 'Bench'})`
-                  : 'On Foot'}
+              : status.homeGarage.isShowerActive
+                ? 'Showering (Home 2F)'
+                : status.homeGarage.isSittingOnHomeSeat
+                  ? `Sitting (${status.homeGarage.activeHomeSeatLabel ?? 'Home'})`
+                  : status.playground.isPlaying
+                    ? `Playground (${status.playground.activeLabel ?? 'Play'} / ${status.playground.activePhase})`
+                    : status.streetLife.isSittingOnBench
+                      ? `Bench Scenic (${status.streetLife.activeBenchLabel ?? 'Bench'})`
+                      : 'On Foot'}
             {status.controlMode === 'vehicle'
               ? status.activeVehicleDamageImmune
                 ? ` | ${status.vehicleSpeedKmh} km/h (${status.vehicleGear}) | 無敵 (破損なし)`
                 : ` | ${status.vehicleSpeedKmh} km/h (${status.vehicleGear}) | HP ${status.vehicleHp}% (${status.vehicleDamageState.toUpperCase()})`
               : status.streetLife.drinkBuffRemainingSec > 0
                 ? ` | Drink Buff ${Math.ceil(status.streetLife.drinkBuffRemainingSec)}s`
-                : ''}
+                : status.homeGarage.refreshBuffRemainingSec > 0
+                  ? ` | Refresh ${Math.ceil(status.homeGarage.refreshBuffRemainingSec)}s`
+                  : ''}
           </div>
           <div>
             Wallet: ¥{status.wallet.balance.toLocaleString('en-US')} | Wanted: ★

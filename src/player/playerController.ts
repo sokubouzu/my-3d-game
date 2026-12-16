@@ -7,6 +7,10 @@ import {
   type LoadedPlayerModel,
 } from './playerModel';
 import { PlaygroundPoseController } from './playgroundPose';
+import {
+  computeClampedSitHeadAngles,
+  type SitHeadAngles,
+} from '../world/playerHomeLifeConfig';
 
 export type PlayerLocomotionState = 'idle' | 'walk' | 'run' | 'jump' | 'fall';
 
@@ -55,14 +59,6 @@ const CROSS_FADE_DURATION = 0.22;
 const COYOTE_TIME = 0.12; // 秒: 接地判定の微小な猶予時間
 const STEP_OFFSET = 0.36; // m: 歩道縁石(0.12〜0.20m)および住宅外階段スロープの下り走行を接地維持のまま滑らかに吸収する最大高さ
 
-// FIX-BENCH-HEAD: ベンチ着座時の首・頭ボーンの安全な角度制限（正面基準：左右 ±45°、上下 ±20° 以内）
-const BENCH_HEAD_MAX_YAW_RAD = THREE.MathUtils.degToRad(45);
-const BENCH_HEAD_MAX_PITCH_RAD = THREE.MathUtils.degToRad(20);
-const BENCH_HEAD_MAX_ROLL_RAD = THREE.MathUtils.degToRad(10);
-const BENCH_HEAD_LOOK_YAW_AMP = THREE.MathUtils.degToRad(14);
-const BENCH_HEAD_LOOK_PITCH_AMP = THREE.MathUtils.degToRad(3.5);
-const BENCH_HEAD_RAMP_SEC = 0.35;
-
 /**
  * 1-C: 徒歩移動・加減速・Idle/Walk/Run/Jump スムーズ切替・基本地面衝突を管理する独立モジュール。
  */
@@ -108,11 +104,12 @@ export class PlayerController {
   // PHASE 5-F2: 自販機ドリンクバフ倍率 & ベンチ休憩着座経過時間
   private speedMultiplier = 1.0;
   private benchSitTimeSec = 0;
-  // FIX-BENCH-HEAD: ベンチ着座時の首・頭ボーン正面基準レスト回転＆絶対姿勢適用スクラッチ（ゼロアロケーション）
+  // FIX-BENCH-HEAD: ベンチ・自宅着座時の首・頭ボーン正面基準レスト回転＆絶対姿勢適用スクラッチ（ゼロアロケーション）
   private readonly benchNeckRestQuat = new THREE.Quaternion();
   private readonly benchHeadRestQuat = new THREE.Quaternion();
   private readonly benchLookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly benchLookQuat = new THREE.Quaternion();
+  private readonly sitHeadAnglesScratch: SitHeadAngles = { yaw: 0, pitch: 0, roll: 0 };
 
   constructor(
     player: LoadedPlayerModel,
@@ -444,34 +441,30 @@ export class PlayerController {
     this.applyBenchHeadPose(this.benchSitTimeSec);
   }
 
-  /** FIX-BENCH-HEAD: ベンチ着座時の首・頭ボーンを正面レスト基準の絶対回転へ安全クランプ適用（左右±45°・上下±20°以内） */
+  /** HOME-05 / FIX-BENCH-HEAD: 自宅ソファ・椅子へ着座する（公園ベンチ同一の首・頭ボーン安全角クランプ適用） */
+  public enterHomeSeat(x: number, y: number, z: number, yaw: number): void {
+    this.enterBenchSit(x, y, z, yaw);
+  }
+
+  /** HOME-05 / FIX-BENCH-HEAD: 自宅ソファ・椅子着座中のアニメーション更新 */
+  public updateHomeSeat(dt: number): void {
+    this.updateBenchSit(dt);
+  }
+
+  /** FIX-BENCH-HEAD: 着座時の首・頭ボーンを正面レスト基準の絶対回転へ安全クランプ適用（左右±45°・上下±20°以内） */
   private applyBenchHeadPose(elapsedSec: number): void {
     if (!this.escortNeck && !this.escortHead) return;
 
-    const rampT = Math.min(1, Math.max(0, elapsedSec / BENCH_HEAD_RAMP_SEC));
-    const smoothRamp = rampT * rampT * (3 - 2 * rampT);
-
-    const clampedYaw = THREE.MathUtils.clamp(
-      Math.sin(elapsedSec * 0.42) * BENCH_HEAD_LOOK_YAW_AMP * smoothRamp,
-      -BENCH_HEAD_MAX_YAW_RAD,
-      BENCH_HEAD_MAX_YAW_RAD,
-    );
-    const clampedPitch = THREE.MathUtils.clamp(
-      Math.sin(elapsedSec * 0.28 + 0.8) * BENCH_HEAD_LOOK_PITCH_AMP * smoothRamp,
-      -BENCH_HEAD_MAX_PITCH_RAD,
-      BENCH_HEAD_MAX_PITCH_RAD,
-    );
-    const clampedRoll = THREE.MathUtils.clamp(
-      0,
-      -BENCH_HEAD_MAX_ROLL_RAD,
-      BENCH_HEAD_MAX_ROLL_RAD,
+    const angles = computeClampedSitHeadAngles(
+      elapsedSec,
+      this.sitHeadAnglesScratch,
     );
 
     if (this.escortNeck) {
       this.benchLookEuler.set(
-        clampedPitch * 0.35,
-        clampedYaw * 0.35,
-        clampedRoll * 0.35,
+        angles.pitch * 0.35,
+        angles.yaw * 0.35,
+        angles.roll * 0.35,
         'YXZ',
       );
       this.benchLookQuat.setFromEuler(this.benchLookEuler);
@@ -482,9 +475,9 @@ export class PlayerController {
 
     if (this.escortHead) {
       this.benchLookEuler.set(
-        clampedPitch * 0.65,
-        clampedYaw * 0.65,
-        clampedRoll * 0.65,
+        angles.pitch * 0.65,
+        angles.yaw * 0.65,
+        angles.roll * 0.65,
         'YXZ',
       );
       this.benchLookQuat.setFromEuler(this.benchLookEuler);

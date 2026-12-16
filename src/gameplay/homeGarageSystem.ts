@@ -5,6 +5,7 @@ import {
   createDefaultSaveData,
   formatSaveTimestamp,
   loadGameSave,
+  sanitizePlayerOutfitId,
   saveGameSave,
   type BankSaveRecord,
   type GameSaveDataV1,
@@ -12,6 +13,7 @@ import {
   type KonbiniInventorySaveRecord,
   type MissionProgressRecord,
   type NpcRelationRecord,
+  type PlayerOutfitId,
 } from '../systems/saveSystem';
 import {
   DRIVABLE_VEHICLES,
@@ -24,6 +26,14 @@ import {
   type HomeGimmickKind,
   type PlayerHomeUpdateResult,
 } from '../world/playerHomeBuilder';
+import { getPlayerOutfitDef } from '../player/playerOutfitCatalog';
+import {
+  HOME_REFRESH_BUFF_DURATION_SEC,
+  HOME_REFRESH_SPEED_MULTIPLIER,
+  evaluateHomeShowerPhase,
+  getHomeSeatSpec,
+  type HomeSeatId,
+} from '../world/playerHomeLifeConfig';
 import type { TimeOfDayMode } from '../world/timeOfDay';
 import type { WeatherMode } from '../world/weather';
 
@@ -37,8 +47,12 @@ export type HomePromptKind =
   | 'home_fridge'
   | 'home_toilet'
   | 'home_bath'
-  | 'home_vanity_faucet';
-export type HomeModalKind = 'none' | 'bed' | 'garage';
+  | 'home_vanity_faucet'
+  | 'home_seat'
+  | 'home_seat_stand'
+  | 'home_shower'
+  | 'home_closet';
+export type HomeModalKind = 'none' | 'bed' | 'garage' | 'closet';
 
 export function getHomeGimmickFromPrompt(prompt: HomePromptKind): HomeGimmickKind {
   switch (prompt) {
@@ -78,6 +92,16 @@ export interface HomeGarageStatusSnapshot {
   isInsideGarage: boolean;
   isOnSecondFloor: boolean;
   isShoesOff: boolean;
+  /** HOME-05: 自宅ソファ・書斎チェア着座状態 */
+  isSittingOnHomeSeat: boolean;
+  activeHomeSeatLabel: string | null;
+  /** HOME-07B: 2F シャワー入浴演出＆リフレッシュバフ状態 */
+  isShowerActive: boolean;
+  showerProgress01: number;
+  refreshBuffRemainingSec: number;
+  refreshBuffDurationSec: number;
+  /** HOME-12: 選択中プレイヤー服装ID */
+  selectedOutfitId: PlayerOutfitId;
   /** ベッド休憩時の暗転フェード不透明度 (0..1) */
   restFadeOpacity: number;
   isRestingFade: boolean;
@@ -151,6 +175,18 @@ export class HomeGarageSystem {
   private isOnSecondFloor = false;
   private isShoesOff = false;
 
+  // HOME-05 / HOME-07B / HOME-12 状態
+  private selectedOutfitId: PlayerOutfitId;
+  private activeHomeSeatId: HomeSeatId | null = null;
+  private activeHomeSeatLabel: string | null = null;
+  private nearbySeatId: HomeSeatId | null = null;
+  private showerActive = false;
+  private showerElapsedSec = 0;
+  private showerProgress01 = 0;
+  private showerLastStep = -1;
+  private refreshBuffRemainingSec = 0;
+  private lastRefreshWholeSec = 0;
+
   // ガレージ内で保管対象として認識されている車両キャッシュ
   private storableVehicle: VehicleController | null = null;
   private largeVehicleWarnCooldownSec = 0;
@@ -185,6 +221,7 @@ export class HomeGarageSystem {
       this.saveData = createDefaultSaveData();
       this.hasSavedData = false;
     }
+    this.selectedOutfitId = sanitizePlayerOutfitId(this.saveData.playerOutfitId);
   }
 
   public hasInitialSave(): boolean {
@@ -289,6 +326,10 @@ export class HomeGarageSystem {
     return this.activeModal !== 'none';
   }
 
+  public isClosetModalOpen(): boolean {
+    return this.activeModal === 'closet';
+  }
+
   public isRestFadeActive(): boolean {
     return this.restPhase !== 'idle';
   }
@@ -363,7 +404,12 @@ export class HomeGarageSystem {
       onSetTimeOfDayImmediate: (mode: TimeOfDayMode) => void;
       onPlaySaveChime: () => void;
     },
-  ): { stateChanged: boolean; canOpenGarageShutter: boolean } {
+  ): {
+    stateChanged: boolean;
+    canOpenGarageShutter: boolean;
+    showerJustCompleted: boolean;
+    showerIntensity01: number;
+  } {
     const clampedDt = Math.min(dt, 0.05);
     let stateChanged = false;
 
@@ -378,6 +424,50 @@ export class HomeGarageSystem {
       this.toastMessage = null;
       this.toastSubText = null;
       stateChanged = true;
+    }
+
+    // HOME-07B: リフレッシュ状態（移動スピードUP）カウントダウン
+    if (this.refreshBuffRemainingSec > 0) {
+      this.refreshBuffRemainingSec = Math.max(
+        0,
+        this.refreshBuffRemainingSec - clampedDt,
+      );
+      const nextWhole = Math.ceil(this.refreshBuffRemainingSec);
+      if (nextWhole !== this.lastRefreshWholeSec) {
+        this.lastRefreshWholeSec = nextWhole;
+        stateChanged = true;
+      }
+    }
+
+    // HOME-07B: シャワー入浴演出（4.2秒）の進行・完了処理
+    let showerJustCompleted = false;
+    let showerIntensity01 = 0;
+    if (this.showerActive) {
+      this.showerElapsedSec += clampedDt;
+      const showerEval = evaluateHomeShowerPhase(this.showerElapsedSec);
+      this.showerProgress01 = showerEval.progress01;
+      showerIntensity01 = showerEval.intensity01;
+      const step = Math.floor(showerEval.progress01 * 25);
+      if (step !== this.showerLastStep) {
+        this.showerLastStep = step;
+        stateChanged = true;
+      }
+      if (showerEval.completed) {
+        this.showerActive = false;
+        this.showerElapsedSec = 0;
+        this.showerProgress01 = 0;
+        this.showerLastStep = -1;
+        this.refreshBuffRemainingSec = HOME_REFRESH_BUFF_DURATION_SEC;
+        this.lastRefreshWholeSec = Math.ceil(HOME_REFRESH_BUFF_DURATION_SEC);
+        showerJustCompleted = true;
+        stateChanged = true;
+        this.showToast(
+          '✨ シャワーでさっぱりリフレッシュ！',
+          '濡れリセット＆移動スピードUP（60秒）',
+          'save',
+          3600,
+        );
+      }
     }
 
     // ベッド休憩の軽量暗転フェード進行
@@ -510,12 +600,25 @@ export class HomeGarageSystem {
       stateChanged = true;
     }
 
-    // コンテキストプロンプト決定（既存ベッド・ガレージと同一UI枠を共用・競合なし）
+    // コンテキストプロンプト決定（既存ベッド・ガレージ・着座・シャワー・クローゼットと同一UI枠を共用・競合なし）
     let nextPrompt: HomePromptKind = 'none';
     let nextLabel = '';
     let nextSub = '';
+    let nextNearbySeatId: HomeSeatId | null = null;
 
-    if (!isBusyOtherMode && this.activeModal === 'none' && this.restPhase === 'idle') {
+    if (this.showerActive) {
+      nextPrompt = 'none';
+    } else if (this.activeHomeSeatId !== null) {
+      if (
+        !isBusyOtherMode &&
+        this.activeModal === 'none' &&
+        this.restPhase === 'idle'
+      ) {
+        nextPrompt = 'home_seat_stand';
+        nextLabel = '🧍 立ち上がる';
+        nextSub = this.activeHomeSeatLabel ?? '自宅';
+      }
+    } else if (!isBusyOtherMode && this.activeModal === 'none' && this.restPhase === 'idle') {
       if (isOnFoot && homeState.isNearBed) {
         nextPrompt = 'bed';
         nextLabel = '🛏️ 休む・セーブ';
@@ -580,6 +683,32 @@ export class HomeGarageSystem {
               : '🧼 洗面台の水を出す';
             nextSub = '2F 洗面化粧台 (E / F)';
             break;
+          case 'seat_sofa': {
+            const spec = getHomeSeatSpec('home_1f_sofa');
+            nextPrompt = 'home_seat';
+            nextNearbySeatId = 'home_1f_sofa';
+            nextLabel = spec.actionLabel;
+            nextSub = '1F リビング (E / F)';
+            break;
+          }
+          case 'seat_chair': {
+            const spec = getHomeSeatSpec('home_2f_study_chair');
+            nextPrompt = 'home_seat';
+            nextNearbySeatId = 'home_2f_study_chair';
+            nextLabel = spec.actionLabel;
+            nextSub = '2F 書斎 (E / F)';
+            break;
+          }
+          case 'shower':
+            nextPrompt = 'home_shower';
+            nextLabel = '🚿 シャワーを浴びる';
+            nextSub = '2F 浴室・リフレッシュ (E / F)';
+            break;
+          case 'closet':
+            nextPrompt = 'home_closet';
+            nextLabel = '👔 着替える';
+            nextSub = '2F クローゼット (E / F)';
+            break;
           default:
             break;
         }
@@ -589,6 +718,8 @@ export class HomeGarageSystem {
         nextSub = 'マイガレージ (E / F)';
       }
     }
+
+    this.nearbySeatId = nextPrompt === 'home_seat' ? nextNearbySeatId : null;
 
     if (
       nextPrompt !== this.promptKind ||
@@ -601,7 +732,12 @@ export class HomeGarageSystem {
       stateChanged = true;
     }
 
-    return { stateChanged, canOpenGarageShutter };
+    return {
+      stateChanged,
+      canOpenGarageShutter,
+      showerJustCompleted,
+      showerIntensity01,
+    };
   }
 
   /**
@@ -634,6 +770,125 @@ export class HomeGarageSystem {
 
   public closeModal(): void {
     this.activeModal = 'none';
+  }
+
+  // =========================================================================
+  // HOME-05 / HOME-07B / HOME-12: 自宅着座・シャワー・クローゼット着替え API
+  // =========================================================================
+  public isSittingOnHomeSeat(): boolean {
+    return this.activeHomeSeatId !== null;
+  }
+
+  public getActiveHomeSeatId(): HomeSeatId | null {
+    return this.activeHomeSeatId;
+  }
+
+  public getNearbySeatId(): HomeSeatId | null {
+    return this.nearbySeatId;
+  }
+
+  public enterHomeSeat(seatId: HomeSeatId, label: string): void {
+    this.activeHomeSeatId = seatId;
+    this.activeHomeSeatLabel = label;
+    this.nearbySeatId = null;
+  }
+
+  public exitHomeSeat(): void {
+    this.activeHomeSeatId = null;
+    this.activeHomeSeatLabel = null;
+  }
+
+  public isShowerActive(): boolean {
+    return this.showerActive;
+  }
+
+  public startShowerSequence(wantedLevel: number): boolean {
+    if (
+      this.showerActive ||
+      this.activeModal !== 'none' ||
+      this.restPhase !== 'idle' ||
+      this.activeHomeSeatId !== null
+    ) {
+      return false;
+    }
+    if (wantedLevel > 0) {
+      this.showToast(
+        '🚨 警察追跡中はシャワーを使えません',
+        '手配を解除してから入浴してください',
+        'warn',
+        3200,
+      );
+      return false;
+    }
+    this.showerActive = true;
+    this.showerElapsedSec = 0;
+    this.showerProgress01 = 0;
+    this.showerLastStep = 0;
+    return true;
+  }
+
+  public cancelShowerSequence(): void {
+    this.showerActive = false;
+    this.showerElapsedSec = 0;
+    this.showerProgress01 = 0;
+    this.showerLastStep = -1;
+  }
+
+  public getRefreshBuffRemainingSec(): number {
+    return this.refreshBuffRemainingSec;
+  }
+
+  public getPlayerSpeedMultiplier(): number {
+    return this.refreshBuffRemainingSec > 0
+      ? HOME_REFRESH_SPEED_MULTIPLIER
+      : 1.0;
+  }
+
+  public getSelectedOutfitId(): PlayerOutfitId {
+    return this.selectedOutfitId;
+  }
+
+  public openClosetModal(wantedLevel: number): boolean {
+    if (
+      this.activeModal !== 'none' ||
+      this.restPhase !== 'idle' ||
+      this.showerActive ||
+      this.activeHomeSeatId !== null
+    ) {
+      return false;
+    }
+    if (wantedLevel > 0) {
+      this.showToast(
+        '🚨 警察追跡中は着替えできません',
+        '手配を解除してから着替えてください',
+        'warn',
+        3200,
+      );
+      return false;
+    }
+    this.activeModal = 'closet';
+    return true;
+  }
+
+  public selectPlayerOutfit(
+    outfitId: PlayerOutfitId,
+    timeOfDay: TimeOfDayMode,
+    weather: WeatherMode,
+    totalCoinsCollected: number,
+  ): PlayerOutfitId {
+    const safeId = sanitizePlayerOutfitId(outfitId);
+    const def = getPlayerOutfitDef(safeId);
+    this.selectedOutfitId = safeId;
+    this.saveData.playerOutfitId = safeId;
+    this.activeModal = 'none';
+    this.persistCurrentState(timeOfDay, weather, totalCoinsCollected);
+    this.showToast(
+      `👔 「${def.name}」に着替えました`,
+      def.subtitle,
+      'save',
+      3200,
+    );
+    return safeId;
   }
 
   public setSpawnPreference(
@@ -971,6 +1226,16 @@ export class HomeGarageSystem {
     this.saveData = createDefaultSaveData();
     this.hasSavedData = false;
     this.activeModal = 'none';
+    this.selectedOutfitId = 'default';
+    this.activeHomeSeatId = null;
+    this.activeHomeSeatLabel = null;
+    this.nearbySeatId = null;
+    this.showerActive = false;
+    this.showerElapsedSec = 0;
+    this.showerProgress01 = 0;
+    this.showerLastStep = -1;
+    this.refreshBuffRemainingSec = 0;
+    this.lastRefreshWholeSec = 0;
     this.showToast(
       '🗑️ セーブデータを初期化しました',
       '次回起動時は初期状態から開始します',
@@ -1031,6 +1296,13 @@ export class HomeGarageSystem {
       isInsideGarage: this.isInsideGarage,
       isOnSecondFloor: this.isOnSecondFloor,
       isShoesOff: this.isShoesOff,
+      isSittingOnHomeSeat: this.activeHomeSeatId !== null,
+      activeHomeSeatLabel: this.activeHomeSeatLabel,
+      isShowerActive: this.showerActive,
+      showerProgress01: this.showerProgress01,
+      refreshBuffRemainingSec: this.refreshBuffRemainingSec,
+      refreshBuffDurationSec: HOME_REFRESH_BUFF_DURATION_SEC,
+      selectedOutfitId: this.selectedOutfitId,
       restFadeOpacity: this.restFadeOpacity,
       isRestingFade: this.restPhase !== 'idle',
       hasSavedData: this.hasSavedData,
@@ -1059,6 +1331,7 @@ export class HomeGarageSystem {
     this.saveData.timeOfDay = timeOfDay;
     this.saveData.weather = weather;
     this.saveData.updatedAtIso = new Date().toISOString();
+    this.saveData.playerOutfitId = this.selectedOutfitId;
     this.saveData.coinSummary = {
       totalCollected: Math.max(0, Math.floor(totalCoinsCollected)),
     };

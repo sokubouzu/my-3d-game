@@ -159,3 +159,22 @@ export {
   type KonbiniUseResult,
   type KonbiniWalletPort,
 } from './konbiniShopSystem';
+
+export {
+  PLAYER_OUTFIT_CATALOG,
+  getPlayerOutfitDef,
+  type PlayerOutfitDef,
+  type PlayerOutfitEyewearKind,
+} from '../player/playerOutfitCatalog';
+
+export { type PlayerOutfitId } from '../systems/saveSystem';
+
+export {
+  HOME_CLOSET_SPEC,
+  HOME_REFRESH_BUFF_DURATION_SEC,
+  HOME_SEAT_SPECS,
+  HOME_SHOWER_DURATION_SEC,
+  type HomeSeatId,
+  type HomeSeatSpec,
+} from '../world/playerHomeLifeConfig';
+

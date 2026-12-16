@@ -1,11 +1,13 @@
 import { useEffect, useState, type SyntheticEvent } from 'react';
 import {
   CUSTOM_PAINT_CATALOG,
+  PLAYER_OUTFIT_CATALOG,
   type HomeGarageStatusSnapshot,
 } from '../gameplay';
 import type {
   CustomPaintId,
   HomeSpawnPreference,
+  PlayerOutfitId,
 } from '../systems/saveSystem';
 import type { TimeOfDayMode } from '../world/timeOfDay';
 
@@ -17,6 +19,8 @@ export interface HomeGarageModalProps {
   selectedPaintId: CustomPaintId;
   onSelectPaint: (paintId: CustomPaintId) => void;
   onPreviewPaint: (paintId: CustomPaintId | null) => void;
+  onSelectOutfit: (outfitId: PlayerOutfitId) => void;
+  onPreviewOutfit: (outfitId: PlayerOutfitId | null) => void;
   onClose: () => void;
   onRestToTime: (mode: TimeOfDayMode, label: string) => void;
   onSaveNow: () => void;
@@ -60,7 +64,7 @@ function formatYenLabel(amount: number): string {
 }
 
 /**
- * PHASE 5-HOME1 / FIX-GARAGE-PAINT: iPad 横画面タッチ＆PC対応の「ベッド休憩・セーブ」＆「マイガレージ管理」モーダル。
+ * PHASE 5-HOME1 / FIX-GARAGE-PAINT / HOME-12: iPad 横画面タッチ＆PC対応の「ベッド休憩・セーブ」「マイガレージ管理」「クローゼット着替え」モーダル。
  */
 export function HomeGarageModal({
   homeGarage,
@@ -70,6 +74,8 @@ export function HomeGarageModal({
   selectedPaintId,
   onSelectPaint,
   onPreviewPaint,
+  onSelectOutfit,
+  onPreviewOutfit,
   onClose,
   onRestToTime,
   onSaveNow,
@@ -81,6 +87,9 @@ export function HomeGarageModal({
 }: HomeGarageModalProps) {
   const [confirmReset, setConfirmReset] = useState(false);
   const [draftPaintId, setDraftPaintId] = useState<CustomPaintId>(selectedPaintId);
+  const [draftOutfitId, setDraftOutfitId] = useState<PlayerOutfitId>(
+    homeGarage.selectedOutfitId,
+  );
   const modal = homeGarage.activeModal;
 
   useEffect(() => {
@@ -92,6 +101,10 @@ export function HomeGarageModal({
   }, [selectedPaintId, modal]);
 
   useEffect(() => {
+    setDraftOutfitId(homeGarage.selectedOutfitId);
+  }, [homeGarage.selectedOutfitId, modal]);
+
+  useEffect(() => {
     if (modal !== 'garage') {
       onPreviewPaint(null);
       return;
@@ -100,6 +113,16 @@ export function HomeGarageModal({
       onPreviewPaint(null);
     };
   }, [modal, onPreviewPaint]);
+
+  useEffect(() => {
+    if (modal !== 'closet') {
+      onPreviewOutfit(null);
+      return;
+    }
+    return () => {
+      onPreviewOutfit(null);
+    };
+  }, [modal, onPreviewOutfit]);
 
   useEffect(() => {
     if (modal === 'none') return;
@@ -132,16 +155,33 @@ export function HomeGarageModal({
     onPreviewPaint(paintId);
   };
 
+  const draftOutfit =
+    PLAYER_OUTFIT_CATALOG.find((o) => o.id === draftOutfitId) ??
+    PLAYER_OUTFIT_CATALOG[0];
+  const isOutfitApplied = draftOutfit.id === homeGarage.selectedOutfitId;
+
+  const handlePickOutfit = (outfitId: PlayerOutfitId) => {
+    setDraftOutfitId(outfitId);
+    onPreviewOutfit(outfitId);
+  };
+
   const stop = (e: SyntheticEvent) => {
     e.stopPropagation();
   };
+
+  const ariaModalLabel =
+    modal === 'bed'
+      ? 'ベッドで休む・セーブ'
+      : modal === 'closet'
+        ? 'クローゼット着替え'
+        : 'マイガレージ管理';
 
   return (
     <div
       className="home-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label={modal === 'bed' ? 'ベッドで休む・セーブ' : 'マイガレージ管理'}
+      aria-label={ariaModalLabel}
       onPointerDown={stop}
       onClick={onClose}
     >
@@ -260,6 +300,114 @@ export function HomeGarageModal({
                 </div>
               )}
 
+              <button
+                type="button"
+                className="home-ghost-btn"
+                onClick={onClose}
+              >
+                閉じる
+              </button>
+            </div>
+          </>
+        ) : modal === 'closet' ? (
+          <>
+            <div className="home-modal-header">
+              <div>
+                <div className="home-modal-kicker">MY HOME — WARDROBE</div>
+                <h2 className="home-modal-title">👔 クローゼット着替え</h2>
+              </div>
+              <button
+                type="button"
+                className="home-modal-close-btn"
+                onClick={onClose}
+                aria-label="閉じる"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="home-modal-section-label">
+              スタイルを選んで着替える（外出後・セーブ時も維持）
+            </div>
+
+            <div className="home-closet-grid" role="listbox" aria-label="服装スタイル一覧">
+              {PLAYER_OUTFIT_CATALOG.map((outfit) => {
+                const isSelected = outfit.id === draftOutfit.id;
+                const isEquipped = outfit.id === homeGarage.selectedOutfitId;
+                return (
+                  <button
+                    key={outfit.id}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    className={`home-closet-card${
+                      isSelected ? ' is-selected' : ''
+                    }${isEquipped ? ' is-equipped' : ''}`}
+                    onClick={() => handlePickOutfit(outfit.id)}
+                  >
+                    <div className="home-closet-card-top">
+                      <span className="home-closet-swatches" aria-hidden="true">
+                        <span
+                          className="home-closet-swatch"
+                          style={{ backgroundColor: outfit.swatchPrimary }}
+                        />
+                        <span
+                          className="home-closet-swatch is-secondary"
+                          style={{ backgroundColor: outfit.swatchSecondary }}
+                        />
+                      </span>
+                      <span className="home-closet-style-badge">
+                        {outfit.styleBadge}
+                      </span>
+                      {isEquipped && (
+                        <span className="home-closet-equipped-badge">着用中</span>
+                      )}
+                    </div>
+                    <div className="home-closet-card-name">{outfit.name}</div>
+                    <div className="home-closet-card-sub">{outfit.subtitle}</div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="home-closet-apply-bar">
+              <div className="home-closet-selection-info">
+                <span className="home-closet-swatches is-large" aria-hidden="true">
+                  <span
+                    className="home-closet-swatch"
+                    style={{ backgroundColor: draftOutfit.swatchPrimary }}
+                  />
+                  <span
+                    className="home-closet-swatch is-secondary"
+                    style={{ backgroundColor: draftOutfit.swatchSecondary }}
+                  />
+                </span>
+                <div className="home-closet-selection-meta">
+                  <span className="home-closet-selection-name">
+                    {draftOutfit.name}
+                    {!isOutfitApplied ? '（試着プレビュー中）' : ''}
+                  </span>
+                  <span className="home-closet-selection-sub">
+                    {draftOutfit.subtitle}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`home-primary-btn home-closet-apply-btn${
+                  isOutfitApplied ? ' is-applied' : ''
+                }`}
+                disabled={isOutfitApplied}
+                onClick={() => onSelectOutfit(draftOutfit.id)}
+              >
+                {isOutfitApplied ? '✓ 現在着用中' : '👔 この服装に着替える'}
+              </button>
+            </div>
+
+            <div className="home-modal-footer">
+              <span className="home-garage-footnote">
+                ※ 選択した服装・メガネ／マフラーは自宅の外や再起動後も保持されます
+              </span>
               <button
                 type="button"
                 className="home-ghost-btn"

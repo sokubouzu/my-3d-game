@@ -19,6 +19,14 @@ export type CustomPaintId =
 
 export type CustomHornId = 'standard' | 'sports' | 'retro' | 'melody';
 
+export type PlayerOutfitId =
+  | 'default'
+  | 'urban_navy'
+  | 'street_crimson'
+  | 'resort_white'
+  | 'forest_outdoor'
+  | 'midnight_mode';
+
 export interface MissionProgressRecord {
   walletBalance: number;
   totalEarnedYen: number;
@@ -92,6 +100,8 @@ export interface GameSaveDataV1 {
   inventory?: KonbiniInventorySaveRecord;
   /** PHASE 5-KONBINI3b: 後方互換の「けいさんモード（お金の計算練習）」ON/OFF設定 */
   paymentPracticeEnabled?: boolean;
+  /** HOME-12: 後方互換のプレイヤー服装スタイルID */
+  playerOutfitId?: PlayerOutfitId;
 }
 
 const VALID_TIME_MODES = new Set<string>(['morning', 'day', 'sunset', 'night']);
@@ -130,6 +140,21 @@ const VALID_UNLOCK_ITEM_IDS = new Set<string>([
   'horn_retro',
   'horn_melody',
 ]);
+
+export const VALID_PLAYER_OUTFIT_IDS: ReadonlySet<string> = new Set<string>([
+  'default',
+  'urban_navy',
+  'street_crimson',
+  'resort_white',
+  'forest_outdoor',
+  'midnight_mode',
+]);
+
+export function sanitizePlayerOutfitId(raw: unknown): PlayerOutfitId {
+  return typeof raw === 'string' && VALID_PLAYER_OUTFIT_IDS.has(raw)
+    ? (raw as PlayerOutfitId)
+    : 'default';
+}
 
 export function createDefaultProgression(
   initialWalletBalance = 1000,
@@ -407,6 +432,7 @@ export function createDefaultSaveData(): GameSaveDataV1 {
     npcRelations: {},
     bank: createDefaultBankRecord(),
     inventory: createDefaultInventoryRecord(),
+    playerOutfitId: 'default',
   };
 }
 
@@ -532,6 +558,10 @@ export function sanitizeSaveData(
     typeof obj.paymentPracticeEnabled === 'boolean'
       ? obj.paymentPracticeEnabled
       : undefined;
+  const playerOutfitId =
+    obj.playerOutfitId !== undefined
+      ? sanitizePlayerOutfitId(obj.playerOutfitId)
+      : undefined;
 
   return {
     version: GAME_SAVE_VERSION,
@@ -549,6 +579,7 @@ export function sanitizeSaveData(
     bank,
     inventory,
     ...(paymentPracticeEnabled !== undefined ? { paymentPracticeEnabled } : {}),
+    ...(playerOutfitId !== undefined ? { playerOutfitId } : {}),
   };
 }
 
