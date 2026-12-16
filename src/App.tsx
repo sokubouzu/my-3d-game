@@ -1794,7 +1794,7 @@ export function App() {
         onClose={handleCloseSubModal}
       />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: FIX-NIGHT-LIGHTING
+        BUILD: PHASE 4-C
       </div>
     </div>
   );

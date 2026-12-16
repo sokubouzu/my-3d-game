@@ -1144,4 +1144,111 @@ export class CollisionWorld {
 
     return hasHit ? closestHit : null;
   }
+
+  /**
+   * PHASE 4-C: パトカー等の車両障害物回避用 2D 幅付き（膨張OBB）レイキャスト（ゼロアロケーション）。
+   * - resolveVehicleCollision と同一の対象条件（maxY >= 0.25、電柱・標識・ガードレール・ボラード・
+   *   vehicleOnly ガード・建物・外周境界すべて対象）で前方の実効クリアランス距離 (m) を返す。
+   */
+  public raycastVehicleSensor(
+    originX: number,
+    originZ: number,
+    dirX: number,
+    dirZ: number,
+    maxDistance: number,
+    halfWidthMargin: number,
+    ignoreId?: string,
+    ignoreId2?: string,
+  ): number {
+    if (maxDistance <= 0.01) return 0;
+
+    let closestHit = maxDistance;
+    const eps = 1e-6;
+    const halfRange = maxDistance * 0.5;
+    const midX = originX + dirX * halfRange;
+    const midZ = originZ + dirZ * halfRange;
+
+    for (const col of this.colliders.values()) {
+      if (col.maxY < 0.25) continue;
+      if (ignoreId && col.id === ignoreId) continue;
+      if (ignoreId2 && col.id === ignoreId2) continue;
+
+      const extW = col.halfW + halfWidthMargin;
+      const extD = col.halfD + halfWidthMargin;
+      const boundR = halfRange + extW + extD;
+      const mdx = col.cx - midX;
+      const mdz = col.cz - midZ;
+      if (mdx * mdx + mdz * mdz > boundR * boundR) continue;
+
+      // ワールド -> OBB ローカル座標へ変換 (rotationY の逆回転)
+      const relX = originX - col.cx;
+      const relZ = originZ - col.cz;
+      const ox = relX * col.cos - relZ * col.sin;
+      const oz = relX * col.sin + relZ * col.cos;
+      const dx = dirX * col.cos - dirZ * col.sin;
+      const dz = dirX * col.sin + dirZ * col.cos;
+
+      let tMin = 0;
+      let tMax = closestHit;
+
+      if (Math.abs(dx) < eps) {
+        if (ox < -extW || ox > extW) continue;
+      } else {
+        const invDx = 1 / dx;
+        let t1 = (-extW - ox) * invDx;
+        let t2 = (extW - ox) * invDx;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+        }
+        if (t1 > tMin) tMin = t1;
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) continue;
+      }
+
+      if (Math.abs(dz) < eps) {
+        if (oz < -extD || oz > extD) continue;
+      } else {
+        const invDz = 1 / dz;
+        let t1 = (-extD - oz) * invDz;
+        let t2 = (extD - oz) * invDz;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+        }
+        if (t1 > tMin) tMin = t1;
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) continue;
+      }
+
+      if (tMin <= tMax && tMax > 0.12 && tMin < closestHit) {
+        closestHit = tMin > 0 ? tMin : 0;
+      }
+    }
+
+    const minX = this.worldBounds.minX + halfWidthMargin;
+    const maxX = this.worldBounds.maxX - halfWidthMargin;
+    const minZ = this.worldBounds.minZ + halfWidthMargin;
+    const maxZ = this.worldBounds.maxZ - halfWidthMargin;
+
+    if (dirX > eps) {
+      const t = (maxX - originX) / dirX;
+      if (t < closestHit) closestHit = t > 0 ? t : 0;
+    } else if (dirX < -eps) {
+      const t = (minX - originX) / dirX;
+      if (t < closestHit) closestHit = t > 0 ? t : 0;
+    }
+
+    if (dirZ > eps) {
+      const t = (maxZ - originZ) / dirZ;
+      if (t < closestHit) closestHit = t > 0 ? t : 0;
+    } else if (dirZ < -eps) {
+      const t = (minZ - originZ) / dirZ;
+      if (t < closestHit) closestHit = t > 0 ? t : 0;
+    }
+
+    return closestHit;
+  }
 }

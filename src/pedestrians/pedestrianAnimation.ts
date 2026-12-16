@@ -1473,6 +1473,71 @@ export function applyPostMixerHumanoidOverlay(
 }
 
 /**
+ * PHASE 4-C: SWAT 警察隊員用の「停止・警告」片手挙上ジェスチャー（ゼロアロケーション 2関節IK）。
+ * - `warningBlend01 <= 0.005` のときはオーバーレイを無効化し、指ボーンをクリーン復元する。
+ */
+export function applyOfficerWarningGesture(
+  rig: HumanoidBoneRig,
+  warningBlend01: number,
+  timeSec: number,
+): void {
+  const b = Math.max(0, Math.min(1, warningBlend01));
+  if (b <= 0.005) {
+    if (rig.hadActiveOverlay) {
+      applyFingerGripCurl(rig.rightFingers, 0, true);
+      applyFingerGripCurl(rig.leftFingers, 0, false);
+      rig.hadActiveOverlay = false;
+    }
+    return;
+  }
+
+  rig.hadActiveOverlay = true;
+  rig.root.updateMatrixWorld(true);
+  rig.root.getWorldQuaternion(_rootWorldQ);
+  _rootInvQ.copy(_rootWorldQ).invert();
+
+  // 凛々しい軽い前傾姿勢
+  addCharDeltaToCurrentBone(_rootInvQ, rig.spine1, 0.02 * b, 0, 0);
+  addCharDeltaToCurrentBone(_rootInvQ, rig.spine2, 0.025 * b, 0, 0);
+  rig.root.updateMatrixWorld(true);
+  _rootInvMat.copy(rig.root.matrixWorld).invert();
+
+  // 右手を肩〜胸の高さ前方へ出して制止（STOP / HALT）の警告モーション
+  const pulse = Math.sin(timeSec * 3.2) * 0.016 * b;
+  solveNpcArmToCharTarget(
+    rig,
+    _rootInvMat,
+    _rootInvQ,
+    true,
+    -0.16,
+    1.32 + pulse,
+    0.43 + pulse * 0.6,
+    -0.62,
+    -0.68,
+    -0.24,
+    b,
+  );
+  // 左手は腰脇で自然に構える
+  solveNpcArmToCharTarget(
+    rig,
+    _rootInvMat,
+    _rootInvQ,
+    false,
+    0.24,
+    0.95,
+    0.16,
+    0.72,
+    -0.55,
+    -0.36,
+    b * 0.58,
+  );
+
+  applyFingerGripCurl(rig.rightFingers, 0.06 * b, true);
+  applyFingerGripCurl(rig.leftFingers, 0.25 * b, false);
+  rig.root.updateMatrixWorld(true);
+}
+
+/**
  * PHASE 3-B1: プール再割り当て・状態遷移時に、Hips のローカル座標オフセットや
  * 全制御ボーン（体幹・脚・腕・指）の回転を初期レスト姿勢へ即座に復元する（ゼロアロケーション）。
  */

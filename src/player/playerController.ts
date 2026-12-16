@@ -87,28 +87,9 @@ export class PlayerController {
   private pendingLandingSpeed = 0;
   private ejectStunTimer = 0;
 
-  // PHASE 5-C2: 連行シネマティック用の頭下げ・後ろ手ボーンキャッシュ＆スクラッチ（ゼロアロケーション）
-  private readonly escortSpine2: THREE.Object3D | null;
+  // FIX-BENCH-HEAD: ベンチ着座時の周囲見回し用ボーンキャッシュ
   private readonly escortNeck: THREE.Object3D | null;
   private readonly escortHead: THREE.Object3D | null;
-  private readonly escortLeftArm: THREE.Object3D | null;
-  private readonly escortLeftForeArm: THREE.Object3D | null;
-  private readonly escortRightArm: THREE.Object3D | null;
-  private readonly escortRightForeArm: THREE.Object3D | null;
-  private readonly escortTargetQuatL = new THREE.Quaternion().setFromEuler(
-    new THREE.Euler(1.16, 0.08, -0.44, 'XYZ'),
-  );
-  private readonly escortTargetQuatLFore = new THREE.Quaternion().setFromEuler(
-    new THREE.Euler(-0.34, 0.16, -1.04, 'XYZ'),
-  );
-  private readonly escortTargetQuatR = new THREE.Quaternion().setFromEuler(
-    new THREE.Euler(1.16, -0.08, 0.44, 'XYZ'),
-  );
-  private readonly escortTargetQuatRFore = new THREE.Quaternion().setFromEuler(
-    new THREE.Euler(-0.34, -0.16, 1.04, 'XYZ'),
-  );
-  private readonly escortDeltaQuat = new THREE.Quaternion();
-  private readonly escortDeltaEuler = new THREE.Euler(0, 0, 0, 'XYZ');
 
   // PHASE 5-F3b: 自転車のリアル乗車姿勢・2関節IKペダリング・停止片足つき制御モジュール
   private readonly bicyclePose: BicycleRiderPoseController;
@@ -143,15 +124,10 @@ export class PlayerController {
     this.player = player;
     this.ground = ground;
 
-    // PHASE 5-FIX5a: GLTFLoader のコロン除去に対応した正規化検索で連行・ベンチ見回しボーンを取得
+    // PHASE 5-FIX5a: GLTFLoader のコロン除去に対応した正規化検索でベンチ見回し用ボーンを取得
     const bones = createNormalizedBoneLookup(this.player.model);
-    this.escortSpine2 = bones.find('Spine2');
     this.escortNeck = bones.find('Neck');
     this.escortHead = bones.find('Head');
-    this.escortLeftArm = bones.find('LeftArm');
-    this.escortLeftForeArm = bones.find('LeftForeArm');
-    this.escortRightArm = bones.find('RightArm');
-    this.escortRightForeArm = bones.find('RightForeArm');
 
     // FIX-BENCH-HEAD: アニメーション未再生の正面レスト回転を凍結参照し、ベンチ着座時の累積回転を根絶
     const neckRest = this.player.restSnapshot.bones.get('neck');
@@ -377,11 +353,9 @@ export class PlayerController {
   }
 
   /**
-   * PHASE 5-C2: 逮捕・連行シネマティック専用ポーズ更新。
-   * - 指定座標・向きへ配置して Walking / Idle アニメーションを再生しつつ、
-   *   ミキサー更新直後に「頭を下げて両手を後ろに組む」連行姿勢をボーンへ滑らかに適用する。
-   * - シネマティック終了時は本メソッドを呼ばず通常 update / teleportTo へ戻すだけで
-   *   AnimationMixer が即座に正規姿勢へ復元するため副作用が残らない。
+   * PHASE 5-C2 / PHASE 4-C: 逮捕・確保演出専用の自然立ち・歩行ポーズ更新。
+   * - 不自然な背面拘束（両腕の強制ねじり・頭下げ）を廃止し、通常の直立 Idle / Walking アニメーションを再生する。
+   * - 終了時は通常 update / teleportTo へ戻るだけで副作用が残らない。
    */
   public setCinematicEscortPose(
     sceneRoot: THREE.Object3D,
@@ -392,8 +366,8 @@ export class PlayerController {
     clipName: 'Idle' | 'Walking',
     timeScale: number,
     dt: number,
-    cuffedBlend01: number,
-    duckTiltRad = 0,
+    _cuffedBlend01 = 0,
+    _duckTiltRad = 0,
   ): void {
     if (this.player.root.parent !== sceneRoot) {
       sceneRoot.add(this.player.root);
@@ -402,7 +376,7 @@ export class PlayerController {
     this.yaw = normalizeAngle(yaw);
     this.player.root.position.set(x, y, z);
     this.player.root.rotation.order = 'YXZ';
-    this.player.root.rotation.set(duckTiltRad, this.yaw, 0);
+    this.player.root.rotation.set(0, this.yaw, 0);
     this.velocity.set(0, 0, 0);
     this.verticalVelocity = 0;
     this.isGrounded = true;
@@ -417,47 +391,7 @@ export class PlayerController {
 
     const clampedDt = Math.min(Math.max(dt, 0), 0.05);
     this.player.mixer.update(clampedDt);
-
-    const blend = Math.max(0, Math.min(1, cuffedBlend01));
-    if (blend > 0.001) {
-      // うつむき姿勢（背中上部・首・頭を自然に前屈）
-      if (this.escortSpine2) {
-        this.escortDeltaEuler.set(0.15 * blend + duckTiltRad * 0.35, 0, 0);
-        this.escortDeltaQuat.setFromEuler(this.escortDeltaEuler);
-        this.escortSpine2.quaternion.multiply(this.escortDeltaQuat);
-      }
-      if (this.escortNeck) {
-        this.escortDeltaEuler.set(0.24 * blend, 0, 0);
-        this.escortDeltaQuat.setFromEuler(this.escortDeltaEuler);
-        this.escortNeck.quaternion.multiply(this.escortDeltaQuat);
-      }
-      if (this.escortHead) {
-        this.escortDeltaEuler.set(0.28 * blend, 0, 0);
-        this.escortDeltaQuat.setFromEuler(this.escortDeltaEuler);
-        this.escortHead.quaternion.multiply(this.escortDeltaQuat);
-      }
-
-      // 両腕を背後へ回して後ろ手に組む姿勢へ滑らかにブレンド
-      if (this.escortLeftArm) {
-        this.escortLeftArm.quaternion.slerp(this.escortTargetQuatL, blend);
-      }
-      if (this.escortLeftForeArm) {
-        this.escortLeftForeArm.quaternion.slerp(
-          this.escortTargetQuatLFore,
-          blend,
-        );
-      }
-      if (this.escortRightArm) {
-        this.escortRightArm.quaternion.slerp(this.escortTargetQuatR, blend);
-      }
-      if (this.escortRightForeArm) {
-        this.escortRightForeArm.quaternion.slerp(
-          this.escortTargetQuatRFore,
-          blend,
-        );
-      }
-      this.player.root.updateMatrixWorld(true);
-    }
+    this.player.root.updateMatrixWorld(true);
   }
 
   /** PHASE 5-F2: 自販機ドリンクバフ等による徒歩・ダッシュ速度倍率を設定 */

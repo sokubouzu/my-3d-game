@@ -62,7 +62,11 @@ const COLLIDER_SHRINK = 0.92;
 const WHEELBASE_METERS = 2.68;
 const MAX_STEER_ANGLE = 0.56;
 const STEER_RESPONSE = 9.5;
-const WHISKER_ANGLES = [0, 0.42, -0.42, 0.88, -0.88] as const;
+const SIDE_SENSOR_ANGLE = 0.42;
+const WIDE_SENSOR_ANGLE = 0.90;
+const STUCK_TRIGGER_SEC = 1.5;
+const STUCK_DISPLACEMENT_WINDOW_SEC = 1.65;
+const STUCK_LOW_SPEED_MS = 1.35;
 
 function normalizeAngle(rad: number): number {
   let a = rad;
@@ -407,15 +411,34 @@ export class PoliceCruiser {
   private steerAngle = 0;
   private flashPhase = 0;
 
-  // 道路経路キャッシュ＆スタック復帰ステート
+  // 道路経路キャッシュ＆障害物回避・スタック復帰ステート
   private readonly cachedWaypoint = { x: 0, z: 0 };
   private pathRecalcTimer = 0;
-  private stuckCheckTimer = 0;
+  private stuckTimer = 0;
+  private stuckProgressTimer = 0;
   private stuckRefX = 0;
   private stuckRefZ = 0;
+  private consecutiveStuckCount = 0;
+  private stuckMemoryDecayTimer = 0;
   private reverseRecoveryTimer = 0;
+  private reverseElapsed = 0;
   private reverseSteerDir = 1;
+  private postReverseSteerTimer = 0;
+  private postReverseSteerDir = 1;
+  private avoidCommitSide = 0;
+  private avoidCommitTimer = 0;
   private searchPatrolAngle = 0;
+  private readonly sensorScratch = {
+    centerClear: 0,
+    leftClear: 0,
+    rightClear: 0,
+    wideLeftClear: 0,
+    wideRightClear: 0,
+    leftOpenScore: 0,
+    rightOpenScore: 0,
+    lookahead: 10,
+    sideRange: 8.6,
+  };
 
   private readonly obstacleSnapshot: TrafficObstacle;
 
@@ -529,6 +552,10 @@ export class PoliceCruiser {
     return this.speed;
   }
 
+  public isReversing(): boolean {
+    return this.reverseRecoveryTimer > 0;
+  }
+
   public getFlashPhase(): number {
     return this.flashPhase;
   }
@@ -546,10 +573,19 @@ export class PoliceCruiser {
     this.speed = 6.5;
     this.steerAngle = 0;
     this.pathRecalcTimer = 0;
-    this.stuckCheckTimer = 0;
+    this.stuckTimer = 0;
+    this.stuckProgressTimer = 0;
     this.stuckRefX = x;
     this.stuckRefZ = z;
+    this.consecutiveStuckCount = 0;
+    this.stuckMemoryDecayTimer = 0;
     this.reverseRecoveryTimer = 0;
+    this.reverseElapsed = 0;
+    this.reverseSteerDir = 1;
+    this.postReverseSteerTimer = 0;
+    this.postReverseSteerDir = 1;
+    this.avoidCommitSide = 0;
+    this.avoidCommitTimer = 0;
     this.searchPatrolAngle = Math.atan2(x, z);
     this.root.visible = true;
     this.syncTransformAndCollider();
@@ -559,7 +595,15 @@ export class PoliceCruiser {
     this.active = false;
     this.speed = 0;
     this.steerAngle = 0;
+    this.stuckTimer = 0;
+    this.stuckProgressTimer = 0;
+    this.consecutiveStuckCount = 0;
+    this.stuckMemoryDecayTimer = 0;
     this.reverseRecoveryTimer = 0;
+    this.reverseElapsed = 0;
+    this.postReverseSteerTimer = 0;
+    this.avoidCommitSide = 0;
+    this.avoidCommitTimer = 0;
     this.root.visible = false;
     this.collisionWorld.removeCollider(this.id);
   }
@@ -648,16 +692,39 @@ export class PoliceCruiser {
     const dt = Math.min(params.dt, 0.05);
     this.updateEmergencyLights(dt, params.mode !== 'hold', params.nightFactor);
 
-    // 逮捕シネマティック待機 / ホールド時は停車して回転灯のみ継続
+    // 逮捕シネマティック待機 / 警官降車ホールド時は前後どちら向きでも滑らかに完全停止
     if (params.mode === 'hold') {
-      this.speed = Math.max(0, this.speed - 22.0 * dt);
-      if (this.speed > 0.02) {
+      const absSpd = Math.abs(this.speed);
+      const nextAbs = Math.max(0, absSpd - 24.0 * dt);
+      this.speed = absSpd > 1e-4 ? Math.sign(this.speed) * nextAbs : 0;
+      if (Math.abs(this.speed) > 0.02) {
         this.x += Math.sin(this.yaw) * this.speed * dt;
         this.z += Math.cos(this.yaw) * this.speed * dt;
         this.spinWheels(this.speed * dt);
       }
+      this.stuckTimer = 0;
+      this.stuckProgressTimer = 0;
+      this.stuckRefX = this.x;
+      this.stuckRefZ = this.z;
+      this.reverseRecoveryTimer = 0;
+      this.reverseElapsed = 0;
+      this.postReverseSteerTimer = 0;
+      this.avoidCommitTimer = 0;
       this.syncTransformAndCollider();
       return;
+    }
+
+    if (this.avoidCommitTimer > 0) {
+      this.avoidCommitTimer = Math.max(0, this.avoidCommitTimer - dt);
+    }
+    if (this.postReverseSteerTimer > 0) {
+      this.postReverseSteerTimer = Math.max(0, this.postReverseSteerTimer - dt);
+    }
+    if (this.stuckMemoryDecayTimer > 0) {
+      this.stuckMemoryDecayTimer = Math.max(0, this.stuckMemoryDecayTimer - dt);
+      if (this.stuckMemoryDecayTimer <= 0) {
+        this.consecutiveStuckCount = 0;
+      }
     }
 
     // 1. 目標地点の決定（追跡中: プレイヤー直行 or 道路グラフ誘導 / 捜索中: 最終目撃地点周囲を巡回）
@@ -715,7 +782,12 @@ export class PoliceCruiser {
       goalZ += Math.cos(params.targetYaw) * params.targetSpeedMs * leadSec;
     }
 
-    // 2. スタック検知＆バック復帰マニューバ
+    // 2. 前方軽量センサー（中央・左斜め・右斜め＋広角）の毎フレーム評価
+    const preFwdX = Math.sin(this.yaw);
+    const preFwdZ = Math.cos(this.yaw);
+    this.evaluateForwardSensors(params.targetVehicleId, params.otherObstacles);
+    const s = this.sensorScratch;
+
     const maxChaseSpeed =
       params.mode === 'search'
         ? 13.0
@@ -727,59 +799,129 @@ export class PoliceCruiser {
 
     let desiredSpeed = maxChaseSpeed;
     let desiredSteer = 0;
+    let intentionallyStopping = false;
 
     if (this.reverseRecoveryTimer > 0) {
+      // スタック脱出フェーズ: ハンドルを逆へ切りながら約 1.0〜1.45 秒間バック切り返し
       this.reverseRecoveryTimer = Math.max(0, this.reverseRecoveryTimer - dt);
-      desiredSpeed = -6.2;
-      desiredSteer = this.reverseSteerDir * MAX_STEER_ANGLE * 0.92;
-    } else {
-      // 3. 目標方位＋5方向ウィスカー障害物回避ステアリング
-      const desiredYaw = Math.atan2(goalX - this.x, goalZ - this.z);
-      let headingError = normalizeAngle(desiredYaw - this.yaw);
+      this.reverseElapsed += dt;
+      desiredSpeed = -6.0;
+      desiredSteer = this.reverseSteerDir * MAX_STEER_ANGLE * 0.94;
 
-      const lookahead = Math.max(6.5, Math.min(18.0, Math.abs(this.speed) * 0.72 + 4.5));
-      const avoidanceBias = this.computeWhiskerAvoidance(
-        lookahead,
-        params.targetVehicleId,
-        params.otherObstacles,
+      const rearClear = this.collisionWorld.raycastVehicleSensor(
+        this.x - preFwdX * 1.15,
+        this.z - preFwdZ * 1.15,
+        -preFwdX,
+        -preFwdZ,
+        3.5,
+        0.85,
+        this.id,
+        params.targetVehicleId ?? undefined,
       );
+      if (rearClear < 0.45 && this.reverseElapsed >= 0.35) {
+        this.reverseRecoveryTimer = 0;
+      }
+      if (this.reverseRecoveryTimer <= 0) {
+        this.postReverseSteerTimer = 0.78;
+        this.postReverseSteerDir = -this.reverseSteerDir;
+      }
+    } else {
+      // 3. 目標方位＋軽量障害物回避ステアリング
+      const desiredYaw = Math.atan2(goalX - this.x, goalZ - this.z);
+      const goalHeadingError = normalizeAngle(desiredYaw - this.yaw);
+      let effectiveHeading = goalHeadingError;
 
-      // 障害物が正面を塞いでいる場合は回避バイアスを優先加算
-      headingError = normalizeAngle(headingError + avoidanceBias);
+      if (s.centerClear < s.lookahead * 0.90) {
+        // 前方に壁・建物・電柱・ガードレール等を検知: より広く空いている側へ回避
+        let preferSide: number;
+        if (Math.abs(s.leftOpenScore - s.rightOpenScore) > 1.1) {
+          preferSide = s.leftOpenScore > s.rightOpenScore ? 1 : -1;
+        } else if (this.avoidCommitTimer > 0 && this.avoidCommitSide !== 0) {
+          preferSide = this.avoidCommitSide;
+        } else {
+          preferSide = goalHeadingError >= 0 ? 1 : -1;
+        }
+        this.avoidCommitSide = preferSide;
+        this.avoidCommitTimer = 0.50;
+
+        const urgency = Math.max(
+          0,
+          Math.min(1, 1 - s.centerClear / (s.lookahead * 0.90)),
+        );
+        const avoidHeading = preferSide * (0.58 + urgency * 0.88);
+        const avoidWeight = Math.min(1, 0.35 + urgency * 0.95);
+        effectiveHeading = normalizeAngle(
+          goalHeadingError * (1 - avoidWeight) + avoidHeading * avoidWeight,
+        );
+        if (s.centerClear < 5.0) {
+          desiredSpeed = Math.min(
+            desiredSpeed,
+            4.2 + (s.centerClear / 5.0) * Math.max(0, desiredSpeed - 4.2),
+          );
+        }
+      } else if (
+        s.leftClear < s.sideRange * 0.72 ||
+        s.rightClear < s.sideRange * 0.72
+      ) {
+        // 斜め前方（左・右）の障害物を回避して電柱・角への引っかかりを未然防止
+        const leftThreat = Math.max(0, 1 - s.leftClear / (s.sideRange * 0.72));
+        const rightThreat = Math.max(0, 1 - s.rightClear / (s.sideRange * 0.72));
+        effectiveHeading = normalizeAngle(
+          effectiveHeading + (rightThreat - leftThreat) * 0.92,
+        );
+      }
+
+      if (this.postReverseSteerTimer > 0) {
+        const w = 0.65 * (this.postReverseSteerTimer / 0.78);
+        effectiveHeading = normalizeAngle(
+          effectiveHeading * (1 - w) + this.postReverseSteerDir * 0.85 * w,
+        );
+      }
+
       desiredSteer = Math.max(
         -MAX_STEER_ANGLE,
-        Math.min(MAX_STEER_ANGLE, headingError * 1.18),
+        Math.min(MAX_STEER_ANGLE, effectiveHeading * 1.25),
       );
 
       // 急旋回時は自動的に減速してコーナリングを安定させる
-      const turnSeverity = Math.min(1, Math.abs(headingError) / 1.35);
-      desiredSpeed *= 1.0 - turnSeverity * 0.56;
+      const turnSeverity = Math.min(1, Math.abs(effectiveHeading) / 1.35);
+      desiredSpeed = Math.max(4.5, desiredSpeed * (1.0 - turnSeverity * 0.50));
 
-      // プレイヤー至近距離での安全な間合い制御（徒歩プレイヤーを轢き続けない＆停車確保しやすい距離で減速）
+      // プレイヤー至近距離での安全な間合い制御（障害物越しではなく開けている場合のみ停車）
       if (params.mode === 'chase') {
+        const pathClearToPlayer =
+          s.centerClear >= Math.min(distToTarget - 1.2, 2.4);
         if (!params.targetIsDriving) {
-          if (distToTarget < 4.0) {
+          if (distToTarget < 5.0 && pathClearToPlayer) {
             desiredSpeed = 0;
+            intentionallyStopping = true;
           } else if (distToTarget < 14.0) {
-            const approachRatio = (distToTarget - 4.0) / 10.0;
-            desiredSpeed = Math.min(desiredSpeed, 2.2 + approachRatio * 10.5);
+            const approachRatio = Math.max(0, (distToTarget - 5.0) / 9.0);
+            desiredSpeed = Math.min(desiredSpeed, 3.0 + approachRatio * 10.5);
           }
         } else {
           const targetAbsSpeed = Math.abs(params.targetSpeedMs);
-          if (targetAbsSpeed < 3.6 && distToTarget < 5.2) {
-            // 停車・低速車両のすぐ横〜後方へピタリと寄せて確保カウントを維持
+          if (targetAbsSpeed < 3.6 && distToTarget < 6.0 && pathClearToPlayer) {
             desiredSpeed = 0;
-          } else if (targetAbsSpeed < 4.5 && distToTarget < 13.0) {
-            const approachRatio = Math.max(0, (distToTarget - 5.2) / 7.8);
-            desiredSpeed = Math.min(desiredSpeed, 3.0 + approachRatio * 11.0);
+            intentionallyStopping = true;
+          } else if (targetAbsSpeed < 4.5 && distToTarget < 13.5) {
+            const approachRatio = Math.max(0, (distToTarget - 6.0) / 7.5);
+            desiredSpeed = Math.min(desiredSpeed, 3.4 + approachRatio * 11.0);
           }
         }
       }
 
-      // 目標が真後ろかつ近距離なら少しバックして切り返す
-      if (Math.abs(headingError) > 2.25 && distToTarget < 14.0 && distToTarget > 4.5) {
-        this.reverseRecoveryTimer = 0.72;
-        this.reverseSteerDir = headingError >= 0 ? -1 : 1;
+      // 目標が真後ろかつ近距離ならバックして切り返す
+      if (
+        !intentionallyStopping &&
+        Math.abs(goalHeadingError) > 2.25 &&
+        distToTarget < 14.0 &&
+        distToTarget > 5.0
+      ) {
+        this.reverseRecoveryTimer = 1.05;
+        this.reverseElapsed = 0;
+        this.reverseSteerDir = goalHeadingError >= 0 ? -1 : 1;
+        this.postReverseSteerDir = -this.reverseSteerDir;
       }
     }
 
@@ -808,6 +950,8 @@ export class PoliceCruiser {
       this.yaw = normalizeAngle(this.yaw + angularVel * dt);
     }
 
+    const prevX = this.x;
+    const prevZ = this.z;
     const fwdX = Math.sin(this.yaw);
     const fwdZ = Math.cos(this.yaw);
     const nextX = this.x + fwdX * this.speed * dt;
@@ -831,39 +975,56 @@ export class PoliceCruiser {
       const vn = vx * col.normalX + vz * col.normalZ;
       if (vn < -0.5) {
         this.speed *= 0.28;
-        // 建物等へ正面から当たった場合は素早くバック切り返しを発動
-        if (
-          this.reverseRecoveryTimer <= 0 &&
-          col.hitColliderId !== params.targetVehicleId &&
-          distToTarget > 6.5
-        ) {
-          const leftX = Math.cos(this.yaw);
-          const leftZ = -Math.sin(this.yaw);
-          const normalSide = col.normalX * leftX + col.normalZ * leftZ;
-          this.reverseSteerDir = normalSide >= 0 ? -1 : 1;
-          this.reverseRecoveryTimer = 0.92;
-        }
+      }
+      if (this.reverseRecoveryTimer > 0 && this.reverseElapsed >= 0.35 && vn < -0.3) {
+        this.reverseRecoveryTimer = 0;
+        this.postReverseSteerTimer = 0.85;
+        this.postReverseSteerDir = -this.reverseSteerDir;
       }
     }
 
-    // 6. スタック監視（前進したいのに 0.95秒間 0.75m 未満しか進めない場合はバック切り返し）
-    if (this.reverseRecoveryTimer <= 0 && desiredSpeed > 2.5) {
-      this.stuckCheckTimer += dt;
-      if (this.stuckCheckTimer >= 0.95) {
-        const progressed = Math.hypot(
-          this.x - this.stuckRefX,
-          this.z - this.stuckRefZ,
-        );
-        this.stuckCheckTimer = 0;
+    // 6. 持続的スタック監視（追跡中に 1.5 秒以上立ち往生したら約 1.2〜1.45 秒バック切り返し）
+    if (this.reverseRecoveryTimer <= 0 && !intentionallyStopping && desiredSpeed >= 1.2) {
+      const actualMoveSpeed = Math.hypot(this.x - prevX, this.z - prevZ) / dt;
+      if (actualMoveSpeed < STUCK_LOW_SPEED_MS || (Math.abs(this.speed) < 1.5 && col.collided)) {
+        this.stuckTimer += dt;
+      } else if (actualMoveSpeed > 2.6) {
+        this.stuckTimer = Math.max(0, this.stuckTimer - dt * 2.2);
+      }
+
+      this.stuckProgressTimer += dt;
+      const netDisp = Math.hypot(this.x - this.stuckRefX, this.z - this.stuckRefZ);
+      if (netDisp >= 2.2) {
         this.stuckRefX = this.x;
         this.stuckRefZ = this.z;
-        if (progressed < 0.75) {
-          this.reverseRecoveryTimer = 1.05;
-          this.reverseSteerDir = this.steerAngle >= 0 ? -1 : 1;
+        this.stuckProgressTimer = 0;
+      }
+
+      if (
+        this.stuckTimer >= STUCK_TRIGGER_SEC ||
+        (this.stuckProgressTimer >= STUCK_DISPLACEMENT_WINDOW_SEC && netDisp < 1.4)
+      ) {
+        this.consecutiveStuckCount += 1;
+        this.stuckMemoryDecayTimer = 6.5;
+
+        let openSide = s.leftOpenScore >= s.rightOpenScore ? 1 : -1;
+        if (this.consecutiveStuckCount % 2 === 0) {
+          openSide = -openSide;
         }
+        // 後退中 (speed < 0) は angularVel = (speed/L)*tan(steer) のため、機首を openSide へ向けるには逆符号を切る
+        this.reverseSteerDir = -openSide;
+        this.reverseRecoveryTimer = this.consecutiveStuckCount >= 2 ? 1.45 : 1.20;
+        this.reverseElapsed = 0;
+        this.postReverseSteerDir = openSide;
+
+        this.stuckTimer = 0;
+        this.stuckProgressTimer = 0;
+        this.stuckRefX = this.x;
+        this.stuckRefZ = this.z;
       }
     } else {
-      this.stuckCheckTimer = 0;
+      this.stuckTimer = 0;
+      this.stuckProgressTimer = 0;
       this.stuckRefX = this.x;
       this.stuckRefZ = this.z;
     }
@@ -882,58 +1043,90 @@ export class PoliceCruiser {
     this.syncTransformAndCollider();
   }
 
-  private computeWhiskerAvoidance(
-    lookahead: number,
+  private evaluateForwardSensors(
     targetVehicleId: string | null,
     otherObstacles: readonly TrafficObstacle[],
-  ): number {
-    const originY = this.y + 0.9;
-    let centerHitDist = lookahead;
-    let leftClear = lookahead;
-    let rightClear = lookahead;
+  ): void {
+    const s = this.sensorScratch;
+    const lookahead = Math.max(
+      8.0,
+      Math.min(18.0, Math.abs(this.speed) * 0.78 + 5.5),
+    );
+    const sideRange = lookahead * 0.86;
+    const wideRange = lookahead * 0.65;
+    s.lookahead = lookahead;
+    s.sideRange = sideRange;
 
-    for (let i = 0; i < WHISKER_ANGLES.length; i += 1) {
-      const ang = this.yaw + WHISKER_ANGLES[i];
-      const dx = Math.sin(ang);
-      const dz = Math.cos(ang);
-      const range = i === 0 ? lookahead : lookahead * (i <= 2 ? 0.85 : 0.62);
-      const hit = this.collisionWorld.raycastCameraOcclusion(
-        this.x + dx * 2.2,
-        originY,
-        this.z + dz * 2.2,
-        dx,
-        0,
-        dz,
-        range,
-        this.id,
-        0.48,
-      );
-      const clearDist = hit !== null ? hit : range;
-      if (i === 0) {
-        centerHitDist = clearDist;
-      } else if (WHISKER_ANGLES[i] > 0) {
-        leftClear = Math.min(leftClear, clearDist);
-      } else {
-        rightClear = Math.min(rightClear, clearDist);
-      }
-    }
-
-    let bias = 0;
-    if (centerHitDist < lookahead * 0.92) {
-      const urgency = 1 - centerHitDist / lookahead;
-      const preferLeft = leftClear >= rightClear ? 1 : -1;
-      bias += preferLeft * (0.45 + urgency * 0.85);
-    } else if (leftClear < 5.5 || rightClear < 5.5) {
-      const diff = (leftClear - rightClear) / 6.0;
-      bias += Math.max(-0.45, Math.min(0.45, diff * 0.55));
-    }
-
-    // 近接 AI 交通車両・僚機パトカーとの軽い横回避
     const fwdX = Math.sin(this.yaw);
     const fwdZ = Math.cos(this.yaw);
     const leftX = Math.cos(this.yaw);
     const leftZ = -Math.sin(this.yaw);
+    const ignore2 = targetVehicleId ?? undefined;
 
+    // 1. 前方中央（バンパー前 1.15m 起点・車幅相当 0.90m 膨張判定：電柱・標識・ガードレールも捕捉）
+    let centerClear = this.collisionWorld.raycastVehicleSensor(
+      this.x + fwdX * 1.15,
+      this.z + fwdZ * 1.15,
+      fwdX,
+      fwdZ,
+      lookahead,
+      0.90,
+      this.id,
+      ignore2,
+    );
+
+    // 2. 左斜め前・右斜め前（±0.42 rad ≈ ±24°）
+    const leftAng = this.yaw + SIDE_SENSOR_ANGLE;
+    let leftClear = this.collisionWorld.raycastVehicleSensor(
+      this.x + fwdX * 1.10 + leftX * 0.42,
+      this.z + fwdZ * 1.10 + leftZ * 0.42,
+      Math.sin(leftAng),
+      Math.cos(leftAng),
+      sideRange,
+      0.55,
+      this.id,
+      ignore2,
+    );
+
+    const rightAng = this.yaw - SIDE_SENSOR_ANGLE;
+    let rightClear = this.collisionWorld.raycastVehicleSensor(
+      this.x + fwdX * 1.10 - leftX * 0.42,
+      this.z + fwdZ * 1.10 - leftZ * 0.42,
+      Math.sin(rightAng),
+      Math.cos(rightAng),
+      sideRange,
+      0.55,
+      this.id,
+      ignore2,
+    );
+
+    // 3. 左右広角タイブレーク（±0.90 rad ≈ ±52°：広い回避空間を判定）
+    const wLeftAng = this.yaw + WIDE_SENSOR_ANGLE;
+    const wideLeftClear = this.collisionWorld.raycastVehicleSensor(
+      this.x + fwdX * 0.60,
+      this.z + fwdZ * 0.60,
+      Math.sin(wLeftAng),
+      Math.cos(wLeftAng),
+      wideRange,
+      0.52,
+      this.id,
+      ignore2,
+    );
+
+    const wRightAng = this.yaw - WIDE_SENSOR_ANGLE;
+    const wideRightClear = this.collisionWorld.raycastVehicleSensor(
+      this.x + fwdX * 0.60,
+      this.z + fwdZ * 0.60,
+      Math.sin(wRightAng),
+      Math.cos(wRightAng),
+      wideRange,
+      0.52,
+      this.id,
+      ignore2,
+    );
+
+    // 4. 動的交通車両・僚機パトカーとの前方クリアランスを統合
+    const halfW = this.dimensions.width * 0.5;
     for (let i = 0; i < otherObstacles.length; i += 1) {
       const obs = otherObstacles[i];
       if (obs.id === this.id || obs.id === targetVehicleId) continue;
@@ -941,18 +1134,30 @@ export class PoliceCruiser {
       const rx = obs.x - this.x;
       const rz = obs.z - this.z;
       const distSq = rx * rx + rz * rz;
-      if (distSq > 144 || distSq < 0.01) continue;
+      if (distSq > 400 || distSq < 0.01) continue;
       const fwdDot = rx * fwdX + rz * fwdZ;
-      if (fwdDot < 0.5 || fwdDot > 11.0) continue;
+      if (fwdDot < 0.5 || fwdDot > lookahead + obs.halfD + 2.5) continue;
+
       const lat = rx * leftX + rz * leftZ;
-      if (Math.abs(lat) < this.dimensions.width + obs.halfW + 0.8) {
-        const pushSign = lat >= 0 ? -1 : 1;
-        const w = (11.0 - fwdDot) / 11.0;
-        bias += pushSign * w * 0.52;
+      const distAhead = Math.max(0, fwdDot - obs.halfD - 2.35);
+      const centerBand = halfW + obs.halfW + 0.35;
+      if (Math.abs(lat) < centerBand && distAhead < centerClear) {
+        centerClear = distAhead;
+      }
+      if (lat > 0.25 && lat < centerBand + 2.2 && distAhead < leftClear) {
+        leftClear = distAhead;
+      } else if (lat < -0.25 && lat > -(centerBand + 2.2) && distAhead < rightClear) {
+        rightClear = distAhead;
       }
     }
 
-    return Math.max(-1.25, Math.min(1.25, bias));
+    s.centerClear = centerClear;
+    s.leftClear = leftClear;
+    s.rightClear = rightClear;
+    s.wideLeftClear = wideLeftClear;
+    s.wideRightClear = wideRightClear;
+    s.leftOpenScore = leftClear + wideLeftClear * 0.65;
+    s.rightOpenScore = rightClear + wideRightClear * 0.65;
   }
 
   private updateEmergencyLights(
