@@ -271,10 +271,10 @@ export const PLAYER_HOME_METRICS: PlayerHomeMetrics = {
     maxZ: LOT_ORIGIN_Z + 8.4, // -12.4
   },
   garageParkDetectBounds: {
-    minX: LOT_ORIGIN_X - 9.74, // -51.54
-    maxX: LOT_ORIGIN_X - 4.32, // -46.12
-    minZ: LOT_ORIGIN_Z - 4.94, // -25.74
-    maxZ: LOT_ORIGIN_Z + 4.4, // -16.4
+    minX: LOT_ORIGIN_X - 9.95, // -51.75
+    maxX: LOT_ORIGIN_X - 4.15, // -45.95
+    minZ: LOT_ORIGIN_Z - 5.1, // -25.9
+    maxZ: LOT_ORIGIN_Z + 5.6, // -15.2（シャッター開口直前のアプローチまで入庫対象として認識）
   },
   garagePanelPos: {
     x: LOT_ORIGIN_X - 4.45, // -46.25

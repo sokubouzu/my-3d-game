@@ -311,6 +311,7 @@ export interface GameEngineHandle {
   startTimeAttackFromMission: () => void;
   abortActiveMission: () => void;
   selectOrPurchasePaint: (paintId: CustomPaintId) => void;
+  previewCustomPaint: (paintId: CustomPaintId | null) => void;
   selectOrPurchaseHorn: (hornId: CustomHornId) => void;
   previewCustomHorn: (hornId: CustomHornId) => void;
   purchaseCarDeliveryPerk: () => void;
@@ -1759,6 +1760,27 @@ export function startGameEngine(
       if (isBusVehicle(vc) || !vc.hasPaintableBody()) continue;
       vc.setCustomPaint(spec, rain);
     }
+  };
+
+  /**
+   * FIX-GARAGE-PAINT: ガレージ内の対象車両へリアルタイム試着（プレビュー）色を反映する。
+   * - paintId === null で確定済み selectedPaintId へ復元する。
+   * - 試着時はセーブ・所持金を変更せず、対象1台（ガレージ入庫車優先）のみへ適用する。
+   */
+  const applyPreviewPaintToGaragedVehicle = (
+    paintId: CustomPaintId | null,
+  ): void => {
+    applySelectedPaintToAllPersonalVehicles();
+    if (paintId === null) return;
+    const targetVc =
+      homeGarageSystem.getStorableVehicle() ??
+      (controlMode === 'vehicle' ? activeVehicle : null);
+    if (!targetVc || isBusVehicle(targetVc) || !targetVc.hasPaintableBody()) {
+      return;
+    }
+    const spec = getCustomPaintSpec(paintId);
+    const rain = weatherController?.getRainAmount() ?? 0;
+    targetVc.setCustomPaint(spec, rain);
   };
 
   /** PHASE 5-LOOP1: ミッション進行・ウォレット・アンロックをローカルセーブへ即時保存（イベント時のみ） */
@@ -4014,6 +4036,7 @@ export function startGameEngine(
     },
     closeHomeGarageModal: () => {
       homeGarageSystem.closeModal();
+      applySelectedPaintToAllPersonalVehicles();
       emitStatus();
     },
     restAtHomeBed: (mode: TimeOfDayMode, label: string) => {
@@ -4067,6 +4090,7 @@ export function startGameEngine(
         slotIndex,
         buildHomeGarageActionContext(),
       );
+      applySelectedPaintToAllPersonalVehicles();
       emitStatus();
     },
     activateGarageSlot: (slotIndex: number) => {
@@ -4074,6 +4098,7 @@ export function startGameEngine(
         slotIndex,
         buildHomeGarageActionContext(),
       );
+      applySelectedPaintToAllPersonalVehicles();
       emitStatus();
     },
     clearGarageSlot: (slotIndex: number) => {
@@ -4200,6 +4225,9 @@ export function startGameEngine(
         persistMissionProgressNow();
       }
       emitStatus();
+    },
+    previewCustomPaint: (paintId: CustomPaintId | null) => {
+      applyPreviewPaintToGaragedVehicle(paintId);
     },
     selectOrPurchaseHorn: (hornId: CustomHornId) => {
       const res = missionLoopSystem.selectOrPurchaseHorn(hornId, walletSystem);

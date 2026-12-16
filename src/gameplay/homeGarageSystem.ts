@@ -92,6 +92,7 @@ export interface HomeGarageStatusSnapshot {
   storableVehicleId: string | null;
   storableVehicleName: string | null;
   storableVehicleType: VehicleType | null;
+  storableVehiclePaintable: boolean;
   storableAlreadySlotIndex: number | null;
   toastMessage: string | null;
   toastSubText: string | null;
@@ -467,7 +468,7 @@ export class HomeGarageSystem {
       }
     }
 
-    // ガレージ内で保管可能な車両を探索（ゼロアロケーション）
+    // ガレージ内で保管・ペイント対象となる車両を探索（ゼロアロケーション・ベイ中心最寄り優先）
     let detectedStorable: VehicleController | null = null;
     if (isDriving && activeVehicle && isVehicleGarageCompatible(activeVehicle)) {
       activeVehicle.getPosition(this.tempVehPos);
@@ -480,6 +481,8 @@ export class HomeGarageSystem {
         detectedStorable = activeVehicle;
       }
     } else {
+      const bay = PLAYER_HOME_METRICS.garageBayPose;
+      let bestDistSq = Infinity;
       for (let i = 0; i < vehicleControllers.length; i += 1) {
         const vc = vehicleControllers[i];
         if (vc.isGarageStored() || !vc.isDrivable()) continue;
@@ -491,8 +494,13 @@ export class HomeGarageSystem {
           this.tempVehPos.z >= parkZone.minZ &&
           this.tempVehPos.z <= parkZone.maxZ
         ) {
-          detectedStorable = vc;
-          break;
+          const dx = this.tempVehPos.x - bay.x;
+          const dz = this.tempVehPos.z - bay.z;
+          const distSq = dx * dx + dz * dz;
+          if (distSq < bestDistSq) {
+            bestDistSq = distSq;
+            detectedStorable = vc;
+          }
         }
       }
     }
@@ -971,6 +979,11 @@ export class HomeGarageSystem {
     );
   }
 
+  /** FIX-GARAGE-PAINT: 現在ガレージ内に入庫している車両コントローラを返す */
+  public getStorableVehicle(): VehicleController | null {
+    return this.storableVehicle;
+  }
+
   public getStatus(): HomeGarageStatusSnapshot {
     const slots: HomeGarageSlotView[] = [];
     let storedCount = 0;
@@ -1030,6 +1043,7 @@ export class HomeGarageSystem {
       storableVehicleId: this.storableVehicle?.getId() ?? null,
       storableVehicleName: this.storableVehicle?.getDisplayName() ?? null,
       storableVehicleType: this.storableVehicle?.getType() ?? null,
+      storableVehiclePaintable: this.storableVehicle?.hasPaintableBody() ?? false,
       storableAlreadySlotIndex,
       toastMessage: this.toastMessage,
       toastSubText: this.toastSubText,
