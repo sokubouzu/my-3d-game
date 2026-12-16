@@ -1,8 +1,12 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { CITY_METRICS } from './collisionWorld';
 import type { SharedPbrTexturePack } from './sharedPbrTextures';
+import {
+  DAY_DEFAULT_ENV_INTENSITY,
+  DAY_DEFAULT_FOG_COLOR_HEX,
+  DAY_DEFAULT_FOG_DENSITY,
+} from './timeOfDay';
 
 export type MaterialSourceState = 'procedural' | 'polyhaven-1k';
 
@@ -70,40 +74,24 @@ export function createCityEnvironment(
   };
 
   // =========================================================================
-  // 1. 初期ライティング環境 (軽量 RoomEnvironment PMREM + 青空フォールバック)
+  // 1. 初期ライティング環境 (FIX-LIGHTING-TONE: 昼・晴天校正済みプロシージャル青空 PMREM)
+  //    スタジオ白箱 RoomEnvironment との輝度差による HDRI ロード後の暗転段差を解消する
   // =========================================================================
   const pmremGenerator = new THREE.PMREMGenerator(renderer);
   pmremGenerator.compileEquirectangularShader();
 
-  const roomEnv = new RoomEnvironment();
-  let currentEnvTarget: THREE.WebGLRenderTarget = pmremGenerator.fromScene(
-    roomEnv,
-    0.04,
-  );
-  roomEnv.dispose();
+  let currentEnvTarget: THREE.WebGLRenderTarget =
+    createInitialDaySkyEnvTarget(pmremGenerator);
   let loadedHdriTexture: THREE.Texture | null = null;
-  let allowDayHdriBg = true;
-  const fallbackBgColor = new THREE.Color(0x9ec4e6);
+  const fallbackBgColor = new THREE.Color(DAY_DEFAULT_FOG_COLOR_HEX);
 
   scene.environment = currentEnvTarget.texture;
+  scene.environmentIntensity = DAY_DEFAULT_ENV_INTENSITY;
   scene.background = fallbackBgColor;
-  scene.fog = new THREE.FogExp2(0xc6e2fb, 0.00165);
-
-  // プロシージャル青空スカイドーム (TimeOfDayController 側でシェーダ空を描画するため初期非表示)
-  const skyDomeGeo = new THREE.SphereGeometry(410, 24, 16);
-  const skyDomeTex = createProceduralSkyTexture();
-  const skyDomeMat = new THREE.MeshBasicMaterial({
-    map: skyDomeTex,
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-  });
-  const skyDome = new THREE.Mesh(skyDomeGeo, skyDomeMat);
-  skyDome.visible = false;
-  envGroup.add(skyDome);
-  disposableGeometries.push(skyDomeGeo);
-  disposableMaterials.push(skyDomeMat);
-  disposableTextures.push(skyDomeTex);
+  scene.fog = new THREE.FogExp2(
+    DAY_DEFAULT_FOG_COLOR_HEX,
+    DAY_DEFAULT_FOG_DENSITY,
+  );
 
   // =========================================================================
   // 2. 内側コア車道アスファルト (160m x 160m, Y = 0) & 歩道コンクリート (4街区, Y = 0.12)
@@ -357,10 +345,6 @@ export function createCityEnvironment(
 
       loadedHdriTexture = hdrTexture;
       scene.environment = currentEnvTarget.texture;
-      if (allowDayHdriBg) {
-        scene.background = hdrTexture;
-      }
-      skyDome.visible = false;
 
       disposableTextures.push(hdrTexture);
       prevEnvTarget.dispose();
@@ -368,7 +352,7 @@ export function createCityEnvironment(
       status.sky = 'polyhaven-1k';
       notifyStatus();
     } catch {
-      // 取得失敗時はプロシージャル青空ドーム + RoomEnvironment PMREM を維持
+      // 取得失敗時は校正済みプロシージャル青空 PMREM を維持
     }
   })();
 
@@ -378,14 +362,7 @@ export function createCityEnvironment(
     status,
     asphaltMaterial,
     pavementMaterial,
-    setDayHdriBackgroundVisible: (visible: boolean) => {
-      allowDayHdriBg = visible;
-      if (visible && loadedHdriTexture) {
-        scene.background = loadedHdriTexture;
-        return true;
-      }
-      return false;
-    },
+    setDayHdriBackgroundVisible: (_visible: boolean) => false,
     hasLoadedHdri: () => loadedHdriTexture !== null,
     dispose: () => {
       isDisposed = true;
@@ -746,7 +723,44 @@ function createProceduralPavementTextures(
   };
 }
 
-/** プロシージャル青空グラデーションテクスチャ (HDRI 取得前・失敗時の背景補完) */
+/**
+ * FIX-LIGHTING-TONE: 起動直後（Poly Haven HDRI 到着前・オフライン時）用の昼・晴天校正済み PMREM を生成する。
+ * RoomEnvironment（高輝度白スタジオ）との極端な照度差を無くし、HDRI ロード完了前後で全体輝度が落ちないようにする。
+ */
+function createInitialDaySkyEnvTarget(
+  pmremGenerator: THREE.PMREMGenerator,
+): THREE.WebGLRenderTarget {
+  const envScene = new THREE.Scene();
+  const skyTex = createProceduralSkyTexture();
+  const domeGeo = new THREE.SphereGeometry(20, 24, 16);
+  const domeMat = new THREE.MeshBasicMaterial({
+    map: skyTex,
+    side: THREE.BackSide,
+  });
+  const domeMesh = new THREE.Mesh(domeGeo, domeMat);
+  envScene.add(domeMesh);
+
+  // 昼の太陽光方向 (26, 26, 16) に適度なハイライト球を配置し、車体・ガラスの鏡面反射を自然化
+  const sunGeo = new THREE.SphereGeometry(2.2, 12, 8);
+  const sunMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(3.4, 3.2, 2.8),
+  });
+  const sunMesh = new THREE.Mesh(sunGeo, sunMat);
+  sunMesh.position.set(26, 26, 16).normalize().multiplyScalar(15);
+  envScene.add(sunMesh);
+
+  const target = pmremGenerator.fromScene(envScene, 0.04);
+
+  domeGeo.dispose();
+  domeMat.dispose();
+  skyTex.dispose();
+  sunGeo.dispose();
+  sunMat.dispose();
+
+  return target;
+}
+
+/** プロシージャル青空グラデーションテクスチャ (初期昼間 PMREM 生成用) */
 function createProceduralSkyTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
@@ -754,11 +768,11 @@ function createProceduralSkyTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const grad = ctx.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0.0, '#3a78c2');
-    grad.addColorStop(0.35, '#72ace0');
-    grad.addColorStop(0.55, '#c4ddf2');
-    grad.addColorStop(0.65, '#e8eff5');
-    grad.addColorStop(1.0, '#9aa7b2');
+    grad.addColorStop(0.0, '#4482d6');
+    grad.addColorStop(0.35, '#82bae8');
+    grad.addColorStop(0.55, '#cde4f7');
+    grad.addColorStop(0.65, '#e8f0f6');
+    grad.addColorStop(1.0, '#8d99a5');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 512, 256);
   }

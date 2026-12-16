@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RENDER_CONFIG } from './config';
+import { DAY_DEFAULT_EXPOSURE } from '../world/timeOfDay';
 
 export interface RendererBundle {
   renderer: THREE.WebGLRenderer;
@@ -7,6 +8,7 @@ export interface RendererBundle {
   dpr: number;
   setDpr: (nextDpr: number, minDpr?: number, maxDpr?: number) => void;
   resize: (width: number, height: number) => void;
+  syncColorManagement: (exposure?: number) => void;
   dispose: () => void;
 }
 
@@ -31,7 +33,7 @@ export function createWebGL2Renderer(canvas: HTMLCanvasElement): RendererBundle 
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.0;
+  renderer.toneMappingExposure = DAY_DEFAULT_EXPOSURE;
 
   // リアルタイムシャドウは 1024px 基準 (GEMINI.md)
   renderer.shadowMap.enabled = true;
@@ -56,6 +58,14 @@ export function createWebGL2Renderer(canvas: HTMLCanvasElement): RendererBundle 
     renderer.setSize(width, height, false);
   };
 
+  const syncColorManagement = (exposure?: number) => {
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    if (exposure !== undefined && Number.isFinite(exposure)) {
+      renderer.toneMappingExposure = exposure;
+    }
+  };
+
   const dispose = () => {
     renderer.dispose();
   };
@@ -66,6 +76,7 @@ export function createWebGL2Renderer(canvas: HTMLCanvasElement): RendererBundle 
     dpr: currentDpr,
     setDpr,
     resize,
+    syncColorManagement,
     dispose,
   };
 }
