@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { getGltfLoader } from '../engine/loaders';
 import type { CollisionWorld } from './collisionWorld';
+import type { PropImpactSystem } from './propImpactSystem';
 import { EXPANDED_BENCH_PLACEMENTS } from './expandedWorld';
 import {
   isSharedPbrTexture,
@@ -36,6 +37,8 @@ export interface G2EnhancementsOptions {
   onParkFacilityPlaced?: (footprint: ParkFacilityFootprint) => void;
   /** PHASE 5-F3c-1/2: さくら中央公園遊具アンカー構築完了時コールバック */
   onParkPlaygroundsReady?: (anchors: readonly ParkPlaygroundAnchor[]) => void;
+  /** PHASE 6-IMPACT1: 車両衝突時の街具傾き・倒壊システム */
+  propImpactSystem?: PropImpactSystem;
 }
 
 export interface G2EnhancementsHandle {
@@ -566,6 +569,17 @@ export function buildG2GlbEnhancements(
             root.add(holder);
             // PHASE 5-FIX4b: 駅前ゲート等の大型ダブル街灯支柱 OBB を実寸支柱径に合わせ 0.70m -> 0.38m へ適正化
             registerCollider(spot.id, spot.x, spot.z, 0.38, 0.38, spot.yaw, 0, 7.4);
+            options.propImpactSystem?.registerProp({
+              colliderId: spot.id,
+              category: 'lamp',
+              tier: 'heavy',
+              kind: 'pole_fall',
+              pivotX: spot.x,
+              pivotY: 0,
+              pivotZ: spot.z,
+              heightMeters: 7.4,
+              objectParts: [{ object: holder }],
+            });
           }
         }
       }

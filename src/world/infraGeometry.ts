@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { SharedPbrTexturePack } from './sharedPbrTextures';
 
 export interface GuardrailSegmentSpec {
+  id?: string;
   x0: number;
   y0: number;
   z0: number;
@@ -16,6 +17,20 @@ export interface GuardrailSegmentSpec {
   reflectorStep?: number;
 }
 
+export interface GuardrailSegmentBinding {
+  id: string;
+  x0: number;
+  y0: number;
+  z0: number;
+  x1: number;
+  y1: number;
+  z1: number;
+  beamIndex: number;
+  endSleeveIndices: number[];
+  postIndices: number[];
+  reflectorIndices: number[];
+}
+
 export interface GuardrailBuildResult {
   beamInst: THREE.InstancedMesh;
   endSleeveInst: THREE.InstancedMesh | null;
@@ -27,6 +42,7 @@ export interface GuardrailBuildResult {
   endSleeveCount: number;
   postCount: number;
   reflectorCount: number;
+  segmentBindings: GuardrailSegmentBinding[];
 }
 
 /**
@@ -549,10 +565,12 @@ export function buildGuardrailInstancedMeshes(
     z: number;
     ry: number;
     reflector: boolean;
+    bindingIdx: number;
   }
 
   const beams: BeamEntry[] = [];
   const posts: PostEntry[] = [];
+  const segmentBindings: GuardrailSegmentBinding[] = [];
   const rawEndpoints: Array<{
     x: number;
     y: number;
@@ -560,6 +578,7 @@ export function buildGuardrailInstancedMeshes(
     ry: number;
     rx: number;
     segIdx: number;
+    bindingIdx: number;
   }> = [];
 
   for (let sIdx = 0; sIdx < segments.length; sIdx += 1) {
@@ -579,11 +598,32 @@ export function buildGuardrailInstancedMeshes(
     const cy = (seg.y0 + seg.y1) * 0.5;
     const cz = (seg.z0 + seg.z1) * 0.5;
 
+    const beamIndex = beams.length;
     beams.push({ cx, cy, cz, len: len3D + 0.06, ry, rx });
 
+    let bindingIdx = -1;
+    let binding: GuardrailSegmentBinding | null = null;
+    if (seg.id) {
+      bindingIdx = segmentBindings.length;
+      binding = {
+        id: seg.id,
+        x0: seg.x0,
+        y0: seg.y0,
+        z0: seg.z0,
+        x1: seg.x1,
+        y1: seg.y1,
+        z1: seg.z1,
+        beamIndex,
+        endSleeveIndices: [],
+        postIndices: [],
+        reflectorIndices: [],
+      };
+      segmentBindings.push(binding);
+    }
+
     rawEndpoints.push(
-      { x: seg.x0, y: seg.y0, z: seg.z0, ry: ry + Math.PI, rx: -rx, segIdx: sIdx },
-      { x: seg.x1, y: seg.y1, z: seg.z1, ry, rx, segIdx: sIdx },
+      { x: seg.x0, y: seg.y0, z: seg.z0, ry: ry + Math.PI, rx: -rx, segIdx: sIdx, bindingIdx },
+      { x: seg.x1, y: seg.y1, z: seg.z1, ry, rx, segIdx: sIdx, bindingIdx },
     );
 
     const spacing = seg.postSpacing ?? 3.0;
@@ -591,13 +631,18 @@ export function buildGuardrailInstancedMeshes(
     const reflStep = seg.reflectorStep ?? 2;
     for (let i = 0; i < postCount; i += 1) {
       const t = i / (postCount - 1);
+      const postIdx = posts.length;
       posts.push({
         x: seg.x0 + dx * t,
         y: seg.y0 + dy * t,
         z: seg.z0 + dz * t,
         ry,
         reflector: Boolean(seg.hasReflector) && i % reflStep === 0,
+        bindingIdx,
       });
+      if (binding) {
+        binding.postIndices.push(postIdx);
+      }
     }
   }
 
@@ -616,6 +661,9 @@ export function buildGuardrailInstancedMeshes(
       }
     }
     if (!connected) {
+      if (ep.bindingIdx >= 0) {
+        segmentBindings[ep.bindingIdx].endSleeveIndices.push(endSleeves.length);
+      }
       endSleeves.push({ x: ep.x, y: ep.y, z: ep.z, ry: ep.ry, rx: ep.rx });
     }
   }
@@ -725,7 +773,16 @@ export function buildGuardrailInstancedMeshes(
   if (posts.length > 0) drawCalls += 1;
 
   // 4. 視線誘導デリネーター反射体 (1 DC)
-  const reflPosts = posts.filter((p) => p.reflector);
+  const reflPosts: PostEntry[] = [];
+  for (let i = 0; i < posts.length; i += 1) {
+    const p = posts[i];
+    if (p.reflector) {
+      if (p.bindingIdx >= 0) {
+        segmentBindings[p.bindingIdx].reflectorIndices.push(reflPosts.length);
+      }
+      reflPosts.push(p);
+    }
+  }
   let reflInst: THREE.InstancedMesh | null = null;
   if (reflPosts.length > 0) {
     const reflGeo = trackGeo(createGuardrailDelineatorGeometry());
@@ -760,6 +817,7 @@ export function buildGuardrailInstancedMeshes(
     endSleeveCount: endSleeves.length,
     postCount: posts.length,
     reflectorCount: reflPosts.length,
+    segmentBindings,
   };
 }
 

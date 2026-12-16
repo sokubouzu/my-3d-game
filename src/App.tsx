@@ -1865,7 +1865,7 @@ export function App() {
         onClose={handleCloseSubModal}
       />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: HOME-05-07B-12
+        BUILD: PHASE 6-IMPACT1
       </div>
     </div>
   );

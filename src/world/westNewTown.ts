@@ -6,6 +6,10 @@ import {
   type GuardrailSegmentSpec,
 } from './infraGeometry';
 import {
+  registerGuardrailImpactProps,
+  type PropImpactSystem,
+} from './propImpactSystem';
+import {
   isSharedPbrTexture,
   type SharedPbrTexturePack,
 } from './sharedPbrTextures';
@@ -21,6 +25,7 @@ export interface WestNewTownMinimapRect {
 
 export interface WestNewTownOptions {
   sharedPbr?: SharedPbrTexturePack;
+  propImpactSystem?: PropImpactSystem;
   onRoadMaterialReady?: (mat: THREE.MeshStandardMaterial) => void;
   onVehicleObjectReady?: (obj: THREE.Object3D) => void;
   onLoaded?: (summary: {
@@ -296,6 +301,7 @@ export function buildWestNewTown(
     registerCollider,
     trackEmissive,
     options.sharedPbr,
+    options.propImpactSystem,
   );
 
   // =========================================================================
@@ -737,6 +743,7 @@ function buildWestConnectorRoad(
     nightIntensity: number,
   ) => void,
   sharedPbr?: SharedPbrTexturePack,
+  propImpactSystem?: PropImpactSystem,
 ): void {
   const m = CITY_METRICS.westNewTown;
   const xEast = m.connectorStartX; // -142.0 (外周西道路外縁と厳密接続)
@@ -874,8 +881,10 @@ function buildWestConnectorRoad(
 
   const westRailSegments: GuardrailSegmentSpec[] = [];
   for (const side of [-1, 1] as const) {
+    const id = side < 0 ? 'wnt_conn_guardrail_n' : 'wnt_conn_guardrail_s';
     const rz = side * (halfWest + 0.45); // ±7.95m
     westRailSegments.push({
+      id,
       x0: -148.0,
       y0: railEastY,
       z0: rz,
@@ -887,7 +896,7 @@ function buildWestConnectorRoad(
       reflectorStep: 2,
     });
     registerCollider(
-      side < 0 ? 'wnt_conn_guardrail_n' : 'wnt_conn_guardrail_s',
+      id,
       railCx,
       rz,
       railLen,
@@ -911,6 +920,7 @@ function buildWestConnectorRoad(
     },
   );
   trackEmissive(westGuardrails.reflectorMat, REFLECTOR_EMISSIVE, 0.0, 1.35);
+  registerGuardrailImpactProps(propImpactSystem, westGuardrails, 'heavy');
 
   // 接続アプローチ街灯2基（X = -155.5, Z = ±8.55）
   // PHASE 5-G4c: 描画は StreetLightSystem の全38基統合 InstancedMesh (4DC) へ一元化し、

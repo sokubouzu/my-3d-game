@@ -38,6 +38,7 @@ import {
   type SharedPbrTexturePack,
 } from './sharedPbrTextures';
 import type { WeatherLightingModifier } from './weather';
+import type { PropImpactSystem } from './propImpactSystem';
 
 export { KONBINI_NORTH_METRICS, type KonbiniNorthUpdateResult };
 
@@ -53,6 +54,7 @@ export interface JapaneseLandmarksOptions {
   sharedPbr?: SharedPbrTexturePack;
   onVegetationMaterialReady?: (mat: THREE.MeshStandardMaterial) => void;
   onRoadMaterialReady?: (mat: THREE.MeshStandardMaterial) => void;
+  propImpactSystem?: PropImpactSystem;
 }
 
 export interface JapaneseLandmarksHandle {
@@ -1805,6 +1807,7 @@ export function buildJapaneseLandmarks(
       postGroup.name = 'City2JapanesePostBoxes';
       const dummy = new THREE.Object3D();
       const normBounds = new THREE.Box3();
+      const postInsts: THREE.InstancedMesh[] = [];
 
       for (const bucket of mergedBuckets) {
         trackGeo(bucket.geometry);
@@ -1833,6 +1836,7 @@ export function buildJapaneseLandmarks(
         inst.frustumCulled = true;
         postGroup.add(inst);
         ownedInstancedMeshes.push(inst);
+        postInsts.push(inst);
       }
 
       const colliderRef = new THREE.Object3D();
@@ -1856,6 +1860,24 @@ export function buildJapaneseLandmarks(
       }
       postGroup.remove(colliderRef);
       root.add(postGroup);
+
+      if (options.propImpactSystem && postInsts.length > 0) {
+        for (let i = 0; i < POSTBOX_PLACEMENTS.length; i += 1) {
+          const p = POSTBOX_PLACEMENTS[i];
+          const parts = postInsts.map((mesh) => ({ mesh, index: i }));
+          options.propImpactSystem.registerProp({
+            colliderId: p.id,
+            category: 'postbox',
+            tier: 'medium',
+            kind: 'pole_fall',
+            pivotX: p.x,
+            pivotY: p.baseY,
+            pivotZ: p.z,
+            heightMeters: 1.36,
+            instancedParts: parts,
+          });
+        }
+      }
     } catch (err: unknown) {
       console.warn('[City2] Failed to load japanese_red_post_box.glb:', err);
     }
@@ -2034,6 +2056,7 @@ export function buildJapaneseLandmarks(
       lanternGroup.name = 'City2JapaneseStoneLanterns';
       const dummy = new THREE.Object3D();
       const normBounds = new THREE.Box3();
+      const lanternInsts: THREE.InstancedMesh[] = [];
 
       for (const bucket of mergedBuckets) {
         trackGeo(bucket.geometry);
@@ -2062,11 +2085,13 @@ export function buildJapaneseLandmarks(
         inst.frustumCulled = true;
         lanternGroup.add(inst);
         ownedInstancedMeshes.push(inst);
+        lanternInsts.push(inst);
       }
 
       const colliderRef = new THREE.Object3D();
       lanternGroup.add(colliderRef);
-      for (const l of STONE_LANTERN_PLACEMENTS) {
+      for (let i = 0; i < STONE_LANTERN_PLACEMENTS.length; i += 1) {
+        const l = STONE_LANTERN_PLACEMENTS[i];
         colliderRef.position.set(l.x, l.baseY, l.z);
         colliderRef.rotation.set(0, l.yaw, 0);
         colliderRef.scale.set(1, 1, 1);
@@ -2082,6 +2107,20 @@ export function buildJapaneseLandmarks(
           l.baseY,
           l.baseY + normBounds.max.y,
         );
+
+        if (options.propImpactSystem && lanternInsts.length > 0) {
+          options.propImpactSystem.registerProp({
+            colliderId: l.id,
+            category: 'lantern',
+            tier: 'heavy',
+            kind: 'pole_fall',
+            pivotX: l.x,
+            pivotY: l.baseY,
+            pivotZ: l.z,
+            heightMeters: 1.75,
+            instancedParts: lanternInsts.map((mesh) => ({ mesh, index: i })),
+          });
+        }
       }
       lanternGroup.remove(colliderRef);
       root.add(lanternGroup);

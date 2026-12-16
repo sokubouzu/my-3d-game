@@ -9,6 +9,11 @@ import {
 } from './vehicleConfig';
 import type { BicycleCrankRig, LoadedHeroVehicle } from './vehicleModel';
 import type { VehicleDamageEffects } from './vehicleDamageEffects';
+import type {
+  PropImpactCheckInput,
+  PropImpactCheckResult,
+  PropImpactHandler,
+} from '../world/propImpactSystem';
 
 export interface BicycleRideState {
   /** 現在の進行速度 (m/s, +=前進, -=後退) */
@@ -213,6 +218,24 @@ export class VehicleController {
   private readonly wreckSpotScratch = new THREE.Vector3();
   private readonly localExitScratch = new THREE.Vector3();
   private readonly originWorldScratch = new THREE.Vector3();
+  private propImpactHandler: PropImpactHandler | null = null;
+  private readonly propImpactInScratch: PropImpactCheckInput = {
+    colliderId: '',
+    isPlayerVehicle: false,
+    isBicycle: false,
+    speedMs: 0,
+    normalSpeedMs: 0,
+    velX: 0,
+    velZ: 0,
+    contactX: 0,
+    contactZ: 0,
+  };
+  private readonly propImpactOutScratch: PropImpactCheckResult = {
+    knockedDown: false,
+    speedRetention: 1,
+    damageScale: 1,
+    intensity01: 0,
+  };
 
   constructor(vehicle: LoadedHeroVehicle, collisionWorld: CollisionWorld) {
     this.vehicle = vehicle;
@@ -225,6 +248,10 @@ export class VehicleController {
       this.vehicle.setCrankAngle(this.crankAngle);
     }
     this.syncCollider();
+  }
+
+  public setPropImpactHandler(handler: PropImpactHandler | null): void {
+    this.propImpactHandler = handler;
   }
 
   public getId(): string {
@@ -956,7 +983,7 @@ export class VehicleController {
       ? Math.max(1.2, this.vehicle.dimensions.length * 0.92)
       : this.vehicle.dimensions.length;
 
-    const col = this.collisionWorld.resolveVehicleCollision(
+    let col = this.collisionWorld.resolveVehicleCollision(
       nextX,
       nextZ,
       this.yaw,
@@ -965,14 +992,104 @@ export class VehicleController {
       this.vehicle.config.id,
     );
 
+    const preSpeed = this.speed;
+    const absPreSpeed = Math.abs(preSpeed);
+    const vx = fwdX * preSpeed;
+    const vz = fwdZ * preSpeed;
+
+    let propKnockedDownThisFrame = false;
+    let minPropSpeedRetention = 1.0;
+    let maxPropDamageScale = 0;
+    let propHitContactX = nextX;
+    let propHitContactZ = nextZ;
+    let propHitNX = 0;
+    let propHitNZ = 0;
+    let propHitColliderId: string | null = null;
+    let propHitNormalSpeed = 0;
+    let propHitIncidence = 1;
+
+    if (this.isOccupied && this.propImpactHandler) {
+      for (let propIter = 0; propIter < 2; propIter += 1) {
+        if (!col.hitObstacle || !col.obstacleColliderId) break;
+        const obsNX = col.obstacleNormalX;
+        const obsNZ = col.obstacleNormalZ;
+        const vn = vx * obsNX + vz * obsNZ;
+        if (vn >= 0) break;
+
+        const normalSpeed = -vn;
+        const inScratch = this.propImpactInScratch;
+        inScratch.colliderId = col.obstacleColliderId;
+        inScratch.isPlayerVehicle = true;
+        inScratch.isBicycle = this.vehicle.config.type === 'bicycle';
+        inScratch.speedMs = absPreSpeed;
+        inScratch.normalSpeedMs = normalSpeed;
+        inScratch.velX = vx;
+        inScratch.velZ = vz;
+        inScratch.contactX = col.obstacleContactX;
+        inScratch.contactZ = col.obstacleContactZ;
+
+        if (!this.propImpactHandler(inScratch, this.propImpactOutScratch)) {
+          break;
+        }
+
+        if (
+          !propKnockedDownThisFrame ||
+          this.propImpactOutScratch.damageScale >= maxPropDamageScale
+        ) {
+          propHitContactX = col.obstacleContactX;
+          propHitContactZ = col.obstacleContactZ;
+          propHitNX = obsNX;
+          propHitNZ = obsNZ;
+          propHitColliderId = col.obstacleColliderId;
+          propHitNormalSpeed = normalSpeed;
+          propHitIncidence = Math.max(
+            0,
+            Math.min(1, normalSpeed / Math.max(0.01, absPreSpeed)),
+          );
+        }
+
+        propKnockedDownThisFrame = true;
+        if (this.propImpactOutScratch.speedRetention < minPropSpeedRetention) {
+          minPropSpeedRetention = this.propImpactOutScratch.speedRetention;
+        }
+        if (this.propImpactOutScratch.damageScale > maxPropDamageScale) {
+          maxPropDamageScale = this.propImpactOutScratch.damageScale;
+        }
+
+        col = this.collisionWorld.resolveVehicleCollision(
+          nextX,
+          nextZ,
+          this.yaw,
+          colWidth,
+          colLength,
+          this.vehicle.config.id,
+        );
+      }
+    }
+
     pos.x = col.x;
     pos.z = col.z;
 
-    if (col.hitObstacle) {
-      const preSpeed = this.speed;
-      const absPreSpeed = Math.abs(preSpeed);
-      const vx = fwdX * preSpeed;
-      const vz = fwdZ * preSpeed;
+    if (propKnockedDownThisFrame && !col.hitObstacle) {
+      this.speed = preSpeed * minPropSpeedRetention;
+      if (
+        !isDamageImmune &&
+        maxPropDamageScale > 0 &&
+        propHitNormalSpeed >= DAMAGE_DEADZONE_NORMAL_SPEED_MS
+      ) {
+        this.handleCollisionImpact(
+          absPreSpeed,
+          propHitNormalSpeed,
+          propHitIncidence,
+          propHitContactX,
+          propHitContactZ,
+          propHitNX,
+          propHitNZ,
+          propHitColliderId,
+          maxPropDamageScale,
+        );
+      }
+    } else if (col.hitObstacle) {
       const obsNX = col.obstacleNormalX;
       const obsNZ = col.obstacleNormalZ;
       const vn = vx * obsNX + vz * obsNZ;
@@ -1012,20 +1129,22 @@ export class VehicleController {
           }
         }
       }
-    } else if (col.hitWorldBoundary) {
+    }
+
+    if (!col.hitObstacle && col.hitWorldBoundary) {
       // 5-Fix3: ワールド外周の見えない壁ではダメージ・凹み・火花・衝突音・シェイク・手配を一切発生させず、
       // 境界沿いに滑らかに減速スライド、または正面進入時は静かに減速停止させる。
-      const preSpeed = this.speed;
-      const vx = fwdX * preSpeed;
-      const vz = fwdZ * preSpeed;
-      const vn = vx * col.boundaryNormalX + vz * col.boundaryNormalZ;
+      const curSpeed = this.speed;
+      const curVx = fwdX * curSpeed;
+      const curVz = fwdZ * curSpeed;
+      const vn = curVx * col.boundaryNormalX + curVz * col.boundaryNormalZ;
       if (vn < 0) {
         const dotFwdNormal =
           fwdX * col.boundaryNormalX + fwdZ * col.boundaryNormalZ;
         const tangentFactor = Math.sqrt(
           Math.max(0, 1 - dotFwdNormal * dotFwdNormal),
         );
-        this.speed = preSpeed * tangentFactor * 0.88;
+        this.speed = curSpeed * tangentFactor * 0.88;
         if (Math.abs(this.speed) < 0.25) {
           this.speed = 0;
         }
@@ -1173,6 +1292,7 @@ export class VehicleController {
     normalX: number,
     normalZ: number,
     hitColliderId: string | null,
+    damageScale = 1.0,
   ): void {
     // 5-Fix3 二重防御: ワールド外周境界では一切のダメージ・演出・イベントを発火させない
     if (hitColliderId === 'world_boundary') {
@@ -1245,10 +1365,11 @@ export class VehicleController {
               this.vehicle.config.audioProfile === 'supercar'
             ? 1.0
             : 0.95;
-      damage = Math.min(
-        MAX_SINGLE_IMPACT_DAMAGE,
-        Math.max(1.8, baseDamage * profileScale),
-      );
+      damage =
+        Math.min(
+          MAX_SINGLE_IMPACT_DAMAGE,
+          Math.max(1.8, baseDamage * profileScale),
+        ) * Math.max(0, damageScale);
       this.hp = Math.max(0, this.hp - damage);
 
       // 5-B2: 5段階ダメージ進行（HP70%軽傷 -> HP45%中傷 -> HP15%以下炎上直前2.5秒カウントダウン）

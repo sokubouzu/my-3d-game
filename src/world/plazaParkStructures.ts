@@ -7,6 +7,7 @@ import {
   samplePeriodicNoise,
   type SharedPbrTexturePack,
 } from './sharedPbrTextures';
+import type { PropImpactSystem } from './propImpactSystem';
 
 export interface FenceSegmentSpec {
   id: string;
@@ -1040,6 +1041,7 @@ export function buildClassicalGlobeLamps(
   lampHaloMat: THREE.SpriteMaterial,
   trackGeo: TrackGeoFn,
   addCollider: AddColliderFn,
+  propImpactSystem?: PropImpactSystem,
 ): THREE.Sprite[] {
   const parts: THREE.BufferGeometry[] = [];
 
@@ -1152,6 +1154,27 @@ export function buildClassicalGlobeLamps(
   poleInst.instanceMatrix.needsUpdate = true;
   globeInst.instanceMatrix.needsUpdate = true;
   parent.add(poleInst, globeInst);
+
+  if (propImpactSystem) {
+    for (let i = 0; i < count; i += 1) {
+      const { x: lx, z: lz } = placements[i];
+      propImpactSystem.registerProp({
+        colliderId: `park_plaza_lamp_${i}`,
+        category: 'lamp',
+        tier: 'medium',
+        kind: 'pole_fall',
+        pivotX: lx,
+        pivotY: 0,
+        pivotZ: lz,
+        heightMeters: 3.5,
+        instancedParts: [
+          { mesh: poleInst, index: i },
+          { mesh: globeInst, index: i },
+        ],
+        spriteParts: [{ sprite: lampHalos[i], fadeWhenFallen: true }],
+      });
+    }
+  }
 
   return lampHalos;
 }
@@ -1439,6 +1462,7 @@ export function buildDetailedPlazaBollards(
   trackMat: TrackMatFn,
   trackTex: TrackTexFn,
   addCollider: AddColliderFn,
+  propImpactSystem?: PropImpactSystem,
 ): void {
   const coords: Array<{ x: number; z: number; angle: number }> = [];
   // 東・西の歩道円弧（既存角度範囲・本数 20 本を完全維持）
@@ -1515,8 +1539,9 @@ export function buildDetailedPlazaBollards(
   // PHASE 5-FIX4b: 横バーの無いボラード列（20本）を1本ごとの実寸径（根元フランジ径 0.244m 準拠: 0.26m × 0.26m）へ個別分割し、
   // ポール間の空間（中心間隔 約4.20m / 有効通過幅 約3.94m）を徒歩プレイヤーが自然に通り抜けられるようにする。
   for (let i = 0; i < coords.length; i += 1) {
+    const colliderId = `plaza_bollard_${i}`;
     addCollider(
-      `plaza_bollard_${i}`,
+      colliderId,
       coords[i].x,
       coords[i].z,
       0.26,
@@ -1525,6 +1550,17 @@ export function buildDetailedPlazaBollards(
       0,
       0.82,
     );
+    propImpactSystem?.registerProp({
+      colliderId,
+      category: 'bollard',
+      tier: 'light',
+      kind: 'pole_fall',
+      pivotX: coords[i].x,
+      pivotY: 0,
+      pivotZ: coords[i].z,
+      heightMeters: 0.80,
+      instancedParts: [{ mesh: inst, index: i }],
+    });
   }
 }
 

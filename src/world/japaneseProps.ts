@@ -18,6 +18,10 @@ import {
   type TreeSpecies,
   type VegetationTreePlacement,
 } from './vegetationSystem';
+import {
+  registerGuardrailImpactProps,
+  type PropImpactSystem,
+} from './propImpactSystem';
 
 export interface PropAoAnchorSpecs {
   vendingMachines: ReadonlyArray<{
@@ -111,6 +115,7 @@ export function buildJapaneseStreetProps(
   maxAnisotropy: number,
   sharedVendingTemplatePromise?: Promise<THREE.Group>,
   sharedPbr?: SharedPbrTexturePack,
+  propImpactSystem?: PropImpactSystem,
 ): JapanesePropsHandle {
   const root = new THREE.Group();
   root.name = 'JapaneseStreetPropsRoot';
@@ -509,6 +514,17 @@ export function buildJapaneseStreetProps(
   const mSignOut = new THREE.Matrix4();
   const signWorldPos = new THREE.Vector3();
 
+  const pylonSignBindings: Array<{
+    id: string;
+    theme: SignTheme;
+    poleWx: number;
+    poleWz: number;
+    baseY: number;
+    idxR: number;
+    idxL: number;
+    halo: THREE.Sprite;
+  }> = [];
+
   for (let i = 0; i < pylonSigns.length; i += 1) {
     const s = pylonSigns[i];
     mSignBase.makeTranslation(s.x, s.baseY, s.z);
@@ -524,17 +540,20 @@ export function buildJapaneseStreetProps(
     pylonBoxInst.setMatrixAt(i, mSignOut);
 
     // 両面発光アクリルパネル
+    const faceBucket = pylonFaceBuckets[s.theme];
+    const idxR = faceBucket.length;
     const mFaceR = new THREE.Matrix4()
       .makeTranslation(0.125, 3.5, 0)
       .multiply(new THREE.Matrix4().makeRotationY(Math.PI / 2));
-    pylonFaceBuckets[s.theme].push(
+    faceBucket.push(
       new THREE.Matrix4().multiplyMatrices(mSignBase, mFaceR),
     );
 
+    const idxL = faceBucket.length;
     const mFaceL = new THREE.Matrix4()
       .makeTranslation(-0.125, 3.5, 0)
       .multiply(new THREE.Matrix4().makeRotationY(-Math.PI / 2));
-    pylonFaceBuckets[s.theme].push(
+    faceBucket.push(
       new THREE.Matrix4().multiplyMatrices(mSignBase, mFaceL),
     );
 
@@ -551,6 +570,17 @@ export function buildJapaneseStreetProps(
     const poleWx = s.x - Math.sin(s.yaw) * 0.58;
     const poleWz = s.z - Math.cos(s.yaw) * 0.58;
     addCollider(s.id, poleWx, poleWz, 0.34, 0.34, 0, s.baseY, s.baseY + 4.6);
+
+    pylonSignBindings.push({
+      id: s.id,
+      theme: s.theme,
+      poleWx,
+      poleWz,
+      baseY: s.baseY,
+      idxR,
+      idxL,
+      halo,
+    });
   }
 
   let facadeLegIdx = 0;
@@ -622,6 +652,7 @@ export function buildJapaneseStreetProps(
   facadeLegInst.instanceMatrix.needsUpdate = true;
   facadeBoxInst.instanceMatrix.needsUpdate = true;
 
+  const pylonFaceInstByTheme: Partial<Record<SignTheme, THREE.InstancedMesh>> = {};
   for (const theme of ['konbini', 'izakaya', 'cafe', 'parking'] as const) {
     const pMats = pylonFaceBuckets[theme];
     if (pMats.length > 0) {
@@ -637,6 +668,7 @@ export function buildJapaneseStreetProps(
       inst.instanceMatrix.needsUpdate = true;
       root.add(inst);
       sharedInstancedMeshes.push(inst);
+      pylonFaceInstByTheme[theme] = inst;
     }
     const fMats = facadeFaceBuckets[theme];
     if (fMats.length > 0) {
@@ -655,6 +687,33 @@ export function buildJapaneseStreetProps(
     }
   }
 
+  if (propImpactSystem) {
+    for (let i = 0; i < pylonSignBindings.length; i += 1) {
+      const b = pylonSignBindings[i];
+      const faceInst = pylonFaceInstByTheme[b.theme];
+      const parts = [
+        { mesh: pylonPoleInst, index: i },
+        { mesh: pylonBoxInst, index: i },
+      ];
+      if (faceInst) {
+        parts.push({ mesh: faceInst, index: b.idxR });
+        parts.push({ mesh: faceInst, index: b.idxL });
+      }
+      propImpactSystem.registerProp({
+        colliderId: b.id,
+        category: 'sign',
+        tier: 'medium',
+        kind: 'pole_fall',
+        pivotX: b.poleWx,
+        pivotY: b.baseY,
+        pivotZ: b.poleWz,
+        heightMeters: 4.6,
+        instancedParts: parts,
+        spriteParts: [{ sprite: b.halo, fadeWhenFallen: true }],
+      });
+    }
+  }
+
   // =========================================================================
   // 3. 日本式 W 型波型ガードレール（歩道境界・外周カーブ、InstancedMesh + 低めコリジョン）
   // =========================================================================
@@ -667,6 +726,7 @@ export function buildJapaneseStreetProps(
     trackMat,
     sharedInstancedMeshes,
     addCollider,
+    propImpactSystem,
   );
   emissiveDisplayMats.push({
     mat: reflectorMat,
@@ -688,6 +748,7 @@ export function buildJapaneseStreetProps(
     trackTex,
     sharedInstancedMeshes,
     addCollider,
+    propImpactSystem,
   );
   emissiveDisplayMats.push({
     mat: chevronMat,
@@ -948,6 +1009,7 @@ function buildInstancedGuardrails(
     minY: number,
     maxY: number,
   ) => void,
+  propImpactSystem?: PropImpactSystem,
 ): THREE.MeshStandardMaterial {
   const segments: GuardrailSegmentSpec[] = [];
 
@@ -957,23 +1019,43 @@ function buildInstancedGuardrails(
     const len = Math.hypot(dx, dz);
     if (len < 0.4) continue;
     const ry = Math.atan2(dx, dz);
-    const cx = (r.x0 + r.x1) * 0.5;
-    const cz = (r.z0 + r.z1) * 0.5;
+    const subCount = len > 14.0 ? Math.max(2, Math.round(len / 10.0)) : 1;
+    const subLen = len / subCount;
 
-    // 車両が歩道・路外へ乗り上げすぎない低め OBB コライダー（高さ 0.82m < カメラ遮蔽閾値 1.2m）を完全維持
-    addCollider(r.id, cx, cz, 0.28, len, ry, r.baseY, r.baseY + 0.82);
+    for (let k = 0; k < subCount; k += 1) {
+      const t0 = k / subCount;
+      const t1 = (k + 1) / subCount;
+      const sx0 = r.x0 + dx * t0;
+      const sz0 = r.z0 + dz * t0;
+      const sx1 = r.x0 + dx * t1;
+      const sz1 = r.z0 + dz * t1;
+      const subId = subCount > 1 ? `${r.id}__s${k}` : r.id;
 
-    segments.push({
-      x0: r.x0,
-      y0: r.baseY,
-      z0: r.z0,
-      x1: r.x1,
-      y1: r.baseY,
-      z1: r.z1,
-      postSpacing: 3.0,
-      hasReflector: r.hasReflector,
-      reflectorStep: 2,
-    });
+      // 車両が歩道・路外へ乗り上げすぎない低め OBB コライダー（高さ 0.82m < カメラ遮蔽閾値 1.2m）を完全維持
+      addCollider(
+        subId,
+        (sx0 + sx1) * 0.5,
+        (sz0 + sz1) * 0.5,
+        0.28,
+        subLen,
+        ry,
+        r.baseY,
+        r.baseY + 0.82,
+      );
+
+      segments.push({
+        id: subId,
+        x0: sx0,
+        y0: r.baseY,
+        z0: sz0,
+        x1: sx1,
+        y1: r.baseY,
+        z1: sz1,
+        postSpacing: 3.0,
+        hasReflector: r.hasReflector,
+        reflectorStep: 2,
+      });
+    }
   }
 
   const built = buildGuardrailInstancedMeshes(
@@ -989,6 +1071,7 @@ function buildInstancedGuardrails(
       reflectorEmissiveHex: REFLECTOR_EMISSIVE.getHex(),
     },
   );
+  registerGuardrailImpactProps(propImpactSystem, built, 'heavy');
   return built.reflectorMat;
 }
 
@@ -1083,6 +1166,7 @@ function buildJapaneseRoadSigns(
     minY: number,
     maxY: number,
   ) => void,
+  propImpactSystem?: PropImpactSystem,
 ): THREE.MeshStandardMaterial {
   const poleMat = trackMat(
     applySharedMetalPbr(
@@ -1161,10 +1245,13 @@ function buildJapaneseRoadSigns(
     createShapedSignFrontGeometry(chevShape, 0.43, 0.32),
   );
 
-  const triBackMats: THREE.Matrix4[] = [];
-  const circleBackMats: THREE.Matrix4[] = [];
-  const cwBackMats: THREE.Matrix4[] = [];
-  const chevBackMats: THREE.Matrix4[] = [];
+  type BackKind = 'tri' | 'circle' | 'cw' | 'chev';
+  const backBuckets: Record<BackKind, THREE.Matrix4[]> = {
+    tri: [],
+    circle: [],
+    cw: [],
+    chev: [],
+  };
 
   const faceBuckets: Record<RoadSignType, THREE.Matrix4[]> = {
     tomare: [],
@@ -1173,6 +1260,15 @@ function buildJapaneseRoadSigns(
     crosswalk: [],
     chevron: [],
   };
+
+  const signBindings: Array<{
+    spec: RoadSignSpec;
+    poleH: number;
+    poleIdx: number;
+    backKind: BackKind;
+    backIdx: number;
+    faceIdx: number;
+  }> = [];
 
   const dummy = new THREE.Object3D();
   const mPlateBase = new THREE.Matrix4();
@@ -1198,18 +1294,33 @@ function buildJapaneseRoadSigns(
     const backM = new THREE.Matrix4().multiplyMatrices(mPlateBase, mFwdBack);
     const faceM = new THREE.Matrix4().multiplyMatrices(mPlateBase, mFwdFace);
 
+    let backKind: BackKind;
     if (s.type === 'tomare') {
-      triBackMats.push(backM);
+      backKind = 'tri';
     } else if (s.type === 'speed40' || s.type === 'speed60') {
-      circleBackMats.push(backM);
+      backKind = 'circle';
     } else if (s.type === 'crosswalk') {
-      cwBackMats.push(backM);
+      backKind = 'cw';
     } else {
-      chevBackMats.push(backM);
+      backKind = 'chev';
     }
+
+    const backIdx = backBuckets[backKind].length;
+    backBuckets[backKind].push(backM);
+
+    const faceIdx = faceBuckets[s.type].length;
     faceBuckets[s.type].push(faceM);
 
     addCollider(s.id, s.x, s.z, 0.18, 0.18, 0, s.baseY, s.baseY + poleH);
+
+    signBindings.push({
+      spec: s,
+      poleH,
+      poleIdx: i,
+      backKind,
+      backIdx,
+      faceIdx,
+    });
   }
 
   poleInst.instanceMatrix.needsUpdate = true;
@@ -1222,8 +1333,8 @@ function buildJapaneseRoadSigns(
     mat: THREE.Material,
     matrices: readonly THREE.Matrix4[],
     receiveShadow: boolean,
-  ): void => {
-    if (matrices.length === 0) return;
+  ): THREE.InstancedMesh | null => {
+    if (matrices.length === 0) return null;
     const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
     inst.name = name;
     inst.castShadow = false;
@@ -1235,20 +1346,47 @@ function buildJapaneseRoadSigns(
     inst.instanceMatrix.needsUpdate = true;
     parent.add(inst);
     ownedInstancedMeshes.push(inst);
+    return inst;
   };
 
   // 裏面アルミ板＋取付金具 形状別 InstancedMesh (4 DC)
-  emitBatch('RoadSignBack_Triangle', triBackGeo, backMat, triBackMats, true);
-  emitBatch('RoadSignBack_Circle', circleBackGeo, backMat, circleBackMats, true);
-  emitBatch('RoadSignBack_RoundedSquare', cwBackGeo, backMat, cwBackMats, true);
-  emitBatch('RoadSignBack_ChevronRect', chevBackGeo, backMat, chevBackMats, true);
+  const backInstByKind: Record<BackKind, THREE.InstancedMesh | null> = {
+    tri: emitBatch('RoadSignBack_Triangle', triBackGeo, backMat, backBuckets.tri, true),
+    circle: emitBatch('RoadSignBack_Circle', circleBackGeo, backMat, backBuckets.circle, true),
+    cw: emitBatch('RoadSignBack_RoundedSquare', cwBackGeo, backMat, backBuckets.cw, true),
+    chev: emitBatch('RoadSignBack_ChevronRect', chevBackGeo, backMat, backBuckets.chev, true),
+  };
 
   // 正面反射シート面 形状・種別 InstancedMesh (5 DC)
-  emitBatch('RoadSignFace_Tomare', triFaceGeo, tomareMat, faceBuckets.tomare, false);
-  emitBatch('RoadSignFace_Speed40', circleFaceGeo, speed40Mat, faceBuckets.speed40, false);
-  emitBatch('RoadSignFace_Speed60', circleFaceGeo, speed60Mat, faceBuckets.speed60, false);
-  emitBatch('RoadSignFace_Crosswalk', cwFaceGeo, crosswalkMat, faceBuckets.crosswalk, false);
-  emitBatch('RoadSignFace_Chevron', chevFaceGeo, chevronMat, faceBuckets.chevron, false);
+  const faceInstByType: Record<RoadSignType, THREE.InstancedMesh | null> = {
+    tomare: emitBatch('RoadSignFace_Tomare', triFaceGeo, tomareMat, faceBuckets.tomare, false),
+    speed40: emitBatch('RoadSignFace_Speed40', circleFaceGeo, speed40Mat, faceBuckets.speed40, false),
+    speed60: emitBatch('RoadSignFace_Speed60', circleFaceGeo, speed60Mat, faceBuckets.speed60, false),
+    crosswalk: emitBatch('RoadSignFace_Crosswalk', cwFaceGeo, crosswalkMat, faceBuckets.crosswalk, false),
+    chevron: emitBatch('RoadSignFace_Chevron', chevFaceGeo, chevronMat, faceBuckets.chevron, false),
+  };
+
+  if (propImpactSystem) {
+    for (let i = 0; i < signBindings.length; i += 1) {
+      const b = signBindings[i];
+      const parts = [{ mesh: poleInst, index: b.poleIdx }];
+      const backInst = backInstByKind[b.backKind];
+      const faceInst = faceInstByType[b.spec.type];
+      if (backInst) parts.push({ mesh: backInst, index: b.backIdx });
+      if (faceInst) parts.push({ mesh: faceInst, index: b.faceIdx });
+      propImpactSystem.registerProp({
+        colliderId: b.spec.id,
+        category: 'sign',
+        tier: 'light',
+        kind: 'pole_fall',
+        pivotX: b.spec.x,
+        pivotY: b.spec.baseY,
+        pivotZ: b.spec.z,
+        heightMeters: b.poleH,
+        instancedParts: parts,
+      });
+    }
+  }
 
   return chevronMat;
 }

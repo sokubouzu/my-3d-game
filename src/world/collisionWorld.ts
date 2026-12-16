@@ -18,6 +18,8 @@ export interface ObbCollider {
   maxY: number;
   /** true の場合は車両衝突のみ有効（徒歩プレイヤー・カメラ遮蔽は通過可能） */
   vehicleOnly?: boolean;
+  /** PHASE 6-IMPACT1: true の場合は街具倒壊中などのため全衝突・センサー・回避を一時無効化 */
+  disabled?: boolean;
 }
 
 export type WalkableSlopeAxis = 'none' | 'localX' | 'localZ';
@@ -379,6 +381,7 @@ export class CollisionWorld {
   ): void {
     const halfW = Math.max(0.1, width * 0.5);
     const halfD = Math.max(0.1, depth * 0.5);
+    const prevDisabled = this.colliders.get(id)?.disabled === true;
     this.colliders.set(id, {
       id,
       cx,
@@ -390,8 +393,25 @@ export class CollisionWorld {
       minY,
       maxY,
       vehicleOnly,
+      disabled: prevDisabled,
     });
     this.colliderVersion += 1;
+  }
+
+  /** PHASE 6-IMPACT1: ID 指定でコライダー情報を取得 */
+  public getCollider(id: string): ObbCollider | undefined {
+    return this.colliders.get(id);
+  }
+
+  /** PHASE 6-IMPACT1: ID 指定でコライダーの有効／一時無効を切り替える（状態変化時のみ version 更新） */
+  public setColliderEnabled(id: string, enabled: boolean): boolean {
+    const col = this.colliders.get(id);
+    if (!col) return false;
+    const nextDisabled = !enabled;
+    if ((col.disabled === true) === nextDisabled) return false;
+    col.disabled = nextDisabled;
+    this.colliderVersion += 1;
+    return true;
   }
 
   /** コライダーを削除 */
@@ -411,9 +431,10 @@ export class CollisionWorld {
     return this.colliderVersion;
   }
 
-  /** PHASE 5-NPC2: 登録済みコライダーをゼロアロケーションで読み取り専用走査 */
+  /** PHASE 5-NPC2: 登録済みコライダーをゼロアロケーションで読み取り専用走査（一時無効化中はスキップ） */
   public forEachCollider(cb: (collider: ObbCollider) => void): void {
     for (const col of this.colliders.values()) {
+      if (col.disabled) continue;
       cb(col);
     }
   }
@@ -603,7 +624,7 @@ export class CollisionWorld {
       let movedThisIter = false;
 
       for (const col of this.colliders.values()) {
-        if (col.vehicleOnly) continue;
+        if (col.disabled || col.vehicleOnly) continue;
         // 垂直方向の重なり判定
         if (playerTop <= col.minY + 0.05 || y >= col.maxY - stepAllowance) {
           continue;
@@ -746,6 +767,7 @@ export class CollisionWorld {
         let spherePushZ = 0;
 
         for (const col of this.colliders.values()) {
+          if (col.disabled) continue;
           if (ignoreId && col.id === ignoreId) continue;
           if (col.maxY < 0.25) continue;
 
@@ -895,6 +917,7 @@ export class CollisionWorld {
       vehObb.cz = cz;
 
       for (const col of this.colliders.values()) {
+        if (col.disabled) continue;
         if (ignoreId && col.id === ignoreId) continue;
         if (col.maxY < 0.25) continue;
 
@@ -1001,7 +1024,7 @@ export class CollisionWorld {
     }
 
     for (const col of this.colliders.values()) {
-      if (col.vehicleOnly) continue;
+      if (col.disabled || col.vehicleOnly) continue;
       if (ignoreId && col.id === ignoreId) continue;
       if (col.maxY < 0.28) continue;
 
@@ -1052,7 +1075,7 @@ export class CollisionWorld {
 
     // 1. 登録済み OBB コライダー（建物・駐車車両・自販機等）との 3D スラブ交差判定
     for (const col of this.colliders.values()) {
-      if (col.vehicleOnly) continue;
+      if (col.disabled || col.vehicleOnly) continue;
       if (ignoreId && col.id === ignoreId) continue;
       if (col.maxY < minObstacleHeight) continue;
 
@@ -1169,6 +1192,7 @@ export class CollisionWorld {
     const midZ = originZ + dirZ * halfRange;
 
     for (const col of this.colliders.values()) {
+      if (col.disabled) continue;
       if (col.maxY < 0.25) continue;
       if (ignoreId && col.id === ignoreId) continue;
       if (ignoreId2 && col.id === ignoreId2) continue;

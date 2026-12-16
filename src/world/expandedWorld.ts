@@ -17,6 +17,7 @@ import {
   createPlazaParkMaterials,
   type FenceSegmentSpec,
 } from './plazaParkStructures';
+import type { PropImpactSystem } from './propImpactSystem';
 
 export interface ExpandedWorldHandle {
   group: THREE.Group;
@@ -104,6 +105,7 @@ export function buildExpandedWorld(
   pavementMaterial: THREE.MeshStandardMaterial,
   maxAnisotropy: number,
   sharedPbr?: SharedPbrTexturePack,
+  propImpactSystem?: PropImpactSystem,
 ): ExpandedWorldHandle {
   const root = new THREE.Group();
   root.name = 'ExpandedWorldRoot';
@@ -575,6 +577,7 @@ export function buildExpandedWorld(
     trackMat,
     trackTex,
     addCollider,
+    propImpactSystem,
   );
 
   // =========================================================================
@@ -631,6 +634,7 @@ export function buildExpandedWorld(
     lampHaloMat,
     trackGeo,
     addCollider,
+    propImpactSystem,
   );
 
   // =========================================================================

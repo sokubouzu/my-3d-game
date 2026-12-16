@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { PropImpactCategory } from '../world/propImpactMath';
 
 const MAX_SPARKS = 180;
 const MAX_SMOKE = 260;
@@ -858,6 +859,78 @@ export class VehicleDamageEffects {
         dirZ * speed + (Math.random() - 0.5) * 2.4,
         0.24 + Math.random() * 0.34,
         0.26 + Math.random() * 0.22,
+      );
+    }
+  }
+
+  /**
+   * PHASE 6-IMPACT1: 街具衝突・倒壊時の火花＆破片パーティクルを既存共有プールで放出する（+0 DC / +0 VRAM）。
+   */
+  public emitPropImpactEffects(
+    worldX: number,
+    worldY: number,
+    worldZ: number,
+    groundY: number,
+    dirX: number,
+    dirZ: number,
+    intensity01: number,
+    category: PropImpactCategory,
+  ): void {
+    const t = Math.max(0, Math.min(1, intensity01));
+    const isStoneOrPlastic = category === 'lantern' || category === 'bin';
+    const sparkCount = isStoneOrPlastic
+      ? Math.round(4 + t * 4)
+      : Math.round(8 + t * 12);
+
+    const dLen = Math.hypot(dirX, dirZ);
+    const nx = dLen > 1e-4 ? dirX / dLen : 0;
+    const nz = dLen > 1e-4 ? dirZ / dLen : 1;
+
+    for (let i = 0; i < sparkCount; i += 1) {
+      const spread = (Math.random() - 0.5) * 1.9;
+      const spd = 2.6 + Math.random() * (4.8 + t * 5.8);
+      const cosS = Math.cos(spread);
+      const sinS = Math.sin(spread);
+      const sx = nx * cosS - nz * sinS;
+      const sz = nx * sinS + nz * cosS;
+
+      this.spawnSpark(
+        worldX + (Math.random() - 0.5) * 0.22,
+        Math.max(groundY + 0.18, worldY + (Math.random() - 0.4) * 0.35),
+        worldZ + (Math.random() - 0.5) * 0.22,
+        sx * spd + (Math.random() - 0.5) * 1.8,
+        1.5 + Math.random() * (3.2 + t * 3.0),
+        sz * spd + (Math.random() - 0.5) * 1.8,
+        0.2 + Math.random() * 0.26,
+        0.2 + Math.random() * 0.16,
+      );
+    }
+
+    const shardCount = Math.round(4 + t * 5);
+    const spawnY = Math.max(groundY + 0.35, worldY);
+    for (let i = 0; i < shardCount; i += 1) {
+      const spread = (Math.random() - 0.5) * 1.8;
+      const spd = 3.2 + Math.random() * (4.6 + t * 5.4);
+      const cosS = Math.cos(spread);
+      const sinS = Math.sin(spread);
+      const sx = nx * cosS - nz * sinS;
+      const sz = nx * sinS + nz * cosS;
+
+      this.spawnDebris(
+        DEBRIS_KIND_SHARD,
+        worldX + (Math.random() - 0.5) * 0.35,
+        spawnY + Math.random() * 0.35,
+        worldZ + (Math.random() - 0.5) * 0.35,
+        groundY,
+        sx * spd + (Math.random() - 0.5) * 1.5,
+        2.4 + Math.random() * (3.0 + t * 2.5),
+        sz * spd + (Math.random() - 0.5) * 1.5,
+        0.18 + Math.random() * 0.22,
+        0.16 + Math.random() * 0.18,
+        0.2 + Math.random() * 0.24,
+        0.06,
+        0.34,
+        false,
       );
     }
   }
