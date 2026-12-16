@@ -34,10 +34,11 @@ export function DebugHud({ status }: DebugHudProps) {
 
       {expanded && (
         <div className="hud-details">
-          <div className="hud-title">my-3d-game (PHASE 6-IMPACT1)</div>
+          <div className="hud-title">my-3d-game (PHASE 6-TRAIN1a)</div>
           <div>
             API: {status.isWebGL2 ? 'WebGL2' : 'WebGL1'} | DPR:{' '}
-            {status.dpr.toFixed(2)} | Time: {status.timeOfDay.toUpperCase()} |
+            {status.dpr.toFixed(2)} | Area: {status.trainTransit.activeAreaLabel} |
+            Time: {status.timeOfDay.toUpperCase()} |
             Weather: {WEATHER_LABELS[status.weather].ja} ({status.weather.toUpperCase()}) | Audio:{' '}
             {status.audioMuted
               ? 'Muted'

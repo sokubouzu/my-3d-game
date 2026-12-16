@@ -56,6 +56,17 @@ import {
   type PlayerHomeHandle,
   type PlayerHomeUpdateResult,
 } from '../world/playerHomeBuilder';
+import {
+  CITY_TRAIN_STATION_SPEC,
+  buildTrainStationInstance,
+  disposeSharedTrainStationTemplate,
+  type TrainStationHandle,
+} from '../world/trainStationBuilder';
+import {
+  TAKESHIBA_ROOT_NAME,
+  createTakeshibaAreaController,
+  type TakeshibaAreaHandle,
+} from '../world/takeshibaAreaBuilder';
 import type { HomeSeatId } from '../world/playerHomeLifeConfig';
 import {
   loadGameSave,
@@ -159,6 +170,7 @@ import {
   StreetLifeSystem,
   TIME_ATTACK_RETRY_POSE,
   TimeAttackSystem,
+  TrainTransitSystem,
   VENDING_DRINK_PRICE_YEN,
   WalletSystem,
   findNearestSafeRoadPose,
@@ -177,8 +189,11 @@ import {
   type PlaygroundStatusSnapshot,
   type StreetLifeStatusSnapshot,
   type TimeAttackStatusSnapshot,
+  type TrainTransitStatusSnapshot,
   type WalletStatusSnapshot,
+  type WorldAreaId,
 } from '../gameplay';
+import type { PaymentPracticeCompletionPayload } from '../ui/paymentPractice';
 
 export type ControlMode = 'foot' | 'vehicle';
 
@@ -258,6 +273,8 @@ export interface EngineStatus {
   bank: BankStatusSnapshot;
   /** PHASE 5-KONBINI2: 北通りコンビニ レジ買い物・所持アイテム・ブースト状態 */
   konbiniShop: KonbiniShopStatusSnapshot;
+  /** PHASE 6-TRAIN1a: 駅券売機・電車乗車・竹芝エリア往復状態 */
+  trainTransit: TrainTransitStatusSnapshot;
 }
 
 export interface GameEngineHandle {
@@ -288,6 +305,14 @@ export interface GameEngineHandle {
   playPaymentPracticeSe: (kind: 'tap' | 'correct' | 'hint') => void;
   buyKonbiniItem: (itemId: string) => void;
   useKonbiniItem: (itemId: string) => void;
+  /** PHASE 6-TRAIN1a: 駅券売機＆電車乗車 API */
+  triggerTrainInteract: () => void;
+  closeTrainTicketModal: () => void;
+  purchaseTrainTicketDirect: () => void;
+  purchaseTrainTicketWithPractice: (
+    payload: PaymentPracticeCompletionPayload,
+  ) => void;
+  issueFreeReturnTrainTicket: () => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
   setTouchSprint: (active: boolean) => void;
@@ -415,11 +440,18 @@ export function startGameEngine(
     CITY_METRICS.worldHalfExtent,
     CITY_METRICS.worldBounds,
   );
+  // PHASE 6-TRAIN1a: 竹芝エリア遅延ロードコントローラ参照（アクティブエリアのみ衝突評価）
+  let takeshibaArea: TakeshibaAreaHandle | null = null;
+  let activeWorldArea: WorldAreaId = 'city';
+  const getActiveCollisionWorld = (): CollisionWorld =>
+    activeWorldArea === 'takeshiba' && takeshibaArea
+      ? takeshibaArea.collisionWorld
+      : collisionWorld;
 
   // 2-C: 徒歩・運転共通のカメラ遮蔽回避レイキャストを接続
   tpsCamera.setOcclusionRaycast(
     (ox, oy, oz, dx, dy, dz, maxDistance, ignoreId) =>
-      collisionWorld.raycastCameraOcclusion(
+      getActiveCollisionWorld().raycastCameraOcclusion(
         ox,
         oy,
         oz,
@@ -578,6 +610,15 @@ export function startGameEngine(
   );
   homeGarageSystem.setInventoryProvider(() =>
     konbiniShopSystem.exportSaveRecord(),
+  );
+  // 6-TRAIN1a: 駅券売機・切符所持・竹芝エリア往復トランジション管理（旧セーブ欠損時は安全に初期値）
+  const trainTransitSystem = new TrainTransitSystem(
+    homeGarageSystem.hasInitialSave()
+      ? homeGarageSystem.getInitialSavedTrainTransit()
+      : undefined,
+  );
+  homeGarageSystem.setTrainTransitProvider(() =>
+    trainTransitSystem.exportSaveRecord(),
   );
   // 5-LOOP1: 統合ミッション（配達・バス運行・タイムアタック報酬連携）＆アンロック／カスタムペイント／シティランク
   const savedProgression = homeGarageSystem.getInitialSavedProgression();
@@ -1065,6 +1106,7 @@ export function startGameEngine(
       ),
       bank: bankSystem.getStatusSnapshot(),
       konbiniShop: konbiniShopSystem.getStatusSnapshot(),
+      trainTransit: trainTransitSystem.getStatus(),
     });
   };
 
@@ -1399,6 +1441,191 @@ export function startGameEngine(
       },
     },
   );
+
+  // PHASE 6-TRAIN1a: 既存市街地の中央駅（竹芝線ホーム・南外周道路外側歩道直結）＆遅延ロード竹芝エリアコントローラ
+  const cityTrainStation: TrainStationHandle = buildTrainStationInstance(
+    scene,
+    collisionWorld,
+    CITY_TRAIN_STATION_SPEC,
+    maxAnisotropy,
+    {
+      sharedPbr,
+      onReady: () => {
+        emitStatus();
+      },
+    },
+  );
+  cityTrainStation.setNightFactor(timeOfDayController.getNightFactor());
+
+  // 竹芝エリアは起動時には takeshiba_district_lite.glb を一切読み込まず、初回乗車時に遅延ロードする
+  takeshibaArea = createTakeshibaAreaController(scene, maxAnisotropy, {
+    sharedPbr,
+  });
+
+  // エリア切替時の共有常駐オブジェクト判定（空・天候・太陽・照明・プレイヤー・竹芝ルート）
+  const SHARED_SCENE_OBJECT_NAMES = new Set<string>([
+    'TimeOfDaySkyDome',
+    'TimeOfDaySunGlow',
+    'WeatherRainParticles',
+    'PlayerWetDripParticles',
+    TAKESHIBA_ROOT_NAME,
+  ]);
+  const savedCityObjectVisibility = new WeakMap<THREE.Object3D, boolean>();
+  const hiddenCityObjects: THREE.Object3D[] = [];
+
+  const isSharedAcrossAreas = (obj: THREE.Object3D): boolean => {
+    if (
+      obj === hemiLight ||
+      obj === dirLight ||
+      obj === dirLight.target ||
+      obj === playerHeadlightSpot ||
+      obj === playerHeadlightSpot.target ||
+      (loadedPlayer !== null && obj === loadedPlayer.root) ||
+      (takeshibaArea !== null && obj === takeshibaArea.root)
+    ) {
+      return true;
+    }
+    return SHARED_SCENE_OBJECT_NAMES.has(obj.name);
+  };
+
+  const enforceTakeshibaCityHidden = (): void => {
+    const children = scene.children;
+    for (let i = 0; i < children.length; i += 1) {
+      const child = children[i];
+      if (isSharedAcrossAreas(child)) continue;
+      if (!savedCityObjectVisibility.has(child)) {
+        savedCityObjectVisibility.set(child, child.visible);
+        hiddenCityObjects.push(child);
+      }
+      if (child.visible) {
+        child.visible = false;
+      }
+    }
+  };
+
+  const applyActiveAreaVisibility = (targetArea: WorldAreaId): void => {
+    activeWorldArea = targetArea;
+    if (targetArea === 'takeshiba') {
+      enforceTakeshibaCityHidden();
+      takeshibaArea?.setActive(true);
+      takeshibaArea?.setNightFactor(timeOfDayController?.getNightFactor() ?? 0);
+    } else {
+      takeshibaArea?.setActive(false);
+      for (let i = 0; i < hiddenCityObjects.length; i += 1) {
+        const obj = hiddenCityObjects[i];
+        const prev = savedCityObjectVisibility.get(obj);
+        if (prev !== undefined) {
+          obj.visible = prev;
+          savedCityObjectVisibility.delete(obj);
+        }
+      }
+      hiddenCityObjects.length = 0;
+    }
+  };
+
+  const performTrainAreaSwitch = (
+    targetArea: WorldAreaId,
+    teleportToStation = true,
+  ): void => {
+    applyActiveAreaVisibility(targetArea);
+    tpsCamera.setIndoorConstraint(false);
+    // エリア切替時に都市固有の進行中環境音を即時ミュート
+    if (targetArea === 'takeshiba') {
+      soundManager.updateFountainAudio(999);
+      soundManager.updateHomeWaterAudio(0, 0);
+      soundManager.updatePoliceSiren(0.016, false, 999, 0, 0, 0);
+      playerHeadlightSpot.intensity = 0;
+    }
+    if (teleportToStation && playerController) {
+      const spawnPose =
+        targetArea === 'takeshiba' && takeshibaArea
+          ? takeshibaArea.getArrivalSpawnPose()
+          : cityTrainStation.arrivalSpawnPose;
+      playerController.teleportTo(
+        spawnPose.x,
+        spawnPose.y,
+        spawnPose.z,
+        spawnPose.yaw,
+      );
+      playerController.setVisible(true);
+      playerController.getPosition(playerPos);
+      focusPos.copy(playerPos);
+      tpsCamera.snapToTarget(playerPos, spawnPose.yaw, spawnPose.y);
+    }
+    inputManager.clearAllInputs();
+    emitStatus();
+  };
+
+  const executeTrainInteractAction = (): boolean => {
+    if (
+      appScreenMode !== 'playing' ||
+      controlMode !== 'foot' ||
+      !playerController ||
+      arrestCinematic?.isActive() ||
+      trainTransitSystem.isInTransit() ||
+      homeGarageSystem.isModalOpen() ||
+      homeGarageSystem.isRestFadeActive() ||
+      homeGarageSystem.isSittingOnHomeSeat() ||
+      homeGarageSystem.isShowerActive() ||
+      missionLoopSystem.isModalOpen() ||
+      bankSystem.isModalOpen() ||
+      konbiniShopSystem.isModalOpen() ||
+      npcDialogueSession.isActive() ||
+      playgroundPlaySystem.isPlaying() ||
+      streetLifeSystem.isSittingOnBench()
+    ) {
+      return false;
+    }
+    const kind = trainTransitSystem.getNearbyKind();
+    if (kind === 'ticket_machine') {
+      if (trainTransitSystem.openTicketModal()) {
+        inputManager.clearAllInputs();
+        soundManager.playAtmBeep('tap');
+        return true;
+      }
+      return false;
+    }
+    if (kind === 'train_boarding') {
+      if ((policeSystem?.getWantedLevel() ?? 0) > 0) {
+        trainTransitSystem.showToast(
+          '🚨 手配中は電車に乗車できません',
+          '警察の追跡を振り切ってから駅へお越しください',
+          'warn',
+          3200,
+        );
+        return true;
+      }
+      if (timeAttackSystem.isRunning() || missionLoopSystem.isActive()) {
+        trainTransitSystem.showToast(
+          '進行中のミッション・タイムアタックを完了または中断してから乗車してください',
+          null,
+          'warn',
+          3200,
+        );
+        return true;
+      }
+      const isGoingToTakeshiba = trainTransitSystem.getActiveArea() === 'city';
+      const res = trainTransitSystem.beginBoardingTransit(
+        isGoingToTakeshiba && takeshibaArea
+          ? () => takeshibaArea!.ensureLoaded()
+          : undefined,
+      );
+      if (res.started) {
+        inputManager.clearAllInputs();
+        soundManager.updateFootsteps(0, false, 0, false);
+        soundManager.playTrainDeparture();
+        homeGarageSystem.saveProgressionImmediate(
+          timeOfDayController?.getMode() ?? 'day',
+          weatherController?.getMode() ?? 'sunny',
+          coinSystem.getStatus().totalCollected,
+        );
+      } else {
+        soundManager.playAtmBeep('error');
+      }
+      return true;
+    }
+    return false;
+  };
 
   // 2-A / 2-B / 2-C / 5-HOME1: 運転可能な全車両をロード＆保存済みガレージ展示/格納状態を重複ゼロで復元
   for (const vehicleConfig of DRIVABLE_VEHICLES) {
@@ -2152,14 +2379,20 @@ export function startGameEngine(
       playerOutfitAccessories = new PlayerOutfitAccessoriesController(playerModel);
       applyPlayerOutfitVisual(homeGarageSystem.getSelectedOutfitId());
       playerController = new PlayerController(playerModel, {
-        getGroundHeight: (x, z, currentY) =>
-          currentY !== undefined
-            ? collisionWorld.getGroundHeightAtY(x, z, currentY)
-            : collisionWorld.getGroundHeight(x, z),
-        worldHalfExtent: collisionWorld.worldHalfExtent,
-        worldBounds: collisionWorld.worldBounds,
+        getGroundHeight: (x, z, currentY) => {
+          const cw = getActiveCollisionWorld();
+          return currentY !== undefined
+            ? cw.getGroundHeightAtY(x, z, currentY)
+            : cw.getGroundHeight(x, z);
+        },
+        get worldHalfExtent() {
+          return getActiveCollisionWorld().worldHalfExtent;
+        },
+        get worldBounds() {
+          return getActiveCollisionWorld().worldBounds;
+        },
         resolveHorizontalCollision: (x, y, z, radius, playerHeight) =>
-          collisionWorld.resolveHorizontalCollision(
+          getActiveCollisionWorld().resolveHorizontalCollision(
             x,
             y,
             z,
@@ -2399,7 +2632,9 @@ export function startGameEngine(
       missionLoopSystem.isModalOpen() ||
       bankSystem.isModalOpen() ||
       konbiniShopSystem.isModalOpen() ||
-      npcDialogueSession.isActive();
+      npcDialogueSession.isActive() ||
+      trainTransitSystem.isTicketModalOpen() ||
+      trainTransitSystem.isInTransit();
     if (isHomeUiBlocking) {
       input.moveX = 0;
       input.moveY = 0;
@@ -2422,6 +2657,81 @@ export function startGameEngine(
     tpsCamera.applyLookDelta(input.lookDeltaX, input.lookDeltaY);
     tpsCamera.applyZoomDelta(input.zoomDelta);
 
+    if (activeWorldArea === 'takeshiba') {
+      // PHASE 6-TRAIN1a: 竹芝エリア滞在中は既存市街地のNPC・車両・街具更新を全停止し60FPSを維持
+      enforceTakeshibaCityHidden();
+      if (input.interactPressed && playerController) {
+        if (executeTrainInteractAction()) {
+          modeOrPromptChanged = true;
+        }
+      }
+      if (playerController) {
+        playerController.setSpeedMultiplier(
+          Math.max(
+            streetLifeSystem.getPlayerSpeedMultiplier(),
+            konbiniShopSystem.getPlayerSpeedMultiplier(),
+            homeGarageSystem.getPlayerSpeedMultiplier(),
+          ),
+        );
+        playerController.update(dt, input, tpsCamera.getYaw());
+        playerController.getPosition(playerPos);
+      }
+      focusPos.copy(playerPos);
+      const activeCw = getActiveCollisionWorld();
+      const groundY = activeCw.getGroundHeightAtY(
+        playerPos.x,
+        playerPos.z,
+        playerPos.y,
+      );
+      tpsCamera.update(dt, playerPos, groundY);
+      if (canEnterVehicle || canExitVehicle || nearbyVehicle !== null) {
+        canEnterVehicle = false;
+        canExitVehicle = false;
+        nearbyVehicle = null;
+        modeOrPromptChanged = true;
+      }
+      vehicleAudioFrame.isDriving = false;
+      vehicleAudioFrame.speedKmh = 0;
+      vehicleAudioFrame.throttle = 0;
+      vehicleAudioFrame.brake = 0;
+      vehicleAudioFrame.handbrake = false;
+      vehicleAudioFrame.isReversing = false;
+      soundManager.updateVehicleAudio(vehicleAudioFrame);
+      if (playerController) {
+        const landingSpeed = playerController.consumeLandingSpeed();
+        if (landingSpeed > 0) {
+          soundManager.playLanding(landingSpeed);
+        }
+        const footSpeed = playerController.getHorizontalSpeed();
+        const isRunningNow = playerController.getLocomotionState() === 'run';
+        soundManager.updateFootsteps(
+          dt,
+          playerController.getIsGrounded(),
+          footSpeed,
+          isRunningNow,
+          false,
+          false,
+        );
+      }
+      if (
+        trainTransitSystem.update(
+          dt,
+          now,
+          controlMode === 'foot' && playerController !== null && !isHomeUiBlocking,
+          playerPos.x,
+          playerPos.y,
+          playerPos.z,
+          takeshibaArea?.getTicketMachinePos() ?? null,
+          takeshibaArea?.getBoardingPos() ?? null,
+          {
+            onPerformAreaSwitch: (target) => performTrainAreaSwitch(target, true),
+            onPlayArrivalChime: () => soundManager.playTrainArrival(),
+          },
+        )
+      ) {
+        modeOrPromptChanged = true;
+      }
+    } else {
     // 5-F3c-2: 降車後のブランコ・スプリング木馬は常に自然な減衰振動で静止状態へ戻す
     playgroundPlaySystem.updatePassiveDamping(dt);
 
@@ -2497,12 +2807,16 @@ export function startGameEngine(
       streetInputConsumed = true;
     }
 
-    // 2-B3 / 2-C / 5-F1 / 5-F3c-2 / 5-HOME1 / 5-NPC3a / HOME-05 / 07B / 12: 徒歩 <-> 運転の乗降・自宅・遊具・街歩き・NPC会話インタラクト（E/F キーまたはタッチボタン）
+    // 2-B3 / 2-C / 5-F1 / 5-F3c-2 / 5-HOME1 / 5-NPC3a / HOME-05 / 07B / 12 / 6-TRAIN1a: 徒歩 <-> 運転の乗降・駅・自宅・遊具・街歩き・NPC会話インタラクト（E/F キーまたはタッチボタン）
     if (input.interactPressed && playerController && !streetInputConsumed) {
       if (controlMode === 'foot') {
         const nearest = findNearestEnterableVehicle(playerPos);
         const homePrompt = homeGarageSystem.getPromptKind();
-        if (
+        if (!nearest && trainTransitSystem.getNearbyKind() !== 'none') {
+          if (executeTrainInteractAction()) {
+            modeOrPromptChanged = true;
+          }
+        } else if (
           homePrompt !== 'none' &&
           homePrompt !== 'garage_store' &&
           (homePrompt !== 'garage_manage' || !nearest)
@@ -3673,24 +3987,58 @@ export function startGameEngine(
     } else if (missionTick.stateChanged) {
       modeOrPromptChanged = true;
     }
+
+    // 6-TRAIN1a: 中央駅（竹芝線）券売機・乗車口近接判定＆トランジション進行
+    if (
+      trainTransitSystem.update(
+        dt,
+        now,
+        isOnFootNow &&
+          !isHomeUiBlocking &&
+          !streetLifeSystem.isSittingOnBench() &&
+          !isHomeLifeBusyNow,
+        playerPos.x,
+        playerPos.y,
+        playerPos.z,
+        cityTrainStation.ticketMachinePos,
+        cityTrainStation.boardingPos,
+        {
+          onPerformAreaSwitch: (target) => performTrainAreaSwitch(target, true),
+          onPlayArrivalChime: () => soundManager.playTrainArrival(),
+        },
+      )
+    ) {
+      modeOrPromptChanged = true;
+    }
+    } // end if (activeWorldArea === 'takeshiba') else
     } // end if (!isArrestCinematicActive)
 
-    // 5-F1: さくら中央公園の噴水（水面波紋UVスクロール・水流・しぶきパーティクル）および距離減衰水音を毎フレーム更新
+    // 5-F1: さくら中央公園の噴水（水面波紋UVスクロール・水流・しぶきパーティクル）および距離減衰水音（市街地滞在時のみ更新）
     const fountainRainAmount = weatherController?.getRainAmount() ?? 0;
-    expandedWorld.update(dt, fountainRainAmount);
-    const fountainCenter = expandedWorld.getFountainCenter();
-    const fountainDist = Math.hypot(
-      focusPos.x - fountainCenter.x,
-      focusPos.z - fountainCenter.z,
-    );
-    soundManager.updateFountainAudio(fountainDist);
-    // 5-F2: 時間帯連動の環境音（昼:小鳥 / 夕方:カラス「カー、カー」 / 夜:虫の声）
-    soundManager.updateAmbientWildlife(
-      dt,
-      timeOfDayController?.getMode() ?? 'day',
-      fountainRainAmount,
-      fountainDist < 42,
-    );
+    if (activeWorldArea === 'city') {
+      expandedWorld.update(dt, fountainRainAmount);
+      const fountainCenter = expandedWorld.getFountainCenter();
+      const fountainDist = Math.hypot(
+        focusPos.x - fountainCenter.x,
+        focusPos.z - fountainCenter.z,
+      );
+      soundManager.updateFountainAudio(fountainDist);
+      // 5-F2: 時間帯連動の環境音（昼:小鳥 / 夕方:カラス「カー、カー」 / 夜:虫の声）
+      soundManager.updateAmbientWildlife(
+        dt,
+        timeOfDayController?.getMode() ?? 'day',
+        fountainRainAmount,
+        fountainDist < 42,
+      );
+    } else {
+      soundManager.updateFountainAudio(999);
+      soundManager.updateAmbientWildlife(
+        dt,
+        timeOfDayController?.getMode() ?? 'day',
+        fountainRainAmount,
+        false,
+      );
+    }
 
     // 3-G / 5-A: 天候・時間帯トランジション・雨粒・濡れた路面・街灯・信号・建物窓・車両ライト更新
     if (timeOfDayController) {
@@ -3706,14 +4054,18 @@ export function startGameEngine(
       const sunsetFactor =
         timeOfDayController.getMode() === 'sunset' ? Math.max(0, 1 - nightFactor) : 0;
 
-      // 5-F3a: 地面の水たまり（広がり・乾燥・鏡面反射・GPU雨粒波紋・水しぶき更新）
-      rainPuddles.update(dt, currentRainAmount, nightFactor, sunsetFactor);
+      // 5-F3a: 地面の水たまり（市街地滞在時のみ更新）
+      if (activeWorldArea === 'city') {
+        rainPuddles.update(dt, currentRainAmount, nightFactor, sunsetFactor);
+      }
       const isClosedCar =
+        activeWorldArea === 'city' &&
         !isTitleMode &&
         controlMode === 'vehicle' &&
         activeVehicle !== null &&
         !isTwoWheeledVehicle(activeVehicle.getType());
       const isShelteredIndoorAudio =
+        activeWorldArea === 'city' &&
         !isTitleMode &&
         !isArrestCinematicActive &&
         (isClosedCar ||
@@ -3739,33 +4091,38 @@ export function startGameEngine(
         );
       }
 
-      streetLights.setNightFactor(nightFactor);
-      streetLights.updateNearestLights(focusPos.x, focusPos.z);
-      trafficLights.setNightFactor(nightFactor);
-      cityBuilder.setNightFactor(nightFactor);
-      expandedWorld.setNightFactor(nightFactor);
-      japaneseProps.setNightFactor(nightFactor);
-      cityLotExteriors.setNightFactor(nightFactor);
-      japaneseLandmarks.setNightFactor(nightFactor);
-      playerHome.setNightFactor(nightFactor);
-      timeOfDayController.getFogColor(fujiFogScratch);
-      japaneseLandmarks.updateAtmosphere(
-        fujiFogScratch,
-        nightFactor,
-        weatherController?.getLightingModifier() ?? null,
-      );
-      groundDetails?.setLightingState(
-        nightFactor,
-        currentRainAmount,
-      );
-      g2Enhancements.setNightFactor(nightFactor);
-      westNewTown.setNightFactor(nightFactor);
-      eastJapanStreet.setNightFactor(nightFactor);
-      coinSystem.setNightFactor(nightFactor);
-      trafficManager.setLightsIntensity(headlightFactor);
-      policeSystem?.setLightingFactors(nightFactor, headlightFactor);
-      for (let i = 0; i < vehicleControllers.length; i += 1) {
-        vehicleControllers[i].setLightsIntensity(headlightFactor);
+      if (activeWorldArea === 'city') {
+        streetLights.setNightFactor(nightFactor);
+        streetLights.updateNearestLights(focusPos.x, focusPos.z);
+        trafficLights.setNightFactor(nightFactor);
+        cityBuilder.setNightFactor(nightFactor);
+        expandedWorld.setNightFactor(nightFactor);
+        japaneseProps.setNightFactor(nightFactor);
+        cityLotExteriors.setNightFactor(nightFactor);
+        japaneseLandmarks.setNightFactor(nightFactor);
+        playerHome.setNightFactor(nightFactor);
+        cityTrainStation.setNightFactor(nightFactor);
+        timeOfDayController.getFogColor(fujiFogScratch);
+        japaneseLandmarks.updateAtmosphere(
+          fujiFogScratch,
+          nightFactor,
+          weatherController?.getLightingModifier() ?? null,
+        );
+        groundDetails?.setLightingState(
+          nightFactor,
+          currentRainAmount,
+        );
+        g2Enhancements.setNightFactor(nightFactor);
+        westNewTown.setNightFactor(nightFactor);
+        eastJapanStreet.setNightFactor(nightFactor);
+        coinSystem.setNightFactor(nightFactor);
+        trafficManager.setLightsIntensity(headlightFactor);
+        policeSystem?.setLightingFactors(nightFactor, headlightFactor);
+        for (let i = 0; i < vehicleControllers.length; i += 1) {
+          vehicleControllers[i].setLightsIntensity(headlightFactor);
+        }
+      } else {
+        takeshibaArea?.setNightFactor(nightFactor);
       }
 
       if (
@@ -3958,6 +4315,10 @@ export function startGameEngine(
       walletSystem.resetToInitial();
       bankSystem.resetToInitial();
       konbiniShopSystem.resetToInitial();
+      trainTransitSystem.resetToInitial(true);
+      if (activeWorldArea !== 'city') {
+        applyActiveAreaVisibility('city');
+      }
       timeAttackSystem.resetSavedRecords();
       missionLoopSystem.resetProgression(walletSystem.getBalance());
       applySelectedPaintToAllPersonalVehicles();
@@ -3975,6 +4336,7 @@ export function startGameEngine(
       bankSystem.setCanUseAtm(false);
       konbiniShopSystem.closeModal();
       konbiniShopSystem.setCanOpenShop(false);
+      trainTransitSystem.closeTicketModal();
       if (playgroundPlaySystem.isPlaying()) {
         playgroundPlaySystem.forceExit(playerController, collisionWorld);
       }
@@ -4036,6 +4398,7 @@ export function startGameEngine(
     },
     openPauseMenu: () => {
       if (arrestCinematic?.isActive()) return;
+      if (trainTransitSystem.isInTransit()) return;
       if (appScreenMode !== 'playing') return;
       closeNpcDialogueInternal(false);
       homeGarageSystem.closeModal();
@@ -4044,6 +4407,7 @@ export function startGameEngine(
       missionLoopSystem.closeModal();
       bankSystem.closeModal();
       konbiniShopSystem.closeModal();
+      trainTransitSystem.closeTicketModal();
       appScreenMode = transitionAppScreenMode(appScreenMode, 'open_pause');
       inputManager.clearAllInputs();
       soundManager.setMenuAudioMode('paused');
@@ -4072,6 +4436,10 @@ export function startGameEngine(
       bankSystem.closeModal();
       bankSystem.setCanUseAtm(false);
       konbiniShopSystem.clearTransientSessionState();
+      trainTransitSystem.resetToInitial(false);
+      if (activeWorldArea !== 'city') {
+        performTrainAreaSwitch('city', true);
+      }
       japaneseLandmarks.resetKonbiniNorthState(konbiniNorthScratch);
       tpsCamera.setIndoorConstraint(false);
       appScreenMode = transitionAppScreenMode(appScreenMode, 'return_to_title');
@@ -4304,6 +4672,59 @@ export function startGameEngine(
       }
       emitStatus();
     },
+    triggerTrainInteract: () => {
+      if (executeTrainInteractAction()) {
+        emitStatus();
+      }
+    },
+    closeTrainTicketModal: () => {
+      if (trainTransitSystem.closeTicketModal()) {
+        inputManager.clearAllInputs();
+        soundManager.playAtmBeep('tap');
+        emitStatus();
+      }
+    },
+    purchaseTrainTicketDirect: () => {
+      if (!trainTransitSystem.isTicketModalOpen()) return;
+      const res = trainTransitSystem.purchaseTicket(walletSystem);
+      if (res.ok) {
+        soundManager.playTrainTicketIssue();
+        homeGarageSystem.saveProgressionImmediate(
+          timeOfDayController?.getMode() ?? 'day',
+          weatherController?.getMode() ?? 'sunny',
+          coinSystem.getStatus().totalCollected,
+        );
+        refreshTitleSaveSummary();
+      } else {
+        soundManager.playAtmBeep('error');
+      }
+      emitStatus();
+    },
+    purchaseTrainTicketWithPractice: (
+      payload: PaymentPracticeCompletionPayload,
+    ) => {
+      if (!trainTransitSystem.isTicketModalOpen()) return;
+      const res = trainTransitSystem.purchaseTicket(walletSystem, payload);
+      if (res.ok) {
+        soundManager.playTrainTicketIssue();
+        homeGarageSystem.saveProgressionImmediate(
+          timeOfDayController?.getMode() ?? 'day',
+          weatherController?.getMode() ?? 'sunny',
+          coinSystem.getStatus().totalCollected,
+        );
+        refreshTitleSaveSummary();
+      } else {
+        soundManager.playAtmBeep('error');
+      }
+      emitStatus();
+    },
+    issueFreeReturnTrainTicket: () => {
+      if (!trainTransitSystem.isTicketModalOpen()) return;
+      if (trainTransitSystem.issueEmergencyReturnPass(walletSystem)) {
+        soundManager.playTrainTicketIssue();
+        emitStatus();
+      }
+    },
     triggerNpcTalk: () => {
       if (startNpcDialogueWithNearby()) {
         emitStatus();
@@ -4442,6 +4863,10 @@ export function startGameEngine(
       walletSystem.resetToInitial();
       bankSystem.resetToInitial();
       konbiniShopSystem.resetToInitial();
+      trainTransitSystem.resetToInitial(true);
+      if (activeWorldArea !== 'city') {
+        applyActiveAreaVisibility('city');
+      }
       timeAttackSystem.resetSavedRecords();
       missionLoopSystem.resetProgression(walletSystem.getBalance());
       npcDialogueSession.resetHistory();
@@ -4476,6 +4901,11 @@ export function startGameEngine(
     },
     teleportToHome: () => {
       if (arrestCinematic?.isActive()) return;
+      if (trainTransitSystem.isInTransit()) return;
+      if (activeWorldArea !== 'city') {
+        trainTransitSystem.resetToInitial(false);
+        applyActiveAreaVisibility('city');
+      }
       if ((policeSystem?.getWantedLevel() ?? 0) > 0) {
         homeGarageSystem.showToast(
           '🚨 警察追跡中は自宅ワープを使用できません',
@@ -4730,6 +5160,30 @@ export function startGameEngine(
       }
     },
     getMinimapSnapshot: (out: MinimapSnapshot) => {
+      out.activeArea = activeWorldArea;
+      out.cityStationRect = cityTrainStation.minimapRect;
+      out.takeshibaStationRect = takeshibaArea?.getStationMinimapRect() ?? null;
+      out.takeshibaBuildings = takeshibaArea?.getBuildingRects() ?? [];
+
+      if (activeWorldArea === 'takeshiba') {
+        out.playerX = playerPos.x;
+        out.playerZ = playerPos.z;
+        out.playerYaw = playerController ? playerController.getYaw() : 0;
+        out.cameraYaw = tpsCamera.getYaw();
+        out.isDriving = false;
+        out.drivableCount = 0;
+        out.trafficCount = 0;
+        out.policeCount = 0;
+        out.wantedLevel = 0;
+        out.coinCount = 0;
+        out.timeAttackActive = false;
+        out.targetGate.active = false;
+        out.missionTarget.active = false;
+        out.scenicSpotCount = 0;
+        out.dogCount = 0;
+        return;
+      }
+
       if (controlMode === 'vehicle' && activeVehicle) {
         activeVehicle.getPosition(minimapPosScratch);
         out.playerX = minimapPosScratch.x;
@@ -4882,6 +5336,10 @@ export function startGameEngine(
       nearbyVehicle = null;
 
       playgroundPlaySystem.dispose();
+      takeshibaArea?.dispose();
+      takeshibaArea = null;
+      cityTrainStation.dispose();
+      disposeSharedTrainStationTemplate();
       eastJapanStreet.dispose();
       westNewTown.dispose();
       g2bGrass.dispose();

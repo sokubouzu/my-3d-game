@@ -929,12 +929,14 @@ function buildGuardrailLayout(swY: number): GuardrailRun[] {
   const outerOffset = halfW + 0.55; // 8.55 (外側直線 ±142.55m, 外側カーブ r = 50.55m)
   const innerOffset = -(halfW + 0.55); // -8.55 (内側カーブ r = 33.45m)
 
-  // 外周直線4辺（西外側は新都心接続道路開口、東外側は日本商店街接続道路開口 z∈[-16, +16] を開放して2分割）
+  // 外周直線4辺（西外側は新都心接続道路開口、東外側は日本商店街接続道路開口 z∈[-16, +16]、
+  // PHASE 6-TRAIN1a: 南外側は中央駅ホーム正面アプローチ x∈[-16, +16] を開放して2分割）
   const straightHalf = ringSpan - cornerR; // 92
   const outEdge = ringSpan + outerOffset; // 142.55
   runs.push(
     { id: 'gr_ring_out_n', x0: -straightHalf, z0: -outEdge, x1: straightHalf, z1: -outEdge, baseY: 0, hasReflector: true },
-    { id: 'gr_ring_out_s', x0: -straightHalf, z0: outEdge, x1: straightHalf, z1: outEdge, baseY: 0, hasReflector: true },
+    { id: 'gr_ring_out_s1', x0: -straightHalf, z0: outEdge, x1: -16, z1: outEdge, baseY: 0, hasReflector: true },
+    { id: 'gr_ring_out_s2', x0: 16, z0: outEdge, x1: straightHalf, z1: outEdge, baseY: 0, hasReflector: true },
     { id: 'gr_ring_out_w1', x0: -outEdge, z0: -straightHalf, x1: -outEdge, z1: -16, baseY: 0, hasReflector: true },
     { id: 'gr_ring_out_w2', x0: -outEdge, z0: 16, x1: -outEdge, z1: straightHalf, baseY: 0, hasReflector: true },
     { id: 'gr_ring_out_e1', x0: outEdge, z0: -straightHalf, x1: outEdge, z1: -16, baseY: 0, hasReflector: true },
@@ -1502,7 +1504,10 @@ function buildTreeLayout(swY: number): VegetationTreePlacement[] {
     0.55; // 145.45 (外側歩道 142..146m の外縁)
   for (const coord of [-84, -56, -28, 28, 56, 84]) {
     pushTree(coord, -outerVerge, 0, 1.05 + (idx % 3) * 0.09, true, 'zelkova');
-    pushTree(coord, outerVerge, 0, 1.05 + (idx % 3) * 0.09, true, 'zelkova');
+    // PHASE 6-TRAIN1a: 南側中央駅（X∈[-18, +44], Z∈[146, 174]）前面の街路樹(x=-28, +28)は駅舎干渉防止のため除外
+    if (coord !== -28 && coord !== 28) {
+      pushTree(coord, outerVerge, 0, 1.05 + (idx % 3) * 0.09, true, 'zelkova');
+    }
     pushTree(-outerVerge, coord, 0, 1.05 + (idx % 3) * 0.09, true, 'zelkova');
     pushTree(outerVerge, coord, 0, 1.05 + (idx % 3) * 0.09, true, 'zelkova');
   }

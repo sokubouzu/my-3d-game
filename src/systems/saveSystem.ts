@@ -77,6 +77,13 @@ export interface KonbiniInventorySaveRecord {
   items: Record<string, number>;
 }
 
+/** PHASE 6-TRAIN1a: 後方互換の電車きっぷ＆竹芝エリア訪問セーブレコード */
+export interface TrainTransitSaveRecord {
+  toTakeshibaTickets: number;
+  toCityTickets: number;
+  hasVisitedTakeshiba?: boolean;
+}
+
 export interface GameSaveDataV1 {
   version: typeof GAME_SAVE_VERSION;
   updatedAtIso: string;
@@ -102,6 +109,8 @@ export interface GameSaveDataV1 {
   paymentPracticeEnabled?: boolean;
   /** HOME-12: 後方互換のプレイヤー服装スタイルID */
   playerOutfitId?: PlayerOutfitId;
+  /** PHASE 6-TRAIN1a: 後方互換の電車切符所持数＆竹芝訪問履歴 */
+  trainTransit?: TrainTransitSaveRecord;
 }
 
 const VALID_TIME_MODES = new Set<string>(['morning', 'day', 'sunset', 'night']);
@@ -562,6 +571,20 @@ export function sanitizeSaveData(
     obj.playerOutfitId !== undefined
       ? sanitizePlayerOutfitId(obj.playerOutfitId)
       : undefined;
+  let trainTransit: TrainTransitSaveRecord | undefined;
+  if (obj.trainTransit && typeof obj.trainTransit === 'object') {
+    const tt = obj.trainTransit as Record<string, unknown>;
+    trainTransit = {
+      toTakeshibaTickets: Math.min(
+        9,
+        sanitizeNonNegativeInt(tt.toTakeshibaTickets, 0),
+      ),
+      toCityTickets: Math.min(9, sanitizeNonNegativeInt(tt.toCityTickets, 0)),
+      ...(typeof tt.hasVisitedTakeshiba === 'boolean'
+        ? { hasVisitedTakeshiba: tt.hasVisitedTakeshiba }
+        : {}),
+    };
+  }
 
   return {
     version: GAME_SAVE_VERSION,
@@ -580,6 +603,7 @@ export function sanitizeSaveData(
     inventory,
     ...(paymentPracticeEnabled !== undefined ? { paymentPracticeEnabled } : {}),
     ...(playerOutfitId !== undefined ? { playerOutfitId } : {}),
+    ...(trainTransit !== undefined ? { trainTransit } : {}),
   };
 }
 

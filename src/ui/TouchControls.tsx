@@ -15,6 +15,7 @@ import {
   type KonbiniShopStatusSnapshot,
   type PlaygroundStatusSnapshot,
   type StreetLifeStatusSnapshot,
+  type TrainTransitStatusSnapshot,
 } from '../gameplay';
 import type { NpcDialogueStatusSnapshot } from '../data/npcDialogues';
 import {
@@ -69,6 +70,9 @@ export interface TouchControlsProps {
   konbiniShop: KonbiniShopStatusSnapshot;
   onKonbiniShelfInteract: () => void;
   onKonbiniShopInteract: () => void;
+  /** 6-TRAIN1a: 駅券売機＆電車乗車ポイント近接状態 */
+  trainTransit: TrainTransitStatusSnapshot;
+  onTrainInteract: () => void;
   onHorn: () => void;
 }
 
@@ -138,6 +142,8 @@ export function TouchControls({
   konbiniShop,
   onKonbiniShelfInteract,
   onKonbiniShopInteract,
+  trainTransit,
+  onTrainInteract,
   onHorn,
 }: TouchControlsProps) {
   // タッチ対応端末フラグ（常に UI を保持し、マウス/キーボード入力で絶対に非表示にしない）
@@ -640,6 +646,15 @@ export function TouchControls({
     onKonbiniShopInteract();
   };
 
+  const handleTrainInteractDown = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => {
+    if (controlMode !== 'foot') return;
+    event.preventDefault();
+    event.stopPropagation();
+    onTrainInteract();
+  };
+
   const handlePlaygroundActionDown = (
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => {
@@ -1016,6 +1031,47 @@ export function TouchControls({
                   : '🛒 もちもの／レジ'}
               </span>
               <span className="street-interact-sub">北通りコンビニ レジ</span>
+            </button>
+          )}
+
+        {/* 6-TRAIN1a: 駅券売機／電車ドア乗車ポイント近接時の操作ボタン */}
+        {isFootMode &&
+          !playground.isPlaying &&
+          !npcDialogue.active &&
+          !bank.modalOpen &&
+          !konbiniShop.modalOpen &&
+          !trainTransit.ticketModalOpen &&
+          !trainTransit.isInTransit &&
+          trainTransit.nearbyKind !== 'none' && (
+            <button
+              type="button"
+              className={`train-interact-btn${
+                trainTransit.nearbyKind === 'train_boarding' &&
+                trainTransit.currentDirectionTickets > 0
+                  ? ' is-ready-board'
+                  : ''
+              }`}
+              onPointerDown={handleTrainInteractDown}
+              aria-label={
+                trainTransit.nearbyKind === 'ticket_machine'
+                  ? '券売機できっぷを買う'
+                  : `${trainTransit.destinationAreaLabel}ゆき電車に乗る`
+              }
+            >
+              <span className="street-interact-main">
+                {trainTransit.nearbyKind === 'ticket_machine'
+                  ? `🎫 きっぷを買う（${formatYen(trainTransit.ticketFareYen)}）`
+                  : trainTransit.currentDirectionTickets > 0
+                    ? `🚃 ${trainTransit.destinationAreaLabel}へ乗車する`
+                    : `🚃 電車に乗る（きっぷが必要）`}
+              </span>
+              <span className="street-interact-sub">
+                {trainTransit.nearbyKind === 'ticket_machine'
+                  ? `${trainTransit.currentStationName} 券売機 (E/F)`
+                  : trainTransit.currentDirectionTickets > 0
+                    ? `所持きっぷ ${trainTransit.currentDirectionTickets}枚 (E/F)`
+                    : '券売機で切符を購入してください'}
+              </span>
             </button>
           )}
 

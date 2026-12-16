@@ -1315,6 +1315,88 @@ export class SoundManager {
     this.scheduleTone(ctx, 'triangle', 1046.5, now + 0.19, 0.22, 0.08);
   }
 
+  /** PHASE 6-TRAIN1a: 駅券売機のきっぷ発券チャイム＆取り出し音（ワンショット） */
+  public playTrainTicketIssue(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    this.scheduleTone(ctx, 'sine', 880, now, 0.09, 0.18);
+    this.scheduleTone(ctx, 'sine', 1174.66, now + 0.075, 0.12, 0.2);
+    this.scheduleTone(ctx, 'triangle', 1760, now + 0.16, 0.14, 0.11);
+  }
+
+  /** PHASE 6-TRAIN1a: 電車発車メロディ＋ドア閉め＆インバータ発進音（ワンショット） */
+  public playTrainDeparture(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    // 軽やかな4音発車メロディ（日本式ホームメロディ風）
+    this.scheduleTone(ctx, 'sine', 523.25, now, 0.16, 0.18);
+    this.scheduleTone(ctx, 'sine', 659.25, now + 0.14, 0.16, 0.18);
+    this.scheduleTone(ctx, 'sine', 783.99, now + 0.28, 0.18, 0.2);
+    this.scheduleTone(ctx, 'sine', 1046.5, now + 0.44, 0.36, 0.22);
+    this.scheduleTone(ctx, 'triangle', 523.25, now + 0.44, 0.32, 0.08);
+
+    // 発車時の低音インバータうなり（滑らかに上昇してフェードアウト）
+    const motorOsc = ctx.createOscillator();
+    const motorGain = ctx.createGain();
+    motorOsc.type = 'sawtooth';
+    motorOsc.frequency.setValueAtTime(74, now + 0.52);
+    motorOsc.frequency.exponentialRampToValueAtTime(195, now + 1.48);
+
+    const motorFilter = ctx.createBiquadFilter();
+    motorFilter.type = 'lowpass';
+    motorFilter.frequency.setValueAtTime(340, now + 0.52);
+
+    motorGain.gain.setValueAtTime(0.0001, now + 0.52);
+    motorGain.gain.linearRampToValueAtTime(0.065, now + 0.78);
+    motorGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.55);
+
+    motorOsc.connect(motorFilter);
+    motorFilter.connect(motorGain);
+    motorGain.connect(this.masterGain);
+    motorOsc.start(now + 0.52);
+    motorOsc.stop(now + 1.58);
+  }
+
+  /** PHASE 6-TRAIN1a: 駅到着アナウンス前チャイム（ワンショット） */
+  public playTrainArrival(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    this.scheduleTone(ctx, 'sine', 783.99, now, 0.18, 0.2);
+    this.scheduleTone(ctx, 'sine', 659.25, now + 0.16, 0.18, 0.18);
+    this.scheduleTone(ctx, 'sine', 1046.5, now + 0.32, 0.42, 0.22);
+    this.scheduleTone(ctx, 'triangle', 523.25, now + 0.32, 0.34, 0.07);
+  }
+
   /** PHASE 5-LOOP1: ミッション受注・開始時の軽快な開始音（ワンショット） */
   public playMissionStart(): void {
     if (

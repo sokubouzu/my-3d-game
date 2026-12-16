@@ -14,6 +14,7 @@ import {
   type MissionProgressRecord,
   type NpcRelationRecord,
   type PlayerOutfitId,
+  type TrainTransitSaveRecord,
 } from '../systems/saveSystem';
 import {
   DRIVABLE_VEHICLES,
@@ -211,6 +212,7 @@ export class HomeGarageSystem {
   private bankProvider: (() => BankSaveRecord) | null = null;
   private inventoryProvider: (() => KonbiniInventorySaveRecord) | null = null;
   private paymentPracticeProvider: (() => boolean) | null = null;
+  private trainTransitProvider: (() => TrainTransitSaveRecord) | null = null;
 
   constructor() {
     const loaded = loadGameSave(GARAGE_COMPATIBLE_IDS);
@@ -294,6 +296,18 @@ export class HomeGarageSystem {
   /** PHASE 5-KONBINI3b: セーブ書き込み時に最新の「けいさんモード」ON/OFFを同梱するプロバイダ登録 */
   public setPaymentPracticeProvider(provider: (() => boolean) | null): void {
     this.paymentPracticeProvider = provider;
+  }
+
+  /** PHASE 6-TRAIN1a: 統合ローカルセーブ内の電車切符データ（旧セーブ欠損時は undefined） */
+  public getInitialSavedTrainTransit(): TrainTransitSaveRecord | undefined {
+    return this.saveData.trainTransit;
+  }
+
+  /** PHASE 6-TRAIN1a: セーブ書き込み時に最新の電車切符・竹芝訪問履歴を同梱するプロバイダ登録 */
+  public setTrainTransitProvider(
+    provider: (() => TrainTransitSaveRecord) | null,
+  ): void {
+    this.trainTransitProvider = provider;
   }
 
   /** PHASE 5-LOOP1 / 5-NPC3b: ミッション完了・アンロック購入・重要NPC会話進展時に my3dgame.save.v1 へ即時永続化 */
@@ -1349,6 +1363,9 @@ export class HomeGarageSystem {
     }
     if (this.paymentPracticeProvider) {
       this.saveData.paymentPracticeEnabled = this.paymentPracticeProvider();
+    }
+    if (this.trainTransitProvider) {
+      this.saveData.trainTransit = this.trainTransitProvider();
     }
     const ok = saveGameSave(this.saveData);
     if (ok) {

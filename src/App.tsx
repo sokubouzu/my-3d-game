@@ -8,6 +8,7 @@ import {
   COIN_PLACEMENTS,
   INITIAL_BANK_STATUS,
   INITIAL_KONBINI_SHOP_STATUS,
+  INITIAL_TRAIN_TRANSIT_STATUS,
   TIME_ATTACK_CHECKPOINTS,
   formatTimeAttackMs,
   formatYen,
@@ -29,6 +30,7 @@ import { PauseMenuModal } from './ui/PauseMenuModal';
 import { SettingsModal } from './ui/SettingsModal';
 import { TitleScreen } from './ui/TitleScreen';
 import { TouchControls } from './ui/TouchControls';
+import { TrainTicketModal } from './ui/TrainTicketModal';
 import { INITIAL_NPC_DIALOGUE_STATUS } from './data/npcDialogues';
 import type {
   CustomHornId,
@@ -259,6 +261,7 @@ const INITIAL_STATUS: EngineStatus = {
   npcDialogue: INITIAL_NPC_DIALOGUE_STATUS,
   bank: INITIAL_BANK_STATUS,
   konbiniShop: INITIAL_KONBINI_SHOP_STATUS,
+  trainTransit: INITIAL_TRAIN_TRANSIT_STATUS,
 };
 
 export function App() {
@@ -579,6 +582,24 @@ export function App() {
   const handleUseKonbiniItem = useCallback((itemId: string) => {
     engineRef.current?.useKonbiniItem(itemId);
   }, []);
+  const handleTrainInteract = useCallback(() => {
+    engineRef.current?.triggerTrainInteract();
+  }, []);
+  const handleCloseTrainTicketModal = useCallback(() => {
+    engineRef.current?.closeTrainTicketModal();
+  }, []);
+  const handlePurchaseTrainTicketDirect = useCallback(() => {
+    engineRef.current?.purchaseTrainTicketDirect();
+  }, []);
+  const handlePurchaseTrainTicketWithPractice = useCallback(
+    (payload: PaymentPracticeCompletionPayload) => {
+      engineRef.current?.purchaseTrainTicketWithPractice(payload);
+    },
+    [],
+  );
+  const handleIssueFreeReturnPass = useCallback(() => {
+    engineRef.current?.issueFreeReturnTrainTicket();
+  }, []);
 
   const arrestCinematic = status.arrestCinematic;
   const isCinematicActive = arrestCinematic.active;
@@ -588,17 +609,23 @@ export function App() {
   const dialogueOpen = status.npcDialogue.active;
   const atmModalOpen = status.bank.modalOpen;
   const konbiniShopModalOpen = status.konbiniShop.modalOpen;
+  const trainTicketModalOpen = status.trainTransit.ticketModalOpen;
+  const isTrainInTransit = status.trainTransit.isInTransit;
   const isTitleScreen = status.appScreenMode === 'title';
   const isPausedScreen = status.appScreenMode === 'paused';
   const isPlayingScreen = status.appScreenMode === 'playing';
   const showGameplayHud = isPlayingScreen && !isCinematicActive;
 
-  // 5-UI1 / 5-NPC3a / 5-ATM1 / 5-KONBINI2: プレイ中の Esc キーでコンビニレジ／ATM／会話／自宅／ミッションモーダルを優先閉鎖、なければポーズメニューを開く
+  // 5-UI1 / 5-NPC3a / 5-ATM1 / 5-KONBINI2 / 6-TRAIN1a: プレイ中の Esc キーで各種モーダルを優先閉鎖、なければポーズメニューを開く
   useEffect(() => {
-    if (!isPlayingScreen || isCinematicActive) return;
+    if (!isPlayingScreen || isCinematicActive || isTrainInTransit) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'Escape' || e.repeat) return;
       e.preventDefault();
+      if (trainTicketModalOpen) {
+        engineRef.current?.closeTrainTicketModal();
+        return;
+      }
       if (konbiniShopModalOpen) {
         engineRef.current?.closeKonbiniShopModal();
         return;
@@ -628,6 +655,8 @@ export function App() {
   }, [
     isPlayingScreen,
     isCinematicActive,
+    isTrainInTransit,
+    trainTicketModalOpen,
     konbiniShopModalOpen,
     atmModalOpen,
     dialogueOpen,
@@ -640,10 +669,12 @@ export function App() {
     if (
       !isPlayingScreen ||
       isCinematicActive ||
+      isTrainInTransit ||
       homeModalOpen ||
       dialogueOpen ||
       atmModalOpen ||
-      konbiniShopModalOpen
+      konbiniShopModalOpen ||
+      trainTicketModalOpen
     ) {
       return;
     }
@@ -668,10 +699,12 @@ export function App() {
   }, [
     isPlayingScreen,
     isCinematicActive,
+    isTrainInTransit,
     homeModalOpen,
     dialogueOpen,
     atmModalOpen,
     konbiniShopModalOpen,
+    trainTicketModalOpen,
   ]);
 
   // 5-C2: 罰金リザルト表示中は PC の Space / Enter でも即座に街復帰できる
@@ -806,9 +839,45 @@ export function App() {
         konbiniShop={konbiniShop}
         onKonbiniShelfInteract={handleKonbiniShelfInteract}
         onKonbiniShopInteract={handleKonbiniShopInteract}
+        trainTransit={status.trainTransit}
+        onTrainInteract={handleTrainInteract}
         onHorn={handleHorn}
       />
       <DebugHud status={status} />
+      {/* 6-TRAIN1a: 竹芝エリア滞在バッジ＆きっぷ所持数インジケータ */}
+      {status.trainTransit.activeArea === 'takeshiba' && (
+        <div className="train-area-badge" role="status" aria-live="polite">
+          <span>🌊 竹芝エリア</span>
+          {status.trainTransit.toCityTickets > 0 && (
+            <span className="train-area-ticket-pill">
+              🎫 帰還きっぷ {status.trainTransit.toCityTickets}枚
+            </span>
+          )}
+        </div>
+      )}
+      {/* 6-TRAIN1a: 切符購入・乗車案内トースト */}
+      {status.trainTransit.toastMessage && (
+        <div
+          className={`street-life-toast is-tone-${
+            status.trainTransit.toastTone === 'warn'
+              ? 'warn'
+              : status.trainTransit.toastTone === 'success'
+                ? 'drink'
+                : 'info'
+          }${hasTopAlertBanner ? ' is-stacked' : ''}`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="street-life-toast-main">
+            {status.trainTransit.toastMessage}
+          </div>
+          {status.trainTransit.toastSubText && (
+            <div className="street-life-toast-sub">
+              {status.trainTransit.toastSubText}
+            </div>
+          )}
+        </div>
+      )}
       {/* 5-UI1: プレイ画面の邪魔にならない控えめなポーズメニューボタン（PC: Esc キー対応） */}
       <button
         type="button"
@@ -1803,6 +1872,39 @@ export function App() {
           onClose={handleCloseKonbiniShopModal}
         />
       )}
+      {/* 6-TRAIN1a: 駅の自動券売機モーダル（けいさんモード再利用＆通常ワンタップ購入対応） */}
+      {showGameplayHud && (
+        <TrainTicketModal
+          transit={status.trainTransit}
+          walletBalance={status.wallet.balance}
+          paymentPracticeMode={status.settings.paymentPracticeMode}
+          onTogglePaymentPracticeMode={handleTogglePaymentPracticeMode}
+          onPurchaseDirect={handlePurchaseTrainTicketDirect}
+          onPurchaseWithPractice={handlePurchaseTrainTicketWithPractice}
+          onIssueFreeReturnPass={handleIssueFreeReturnPass}
+          onPlayPracticeSe={handlePlayPaymentPracticeSe}
+          onClose={handleCloseTrainTicketModal}
+        />
+      )}
+      {/* 6-TRAIN1a: 電車発車〜竹芝／中央駅到着トランジション軽量フェード＆アナウンス */}
+      {showGameplayHud && status.trainTransit.transitFadeOpacity > 0.005 && (
+        <div
+          className="train-transit-overlay"
+          style={{ opacity: status.trainTransit.transitFadeOpacity }}
+          role="status"
+          aria-live="assertive"
+        >
+          <div className="train-transit-card">
+            <div className="train-transit-kicker">TAKESHIBA LINE TRANSIT</div>
+            <div className="train-transit-headline">
+              {status.trainTransit.transitHeadline}
+            </div>
+            <div className="train-transit-subline">
+              {status.trainTransit.transitSubline}
+            </div>
+          </div>
+        </div>
+      )}
       {/* HOME-07B: 2F シャワー入浴演出中の軽量ミスト＆進捗バー */}
       {showGameplayHud && status.homeGarage.isShowerActive && (
         <div className="home-shower-overlay" role="status" aria-live="polite">
@@ -1865,7 +1967,7 @@ export function App() {
         onClose={handleCloseSubModal}
       />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-IMPACT1
+        BUILD: PHASE 6-TRAIN1a
       </div>
     </div>
   );
