@@ -20,6 +20,7 @@ import {
 } from './vegetationSystem';
 import {
   registerGuardrailImpactProps,
+  type InstancedPropPartSpec,
   type PropImpactSystem,
 } from './propImpactSystem';
 
@@ -691,7 +692,7 @@ export function buildJapaneseStreetProps(
     for (let i = 0; i < pylonSignBindings.length; i += 1) {
       const b = pylonSignBindings[i];
       const faceInst = pylonFaceInstByTheme[b.theme];
-      const parts = [
+      const parts: InstancedPropPartSpec[] = [
         { mesh: pylonPoleInst, index: i },
         { mesh: pylonBoxInst, index: i },
       ];
@@ -1371,7 +1372,7 @@ function buildJapaneseRoadSigns(
   if (propImpactSystem) {
     for (let i = 0; i < signBindings.length; i += 1) {
       const b = signBindings[i];
-      const parts = [{ mesh: poleInst, index: b.poleIdx }];
+      const parts: InstancedPropPartSpec[] = [{ mesh: poleInst, index: b.poleIdx }];
       const backInst = backInstByKind[b.backKind];
       const faceInst = faceInstByType[b.spec.type];
       if (backInst) parts.push({ mesh: backInst, index: b.backIdx });

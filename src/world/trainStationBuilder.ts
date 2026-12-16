@@ -476,8 +476,8 @@ export function buildTrainStationInstance(
   const darkMetalMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x263140,
-      normalMap: options.sharedPbr?.paintedMetalNormalMap ?? null,
-      roughnessMap: options.sharedPbr?.paintedMetalRoughnessMap ?? null,
+      normalMap: options.sharedPbr?.galvanizedMetalNormalMap ?? null,
+      roughnessMap: options.sharedPbr?.galvanizedMetalRoughnessMap ?? null,
       roughness: 0.48,
       metalness: 0.65,
       envMapIntensity: 0.85,
