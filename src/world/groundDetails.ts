@@ -6,7 +6,7 @@ import {
   EXPANDED_LAMP_PLACEMENTS,
 } from './expandedWorld';
 import { STREET_LIGHT_PLACEMENTS } from './streetLights';
-import { createNormalTextureFromHeight } from './vegetationSystem';
+import { createNormalTextureFromHeight } from './normalTextureUtil';
 import {
   samplePeriodicNoise,
   type SharedPbrTexturePack,

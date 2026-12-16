@@ -668,8 +668,6 @@ export function buildEastJapanStreet(
     }
   };
 
-  void loadEastJapanStreetGlb();
-
   // =========================================================================
   // 5. 昼夜切替連動制御
   // =========================================================================
@@ -690,6 +688,8 @@ export function buildEastJapanStreet(
     }
     shotengaiLight.intensity = clamped * 28;
   };
+
+  void loadEastJapanStreetGlb();
 
   const setNightFactor = (factor: number): void => {
     const clamped = Math.max(0, Math.min(1, factor));

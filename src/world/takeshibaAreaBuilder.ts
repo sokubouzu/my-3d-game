@@ -8,14 +8,29 @@ import {
 import {
   TAKESHIBA_TRAIN_STATION_SPEC,
   buildTrainStationInstance,
+  computeTrainStationLayout,
   type TrainStationHandle,
   type TrainStationMinimapRect,
   type TrainStationSpawnPose,
   type TrainStationWorldPoint,
 } from './trainStationBuilder';
 
-export const TAKESHIBA_DISTRICT_GLB_URL =
-  './assets/takeshiba/takeshiba_district_lite.glb';
+function resolveTakeshibaAssetUrl(relativePath: string): string {
+  const base =
+    typeof import.meta !== 'undefined' &&
+    import.meta.env &&
+    typeof import.meta.env.BASE_URL === 'string' &&
+    import.meta.env.BASE_URL.length > 0
+      ? import.meta.env.BASE_URL
+      : './';
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  const normalizedPath = relativePath.replace(/^\/+/, '');
+  return `${normalizedBase}${normalizedPath}`;
+}
+
+export const TAKESHIBA_DISTRICT_GLB_URL = resolveTakeshibaAssetUrl(
+  'assets/takeshiba/takeshiba_district_lite.glb',
+);
 
 export const TAKESHIBA_ROOT_NAME = 'TakeshibaDistrictRoot';
 
@@ -401,8 +416,22 @@ export function createTakeshibaAreaController(
   bayWaterMesh.receiveShadow = false;
   root.add(bayWaterMesh);
 
-  // 帰還用の竹芝駅（既存ロード済み train_station_merged_lite.glb テンプレートを共有再利用・追加VRAMほぼ0）
   let returnStation: TrainStationHandle | null = null;
+  let districtModel: THREE.Group | null = null;
+  let loaded = false;
+  let loading = false;
+  let loadPromise: Promise<void> | null = null;
+  let isDisposed = false;
+  let currentNightFactor = 0;
+
+  const nightGlowMaterials: THREE.MeshStandardMaterial[] = [];
+  const NIGHT_WINDOW_COLOR = new THREE.Color(0xfff1d2);
+  const UNLIT = new THREE.Color(0x000000);
+
+  // 竹芝側インタラクト・スポーン・ミニマップ座標の軽量事前計算（起動時に3D駅/GLBは生成しない）
+  const stationLayout = computeTrainStationLayout(TAKESHIBA_TRAIN_STATION_SPEC);
+
+  // 帰還用の竹芝駅（初回竹芝遷移時に既存ロード済み train_station_merged_lite.glb テンプレートを共有再利用）
   const ensureReturnStation = (): TrainStationHandle => {
     if (!returnStation) {
       returnStation = buildTrainStationInstance(
@@ -416,20 +445,6 @@ export function createTakeshibaAreaController(
     }
     return returnStation;
   };
-
-  // 竹芝側インタラクト・スポーン位置の事前計算（駅構築前でも安全なフォールバック値を返す）
-  const fallbackStation = ensureReturnStation();
-
-  let districtModel: THREE.Group | null = null;
-  let loaded = false;
-  let loading = false;
-  let loadPromise: Promise<void> | null = null;
-  let isDisposed = false;
-  let currentNightFactor = 0;
-
-  const nightGlowMaterials: THREE.MeshStandardMaterial[] = [];
-  const NIGHT_WINDOW_COLOR = new THREE.Color(0xfff1d2);
-  const UNLIT = new THREE.Color(0x000000);
 
   const applyNightFactor = (factor: number): void => {
     currentNightFactor = Math.max(0, Math.min(1, factor));
@@ -455,6 +470,7 @@ export function createTakeshibaAreaController(
   };
 
   const ensureLoaded = (): Promise<void> => {
+    ensureReturnStation();
     if (loaded) return Promise.resolve();
     if (loadPromise) return loadPromise;
     loading = true;
@@ -537,13 +553,20 @@ export function createTakeshibaAreaController(
     isLoading: () => loading,
     ensureLoaded,
     setActive: (active: boolean) => {
+      if (active) {
+        ensureReturnStation();
+      }
       root.visible = active;
     },
     setNightFactor: applyNightFactor,
-    getTicketMachinePos: () => fallbackStation.ticketMachinePos,
-    getBoardingPos: () => fallbackStation.boardingPos,
-    getArrivalSpawnPose: () => fallbackStation.arrivalSpawnPose,
-    getStationMinimapRect: () => fallbackStation.minimapRect,
+    getTicketMachinePos: () =>
+      returnStation ? returnStation.ticketMachinePos : stationLayout.ticketMachinePos,
+    getBoardingPos: () =>
+      returnStation ? returnStation.boardingPos : stationLayout.boardingPos,
+    getArrivalSpawnPose: () =>
+      returnStation ? returnStation.arrivalSpawnPose : stationLayout.arrivalSpawnPose,
+    getStationMinimapRect: () =>
+      returnStation ? returnStation.minimapRect : stationLayout.minimapRect,
     getBuildingRects: () => TAKESHIBA_BUILDING_COLLIDERS,
     dispose: () => {
       isDisposed = true;

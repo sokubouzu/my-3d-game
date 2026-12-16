@@ -809,10 +809,11 @@ export function startGameEngine(
   };
   let audioMuted = false;
   let audioUnlocked = false;
+  let emitStatusSafe: (() => void) | null = null;
   const soundManager = new SoundManager((audioState) => {
     audioMuted = audioState.muted;
     audioUnlocked = audioState.unlocked;
-    emitStatus();
+    emitStatusSafe?.();
   });
   impactDamageEffects = damageEffects;
   impactSoundManager = soundManager;
@@ -1109,6 +1110,7 @@ export function startGameEngine(
       trainTransit: trainTransitSystem.getStatus(),
     });
   };
+  emitStatusSafe = emitStatus;
 
   // 1-E: Poly Haven 1K PBR (asphalt_01 / concrete_pavement / HDRI) + 日本の街区地面・交差点
   const cityEnv = createCityEnvironment(
@@ -1462,6 +1464,8 @@ export function startGameEngine(
     sharedPbr,
   });
 
+  const inputManager = new InputManager(canvas);
+
   // エリア切替時の共有常駐オブジェクト判定（空・天候・太陽・照明・プレイヤー・竹芝ルート）
   const SHARED_SCENE_OBJECT_NAMES = new Set<string>([
     'TimeOfDaySkyDome',
@@ -1744,8 +1748,6 @@ export function startGameEngine(
   dogSystem = new DogSystem(scene, collisionWorld, maxAnisotropy);
   wildlifeSystem = new WildlifeSystem(scene, collisionWorld);
   impactWildlifeSystem = wildlifeSystem;
-
-  const inputManager = new InputManager(canvas);
 
   /** 5-F2: ベンチから立ち上がり、ベンチ正面の安全な歩道位置へ復帰 */
   const standUpFromBench = (): void => {

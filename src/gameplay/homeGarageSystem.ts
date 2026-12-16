@@ -144,13 +144,20 @@ const GARAGE_BLOCKED_VEHICLE_IDS = new Set<string>([
   'veh_tourist_bus_station',
 ]);
 
-const GARAGE_COMPATIBLE_IDS = new Set<string>(
-  DRIVABLE_VEHICLES.filter((cfg) => {
-    if (GARAGE_BLOCKED_VEHICLE_IDS.has(cfg.id)) return false;
-    const dims = cfg.placeholderDimensions;
-    return dims.length <= 6.2 && dims.width <= 2.3 && dims.height <= 2.45;
-  }).map((cfg) => cfg.id),
-);
+let cachedGarageCompatibleIds: Set<string> | null = null;
+
+function getGarageCompatibleIds(): ReadonlySet<string> {
+  if (!cachedGarageCompatibleIds) {
+    cachedGarageCompatibleIds = new Set<string>(
+      DRIVABLE_VEHICLES.filter((cfg) => {
+        if (GARAGE_BLOCKED_VEHICLE_IDS.has(cfg.id)) return false;
+        const dims = cfg.placeholderDimensions;
+        return dims.length <= 6.2 && dims.width <= 2.3 && dims.height <= 2.45;
+      }).map((cfg) => cfg.id),
+    );
+  }
+  return cachedGarageCompatibleIds;
+}
 
 export function isVehicleGarageCompatible(vc: VehicleController): boolean {
   if (GARAGE_BLOCKED_VEHICLE_IDS.has(vc.getId())) return false;
@@ -215,7 +222,7 @@ export class HomeGarageSystem {
   private trainTransitProvider: (() => TrainTransitSaveRecord) | null = null;
 
   constructor() {
-    const loaded = loadGameSave(GARAGE_COMPATIBLE_IDS);
+    const loaded = loadGameSave(getGarageCompatibleIds());
     if (loaded) {
       this.saveData = loaded;
       this.hasSavedData = true;
