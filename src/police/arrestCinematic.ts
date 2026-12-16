@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { SoundManager } from '../audio/soundManager';
 import {
+  applyOfficerWarningGesture,
   applyProceduralHumanoidLocomotion,
   captureHumanoidRig,
+  resetHumanoidRigToRest,
   type HumanoidBoneRig,
 } from '../pedestrians/pedestrianAnimation';
 import {
@@ -20,10 +22,9 @@ import type {
   PoliceArrestContext,
 } from './policeTypes';
 
-const PHASE_PULLOVER_END = 1.5;
-const PHASE_ESCORT_END = 4.5;
-const PHASE_DEPARTURE_END = 6.65;
-const FADE_OUT_START = 6.0;
+const PHASE_APPROACH_END = 1.45;
+const PHASE_WARNING_END = 3.30;
+const FADE_OUT_START = 2.65;
 const RESULT_MIN_SKIP_SEC = 0.45;
 const RESULT_AUTO_CONTINUE_SEC = 4.2;
 const RECOVER_FADE_IN_SEC = 0.45;
@@ -200,6 +201,19 @@ export class PoliceOfficerActor {
   }
 
   public setVisible(visible: boolean): void {
+    if (!visible && this.root.visible) {
+      resetHumanoidRigToRest(this.rig);
+      this.animMode = 'idle';
+      if (this.hasRetargetedClips) {
+        this.mixer.stopAllAction();
+        if (this.idleAction) {
+          this.idleAction.reset();
+          this.idleAction.enabled = true;
+          this.idleAction.setEffectiveWeight(1);
+          this.idleAction.play();
+        }
+      }
+    }
     this.root.visible = visible;
   }
 
@@ -212,6 +226,7 @@ export class PoliceOfficerActor {
     timeScale: number,
     dt: number,
     running = false,
+    warningBlend01 = 0,
   ): void {
     const safeDt = Math.min(Math.max(dt, 0), 0.05);
     this.lifeTimeSec += safeDt;
@@ -243,6 +258,7 @@ export class PoliceOfficerActor {
         if (next) {
           next.reset();
           next.enabled = true;
+          next.setEffectiveWeight(1);
           next.play();
           if (prev && prev !== next) {
             prev.crossFadeTo(next, 0.18, false);
@@ -272,6 +288,7 @@ export class PoliceOfficerActor {
         this.lifeTimeSec,
       );
     }
+    applyOfficerWarningGesture(this.rig, warningBlend01, this.lifeTimeSec);
     this.root.updateMatrixWorld(true);
   }
 
@@ -307,13 +324,12 @@ export interface ArrestCinematicUpdateDeps {
 }
 
 /**
- * PHASE 5-C2: 確保時のリアルな逮捕・パトカー連行シネマティック演出コントローラー。
+ * PHASE 5-C2 / PHASE 4-C: 確保時の自然な逮捕演出コントローラー。
  *
- * 4ステップ構成（約6.5秒＋罰金リザルト画面）：
- * 1. pullover (0.0〜1.5s): 確保・パトカー横付け停車・乗車中なら強制降車・赤色灯＆低サイレン
- * 2. escort (1.5〜4.5s): 制服警官NPCの歩み寄り・頭下げ後ろ手連行歩行・パトカー後部ドアへ乗車
- * 3. departure (4.5〜6.65s): 重いドア閉鎖音・赤青回転灯激点滅＆サイレン連行発進・スムーズ暗転
- * 4. result -> recovering (6.65s〜): 罰金リザルト表示（タップ/キーで続行可）→ 安全歩道へ徒歩復帰＆操作再開
+ * 自然な3ステップ構成（約3.3秒＋罰金リザルト画面）：
+ * 1. pullover (0.0〜1.45s): パトカー停止＆乗車中なら降車・警官がプレイヤーの近くへ駆け寄る（背面拘束なし）
+ * 2. escort (1.45〜3.30s): 警官がプレイヤー正面手前で停止して「停止・警告」モーション＋短い確保演出後に暗転
+ * 3. result -> recovering (3.30s〜): 罰金リザルト表示（タップ/キーで続行可）→ 安全歩道へ徒歩復帰＆操作再開
  */
 export class ArrestCinematicController {
   private readonly scene: THREE.Scene;
@@ -334,7 +350,7 @@ export class ArrestCinematicController {
   private arrestingCruiser: PoliceCruiser | null = null;
   private sideSign = 1; // +1 = パトカー左側面, -1 = パトカー右側面
 
-  // パトカー停車・発進ポーズ
+  // パトカー停車ポーズ
   private cruiserStartX = 0;
   private cruiserStartZ = 0;
   private cruiserStartYaw = 0;
@@ -345,31 +361,20 @@ export class ArrestCinematicController {
   private cruiserCurY = 0;
   private cruiserCurZ = 0;
   private cruiserCurYaw = 0;
-  private cruiserDepartureSpeed = 0;
-  private cruiserDepartureSteerTarget = 0;
 
-  // プレイヤー・警官の基準座標（パトカー停車座標から算出）
-  private playerStartX = 0;
-  private playerStartZ = 0;
+  // プレイヤー・警官の基準座標
   private playerStandX = 0;
   private playerStandZ = 0;
-  private rearDoorOutsideX = 0;
-  private rearDoorOutsideZ = 0;
-  private rearSeatInsideX = 0;
-  private rearSeatInsideZ = 0;
   private officerStartX = 0;
   private officerStartZ = 0;
-  private officerEscortStartX = 0;
-  private officerEscortStartZ = 0;
-  private officerDoorX = 0;
-  private officerDoorZ = 0;
+  private officerHaltX = 0;
+  private officerHaltZ = 0;
+  private officerAlreadyDeployed = false;
 
   // ワンショット演出トリガー済みフラグ
   private forcedDismountDone = false;
-  private doorClosePlayed = false;
-  private departureSoundPlayed = false;
   private releaseExecuted = false;
-  private escortStepAccum = 0;
+  private officerStepAccum = 0;
 
   // カメラ制御スクラッチ（ゼロアロケーション）
   private readonly camPosCur = new THREE.Vector3();
@@ -377,8 +382,6 @@ export class ArrestCinematicController {
   private readonly camPosDesired = new THREE.Vector3();
   private readonly camLookDesired = new THREE.Vector3();
   private readonly camRayDir = new THREE.Vector3();
-  private readonly departureCamAnchor = new THREE.Vector3();
-  private departureCamAnchored = false;
   private isDisposed = false;
 
   constructor(
@@ -420,7 +423,7 @@ export class ArrestCinematicController {
   }
 
   /**
-   * 確保成立時に呼び出し、逮捕〜連行シネマティックシーケンスを開始する。
+   * 確保成立時に呼び出し、自然な確保・警告演出シーケンスを開始する。
    */
   public start(
     context: PoliceArrestContext,
@@ -441,12 +444,12 @@ export class ArrestCinematicController {
     this.fadeBlack01 = 0;
 
     this.forcedDismountDone = !context.wasDriving;
-    this.doorClosePlayed = false;
-    this.departureSoundPlayed = false;
     this.releaseExecuted = false;
-    this.departureCamAnchored = false;
-    this.escortStepAccum = 0;
-    this.cruiserDepartureSpeed = 0;
+    this.officerStepAccum = 0;
+
+    const deployedPose = this.policeSystem.consumeArrestOfficerPose(
+      context.arrestingCruiserId,
+    );
 
     // 確保パトカーを取得（見つからない場合は最初のプール車両を安全に利用）
     const cruisers = this.policeSystem.getAllCruisers();
@@ -456,7 +459,6 @@ export class ArrestCinematicController {
       cruisers[0] ??
       null;
 
-    // 確保パトカーの初期位置・向きを取得
     this.cruiserStartX = this.arrestingCruiser
       ? this.arrestingCruiser.getX()
       : context.cruiserPosition.x;
@@ -467,9 +469,12 @@ export class ArrestCinematicController {
       ? this.arrestingCruiser.getYaw()
       : context.cruiserYaw;
 
-    // パトカーの安全な横付け停車位置を算出（前方がクリアなら 1.1m ほど滑らかに寄せて停車）
+    // 既に停車・警官降車済みならそのまま静止、走行直後のみ前方が空いていれば軽く寄せて完全停止
     const fwdX0 = Math.sin(this.cruiserStartYaw);
     const fwdZ0 = Math.cos(this.cruiserStartYaw);
+    const cruiserWasStopped =
+      !this.arrestingCruiser ||
+      Math.abs(this.arrestingCruiser.getSpeed()) <= 0.35;
     const pullForwardDist = this.computeClearForwardDistance(
       this.cruiserStartX,
       this.cruiserStartZ,
@@ -477,79 +482,101 @@ export class ArrestCinematicController {
       4.5,
       this.arrestingCruiser?.id,
     );
-    const glideDist = pullForwardDist > 2.8 ? 1.15 : 0.0;
+    const glideDist =
+      !deployedPose && !cruiserWasStopped && pullForwardDist > 2.8 ? 0.95 : 0.0;
     this.cruiserParkedX = this.cruiserStartX + fwdX0 * glideDist;
     this.cruiserParkedZ = this.cruiserStartZ + fwdZ0 * glideDist;
     this.cruiserParkedYaw = this.cruiserStartYaw;
 
-    // 左右どちらの側面を連行ステージにするか決定（建物・障害物が少ない開放側を自動選択）
-    this.sideSign = this.chooseBestEscortSide(
-      this.cruiserParkedX,
-      this.cruiserParkedZ,
-      this.cruiserParkedYaw,
-      context.playerPosition.x,
-      context.playerPosition.z,
-      this.arrestingCruiser?.id,
-    );
+    this.sideSign = deployedPose
+      ? deployedPose.exitSide
+      : this.chooseBestEscortSide(
+          this.cruiserParkedX,
+          this.cruiserParkedZ,
+          this.cruiserParkedYaw,
+          context.playerPosition.x,
+          context.playerPosition.z,
+          this.arrestingCruiser?.id,
+        );
 
     const fwdX = Math.sin(this.cruiserParkedYaw);
     const fwdZ = Math.cos(this.cruiserParkedYaw);
-    // ローカル +X（左方向）= (cos(yaw), -sin(yaw))
     const sideX = Math.cos(this.cruiserParkedYaw) * this.sideSign;
     const sideZ = -Math.sin(this.cruiserParkedYaw) * this.sideSign;
 
-    // 後部ドア脇（乗り込み位置）と車内後部座席位置
-    this.rearDoorOutsideX =
-      this.cruiserParkedX + sideX * 1.38 + fwdX * -0.52;
-    this.rearDoorOutsideZ =
-      this.cruiserParkedZ + sideZ * 1.38 + fwdZ * -0.52;
-    this.rearSeatInsideX =
-      this.cruiserParkedX + sideX * 0.28 + fwdX * -0.42;
-    this.rearSeatInsideZ =
-      this.cruiserParkedZ + sideZ * 0.28 + fwdZ * -0.42;
-
-    // プレイヤー待機位置（パトカー脇 2.85m 離れた歩道・路面脇）
-    this.playerStandX =
-      this.cruiserParkedX + sideX * 2.85 + fwdX * 0.15;
-    this.playerStandZ =
-      this.cruiserParkedZ + sideZ * 2.85 + fwdZ * 0.15;
-
-    // 徒歩確保だった場合は現在位置と待機位置の間で自然な開始位置を選ぶ
-    const playerDistToStand = Math.hypot(
-      context.playerPosition.x - this.playerStandX,
-      context.playerPosition.z - this.playerStandZ,
-    );
-    if (!context.wasDriving && playerDistToStand < 4.5) {
-      this.playerStartX = context.playerPosition.x;
-      this.playerStartZ = context.playerPosition.z;
+    // 徒歩時はプレイヤーをその場に立たせ、乗車時のみパトカー横の安全地面へ降車させる
+    if (!context.wasDriving) {
+      const playerRes = this.collisionWorld.resolveHorizontalCollision(
+        context.playerPosition.x,
+        context.playerPosition.y,
+        context.playerPosition.z,
+        0.38,
+        1.8,
+      );
+      this.playerStandX = playerRes.x;
+      this.playerStandZ = playerRes.z;
     } else {
-      this.playerStartX = this.playerStandX;
-      this.playerStartZ = this.playerStandZ;
+      const candX = this.cruiserParkedX + sideX * 2.75 + fwdX * 0.15;
+      const candZ = this.cruiserParkedZ + sideZ * 2.75 + fwdZ * 0.15;
+      const playerRes = this.collisionWorld.resolveHorizontalCollision(
+        candX,
+        Math.max(0, context.playerPosition.y),
+        candZ,
+        0.38,
+        1.8,
+      );
+      this.playerStandX = playerRes.x;
+      this.playerStandZ = playerRes.z;
     }
 
-    // 警官の出現位置（パトカー前部ドア脇）→ プレイヤー誘導位置 → 後部ドア脇
-    this.officerStartX =
-      this.cruiserParkedX + sideX * 1.38 + fwdX * 0.65;
-    this.officerStartZ =
-      this.cruiserParkedZ + sideZ * 1.38 + fwdZ * 0.65;
-    this.officerEscortStartX =
-      this.cruiserParkedX + sideX * 3.15 + fwdX * 0.85;
-    this.officerEscortStartZ =
-      this.cruiserParkedZ + sideZ * 3.15 + fwdZ * 0.85;
-    this.officerDoorX =
-      this.cruiserParkedX + sideX * 1.65 + fwdX * -1.18;
-    this.officerDoorZ =
-      this.cruiserParkedZ + sideZ * 1.65 + fwdZ * -1.18;
+    // 警官の駆け寄り開始地点（既に追跡中だった場合はその位置をシームレス継承）と停止警告地点 (1.75m 手前)
+    if (deployedPose) {
+      this.officerStartX = deployedPose.x;
+      this.officerStartZ = deployedPose.z;
+      this.officerAlreadyDeployed = true;
+    } else {
+      const rawDoorX = this.cruiserParkedX + sideX * 1.48 + fwdX * 0.45;
+      const rawDoorZ = this.cruiserParkedZ + sideZ * 1.48 + fwdZ * 0.45;
+      const doorRes = this.collisionWorld.resolveHorizontalCollision(
+        rawDoorX,
+        Math.max(0, this.collisionWorld.getGroundHeight(rawDoorX, rawDoorZ)),
+        rawDoorZ,
+        0.36,
+        1.8,
+      );
+      this.officerStartX = doorRes.x;
+      this.officerStartZ = doorRes.z;
+      this.officerAlreadyDeployed = false;
+    }
 
-    // 連行発進時に正面に壁がある場合は安全側へ緩やかにステアを切る
-    this.cruiserDepartureSteerTarget = this.chooseBestDepartureSteer(
-      this.cruiserParkedX,
-      this.cruiserParkedZ,
-      this.cruiserParkedYaw,
-      this.arrestingCruiser?.id,
+    let dirToOfficerX = this.officerStartX - this.playerStandX;
+    let dirToOfficerZ = this.officerStartZ - this.playerStandZ;
+    let dirLen = Math.hypot(dirToOfficerX, dirToOfficerZ);
+    if (dirLen < 0.25) {
+      dirToOfficerX = this.cruiserParkedX - this.playerStandX;
+      dirToOfficerZ = this.cruiserParkedZ - this.playerStandZ;
+      dirLen = Math.hypot(dirToOfficerX, dirToOfficerZ);
+    }
+    if (dirLen < 0.25) {
+      dirToOfficerX = sideX;
+      dirToOfficerZ = sideZ;
+      dirLen = 1;
+    }
+    const ux = dirToOfficerX / dirLen;
+    const uz = dirToOfficerZ / dirLen;
+    const haltRawX = this.playerStandX + ux * 1.75;
+    const haltRawZ = this.playerStandZ + uz * 1.75;
+    const haltRes = this.collisionWorld.resolveHorizontalCollision(
+      haltRawX,
+      Math.max(0, this.collisionWorld.getGroundHeight(haltRawX, haltRawZ)),
+      haltRawZ,
+      0.36,
+      1.8,
     );
+    this.officerHaltX = haltRes.x;
+    this.officerHaltZ = haltRes.z;
 
-    // 確保パトカー以外の僚機（★3 の2台目）が連行ステージ至近にいる場合は干渉防止で一時非表示
+    // 確保パトカー以外の僚機（★3 の2台目）が至近にいる場合は干渉防止で一時非表示
     for (let i = 0; i < cruisers.length; i += 1) {
       const c = cruisers[i];
       if (c === this.arrestingCruiser || !c.isActive()) continue;
@@ -562,16 +589,45 @@ export class ArrestCinematicController {
       }
     }
 
-    // 警官 NPC の準備（キャッシュ済み suit_male.glb テンプレートを再利用）
     this.ensureOfficerActor();
-    this.officer?.setVisible(false);
+    if (this.officer && this.officerAlreadyDeployed) {
+      const offY = Math.max(
+        0,
+        this.collisionWorld.getGroundHeight(
+          this.officerStartX,
+          this.officerStartZ,
+        ),
+      );
+      const lookPlayerYaw = Math.atan2(
+        this.playerStandX - this.officerStartX,
+        this.playerStandZ - this.officerStartZ,
+      );
+      this.officer.updatePose(
+        this.officerStartX,
+        offY,
+        this.officerStartZ,
+        lookPlayerYaw,
+        false,
+        1.0,
+        0,
+        false,
+        0.2,
+      );
+    } else {
+      this.officer?.setVisible(false);
+    }
 
-    // 現在のカメラ位置をシームレス補間の開始点として記録
     this.camPosCur.copy(camera.position);
     this.camLookCur.set(
-      this.cruiserParkedX,
-      Math.max(0, this.collisionWorld.getGroundHeight(this.cruiserParkedX, this.cruiserParkedZ)) + 1.15,
-      this.cruiserParkedZ,
+      this.playerStandX,
+      Math.max(
+        0,
+        this.collisionWorld.getGroundHeight(
+          this.playerStandX,
+          this.playerStandZ,
+        ),
+      ) + 1.15,
+      this.playerStandZ,
     );
 
     this.cruiserCurX = this.cruiserStartX;
@@ -597,7 +653,7 @@ export class ArrestCinematicController {
   }
 
   /**
-   * 毎フレーム更新：タイムライン・パトカー・警官・プレイヤー連行姿勢・シネマティックカメラ・サイレン＆効果音を統合制御。
+   * 毎フレーム更新：タイムライン・パトカー・警官・プレイヤー立ち姿・カメラ・サイレンを統合制御。
    */
   public update(deps: ArrestCinematicUpdateDeps): void {
     if (this.isDisposed || this.stage === 'inactive') return;
@@ -607,18 +663,12 @@ export class ArrestCinematicController {
 
     if (this.stage === 'pullover') {
       this.updatePulloverStage(dt, deps);
-      if (this.elapsedSec >= PHASE_PULLOVER_END) {
+      if (this.elapsedSec >= PHASE_APPROACH_END) {
         this.stage = 'escort';
       }
     } else if (this.stage === 'escort') {
-      this.updateEscortStage(dt, deps);
-      if (this.elapsedSec >= PHASE_ESCORT_END) {
-        this.stage = 'departure';
-        this.departureCamAnchored = false;
-      }
-    } else if (this.stage === 'departure') {
-      this.updateDepartureStage(dt, deps);
-      if (this.elapsedSec >= PHASE_DEPARTURE_END) {
+      this.updateWarningStage(dt, deps);
+      if (this.elapsedSec >= PHASE_WARNING_END) {
         this.stage = 'result';
         this.resultElapsedSec = 0;
         this.fadeBlack01 = 1;
@@ -647,7 +697,6 @@ export class ArrestCinematicController {
       }
     }
 
-    // シャドウカメラ追従用の注視座標を返す
     deps.focusPosOut.set(
       this.cruiserCurX,
       this.cruiserCurY,
@@ -655,14 +704,14 @@ export class ArrestCinematicController {
     );
   }
 
-  /** ① 確保・強制降車（0.0〜1.5秒） */
+  /** ① パトカー停車・強制降車＆警官駆け寄り（0.0〜1.45秒） */
   private updatePulloverStage(dt: number, deps: ArrestCinematicUpdateDeps): void {
-    const t = clamp01(this.elapsedSec / PHASE_PULLOVER_END);
-    this.letterbox01 = smoothstep(0, 0.45, this.elapsedSec);
+    const t = clamp01(this.elapsedSec / PHASE_APPROACH_END);
+    this.letterbox01 = smoothstep(0, 0.40, this.elapsedSec);
     this.fadeBlack01 = 0;
 
-    // 1. パトカーがプレイヤー脇へ滑らかに減速停車（0.0〜1.05s）
-    const parkT = smoothstep(0, 1.05, this.elapsedSec);
+    // 1. パトカーが即座かつ滑らかに完全停車
+    const parkT = smoothstep(0, 0.45, this.elapsedSec);
     const prevX = this.cruiserCurX;
     const prevZ = this.cruiserCurZ;
     this.cruiserCurX = lerp(this.cruiserStartX, this.cruiserParkedX, parkT);
@@ -694,105 +743,127 @@ export class ArrestCinematicController {
       false,
     );
 
-    // 2. 乗車中だった場合は 0.26s で自動強制降車してパトカー脇に立たせる
-    const faceCruiserYaw = Math.atan2(
-      this.cruiserParkedX - this.playerStandX,
-      this.cruiserParkedZ - this.playerStandZ,
-    );
+    // 2. 乗車中だった場合は 0.22s で降車（背面拘束ポーズは使わず自然な直立 Idle 姿勢）
     const standGroundY = Math.max(
       0,
       this.collisionWorld.getGroundHeight(this.playerStandX, this.playerStandZ),
     );
+    const faceOfficerYaw = Math.atan2(
+      this.officerHaltX - this.playerStandX,
+      this.officerHaltZ - this.playerStandZ,
+    );
 
-    if (!this.forcedDismountDone && this.elapsedSec >= 0.26) {
+    if (!this.forcedDismountDone && this.elapsedSec >= 0.22) {
       this.forcedDismountDone = true;
       this.callbacks?.forceDismountPlayer(
         this.playerStandX,
         standGroundY,
         this.playerStandZ,
-        faceCruiserYaw,
+        faceOfficerYaw,
       );
       deps.soundManager.playCarDoorClose();
     }
 
     if (this.forcedDismountDone && deps.playerController) {
-      const alignT = smoothstep(0.25, 1.35, this.elapsedSec);
-      const px = lerp(this.playerStartX, this.playerStandX, alignT);
-      const pz = lerp(this.playerStartZ, this.playerStandZ, alignT);
-      const py = Math.max(0, this.collisionWorld.getGroundHeight(px, pz));
-      const cuffedIntro = smoothstep(0.65, 1.5, this.elapsedSec) * 0.55;
       deps.playerController.setCinematicEscortPose(
         this.scene,
-        px,
-        py,
-        pz,
-        faceCruiserYaw,
+        this.playerStandX,
+        standGroundY,
+        this.playerStandZ,
+        faceOfficerYaw,
         'Idle',
         1.0,
         dt,
-        cuffedIntro,
+        0,
         0,
       );
     }
 
-    // 3. パトカー停車直後（1.05s〜）に警官が前部ドア脇へ現れてプレイヤーを見る
-    if (this.elapsedSec >= 1.05 && this.officer) {
-      const offY = Math.max(
-        0,
-        this.collisionWorld.getGroundHeight(
-          this.officerStartX,
-          this.officerStartZ,
-        ),
+    // 3. 警官がプレイヤーの近く（1.75m 手前）まで駆け寄り、到着時に停止警告へ移行
+    const startDelay = this.officerAlreadyDeployed ? 0.0 : 0.18;
+    const arriveEnd = 1.32;
+    if (this.elapsedSec >= startDelay && this.officer) {
+      const distToHalt = Math.hypot(
+        this.officerHaltX - this.officerStartX,
+        this.officerHaltZ - this.officerStartZ,
       );
+      const moveT = smoothstep(startDelay, arriveEnd, this.elapsedSec);
+      const ox = lerp(this.officerStartX, this.officerHaltX, moveT);
+      const oz = lerp(this.officerStartZ, this.officerHaltZ, moveT);
+      const oy = Math.max(0, this.collisionWorld.getGroundHeight(ox, oz));
+      const arrived = moveT >= 0.96 || distToHalt < 0.28;
+      const isRunning = !arrived && distToHalt > 3.2;
+      const isWalking = !arrived && !isRunning;
       const lookPlayerYaw = Math.atan2(
-        this.playerStandX - this.officerStartX,
-        this.playerStandZ - this.officerStartZ,
+        this.playerStandX - ox,
+        this.playerStandZ - oz,
       );
+      const warnIntro = arrived ? smoothstep(0.92, 1.0, moveT) * 0.45 : 0;
+
       this.officer.updatePose(
-        this.officerStartX,
-        offY,
-        this.officerStartZ,
+        ox,
+        oy,
+        oz,
         lookPlayerYaw,
-        false,
-        1.0,
+        isWalking,
+        isRunning ? 1.02 : 0.95,
         dt,
+        isRunning,
+        warnIntro,
       );
+
+      if (!arrived) {
+        this.officerStepAccum += dt;
+        const stepInterval = isRunning ? 0.34 : 0.48;
+        if (this.officerStepAccum >= stepInterval) {
+          this.officerStepAccum -= stepInterval;
+          deps.soundManager.playFootstep(isRunning);
+        }
+      }
     }
 
-    // 4. 低い現場サイレンが鳴り響く
-    deps.soundManager.updatePoliceSiren(dt, true, 9.5, 0.16, 0, 1);
+    // 4. 低い現場サイレン
+    deps.soundManager.updatePoliceSiren(dt, true, 9.0, 0.22, 0, 1);
 
-    // 5. ローアングル寄りのシネマティック導入カメラ
+    // 5. プレイヤー・警官・パトカーを自然に収めるシネマティックカメラ
     const fwdX = Math.sin(this.cruiserParkedYaw);
     const fwdZ = Math.cos(this.cruiserParkedYaw);
     const sideX = Math.cos(this.cruiserParkedYaw) * this.sideSign;
     const sideZ = -Math.sin(this.cruiserParkedYaw) * this.sideSign;
 
+    const anchorX = lerp(this.playerStandX, this.cruiserParkedX, 0.38);
+    const anchorZ = lerp(this.playerStandZ, this.cruiserParkedZ, 0.38);
     const camSideDist = lerp(5.4, 4.7, t);
-    const camFwdDist = lerp(3.4, 2.75, t);
-    const desiredX =
-      this.cruiserParkedX + sideX * camSideDist + fwdX * camFwdDist;
-    const desiredZ =
-      this.cruiserParkedZ + sideZ * camSideDist + fwdZ * camFwdDist;
+    const camFwdDist = lerp(3.2, 2.35, t);
+    const desiredX = anchorX + sideX * camSideDist + fwdX * camFwdDist;
+    const desiredZ = anchorZ + sideZ * camSideDist + fwdZ * camFwdDist;
     const desiredGroundY = Math.max(
       0,
       this.collisionWorld.getGroundHeight(desiredX, desiredZ),
     );
-    this.camPosDesired.set(desiredX, desiredGroundY + 1.24, desiredZ);
+    this.camPosDesired.set(desiredX, desiredGroundY + 1.32, desiredZ);
 
-    const lookX = lerp(this.cruiserParkedX, this.playerStandX, 0.45);
-    const lookZ = lerp(this.cruiserParkedZ, this.playerStandZ, 0.45);
+    const lookX = lerp(this.playerStandX, this.officerHaltX, 0.38);
+    const lookZ = lerp(this.playerStandZ, this.officerHaltZ, 0.38);
     this.camLookDesired.set(lookX, standGroundY + 1.15, lookZ);
 
-    this.applyCinematicCamera(dt, deps.camera, 5.2);
+    this.applyCinematicCamera(dt, deps.camera, 5.0);
   }
 
-  /** ② 警官による連行〜パトカー後部座席へ乗車（1.5〜4.5秒） */
-  private updateEscortStage(dt: number, deps: ArrestCinematicUpdateDeps): void {
-    this.letterbox01 = 1;
-    this.fadeBlack01 = 0;
+  /** ② 警官の停止・警告モーション＆短い確保演出（1.45〜3.30秒） */
+  private updateWarningStage(dt: number, deps: ArrestCinematicUpdateDeps): void {
+    const stageTime = this.elapsedSec - PHASE_APPROACH_END; // 0.0 .. 1.85s
+    const totalStageDur = Math.max(0.1, PHASE_WARNING_END - PHASE_APPROACH_END);
+    const stageT = clamp01(stageTime / totalStageDur);
 
-    // パトカーは停車維持、赤青回転灯が路面を照らし続ける
+    this.letterbox01 = 1;
+    this.fadeBlack01 = smoothstep(
+      FADE_OUT_START,
+      PHASE_WARNING_END,
+      this.elapsedSec,
+    );
+
+    const intenseLights = stageTime >= 0.45;
     this.arrestingCruiser?.setCinematicPose(
       this.cruiserParkedX,
       this.cruiserCurY,
@@ -800,286 +871,6 @@ export class ArrestCinematicController {
       this.cruiserParkedYaw,
       0,
       0,
-      dt,
-      'normal',
-      deps.nightFactor,
-      false,
-    );
-    this.policeSystem.updateSharedSirenLightForCinematic(
-      this.arrestingCruiser,
-      false,
-    );
-
-    // 低い現場サイレン継続
-    deps.soundManager.updatePoliceSiren(dt, true, 8.2, 0.2, 0, 1);
-
-    const stageTime = this.elapsedSec - PHASE_PULLOVER_END; // 0.0 .. 3.0s
-    const approachDur = 0.85; // 1.50..2.35s: 警官がプレイヤーへ歩み寄る
-    const walkDur = 1.6; // 2.35..3.95s: プレイヤーと警官が後部ドア脇へ連行歩行
-    const boardStart = approachDur + walkDur; // 2.45s (overall 3.95s)
-
-    let playerFocusX = this.playerStandX;
-    let playerFocusZ = this.playerStandZ;
-
-    if (stageTime < approachDur) {
-      // 2a. 警官がパトカー前部ドア脇からプレイヤーへ歩み寄る
-      const p = smoothstep(0, approachDur, stageTime);
-      const ox = lerp(this.officerStartX, this.officerEscortStartX, p);
-      const oz = lerp(this.officerStartZ, this.officerEscortStartZ, p);
-      const oy = Math.max(0, this.collisionWorld.getGroundHeight(ox, oz));
-      const oYaw = Math.atan2(
-        this.officerEscortStartX - this.officerStartX,
-        this.officerEscortStartZ - this.officerStartZ,
-      );
-      this.officer?.updatePose(ox, oy, oz, oYaw, true, 0.95, dt);
-
-      const pYaw = Math.atan2(
-        this.rearDoorOutsideX - this.playerStandX,
-        this.rearDoorOutsideZ - this.playerStandZ,
-      );
-      const py = Math.max(
-        0,
-        this.collisionWorld.getGroundHeight(
-          this.playerStandX,
-          this.playerStandZ,
-        ),
-      );
-      const cuffed = lerp(0.55, 1.0, p);
-      deps.playerController?.setCinematicEscortPose(
-        this.scene,
-        this.playerStandX,
-        py,
-        this.playerStandZ,
-        pYaw,
-        'Idle',
-        1.0,
-        dt,
-        cuffed,
-        0,
-      );
-      playerFocusX = this.playerStandX;
-      playerFocusZ = this.playerStandZ;
-    } else if (stageTime < boardStart) {
-      // 2b. プレイヤーが頭を下げ後ろ手姿勢でゆっくり後部ドア脇まで連行歩行（警官がすぐ後ろ横で誘導）
-      const p = smoothstep(approachDur, boardStart, stageTime);
-      const px = lerp(this.playerStandX, this.rearDoorOutsideX, p);
-      const pz = lerp(this.playerStandZ, this.rearDoorOutsideZ, p);
-      const py = Math.max(0, this.collisionWorld.getGroundHeight(px, pz));
-      const walkYaw = Math.atan2(
-        this.rearDoorOutsideX - this.playerStandX,
-        this.rearDoorOutsideZ - this.playerStandZ,
-      );
-
-      deps.playerController?.setCinematicEscortPose(
-        this.scene,
-        px,
-        py,
-        pz,
-        walkYaw,
-        'Walking',
-        0.74,
-        dt,
-        1.0,
-        0,
-      );
-
-      const ox = lerp(this.officerEscortStartX, this.officerDoorX, p);
-      const oz = lerp(this.officerEscortStartZ, this.officerDoorZ, p);
-      const oy = Math.max(0, this.collisionWorld.getGroundHeight(ox, oz));
-      const oYaw = Math.atan2(px - ox, pz - oz);
-      this.officer?.updatePose(ox, oy, oz, oYaw, true, 0.85, dt);
-
-      // ゆっくりした連行足音
-      this.escortStepAccum += dt;
-      if (this.escortStepAccum >= 0.56) {
-        this.escortStepAccum -= 0.56;
-        deps.soundManager.playFootstep(false);
-      }
-
-      playerFocusX = px;
-      playerFocusZ = pz;
-    } else {
-      // 2c. 後部ドアから車内へ頭を低くかがめて乗り込み収容（3.95〜4.50s）
-      const p = smoothstep(boardStart, 3.0, stageTime);
-      const enterYaw = Math.atan2(
-        this.rearSeatInsideX - this.rearDoorOutsideX,
-        this.rearSeatInsideZ - this.rearDoorOutsideZ,
-      );
-
-      if (p < 0.72) {
-        const slideT = clamp01(p / 0.72);
-        const px = lerp(this.rearDoorOutsideX, this.rearSeatInsideX, slideT);
-        const pz = lerp(this.rearDoorOutsideZ, this.rearSeatInsideZ, slideT);
-        const baseY = Math.max(
-          0,
-          this.collisionWorld.getGroundHeight(
-            this.rearDoorOutsideX,
-            this.rearDoorOutsideZ,
-          ),
-        );
-        // 頭を低くかがめながら座席へ収まる
-        const duckY = baseY - slideT * 0.24;
-        const duckTilt = slideT * 0.42;
-        deps.playerController?.setCinematicEscortPose(
-          this.scene,
-          px,
-          duckY,
-          pz,
-          enterYaw,
-          'Walking',
-          0.55,
-          dt,
-          1.0,
-          duckTilt,
-        );
-      } else {
-        // 車内へ完全収容
-        deps.playerController?.setVisible(false);
-      }
-
-      // 警官は後部ドア脇で乗り込みを見守りドアへ手を添える
-      const oy = Math.max(
-        0,
-        this.collisionWorld.getGroundHeight(
-          this.officerDoorX,
-          this.officerDoorZ,
-        ),
-      );
-      const faceDoorYaw = Math.atan2(
-        this.rearSeatInsideX - this.officerDoorX,
-        this.rearSeatInsideZ - this.officerDoorZ,
-      );
-      this.officer?.updatePose(
-        this.officerDoorX,
-        oy,
-        this.officerDoorZ,
-        faceDoorYaw,
-        false,
-        1.0,
-        dt,
-      );
-
-      playerFocusX = this.rearDoorOutsideX;
-      playerFocusZ = this.rearDoorOutsideZ;
-    }
-
-    // シネマティックカメラ: 斜め前〜横から回り込むローアングルオービット
-    const orbitT = clamp01(stageTime / 3.0);
-    const fwdX = Math.sin(this.cruiserParkedYaw);
-    const fwdZ = Math.cos(this.cruiserParkedYaw);
-    const sideX = Math.cos(this.cruiserParkedYaw) * this.sideSign;
-    const sideZ = -Math.sin(this.cruiserParkedYaw) * this.sideSign;
-
-    // 角度が斜め前 (+0.52 rad) -> 真横 (0) -> 斜め後ろ寄り (-0.42 rad) へ滑らかに回り込む
-    const orbitAngle = lerp(0.54, -0.44, smoothstep(0, 1, orbitT));
-    const orbitDist = lerp(4.85, 4.35, orbitT);
-    const localSide = Math.cos(orbitAngle) * orbitDist;
-    const localFwd = Math.sin(orbitAngle) * orbitDist - 0.35;
-
-    const desiredX =
-      this.cruiserParkedX + sideX * localSide + fwdX * localFwd;
-    const desiredZ =
-      this.cruiserParkedZ + sideZ * localSide + fwdZ * localFwd;
-    const desiredGroundY = Math.max(
-      0,
-      this.collisionWorld.getGroundHeight(desiredX, desiredZ),
-    );
-    const camHeight = lerp(1.16, 1.32, orbitT);
-    this.camPosDesired.set(desiredX, desiredGroundY + camHeight, desiredZ);
-
-    const lookGroundY = Math.max(
-      0,
-      this.collisionWorld.getGroundHeight(playerFocusX, playerFocusZ),
-    );
-    this.camLookDesired.set(
-      lerp(playerFocusX, this.cruiserParkedX, 0.32),
-      lookGroundY + 1.08,
-      lerp(playerFocusZ, this.cruiserParkedZ, 0.32),
-    );
-
-    this.applyCinematicCamera(dt, deps.camera, 4.2);
-  }
-
-  /** ③ ドア閉鎖・連行発進（4.5〜6.65秒） */
-  private updateDepartureStage(dt: number, deps: ArrestCinematicUpdateDeps): void {
-    this.letterbox01 = 1;
-    this.fadeBlack01 = smoothstep(FADE_OUT_START, PHASE_DEPARTURE_END, this.elapsedSec);
-
-    // プレイヤーは車内収容済み
-    deps.playerController?.setVisible(false);
-
-    const depTime = this.elapsedSec - PHASE_ESCORT_END; // 0.0 .. 2.15s
-
-    // 4.5s 時点で重いドア閉鎖音（Web Audio 合成）
-    if (!this.doorClosePlayed) {
-      this.doorClosePlayed = true;
-      deps.soundManager.playCarDoorClose();
-    }
-
-    // 警官も車内へ乗車収容（0.18s で非表示）
-    if (depTime >= 0.18) {
-      this.officer?.setVisible(false);
-    }
-
-    // カメラの固定見送りアンカーを確定
-    if (!this.departureCamAnchored) {
-      this.departureCamAnchored = true;
-      this.departureCamAnchor.copy(this.camPosCur);
-    }
-
-    // 0.28s 以降: 赤青回転灯激しく点滅＋サイレン高鳴り＋パトカー連行発進！
-    let steerNow = 0;
-    if (depTime >= 0.28) {
-      if (!this.departureSoundPlayed) {
-        this.departureSoundPlayed = true;
-        deps.soundManager.playPoliceDeparture();
-      }
-      const accelT = depTime - 0.28;
-      // 滑らかかつ力強い加速（0 -> ~15.5 m/s）
-      this.cruiserDepartureSpeed = Math.min(16.0, accelT * 10.2 + accelT * accelT * 1.4);
-      // 発進初期のみ必要なら安全方向へ緩やかにハンドルを切る
-      steerNow =
-        accelT < 0.85
-          ? this.cruiserDepartureSteerTarget * (1 - accelT / 0.85)
-          : 0;
-
-      if (Math.abs(this.cruiserDepartureSpeed) > 0.05) {
-        const angularVel =
-          (this.cruiserDepartureSpeed / 2.68) * Math.tan(steerNow);
-        this.cruiserCurYaw = normalizeAngle(this.cruiserCurYaw + angularVel * dt);
-      }
-
-      const nextX =
-        this.cruiserCurX + Math.sin(this.cruiserCurYaw) * this.cruiserDepartureSpeed * dt;
-      const nextZ =
-        this.cruiserCurZ + Math.cos(this.cruiserCurYaw) * this.cruiserDepartureSpeed * dt;
-
-      // 建物に突っ込まないよう OBB 衝突解決を通して安全に走行
-      const dims = this.arrestingCruiser?.dimensions;
-      const col = this.collisionWorld.resolveVehicleCollision(
-        nextX,
-        nextZ,
-        this.cruiserCurYaw,
-        dims ? dims.width : 1.9,
-        dims ? dims.length : 4.7,
-        this.arrestingCruiser?.id,
-      );
-      this.cruiserCurX = col.x;
-      this.cruiserCurZ = col.z;
-      this.cruiserCurY = Math.max(
-        0,
-        this.collisionWorld.getGroundHeight(this.cruiserCurX, this.cruiserCurZ),
-      );
-    }
-
-    const intenseLights = depTime >= 0.26;
-    this.arrestingCruiser?.setCinematicPose(
-      this.cruiserCurX,
-      this.cruiserCurY,
-      this.cruiserCurZ,
-      this.cruiserCurYaw,
-      this.cruiserDepartureSpeed,
-      steerNow,
       dt,
       intenseLights ? 'intense' : 'normal',
       deps.nightFactor,
@@ -1090,39 +881,88 @@ export class ArrestCinematicController {
       intenseLights,
     );
 
-    // サイレンが激しく鳴り、走り去る距離に応じてドップラー減衰する
-    const camToCruiserDist = Math.hypot(
-      this.cruiserCurX - deps.camera.position.x,
-      this.cruiserCurZ - deps.camera.position.z,
-    );
-    const fadeAudioMul = 1 - this.fadeBlack01 * 0.75;
+    const fadeAudioMul = 1 - this.fadeBlack01 * 0.78;
     deps.soundManager.updatePoliceSiren(
       dt,
       fadeAudioMul > 0.05,
-      camToCruiserDist + (1 - fadeAudioMul) * 45,
-      intenseLights ? 0.92 : 0.24,
-      -this.cruiserDepartureSpeed,
+      8.5 + (1 - fadeAudioMul) * 35,
+      intenseLights ? 0.55 : 0.25,
+      0,
       1,
     );
 
-    // カメラはその場付近から走り去るパトカーを見送るパンショット
-    this.camPosDesired.copy(this.departureCamAnchor);
-    this.camPosDesired.y = Math.max(
-      this.departureCamAnchor.y,
-      Math.max(
+    // プレイヤーは不自然な後ろ手拘束をせず、警官を向いて自然に直立待機
+    const standGroundY = Math.max(
+      0,
+      this.collisionWorld.getGroundHeight(this.playerStandX, this.playerStandZ),
+    );
+    const faceOfficerYaw = Math.atan2(
+      this.officerHaltX - this.playerStandX,
+      this.officerHaltZ - this.playerStandZ,
+    );
+    deps.playerController?.setCinematicEscortPose(
+      this.scene,
+      this.playerStandX,
+      standGroundY,
+      this.playerStandZ,
+      faceOfficerYaw,
+      'Idle',
+      1.0,
+      dt,
+      0,
+      0,
+    );
+
+    // 警官がプレイヤー正面手前で停止し、制止・警告モーション（片手挙上）を取る
+    if (this.officer) {
+      const oy = Math.max(
         0,
         this.collisionWorld.getGroundHeight(
-          this.departureCamAnchor.x,
-          this.departureCamAnchor.z,
+          this.officerHaltX,
+          this.officerHaltZ,
         ),
-      ) + 1.25,
+      );
+      const lookPlayerYaw = Math.atan2(
+        this.playerStandX - this.officerHaltX,
+        this.playerStandZ - this.officerHaltZ,
+      );
+      const warningBlend = 0.45 + 0.55 * smoothstep(0, 0.28, stageTime);
+      this.officer.updatePose(
+        this.officerHaltX,
+        oy,
+        this.officerHaltZ,
+        lookPlayerYaw,
+        false,
+        1.0,
+        dt,
+        false,
+        warningBlend,
+      );
+    }
+
+    // 警告シーンをゆるやかに回り込みながら収めるカメラ
+    const fwdX = Math.sin(this.cruiserParkedYaw);
+    const fwdZ = Math.cos(this.cruiserParkedYaw);
+    const sideX = Math.cos(this.cruiserParkedYaw) * this.sideSign;
+    const sideZ = -Math.sin(this.cruiserParkedYaw) * this.sideSign;
+
+    const anchorX = lerp(this.playerStandX, this.cruiserParkedX, 0.34);
+    const anchorZ = lerp(this.playerStandZ, this.cruiserParkedZ, 0.34);
+    const camSideDist = lerp(4.7, 4.2, stageT);
+    const camFwdDist = lerp(2.35, 1.05, smoothstep(0, 1, stageT));
+    const desiredX = anchorX + sideX * camSideDist + fwdX * camFwdDist;
+    const desiredZ = anchorZ + sideZ * camSideDist + fwdZ * camFwdDist;
+    const desiredGroundY = Math.max(
+      0,
+      this.collisionWorld.getGroundHeight(desiredX, desiredZ),
     );
-    this.camLookDesired.set(
-      this.cruiserCurX,
-      this.cruiserCurY + 1.05,
-      this.cruiserCurZ,
-    );
-    this.applyCinematicCamera(dt, deps.camera, 6.0);
+    this.camPosDesired.set(desiredX, desiredGroundY + 1.36, desiredZ);
+
+    const lookX = lerp(this.playerStandX, this.officerHaltX, 0.42);
+    const lookZ = lerp(this.playerStandZ, this.officerHaltZ, 0.42);
+    this.camLookDesired.set(lookX, standGroundY + 1.18, lookZ);
+
+    this.applyCinematicCamera(dt, deps.camera, 4.2);
   }
 
   /** ④ リザルト終了 → 暗転中に安全歩道へ復帰＆フェードイン開始 */
@@ -1329,45 +1169,6 @@ export class ArrestCinematicController {
       0.7,
     );
     return hit === null ? maxDist : hit;
-  }
-
-  private chooseBestDepartureSteer(
-    cx: number,
-    cz: number,
-    yaw: number,
-    ignoreId?: string,
-  ): number {
-    const straightClear = this.computeClearForwardDistance(
-      cx,
-      cz,
-      yaw,
-      20.0,
-      ignoreId,
-    );
-    if (straightClear >= 14.0) {
-      return 0;
-    }
-    const leftClear = this.computeClearForwardDistance(
-      cx,
-      cz,
-      yaw + 0.45,
-      20.0,
-      ignoreId,
-    );
-    const rightClear = this.computeClearForwardDistance(
-      cx,
-      cz,
-      yaw - 0.45,
-      20.0,
-      ignoreId,
-    );
-    if (leftClear >= rightClear && leftClear > straightClear + 1.5) {
-      return 0.34;
-    }
-    if (rightClear > straightClear + 1.5) {
-      return -0.34;
-    }
-    return 0;
   }
 
   private ensureOfficerActor(): void {

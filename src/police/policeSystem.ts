@@ -40,6 +40,53 @@ const FOOT_ARREST_MAX_SPEED = 2.4;
 const VEHICLE_ARREST_MAX_SPEED = 3.6;
 const CRUISER_ARREST_MAX_SPEED = 9.8;
 
+// PHASE 4-C: SWAT 警察隊員スポーン厳格化＆ヒステリシス状態遷移定数
+const OFFICER_STOPPED_SPEED_MAX = 0.25;
+const OFFICER_STOP_CONFIRM_SEC = 0.5;
+const OFFICER_ENGAGE_DIST_FOOT = 9.0;
+const OFFICER_ENGAGE_DIST_VEHICLE = 10.5;
+const OFFICER_RETURN_DIST_CRUISER = 19.0;
+const OFFICER_RETURN_DIST_OFFICER = 16.0;
+const OFFICER_REENGAGE_DIST = 11.5;
+const OFFICER_HARD_DESPAWN_DIST = 30.0;
+const OFFICER_REDEPLOY_COOLDOWN_SEC = 1.2;
+const OFFICER_RETURN_TIMEOUT_SEC = 5.0;
+const OFFICER_STANDOFF_FOOT = 1.75;
+const OFFICER_STANDOFF_VEHICLE = 2.6;
+const OFFICER_FOOT_ARREST_RADIUS = 3.2;
+const OFFICER_VEHICLE_ARREST_RADIUS = 4.6;
+
+export interface DeployedOfficerPose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  exitSide: 1 | -1;
+}
+
+type PursuitOfficerState = 'in_car' | 'chasing_foot' | 'returning';
+
+interface PursuitOfficerSlot {
+  actor: PoliceOfficerActor | null;
+  state: PursuitOfficerState;
+  stoppedEngageTimer: number;
+  redeployCooldown: number;
+  returningElapsed: number;
+  exitSide: 1 | -1;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  warningBlend: number;
+}
+
+function normalizeAngle(rad: number): number {
+  let a = rad;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
 const RED_SIREN_COLOR = new THREE.Color(0xff2038);
 const BLUE_SIREN_COLOR = new THREE.Color(0x287cff);
 
@@ -86,7 +133,10 @@ export class PoliceSystem {
   private arrestSequenceHandler: PoliceArrestSequenceHandler | null = null;
   private officerTemplateProvider: (() => LoadedPedestrianTemplate | null) | null =
     null;
-  private readonly pursuitSwatOfficers: PoliceOfficerActor[] = [];
+  private readonly pursuitOfficerSlots: PursuitOfficerSlot[] = [];
+  private pendingArrestOfficerPose: (DeployedOfficerPose & {
+    cruiserId: string;
+  }) | null = null;
   private readonly lifecycleListeners: Array<(ev: PoliceLifecycleEvent) => void> =
     [];
 
@@ -125,6 +175,22 @@ export class PoliceSystem {
     this.scene = scene;
     this.collisionWorld = collisionWorld;
     this.wallet = wallet;
+
+    for (let i = 0; i < MAX_POLICE_CRUISERS; i += 1) {
+      this.pursuitOfficerSlots.push({
+        actor: null,
+        state: 'in_car',
+        stoppedEngageTimer: 0,
+        redeployCooldown: 0,
+        returningElapsed: 0,
+        exitSide: 1,
+        x: 0,
+        y: 0,
+        z: 0,
+        yaw: 0,
+        warningBlend: 0,
+      });
+    }
 
     this.sharedSirenLight = new THREE.PointLight(0xff2038, 0, 18, 1.8);
     this.sharedSirenLight.castShadow = false;
@@ -201,6 +267,7 @@ export class PoliceSystem {
    */
   public completeArrestResolution(): void {
     const prevPhase = this.phase;
+    this.pendingArrestOfficerPose = null;
     this.withdrawAllCruisers();
     this.wantedLevel = 0;
     this.phase = 'clear';
@@ -217,6 +284,26 @@ export class PoliceSystem {
         wantedLevel: 0,
       });
     }
+  }
+
+  /**
+   * PHASE 4-C: 追跡停止中に展開していた SWAT 隊員の座標を引き継ぎ、確保演出開始時のワープを防止する。
+   */
+  public consumeArrestOfficerPose(
+    cruiserId: string,
+  ): DeployedOfficerPose | null {
+    const pose = this.pendingArrestOfficerPose;
+    this.pendingArrestOfficerPose = null;
+    if (!pose || pose.cruiserId !== cruiserId) {
+      return null;
+    }
+    return {
+      x: pose.x,
+      y: pose.y,
+      z: pose.z,
+      yaw: pose.yaw,
+      exitSide: pose.exitSide,
+    };
   }
 
   public getWantedLevel(): WantedLevel {
@@ -425,6 +512,9 @@ export class PoliceSystem {
     const arrestRadius = input.isDriving
       ? VEHICLE_ARREST_RADIUS
       : FOOT_ARREST_RADIUS;
+    const officerArrestRadius = input.isDriving
+      ? OFFICER_VEHICLE_ARREST_RADIUS
+      : OFFICER_FOOT_ARREST_RADIUS;
     const playerMaxSlowSpeed = input.isDriving
       ? VEHICLE_ARREST_MAX_SPEED
       : FOOT_ARREST_MAX_SPEED;
@@ -461,16 +551,31 @@ export class PoliceSystem {
         );
       }
 
-      if (sees) {
+      const slot = this.pursuitOfficerSlots[i];
+      let officerNearPlayer = false;
+      let officerCanArrest = false;
+      if (slot && slot.state === 'chasing_foot') {
+        const officerDist = Math.hypot(
+          input.playerX - slot.x,
+          input.playerZ - slot.z,
+        );
+        if (officerDist <= 16.0) {
+          officerNearPlayer = true;
+        }
+        if (officerDist <= officerArrestRadius) {
+          officerCanArrest = true;
+        }
+      }
+
+      if (sees || officerNearPlayer) {
         anySeesPlayer = true;
       }
 
-      if (
-        playerIsSlow &&
+      const cruiserCanArrest =
         dist <= arrestRadius &&
         Math.abs(c.getSpeed()) <= CRUISER_ARREST_MAX_SPEED &&
-        (sees || dist <= arrestRadius)
-      ) {
+        (sees || dist <= arrestRadius);
+      if (playerIsSlow && (cruiserCanArrest || officerCanArrest)) {
         if (!arrestingCruiser) {
           arrestingCruiser = c;
         }
@@ -539,11 +644,12 @@ export class PoliceSystem {
       }
     }
 
-    // 3. ★3 追跡中に2台目だけ極端に引き離された場合のみ遠方道路から自然に合流再配置（捜索中は絶対にワープしない）
+    // 3. ★3 追跡中に2台目だけ極端に引き離された場合のみ遠方道路から自然に合流再配置（警官降車中・捜索中はワープしない）
     if (this.phase === 'chasing' && anySeesPlayer && this.wantedLevel >= 3) {
       for (let i = 0; i < this.cruisers.length; i += 1) {
         const c = this.cruisers[i];
-        if (!c.isActive()) continue;
+        const slot = this.pursuitOfficerSlots[i];
+        if (!c.isActive() || (slot && slot.state !== 'in_car')) continue;
         const dist = Math.hypot(
           c.getX() - input.playerX,
           c.getZ() - input.playerZ,
@@ -560,7 +666,7 @@ export class PoliceSystem {
       }
     }
 
-    // 4. 各パトカーの追跡 / 捜索 AI 更新
+    // 4. 各パトカーの追跡 / 捜索 AI 更新（警官が降車中はそのパトカーを停車維持）
     const cruiserMode = this.phase === 'searching' ? 'search' : 'chase';
     const goalX = cruiserMode === 'search' ? this.lastKnownX : input.playerX;
     const goalZ = cruiserMode === 'search' ? this.lastKnownZ : input.playerZ;
@@ -568,10 +674,12 @@ export class PoliceSystem {
     for (let i = 0; i < this.cruisers.length; i += 1) {
       const c = this.cruisers[i];
       if (!c.isActive()) continue;
+      const slot = this.pursuitOfficerSlots[i];
+      const holdForOfficer = Boolean(slot && slot.state !== 'in_car');
       const dist = Math.hypot(goalX - c.getX(), goalZ - c.getZ());
       const cLos =
         cruiserMode === 'chase' &&
-        (dist <= 22.0 ||
+        (dist <= 5.0 ||
           (dist <= 68.0 &&
             this.hasClearLineOfSight(
               c.getX(),
@@ -593,7 +701,7 @@ export class PoliceSystem {
         targetIsDriving: input.isDriving,
         targetVehicleId: input.activeVehicleId,
         wantedLevel: this.wantedLevel,
-        mode: cruiserMode,
+        mode: holdForOfficer ? 'hold' : cruiserMode,
         flankSide: i === 0 ? 0 : i % 2 === 1 ? 1 : -1,
         hasLineOfSight: cLos,
         nightFactor: this.currentNightFactor,
@@ -632,107 +740,316 @@ export class PoliceSystem {
     // 6. シーン常設の軽量サイレン照り返し PointLight（1灯のみ）を最寄りパトカーへ配置
     this.updateSharedSirenLight(nearestCruiser);
 
-    // 7. PHASE 5-NPC1: 追跡停止・確保接近時のパトカー脇 SWAT 警察隊員（最大2名プール / castShadow = false）
-    this.updatePursuitSwatOfficers(dt, input.playerX, input.playerZ);
+    // 7. PHASE 4-C: パトカー完全停止 0.5 秒継続 + ヒステリシスによる SWAT 警察隊員状態遷移
+    this.updatePursuitSwatOfficers(dt, input);
+  }
+
+  private resetOfficerSlot(slot: PursuitOfficerSlot): void {
+    slot.state = 'in_car';
+    slot.stoppedEngageTimer = 0;
+    slot.redeployCooldown = 0;
+    slot.returningElapsed = 0;
+    slot.warningBlend = 0;
+    slot.actor?.setVisible(false);
   }
 
   private updatePursuitSwatOfficers(
     dt: number,
-    playerX: number,
-    playerZ: number,
+    input: PolicePursuitUpdateInput,
   ): void {
-    const allowShow =
-      this.wantedLevel > 0 &&
-      (this.phase === 'chasing' || this.phase === 'arresting');
-    if (!allowShow) {
-      for (let i = 0; i < this.pursuitSwatOfficers.length; i += 1) {
-        this.pursuitSwatOfficers[i].setVisible(false);
-      }
-      return;
-    }
-
     const template = this.officerTemplateProvider?.() ?? null;
-    if (!template) return;
 
-    // 必要分のみ遅延プール生成（最大 MAX_POLICE_CRUISERS = 2 名）
-    while (this.pursuitSwatOfficers.length < MAX_POLICE_CRUISERS) {
-      const actor = new PoliceOfficerActor(
-        template,
-        `PursuitSwatOfficer_${this.pursuitSwatOfficers.length}`,
-      );
-      this.scene.add(actor.root);
-      this.pursuitSwatOfficers.push(actor);
-    }
-
-    const arrestRatio = Math.max(
-      0,
-      Math.min(1, this.arrestProgressSec / POLICE_ARREST_DURATION_SEC),
-    );
-
-    for (let i = 0; i < this.pursuitSwatOfficers.length; i += 1) {
-      const officer = this.pursuitSwatOfficers[i];
-      officer.syncClipsFromTemplate(template);
-
+    for (let i = 0; i < this.pursuitOfficerSlots.length; i += 1) {
+      const slot = this.pursuitOfficerSlots[i];
       const cruiser = this.cruisers[i];
-      if (!cruiser || !cruiser.isActive()) {
-        officer.setVisible(false);
+      if (!cruiser || !cruiser.isActive() || this.wantedLevel === 0) {
+        this.resetOfficerSlot(slot);
         continue;
+      }
+
+      if (template && slot.actor) {
+        slot.actor.syncClipsFromTemplate(template);
       }
 
       const cx = cruiser.getX();
       const cz = cruiser.getZ();
-      const distToPlayer = Math.hypot(playerX - cx, playerZ - cz);
-      const cruiserSpeed = Math.abs(cruiser.getSpeed());
-
-      // パトカーがプレイヤー近傍で減速・停車したときだけ SWAT 隊員がドア脇へ展開
-      if (distToPlayer > 22.0 || cruiserSpeed > 3.8) {
-        officer.setVisible(false);
-        continue;
-      }
-
       const cYaw = cruiser.getYaw();
       const fwdX = Math.sin(cYaw);
       const fwdZ = Math.cos(cYaw);
       const leftX = Math.cos(cYaw);
       const leftZ = -Math.sin(cYaw);
-      const relSide = (playerX - cx) * leftX + (playerZ - cz) * leftZ >= 0 ? 1 : -1;
+      const distCruiserToPlayer = Math.hypot(input.playerX - cx, input.playerZ - cz);
+      const cruiserSpeed = Math.abs(cruiser.getSpeed());
 
-      const baseDoorX = cx + leftX * relSide * 1.48 + fwdX * 0.45;
-      const baseDoorZ = cz + leftZ * relSide * 1.48 + fwdZ * 0.45;
-      const toPlayerX = playerX - baseDoorX;
-      const toPlayerZ = playerZ - baseDoorZ;
-      const toPlayerDist = Math.hypot(toPlayerX, toPlayerZ);
+      if (slot.state === 'in_car') {
+        if (slot.redeployCooldown > 0) {
+          slot.redeployCooldown = Math.max(0, slot.redeployCooldown - dt);
+        }
 
-      // 確保ゲージ進行中はプレイヤー方向へ最大 1.8m 歩み寄って包囲演出
-      const stepDist =
-        this.phase === 'arresting' && toPlayerDist > 2.0
-          ? Math.min(1.8, (toPlayerDist - 1.8) * arrestRatio)
-          : 0;
-      const invD = toPlayerDist > 1e-4 ? 1 / toPlayerDist : 0;
-      const rawX = baseDoorX + toPlayerX * invD * stepDist;
-      const rawZ = baseDoorZ + toPlayerZ * invD * stepDist;
-      const resolved = this.collisionWorld.resolveHorizontalCollision(
-        rawX,
-        cruiser.getY(),
-        rawZ,
-        0.36,
-        1.8,
-      );
-      const groundY = Math.max(
-        0,
-        this.collisionWorld.getGroundHeight(resolved.x, resolved.z),
-      );
-      const faceYaw = Math.atan2(playerX - resolved.x, playerZ - resolved.z);
-      const isStepping = this.phase === 'arresting' && stepDist > 0.08 && arrestRatio < 0.94;
-      officer.updatePose(
-        resolved.x,
-        groundY,
-        resolved.z,
-        faceYaw,
-        isStepping,
-        0.95,
-        dt,
-      );
+        const engageDist = input.isDriving
+          ? OFFICER_ENGAGE_DIST_VEHICLE
+          : OFFICER_ENGAGE_DIST_FOOT;
+        const canEngagePhase =
+          this.phase === 'chasing' || this.phase === 'arresting';
+
+        if (
+          canEngagePhase &&
+          !cruiser.isReversing() &&
+          slot.redeployCooldown <= 0 &&
+          distCruiserToPlayer <= engageDist &&
+          cruiserSpeed <= OFFICER_STOPPED_SPEED_MAX
+        ) {
+          slot.stoppedEngageTimer += dt;
+        } else {
+          slot.stoppedEngageTimer = 0;
+        }
+
+        if (slot.stoppedEngageTimer >= OFFICER_STOP_CONFIRM_SEC) {
+          if (!slot.actor) {
+            if (!template) continue;
+            const actor = new PoliceOfficerActor(
+              template,
+              `PursuitSwatOfficer_${i}`,
+            );
+            this.scene.add(actor.root);
+            slot.actor = actor;
+          }
+
+          const playerLat =
+            (input.playerX - cx) * leftX + (input.playerZ - cz) * leftZ;
+          const preferredSide: 1 | -1 = playerLat >= 0 ? 1 : -1;
+          const otherSide: 1 | -1 = preferredSide === 1 ? -1 : 1;
+          const prefDoorX = cx + leftX * preferredSide * 1.48 + fwdX * 0.45;
+          const prefDoorZ = cz + leftZ * preferredSide * 1.48 + fwdZ * 0.45;
+          const altDoorX = cx + leftX * otherSide * 1.48 + fwdX * 0.45;
+          const altDoorZ = cz + leftZ * otherSide * 1.48 + fwdZ * 0.45;
+
+          if (
+            this.collisionWorld.isPointClear(
+              prefDoorX,
+              prefDoorZ,
+              0.45,
+              cruiser.id,
+            )
+          ) {
+            slot.exitSide = preferredSide;
+          } else if (
+            this.collisionWorld.isPointClear(
+              altDoorX,
+              altDoorZ,
+              0.45,
+              cruiser.id,
+            )
+          ) {
+            slot.exitSide = otherSide;
+          } else {
+            slot.exitSide = preferredSide;
+          }
+
+          const rawDoorX = cx + leftX * slot.exitSide * 1.48 + fwdX * 0.45;
+          const rawDoorZ = cz + leftZ * slot.exitSide * 1.48 + fwdZ * 0.45;
+          const doorRes = this.collisionWorld.resolveHorizontalCollision(
+            rawDoorX,
+            cruiser.getY(),
+            rawDoorZ,
+            0.36,
+            1.8,
+          );
+          slot.x = doorRes.x;
+          slot.z = doorRes.z;
+          slot.y = Math.max(
+            0,
+            this.collisionWorld.getGroundHeight(slot.x, slot.z),
+          );
+          slot.yaw = Math.atan2(input.playerX - slot.x, input.playerZ - slot.z);
+          slot.state = 'chasing_foot';
+          slot.stoppedEngageTimer = 0;
+          slot.returningElapsed = 0;
+          slot.warningBlend = 0;
+          slot.actor.updatePose(
+            slot.x,
+            slot.y,
+            slot.z,
+            slot.yaw,
+            false,
+            1.0,
+            dt,
+            false,
+            0,
+          );
+        }
+        continue;
+      }
+
+      if (slot.state === 'chasing_foot') {
+        if (!slot.actor) {
+          this.resetOfficerSlot(slot);
+          continue;
+        }
+        const dxToPlayer = input.playerX - slot.x;
+        const dzToPlayer = input.playerZ - slot.z;
+        const distOfficerToPlayer = Math.hypot(dxToPlayer, dzToPlayer);
+
+        const shouldReturn =
+          this.phase === 'searching' ||
+          distCruiserToPlayer > OFFICER_RETURN_DIST_CRUISER ||
+          distOfficerToPlayer > OFFICER_RETURN_DIST_OFFICER ||
+          (input.isDriving &&
+            Math.abs(input.playerSpeedMs) > 7.5 &&
+            distCruiserToPlayer > 13.5);
+
+        if (shouldReturn) {
+          slot.state = 'returning';
+          slot.returningElapsed = 0;
+          slot.warningBlend = 0;
+        } else {
+          const standoff = input.isDriving
+            ? OFFICER_STANDOFF_VEHICLE
+            : OFFICER_STANDOFF_FOOT;
+          const prevX = slot.x;
+          const prevZ = slot.z;
+          let desiredFaceYaw = slot.yaw;
+          if (distOfficerToPlayer > 1e-4) {
+            desiredFaceYaw = Math.atan2(dxToPlayer, dzToPlayer);
+          }
+
+          if (distOfficerToPlayer > standoff + 0.15) {
+            const moveSpeed = distOfficerToPlayer > 4.2 ? 4.1 : 2.5;
+            const step = Math.min(moveSpeed * dt, distOfficerToPlayer - standoff);
+            const inv = 1 / Math.max(1e-4, distOfficerToPlayer);
+            const candX = slot.x + dxToPlayer * inv * step;
+            const candZ = slot.z + dzToPlayer * inv * step;
+            const resolved = this.collisionWorld.resolveHorizontalCollision(
+              candX,
+              slot.y,
+              candZ,
+              0.36,
+              1.8,
+            );
+            slot.x = resolved.x;
+            slot.z = resolved.z;
+            slot.y = Math.max(
+              0,
+              this.collisionWorld.getGroundHeight(slot.x, slot.z),
+            );
+            slot.warningBlend = Math.max(0, slot.warningBlend - dt * 5.0);
+          } else {
+            slot.warningBlend = Math.min(1, slot.warningBlend + dt * 3.5);
+          }
+
+          const yawDiff = normalizeAngle(desiredFaceYaw - slot.yaw);
+          slot.yaw = normalizeAngle(slot.yaw + yawDiff * Math.min(1, dt * 10.0));
+
+          const realSpeed = Math.hypot(slot.x - prevX, slot.z - prevZ) / dt;
+          const isRunning = realSpeed > 2.8;
+          const isWalking = !isRunning && realSpeed > 0.25;
+          const timeScale = isRunning ? 1.05 : isWalking ? 0.95 : 1.0;
+
+          slot.actor.updatePose(
+            slot.x,
+            slot.y,
+            slot.z,
+            slot.yaw,
+            isWalking,
+            timeScale,
+            dt,
+            isRunning,
+            slot.warningBlend,
+          );
+          continue;
+        }
+      }
+
+      if (slot.state === 'returning') {
+        if (!slot.actor) {
+          this.resetOfficerSlot(slot);
+          continue;
+        }
+
+        if (
+          this.phase !== 'searching' &&
+          distCruiserToPlayer <= OFFICER_REENGAGE_DIST &&
+          (!input.isDriving || Math.abs(input.playerSpeedMs) < 4.5)
+        ) {
+          slot.state = 'chasing_foot';
+          slot.returningElapsed = 0;
+          const dxToPlayer = input.playerX - slot.x;
+          const dzToPlayer = input.playerZ - slot.z;
+          if (Math.hypot(dxToPlayer, dzToPlayer) > 1e-4) {
+            slot.yaw = Math.atan2(dxToPlayer, dzToPlayer);
+          }
+          slot.actor.updatePose(
+            slot.x,
+            slot.y,
+            slot.z,
+            slot.yaw,
+            false,
+            1.0,
+            dt,
+            false,
+            slot.warningBlend,
+          );
+          continue;
+        }
+
+        const doorX = cx + leftX * slot.exitSide * 1.48 + fwdX * 0.45;
+        const doorZ = cz + leftZ * slot.exitSide * 1.48 + fwdZ * 0.45;
+        const toDoorX = doorX - slot.x;
+        const toDoorZ = doorZ - slot.z;
+        const distToDoor = Math.hypot(toDoorX, toDoorZ);
+        slot.returningElapsed += dt;
+
+        if (
+          distToDoor <= 1.25 ||
+          distCruiserToPlayer >= OFFICER_HARD_DESPAWN_DIST ||
+          slot.returningElapsed >= OFFICER_RETURN_TIMEOUT_SEC
+        ) {
+          slot.state = 'in_car';
+          slot.stoppedEngageTimer = 0;
+          slot.redeployCooldown = OFFICER_REDEPLOY_COOLDOWN_SEC;
+          slot.returningElapsed = 0;
+          slot.warningBlend = 0;
+          slot.actor.setVisible(false);
+          continue;
+        }
+
+        const prevX = slot.x;
+        const prevZ = slot.z;
+        const moveSpeed = 3.6;
+        const step = Math.min(moveSpeed * dt, distToDoor);
+        const inv = 1 / Math.max(1e-4, distToDoor);
+        const resolved = this.collisionWorld.resolveHorizontalCollision(
+          slot.x + toDoorX * inv * step,
+          slot.y,
+          slot.z + toDoorZ * inv * step,
+          0.36,
+          1.8,
+        );
+        slot.x = resolved.x;
+        slot.z = resolved.z;
+        slot.y = Math.max(
+          0,
+          this.collisionWorld.getGroundHeight(slot.x, slot.z),
+        );
+        const doorYaw = Math.atan2(toDoorX, toDoorZ);
+        const yawDiff = normalizeAngle(doorYaw - slot.yaw);
+        slot.yaw = normalizeAngle(slot.yaw + yawDiff * Math.min(1, dt * 10.0));
+
+        const realSpeed = Math.hypot(slot.x - prevX, slot.z - prevZ) / dt;
+        const isRunning = realSpeed > 2.8;
+        const isWalking = !isRunning && realSpeed > 0.25;
+        slot.actor.updatePose(
+          slot.x,
+          slot.y,
+          slot.z,
+          slot.yaw,
+          isWalking,
+          isRunning ? 1.0 : 0.95,
+          dt,
+          isRunning,
+          0,
+        );
+      }
     }
   }
 
@@ -812,11 +1129,13 @@ export class PoliceSystem {
 
   public dispose(): void {
     this.isDisposed = true;
+    this.pendingArrestOfficerPose = null;
     this.withdrawAllCruisers();
-    for (let i = 0; i < this.pursuitSwatOfficers.length; i += 1) {
-      this.pursuitSwatOfficers[i].dispose();
+    for (let i = 0; i < this.pursuitOfficerSlots.length; i += 1) {
+      this.pursuitOfficerSlots[i].actor?.dispose();
+      this.pursuitOfficerSlots[i].actor = null;
     }
-    this.pursuitSwatOfficers.length = 0;
+    this.pursuitOfficerSlots.length = 0;
     for (let i = 0; i < this.cruisers.length; i += 1) {
       const c = this.cruisers[i];
       this.scene.remove(c.root);
@@ -885,8 +1204,8 @@ export class PoliceSystem {
     for (let i = 0; i < this.cruisers.length; i += 1) {
       this.cruisers[i].deactivate();
     }
-    for (let i = 0; i < this.pursuitSwatOfficers.length; i += 1) {
-      this.pursuitSwatOfficers[i].setVisible(false);
+    for (let i = 0; i < this.pursuitOfficerSlots.length; i += 1) {
+      this.resetOfficerSlot(this.pursuitOfficerSlots[i]);
     }
     this.sharedSirenLight.intensity = 0;
     this.sharedSirenLight.position.set(0, -20, 0);
@@ -971,8 +1290,26 @@ export class PoliceSystem {
       timestampMs: performance.now(),
     };
     this.lastArrestContext = context;
-    for (let i = 0; i < this.pursuitSwatOfficers.length; i += 1) {
-      this.pursuitSwatOfficers[i].setVisible(false);
+    this.pendingArrestOfficerPose = null;
+    for (let i = 0; i < this.cruisers.length; i += 1) {
+      const slot = this.pursuitOfficerSlots[i];
+      if (
+        this.cruisers[i] === cruiser &&
+        slot &&
+        (slot.state === 'chasing_foot' || slot.state === 'returning')
+      ) {
+        this.pendingArrestOfficerPose = {
+          cruiserId: cruiser.id,
+          x: slot.x,
+          y: slot.y,
+          z: slot.z,
+          yaw: slot.yaw,
+          exitSide: slot.exitSide,
+        };
+      }
+      if (slot) {
+        this.resetOfficerSlot(slot);
+      }
     }
     this.transitionPhase('arrested');
 
