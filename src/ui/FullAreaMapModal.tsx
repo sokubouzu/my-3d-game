@@ -29,6 +29,14 @@ import {
   type MapPoiEntry,
 } from '../world/mapPoiRegistry';
 import {
+  TAKESHIBA_BOARDWALK_RECTS,
+  TAKESHIBA_BOATS,
+  TAKESHIBA_FERRIS_WHEEL_SPEC,
+  TAKESHIBA_GREEN_PATCHES,
+  TAKESHIBA_LIGHTHOUSE_POS,
+  TAKESHIBA_PIER_RECT,
+} from '../world/takeshibaBaysideConfig';
+import {
   createEmptyMinimapSnapshot,
   type MinimapSnapshot,
 } from './Minimap';
@@ -831,54 +839,54 @@ function FullAreaMapModalContent({
 
       if (area === 'takeshiba') {
         // =================================================================
-        // たけしばエリア 2D 全体描画（GLB 未ロード時でも静的レイアウトで完全描画）
+        // PHASE 6-BAYSIDE1: たけしばベイサイドエリア 2D 全体描画
         // =================================================================
-        // 東京湾の控えめな波ライン（東側水域）
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.2)';
+        // 東京湾の波ライン（北側・東側水域）
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
         ctx.lineWidth = 1.2;
-        for (let wz = -80; wz <= 80; wz += 22) {
-          const sx = toX(80);
+        for (let wz = -82; wz <= -52; wz += 14) {
+          const sx = toX(-84);
+          const sy = toY(wz);
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.quadraticCurveTo(sx + 24, sy - 4, sx + 48, sy);
+          ctx.quadraticCurveTo(sx + 72, sy + 4, sx + 96, sy);
+          ctx.stroke();
+        }
+        for (let wz = -30; wz <= 70; wz += 20) {
+          const sx = toX(78);
           const sy = toY(wz);
           ctx.beginPath();
           ctx.moveTo(sx, sy);
           ctx.quadraticCurveTo(sx + 10, sy - 4, sx + 20, sy);
-          ctx.quadraticCurveTo(sx + 30, sy + 4, sx + 40, sy);
           ctx.stroke();
         }
 
         // 陸地ベース
         if (def.landBaseRect) {
           const lb = def.landBaseRect;
-          ctx.fillStyle = '#1d2b40';
+          ctx.fillStyle = '#24364e';
           ctx.fillRect(
             toX(lb.minX),
             toY(lb.minZ),
             (lb.maxX - lb.minX) * scale,
             (lb.maxZ - lb.minZ) * scale,
           );
-          // 護岸の海側ドロップ切り欠き
-          ctx.fillStyle = '#0a2540';
-          for (let i = 0; i < def.waterCutoutRects.length; i += 1) {
-            const wc = def.waterCutoutRects[i];
+
+          // 海辺の緑地帯
+          ctx.fillStyle = '#1f6f4a';
+          for (let i = 0; i < TAKESHIBA_GREEN_PATCHES.length; i += 1) {
+            const gp = TAKESHIBA_GREEN_PATCHES[i];
             ctx.fillRect(
-              toX(wc.minX),
-              toY(wc.minZ),
-              (wc.maxX - wc.minX) * scale,
-              (wc.maxZ - wc.minZ) * scale,
+              toX(gp.minX),
+              toY(gp.minZ),
+              (gp.maxX - gp.minX) * scale,
+              (gp.maxZ - gp.minZ) * scale,
             );
           }
 
-          // 東側海辺プロムナード帯（歩行可能エリアを爽やかにハイライト）
-          ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
-          ctx.fillRect(
-            toX(52),
-            toY(-72),
-            20 * scale,
-            120 * scale,
-          );
-
-          // 広場・オープンエリア
-          ctx.fillStyle = 'rgba(51, 65, 85, 0.72)';
+          // 広場・中央プロムナード
+          ctx.fillStyle = 'rgba(71, 92, 119, 0.85)';
           for (let i = 0; i < def.plazaRects.length; i += 1) {
             const p = def.plazaRects[i];
             ctx.fillRect(
@@ -889,25 +897,93 @@ function FullAreaMapModalContent({
             );
           }
 
-          // 安全移動範囲枠（護岸ライン強調）
-          const pb = def.playableBounds;
-          ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
-          ctx.lineWidth = 2.0;
+          // 北岸・東岸ウッドデッキプロムナード
+          ctx.fillStyle = '#9a6b44';
+          for (let i = 0; i < TAKESHIBA_BOARDWALK_RECTS.length; i += 1) {
+            const bw = TAKESHIBA_BOARDWALK_RECTS[i];
+            ctx.fillRect(
+              toX(bw.minX),
+              toY(bw.minZ),
+              (bw.maxX - bw.minX) * scale,
+              (bw.maxZ - bw.minZ) * scale,
+            );
+          }
+
+          // 船着き場・桟橋
+          ctx.fillStyle = '#b07b4f';
+          ctx.fillRect(
+            toX(TAKESHIBA_PIER_RECT.minX),
+            toY(TAKESHIBA_PIER_RECT.minZ),
+            (TAKESHIBA_PIER_RECT.maxX - TAKESHIBA_PIER_RECT.minX) * scale,
+            (TAKESHIBA_PIER_RECT.maxZ - TAKESHIBA_PIER_RECT.minZ) * scale,
+          );
+          ctx.strokeStyle = 'rgba(125, 211, 252, 0.82)';
+          ctx.lineWidth = 1.6;
           ctx.strokeRect(
-            toX(pb.minX),
-            toY(pb.minZ),
-            (pb.maxX - pb.minX) * scale,
-            (pb.maxZ - pb.minZ) * scale,
+            toX(TAKESHIBA_PIER_RECT.minX),
+            toY(TAKESHIBA_PIER_RECT.minZ),
+            (TAKESHIBA_PIER_RECT.maxX - TAKESHIBA_PIER_RECT.minX) * scale,
+            (TAKESHIBA_PIER_RECT.maxZ - TAKESHIBA_PIER_RECT.minZ) * scale,
+          );
+
+          // 護岸ライン強調
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
+          ctx.lineWidth = 1.8;
+          ctx.strokeRect(
+            toX(lb.minX),
+            toY(lb.minZ),
+            (lb.maxX - lb.minX) * scale,
+            (lb.maxZ - lb.minZ) * scale,
           );
         }
 
+        // 遊覧船・フェリー＆港の灯台
+        for (let i = 0; i < TAKESHIBA_BOATS.length; i += 1) {
+          const bt = TAKESHIBA_BOATS[i];
+          ctx.save();
+          ctx.translate(toX(bt.x), toY(bt.z));
+          ctx.rotate(-bt.yaw);
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillRect(
+            (-bt.beam * 0.5) * scale,
+            (-bt.length * 0.5) * scale,
+            bt.beam * scale,
+            bt.length * scale,
+          );
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(
+            (-bt.beam * 0.5) * scale,
+            (-bt.length * 0.5) * scale,
+            bt.beam * scale,
+            bt.length * scale,
+          );
+          ctx.restore();
+        }
+        // 灯台マーカー
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(
+          toX(TAKESHIBA_LIGHTHOUSE_POS.x),
+          toY(TAKESHIBA_LIGHTHOUSE_POS.z),
+          Math.max(4, 3.8 * scale),
+          0,
+          Math.PI * 2,
+        );
+        ctx.fillStyle = '#ef4444';
+        ctx.fill();
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+        ctx.restore();
+
         // 東京湾ラベル
         ctx.save();
-        ctx.fillStyle = 'rgba(125, 211, 252, 0.75)';
+        ctx.fillStyle = 'rgba(125, 211, 252, 0.85)';
         ctx.font = 'bold 13px "Hiragino Sans", "Noto Sans JP", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('🌊 とうきょうわん', toX(93), toY(0));
+        ctx.fillText('🌊 とうきょうわん', toX(18), toY(-74));
         ctx.restore();
 
         // 線路（竹芝線）
@@ -916,7 +992,7 @@ function FullAreaMapModalContent({
           drawRailLine(ctx, toX(rs.x1), toY(rs.z1), toX(rs.x2), toY(rs.z2), scale);
         }
 
-        // 建物シルエット（ロード済みがあればそちら、未ロードでも静的定義を使用）
+        // 各施設シルエット（種類別に分かりやすく色分け）
         const tBldgs =
           snapshot.takeshibaBuildings.length > 0
             ? snapshot.takeshibaBuildings
@@ -927,15 +1003,48 @@ function FullAreaMapModalContent({
           const by = toY(b.minZ);
           const bw = (b.maxX - b.minX) * scale;
           const bh = (b.maxZ - b.minZ) * scale;
-          ctx.fillStyle = b.kind === 'hero' ? '#526580' : '#3b4a62';
+          let fill = '#526580';
+          let stroke = 'rgba(226, 232, 240, 0.65)';
+          if (b.kind === 'aquarium') {
+            fill = '#0284c7';
+            stroke = '#7dd3fc';
+          } else if (b.kind === 'monument') {
+            fill = '#06b6d4';
+            stroke = '#a5f3fc';
+          } else if (b.kind === 'ferris_wheel') {
+            fill = '#7c3aed';
+            stroke = '#fde047';
+          } else if (b.kind === 'market') {
+            fill = '#db2777';
+            stroke = '#fbcfe8';
+          } else if (b.kind === 'restaurant' || b.kind === 'cafe') {
+            fill = '#ea580c';
+            stroke = '#fed7aa';
+          } else if (b.kind === 'stall') {
+            fill = '#f59e0b';
+            stroke = '#fef08a';
+          } else if (b.kind === 'pier_shelter') {
+            fill = '#0f766e';
+            stroke = '#99f6e4';
+          }
+          ctx.fillStyle = fill;
           ctx.fillRect(bx, by, bw, bh);
-          ctx.strokeStyle =
-            b.kind === 'hero'
-              ? 'rgba(226, 232, 240, 0.65)'
-              : 'rgba(148, 163, 184, 0.45)';
-          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = 1.4;
           ctx.strokeRect(bx, by, bw, bh);
         }
+
+        // 大観覧車の円形アイコン
+        const fwX = toX(TAKESHIBA_FERRIS_WHEEL_SPEC.centerX);
+        const fwY = toY(TAKESHIBA_FERRIS_WHEEL_SPEC.centerZ);
+        const fwR = Math.max(8, 8.5 * scale);
+        ctx.save();
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.arc(fwX, fwY, fwR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
 
         // 竹芝駅舎フットプリント
         const st = snapshot.takeshibaStationRect ?? def.stationRect;

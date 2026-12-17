@@ -5,6 +5,13 @@
  * - 今後の竹芝拡張（桟橋・カフェ・科学館など）は MAP_POIS に 1 エントリ追加するだけで全体マップへ自動反映される。
  */
 
+import {
+  TAKESHIBA_BUILDING_COLLIDERS,
+  TAKESHIBA_LAND_RECT,
+  TAKESHIBA_WORLD_BOUNDS,
+  type TakeshibaFacilityKind,
+} from './takeshibaBaysideConfig';
+
 export type MapAreaId = 'city' | 'takeshiba';
 
 export type MapPoiCategory =
@@ -68,7 +75,8 @@ export interface MapStaticRect {
     | 'commercial'
     | 'residential'
     | 'hero'
-    | 'bg';
+    | 'bg'
+    | TakeshibaFacilityKind;
 }
 
 export interface MapStationStaticRect {
@@ -223,17 +231,10 @@ const CITY_STATIC_BUILDINGS: readonly MapStaticRect[] = [
 ];
 
 /**
- * 竹芝エリア（takeshiba）の静的建物シルエット（takeshibaAreaBuilder.ts TAKESHIBA_BUILDING_COLLIDERS と完全一致）
+ * PHASE 6-BAYSIDE1: 竹芝ベイサイドエリアの静的施設シルエット（takeshibaBaysideConfig.ts と完全一致）
  */
-const TAKESHIBA_STATIC_BUILDINGS: readonly MapStaticRect[] = [
-  { minX: -24.6, maxX: 1.4, minZ: -10.7, maxZ: 25.7, kind: 'hero' },
-  { minX: -3.0, maxX: 23.0, minZ: 4.95, maxZ: 41.45, kind: 'hero' },
-  { minX: 20.9, maxX: 60.9, minZ: -41.75, maxZ: -12.85, kind: 'hero' },
-  { minX: 41.0, maxX: 59.4, minZ: 29.7, maxZ: 62.55, kind: 'bg' },
-  { minX: 13.85, maxX: 38.25, minZ: -71.58, maxZ: -44.42, kind: 'bg' },
-  { minX: -46.0, maxX: -38.8, minZ: 58.35, maxZ: 65.84, kind: 'bg' },
-  { minX: 60.5, maxX: 78.1, minZ: -39.4, maxZ: -14.7, kind: 'bg' },
-];
+const TAKESHIBA_STATIC_BUILDINGS: readonly MapStaticRect[] =
+  TAKESHIBA_BUILDING_COLLIDERS;
 
 export const MAP_AREA_DEFINITIONS: Readonly<Record<MapAreaId, MapAreaDefinition>> = {
   city: {
@@ -276,19 +277,14 @@ export const MAP_AREA_DEFINITIONS: Readonly<Record<MapAreaId, MapAreaDefinition>
   takeshiba: {
     id: 'takeshiba',
     label: 'たけしば',
-    subtitle: 'とうきょうわん の うみべ と たかい ビルがい',
+    subtitle: 'うみべ の かんらんしゃ・すいぞくかん・ふなつきば',
     bounds: {
-      minX: -96,
-      maxX: 112,
-      minZ: -96,
-      maxZ: 98,
+      minX: -90,
+      maxX: 98,
+      minZ: -86,
+      maxZ: 96,
     },
-    playableBounds: {
-      minX: -84,
-      maxX: 72,
-      minZ: -84,
-      maxZ: 88,
-    },
+    playableBounds: TAKESHIBA_WORLD_BOUNDS,
     focusPxPerMeter: 3.1,
     minPxPerMeter: 1.2,
     maxPxPerMeter: 8.5,
@@ -302,18 +298,14 @@ export const MAP_AREA_DEFINITIONS: Readonly<Record<MapAreaId, MapAreaDefinition>
       entranceZ: 60.45,
       label: 'たけしばえき',
     },
-    railSegments: [{ x1: -96, z1: 76.0, x2: 56, z2: 76.0 }],
+    railSegments: [{ x1: -88, z1: 76.0, x2: 74, z2: 76.0 }],
     parkRects: [],
     plazaRects: [
-      { minX: -62, maxX: -28, minZ: -12, maxZ: 42 },
-      { minX: 28, maxX: 57, minZ: 64, maxZ: 84 },
+      { minX: -36, maxX: 36, minZ: 44, maxZ: 59 },
+      { minX: -20, maxX: 6, minZ: -22, maxZ: 58 },
     ],
-    // takeshibaAreaBuilder.ts TAKESHIBA_SEAWALL_GUARDS 準拠（東側湾岸ドロップ）
-    waterCutoutRects: [
-      { minX: 55.5, maxX: 96, minZ: -96, maxZ: -72 },
-      { minX: 57.5, maxX: 96, minZ: 48, maxZ: 98 },
-    ],
-    landBaseRect: { minX: -92, maxX: 74, minZ: -92, maxZ: 92 },
+    waterCutoutRects: [],
+    landBaseRect: TAKESHIBA_LAND_RECT,
     staticBuildings: TAKESHIBA_STATIC_BUILDINGS,
     stationPoiId: 'takeshiba_station',
   },
@@ -460,66 +452,96 @@ export const MAP_POIS: readonly MapPoiEntry[] = [
   },
 
   // =========================================================================
-  // たけしば（takeshiba）
+  // たけしば（takeshiba — PHASE 6-BAYSIDE1 ベイサイド観光区画）
   // =========================================================================
   {
     id: 'takeshiba_station',
     area: 'takeshiba',
     x: -11.15,
-    z: 60.45,
+    z: 57.0,
     category: 'station',
     label: 'たけしばえき（竹芝駅）',
     shortNote: 'でんしゃ で もとのまち（ちゅうおうえき）へ かえれる',
     priority: 1,
   },
   {
-    id: 'takeshiba_waterfront_east',
+    id: 'takeshiba_ferris_wheel',
     area: 'takeshiba',
-    x: 56.0,
-    z: 8.0,
-    category: 'waterfront',
-    label: 'うみべ プロムナード',
-    shortNote: 'とうきょうわん が ひろがる うみべ の さんぽみち',
+    x: 43.0,
+    z: -8.0,
+    category: 'landmark',
+    label: 'たけしば だいかんらんしゃ',
+    shortNote: 'うみべ で ゆっくり まわる カラフルな だい かんらんしゃ',
     priority: 1,
   },
   {
-    id: 'takeshiba_waterfront_north',
-    area: 'takeshiba',
-    x: 48.0,
-    z: -64.0,
-    category: 'waterfront',
-    label: 'きた わんがん てんぼう',
-    shortNote: 'きたがわ の うみ と ビル を ながめられる スポット',
-    priority: 1,
-  },
-  {
-    id: 'takeshiba_plaza_south',
-    area: 'takeshiba',
-    x: 44.0,
-    z: 70.0,
-    category: 'plaza',
-    label: 'みなみ うみべ ひろば',
-    shortNote: 'うみ の かぜ が きもちいい みなみ がわ の ひろば',
-    priority: 1,
-  },
-  {
-    id: 'takeshiba_plaza_west',
+    id: 'takeshiba_aquarium',
     area: 'takeshiba',
     x: -44.0,
-    z: 12.0,
-    category: 'plaza',
-    label: 'たけしば にし ひろば',
-    shortNote: 'ひろくて のびのび あるける にし がわ エリア',
+    z: 8.5,
+    category: 'waterfront',
+    label: 'たけしば すいぞくかん',
+    shortNote: 'なみの やね と イルカ・クジラ の すいそう が めじるし',
     priority: 1,
   },
   {
-    id: 'takeshiba_office_center',
+    id: 'takeshiba_pier',
     area: 'takeshiba',
-    x: 10.0,
-    z: -26.0,
-    category: 'landmark',
-    label: 'たけしば ビルがい',
-    shortNote: 'おおきな オフィスビル が たちならぶ ちゅうしん どおり',
+    x: -7.0,
+    z: -52.0,
+    category: 'waterfront',
+    label: 'ふなつきば / ゆうらんせん',
+    shortNote: 'ゆらゆら ゆれる ゆうらんせん と とうだい・つりばし が みえる',
+    priority: 1,
+  },
+  {
+    id: 'takeshiba_market',
+    area: 'takeshiba',
+    x: -30.0,
+    z: 35.5,
+    category: 'shop',
+    label: 'おみやげ たけしばマーケット',
+    shortNote: 'ぬいぐるみ や おかし が ならぶ あかるい おみやげやさん',
+    priority: 1,
+  },
+  {
+    id: 'takeshiba_restaurant',
+    area: 'takeshiba',
+    x: 34.0,
+    z: 26.0,
+    category: 'shop',
+    label: 'うみべの レストラン',
+    shortNote: 'テラスせき つきの おいしい シーフード レストラン',
+    priority: 1,
+  },
+  {
+    id: 'takeshiba_cafe',
+    area: 'takeshiba',
+    x: 17.0,
+    z: 2.0,
+    category: 'shop',
+    label: 'うみべの カフェ＆テラス',
+    shortNote: 'パラソル の した で うみ を みながら やすめる カフェ',
+    priority: 2,
+  },
+  {
+    id: 'takeshiba_food_stalls',
+    area: 'takeshiba',
+    x: 22.8,
+    z: 36.5,
+    category: 'shop',
+    label: 'うみべの やたい（ソフト・たこやき）',
+    shortNote: 'ソフトクリーム・たこやき・クレープ の カラフルな おみせ',
+    priority: 2,
+  },
+  {
+    id: 'takeshiba_boardwalk',
+    area: 'takeshiba',
+    x: -24.0,
+    z: -33.0,
+    category: 'plaza',
+    label: 'ベイサイド ウッドデッキ',
+    shortNote: 'とうきょうわん と カモメ を ながめる うみべ の さんぽみち',
     priority: 2,
   },
 ];
