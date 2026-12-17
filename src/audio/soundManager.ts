@@ -193,6 +193,9 @@ export class SoundManager {
   private lastFootSplashTimeMs = -1000;
   private lastTireSplashTimeMs = -1000;
 
+  // PHASE 6-TRAIN1b: 電車車内ビュー「ガタンゴトン」走行リズムタイマー
+  private trainCabinPulseTimer = 0;
+
   // バックグラウンド遷移・AudioContext 状態監視・グローバル操作アンロックハンドラ
   private readonly handleVisibilityChange: () => void;
   private readonly handleContextStateChange: () => void;
@@ -1395,6 +1398,174 @@ export class SoundManager {
     this.scheduleTone(ctx, 'sine', 659.25, now + 0.16, 0.18, 0.18);
     this.scheduleTone(ctx, 'sine', 1046.5, now + 0.32, 0.42, 0.22);
     this.scheduleTone(ctx, 'triangle', 523.25, now + 0.32, 0.34, 0.07);
+  }
+
+  /** PHASE 6-TRAIN1b: 自動改札機通過時の「ピッ！」音（ワンショット） */
+  public playTicketGatePass(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    this.scheduleTone(ctx, 'sine', 1760, now, 0.055, 0.19);
+    this.scheduleTone(ctx, 'sine', 2349.32, now + 0.048, 0.075, 0.2);
+  }
+
+  /** PHASE 6-TRAIN1b: 自動改札機未所持ブロック時のやさしい警告音（ワンショット） */
+  public playTicketGateReject(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    this.scheduleTone(ctx, 'triangle', 330, now, 0.11, 0.15);
+    this.scheduleTone(ctx, 'triangle', 261.63, now + 0.13, 0.15, 0.15);
+  }
+
+  /** PHASE 6-TRAIN1b: 電車ドア閉め音（警告チャイム＋エア閉扉「プシュー」、ワンショット） */
+  public playTrainDoorClose(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    // 2音のドア閉め予告チャイム
+    this.scheduleTone(ctx, 'sine', 987.77, now, 0.1, 0.14);
+    this.scheduleTone(ctx, 'sine', 783.99, now + 0.11, 0.13, 0.14);
+
+    // 柔らかい空気圧ドア閉扉「プシュー」
+    if (this.pinkNoiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.pinkNoiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1150, now + 0.22);
+      bp.frequency.exponentialRampToValueAtTime(420, now + 0.62);
+      bp.Q.value = 1.6;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now + 0.22);
+      gain.gain.linearRampToValueAtTime(0.08, now + 0.28);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.64);
+      src.connect(bp);
+      bp.connect(gain);
+      gain.connect(this.masterGain);
+      src.start(now + 0.22);
+      src.stop(now + 0.66);
+    }
+  }
+
+  /** PHASE 6-TRAIN1b: ホームへの電車入線・到着チャイム（ワンショット） */
+  public playTrainApproachChime(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    this.scheduleTone(ctx, 'sine', 659.25, now, 0.17, 0.17);
+    this.scheduleTone(ctx, 'sine', 880.0, now + 0.15, 0.22, 0.18);
+    this.scheduleTone(ctx, 'sine', 1174.66, now + 0.32, 0.34, 0.17);
+  }
+
+  /**
+   * PHASE 6-TRAIN1b: 電車車内ビュー中の Web Audio 合成「ガタンゴトン」走行リズム音。
+   * - 乗車中（active = true）のみ軽量ワンショットパルスを等間隔スケジュール。
+   * - 非乗車時はタイマーを即時リセットし CPU/音声負荷ゼロを保つ。
+   */
+  public updateTrainCabinAudio(dt: number, active: boolean): void {
+    if (!active) {
+      this.trainCabinPulseTimer = 0;
+      return;
+    }
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+
+    const safeDt = Math.min(0.1, Math.max(0, dt));
+    this.trainCabinPulseTimer -= safeDt;
+    if (this.trainCabinPulseTimer > 0) return;
+    // 約 1.12 秒ごとに 4 拍「ガ・タン・ゴ・トン」を再生
+    this.trainCabinPulseTimer = 1.12;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const beats: ReadonlyArray<{ offset: number; f0: number; f1: number; amp: number }> = [
+      { offset: 0.0, f0: 155, f1: 86, amp: 0.13 },
+      { offset: 0.13, f0: 192, f1: 108, amp: 0.11 },
+      { offset: 0.44, f0: 146, f1: 80, amp: 0.13 },
+      { offset: 0.57, f0: 180, f1: 100, amp: 0.105 },
+    ];
+
+    for (let i = 0; i < beats.length; i += 1) {
+      const b = beats[i];
+      const t0 = now + b.offset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(b.f0, t0);
+      osc.frequency.exponentialRampToValueAtTime(b.f1, t0 + 0.085);
+
+      gain.gain.setValueAtTime(0.0001, t0);
+      gain.gain.linearRampToValueAtTime(b.amp, t0 + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.095);
+
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.105);
+
+      if (this.pinkNoiseBuffer) {
+        const noise = ctx.createBufferSource();
+        noise.buffer = this.pinkNoiseBuffer;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'bandpass';
+        lp.frequency.setValueAtTime(360 + i * 35, t0);
+        lp.Q.value = 1.4;
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.0001, t0);
+        ng.gain.linearRampToValueAtTime(b.amp * 0.55, t0 + 0.01);
+        ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.08);
+        noise.connect(lp);
+        lp.connect(ng);
+        ng.connect(this.masterGain);
+        noise.start(t0);
+        noise.stop(t0 + 0.09);
+      }
+    }
   }
 
   /** PHASE 5-LOOP1: ミッション受注・開始時の軽快な開始音（ワンショット） */

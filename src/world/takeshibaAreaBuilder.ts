@@ -9,9 +9,12 @@ import {
   TAKESHIBA_TRAIN_STATION_SPEC,
   buildTrainStationInstance,
   computeTrainStationLayout,
+  type StationTrainState,
   type TrainStationHandle,
   type TrainStationMinimapRect,
+  type TrainStationRuntimeState,
   type TrainStationSpawnPose,
+  type TrainStationUpdateCallbacks,
   type TrainStationWorldPoint,
 } from './trainStationBuilder';
 
@@ -149,10 +152,30 @@ export interface TakeshibaAreaHandle {
   readonly setActive: (active: boolean) => void;
   readonly setNightFactor: (factor: number) => void;
   readonly getTicketMachinePos: () => TrainStationWorldPoint;
+  readonly getTicketGatePos: () => TrainStationWorldPoint;
   readonly getBoardingPos: () => TrainStationWorldPoint;
   readonly getArrivalSpawnPose: () => TrainStationSpawnPose;
   readonly getStationMinimapRect: () => TrainStationMinimapRect;
   readonly getBuildingRects: () => readonly TakeshibaBuildingRect[];
+  readonly updateStation: (
+    dt: number,
+    nowMs: number,
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+    hasTicket: boolean,
+    canInteractOnFoot: boolean,
+    callbacks?: TrainStationUpdateCallbacks,
+  ) => TrainStationRuntimeState | null;
+  readonly tryOpenGateManually: (
+    hasTicket: boolean,
+    fromPlatformSide: boolean,
+  ) => 'opened' | 'blocked';
+  readonly startTrainDeparture: () => void;
+  readonly triggerArrivalStop: () => void;
+  readonly resetStationState: () => void;
+  readonly getTrainState: () => StationTrainState;
+  readonly getTrainWorldCenter: (out: THREE.Vector3) => THREE.Vector3;
   readonly dispose: () => void;
 }
 
@@ -431,7 +454,7 @@ export function createTakeshibaAreaController(
   // 竹芝側インタラクト・スポーン・ミニマップ座標の軽量事前計算（起動時に3D駅/GLBは生成しない）
   const stationLayout = computeTrainStationLayout(TAKESHIBA_TRAIN_STATION_SPEC);
 
-  // 帰還用の竹芝駅（初回竹芝遷移時に既存ロード済み train_station_merged_lite.glb テンプレートを共有再利用）
+  // 帰還用の竹芝駅（初回竹芝遷移時に既存ロード済み station_only_lite.glb / train_car_lite.glb テンプレートを共有再利用）
   const ensureReturnStation = (): TrainStationHandle => {
     if (!returnStation) {
       returnStation = buildTrainStationInstance(
@@ -561,6 +584,8 @@ export function createTakeshibaAreaController(
     setNightFactor: applyNightFactor,
     getTicketMachinePos: () =>
       returnStation ? returnStation.ticketMachinePos : stationLayout.ticketMachinePos,
+    getTicketGatePos: () =>
+      returnStation ? returnStation.ticketGatePos : stationLayout.ticketGatePos,
     getBoardingPos: () =>
       returnStation ? returnStation.boardingPos : stationLayout.boardingPos,
     getArrivalSpawnPose: () =>
@@ -568,6 +593,52 @@ export function createTakeshibaAreaController(
     getStationMinimapRect: () =>
       returnStation ? returnStation.minimapRect : stationLayout.minimapRect,
     getBuildingRects: () => TAKESHIBA_BUILDING_COLLIDERS,
+    updateStation: (
+      dt: number,
+      nowMs: number,
+      playerX: number,
+      playerY: number,
+      playerZ: number,
+      hasTicket: boolean,
+      canInteractOnFoot: boolean,
+      callbacks?: TrainStationUpdateCallbacks,
+    ) => {
+      if (!returnStation) return null;
+      return returnStation.update(
+        dt,
+        nowMs,
+        playerX,
+        playerY,
+        playerZ,
+        hasTicket,
+        canInteractOnFoot,
+        callbacks,
+      );
+    },
+    tryOpenGateManually: (hasTicket: boolean, fromPlatformSide: boolean) => {
+      if (!returnStation) return 'blocked';
+      return returnStation.tryOpenGateManually(hasTicket, fromPlatformSide);
+    },
+    startTrainDeparture: () => {
+      returnStation?.startTrainDeparture();
+    },
+    triggerArrivalStop: () => {
+      ensureReturnStation().triggerArrivalStop();
+    },
+    resetStationState: () => {
+      returnStation?.resetStationState();
+    },
+    getTrainState: () => returnStation?.getTrainState() ?? 'away',
+    getTrainWorldCenter: (out: THREE.Vector3) => {
+      if (returnStation) {
+        return returnStation.getTrainWorldCenter(out);
+      }
+      return out.set(
+        stationLayout.boardingPos.x,
+        stationLayout.boardingPos.y + 1.4,
+        stationLayout.boardingPos.z,
+      );
+    },
     dispose: () => {
       isDisposed = true;
       returnStation?.dispose();

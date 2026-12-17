@@ -1034,7 +1034,7 @@ export function TouchControls({
             </button>
           )}
 
-        {/* 6-TRAIN1a: 駅券売機／電車ドア乗車ポイント近接時の操作ボタン */}
+        {/* 6-TRAIN1b: 駅券売機／自動改札／動く電車乗車ポイント近接時の操作ボタン */}
         {isFootMode &&
           !playground.isPlaying &&
           !npcDialogue.active &&
@@ -1042,38 +1042,73 @@ export function TouchControls({
           !konbiniShop.modalOpen &&
           !trainTransit.ticketModalOpen &&
           !trainTransit.isInTransit &&
-          trainTransit.nearbyKind !== 'none' && (
-            <button
-              type="button"
-              className={`train-interact-btn${
-                trainTransit.nearbyKind === 'train_boarding' &&
-                trainTransit.currentDirectionTickets > 0
-                  ? ' is-ready-board'
-                  : ''
-              }`}
-              onPointerDown={handleTrainInteractDown}
-              aria-label={
-                trainTransit.nearbyKind === 'ticket_machine'
-                  ? '券売機できっぷを買う'
-                  : `${trainTransit.destinationAreaLabel}ゆき電車に乗る`
+          trainTransit.nearbyKind !== 'none' && (() => {
+            const hasTicket = trainTransit.currentDirectionTickets > 0;
+            const isTrainStopped =
+              trainTransit.stationTrainState === 'stopped' ||
+              trainTransit.stationTrainState === 'arrived_stay';
+            const isReadyBoard =
+              trainTransit.nearbyKind === 'train_boarding' &&
+              hasTicket &&
+              isTrainStopped;
+            const isWaitingTrain =
+              trainTransit.nearbyKind === 'train_boarding' &&
+              hasTicket &&
+              !isTrainStopped;
+
+            let mainText = '';
+            let subText = '';
+            let ariaText = '';
+
+            if (trainTransit.nearbyKind === 'ticket_machine') {
+              mainText = `🎫 ① きっぷを かう（${formatYen(trainTransit.ticketFareYen)}）`;
+              subText = `${trainTransit.currentTicketLabel} (E/F)`;
+              ariaText = '券売機できっぷを買う';
+            } else if (trainTransit.nearbyKind === 'ticket_gate') {
+              if (hasTicket) {
+                mainText = '🚪 ② かいさつを とおる（ピッ！）';
+                subText = `🎫 ${trainTransit.currentTicketLabel} (E/F)`;
+                ariaText = '自動改札を通る';
+              } else {
+                mainText = '🚪 ② きっぷを かってね！';
+                subText = 'すぐよこの ① きっぷうりば で かえるよ';
+                ariaText = 'きっぷが必要です';
               }
-            >
-              <span className="street-interact-main">
-                {trainTransit.nearbyKind === 'ticket_machine'
-                  ? `🎫 きっぷを買う（${formatYen(trainTransit.ticketFareYen)}）`
-                  : trainTransit.currentDirectionTickets > 0
-                    ? `🚃 ${trainTransit.destinationAreaLabel}へ乗車する`
-                    : `🚃 電車に乗る（きっぷが必要）`}
-              </span>
-              <span className="street-interact-sub">
-                {trainTransit.nearbyKind === 'ticket_machine'
-                  ? `${trainTransit.currentStationName} 券売機 (E/F)`
-                  : trainTransit.currentDirectionTickets > 0
-                    ? `所持きっぷ ${trainTransit.currentDirectionTickets}枚 (E/F)`
-                    : '券売機で切符を購入してください'}
-              </span>
-            </button>
-          )}
+            } else {
+              // train_boarding
+              if (isReadyBoard) {
+                mainText = `🚃 ③ ${trainTransit.currentTicketLabel} に のる！`;
+                subText = `🎫 きっぷ ${trainTransit.currentDirectionTickets}まい (E/F)`;
+                ariaText = `${trainTransit.currentTicketLabel}の電車に乗る`;
+              } else if (isWaitingTrain) {
+                mainText = '🚃 でんしゃが まもなく つきます…';
+                subText = 'ホームで すこし まってね';
+                ariaText = '電車がまもなく到着します';
+              } else {
+                mainText = '🚃 でんしゃに のる（きっぷが ひつよう）';
+                subText = '① きっぷうりば で かってね';
+                ariaText = 'きっぷを購入してください';
+              }
+            }
+
+            return (
+              <button
+                type="button"
+                className={`train-interact-btn${
+                  isReadyBoard
+                    ? ' is-ready-board'
+                    : isWaitingTrain
+                      ? ' is-waiting-train'
+                      : ''
+                }`}
+                onPointerDown={handleTrainInteractDown}
+                aria-label={ariaText}
+              >
+                <span className="street-interact-main">{mainText}</span>
+                <span className="street-interact-sub">{subText}</span>
+              </button>
+            );
+          })()}
 
         {/* 5-F3c-2: 公園遊具プレイ中の「おりる」ボタン＆専用操作ボタン（こぐ/ゆらす/加速） */}
         {isFootMode && playground.isPlaying ? (
