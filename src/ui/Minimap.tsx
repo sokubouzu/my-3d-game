@@ -7,6 +7,7 @@ import type { HomeMinimapRect } from '../world/playerHomeBuilder';
 import type { TrainStationMinimapRect } from '../world/trainStationBuilder';
 import type { TakeshibaBuildingRect } from '../world/takeshibaAreaBuilder';
 import type { WorldAreaId } from '../gameplay';
+import type { MapDestinationPin } from '../world/mapPoiRegistry';
 
 export interface MinimapVehiclePoint {
   id: string;
@@ -90,6 +91,10 @@ export interface MinimapSnapshot {
 
 export interface MinimapProps {
   getSnapshot: (out: MinimapSnapshot) => void;
+  /** PHASE 6-MAP1: 詳細全体マップで設定した目的地ピン */
+  destinationPin?: MapDestinationPin | null;
+  /** PHASE 6-MAP1: ミニマップタップ時に詳細全体マップを開くハンドラ */
+  onOpenFullMap?: () => void;
 }
 
 const MINIMAP_SIZE_PX = 140;
@@ -120,7 +125,7 @@ function strokeRoundedRectPath(
   ctx.closePath();
 }
 
-function createEmptySnapshot(): MinimapSnapshot {
+export function createEmptyMinimapSnapshot(): MinimapSnapshot {
   const drivableVehicles: MinimapVehiclePoint[] = [];
   for (let i = 0; i < 16; i += 1) {
     drivableVehicles.push({ id: '', x: 0, z: 0, yaw: 0, isActive: false });
@@ -185,10 +190,16 @@ function createEmptySnapshot(): MinimapSnapshot {
  *   西側新都心エリア、および東側日本商店街エリア（接続道路・商店街通り・実測建物輪郭）へ自動同期。
  * - 徒歩時 92m / 運転時 148m にスムーズズーム切替し、高速走行時も先のカーブを確認可能。
  */
-export function Minimap({ getSnapshot }: MinimapProps) {
+export function Minimap({
+  getSnapshot,
+  destinationPin = null,
+  onOpenFullMap,
+}: MinimapProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const getSnapshotRef = useRef(getSnapshot);
   getSnapshotRef.current = getSnapshot;
+  const destinationPinRef = useRef<MapDestinationPin | null>(destinationPin);
+  destinationPinRef.current = destinationPin;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -200,7 +211,7 @@ export function Minimap({ getSnapshot }: MinimapProps) {
     canvas.width = Math.round(MINIMAP_SIZE_PX * dpr);
     canvas.height = Math.round(MINIMAP_SIZE_PX * dpr);
 
-    const snapshot = createEmptySnapshot();
+    const snapshot = createEmptyMinimapSnapshot();
     const worldHalf = CITY_METRICS.cityHalfSize; // 180
     const innerHalf = CITY_METRICS.innerCityHalfSize; // 80
     const roadHalf = CITY_METRICS.roadHalfWidth; // 6
@@ -1041,6 +1052,56 @@ export function Minimap({ getSnapshot }: MinimapProps) {
       }
       } // end if (snapshot.activeArea === 'takeshiba') else
 
+      // PHASE 6-MAP1: ユーザー設定の目的地ピン（同一エリア時：レーダー内は脈動ピン、範囲外は外縁方向矢印）
+      const destPin = destinationPinRef.current;
+      if (destPin && destPin.area === snapshot.activeArea) {
+        let dpx = toX(destPin.x);
+        let dpy = toY(destPin.z);
+        const ddx = dpx - cx;
+        const ddy = dpy - cy;
+        const dDist = Math.hypot(ddx, ddy);
+        const pinClampR = MINIMAP_HALF_PX - 8.5;
+        const isPinClamped = dDist > pinClampR;
+        if (isPinClamped && dDist > 1e-4) {
+          dpx = cx + (ddx / dDist) * pinClampR;
+          dpy = cy + (ddy / dDist) * pinClampR;
+        }
+        const pinPulse = 0.5 + 0.5 * Math.sin(now * 0.011);
+
+        ctx.save();
+        ctx.translate(dpx, dpy);
+        if (isPinClamped) {
+          const dirAngle = Math.atan2(ddy, ddx);
+          ctx.rotate(dirAngle);
+          ctx.beginPath();
+          ctx.moveTo(8.0, 0);
+          ctx.lineTo(-4.4, -5.2);
+          ctx.lineTo(-2.0, 0);
+          ctx.lineTo(-4.4, 5.2);
+          ctx.closePath();
+          ctx.fillStyle = '#f43f5e';
+          ctx.fill();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(0, 0, 6.8 + pinPulse * 3.0, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(251, 113, 133, 0.72)';
+          ctx.lineWidth = 1.9;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(0, 0, 4.4, 0, Math.PI * 2);
+          ctx.fillStyle = '#f43f5e';
+          ctx.fill();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
       // 8. カメラ視線方向コーン（薄い扇形）
       const camAngle = Math.atan2(
         Math.cos(snapshot.cameraYaw),
@@ -1107,16 +1168,40 @@ export function Minimap({ getSnapshot }: MinimapProps) {
 
   return (
     <div className="minimap-container" aria-label="Minimap">
-      <div className="minimap-frame">
-        <canvas
-          ref={canvasRef}
-          className="minimap-canvas"
-          style={{ width: MINIMAP_SIZE_PX, height: MINIMAP_SIZE_PX }}
-        />
-        <span className="minimap-north" aria-hidden="true">
-          N
-        </span>
-      </div>
+      {onOpenFullMap ? (
+        <button
+          type="button"
+          className="minimap-frame minimap-trigger-btn"
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          onClick={onOpenFullMap}
+          aria-label="ぜんたいマップを ひらく"
+          title="タップ または Mキー で ぜんたいマップ"
+        >
+          <canvas
+            ref={canvasRef}
+            className="minimap-canvas"
+            style={{ width: MINIMAP_SIZE_PX, height: MINIMAP_SIZE_PX }}
+          />
+          <span className="minimap-north" aria-hidden="true">
+            N
+          </span>
+          <span className="minimap-expand-badge" aria-hidden="true">
+            🗺
+          </span>
+        </button>
+      ) : (
+        <div className="minimap-frame">
+          <canvas
+            ref={canvasRef}
+            className="minimap-canvas"
+            style={{ width: MINIMAP_SIZE_PX, height: MINIMAP_SIZE_PX }}
+          />
+          <span className="minimap-north" aria-hidden="true">
+            N
+          </span>
+        </div>
+      )}
     </div>
   );
 }
