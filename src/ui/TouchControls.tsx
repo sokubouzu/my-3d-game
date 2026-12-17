@@ -11,6 +11,7 @@ import {
   formatYen,
   getKonbiniShelfZone,
   type BankStatusSnapshot,
+  type BaysideCruiseStatusSnapshot,
   type HomeGarageStatusSnapshot,
   type KonbiniShopStatusSnapshot,
   type PlaygroundStatusSnapshot,
@@ -73,6 +74,9 @@ export interface TouchControlsProps {
   /** 6-TRAIN1a: 駅券売機＆電車乗車ポイント近接状態 */
   trainTransit: TrainTransitStatusSnapshot;
   onTrainInteract: () => void;
+  /** 6-BAYSIDE2: 竹芝ベイサイド 東京湾遊覧船クルーズ近接・乗船状態 */
+  baysideCruise: BaysideCruiseStatusSnapshot;
+  onCruiseInteract: () => void;
   onHorn: () => void;
 }
 
@@ -144,6 +148,8 @@ export function TouchControls({
   onKonbiniShopInteract,
   trainTransit,
   onTrainInteract,
+  baysideCruise,
+  onCruiseInteract,
   onHorn,
 }: TouchControlsProps) {
   // タッチ対応端末フラグ（常に UI を保持し、マウス/キーボード入力で絶対に非表示にしない）
@@ -655,6 +661,15 @@ export function TouchControls({
     onTrainInteract();
   };
 
+  const handleCruiseInteractDown = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ) => {
+    if (controlMode !== 'foot') return;
+    event.preventDefault();
+    event.stopPropagation();
+    onCruiseInteract();
+  };
+
   const handlePlaygroundActionDown = (
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => {
@@ -787,9 +802,9 @@ export function TouchControls({
       data-control-mode={controlMode}
       aria-label="Touch Controls"
     >
-      {/* 画面右半分ドラッグ: カメラ回転（徒歩・運転共通） */}
+      {/* 画面右半分ドラッグ: カメラ回転（クルーズ中は全画面ドラッグ見回し対応） */}
       <div
-        className="camera-drag-zone"
+        className={`camera-drag-zone${baysideCruise.isCruising ? ' is-cruise-full' : ''}`}
         onPointerDown={handleLookDown}
         onPointerMove={handleLookMove}
         onPointerUp={handleLookUp}
@@ -797,10 +812,10 @@ export function TouchControls({
         onLostPointerCapture={handleLookUp}
       />
 
-      {/* 徒歩モード UI（常時マウント・opacity:0 廃止・ベースリング＆ノブ固定表示） */}
+      {/* 徒歩モード UI（常時マウント・opacity:0 廃止・ベースリング＆ノブ固定表示・クルーズ中は非表示） */}
       <div
-        className={`touch-mode-panel ${isFootMode ? 'is-mode-active' : 'is-mode-inactive'}`}
-        aria-hidden={!isFootMode}
+        className={`touch-mode-panel ${isFootMode && !baysideCruise.isCruising ? 'is-mode-active' : 'is-mode-inactive'}`}
+        aria-hidden={!isFootMode || baysideCruise.isCruising}
       >
         {/* 徒歩: 画面左下 移動バーチャルスティック */}
         <div
@@ -1102,6 +1117,48 @@ export function TouchControls({
                       : ''
                 }`}
                 onPointerDown={handleTrainInteractDown}
+                aria-label={ariaText}
+              >
+                <span className="street-interact-main">{mainText}</span>
+                <span className="street-interact-sub">{subText}</span>
+              </button>
+            );
+          })()}
+
+        {/* 6-BAYSIDE2: 竹芝ふなつきば 乗船券売所／遊覧船乗船ポイント近接時の操作ボタン */}
+        {isFootMode &&
+          !playground.isPlaying &&
+          !npcDialogue.active &&
+          !bank.modalOpen &&
+          !konbiniShop.modalOpen &&
+          !trainTransit.ticketModalOpen &&
+          !trainTransit.isInTransit &&
+          !baysideCruise.ticketModalOpen &&
+          !baysideCruise.isCruising &&
+          baysideCruise.nearbyKind !== 'none' && (() => {
+            const hasCruiseTicket = baysideCruise.tickets > 0;
+            const isBooth = baysideCruise.nearbyKind === 'ticket_booth';
+            const isReadyBoard = !isBooth && hasCruiseTicket;
+            const mainText = isBooth
+              ? `⚓ ゆうらんせん チケット（${formatYen(baysideCruise.ticketFareYen)}）`
+              : isReadyBoard
+                ? '⛵ ふねに のる！（クルーズ しゅっぱつ）'
+                : '⛵ ふねに のる（チケットが ひつよう）';
+            const subText = isBooth
+              ? 'のりば きっぷうりば (E/F)'
+              : isReadyBoard
+                ? `⚓ チケット ${baysideCruise.tickets}まい (E/F)`
+                : 'さんばし いりぐち で かってね';
+            const ariaText = isBooth
+              ? 'ゆうらんせんチケットを買う'
+              : 'ゆうらんせんに乗る';
+            return (
+              <button
+                type="button"
+                className={`train-interact-btn cruise-interact-btn${
+                  isReadyBoard ? ' is-ready-board' : ''
+                }`}
+                onPointerDown={handleCruiseInteractDown}
                 aria-label={ariaText}
               >
                 <span className="street-interact-main">{mainText}</span>

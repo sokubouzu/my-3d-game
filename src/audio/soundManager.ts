@@ -195,6 +195,8 @@ export class SoundManager {
 
   // PHASE 6-TRAIN1b: 電車車内ビュー「ガタンゴトン」走行リズムタイマー
   private trainCabinPulseTimer = 0;
+  // PHASE 6-BAYSIDE2: 東京湾遊覧船クルーズ中の波・航跡音タイマー
+  private bayCruiseWaveTimer = 0;
 
   // バックグラウンド遷移・AudioContext 状態監視・グローバル操作アンロックハンドラ
   private readonly handleVisibilityChange: () => void;
@@ -1566,6 +1568,159 @@ export class SoundManager {
         noise.stop(t0 + 0.09);
       }
     }
+  }
+
+  /**
+   * PHASE 6-BAYSIDE2: 東京湾遊覧船 出航時の汽笛音（「ボーッ！」・二声低音ブラス合成）。
+   */
+  public playShipHorn(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(540, now);
+    filter.frequency.linearRampToValueAtTime(680, now + 0.25);
+    filter.frequency.exponentialRampToValueAtTime(340, now + 1.55);
+    filter.Q.value = 1.6;
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.24, now + 0.16);
+    env.gain.setValueAtTime(0.22, now + 1.05);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 1.62);
+
+    filter.connect(env);
+    env.connect(this.masterGain);
+
+    const freqs = [123.5, 185.0, 247.0];
+    const types: OscillatorType[] = ['sawtooth', 'sawtooth', 'triangle'];
+    const gains = [0.55, 0.32, 0.22];
+    for (let i = 0; i < freqs.length; i += 1) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = types[i];
+      osc.frequency.setValueAtTime(freqs[i] * 0.985, now);
+      osc.frequency.linearRampToValueAtTime(freqs[i], now + 0.14);
+      osc.frequency.linearRampToValueAtTime(freqs[i] * 0.992, now + 1.55);
+      g.gain.setValueAtTime(gains[i], now);
+      osc.connect(g);
+      g.connect(filter);
+      osc.start(now);
+      osc.stop(now + 1.66);
+    }
+  }
+
+  /**
+   * PHASE 6-BAYSIDE2: 遊覧船 帰港着岸時の爽やかなマリンベル二連音。
+   */
+  public playCruiseArrivalBell(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const strikes = [
+      { offset: 0.0, freq: 880 },
+      { offset: 0.24, freq: 1174.7 },
+    ];
+    for (let i = 0; i < strikes.length; i += 1) {
+      const st = strikes[i];
+      const t0 = now + st.offset;
+      const osc = ctx.createOscillator();
+      const overtone = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      overtone.type = 'triangle';
+      osc.frequency.setValueAtTime(st.freq, t0);
+      overtone.frequency.setValueAtTime(st.freq * 2.02, t0);
+
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(0.16, t0 + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.65);
+
+      const overGain = ctx.createGain();
+      overGain.gain.setValueAtTime(0.28, t0);
+
+      osc.connect(g);
+      overtone.connect(overGain);
+      overGain.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t0);
+      overtone.start(t0);
+      osc.stop(t0 + 0.68);
+      overtone.stop(t0 + 0.68);
+    }
+  }
+
+  /**
+   * PHASE 6-BAYSIDE2: 東京湾遊覧船クルーズ中の穏やかな波・航跡しぶき音。
+   * - クルーズ中かつ竹芝滞在時のみ軽量ワンショット波うねり音を再生。
+   * - 非クルーズ時・元の街滞在時は即停止（負荷ゼロ）。
+   */
+  public updateBayCruiseAudio(dt: number, active: boolean): void {
+    if (!active) {
+      this.bayCruiseWaveTimer = 0;
+      return;
+    }
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      !this.pinkNoiseBuffer ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+
+    const safeDt = Math.min(0.1, Math.max(0, dt));
+    this.bayCruiseWaveTimer -= safeDt;
+    if (this.bayCruiseWaveTimer > 0) return;
+    this.bayCruiseWaveTimer = 1.45;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.pinkNoiseBuffer;
+    noise.loop = true;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(420, now);
+    bp.frequency.linearRampToValueAtTime(760, now + 0.55);
+    bp.frequency.linearRampToValueAtTime(360, now + 1.5);
+    bp.Q.value = 0.85;
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.085, now + 0.45);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 1.52);
+
+    noise.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    noise.start(now, Math.random() * 0.8);
+    noise.stop(now + 1.56);
   }
 
   /** PHASE 5-LOOP1: ミッション受注・開始時の軽快な開始音（ワンショット） */

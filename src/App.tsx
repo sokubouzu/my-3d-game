@@ -7,6 +7,7 @@ import {
 import {
   COIN_PLACEMENTS,
   INITIAL_BANK_STATUS,
+  INITIAL_BAYSIDE_CRUISE_STATUS,
   INITIAL_KONBINI_SHOP_STATUS,
   INITIAL_TRAIN_TRANSIT_STATUS,
   TIME_ATTACK_CHECKPOINTS,
@@ -15,6 +16,7 @@ import {
 } from './gameplay';
 import { WANTED_LEVEL_LABELS } from './police';
 import { AtmModal } from './ui/AtmModal';
+import { CruiseTicketModal } from './ui/CruiseTicketModal';
 import { DebugHud } from './ui/DebugHud';
 import { DialogueModal } from './ui/DialogueModal';
 import { FullAreaMapModal } from './ui/FullAreaMapModal';
@@ -270,6 +272,7 @@ function createInitialStatus(): EngineStatus {
   bank: INITIAL_BANK_STATUS,
   konbiniShop: INITIAL_KONBINI_SHOP_STATUS,
   trainTransit: INITIAL_TRAIN_TRANSIT_STATUS,
+  baysideCruise: INITIAL_BAYSIDE_CRUISE_STATUS,
   };
 }
 
@@ -629,6 +632,27 @@ export function App() {
   const handleSkipTrainCabin = useCallback(() => {
     engineRef.current?.skipTrainCabinRide();
   }, []);
+  const handleCruiseInteract = useCallback(() => {
+    engineRef.current?.triggerCruiseInteract();
+  }, []);
+  const handleCloseCruiseTicketModal = useCallback(() => {
+    engineRef.current?.closeCruiseTicketModal();
+  }, []);
+  const handlePurchaseCruiseTicketDirect = useCallback(() => {
+    engineRef.current?.purchaseCruiseTicketDirect();
+  }, []);
+  const handlePurchaseCruiseTicketWithPractice = useCallback(
+    (payload: PaymentPracticeCompletionPayload) => {
+      engineRef.current?.purchaseCruiseTicketWithPractice(payload);
+    },
+    [],
+  );
+  const handleToggleCruiseCameraMode = useCallback(() => {
+    engineRef.current?.toggleCruiseCameraMode();
+  }, []);
+  const handleReturnCruiseToPort = useCallback(() => {
+    engineRef.current?.returnCruiseToPort();
+  }, []);
 
   const arrestCinematic = status.arrestCinematic;
   const isCinematicActive = arrestCinematic.active;
@@ -641,23 +665,28 @@ export function App() {
   const trainTicketModalOpen = status.trainTransit.ticketModalOpen;
   const isTrainInTransit = status.trainTransit.isInTransit;
   const isTrainCabinView = status.trainTransit.isCabinViewActive;
+  const cruiseTicketModalOpen = status.baysideCruise.ticketModalOpen;
+  const isBaysideCruising = status.baysideCruise.isCruising;
   const isTitleScreen = status.appScreenMode === 'title';
   const isPausedScreen = status.appScreenMode === 'paused';
   const isPlayingScreen = status.appScreenMode === 'playing';
   const showGameplayHud = isPlayingScreen && !isCinematicActive;
-  const showNormalHud = showGameplayHud && !isTrainCabinView;
+  const showNormalHud =
+    showGameplayHud && !isTrainCabinView && !isBaysideCruising;
 
   const canOpenFullMap =
     isPlayingScreen &&
     !isCinematicActive &&
     !isTrainInTransit &&
     !isTrainCabinView &&
+    !isBaysideCruising &&
     !homeModalOpen &&
     !missionModalOpen &&
     !dialogueOpen &&
     !atmModalOpen &&
     !konbiniShopModalOpen &&
     !trainTicketModalOpen &&
+    !cruiseTicketModalOpen &&
     activeSubModal === 'none';
 
   const handleOpenFullMap = useCallback(() => {
@@ -705,6 +734,7 @@ export function App() {
       !destinationPin ||
       !isPlayingScreen ||
       isTrainInTransit ||
+      isBaysideCruising ||
       isCinematicActive
     ) {
       return;
@@ -725,6 +755,7 @@ export function App() {
     destinationPin,
     isPlayingScreen,
     isTrainInTransit,
+    isBaysideCruising,
     isCinematicActive,
     status.trainTransit.activeArea,
     status.position.x,
@@ -741,7 +772,7 @@ export function App() {
     };
   }, [pinArrivalToast]);
 
-  // 5-UI1 / 5-NPC3a / 5-ATM1 / 5-KONBINI2 / 6-TRAIN1a / 6-MAP1: プレイ中の Esc キーで各種モーダルを優先閉鎖、なければポーズメニューを開く
+  // 5-UI1 / 5-NPC3a / 5-ATM1 / 5-KONBINI2 / 6-TRAIN1a / 6-BAYSIDE2 / 6-MAP1: プレイ中の Esc キーで各種モーダルを優先閉鎖、なければポーズメニューを開く
   useEffect(() => {
     if (!isPlayingScreen || isCinematicActive || isTrainInTransit) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -749,6 +780,10 @@ export function App() {
       e.preventDefault();
       if (fullMapOpen) {
         setFullMapOpen(false);
+        return;
+      }
+      if (cruiseTicketModalOpen) {
+        engineRef.current?.closeCruiseTicketModal();
         return;
       }
       if (trainTicketModalOpen) {
@@ -786,6 +821,7 @@ export function App() {
     isCinematicActive,
     isTrainInTransit,
     fullMapOpen,
+    cruiseTicketModalOpen,
     trainTicketModalOpen,
     konbiniShopModalOpen,
     atmModalOpen,
@@ -955,55 +991,60 @@ export function App() {
           aria-hidden="true"
         />
       )}
+      {showGameplayHud && !isTrainCabinView && (
+        <TouchControls
+          controlMode={status.controlMode}
+          canEnterVehicle={status.canEnterVehicle}
+          canExitVehicle={status.canExitVehicle}
+          activeVehicleName={status.activeVehicleName}
+          activeVehicleType={status.activeVehicleType}
+          activeVehicleDamageImmune={status.activeVehicleDamageImmune}
+          nearbyVehicleName={status.nearbyVehicleName}
+          vehicleSpeedKmh={status.vehicleSpeedKmh}
+          vehicleGear={status.vehicleGear}
+          vehicleSpeedMode={status.vehicleSpeedMode}
+          vehicleSpeedLimitKmh={status.vehicleSpeedLimitKmh}
+          vehicleHp={status.vehicleHp}
+          vehicleDamageState={status.vehicleDamageState}
+          onMoveChange={handleMoveChange}
+          onLookDelta={handleLookDelta}
+          onSprintChange={handleSprintChange}
+          onJump={handleJump}
+          onInteract={handleInteract}
+          onVehicleSteerChange={handleVehicleSteerChange}
+          onVehicleThrottleChange={handleVehicleThrottleChange}
+          onVehicleBrakeChange={handleVehicleBrakeChange}
+          onCycleVehicleSpeedMode={handleCycleVehicleSpeedMode}
+          onRingBicycleBell={handleRingBicycleBell}
+          streetLife={streetLife}
+          onStreetInteract={handleStreetInteract}
+          playground={status.playground}
+          onPlaygroundInteract={handlePlaygroundInteract}
+          onPlaygroundActionChange={handlePlaygroundActionChange}
+          homeGarage={status.homeGarage}
+          onHomeGarageInteract={handleHomeGarageInteract}
+          npcDialogue={status.npcDialogue}
+          onNpcTalk={handleNpcTalk}
+          bank={status.bank}
+          onAtmInteract={handleAtmInteract}
+          konbiniShop={konbiniShop}
+          onKonbiniShelfInteract={handleKonbiniShelfInteract}
+          onKonbiniShopInteract={handleKonbiniShopInteract}
+          trainTransit={status.trainTransit}
+          onTrainInteract={handleTrainInteract}
+          baysideCruise={status.baysideCruise}
+          onCruiseInteract={handleCruiseInteract}
+          onHorn={handleHorn}
+        />
+      )}
       {showNormalHud && (
         <>
-          <TouchControls
-        controlMode={status.controlMode}
-        canEnterVehicle={status.canEnterVehicle}
-        canExitVehicle={status.canExitVehicle}
-        activeVehicleName={status.activeVehicleName}
-        activeVehicleType={status.activeVehicleType}
-        activeVehicleDamageImmune={status.activeVehicleDamageImmune}
-        nearbyVehicleName={status.nearbyVehicleName}
-        vehicleSpeedKmh={status.vehicleSpeedKmh}
-        vehicleGear={status.vehicleGear}
-        vehicleSpeedMode={status.vehicleSpeedMode}
-        vehicleSpeedLimitKmh={status.vehicleSpeedLimitKmh}
-        vehicleHp={status.vehicleHp}
-        vehicleDamageState={status.vehicleDamageState}
-        onMoveChange={handleMoveChange}
-        onLookDelta={handleLookDelta}
-        onSprintChange={handleSprintChange}
-        onJump={handleJump}
-        onInteract={handleInteract}
-        onVehicleSteerChange={handleVehicleSteerChange}
-        onVehicleThrottleChange={handleVehicleThrottleChange}
-        onVehicleBrakeChange={handleVehicleBrakeChange}
-        onCycleVehicleSpeedMode={handleCycleVehicleSpeedMode}
-        onRingBicycleBell={handleRingBicycleBell}
-        streetLife={streetLife}
-        onStreetInteract={handleStreetInteract}
-        playground={status.playground}
-        onPlaygroundInteract={handlePlaygroundInteract}
-        onPlaygroundActionChange={handlePlaygroundActionChange}
-        homeGarage={status.homeGarage}
-        onHomeGarageInteract={handleHomeGarageInteract}
-        npcDialogue={status.npcDialogue}
-        onNpcTalk={handleNpcTalk}
-        bank={status.bank}
-        onAtmInteract={handleAtmInteract}
-        konbiniShop={konbiniShop}
-        onKonbiniShelfInteract={handleKonbiniShelfInteract}
-        onKonbiniShopInteract={handleKonbiniShopInteract}
-        trainTransit={status.trainTransit}
-        onTrainInteract={handleTrainInteract}
-        onHorn={handleHorn}
-      />
       <DebugHud status={status} />
-      {/* 6-TRAIN1b: エリア＆きっぷ所持 HUD（たけしば いき / もとのまち いき をひらがな表示） */}
+      {/* 6-TRAIN1b / 6-BAYSIDE2: エリア＆きっぷ・ゆうらんせんチケット所持 HUD */}
       {(status.trainTransit.activeArea === 'takeshiba' ||
         status.trainTransit.toTakeshibaTickets > 0 ||
-        status.trainTransit.toCityTickets > 0) && (
+        status.trainTransit.toCityTickets > 0 ||
+        status.baysideCruise.tickets > 0) && (
         <div className="train-area-badge" role="status" aria-live="polite">
           {status.trainTransit.activeArea === 'takeshiba' && (
             <span>🌊 たけしば エリア</span>
@@ -1021,6 +1062,14 @@ export function App() {
               🎫 もとのまち いき
               {status.trainTransit.toCityTickets > 1
                 ? ` ×${status.trainTransit.toCityTickets}`
+                : ''}
+            </span>
+          )}
+          {status.baysideCruise.tickets > 0 && (
+            <span className="train-area-ticket-pill is-cruise">
+              ⚓ ゆうらんせん チケット
+              {status.baysideCruise.tickets > 1
+                ? ` ×${status.baysideCruise.tickets}`
                 : ''}
             </span>
           )}
@@ -1045,6 +1094,33 @@ export function App() {
           {status.trainTransit.toastSubText && (
             <div className="street-life-toast-sub">
               {status.trainTransit.toastSubText}
+            </div>
+          )}
+        </div>
+      )}
+      {/* 6-BAYSIDE2: 遊覧船チケット購入・乗船案内・帰港トースト */}
+      {status.baysideCruise.toastMessage && (
+        <div
+          className={`street-life-toast is-tone-${
+            status.baysideCruise.toastTone === 'warn'
+              ? 'warn'
+              : status.baysideCruise.toastTone === 'success'
+                ? 'drink'
+                : 'info'
+          }${
+            hasTopAlertBanner || status.trainTransit.toastMessage !== null
+              ? ' is-stacked'
+              : ''
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="street-life-toast-main">
+            {status.baysideCruise.toastMessage}
+          </div>
+          {status.baysideCruise.toastSubText && (
+            <div className="street-life-toast-sub">
+              {status.baysideCruise.toastSubText}
             </div>
           )}
         </div>
@@ -2118,6 +2194,103 @@ export function App() {
           onClose={handleCloseTrainTicketModal}
         />
       )}
+      {/* 6-BAYSIDE2: 竹芝ふなつきば 遊覧船 乗船券売所モーダル（けいさんモード再利用＆ワンタップ購入） */}
+      {showGameplayHud && (
+        <CruiseTicketModal
+          cruise={status.baysideCruise}
+          walletBalance={status.wallet.balance}
+          paymentPracticeMode={status.settings.paymentPracticeMode}
+          onTogglePaymentPracticeMode={handleTogglePaymentPracticeMode}
+          onPurchaseDirect={handlePurchaseCruiseTicketDirect}
+          onPurchaseWithPractice={handlePurchaseCruiseTicketWithPractice}
+          onPlayPracticeSe={handlePlayPaymentPracticeSe}
+          onClose={handleCloseCruiseTicketModal}
+        />
+      )}
+      {/* 6-BAYSIDE2: 東京湾遊覧船クルーズ専用 HUD（観光アナウンス・カメラ視点切替・右上「みなとに もどる」） */}
+      {showGameplayHud && isBaysideCruising && (
+        <div
+          className="bayside-cruise-hud"
+          role="region"
+          aria-label="とうきょうわん ゆうらんせん クルーズ"
+        >
+          <div className="bayside-cruise-top-bar">
+            {status.baysideCruise.announcementVisible ? (
+              <div
+                className="bayside-cruise-banner"
+                role="status"
+                aria-live="polite"
+              >
+                <div className="bayside-cruise-banner-sub">
+                  {status.baysideCruise.announcementSub}
+                </div>
+                <div className="bayside-cruise-banner-main">
+                  ⛵ {status.baysideCruise.announcementMain}
+                </div>
+                <div className="bayside-cruise-progress-track" aria-hidden="true">
+                  <div
+                    className="bayside-cruise-progress-fill"
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(100, status.baysideCruise.progress01 * 100),
+                      ).toFixed(1)}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="bayside-cruise-mini-progress" aria-hidden="true">
+                <span>⚓ とうきょうわん クルーズ（のこり 約{status.baysideCruise.remainingSec}びょう）</span>
+                <div className="bayside-cruise-progress-track">
+                  <div
+                    className="bayside-cruise-progress-fill"
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(100, status.baysideCruise.progress01 * 100),
+                      ).toFixed(1)}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="bayside-cruise-return-btn"
+            onPointerDown={(e) => e.stopPropagation()}
+            onTouchStart={(e) => e.stopPropagation()}
+            onClick={handleReturnCruiseToPort}
+            aria-label="みなとに もどる"
+          >
+            ⚓ みなとに もどる
+          </button>
+
+          <div className="bayside-cruise-bottom-bar">
+            <button
+              type="button"
+              className="bayside-cruise-cam-btn"
+              onPointerDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onClick={handleToggleCruiseCameraMode}
+              aria-label="カメラの し点を きりかえる"
+            >
+              <span className="bayside-cruise-cam-main">
+                {status.baysideCruise.cameraMode === 'deck'
+                  ? '🎥 ② ふね全体ビュー に きりかえ'
+                  : '👁️ ① デッキ目線 に きりかえ'}
+              </span>
+              <span className="bayside-cruise-cam-sub">
+                {status.baysideCruise.cameraMode === 'deck'
+                  ? 'いま：① デッキ目線（ドラッグで まわりを みわたせるよ）'
+                  : 'いま：② ふね全体ビュー（ドラッグで ぐるっと みられるよ）'}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
       {/* 6-TRAIN1b: 乗車中の明るい通勤電車内ビュー専用 HUD（上部ひらがな行き先案内＋右上スキップ） */}
       {showGameplayHud && isTrainCabinView && (
         <div
@@ -2262,7 +2435,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-BAYSIDE1
+        BUILD: PHASE 6-BAYSIDE2
       </div>
     </div>
   );

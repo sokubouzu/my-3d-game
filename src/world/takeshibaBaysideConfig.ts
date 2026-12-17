@@ -392,7 +392,7 @@ export const TAKESHIBA_TREES: readonly TakeshibaTreeSpec[] = [
   { x: 46.0, z: 48.0, kind: 'palm', scale: 1.05 },
 ];
 
-/** 係留中の遊覧船・フェリー 2 隻 */
+/** 桟橋先端に係留する主役遊覧船（pirate_ship.glb）の停泊基準（ミニマップ・3D単一ソース） */
 export interface TakeshibaBoatSpec {
   readonly id: string;
   readonly name: string;
@@ -409,32 +409,79 @@ export interface TakeshibaBoatSpec {
 
 export const TAKESHIBA_BOATS: readonly TakeshibaBoatSpec[] = [
   {
-    id: 'boat_takeshiba_maru',
-    name: 'ゆうらんせん たけしばまる',
-    x: -26.5,
-    z: -57.0,
-    yaw: 0.14,
-    length: 22.0,
-    beam: 6.0,
-    accentHex: 0x0284c7,
+    id: 'boat_pirate_cruise',
+    name: 'とうきょうわん ゆうらんせん（かいぞくせん）',
+    x: -7.0,
+    z: -68.5,
+    yaw: -Math.PI * 0.5,
+    length: 20.5,
+    beam: 6.6,
+    accentHex: 0xb45309,
     bobPhase: 0.0,
     bobAmp: 0.14,
     rollAmp: 0.028,
   },
-  {
-    id: 'boat_bayside_ferry',
-    name: 'ベイサイド フェリー',
-    x: 16.5,
-    z: -60.0,
-    yaw: -0.22,
-    length: 27.0,
-    beam: 7.2,
-    accentHex: 0x0d9488,
-    bobPhase: 1.9,
-    bobAmp: 0.12,
-    rollAmp: 0.022,
-  },
 ];
+
+/** PHASE 6-BAYSIDE2: 遊覧船乗船券売所・乗船口・安全下船・東京湾周遊航路の単一ソース定義 */
+export const TAKESHIBA_CRUISE_TICKET_FARE_YEN = 300;
+export const TAKESHIBA_CRUISE_TICKET_MAX_STACK = 9;
+export const TAKESHIBA_CRUISE_DURATION_SEC = 50.0;
+
+/** 桟橋入口の乗船券売所（X∈[-15.5,-12.9], Z∈[-45.8,-44.2]、シェルター・街灯・観光客動線と非干渉） */
+export const TAKESHIBA_CRUISE_TICKET_BOOTH_SPEC = {
+  colliderId: 'bayside_cruise_ticket_booth',
+  x: -14.2,
+  z: -45.0,
+  width: 2.6,
+  depth: 1.6,
+  height: 2.85,
+  interactX: -13.2,
+  interactY: TAKESHIBA_PIER_Y,
+  interactZ: -43.5,
+  interactRange: 4.2,
+} as const;
+
+/** 桟橋先端の遊覧船のりば（乗船インタラクト＆安全下船ポイント） */
+export const TAKESHIBA_CRUISE_BOARDING_SPEC = {
+  interactX: -7.0,
+  interactY: TAKESHIBA_PIER_Y,
+  interactZ: -61.8,
+  interactRange: 5.4,
+  /** 帰港後の安全下船位置（桟橋中央・全手すり＆シェルターから4m以上離隔） */
+  disembarkX: -7.0,
+  disembarkY: TAKESHIBA_PIER_Y,
+  disembarkZ: -58.2,
+  disembarkYaw: 0,
+} as const;
+
+/** 東京湾楕円周遊クルーズの閉ループ制御点（桟橋先端 -X 出航 → 水族館沖 → 吊り橋 → 灯台＆観覧車沖 → 桟橋先端 -X 帰港） */
+export const TAKESHIBA_CRUISE_ROUTE_POINTS: ReadonlyArray<{
+  readonly x: number;
+  readonly z: number;
+}> = [
+  { x: -7.0, z: -68.5 },
+  { x: -32.0, z: -70.5 },
+  { x: -64.0, z: -88.0 },
+  { x: -68.0, z: -124.0 },
+  { x: -32.0, z: -148.0 },
+  { x: 20.0, z: -150.0 },
+  { x: 78.0, z: -136.0 },
+  { x: 96.0, z: -104.0 },
+  { x: 60.0, z: -96.0 },
+  { x: 24.0, z: -80.0 },
+  { x: 8.0, z: -70.0 },
+];
+
+/** 沖合をゆったりすれ違うタグボート（tow_boat_lite.glb）の楕円周回軌道 */
+export const TAKESHIBA_PASSING_BOAT_ORBIT = {
+  centerX: 14.0,
+  centerZ: -120.0,
+  radiusX: 48.0,
+  radiusZ: 14.0,
+  angularSpeedRadSec: 0.145,
+  targetLengthMeters: 12.0,
+} as const;
 
 /** 港の灯台＆遠景レインボーブリッジ風吊り橋 */
 export const TAKESHIBA_LIGHTHOUSE_POS = { x: 64.0, z: -78.0 } as const;
@@ -631,6 +678,11 @@ export const TAKESHIBA_SEAGULL_ORBITS: readonly TakeshibaSeagullOrbitSpec[] = [
   { centerX: 54, centerZ: -12, radiusX: 20, radiusZ: 28, altitude: 18.5, angularSpeed: 0.28, phase: 5.2, scale: 1.02 },
   { centerX: -14, centerZ: -64, radiusX: 18, radiusZ: 14, altitude: 12.2, angularSpeed: -0.37, phase: 0.7, scale: 0.92 },
   { centerX: 24, centerZ: -66, radiusX: 22, radiusZ: 14, altitude: 13.8, angularSpeed: 0.33, phase: 2.9, scale: 0.98 },
+  // PHASE 6-BAYSIDE2: 沖合クルーズ航路沿いを舞うカモメ 4 羽（既存 1 DC InstancedMesh 統合）
+  { centerX: -48, centerZ: -112, radiusX: 28, radiusZ: 20, altitude: 14.0, angularSpeed: 0.3, phase: 1.6, scale: 1.04 },
+  { centerX: 14, centerZ: -142, radiusX: 36, radiusZ: 18, altitude: 16.5, angularSpeed: -0.27, phase: 3.8, scale: 1.08 },
+  { centerX: 74, centerZ: -118, radiusX: 26, radiusZ: 22, altitude: 15.2, angularSpeed: 0.29, phase: 0.4, scale: 1.0 },
+  { centerX: 38, centerZ: -94, radiusX: 24, radiusZ: 16, altitude: 13.0, angularSpeed: -0.35, phase: 5.0, scale: 0.96 },
 ];
 
 /**
