@@ -67,6 +67,7 @@ import {
   TAKESHIBA_ROOT_NAME,
   createTakeshibaAreaController,
   type TakeshibaAreaHandle,
+  type TakeshibaNpcCollisionOut,
 } from '../world/takeshibaAreaBuilder';
 import { createTrainCabinViewController } from '../world/trainCabinView';
 import type { HomeSeatId } from '../world/playerHomeLifeConfig';
@@ -1173,6 +1174,9 @@ export function startGameEngine(
     dirLight.visible = true;
     hemiLight.visible = true;
     rendererBundle.syncColorManagement();
+    timeOfDayController?.setAreaAtmosphereProfile(
+      activeWorldArea === 'takeshiba' ? 'takeshiba' : 'city',
+    );
     timeOfDayController?.forceSync(
       weatherController?.getLightingModifier() ?? null,
       cityEnv.hasLoadedHdri(),
@@ -1505,6 +1509,11 @@ export function startGameEngine(
   const cruiseCamPosScratch = new THREE.Vector3();
   const cruiseCamLookScratch = new THREE.Vector3();
   const cruiseShipPosScratch = new THREE.Vector3();
+  const takeshibaNpcColScratch: TakeshibaNpcCollisionOut = {
+    x: 0,
+    z: 0,
+    collided: false,
+  };
 
   const inputManager = new InputManager(canvas);
 
@@ -1551,6 +1560,9 @@ export function startGameEngine(
 
   const applyActiveAreaVisibility = (targetArea: WorldAreaId): void => {
     activeWorldArea = targetArea;
+    timeOfDayController?.setAreaAtmosphereProfile(
+      targetArea === 'takeshiba' ? 'takeshiba' : 'city',
+    );
     if (targetArea === 'takeshiba') {
       enforceTakeshibaCityHidden();
       takeshibaArea?.setActive(true);
@@ -2658,14 +2670,40 @@ export function startGameEngine(
         get worldBounds() {
           return getActiveCollisionWorld().worldBounds;
         },
-        resolveHorizontalCollision: (x, y, z, radius, playerHeight) =>
-          getActiveCollisionWorld().resolveHorizontalCollision(
+        resolveHorizontalCollision: (x, y, z, radius, playerHeight) => {
+          const cw = getActiveCollisionWorld();
+          const staticRes = cw.resolveHorizontalCollision(
             x,
             y,
             z,
             radius,
             playerHeight,
-          ),
+          );
+          if (activeWorldArea === 'takeshiba' && takeshibaArea) {
+            const npcHit = takeshibaArea.resolveNpcCollision(
+              staticRes.x,
+              y,
+              staticRes.z,
+              radius,
+              takeshibaNpcColScratch,
+            );
+            if (npcHit) {
+              const clampedRes = cw.resolveHorizontalCollision(
+                takeshibaNpcColScratch.x,
+                y,
+                takeshibaNpcColScratch.z,
+                radius,
+                playerHeight,
+              );
+              return {
+                x: clampedRes.x,
+                z: clampedRes.z,
+                collided: true,
+              };
+            }
+          }
+          return staticRes;
+        },
       });
       // PHASE 5-HOME1 / 5-HOME2: セーブ復帰設定に応じて自宅玄関前または2F主寝室ベッド脇からシームレス再開
       if (homeGarageSystem.hasInitialSave()) {
@@ -3036,8 +3074,8 @@ export function startGameEngine(
             false,
           );
         }
-        // PHASE 6-BAYSIDE1 / 6-BAYSIDE2: 竹芝滞在時のみ観覧車・波・遊覧船・すれ違い船・灯台・観光客NPC・カモメを更新
-        takeshibaArea?.updateArea(dt, false, 0);
+        // PHASE 6-BAYSIDE1 / 6-BAYSIDE2 / FIX-BAYSIDE-QUALITY1: 竹芝滞在時のみ観覧車・波・遊覧船・すれ違い船・灯台・観光客/店員NPC・カモメを更新
+        takeshibaArea?.updateArea(dt, false, 0, playerPos.x, playerPos.z);
         const canTakeshibaFootInteract =
           controlMode === 'foot' && playerController !== null && !isHomeUiBlocking;
         if (

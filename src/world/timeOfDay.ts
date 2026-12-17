@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { WeatherLightingModifier } from './weather';
 
 export type TimeOfDayMode = 'morning' | 'day' | 'sunset' | 'night';
+export type AtmosphereAreaProfile = 'city' | 'takeshiba';
 
 export interface TimeOfDayPreset {
   mode: TimeOfDayMode;
@@ -418,6 +419,8 @@ export class TimeOfDayController {
 
   private lastWeatherSig = -1;
   private hasLoadedHdri = false;
+  private areaProfile: AtmosphereAreaProfile = 'city';
+  private readonly takeshibaMarineFogTint = new THREE.Color(0x94c2e6);
 
   constructor(
     scene: THREE.Scene,
@@ -727,6 +730,24 @@ export class TimeOfDayController {
       .lerp(this.curOvercastFog, overcast)
       .multiplyScalar(0.25 + 0.75 * skyBright);
 
+    // FIX-BAYSIDE-QUALITY1: 竹芝エリア・クルーズ中は東京湾の遠景吊り橋が白飛びして溶けないよう
+    // 晴天〜朝の地平線・フォグ色を澄んだ湾岸ブルー寄りへ控えめに整える（元の街は一切変更しない）
+    const isTakeshibaBay = this.areaProfile === 'takeshiba';
+    if (isTakeshibaBay) {
+      const clearDayWeight =
+        (1 - overcast) * (1 - fogAmt) * (1 - this.curNightFactor);
+      if (clearDayWeight > 0.001) {
+        this.outFogColor.lerp(
+          this.takeshibaMarineFogTint,
+          clearDayWeight * 0.28,
+        );
+        this.outHorizon.lerp(
+          this.takeshibaMarineFogTint,
+          clearDayWeight * 0.14,
+        );
+      }
+    }
+
     // 霧モード時は空全体とフォグ色を自然になじませ、視界が霧に包まれる表現へ
     if (fogAmt > 0.001) {
       this.outFogColor.lerp(this.curDenseFogColor, fogAmt);
@@ -766,9 +787,14 @@ export class TimeOfDayController {
     this.skyDome.visible = true;
 
     // 2. FogExp2 密度＆カラー更新（常時 FogExp2 を維持しシェーダ再コンパイルを回避）
-    const baseDensity = this.curFogDensity * fogDensityScale;
+    const areaFogMul = isTakeshibaBay
+      ? 0.58 + 0.08 * this.curNightFactor
+      : 1.0;
+    const areaDenseFogMul = isTakeshibaBay ? 0.78 : 1.0;
+    const baseDensity = this.curFogDensity * fogDensityScale * areaFogMul;
+    const effectiveDenseTarget = denseFogTarget * areaDenseFogMul;
     const finalDensity =
-      baseDensity + (denseFogTarget - baseDensity) * denseFogBlend;
+      baseDensity + (effectiveDenseTarget - baseDensity) * denseFogBlend;
 
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this.outFogColor);
@@ -810,13 +836,26 @@ export class TimeOfDayController {
     if (this.callbacks.setToneMappingExposure) {
       const effectiveExpScale =
         1.0 + (exposureScale - 1.0) * (1.0 - this.curNightFactor * 0.75);
-      this.callbacks.setToneMappingExposure(this.curExposure * effectiveExpScale);
+      // 竹芝湾岸の晴天白飛びのみを穏やかに抑制（昼 0.92× → 夜 1.00×、元の街は 1.00× 固定）
+      const baysideExpScale = isTakeshibaBay
+        ? 1.0 - 0.08 * (1 - this.curNightFactor) * (1 - overcast * 0.5)
+        : 1.0;
+      this.callbacks.setToneMappingExposure(
+        this.curExposure * effectiveExpScale * baysideExpScale,
+      );
     }
 
     this.effectiveHeadlightFactor = Math.max(
       this.curHeadlightFactor,
       headlightFloor,
     );
+  }
+
+  /** FIX-BAYSIDE-QUALITY1: エリア別フォグ・露出プロファイル（city / takeshiba）を切替 */
+  public setAreaAtmosphereProfile(profile: AtmosphereAreaProfile): void {
+    if (this.areaProfile === profile) return;
+    this.areaProfile = profile;
+    this.lastWeatherSig = -1;
   }
 
   /** FIX-LIGHTING-TONE: 画面遷移・リサイズ・復帰・HDRIロード完了時にライティング＆露出を単一ソースへ強制同期する */

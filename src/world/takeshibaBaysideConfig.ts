@@ -492,6 +492,8 @@ export interface TakeshibaTouristRouteSpec {
   readonly id: string;
   readonly preferredModelId: 'claire' | 'ch09' | 'ch29' | 'ch01' | 'talking_phone' | 'ch42';
   readonly isChild: boolean;
+  /** FIX-BAYSIDE-QUALITY1: プレイヤー実測身長 1.70m を基準とした自然等身大ターゲット身長 (m) */
+  readonly targetHeightMeters: number;
   readonly speed: number;
   readonly pauseSec: number;
   readonly lookAtX?: number;
@@ -505,6 +507,7 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
     id: 'takeshiba_npc_parent_a',
     preferredModelId: 'claire',
     isChild: false,
+    targetHeightMeters: 1.66,
     speed: 1.12,
     pauseSec: 4.5,
     lookAtX: -7.0,
@@ -518,8 +521,9 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
   },
   {
     id: 'takeshiba_npc_child_a',
-    preferredModelId: 'ch42',
+    preferredModelId: 'talking_phone',
     isChild: true,
+    targetHeightMeters: 1.52,
     speed: 1.12,
     pauseSec: 4.5,
     lookAtX: -7.0,
@@ -534,8 +538,9 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
   // 3-4. 親子連れB（水族館前広場〜お土産屋さん通り）
   {
     id: 'takeshiba_npc_parent_b',
-    preferredModelId: 'ch09',
+    preferredModelId: 'ch01',
     isChild: false,
+    targetHeightMeters: 1.75,
     speed: 1.08,
     pauseSec: 5.0,
     lookAtX: -44.0,
@@ -552,6 +557,7 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
     id: 'takeshiba_npc_child_b',
     preferredModelId: 'claire',
     isChild: true,
+    targetHeightMeters: 1.50,
     speed: 1.08,
     pauseSec: 5.0,
     lookAtX: -44.0,
@@ -569,6 +575,7 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
     id: 'takeshiba_npc_stroll_main',
     preferredModelId: 'ch29',
     isChild: false,
+    targetHeightMeters: 1.65,
     speed: 1.24,
     pauseSec: 3.5,
     waypoints: [
@@ -585,6 +592,7 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
     id: 'takeshiba_npc_ferris_viewer',
     preferredModelId: 'ch01',
     isChild: false,
+    targetHeightMeters: 1.76,
     speed: 1.18,
     pauseSec: 5.5,
     lookAtX: 43.0,
@@ -601,6 +609,7 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
     id: 'takeshiba_npc_food_court',
     preferredModelId: 'talking_phone',
     isChild: false,
+    targetHeightMeters: 1.67,
     speed: 1.15,
     pauseSec: 4.8,
     waypoints: [
@@ -616,6 +625,7 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
     id: 'takeshiba_npc_nw_deck',
     preferredModelId: 'ch42',
     isChild: false,
+    targetHeightMeters: 1.69,
     speed: 1.32,
     pauseSec: 3.0,
     waypoints: [
@@ -628,8 +638,9 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
   // 9. 東岸プロムナードの海眺め客
   {
     id: 'takeshiba_npc_east_promenade',
-    preferredModelId: 'ch09',
+    preferredModelId: 'ch01',
     isChild: false,
+    targetHeightMeters: 1.73,
     speed: 1.16,
     pauseSec: 5.2,
     lookAtX: 88.0,
@@ -646,6 +657,7 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
     id: 'takeshiba_npc_station_market',
     preferredModelId: 'ch29',
     isChild: false,
+    targetHeightMeters: 1.66,
     speed: 1.2,
     pauseSec: 4.0,
     waypoints: [
@@ -654,6 +666,87 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
       { x: -26.5, z: 24.0 },
       { x: -14.0, z: 24.0 },
     ],
+  },
+];
+
+/**
+ * FIX-BAYSIDE-QUALITY1: 竹芝ベイサイド各売り場の店員・係員 NPC 配置定義（既存共有リアル人物モデル再利用）。
+ * - すべて Box3 実測身長正規化（1.65〜1.74m）＆ Idle 再生＆接近時の自然な接客向き直り対応。
+ */
+export interface TakeshibaStaffSpec {
+  readonly id: string;
+  readonly roleLabel: string;
+  readonly preferredModelId: 'claire' | 'ch29' | 'ch01' | 'talking_phone' | 'ch42';
+  readonly x: number;
+  readonly z: number;
+  /** 地面高さからの追加床段差（屋台内部マット等） */
+  readonly floorOffsetY: number;
+  readonly defaultYaw: number;
+  readonly targetHeightMeters: number;
+  /** プレイヤー接近時に向き直る最大水平距離 (m) */
+  readonly greetRangeMeters: number;
+  /** カウンター外にいる屋外スタッフは直接円形押し出し衝突も有効化（ブース内係員は既存 OBB が保護） */
+  readonly enableDirectCollision: boolean;
+  /** 屋外接地影 AO を描画するか（ブース・屋台内は床が隠れるため不要） */
+  readonly showFootAo: boolean;
+}
+
+export const TAKESHIBA_STAFF_SPECS: readonly TakeshibaStaffSpec[] = [
+  // 1. 遊覧船きっぷうりば 案内係員（ガラス受付窓の内側・+Z 側のお客様向き）
+  {
+    id: 'takeshiba_staff_ticket_booth',
+    roleLabel: 'ゆうらんせん きっぷうりば係員',
+    preferredModelId: 'ch01',
+    x: TAKESHIBA_CRUISE_TICKET_BOOTH_SPEC.x,
+    z: TAKESHIBA_CRUISE_TICKET_BOOTH_SPEC.z - 0.14,
+    floorOffsetY: 0.0,
+    defaultYaw: 0,
+    targetHeightMeters: 1.74,
+    greetRangeMeters: 5.0,
+    enableDirectCollision: false,
+    showFootAo: false,
+  },
+  // 2. おみやげ たけしばマーケット 店員（東側オーニング下の店頭接客位置・+X 通り向き）
+  {
+    id: 'takeshiba_staff_souvenir_market',
+    roleLabel: 'たけしばマーケット店員',
+    preferredModelId: 'ch29',
+    x: -30.15,
+    z: 37.6,
+    floorOffsetY: 0.0,
+    defaultYaw: Math.PI * 0.5,
+    targetHeightMeters: 1.66,
+    greetRangeMeters: 4.8,
+    enableDirectCollision: true,
+    showFootAo: true,
+  },
+  // 3. うみべの カフェ 店員（北側オーニング下・テラス席向き -Z）
+  {
+    id: 'takeshiba_staff_seaside_cafe',
+    roleLabel: 'うみべのカフェ店員',
+    preferredModelId: 'claire',
+    x: 17.0,
+    z: 3.15,
+    floorOffsetY: 0.0,
+    defaultYaw: Math.PI,
+    targetHeightMeters: 1.65,
+    greetRangeMeters: 4.8,
+    enableDirectCollision: true,
+    showFootAo: true,
+  },
+  // 4. 海辺の屋台（中央 たこやき屋台）店員（開放カウンター内側・北向き -Z）
+  {
+    id: 'takeshiba_staff_takoyaki_stall',
+    roleLabel: '海辺の屋台店員',
+    preferredModelId: 'ch42',
+    x: 22.75,
+    z: 39.82,
+    floorOffsetY: 0.12,
+    defaultYaw: Math.PI,
+    targetHeightMeters: 1.69,
+    greetRangeMeters: 4.8,
+    enableDirectCollision: false,
+    showFootAo: false,
   },
 ];
 

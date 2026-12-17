@@ -12,6 +12,7 @@ import {
 import {
   createTakeshibaBaysideLife,
   type TakeshibaBaysideLifeHandle,
+  type TakeshibaNpcCollisionOut,
 } from './takeshibaBaysideLife';
 import {
   buildTakeshibaBaysideStructures,
@@ -41,6 +42,7 @@ export {
   TAKESHIBA_WORLD_BOUNDS,
   type TakeshibaBuildingRect,
   type CruiseCameraMode,
+  type TakeshibaNpcCollisionOut,
 };
 
 export interface TakeshibaAreaHandle {
@@ -55,7 +57,16 @@ export interface TakeshibaAreaHandle {
     dt: number,
     isCruising?: boolean,
     cruiseProgress01?: number,
+    playerX?: number,
+    playerZ?: number,
   ) => void;
+  readonly resolveNpcCollision: (
+    px: number,
+    py: number,
+    pz: number,
+    playerRadius: number,
+    out: TakeshibaNpcCollisionOut,
+  ) => boolean;
   readonly resetCruiseBoatsToDock: () => void;
   readonly getHeroCruiseShipPose: (outPos: THREE.Vector3) => number;
   readonly computeCruiseCamera: (
@@ -210,11 +221,32 @@ export function createTakeshibaAreaController(
       root.visible = active;
     },
     setNightFactor: applyNightFactor,
-    updateArea: (dt: number, isCruising = false, cruiseProgress01 = 0) => {
+    updateArea: (
+      dt: number,
+      isCruising = false,
+      cruiseProgress01 = 0,
+      playerX?: number,
+      playerZ?: number,
+    ) => {
       if (!root.visible || isDisposed) return;
       baysideStructures?.update(dt);
-      baysideLife?.update(dt);
+      baysideLife?.update(dt, playerX, playerZ);
       cruiseBoats?.update(dt, isCruising, cruiseProgress01);
+    },
+    resolveNpcCollision: (
+      px: number,
+      py: number,
+      pz: number,
+      playerRadius: number,
+      out: TakeshibaNpcCollisionOut,
+    ) => {
+      if (!root.visible || isDisposed || !baysideLife) {
+        out.x = px;
+        out.z = pz;
+        out.collided = false;
+        return false;
+      }
+      return baysideLife.resolveNpcCollision(px, py, pz, playerRadius, out);
     },
     resetCruiseBoatsToDock: () => {
       cruiseBoats?.resetToDock();
