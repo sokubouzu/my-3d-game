@@ -373,6 +373,8 @@ export interface GameEngineHandle {
   /** PHASE 5-C2: 罰金リザルト画面からタップ／キーで即座に街復帰へ進む */
   continueArrestResult: () => void;
   getMinimapSnapshot: (out: MinimapSnapshot) => void;
+  /** PHASE 6-MAP1: 詳細全体マップ表示中の移動/インタラクト入力抑止 */
+  setFullMapOpen: (open: boolean) => void;
   unlockAudio: () => void;
   toggleAudioMute: () => boolean;
   dispose: () => void;
@@ -446,6 +448,7 @@ export function startGameEngine(
   // PHASE 6-TRAIN1a: 竹芝エリア遅延ロードコントローラ参照（アクティブエリアのみ衝突評価）
   let takeshibaArea: TakeshibaAreaHandle | null = null;
   let activeWorldArea: WorldAreaId = 'city';
+  let fullMapOpen = false;
   const getActiveCollisionWorld = (): CollisionWorld =>
     activeWorldArea === 'takeshiba' && takeshibaArea
       ? takeshibaArea.collisionWorld
@@ -1647,6 +1650,7 @@ export function startGameEngine(
       missionLoopSystem.isModalOpen() ||
       bankSystem.isModalOpen() ||
       konbiniShopSystem.isModalOpen() ||
+      fullMapOpen ||
       npcDialogueSession.isActive() ||
       playgroundPlaySystem.isPlaying() ||
       streetLifeSystem.isSittingOnBench()
@@ -2014,6 +2018,7 @@ export function startGameEngine(
       missionLoopSystem.isModalOpen() ||
       bankSystem.isModalOpen() ||
       konbiniShopSystem.isModalOpen() ||
+      fullMapOpen ||
       playgroundPlaySystem.isPlaying() ||
       streetLifeSystem.isSittingOnBench() ||
       homeGarageSystem.isSittingOnHomeSeat() ||
@@ -2744,7 +2749,8 @@ export function startGameEngine(
       konbiniShopSystem.isModalOpen() ||
       npcDialogueSession.isActive() ||
       trainTransitSystem.isTicketModalOpen() ||
-      trainTransitSystem.isInTransit();
+      trainTransitSystem.isInTransit() ||
+      fullMapOpen;
     if (isHomeUiBlocking) {
       input.moveX = 0;
       input.moveY = 0;
@@ -5421,6 +5427,12 @@ export function startGameEngine(
       out.dogCount = dogSystem
         ? dogSystem.fillMinimapDogs(out.dogs, out.dogs.length)
         : 0;
+    },
+    setFullMapOpen: (open: boolean) => {
+      fullMapOpen = open;
+      if (open) {
+        inputManager.clearAllInputs();
+      }
     },
     unlockAudio: () => {
       soundManager.unlock();

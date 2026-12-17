@@ -1,0 +1,707 @@
+/**
+ * PHASE 6-MAP1: 全体マップ・目的地ピン用の独立 POI ＆ エリアレイアウトレジストリ。
+ * - Three.js および他の world / gameplay / engine モジュールに一切依存しない純粋 TypeScript リーフモジュール。
+ * - 街エリア（city）と竹芝エリア（takeshiba）の実コード座標を単一ソースとして管理する。
+ * - 今後の竹芝拡張（桟橋・カフェ・科学館など）は MAP_POIS に 1 エントリ追加するだけで全体マップへ自動反映される。
+ */
+
+export type MapAreaId = 'city' | 'takeshiba';
+
+export type MapPoiCategory =
+  | 'home'
+  | 'garage'
+  | 'station'
+  | 'shop'
+  | 'atm'
+  | 'park'
+  | 'plaza'
+  | 'landmark'
+  | 'waterfront';
+
+export interface MapPoiEntry {
+  readonly id: string;
+  readonly area: MapAreaId;
+  readonly x: number;
+  readonly z: number;
+  readonly category: MapPoiCategory;
+  /** 子どもに分かりやすいひらがな併記ラベル */
+  readonly label: string;
+  /** マップ選択カードに表示するひとこと説明 */
+  readonly shortNote: string;
+  /** 1 = 全体ズーム時にもラベル優先表示, 2 = 拡大時・選択時にラベル表示 */
+  readonly priority?: 1 | 2;
+}
+
+export interface MapPoiCategoryStyle {
+  readonly label: string;
+  readonly color: string;
+  readonly bgColor: string;
+  readonly icon: string;
+}
+
+export interface MapDestinationPin {
+  readonly area: MapAreaId;
+  readonly x: number;
+  readonly z: number;
+  readonly label: string;
+  readonly poiId: string | null;
+  readonly category: MapPoiCategory | 'custom';
+}
+
+export interface MapWorldBounds {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+export interface MapStaticRect {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+  readonly kind?:
+    | 'home'
+    | 'garage'
+    | 'konbini'
+    | 'temple'
+    | 'commercial'
+    | 'residential'
+    | 'hero'
+    | 'bg';
+}
+
+export interface MapStationStaticRect {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+  readonly entranceX: number;
+  readonly entranceZ: number;
+  readonly label: string;
+}
+
+export interface MapRailSegment {
+  readonly x1: number;
+  readonly z1: number;
+  readonly x2: number;
+  readonly z2: number;
+}
+
+export interface MapAreaDefinition {
+  readonly id: MapAreaId;
+  readonly label: string;
+  readonly subtitle: string;
+  /** 全体マップ描画・フィット用のワールド座標範囲 */
+  readonly bounds: MapWorldBounds;
+  /** プレイヤーが安全に移動できる実プレイ範囲 */
+  readonly playableBounds: MapWorldBounds;
+  /** ズームリセット（いまのばしょ）時の推奨スケール (px/m) */
+  readonly focusPxPerMeter: number;
+  /** 最小・最大ズーム (px/m) */
+  readonly minPxPerMeter: number;
+  readonly maxPxPerMeter: number;
+  /** 駅舎フットプリント＆入口座標（GLB 未ロード時も表示可能） */
+  readonly stationRect: MapStationStaticRect;
+  /** 鉄道路線（2D 線路表現） */
+  readonly railSegments: readonly MapRailSegment[];
+  /** 公園・緑地矩形 */
+  readonly parkRects: readonly MapStaticRect[];
+  /** 広場・ロータリー矩形 */
+  readonly plazaRects: readonly MapStaticRect[];
+  /** 海域・護岸ドロップ等の水辺矩形（竹芝エリア用） */
+  readonly waterCutoutRects: readonly MapStaticRect[];
+  /** 陸地ベース矩形（竹芝エリア用） */
+  readonly landBaseRect: MapStaticRect | null;
+  /** 静的建物シルエット（GLB 未ロード時や通常街区でも一貫した全体像を表示） */
+  readonly staticBuildings: readonly MapStaticRect[];
+  /** エリア内の駅 POI ID */
+  readonly stationPoiId: string;
+}
+
+export const MAP_PIN_ARRIVAL_RADIUS_METERS = 10;
+
+export const MAP_POI_CATEGORY_STYLES: Readonly<
+  Record<MapPoiCategory | 'custom', MapPoiCategoryStyle>
+> = {
+  home: {
+    label: 'じたく',
+    color: '#fbbf24',
+    bgColor: 'rgba(146, 64, 14, 0.94)',
+    icon: '🏠',
+  },
+  garage: {
+    label: 'ガレージ',
+    color: '#38bdf8',
+    bgColor: 'rgba(12, 74, 110, 0.94)',
+    icon: '🚗',
+  },
+  station: {
+    label: 'えき',
+    color: '#38bdf8',
+    bgColor: 'rgba(2, 132, 199, 0.96)',
+    icon: '🚃',
+  },
+  shop: {
+    label: 'おみせ',
+    color: '#2dd4bf',
+    bgColor: 'rgba(15, 118, 110, 0.94)',
+    icon: '🏪',
+  },
+  atm: {
+    label: 'ATM',
+    color: '#a78bfa',
+    bgColor: 'rgba(91, 33, 182, 0.94)',
+    icon: '💳',
+  },
+  park: {
+    label: 'こうえん',
+    color: '#4ade80',
+    bgColor: 'rgba(22, 101, 52, 0.94)',
+    icon: '🌳',
+  },
+  plaza: {
+    label: 'ひろば',
+    color: '#facc15',
+    bgColor: 'rgba(113, 63, 18, 0.92)',
+    icon: '🧭',
+  },
+  landmark: {
+    label: 'スポット',
+    color: '#f472b6',
+    bgColor: 'rgba(131, 24, 67, 0.94)',
+    icon: '⛩️',
+  },
+  waterfront: {
+    label: 'うみべ',
+    color: '#67e8f9',
+    bgColor: 'rgba(14, 116, 144, 0.94)',
+    icon: '🌊',
+  },
+  custom: {
+    label: 'えらんだ ばしょ',
+    color: '#fb7185',
+    bgColor: 'rgba(159, 18, 57, 0.96)',
+    icon: '📍',
+  },
+};
+
+/**
+ * 市街地（city）の静的街区・建物シルエット（実コード cityLayout.ts / playerHomeBuilder.ts / japaneseLandmarks.ts / cityLotExteriors.ts 準拠）
+ */
+const CITY_STATIC_BUILDINGS: readonly MapStaticRect[] = [
+  // 自宅＆マイガレージ（playerHomeBuilder.ts PLAYER_HOME_METRICS.minimapRect）
+  { minX: -51.8, maxX: -33.3, minZ: -27.3, maxZ: -16.5, kind: 'home' },
+  { minX: -51.8, maxX: -46.0, minZ: -26.0, maxZ: -16.8, kind: 'garage' },
+  // コンビニ2店舗＆日本寺院（japaneseLandmarks.ts LANDMARK_MINIMAP_RECTS）
+  { minX: -35.7, maxX: -18.0, minZ: -62.3, maxZ: -53.7, kind: 'konbini' },
+  { minX: 18.0, maxX: 35.7, minZ: 65.2, maxZ: 73.8, kind: 'konbini' },
+  { minX: 106.0, maxX: 114.0, minZ: -69.4, maxZ: -62.6, kind: 'temple' },
+  // 外周西ガソリンスタンド（cityLotExteriors.ts lot_ext_w_gas_station）
+  { minX: -98.0, maxX: -88.0, minZ: -86.0, maxZ: -66.0, kind: 'commercial' },
+  // 内側コア市街地の主要住宅・店舗（cityLayout.ts）
+  { minX: -25.0, maxX: -15.0, minZ: -28.0, maxZ: -16.0, kind: 'commercial' }, // いなかや
+  { minX: 14.0, maxX: 22.0, minZ: -22.0, maxZ: -14.0, kind: 'residential' },
+  { minX: 14.0, maxX: 22.0, minZ: -36.0, maxZ: -28.0, kind: 'residential' },
+  { minX: 28.5, maxX: 39.5, minZ: -23.0, maxZ: -15.0, kind: 'residential' },
+  { minX: 38.0, maxX: 54.0, minZ: -52.0, maxZ: -36.0, kind: 'residential' },
+  { minX: -22.0, maxX: -14.0, minZ: 14.0, maxZ: 22.0, kind: 'residential' },
+  { minX: -26.0, maxX: -14.0, minZ: 31.5, maxZ: 40.5, kind: 'residential' },
+  { minX: -56.0, maxX: -44.0, minZ: 31.0, maxZ: 45.0, kind: 'commercial' }, // 靴屋
+  { minX: 14.0, maxX: 22.0, minZ: 14.0, maxZ: 22.0, kind: 'residential' },
+  { minX: 28.5, maxX: 39.5, minZ: 16.0, maxZ: 24.0, kind: 'residential' },
+  { minX: 38.0, maxX: 54.0, minZ: 38.0, maxZ: 54.0, kind: 'residential' },
+  // 外周エリア住宅・店舗（cityLayout.ts）
+  { minX: -40.0, maxX: -28.0, minZ: -107.0, maxZ: -97.0, kind: 'residential' },
+  { minX: -69.0, maxX: -59.0, minZ: -108.0, maxZ: -96.0, kind: 'commercial' },
+  { minX: -105.0, maxX: -99.0, minZ: -45.0, maxZ: -39.0, kind: 'residential' },
+  { minX: -108.0, maxX: -96.0, minZ: 38.0, maxZ: 46.0, kind: 'residential' },
+  { minX: 99.0, maxX: 105.0, minZ: -43.0, maxZ: -37.0, kind: 'residential' },
+  { minX: 98.5, maxX: 105.5, minZ: 36.5, maxZ: 47.5, kind: 'residential' },
+  { minX: -73.0, maxX: -63.0, minZ: 95.0, maxZ: 109.0, kind: 'commercial' },
+  { minX: 64.5, maxX: 71.5, minZ: 96.0, maxZ: 108.0, kind: 'residential' },
+];
+
+/**
+ * 竹芝エリア（takeshiba）の静的建物シルエット（takeshibaAreaBuilder.ts TAKESHIBA_BUILDING_COLLIDERS と完全一致）
+ */
+const TAKESHIBA_STATIC_BUILDINGS: readonly MapStaticRect[] = [
+  { minX: -24.6, maxX: 1.4, minZ: -10.7, maxZ: 25.7, kind: 'hero' },
+  { minX: -3.0, maxX: 23.0, minZ: 4.95, maxZ: 41.45, kind: 'hero' },
+  { minX: 20.9, maxX: 60.9, minZ: -41.75, maxZ: -12.85, kind: 'hero' },
+  { minX: 41.0, maxX: 59.4, minZ: 29.7, maxZ: 62.55, kind: 'bg' },
+  { minX: 13.85, maxX: 38.25, minZ: -71.58, maxZ: -44.42, kind: 'bg' },
+  { minX: -46.0, maxX: -38.8, minZ: 58.35, maxZ: 65.84, kind: 'bg' },
+  { minX: 60.5, maxX: 78.1, minZ: -39.4, maxZ: -14.7, kind: 'bg' },
+];
+
+export const MAP_AREA_DEFINITIONS: Readonly<Record<MapAreaId, MapAreaDefinition>> = {
+  city: {
+    id: 'city',
+    label: 'もとのまち',
+    subtitle: 'じたく・こうえん・しょうてんがい・ちゅうおうえき',
+    bounds: {
+      minX: -724,
+      maxX: 242,
+      minZ: -180,
+      maxZ: 180,
+    },
+    playableBounds: {
+      minX: -718,
+      maxX: 242,
+      minZ: -174,
+      maxZ: 174,
+    },
+    focusPxPerMeter: 2.35,
+    minPxPerMeter: 0.45,
+    maxPxPerMeter: 6.5,
+    // trainStationBuilder.ts computeTrainStationLayout(CITY_TRAIN_STATION_SPEC) と一致
+    stationRect: {
+      minX: -17.85,
+      maxX: 43.8,
+      minZ: 146.15,
+      maxZ: 173.95,
+      entranceX: -0.65,
+      entranceZ: 145.65,
+      label: 'ちゅうおうえき',
+    },
+    railSegments: [{ x1: -180, z1: 161.2, x2: 180, z2: 161.2 }],
+    parkRects: [{ minX: 14, maxX: 96, minZ: -120, maxZ: -84 }],
+    plazaRects: [{ minX: -44, maxX: 44, minZ: 80, maxZ: 122.5 }],
+    waterCutoutRects: [],
+    landBaseRect: null,
+    staticBuildings: CITY_STATIC_BUILDINGS,
+    stationPoiId: 'city_station',
+  },
+  takeshiba: {
+    id: 'takeshiba',
+    label: 'たけしば',
+    subtitle: 'とうきょうわん の うみべ と たかい ビルがい',
+    bounds: {
+      minX: -96,
+      maxX: 112,
+      minZ: -96,
+      maxZ: 98,
+    },
+    playableBounds: {
+      minX: -84,
+      maxX: 72,
+      minZ: -84,
+      maxZ: 88,
+    },
+    focusPxPerMeter: 3.1,
+    minPxPerMeter: 1.2,
+    maxPxPerMeter: 8.5,
+    // trainStationBuilder.ts computeTrainStationLayout(TAKESHIBA_TRAIN_STATION_SPEC) と一致
+    stationRect: {
+      minX: -28.35,
+      maxX: 33.3,
+      minZ: 60.95,
+      maxZ: 88.75,
+      entranceX: -11.15,
+      entranceZ: 60.45,
+      label: 'たけしばえき',
+    },
+    railSegments: [{ x1: -96, z1: 76.0, x2: 56, z2: 76.0 }],
+    parkRects: [],
+    plazaRects: [
+      { minX: -62, maxX: -28, minZ: -12, maxZ: 42 },
+      { minX: 28, maxX: 57, minZ: 64, maxZ: 84 },
+    ],
+    // takeshibaAreaBuilder.ts TAKESHIBA_SEAWALL_GUARDS 準拠（東側湾岸ドロップ）
+    waterCutoutRects: [
+      { minX: 55.5, maxX: 96, minZ: -96, maxZ: -72 },
+      { minX: 57.5, maxX: 96, minZ: 48, maxZ: 98 },
+    ],
+    landBaseRect: { minX: -92, maxX: 74, minZ: -92, maxZ: 92 },
+    staticBuildings: TAKESHIBA_STATIC_BUILDINGS,
+    stationPoiId: 'takeshiba_station',
+  },
+};
+
+/**
+ * 全エリアの主要スポット（POI）レジストリ。
+ * 将来の拡張（竹芝の桟橋・カフェ・科学館など）は、ここへ 1 エントリ追加するだけで
+ * 全体マップ・スポット一覧・目的地ピンガイドへ自動反映される。
+ */
+export const MAP_POIS: readonly MapPoiEntry[] = [
+  // =========================================================================
+  // もとのまち（city）
+  // =========================================================================
+  {
+    id: 'city_home',
+    area: 'city',
+    x: -39.3,
+    z: -16.6,
+    category: 'home',
+    label: 'じたく（自宅）',
+    shortNote: 'ベッドできゅうけい・セーブ・きがえができる 2かいだてのいえ',
+    priority: 1,
+  },
+  {
+    id: 'city_garage',
+    area: 'city',
+    x: -48.9,
+    z: -16.7,
+    category: 'garage',
+    label: 'マイガレージ',
+    shortNote: 'くるまの ほかん や ペイント へんこう が できる',
+    priority: 2,
+  },
+  {
+    id: 'city_station',
+    area: 'city',
+    x: -0.65,
+    z: 145.65,
+    category: 'station',
+    label: 'ちゅうおうえき（中央駅）',
+    shortNote: 'きっぷを かって でんしゃで たけしば へ いこう！',
+    priority: 1,
+  },
+  {
+    id: 'city_konbini_north',
+    area: 'city',
+    x: -19.9,
+    z: -59.5,
+    category: 'shop',
+    label: 'きたどおり コンビニ',
+    shortNote: 'なかにはいって おかいもの や けいさんれんしゅう が できる',
+    priority: 1,
+  },
+  {
+    id: 'city_atm_north',
+    area: 'city',
+    x: -24.6,
+    z: -60.8,
+    category: 'atm',
+    label: 'ぎんこう ATM',
+    shortNote: 'きたどおり コンビニ の なか（おかねの あずけ・ひきだし）',
+    priority: 2,
+  },
+  {
+    id: 'city_park',
+    area: 'city',
+    x: 55.0,
+    z: -102.0,
+    category: 'park',
+    label: 'さくら ちゅうおう こうえん',
+    shortNote: 'ふんすい・ブランコ・すべりだい・もくば で あそべる',
+    priority: 1,
+  },
+  {
+    id: 'city_plaza',
+    area: 'city',
+    x: 0.0,
+    z: 104.0,
+    category: 'plaza',
+    label: 'えきまえ ロータリー',
+    shortNote: 'とけいとう と バスてい が ある ちゅうおう ひろば',
+    priority: 1,
+  },
+  {
+    id: 'city_temple',
+    area: 'city',
+    x: 104.0,
+    z: -66.0,
+    category: 'landmark',
+    label: 'にほん じいん・とりい',
+    shortNote: 'あかい とりい と さくら が きれいな しずかな おてら',
+    priority: 1,
+  },
+  {
+    id: 'city_east_street',
+    area: 'city',
+    x: 192.3,
+    z: -4.3,
+    category: 'shop',
+    label: 'ひがし しょうてんがい',
+    shortNote: 'ちょうちん が ならぶ にほん の しょうてんがい',
+    priority: 1,
+  },
+  {
+    id: 'city_west_newtown',
+    area: 'city',
+    x: -265.0,
+    z: 0.0,
+    category: 'landmark',
+    label: 'にし しんとしん',
+    shortNote: 'たかい ビル が たちならぶ ひろい おおどおり',
+    priority: 1,
+  },
+  {
+    id: 'city_konbini_south',
+    area: 'city',
+    x: 26.8,
+    z: 69.5,
+    category: 'shop',
+    label: 'みなみどおり コンビニ',
+    shortNote: 'えきまえ ロータリー の ちかく に ある おみせ',
+    priority: 2,
+  },
+  {
+    id: 'city_gas_station',
+    area: 'city',
+    x: -104.0,
+    z: -76.0,
+    category: 'landmark',
+    label: 'ガソリンスタンド',
+    shortNote: 'がいしゅう どうろ ぞい の ガソリンスタンド',
+    priority: 2,
+  },
+  {
+    id: 'city_shoe_store',
+    area: 'city',
+    x: -50.0,
+    z: 38.0,
+    category: 'shop',
+    label: 'くつやさん（なんせい）',
+    shortNote: 'ちゅうしゃじょう つき の おみせ',
+    priority: 2,
+  },
+
+  // =========================================================================
+  // たけしば（takeshiba）
+  // =========================================================================
+  {
+    id: 'takeshiba_station',
+    area: 'takeshiba',
+    x: -11.15,
+    z: 60.45,
+    category: 'station',
+    label: 'たけしばえき（竹芝駅）',
+    shortNote: 'でんしゃ で もとのまち（ちゅうおうえき）へ かえれる',
+    priority: 1,
+  },
+  {
+    id: 'takeshiba_waterfront_east',
+    area: 'takeshiba',
+    x: 56.0,
+    z: 8.0,
+    category: 'waterfront',
+    label: 'うみべ プロムナード',
+    shortNote: 'とうきょうわん が ひろがる うみべ の さんぽみち',
+    priority: 1,
+  },
+  {
+    id: 'takeshiba_waterfront_north',
+    area: 'takeshiba',
+    x: 48.0,
+    z: -64.0,
+    category: 'waterfront',
+    label: 'きた わんがん てんぼう',
+    shortNote: 'きたがわ の うみ と ビル を ながめられる スポット',
+    priority: 1,
+  },
+  {
+    id: 'takeshiba_plaza_south',
+    area: 'takeshiba',
+    x: 44.0,
+    z: 70.0,
+    category: 'plaza',
+    label: 'みなみ うみべ ひろば',
+    shortNote: 'うみ の かぜ が きもちいい みなみ がわ の ひろば',
+    priority: 1,
+  },
+  {
+    id: 'takeshiba_plaza_west',
+    area: 'takeshiba',
+    x: -44.0,
+    z: 12.0,
+    category: 'plaza',
+    label: 'たけしば にし ひろば',
+    shortNote: 'ひろくて のびのび あるける にし がわ エリア',
+    priority: 1,
+  },
+  {
+    id: 'takeshiba_office_center',
+    area: 'takeshiba',
+    x: 10.0,
+    z: -26.0,
+    category: 'landmark',
+    label: 'たけしば ビルがい',
+    shortNote: 'おおきな オフィスビル が たちならぶ ちゅうしん どおり',
+    priority: 2,
+  },
+];
+
+export function getMapAreaDefinition(area: MapAreaId): MapAreaDefinition {
+  return MAP_AREA_DEFINITIONS[area];
+}
+
+export function getMapPoisByArea(area: MapAreaId): readonly MapPoiEntry[] {
+  return MAP_POIS.filter((poi) => poi.area === area);
+}
+
+export function findMapPoiById(id: string): MapPoiEntry | null {
+  for (let i = 0; i < MAP_POIS.length; i += 1) {
+    if (MAP_POIS[i].id === id) {
+      return MAP_POIS[i];
+    }
+  }
+  return null;
+}
+
+export function getPoiCategoryStyle(
+  category: MapPoiCategory | 'custom',
+): MapPoiCategoryStyle {
+  return MAP_POI_CATEGORY_STYLES[category];
+}
+
+export function computeDistanceMeters(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+): number {
+  return Math.hypot(bx - ax, bz - az);
+}
+
+export function formatDistanceMeters(meters: number): string {
+  const safe = Math.max(0, Number.isFinite(meters) ? meters : 0);
+  if (safe >= 1000) {
+    return `${(safe / 1000).toFixed(1)}km`;
+  }
+  return `${Math.round(safe)}m`;
+}
+
+export function hasArrivedAtDestinationPin(
+  pin: MapDestinationPin | null,
+  playerArea: MapAreaId,
+  playerX: number,
+  playerZ: number,
+  arrivalRadiusMeters: number = MAP_PIN_ARRIVAL_RADIUS_METERS,
+): boolean {
+  if (!pin) return false;
+  if (pin.area !== playerArea) return false;
+  const dist = computeDistanceMeters(playerX, playerZ, pin.x, pin.z);
+  return dist <= arrivalRadiusMeters;
+}
+
+export function createDestinationPinFromPoi(poi: MapPoiEntry): MapDestinationPin {
+  return {
+    area: poi.area,
+    x: poi.x,
+    z: poi.z,
+    label: poi.label,
+    poiId: poi.id,
+    category: poi.category,
+  };
+}
+
+export function createCustomDestinationPin(
+  area: MapAreaId,
+  x: number,
+  z: number,
+): MapDestinationPin {
+  const clamped = clampWorldPointToArea(area, x, z);
+  const areaLabel = MAP_AREA_DEFINITIONS[area].label;
+  return {
+    area,
+    x: Math.round(clamped.x * 10) / 10,
+    z: Math.round(clamped.z * 10) / 10,
+    label: `${areaLabel} の ピン`,
+    poiId: null,
+    category: 'custom',
+  };
+}
+
+export function clampWorldPointToArea(
+  area: MapAreaId,
+  wx: number,
+  wz: number,
+): { x: number; z: number } {
+  const b = MAP_AREA_DEFINITIONS[area].playableBounds;
+  return {
+    x: Math.max(b.minX, Math.min(b.maxX, wx)),
+    z: Math.max(b.minZ, Math.min(b.maxZ, wz)),
+  };
+}
+
+export function findNearestPoiAtWorldPoint(
+  area: MapAreaId,
+  wx: number,
+  wz: number,
+  maxRadiusMeters: number,
+): MapPoiEntry | null {
+  let best: MapPoiEntry | null = null;
+  let bestDistSq = maxRadiusMeters * maxRadiusMeters;
+  for (let i = 0; i < MAP_POIS.length; i += 1) {
+    const poi = MAP_POIS[i];
+    if (poi.area !== area) continue;
+    const dx = poi.x - wx;
+    const dz = poi.z - wz;
+    const dSq = dx * dx + dz * dz;
+    if (dSq <= bestDistSq) {
+      bestDistSq = dSq;
+      best = poi;
+    }
+  }
+  return best;
+}
+
+export function worldToCanvasPoint(
+  wx: number,
+  wz: number,
+  viewCenterX: number,
+  viewCenterZ: number,
+  pxPerMeter: number,
+  canvasW: number,
+  canvasH: number,
+): { x: number; y: number } {
+  return {
+    x: canvasW * 0.5 + (wx - viewCenterX) * pxPerMeter,
+    y: canvasH * 0.5 + (wz - viewCenterZ) * pxPerMeter,
+  };
+}
+
+export function canvasToWorldPoint(
+  sx: number,
+  sy: number,
+  viewCenterX: number,
+  viewCenterZ: number,
+  pxPerMeter: number,
+  canvasW: number,
+  canvasH: number,
+): { x: number; z: number } {
+  const safeScale = Math.max(0.05, pxPerMeter);
+  return {
+    x: viewCenterX + (sx - canvasW * 0.5) / safeScale,
+    z: viewCenterZ + (sy - canvasH * 0.5) / safeScale,
+  };
+}
+
+export function computeFitViewForBounds(
+  bounds: MapWorldBounds,
+  canvasW: number,
+  canvasH: number,
+  paddingPx = 28,
+): { centerX: number; centerZ: number; pxPerMeter: number } {
+  const spanX = Math.max(1, bounds.maxX - bounds.minX);
+  const spanZ = Math.max(1, bounds.maxZ - bounds.minZ);
+  const availW = Math.max(40, canvasW - paddingPx * 2);
+  const availH = Math.max(40, canvasH - paddingPx * 2);
+  const pxPerMeter = Math.min(availW / spanX, availH / spanZ);
+  return {
+    centerX: (bounds.minX + bounds.maxX) * 0.5,
+    centerZ: (bounds.minZ + bounds.maxZ) * 0.5,
+    pxPerMeter: Math.max(0.2, pxPerMeter),
+  };
+}
+
+export function clampViewCenterToBounds(
+  centerX: number,
+  centerZ: number,
+  bounds: MapWorldBounds,
+  marginMeters = 40,
+): { centerX: number; centerZ: number } {
+  return {
+    centerX: Math.max(
+      bounds.minX - marginMeters,
+      Math.min(bounds.maxX + marginMeters, centerX),
+    ),
+    centerZ: Math.max(
+      bounds.minZ - marginMeters,
+      Math.min(bounds.maxZ + marginMeters, centerZ),
+    ),
+  };
+}

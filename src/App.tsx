@@ -17,6 +17,7 @@ import { WANTED_LEVEL_LABELS } from './police';
 import { AtmModal } from './ui/AtmModal';
 import { DebugHud } from './ui/DebugHud';
 import { DialogueModal } from './ui/DialogueModal';
+import { FullAreaMapModal } from './ui/FullAreaMapModal';
 import { HomeGarageModal } from './ui/HomeGarageModal';
 import { HowToPlayModal } from './ui/HowToPlayModal';
 import { KonbiniShopModal } from './ui/KonbiniShopModal';
@@ -43,6 +44,12 @@ import {
   type GameSettingsV1,
 } from './systems/settingsSystem';
 import { createEmptyTitleSaveSummary } from './systems/titleState';
+import {
+  computeDistanceMeters,
+  formatDistanceMeters,
+  hasArrivedAtDestinationPin,
+  type MapDestinationPin,
+} from './world/mapPoiRegistry';
 import { TIME_OF_DAY_LABELS, type TimeOfDayMode } from './world/timeOfDay';
 import { WEATHER_LABELS } from './world/weather';
 
@@ -273,6 +280,14 @@ export function App() {
   const [activeSubModal, setActiveSubModal] = useState<
     'none' | 'settings' | 'guide'
   >('none');
+  const [fullMapOpen, setFullMapOpen] = useState(false);
+  const [destinationPin, setDestinationPin] = useState<MapDestinationPin | null>(
+    null,
+  );
+  const [pinArrivalToast, setPinArrivalToast] = useState<{
+    label: string;
+    id: number;
+  } | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -416,6 +431,8 @@ export function App() {
   }, []);
 
   const handleResetHomeSave = useCallback(() => {
+    setDestinationPin(null);
+    setPinArrivalToast(null);
     engineRef.current?.resetHomeSaveData();
   }, []);
 
@@ -483,10 +500,14 @@ export function App() {
   }, []);
   const handleStartNewGame = useCallback(() => {
     setActiveSubModal('none');
+    setFullMapOpen(false);
+    setDestinationPin(null);
+    setPinArrivalToast(null);
     engineRef.current?.startNewGame();
   }, []);
   const handleOpenPauseMenu = useCallback(() => {
     setActiveSubModal('none');
+    setFullMapOpen(false);
     engineRef.current?.openPauseMenu();
   }, []);
   const handleResumeFromPause = useCallback(() => {
@@ -495,6 +516,9 @@ export function App() {
   }, []);
   const handleReturnToTitle = useCallback(() => {
     setActiveSubModal('none');
+    setFullMapOpen(false);
+    setDestinationPin(null);
+    setPinArrivalToast(null);
     engineRef.current?.returnToTitle();
   }, []);
   const handleUpdateSettings = useCallback(
@@ -623,12 +647,110 @@ export function App() {
   const showGameplayHud = isPlayingScreen && !isCinematicActive;
   const showNormalHud = showGameplayHud && !isTrainCabinView;
 
-  // 5-UI1 / 5-NPC3a / 5-ATM1 / 5-KONBINI2 / 6-TRAIN1a: プレイ中の Esc キーで各種モーダルを優先閉鎖、なければポーズメニューを開く
+  const canOpenFullMap =
+    isPlayingScreen &&
+    !isCinematicActive &&
+    !isTrainInTransit &&
+    !isTrainCabinView &&
+    !homeModalOpen &&
+    !missionModalOpen &&
+    !dialogueOpen &&
+    !atmModalOpen &&
+    !konbiniShopModalOpen &&
+    !trainTicketModalOpen &&
+    activeSubModal === 'none';
+
+  const handleOpenFullMap = useCallback(() => {
+    if (!canOpenFullMap) return;
+    setFullMapOpen(true);
+  }, [canOpenFullMap]);
+
+  const handleCloseFullMap = useCallback(() => {
+    setFullMapOpen(false);
+  }, []);
+
+  const handleSetDestinationPin = useCallback((pin: MapDestinationPin) => {
+    setDestinationPin(pin);
+    setPinArrivalToast(null);
+  }, []);
+
+  const handleClearDestinationPin = useCallback(() => {
+    setDestinationPin(null);
+  }, []);
+
+  // PHASE 6-MAP1: 他モーダル・遷移・タイトル画面等になったら詳細マップを安全自動閉鎖
+  useEffect(() => {
+    if (!canOpenFullMap && fullMapOpen) {
+      setFullMapOpen(false);
+    }
+  }, [canOpenFullMap, fullMapOpen]);
+
+  // PHASE 6-MAP1: タイトル復帰時は目的地ピン・トーストもクリーンリセット
+  useEffect(() => {
+    if (isTitleScreen) {
+      setFullMapOpen(false);
+      setDestinationPin(null);
+      setPinArrivalToast(null);
+    }
+  }, [isTitleScreen]);
+
+  // PHASE 6-MAP1: 詳細マップ表示中は 3D シーン側の移動・車両操作・インタラクト入力を抑止
+  useEffect(() => {
+    engineRef.current?.setFullMapOpen(fullMapOpen);
+  }, [fullMapOpen]);
+
+  // PHASE 6-MAP1: 目的地ピン半径 10m 以内に到着したら自動解除＋お祝いトースト表示
+  useEffect(() => {
+    if (
+      !destinationPin ||
+      !isPlayingScreen ||
+      isTrainInTransit ||
+      isCinematicActive
+    ) {
+      return;
+    }
+    if (
+      hasArrivedAtDestinationPin(
+        destinationPin,
+        status.trainTransit.activeArea,
+        status.position.x,
+        status.position.z,
+      )
+    ) {
+      const arrivedLabel = destinationPin.label;
+      setDestinationPin(null);
+      setPinArrivalToast({ label: arrivedLabel, id: Date.now() });
+    }
+  }, [
+    destinationPin,
+    isPlayingScreen,
+    isTrainInTransit,
+    isCinematicActive,
+    status.trainTransit.activeArea,
+    status.position.x,
+    status.position.z,
+  ]);
+
+  useEffect(() => {
+    if (!pinArrivalToast) return;
+    const timer = window.setTimeout(() => {
+      setPinArrivalToast(null);
+    }, 3000);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [pinArrivalToast]);
+
+  // 5-UI1 / 5-NPC3a / 5-ATM1 / 5-KONBINI2 / 6-TRAIN1a / 6-MAP1: プレイ中の Esc キーで各種モーダルを優先閉鎖、なければポーズメニューを開く
   useEffect(() => {
     if (!isPlayingScreen || isCinematicActive || isTrainInTransit) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'Escape' || e.repeat) return;
       e.preventDefault();
+      if (fullMapOpen) {
+        setFullMapOpen(false);
+        return;
+      }
       if (trainTicketModalOpen) {
         engineRef.current?.closeTrainTicketModal();
         return;
@@ -663,6 +785,7 @@ export function App() {
     isPlayingScreen,
     isCinematicActive,
     isTrainInTransit,
+    fullMapOpen,
     trainTicketModalOpen,
     konbiniShopModalOpen,
     atmModalOpen,
@@ -671,12 +794,37 @@ export function App() {
     missionModalOpen,
   ]);
 
+  // PHASE 6-MAP1: 外付けキーボード M キーで詳細全体マップを開閉トグル（入力フォーカス中・他モーダル中は発火抑止）
+  useEffect(() => {
+    if (!canOpenFullMap && !fullMapOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'KeyM' || e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      setFullMapOpen((prev) => !prev);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [canOpenFullMap, fullMapOpen]);
+
   // 5-LOOP1: PC の J キーでミッションメニュー開閉（プレイ中のみ・連打リピート・入力中・連行演出中・各種モーダル中は無視）
   useEffect(() => {
     if (
       !isPlayingScreen ||
       isCinematicActive ||
       isTrainInTransit ||
+      fullMapOpen ||
       homeModalOpen ||
       dialogueOpen ||
       atmModalOpen ||
@@ -707,6 +855,7 @@ export function App() {
     isPlayingScreen,
     isCinematicActive,
     isTrainInTransit,
+    fullMapOpen,
     homeModalOpen,
     dialogueOpen,
     atmModalOpen,
@@ -898,6 +1047,24 @@ export function App() {
               {status.trainTransit.toastSubText}
             </div>
           )}
+        </div>
+      )}
+      {/* 6-MAP1: 目的地ピン到着お祝いトースト */}
+      {pinArrivalToast && (
+        <div
+          key={pinArrivalToast.id}
+          className={`street-life-toast is-tone-bench${
+            hasTopAlertBanner || status.trainTransit.toastMessage !== null
+              ? ' is-stacked'
+              : ''
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="street-life-toast-main">📍 ついたよ！</div>
+          <div className="street-life-toast-sub">
+            {pinArrivalToast.label} に とうちゃく！
+          </div>
         </div>
       )}
       {/* 5-UI1: プレイ画面の邪魔にならない控えめなポーズメニューボタン（PC: Esc キー対応） */}
@@ -1615,10 +1782,53 @@ export function App() {
           )}
         </button>
       )}
-      <Minimap getSnapshot={handleGetMinimapSnapshot} />
+      <Minimap
+        getSnapshot={handleGetMinimapSnapshot}
+        destinationPin={destinationPin}
+        onOpenFullMap={canOpenFullMap ? handleOpenFullMap : undefined}
+      />
 
-      {/* 5-C1: 画面右上（ミニマップ直下・pointer-events:none で右側スワイプ操作を一切阻害しない）所持金＆手配レベル HUD */}
+      {/* 5-C1 / 6-MAP1: 画面右上（ミニマップ直下・pointer-events:none で右側スワイプ操作を一切阻害しない）所持金・手配レベル・目的地ナビチップ */}
       <div className="wallet-wanted-stack" aria-label="所持金および警察手配状況">
+        {destinationPin && (
+          <div className="map-pin-nav-chip" role="status" aria-live="polite">
+            <button
+              type="button"
+              className="map-pin-nav-chip-main"
+              onPointerDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onClick={handleOpenFullMap}
+              aria-label={`もくてきち ${destinationPin.label} を ぜんたいマップで みる`}
+            >
+              <span className="map-pin-nav-icon" aria-hidden="true">
+                📍
+              </span>
+              <span className="map-pin-nav-text">
+                {destinationPin.area === status.trainTransit.activeArea
+                  ? `${destinationPin.label} まで ${formatDistanceMeters(
+                      computeDistanceMeters(
+                        status.position.x,
+                        status.position.z,
+                        destinationPin.x,
+                        destinationPin.z,
+                      ),
+                    )}`
+                  : `${destinationPin.label}（🚃 でんしゃ で いこう）`}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="map-pin-nav-clear"
+              onPointerDown={(e) => e.stopPropagation()}
+              onTouchStart={(e) => e.stopPropagation()}
+              onClick={handleClearDestinationPin}
+              aria-label="もくてきち ピンを けす"
+              title="ピンを けす"
+            >
+              ✕
+            </button>
+          </div>
+        )}
         <div
           className={`wallet-hud-pill${
             showWalletDelta
@@ -2039,8 +2249,20 @@ export function App() {
         open={activeSubModal === 'guide'}
         onClose={handleCloseSubModal}
       />
+      {/* 6-MAP1: 視認性を邪魔しない 2D Canvas 詳細全体マップモーダル（閉じている間は描画ゼロ） */}
+      {showGameplayHud && (
+        <FullAreaMapModal
+          open={fullMapOpen}
+          currentArea={status.trainTransit.activeArea}
+          destinationPin={destinationPin}
+          getSnapshot={handleGetMinimapSnapshot}
+          onSetDestinationPin={handleSetDestinationPin}
+          onClearDestinationPin={handleClearDestinationPin}
+          onClose={handleCloseFullMap}
+        />
+      )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-TRAIN1b
+        BUILD: PHASE 6-MAP1
       </div>
     </div>
   );
