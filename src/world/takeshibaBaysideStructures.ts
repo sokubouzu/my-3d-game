@@ -8,10 +8,8 @@ import {
 } from './sharedPbrTextures';
 import {
   TAKESHIBA_BASE_GROUND_Y,
-  TAKESHIBA_BENCHES,
   TAKESHIBA_BOARDWALK_RECTS,
   TAKESHIBA_BOARDWALK_Y,
-  TAKESHIBA_BOLLARDS,
   TAKESHIBA_BRIDGE_Z,
   TAKESHIBA_BUILDING_COLLIDERS,
   TAKESHIBA_CRUISE_TICKET_BOOTH_SPEC,
@@ -21,17 +19,15 @@ import {
   TAKESHIBA_LAND_RECT,
   TAKESHIBA_LIGHTHOUSE_POS,
   TAKESHIBA_MAIN_BOULEVARD_RECT,
-  TAKESHIBA_PARASOL_TABLES,
   TAKESHIBA_PIER_RECT,
   TAKESHIBA_PIER_Y,
   TAKESHIBA_PROMENADE_Y,
-  TAKESHIBA_RAILING_SEGMENTS,
   TAKESHIBA_STATION_PLAZA_RECT,
-  TAKESHIBA_STREETLAMPS,
-  TAKESHIBA_TREES,
   TAKESHIBA_WATER_Y,
-  sampleTakeshibaGroundY,
 } from './takeshibaBaysideConfig';
+import { buildTakeshibaFloraAndProps } from './takeshibaBaysideFloraAndProps';
+import { createTakeshibaBaysideTextureBundle } from './takeshibaBaysideTextures';
+import { createRealisticLawnPbr } from './vegetationSystem';
 
 export interface TakeshibaBaysideStructuresHandle {
   readonly group: THREE.Group;
@@ -55,7 +51,7 @@ const _gondolaDummy = new THREE.Object3D();
 const _gondolaColor = new THREE.Color();
 
 // ============================================================================
-// CanvasTexture ヘルパー（日本語・ひらがな併記看板・舗装・ウッドデッキ・ショーウィンドウ）
+// CanvasTexture ヘルパー（日本語・ひらがな併記看板・海面法線・ハロー・AO・吊り橋）
 // ============================================================================
 
 function drawFittedText(
@@ -102,17 +98,23 @@ function createBaysideSignTexture(
     ctx.fillStyle = bgHex;
     ctx.fillRect(0, 0, width, height);
 
+    // 微細なヘアライン陰影グラデーション（単色ベタ看板感を解消）
+    const sheen = ctx.createLinearGradient(0, 0, 0, height);
+    sheen.addColorStop(0, 'rgba(255,255,255,0.10)');
+    sheen.addColorStop(0.5, 'rgba(255,255,255,0.00)');
+    sheen.addColorStop(1, 'rgba(0,0,0,0.18)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, 0, width, height);
+
     ctx.fillStyle = accentHex;
-    ctx.fillRect(0, 0, width, 18);
-    ctx.fillRect(0, height - 16, width, 16);
+    ctx.fillRect(0, 0, width, 16);
+    ctx.fillRect(0, height - 14, width, 14);
 
-    ctx.strokeStyle = 'rgba(255,255,255,0.42)';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(10, 24, width - 20, height - 46);
+    ctx.strokeStyle = 'rgba(255,255,255,0.38)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(10, 22, width - 20, height - 42);
 
-    // 可愛いイラストモチーフ（子どもにもひと目で分かるアイコン）
     if (motif === 'aquarium') {
-      // 左にクジラ、右にペンギンのシンプルイラスト
       ctx.fillStyle = '#7dd3fc';
       ctx.beginPath();
       ctx.ellipse(58, 96, 26, 17, -0.1, 0, Math.PI * 2);
@@ -127,7 +129,6 @@ function createBaysideSignTexture(
       ctx.beginPath();
       ctx.arc(46, 92, 3, 0, Math.PI * 2);
       ctx.fill();
-      // 右：ペンギン
       ctx.fillStyle = '#1e293b';
       ctx.beginPath();
       ctx.ellipse(454, 98, 16, 24, 0, 0, Math.PI * 2);
@@ -226,90 +227,6 @@ function createBaysideSignTexture(
   return tex;
 }
 
-function createStonePavingTexture(anisotropy: number): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = '#d3cdc2';
-    ctx.fillRect(0, 0, size, size);
-    const cols = 4;
-    const rows = 8;
-    const tw = size / cols;
-    const th = size / rows;
-    for (let r = 0; r < rows; r += 1) {
-      const shift = (r % 2) * (tw * 0.5);
-      for (let c = -1; c <= cols; c += 1) {
-        const n = samplePeriodicNoise((c + 2) / 6, (r + 1) / 8, 4, 8, 311);
-        const shade = Math.round(196 + (n - 0.5) * 26);
-        const warmR = Math.min(238, shade + 10);
-        const warmG = Math.min(234, shade + 5);
-        const warmB = Math.max(150, shade - 4);
-        ctx.fillStyle = `rgb(${warmR},${warmG},${warmB})`;
-        const x = c * tw + shift;
-        const y = r * th;
-        ctx.fillRect(x + 1.5, y + 1.5, tw - 3, th - 3);
-      }
-    }
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(36, 32);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(4, Math.max(1, anisotropy));
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function createWoodDeckTexture(anisotropy: number): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = '#6c4930';
-    ctx.fillRect(0, 0, size, size);
-    const plankCount = 8;
-    const ph = size / plankCount;
-    for (let i = 0; i < plankCount; i += 1) {
-      const y = i * ph;
-      const tone = samplePeriodicNoise(0.25, i / plankCount, 2, 8, 613);
-      const r = Math.round(156 + (tone - 0.5) * 28);
-      const g = Math.round(112 + (tone - 0.5) * 22);
-      const b = Math.round(76 + (tone - 0.5) * 16);
-      ctx.fillStyle = `rgb(${r},${g},${b})`;
-      ctx.fillRect(0, y + 1.5, size, ph - 3);
-
-      // 木目ライン
-      ctx.strokeStyle = 'rgba(72, 42, 22, 0.22)';
-      ctx.lineWidth = 1;
-      for (let gIdx = 0; gIdx < 3; gIdx += 1) {
-        const gy = y + 6 + gIdx * (ph * 0.28);
-        ctx.beginPath();
-        ctx.moveTo(0, gy);
-        ctx.lineTo(size, gy + (tone - 0.5) * 3);
-        ctx.stroke();
-      }
-      // 継手線
-      const jointX = ((i * 73 + 40) % 210) + 22;
-      ctx.fillStyle = 'rgba(56, 34, 18, 0.58)';
-      ctx.fillRect(jointX, y + 1.5, 2, ph - 3);
-    }
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(18, 6);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(4, Math.max(1, anisotropy));
-  tex.needsUpdate = true;
-  return tex;
-}
-
 function createBayWaterNormalTexture(anisotropy: number): THREE.DataTexture {
   const size = 256;
   const heights = new Float32Array(size * size);
@@ -326,102 +243,6 @@ function createBayWaterNormalTexture(anisotropy: number): THREE.DataTexture {
     }
   }
   return createNormalTextureFromHeight(heights, size, 1.35, anisotropy, 24, 24);
-}
-
-function createStripedAwningTexture(anisotropy: number): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const stripes = 8;
-    const sw = 256 / stripes;
-    for (let i = 0; i < stripes; i += 1) {
-      ctx.fillStyle = i % 2 === 0 ? '#ffffff' : '#d6d6d6';
-      ctx.fillRect(i * sw, 0, sw, 128);
-    }
-    // 先端フリル影
-    const grad = ctx.createLinearGradient(0, 98, 0, 128);
-    grad.addColorStop(0, 'rgba(0,0,0,0)');
-    grad.addColorStop(1, 'rgba(0,0,0,0.22)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 98, 256, 30);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(4, Math.max(1, anisotropy));
-  tex.needsUpdate = true;
-  return tex;
-}
-
-/** お土産屋さんの商品棚が見えるショーウィンドウ風 CanvasTexture */
-function createSouvenirShowcaseTexture(anisotropy: number): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    // 明るい店内背景
-    const bg = ctx.createLinearGradient(0, 0, 0, 256);
-    bg.addColorStop(0, '#fff7ed');
-    bg.addColorStop(1, '#ffedd5');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, 512, 256);
-
-    // 3段の商品棚
-    const shelfYs = [72, 146, 218];
-    const itemColors = ['#38bdf8', '#fb7185', '#facc15', '#34d399', '#a78bfa', '#f97316'];
-    for (let s = 0; s < shelfYs.length; s += 1) {
-      const sy = shelfYs[s];
-      ctx.fillStyle = '#92400e';
-      ctx.fillRect(16, sy, 480, 10);
-      for (let k = 0; k < 9; k += 1) {
-        const ix = 32 + k * 50;
-        const col = itemColors[(s * 3 + k) % itemColors.length];
-        ctx.fillStyle = col;
-        if ((k + s) % 3 === 0) {
-          // イルカ・海のぬいぐるみシルエット
-          ctx.beginPath();
-          ctx.arc(ix + 16, sy - 20, 14, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#ffffff';
-          ctx.beginPath();
-          ctx.arc(ix + 12, sy - 24, 3, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          // お菓子箱・お土産ボックス
-          ctx.fillRect(ix, sy - 38, 34, 38);
-          ctx.fillStyle = 'rgba(255,255,255,0.65)';
-          ctx.fillRect(ix + 14, sy - 38, 6, 38);
-        }
-      }
-    }
-
-    // ガラス枠と斜め反射ハイライト
-    ctx.strokeStyle = 'rgba(255,255,255,0.34)';
-    ctx.lineWidth = 22;
-    ctx.beginPath();
-    ctx.moveTo(80, 0);
-    ctx.lineTo(20, 256);
-    ctx.moveTo(290, 0);
-    ctx.lineTo(230, 256);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#78350f';
-    ctx.lineWidth = 8;
-    ctx.strokeRect(4, 4, 504, 248);
-    ctx.beginPath();
-    ctx.moveTo(256, 4);
-    ctx.lineTo(256, 252);
-    ctx.stroke();
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(4, Math.max(1, anisotropy));
-  tex.needsUpdate = true;
-  return tex;
 }
 
 function createSoftHaloTexture(): THREE.CanvasTexture {
@@ -493,7 +314,6 @@ function createTicketBoothInteriorBoardTexture(
     ctx.textBaseline = 'middle';
     ctx.fillText('とうきょうわん クルーズ', w * 0.5, 24);
 
-    // 簡易航路図（左）
     ctx.fillStyle = '#0c4a6e';
     ctx.fillRect(14, 42, 108, 72);
     ctx.strokeStyle = '#7dd3fc';
@@ -506,7 +326,6 @@ function createTicketBoothInteriorBoardTexture(
     ctx.arc(68, 100, 4.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // 運賃＆出航案内（右）
     ctx.fillStyle = '#1e3a5f';
     ctx.fillRect(132, 42, 110, 72);
     ctx.fillStyle = '#fde047';
@@ -525,7 +344,6 @@ function createTicketBoothInteriorBoardTexture(
 
 /**
  * FIX-BAYSIDE-QUALITY1: 吊り橋の橋脚・アンカレイジ用 512x256 海洋コンクリート CanvasTexture。
- * 型枠目地・水平打継ぎ・雨垂れ風化・喫水線付近（下部）の濃い濡れ汚れを 1 枚で表現（約 0.67MB VRAM）。
  */
 function createBridgeConcreteTexture(anisotropy: number): THREE.CanvasTexture {
   const w = 512;
@@ -538,14 +356,9 @@ function createBridgeConcreteTexture(anisotropy: number): THREE.CanvasTexture {
     const img = ctx.createImageData(w, h);
     const data = img.data;
     for (let y = 0; y < h; y += 1) {
-      // y=0 上端 (v=1), y=h-1 下端・喫水線 (v=0)
       const vTopDown = y / (h - 1);
-      // 水平打継ぎライン（4段）
       const liftPhase = (vTopDown * 4) % 1;
-      const horizSeam =
-        liftPhase < 0.035 || liftPhase > 0.965 ? 0.84 : 1.0;
-
-      // 喫水線付近（下部 30%）の潮位・濡れ暗化＆海藻帯
+      const horizSeam = liftPhase < 0.035 || liftPhase > 0.965 ? 0.84 : 1.0;
       const wetRaw = Math.max(0, (vTopDown - 0.68) / 0.32);
       const wetSmooth = wetRaw * wetRaw * (3 - 2 * wetRaw);
 
@@ -554,32 +367,17 @@ function createBridgeConcreteTexture(anisotropy: number): THREE.CanvasTexture {
         const nMacro = samplePeriodicNoise(u, vTopDown, 6, 4, 3109);
         const nGrain = samplePeriodicNoise(u, vTopDown, 36, 18, 3251);
         const nStreak = samplePeriodicNoise(u, vTopDown * 0.22, 42, 1, 3389);
-
-        // 縦型枠目地（8列）
         const panelPhase = (u * 8) % 1;
-        const vertSeam =
-          panelPhase < 0.018 || panelPhase > 0.982 ? 0.86 : 1.0;
-
-        // 潮位の波打つ濡れ境界
+        const vertSeam = panelPhase < 0.018 || panelPhase > 0.982 ? 0.86 : 1.0;
         const tideWave = samplePeriodicNoise(u, 0.5, 10, 1, 3491) * 0.16;
-        const localWet = Math.max(
-          0,
-          Math.min(1, wetSmooth * (0.82 + tideWave * 1.6)),
-        );
+        const localWet = Math.max(0, Math.min(1, wetSmooth * (0.82 + tideWave * 1.6)));
         const rainStreak =
-          nStreak > 0.64
-            ? ((nStreak - 0.64) / 0.36) * (0.28 + vTopDown * 0.72) * 20
-            : 0;
+          nStreak > 0.64 ? ((nStreak - 0.64) / 0.36) * (0.28 + vTopDown * 0.72) * 20 : 0;
 
-        const base =
-          148 +
-          (nMacro - 0.5) * 20 +
-          (nGrain - 0.5) * 16 -
-          rainStreak;
+        const base = 148 + (nMacro - 0.5) * 20 + (nGrain - 0.5) * 16 - rainStreak;
         const seamMul = Math.min(horizSeam, vertSeam);
         const wetDarken = 1.0 - localWet * 0.44;
 
-        // 濡れ帯の下端はわずかに潮緑・暗灰寄りへ
         const r = (base * wetDarken - localWet * 10) * seamMul;
         const g = (base * wetDarken + 2 - localWet * 6) * seamMul;
         const b = (base * wetDarken + 5 - localWet * 12) * seamMul;
@@ -645,6 +443,80 @@ function makeCyl(
   return g;
 }
 
+/** 共有アトラスの TR 象限（チョークボードメニュー）を使った A 型メニュー看板ジオメトリ */
+function makeChalkboardBoardGeo(
+  x: number,
+  y: number,
+  z: number,
+  ry = 0,
+): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    const p = new THREE.PlaneGeometry(0.68, 0.92);
+    const uv = p.attributes.uv;
+    uv.setXY(0, 0.51, 0.99);
+    uv.setXY(1, 0.99, 0.99);
+    uv.setXY(2, 0.51, 0.51);
+    uv.setXY(3, 0.99, 0.51);
+    uv.needsUpdate = true;
+    if (side < 0) p.rotateY(Math.PI);
+    p.rotateX(side * -0.18);
+    p.translate(0, 0.54, side * 0.14);
+    parts.push(p);
+  }
+  const merged = mergeSimpleGeometries(parts, true);
+  if (ry !== 0) merged.rotateY(ry);
+  merged.translate(x, y, z);
+  return merged;
+}
+
+/** 看板の立体アルミ額縁フレーム＋スポット照明アーム部品をパーツ配列へ追加する */
+function appendSignFrameAndSpots(
+  frameParts: THREE.BufferGeometry[],
+  bulbParts: THREE.BufferGeometry[],
+  x: number,
+  y: number,
+  z: number,
+  w: number,
+  h: number,
+  thick: number,
+  facing: '+z' | '-z' | '+x' | '-x',
+  spotCount: number,
+): void {
+  const trim = 0.11;
+  const fDepth = thick + 0.08;
+  const isZ = facing === '+z' || facing === '-z';
+  const dir = facing === '+z' || facing === '+x' ? 1 : -1;
+
+  if (isZ) {
+    frameParts.push(makeBox(w + trim * 2, trim, fDepth, x, y + h * 0.5 + trim * 0.5, z));
+    frameParts.push(makeBox(w + trim * 2, trim, fDepth, x, y - h * 0.5 - trim * 0.5, z));
+    frameParts.push(makeBox(trim, h, fDepth, x - w * 0.5 - trim * 0.5, y, z));
+    frameParts.push(makeBox(trim, h, fDepth, x + w * 0.5 + trim * 0.5, y, z));
+    for (let i = 0; i < spotCount; i += 1) {
+      const t = spotCount === 1 ? 0 : (i / (spotCount - 1) - 0.5) * (w * 0.72);
+      const sx = x + t;
+      const topY = y + h * 0.5 + trim;
+      frameParts.push(makeBox(0.05, 0.05, 0.58, sx, topY + 0.08, z + dir * 0.3));
+      frameParts.push(makeCyl(0.07, 0.04, 0.14, 8, sx, topY + 0.01, z + dir * 0.56, dir * 0.45, 0, 0));
+      bulbParts.push(makeBox(0.09, 0.04, 0.09, sx, topY - 0.04, z + dir * 0.54));
+    }
+  } else {
+    frameParts.push(makeBox(fDepth, trim, w + trim * 2, x, y + h * 0.5 + trim * 0.5, z));
+    frameParts.push(makeBox(fDepth, trim, w + trim * 2, x, y - h * 0.5 - trim * 0.5, z));
+    frameParts.push(makeBox(fDepth, h, trim, x, y, z - w * 0.5 - trim * 0.5));
+    frameParts.push(makeBox(fDepth, h, trim, x, y, z + w * 0.5 + trim * 0.5));
+    for (let i = 0; i < spotCount; i += 1) {
+      const t = spotCount === 1 ? 0 : (i / (spotCount - 1) - 0.5) * (w * 0.72);
+      const sz = z + t;
+      const topY = y + h * 0.5 + trim;
+      frameParts.push(makeBox(0.58, 0.05, 0.05, x + dir * 0.3, topY + 0.08, sz));
+      frameParts.push(makeCyl(0.07, 0.04, 0.14, 8, x + dir * 0.56, topY + 0.01, sz, 0, 0, -dir * 0.45));
+      bulbParts.push(makeBox(0.09, 0.04, 0.09, x + dir * 0.54, topY - 0.04, sz));
+    }
+  }
+}
+
 // ============================================================================
 // メインビルダー：竹芝ベイサイドエリア全構造物・動く演出・完全コライダー
 // ============================================================================
@@ -692,66 +564,67 @@ export function buildTakeshibaBaysideStructures(
   };
 
   // =========================================================================
-  // 0. 共有マテリアル＆テクスチャ生成（共有 PBR を全面活用し VRAM 極小化）
+  // 0. 共有 PBR テクスチャ＆建築マテリアル群（PHASE 6-BAYSIDE-VISUAL 全面リアル化）
   // =========================================================================
-  const stonePavingTex = trackTex(createStonePavingTexture(aniso));
-  const woodDeckTex = trackTex(createWoodDeckTexture(aniso));
+  const texBundle = createTakeshibaBaysideTextureBundle(aniso);
+  for (let i = 0; i < texBundle.allTextures.length; i += 1) {
+    trackTex(texBundle.allTextures[i]);
+  }
   const bayWaterNormalTex = trackTex(createBayWaterNormalTexture(aniso));
-  const stripedAwningTex = trackTex(createStripedAwningTexture(aniso));
-  const showcaseTex = trackTex(createSouvenirShowcaseTexture(aniso));
   const lampHaloTex = trackTex(createSoftHaloTexture());
   const contactAoTex = trackTex(createContactAoTexture());
 
-  const whiteArchMat = trackMat(
+  // 打ち放し建築コンクリート（水族館・観覧車基礎・灯台）
+  const archConcreteMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xf1f5f9,
-      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
-      normalScale: new THREE.Vector2(0.32, 0.32),
+      color: 0xe6ebef,
+      map: texBundle.archConcrete.map,
+      normalMap: texBundle.archConcrete.normalMap,
+      normalScale: new THREE.Vector2(0.75, 0.75),
       roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
-      roughness: 0.78,
+      roughness: 0.84,
       metalness: 0.04,
-      envMapIntensity: 0.84,
+      envMapIntensity: 0.82,
     }),
   );
 
-  const creamStuccoMat = trackMat(
+  // 商業建築タイル／石材パネル外壁（マーケット・カフェ・レストラン・プランター）
+  const commercialStoneMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xf4eadc,
-      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
-      normalScale: new THREE.Vector2(0.38, 0.38),
+      color: 0xeae2d6,
+      map: texBundle.commercialStoneWall.map,
+      normalMap: texBundle.commercialStoneWall.normalMap,
+      normalScale: new THREE.Vector2(0.82, 0.82),
       roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
-      roughness: 0.84,
-      metalness: 0.03,
+      roughness: 0.86,
+      metalness: 0.04,
       envMapIntensity: 0.8,
     }),
   );
 
-  const oceanBlueArchMat = trackMat(
+  // 落ち着いたダーク御影石・基礎幅木・腰壁（レンガ石材調）
+  const darkGraniteMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x0e7490,
-      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
-      normalScale: new THREE.Vector2(0.24, 0.24),
-      roughness: 0.56,
-      metalness: 0.14,
-      envMapIntensity: 0.86,
-    }),
-  );
-
-  const skyAccentMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      roughness: 0.42,
-      metalness: 0.18,
-      envMapIntensity: 0.86,
-    }),
-  );
-
-  const coastalWoodMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xc28a5c,
-      map: woodDeckTex,
+      color: 0x5d646d,
+      map: texBundle.commercialStoneWall.map,
+      normalMap: texBundle.commercialStoneWall.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
       roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
       roughness: 0.84,
+      metalness: 0.06,
+      envMapIntensity: 0.8,
+    }),
+  );
+
+  // 海辺の木目サイディング・軒天・ルーバー（温かみのある天然シダー材）
+  const coastalWoodMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd9b896,
+      map: texBundle.coastalWoodSiding.map,
+      normalMap: texBundle.coastalWoodSiding.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
+      roughness: 0.82,
       metalness: 0.03,
       envMapIntensity: 0.78,
     }),
@@ -759,71 +632,104 @@ export function buildTakeshibaBaysideStructures(
 
   const darkTimberMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x6b452a,
-      roughness: 0.82,
-      metalness: 0.04,
+      color: 0x876246,
+      map: texBundle.coastalWoodSiding.map,
+      normalMap: texBundle.coastalWoodSiding.normalMap,
+      normalScale: new THREE.Vector2(0.8, 0.8),
+      roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
+      roughness: 0.84,
+      metalness: 0.03,
       envMapIntensity: 0.76,
     }),
   );
 
+  // 立平葺き金属屋根（ダークチャコール・亜鉛チタン調）
   const slateRoofMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
-      normalScale: new THREE.Vector2(0.25, 0.25),
-      roughness: 0.62,
-      metalness: 0.22,
-      envMapIntensity: 0.84,
+      color: 0x4b5868,
+      map: texBundle.standingSeamRoof.map,
+      normalMap: texBundle.standingSeamRoof.normalMap,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughnessMap: sharedPbr?.galvanizedMetalRoughnessMap ?? null,
+      roughness: 0.56,
+      metalness: 0.52,
+      envMapIntensity: 0.88,
     }),
   );
 
-  const terracottaRoofMat = trackMat(
+  // マーケット用 銅褐色ブロンズ金属折板屋根（安っぽい単色オレンジを完全脱却）
+  const bronzeMetalRoofMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xb4533c,
-      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
-      normalScale: new THREE.Vector2(0.35, 0.35),
-      roughness: 0.76,
-      metalness: 0.06,
-      envMapIntensity: 0.8,
+      color: 0x7c4a3a,
+      map: texBundle.standingSeamRoof.map,
+      normalMap: texBundle.standingSeamRoof.normalMap,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughnessMap: sharedPbr?.galvanizedMetalRoughnessMap ?? null,
+      roughness: 0.54,
+      metalness: 0.48,
+      envMapIntensity: 0.86,
+    }),
+  );
+
+  // 水族館用 ブラッシュドチタン＆オーシャン亜鉛メタリック屋根
+  const aquariumRoofMetalMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x628ea6,
+      map: texBundle.standingSeamRoof.map,
+      normalMap: texBundle.standingSeamRoof.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: sharedPbr?.galvanizedMetalRoughnessMap ?? null,
+      roughness: 0.42,
+      metalness: 0.64,
+      envMapIntensity: 0.92,
     }),
   );
 
   const steelWhiteMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
-      roughness: 0.38,
-      metalness: 0.62,
-      envMapIntensity: 0.88,
-    }),
+    applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0xd8e0e8,
+        roughness: 0.42,
+        metalness: 0.62,
+      }),
+      sharedPbr,
+      0.38,
+      0.88,
+    ),
   );
-  applySharedMetalPbr(steelWhiteMat, sharedPbr);
 
   const steelNavyMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x1e3a5f,
-      roughness: 0.42,
-      metalness: 0.64,
-      envMapIntensity: 0.86,
-    }),
+    applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0x223850,
+        roughness: 0.44,
+        metalness: 0.64,
+      }),
+      sharedPbr,
+      0.42,
+      0.86,
+    ),
   );
-  applySharedMetalPbr(steelNavyMat, sharedPbr);
 
   const castIronMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x2a3441,
-      roughness: 0.54,
-      metalness: 0.68,
-      envMapIntensity: 0.84,
-    }),
+    applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0x29323d,
+        roughness: 0.52,
+        metalness: 0.7,
+      }),
+      sharedPbr,
+      0.46,
+      0.86,
+    ),
   );
-  applySharedMetalPbr(castIronMat, sharedPbr);
 
   const concreteSeawallMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xb9c2cc,
+      color: 0xb6bfc9,
       map: sharedPbr?.curbColorMap ?? null,
       normalMap: sharedPbr?.archConcreteNormalMap ?? null,
-      normalScale: new THREE.Vector2(0.45, 0.45),
+      normalScale: new THREE.Vector2(0.5, 0.5),
       roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
       roughness: 0.88,
       metalness: 0.04,
@@ -831,46 +737,89 @@ export function buildTakeshibaBaysideStructures(
     }),
   );
 
-  const aquariumGlassMat = trackMat(
+  // 建築カーテンウォール＆ショーウィンドウ用 低不透明反射ガラス（transmission 禁止遵守）
+  const archClearGlassMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      roughness: 0.16,
-      metalness: 0.22,
-      envMapIntensity: 0.94,
+      color: 0xbfe2f5,
+      transparent: true,
+      opacity: 0.24,
+      roughness: 0.08,
+      metalness: 0.28,
+      envMapIntensity: 0.98,
+      depthWrite: false,
+      side: THREE.DoubleSide,
     }),
   );
-  registerNightEmissive(aquariumGlassMat, 0x38d9ff, 0.06, 0.88);
+
+  // 水族館カーテンウォール背後の大水槽バックドロップ
+  const aquariumTankMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: texBundle.aquariumTankBackdrop,
+      emissiveMap: texBundle.aquariumTankBackdrop,
+      roughness: 0.28,
+      metalness: 0.08,
+      envMapIntensity: 0.84,
+    }),
+  );
+  registerNightEmissive(aquariumTankMat, 0x7dd3fc, 0.24, 1.15);
 
   const warmWindowGlassMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x7aa4c4,
+      color: 0x5c7f99,
       emissiveMap: sharedPbr?.buildingWindowEmissiveMap ?? null,
-      roughness: 0.18,
-      metalness: 0.2,
-      envMapIntensity: 0.92,
+      roughness: 0.16,
+      metalness: 0.24,
+      envMapIntensity: 0.94,
     }),
   );
-  registerNightEmissive(warmWindowGlassMat, 0xffdf9e, 0.0, 1.05);
+  registerNightEmissive(warmWindowGlassMat, 0xffdf9e, 0.05, 1.05);
 
   const shopWarmGlowMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xffe4b5,
-      roughness: 0.35,
-      metalness: 0.08,
-      envMapIntensity: 0.82,
+      color: 0xfff0d4,
+      roughness: 0.3,
+      metalness: 0.05,
+      envMapIntensity: 0.84,
     }),
   );
-  registerNightEmissive(shopWarmGlowMat, 0xffd584, 0.14, 1.05);
+  registerNightEmissive(shopWarmGlowMat, 0xffd584, 0.22, 1.35);
+
+  // 店内壁（ショーウィンドウ越しに見える温かい商業インテリア）
+  const shopInteriorWallMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf0e4d2,
+      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
+      normalScale: new THREE.Vector2(0.25, 0.25),
+      roughness: 0.82,
+      metalness: 0.02,
+      envMapIntensity: 0.78,
+    }),
+  );
+  registerNightEmissive(shopInteriorWallMat, 0xffe0ad, 0.08, 0.58);
+
+  // チョークボード用共有アトラスマテリアル
+  const chalkboardMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: texBundle.propAtlasMap,
+      roughness: 0.86,
+      metalness: 0.04,
+      envMapIntensity: 0.76,
+    }),
+  );
+
+  // 施設サインの額縁＆スポットライト共有パーツ（全施設でまとめて 2 DC 化！）
+  const allSignFrameParts: THREE.BufferGeometry[] = [];
+  const allSignBulbParts: THREE.BufferGeometry[] = [];
 
   // =========================================================================
-  // 1. 地盤・石畳・ウッドデッキプロムナード・桟橋・護岸・東京湾水面
+  // 1. 地盤・自然石インターロッキング舗装・芝生帯・ウッドデッキ・桟橋・護岸・東京湾水面
   // =========================================================================
   const plazaBaseMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xdfd8cc,
-      map: stonePavingTex,
-      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
-      normalScale: new THREE.Vector2(0.32, 0.32),
+      color: 0xddd7cc,
+      map: texBundle.stonePaving.map,
+      normalMap: texBundle.stonePaving.normalMap,
+      normalScale: new THREE.Vector2(0.72, 0.72),
       roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
       roughness: 0.88,
       metalness: 0.03,
@@ -878,8 +827,7 @@ export function buildTakeshibaBaysideStructures(
     }),
   );
 
-  // FIX-BAYSIDE-QUALITY1: ウッドデッキ直下の重なり天面を完全排除（陸地天面 Y=0.060 は内陸部のみとし、
-  // デッキ直下は上面 Y=-0.10 の護岸基礎ブロックへ分離して距離依存 Z-fighting を根絶）
+  // FIX-BAYSIDE-QUALITY1 保護: ウッドデッキ直下の重なり天面を完全排除（Y=-0.10 止め）
   const landSlabH = 2.4;
   const landBottomY = TAKESHIBA_BASE_GROUND_Y - landSlabH;
   const underDeckTopY = -0.1;
@@ -906,7 +854,6 @@ export function buildTakeshibaBaysideStructures(
     );
   };
   const landParts: THREE.BufferGeometry[] = [];
-  // 内陸舗装ベース（北・東ウッドデッキと XZ 非重複）
   addLandBox(
     landParts,
     TAKESHIBA_LAND_RECT.minX,
@@ -934,25 +881,8 @@ export function buildTakeshibaBaysideStructures(
     TAKESHIBA_BASE_GROUND_Y,
     landSlabH,
   );
-  // ウッドデッキ直下の護岸基礎（デッキ下面 Y=-0.084 より更に下の Y=-0.10 止め）
-  addLandBox(
-    landParts,
-    -74.0,
-    74.0,
-    -44.0,
-    -22.0,
-    underDeckTopY,
-    underDeckH,
-  );
-  addLandBox(
-    landParts,
-    60.0,
-    74.0,
-    -22.0,
-    59.0,
-    underDeckTopY,
-    underDeckH,
-  );
+  addLandBox(landParts, -74.0, 74.0, -44.0, -22.0, underDeckTopY, underDeckH);
+  addLandBox(landParts, 60.0, 74.0, -22.0, 59.0, underDeckTopY, underDeckH);
   const landMesh = new THREE.Mesh(
     trackGeo(mergeSimpleGeometries(landParts, true)),
     plazaBaseMat,
@@ -962,13 +892,14 @@ export function buildTakeshibaBaysideStructures(
   landMesh.receiveShadow = true;
   group.add(landMesh);
 
-  // 中央メインストリート＆駅前広場の明るい舗装アクセント（非重複クリップ＋polygonOffset で Z-fighting 完全防止）
+  // 中央メインストリート＆駅前広場の暖色砂岩アシュラー舗装
   const boulevardMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xe6d5bc,
-      map: stonePavingTex,
-      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
-      normalScale: new THREE.Vector2(0.28, 0.28),
+      color: 0xe6dfd4,
+      map: texBundle.boulevardPaving,
+      normalMap: texBundle.stonePaving.normalMap,
+      normalScale: new THREE.Vector2(0.56, 0.56),
+      roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
       roughness: 0.86,
       metalness: 0.03,
       envMapIntensity: 0.8,
@@ -1005,30 +936,58 @@ export function buildTakeshibaBaysideStructures(
   boulevardMesh.receiveShadow = true;
   group.add(boulevardMesh);
 
-  // 海辺の緑地帯・芝生ポケット
-  const greenPatchMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x3b7a47,
-      roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
-      roughness: 0.92,
-      metalness: 0.02,
-      envMapIntensity: 0.74,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    }),
-  );
-  const greenParts: THREE.BufferGeometry[] = [];
-  for (const r of TAKESHIBA_GREEN_PATCHES) {
-    const g = new THREE.PlaneGeometry(r.maxX - r.minX, r.maxZ - r.minZ);
-    g.rotateX(-Math.PI / 2);
-    g.translate(
-      (r.minX + r.maxX) * 0.5,
-      TAKESHIBA_BASE_GROUND_Y + 0.012,
-      (r.minZ + r.maxZ) * 0.5,
-    );
-    greenParts.push(g);
+  // 海辺の緑地帯・芝生ポケット（元の街共有 createRealisticLawnPbr を再利用＋御影石縁石境界！）
+  const lawnPbr = createRealisticLawnPbr(aniso, 6, 10);
+  for (let i = 0; i < lawnPbr.textures.length; i += 1) {
+    trackTex(lawnPbr.textures[i]);
   }
+  const greenPatchMat = trackMat(lawnPbr.material);
+  greenPatchMat.envMapIntensity = 0.76;
+  greenPatchMat.polygonOffset = true;
+  greenPatchMat.polygonOffsetFactor = -1;
+  greenPatchMat.polygonOffsetUnits = -1;
+
+  const greenParts: THREE.BufferGeometry[] = [];
+  const curbBorderParts: THREE.BufferGeometry[] = [];
+  for (const r of TAKESHIBA_GREEN_PATCHES) {
+    const w = r.maxX - r.minX;
+    const d = r.maxZ - r.minZ;
+    const cx = (r.minX + r.maxX) * 0.5;
+    const cz = (r.minZ + r.maxZ) * 0.5;
+    const g = new THREE.PlaneGeometry(w, d);
+    g.rotateX(-Math.PI / 2);
+    g.translate(cx, TAKESHIBA_BASE_GROUND_Y + 0.012, cz);
+    greenParts.push(g);
+
+    // 芝生帯を囲む低い御影石見切り縁石（段差を視覚的に明瞭化）
+    const cy = TAKESHIBA_BASE_GROUND_Y + 0.04;
+    curbBorderParts.push(makeBox(w + 0.24, 0.08, 0.16, cx, cy, r.minZ));
+    curbBorderParts.push(makeBox(w + 0.24, 0.08, 0.16, cx, cy, r.maxZ));
+    curbBorderParts.push(makeBox(0.16, 0.08, d, r.minX, cy, cz));
+    curbBorderParts.push(makeBox(0.16, 0.08, d, r.maxX, cy, cz));
+  }
+  // メインストリート左右の見切り石帯
+  curbBorderParts.push(
+    makeBox(
+      0.22,
+      0.03,
+      clippedBoulevardRect.maxZ - clippedBoulevardRect.minZ,
+      clippedBoulevardRect.minX - 0.11,
+      TAKESHIBA_BASE_GROUND_Y + 0.014,
+      (clippedBoulevardRect.minZ + clippedBoulevardRect.maxZ) * 0.5,
+    ),
+  );
+  curbBorderParts.push(
+    makeBox(
+      0.22,
+      0.03,
+      clippedBoulevardRect.maxZ - clippedBoulevardRect.minZ,
+      clippedBoulevardRect.maxX + 0.11,
+      TAKESHIBA_BASE_GROUND_Y + 0.014,
+      (clippedBoulevardRect.minZ + clippedBoulevardRect.maxZ) * 0.5,
+    ),
+  );
+
   const greenMesh = new THREE.Mesh(
     trackGeo(mergeSimpleGeometries(greenParts, true)),
     greenPatchMat,
@@ -1037,19 +996,25 @@ export function buildTakeshibaBaysideStructures(
   greenMesh.receiveShadow = true;
   group.add(greenMesh);
 
-  // ウッドデッキ（北岸・東岸）＆ 船着き場桟橋（Pier）を1つの結合メッシュで描画
-  // FIX-BAYSIDE-QUALITY1: 直下の重複天面を除去済みのため不要な polygonOffset を外し、
-  // 接地影 AO・デカールとの深度干渉および桟橋杭の角度依存フリッカーを根絶
+  const curbBorderMesh = new THREE.Mesh(
+    trackGeo(mergeSimpleGeometries(curbBorderParts, true)),
+    concreteSeawallMat,
+  );
+  curbBorderMesh.name = 'TakeshibaGraniteBorders';
+  curbBorderMesh.receiveShadow = true;
+  group.add(curbBorderMesh);
+
+  // ウッドデッキ（北岸・東岸）＆ 船着き場桟橋（Pier）512px リアル板目＋法線＋ビス頭 PBR
   const boardwalkDeckMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xd4a373,
-      map: woodDeckTex,
-      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
-      normalScale: new THREE.Vector2(0.22, 0.22),
+      color: 0xd8b490,
+      map: texBundle.woodDeck.map,
+      normalMap: texBundle.woodDeck.normalMap,
+      normalScale: new THREE.Vector2(0.88, 0.88),
       roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
-      roughness: 0.82,
+      roughness: 0.8,
       metalness: 0.04,
-      envMapIntensity: 0.8,
+      envMapIntensity: 0.82,
     }),
   );
   const deckParts: THREE.BufferGeometry[] = [];
@@ -1065,7 +1030,6 @@ export function buildTakeshibaBaysideStructures(
       ),
     );
   }
-  // 桟橋デッキ（上面 Y=0.082 / 下面 Y=-0.258）
   const pierW = TAKESHIBA_PIER_RECT.maxX - TAKESHIBA_PIER_RECT.minX;
   const pierD = TAKESHIBA_PIER_RECT.maxZ - TAKESHIBA_PIER_RECT.minZ;
   const pierCx = (TAKESHIBA_PIER_RECT.minX + TAKESHIBA_PIER_RECT.maxX) * 0.5;
@@ -1081,22 +1045,34 @@ export function buildTakeshibaBaysideStructures(
   boardwalkMesh.receiveShadow = true;
   group.add(boardwalkMesh);
 
-  // FIX-BAYSIDE-QUALITY1: 護岸笠石＋桟橋下のコンクリート杭（ウッドデッキ貫通バグの根本修正）
-  // - 笠石は桟橋入口 (X∈[-18,+4]) を開口分割し、ウッドデッキ外縁 (Z=-44.22 / X=74.22) かつ
-  //   上面 Y=TAKESHIBA_BOARDWALK_Y-0.014 (0.062m) に抑えて床面貫通を 0mm 化
-  // - 桟橋コンクリート杭は上面 Y=-0.23m（桟橋床下面 Y=-0.258m に 2.8cm 接合・上面 Y=+0.082m より
-  //   31.2cm 下方）へ下げ、旧設定 (topY=+0.100m > 0.082m) による 8 角形灰色プレートの床突き抜けを根治
+  // ウッドデッキ・桟橋の海側端部 金属縁取りトリム（面一・貫通ゼロ）
+  const deckTrimParts: THREE.BufferGeometry[] = [
+    // 北岸海側縁取り（桟橋開口を分割）
+    makeBox(56.0, 0.17, 0.14, -46.0, TAKESHIBA_BOARDWALK_Y - 0.084, -44.02),
+    makeBox(70.0, 0.17, 0.14, 39.0, TAKESHIBA_BOARDWALK_Y - 0.084, -44.02),
+    // 東岸海側縁取り
+    makeBox(0.14, 0.17, 103.0, 74.02, TAKESHIBA_BOARDWALK_Y - 0.084, 7.5),
+    // 桟橋 3 辺の鋼製エッジビーム
+    makeBox(0.18, 0.35, pierD, TAKESHIBA_PIER_RECT.minX - 0.04, TAKESHIBA_PIER_Y - 0.174, pierCz),
+    makeBox(0.18, 0.35, pierD, TAKESHIBA_PIER_RECT.maxX + 0.04, TAKESHIBA_PIER_Y - 0.174, pierCz),
+    makeBox(pierW + 0.24, 0.35, 0.18, pierCx, TAKESHIBA_PIER_Y - 0.174, TAKESHIBA_PIER_RECT.minZ - 0.04),
+  ];
+  const deckTrimMesh = new THREE.Mesh(
+    trackGeo(mergeSimpleGeometries(deckTrimParts, true)),
+    castIronMat,
+  );
+  deckTrimMesh.name = 'TakeshibaDeckSteelEdgeTrim';
+  deckTrimMesh.receiveShadow = true;
+  group.add(deckTrimMesh);
+
+  // FIX-BAYSIDE-QUALITY1 保護: 護岸笠石＋桟橋下コンクリート杭（上面 Y=-0.23m 止め）
   const copingTopY = TAKESHIBA_BOARDWALK_Y - 0.014;
   const copingH = 0.42;
   const copingCy = copingTopY - copingH * 0.5;
   const seawallParts: THREE.BufferGeometry[] = [
-    // 北岸西側 護岸笠石 (X∈[-75, -18], Z∈[-44.44, -44.00])
     makeBox(57.0, copingH, 0.44, -46.5, copingCy, -44.22),
-    // 北岸東側 護岸笠石 (X∈[+4, +74.44], Z∈[-44.44, -44.00])
     makeBox(70.44, copingH, 0.44, 39.22, copingCy, -44.22),
-    // 東岸 護岸笠石 (X∈[+74.00, +74.44], Z∈[-44, +59])
     makeBox(0.44, copingH, 103.0, 74.22, copingCy, 7.5),
-    // 護岸下部コンクリート壁面（海面下 -2.34m まで連続接地）
     makeBox(57.0, underDeckH, 0.44, -46.5, underDeckCy, -44.22),
     makeBox(70.44, underDeckH, 0.44, 39.22, underDeckCy, -44.22),
     makeBox(0.44, underDeckH, 103.0, 74.22, underDeckCy, 7.5),
@@ -1114,7 +1090,7 @@ export function buildTakeshibaBaysideStructures(
   seawallMesh.receiveShadow = true;
   group.add(seawallMesh);
 
-  // 東京湾の波アニメ海面（1 DC・UV スクロールで穏やかにきらめく）
+  // 東京湾の波アニメ海面
   const bayWaterMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x1a729e,
@@ -1135,7 +1111,7 @@ export function buildTakeshibaBaysideStructures(
   group.add(bayWaterMesh);
 
   // =========================================================================
-  // 2. 回る大観覧車（ランドマーク・16 ゴンドラ常時水平回転＋夜間イルミ）
+  // 2. 回る大観覧車（鋼鉄トラス・コンクリート段台座・窓枠付きゴンドラ＋夜間イルミ）
   // =========================================================================
   const fw = TAKESHIBA_FERRIS_WHEEL_SPEC;
   const ferrisGroup = new THREE.Group();
@@ -1144,33 +1120,79 @@ export function buildTakeshibaBaysideStructures(
   ferrisGroup.rotation.y = fw.rotationY;
   group.add(ferrisGroup);
 
-  // 土台プラットフォーム＋搭乗ゲート棟＋Aフレーム支柱（マテリアル別に結合）
+  // コンクリート打ち放し段状台座＋階段ステップ＋搭乗棟外壁
   const ferrisBaseParts: THREE.BufferGeometry[] = [
-    makeBox(18.6, 0.65, 13.8, 0, 0.325, 0),
-    makeBox(15.2, 0.25, 10.6, 0, 0.775, 0),
-    // チケット・搭乗ブース
-    makeBox(6.8, 3.6, 4.2, -5.2, 2.45, 3.8),
+    makeBox(18.8, 0.65, 14.0, 0, 0.325, 0),
+    makeBox(15.6, 0.28, 10.8, 0, 0.79, 0),
+    // 搭乗スロープ階段段差
+    makeBox(4.8, 0.22, 0.9, -5.2, 0.11, 7.35),
+    makeBox(4.8, 0.44, 0.9, -5.2, 0.22, 6.65),
+    // 搭乗ゲート棟コンクリート躯体
+    makeBox(7.0, 3.65, 4.3, -5.2, 2.55, 3.8),
   ];
   const ferrisBaseMesh = new THREE.Mesh(
     trackGeo(mergeSimpleGeometries(ferrisBaseParts, true)),
-    whiteArchMat,
+    archConcreteMat,
   );
   ferrisBaseMesh.receiveShadow = true;
   ferrisGroup.add(ferrisBaseMesh);
 
-  // Aフレーム鋼鉄支柱4本＋クロスブレース
-  const legParts: THREE.BufferGeometry[] = [];
+  // 搭乗棟の木目庇軒天・ダーク金属屋根・アルミ窓枠＋台座転落防止柵＋支柱アンカーシュー
+  const ferrisTrimMetalParts: THREE.BufferGeometry[] = [
+    makeBox(7.8, 0.26, 5.1, -5.2, 4.5, 3.9),
+    // 搭乗棟正面の窓マリオン
+    makeBox(5.6, 0.1, 0.14, -5.2, 3.55, 6.0),
+    makeBox(5.6, 0.1, 0.14, -5.2, 1.35, 6.0),
+    makeBox(0.1, 2.25, 0.14, -7.9, 2.45, 6.0),
+    makeBox(0.1, 2.25, 0.14, -6.1, 2.45, 6.0),
+    makeBox(0.1, 2.25, 0.14, -4.3, 2.45, 6.0),
+    makeBox(0.1, 2.25, 0.14, -2.5, 2.45, 6.0),
+    // 台座外周安全手すり
+    makeBox(18.6, 0.08, 0.08, 0, 1.55, -6.8),
+    makeBox(0.08, 0.08, 13.6, 9.2, 1.55, 0),
+    makeBox(0.08, 0.08, 13.6, -9.2, 1.55, 0),
+  ];
   const legSpreadX = 7.4;
   const legSpreadZ = 2.6;
   const hubY = fw.hubHeight;
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      const start = new THREE.Vector3(sx * legSpreadX, 0.65, sz * (legSpreadZ + 1.4));
+      // Aフレーム支柱根元の重厚な鋼製ボルトアンカーシュー
+      ferrisTrimMetalParts.push(
+        makeBox(1.55, 0.55, 1.45, sx * legSpreadX, 0.88, sz * (legSpreadZ + 1.4)),
+      );
+      ferrisTrimMetalParts.push(
+        makeBox(1.82, 0.14, 1.72, sx * legSpreadX, 0.68, sz * (legSpreadZ + 1.4)),
+      );
+    }
+  }
+  // ハブ軸受けフランジハウジング
+  ferrisTrimMetalParts.push(
+    makeCyl(1.95, 1.95, 0.45, 16, 0, hubY, -2.05, Math.PI * 0.5, 0, 0),
+    makeCyl(1.95, 1.95, 0.45, 16, 0, hubY, 2.05, Math.PI * 0.5, 0, 0),
+  );
+  ferrisGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(ferrisTrimMetalParts, true)), castIronMat),
+  );
+
+  // 搭乗棟の暖かい窓面＋軒天
+  ferrisGroup.add(
+    new THREE.Mesh(trackGeo(makeBox(5.4, 2.1, 0.12, -5.2, 2.45, 5.95)), warmWindowGlassMat),
+  );
+  ferrisGroup.add(
+    new THREE.Mesh(trackGeo(makeBox(7.5, 0.08, 4.8, -5.2, 4.35, 3.9)), coastalWoodMat),
+  );
+
+  // Aフレーム鋼鉄支柱4本＋二段クロス梁＋斜めトラスブレース
+  const legParts: THREE.BufferGeometry[] = [];
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const start = new THREE.Vector3(sx * legSpreadX, 0.85, sz * (legSpreadZ + 1.4));
       const end = new THREE.Vector3(0, hubY, sz * 1.45);
       const dir = new THREE.Vector3().subVectors(end, start);
       const len = dir.length();
       const mid = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
-      const cyl = new THREE.CylinderGeometry(0.38, 0.56, len, 10);
+      const cyl = new THREE.CylinderGeometry(0.4, 0.58, len, 12);
       const q = new THREE.Quaternion().setFromUnitVectors(
         new THREE.Vector3(0, 1, 0),
         dir.clone().normalize(),
@@ -1179,18 +1201,20 @@ export function buildTakeshibaBaysideStructures(
       cyl.translate(mid.x, mid.y, mid.z);
       legParts.push(cyl);
     }
-    // 水平クロス梁
-    legParts.push(makeBox(0.38, 0.38, 5.4, sx * 3.8, hubY * 0.48, 0));
+    // 2段水平クロス梁＆斜め補強ブレース
+    legParts.push(makeBox(0.36, 0.36, 5.6, sx * 4.5, hubY * 0.38, 0));
+    legParts.push(makeBox(0.32, 0.32, 4.3, sx * 2.4, hubY * 0.68, 0));
+    legParts.push(makeBox(0.24, 0.24, 6.2, sx * 3.45, hubY * 0.53, 0, 0.62, 0, 0));
+    legParts.push(makeBox(0.24, 0.24, 6.2, sx * 3.45, hubY * 0.53, 0, -0.62, 0, 0));
   }
-  // 中央ハブ車軸
-  legParts.push(makeCyl(1.45, 1.45, 4.4, 16, 0, hubY, 0, Math.PI * 0.5, 0, 0));
+  legParts.push(makeCyl(1.45, 1.45, 4.6, 16, 0, hubY, 0, Math.PI * 0.5, 0, 0));
   const ferrisLegsMesh = new THREE.Mesh(
     trackGeo(mergeSimpleGeometries(legParts, true)),
     steelWhiteMat,
   );
   ferrisGroup.add(ferrisLegsMesh);
 
-  // 観覧車看板（搭乗口正面）
+  // 観覧車看板（立体額縁＆スポットライト付き）
   const ferrisSignTex = trackTex(
     createBaysideSignTexture(
       'たけしば だい かんらんしゃ',
@@ -1206,63 +1230,74 @@ export function buildTakeshibaBaysideStructures(
     new THREE.MeshStandardMaterial({
       map: ferrisSignTex,
       emissiveMap: ferrisSignTex,
-      roughness: 0.36,
-      metalness: 0.08,
+      roughness: 0.34,
+      metalness: 0.1,
       envMapIntensity: 0.84,
     }),
   );
   registerNightEmissive(ferrisSignMat, 0xffffff, 0.2, 0.95);
   const ferrisSignMesh = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(6.6, 1.9, 0.24)),
+    trackGeo(new THREE.BoxGeometry(6.6, 1.9, 0.22)),
     ferrisSignMat,
   );
-  ferrisSignMesh.position.set(-5.2, 4.8, 5.95);
+  ferrisSignMesh.position.set(-5.2, 5.45, 5.98);
   ferrisGroup.add(ferrisSignMesh);
 
-  // 回転ホイール本体（二重外リム＋内トラスリング＋16 スポークを結合 1 DC）
+  const ferrisSignFrameParts: THREE.BufferGeometry[] = [];
+  const ferrisSignBulbParts: THREE.BufferGeometry[] = [];
+  appendSignFrameAndSpots(ferrisSignFrameParts, ferrisSignBulbParts, -5.2, 5.45, 5.98, 6.6, 1.9, 0.22, '+z', 3);
+  ferrisGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(ferrisSignFrameParts, true)), castIronMat),
+  );
+  ferrisGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(ferrisSignBulbParts, true)), shopWarmGlowMat),
+  );
+
+  // 回転ホイール本体（二重外リム＋内トラスリング＋斜めウェブ材＋16 スポーク 1 DC）
   const wheelRotorGroup = new THREE.Group();
   wheelRotorGroup.name = 'FerrisWheelRotor';
   wheelRotorGroup.position.set(0, hubY, 0);
   ferrisGroup.add(wheelRotorGroup);
 
   const rimParts: THREE.BufferGeometry[] = [];
-  for (const rz of [-1.05, 1.05]) {
-    const outerRing = new THREE.TorusGeometry(fw.wheelRadius, 0.28, 8, 48);
+  for (const rz of [-1.08, 1.08]) {
+    const outerRing = new THREE.TorusGeometry(fw.wheelRadius, 0.3, 8, 48);
     outerRing.translate(0, 0, rz);
     rimParts.push(outerRing);
 
-    const innerRing = new THREE.TorusGeometry(fw.wheelRadius * 0.72, 0.18, 8, 40);
+    const innerRing = new THREE.TorusGeometry(fw.wheelRadius * 0.74, 0.2, 8, 40);
     innerRing.translate(0, 0, rz);
     rimParts.push(innerRing);
 
-    const hubRing = new THREE.TorusGeometry(fw.wheelRadius * 0.24, 0.18, 8, 24);
+    const hubRing = new THREE.TorusGeometry(fw.wheelRadius * 0.24, 0.2, 8, 24);
     hubRing.translate(0, 0, rz);
     rimParts.push(hubRing);
   }
+  const innerR = fw.wheelRadius * 0.74;
   for (let i = 0; i < fw.gondolaCount; i += 1) {
     const angle = (i / fw.gondolaCount) * Math.PI * 2;
+    const nextAngle = ((i + 0.5) / fw.gondolaCount) * Math.PI * 2;
     const ca = Math.cos(angle);
     const sa = Math.sin(angle);
-    for (const rz of [-1.05, 1.05]) {
+    for (const rz of [-1.08, 1.08]) {
       const spoke = new THREE.CylinderGeometry(0.11, 0.11, fw.wheelRadius, 6);
       spoke.rotateZ(angle - Math.PI * 0.5);
       spoke.translate(ca * fw.wheelRadius * 0.5, sa * fw.wheelRadius * 0.5, rz);
       rimParts.push(spoke);
+
+      // 外輪〜内輪のトラス斜材
+      const p0x = ca * innerR;
+      const p0y = sa * innerR;
+      const p1x = Math.cos(nextAngle) * fw.wheelRadius;
+      const p1y = Math.sin(nextAngle) * fw.wheelRadius;
+      const dLen = Math.hypot(p1x - p0x, p1y - p0y);
+      const dAng = Math.atan2(p1y - p0y, p1x - p0x);
+      rimParts.push(
+        makeCyl(0.07, 0.07, dLen, 5, (p0x + p1x) * 0.5, (p0y + p1y) * 0.5, rz, 0, 0, dAng - Math.PI * 0.5),
+      );
     }
-    // ゴンドラ吊り下げ横バー
     rimParts.push(
-      makeCyl(
-        0.1,
-        0.1,
-        2.2,
-        6,
-        ca * fw.wheelRadius,
-        sa * fw.wheelRadius,
-        0,
-        Math.PI * 0.5,
-        0,
-        0,
-      ),
+      makeCyl(0.11, 0.11, 2.24, 6, ca * fw.wheelRadius, sa * fw.wheelRadius, 0, Math.PI * 0.5, 0, 0),
     );
   }
   const wheelRimMesh = new THREE.Mesh(
@@ -1299,7 +1334,7 @@ export function buildTakeshibaBaysideStructures(
     _gondolaColor.setHex(ledPalette[i % ledPalette.length]);
     for (let side = 0; side < 2; side += 1) {
       const idx = i * 2 + side;
-      const rz = side === 0 ? -1.28 : 1.28;
+      const rz = side === 0 ? -1.3 : 1.3;
       _gondolaDummy.position.set(ca * (fw.wheelRadius - 0.1), sa * (fw.wheelRadius - 0.1), rz);
       _gondolaDummy.rotation.set(0, 0, 0);
       _gondolaDummy.scale.setScalar(1);
@@ -1312,58 +1347,87 @@ export function buildTakeshibaBaysideStructures(
   if (ferrisLedInst.instanceColor) ferrisLedInst.instanceColor.needsUpdate = true;
   wheelRotorGroup.add(ferrisLedInst);
 
-  // カラフルなゴンドラ 16 基（本体 1 DC ＋ パノラマ窓 1 DC — 常時水平を保つ！）
+  // モダンパノラマゴンドラ 16 基（メタリックボディ 1 DC ＋ 鋼製窓枠 1 DC ＋ パノラマガラス 1 DC）
   const gondolaBodyGeo = trackGeo(
     mergeSimpleGeometries(
       [
-        // 吊り下げアーム
-        makeBox(0.16, 1.15, 0.16, 0, -0.58, 0),
-        // 丸み屋根キャップ
-        makeCyl(0.75, 1.12, 0.42, 8, 0, -1.22, 0),
-        // キャビン下部シェル
-        makeBox(2.0, 1.05, 1.65, 0, -2.55, 0),
+        // 丸み屋根キャップ＋ベンチレーター
+        makeCyl(0.76, 1.12, 0.38, 10, 0, -1.2, 0),
+        makeCyl(0.32, 0.42, 0.14, 8, 0, -0.96, 0),
+        // 下部ボディシェル（わずかにテーパーさせた現代ゴンドラ造形）
+        makeCyl(1.16, 1.0, 0.96, 8, 0, -2.62, 0, 0, Math.PI * 0.125, 0),
       ],
       true,
     ),
   );
-  const gondolaGlassGeo = trackGeo(makeBox(1.88, 0.92, 1.54, 0, -1.78, 0));
+  const gondolaFrameGeo = trackGeo(
+    mergeSimpleGeometries(
+      [
+        // 吊り下げヨーク＆ハンガーバー
+        makeBox(0.18, 0.98, 0.18, 0, -0.52, 0),
+        makeBox(0.65, 0.12, 0.34, 0, -0.98, 0),
+        // 上下窓枠リング＆4隅ピラー
+        makeCyl(1.14, 1.14, 0.08, 8, 0, -1.39, 0, 0, Math.PI * 0.125, 0),
+        makeCyl(1.16, 1.16, 0.08, 8, 0, -2.14, 0, 0, Math.PI * 0.125, 0),
+        makeBox(0.08, 0.78, 0.08, -0.78, -1.77, -0.78),
+        makeBox(0.08, 0.78, 0.08, 0.78, -1.77, -0.78),
+        makeBox(0.08, 0.78, 0.08, -0.78, -1.77, 0.78),
+        makeBox(0.08, 0.78, 0.08, 0.78, -1.77, 0.78),
+      ],
+      true,
+    ),
+  );
+  const gondolaGlassGeo = trackGeo(
+    makeCyl(1.09, 1.12, 0.74, 8, 0, -1.77, 0, 0, Math.PI * 0.125, 0),
+  );
 
   const gondolaBodyMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.34,
-      metalness: 0.2,
-      envMapIntensity: 0.88,
-    }),
+    applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.32,
+        metalness: 0.42,
+      }),
+      sharedPbr,
+      0.22,
+      0.9,
+    ),
   );
   const gondolaGlassMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xc8ebff,
-      roughness: 0.14,
-      metalness: 0.24,
-      envMapIntensity: 0.94,
+      color: 0xbce3fa,
+      roughness: 0.12,
+      metalness: 0.32,
+      envMapIntensity: 0.96,
     }),
   );
-  registerNightEmissive(gondolaGlassMat, 0xffe4a8, 0.04, 0.92);
+  registerNightEmissive(gondolaGlassMat, 0xffe4a8, 0.04, 0.95);
 
   const gondolaBodyInst = new THREE.InstancedMesh<
     THREE.BufferGeometry,
     THREE.MeshStandardMaterial
   >(gondolaBodyGeo, gondolaBodyMat, fw.gondolaCount);
+  const gondolaFrameInst = new THREE.InstancedMesh<
+    THREE.BufferGeometry,
+    THREE.MeshStandardMaterial
+  >(gondolaFrameGeo, castIronMat, fw.gondolaCount);
   const gondolaGlassInst = new THREE.InstancedMesh<
     THREE.BufferGeometry,
     THREE.MeshStandardMaterial
   >(gondolaGlassGeo, gondolaGlassMat, fw.gondolaCount);
   gondolaBodyInst.castShadow = false;
+  gondolaFrameInst.castShadow = false;
   gondolaGlassInst.castShadow = false;
+  // 落ち着いた現代的ゴンドラメタリック色
+  const gondolaPalette = [
+    0xd44a5c, 0xd97336, 0xc9a336, 0x2f9968, 0x228ca8, 0x3b6dc4, 0x7e52b8, 0xc7528a,
+  ];
   for (let i = 0; i < fw.gondolaCount; i += 1) {
-    _gondolaColor.setHex(ledPalette[i % ledPalette.length]);
+    _gondolaColor.setHex(gondolaPalette[i % gondolaPalette.length]);
     gondolaBodyInst.setColorAt(i, _gondolaColor);
   }
   if (gondolaBodyInst.instanceColor) gondolaBodyInst.instanceColor.needsUpdate = true;
-  // ferrisGroup に直接置くことでホイール角に応じて常に水平姿勢 (rotation=0) を高速更新
-  ferrisGroup.add(gondolaBodyInst);
-  ferrisGroup.add(gondolaGlassInst);
+  ferrisGroup.add(gondolaBodyInst, gondolaFrameInst, gondolaGlassInst);
 
   const updateFerrisGondolas = (wheelAngle: number): void => {
     for (let i = 0; i < fw.gondolaCount; i += 1) {
@@ -1377,87 +1441,201 @@ export function buildTakeshibaBaysideStructures(
       _gondolaDummy.scale.setScalar(1);
       _gondolaDummy.updateMatrix();
       gondolaBodyInst.setMatrixAt(i, _gondolaDummy.matrix);
+      gondolaFrameInst.setMatrixAt(i, _gondolaDummy.matrix);
       gondolaGlassInst.setMatrixAt(i, _gondolaDummy.matrix);
     }
     gondolaBodyInst.instanceMatrix.needsUpdate = true;
+    gondolaFrameInst.instanceMatrix.needsUpdate = true;
     gondolaGlassInst.instanceMatrix.needsUpdate = true;
   };
   updateFerrisGondolas(0);
 
   // =========================================================================
-  // 3. 水族館（たけしば すいぞくかん）＋ 屋外イルカ＆クジラ水槽モニュメント
+  // 3. 「たけしば すいぞくかん」リアル現代臨海建築 ＋ 屋外イルカ＆クジラ水槽モニュメント
   // =========================================================================
   const aqGroup = new THREE.Group();
   aqGroup.name = 'TakeshibaAquarium';
   aqGroup.position.set(-44.0, TAKESHIBA_BASE_GROUND_Y, -5.0);
   group.add(aqGroup);
 
-  // 白い段状モダン外壁＋側翼＋エントランス支柱
-  const aqWhiteParts: THREE.BufferGeometry[] = [
-    // メイン2層ボリューム（X:34m × Z:20m × H:9.2m）
-    makeBox(33.2, 9.2, 19.6, 0, 4.6, -0.8),
-    // 上層展望デッキボリューム
-    makeBox(22.0, 3.2, 13.6, 0, 10.6, -1.6),
-    // 正面ガラスファサード左右の白い斜めフィン壁
-    makeBox(3.4, 9.4, 3.2, -14.8, 4.7, 9.6),
-    makeBox(3.4, 9.4, 3.2, 14.8, 4.7, 9.6),
-    // エントランス庇の柱
-    makeCyl(0.32, 0.36, 4.4, 10, -5.4, 2.2, 10.4),
-    makeCyl(0.32, 0.36, 4.4, 10, 5.4, 2.2, 10.4),
+  // 3-A. コンクリート打ち放し躯体・左右ウイングフィン・エントランスピロティ柱列
+  const aqConcreteParts: THREE.BufferGeometry[] = [
+    // メイン奥側躯体（正面ガラスカーテンウォールの後ろ 1.8m を空けて立体奥行きを確保）
+    makeBox(33.2, 9.2, 17.6, 0, 4.6, -1.8),
+    // 上層展望ギャラリー躯体
+    makeBox(22.4, 3.2, 12.6, 0, 10.6, -2.1),
+    // 左右の重厚な斜めカット・建築コンクリートフィン壁
+    makeBox(3.4, 9.5, 4.4, -14.8, 4.75, 8.9),
+    makeBox(3.4, 9.5, 4.4, 14.8, 4.75, 8.9),
+    // ピロティ大庇の下部基礎ステップ＆左右の対柱（4本柱列）
+    makeBox(15.6, 0.24, 3.6, 0, 0.12, 9.7),
+    makeCyl(0.32, 0.38, 4.5, 12, -6.2, 2.35, 10.55),
+    makeCyl(0.32, 0.38, 4.5, 12, -3.4, 2.35, 10.55),
+    makeCyl(0.32, 0.38, 4.5, 12, 3.4, 2.35, 10.55),
+    makeCyl(0.32, 0.38, 4.5, 12, 6.2, 2.35, 10.55),
   ];
-  const aqWhiteMesh = new THREE.Mesh(
-    trackGeo(mergeSimpleGeometries(aqWhiteParts, true)),
-    whiteArchMat,
+  const aqConcreteMesh = new THREE.Mesh(
+    trackGeo(mergeSimpleGeometries(aqConcreteParts, true)),
+    archConcreteMat,
   );
-  aqWhiteMesh.receiveShadow = true;
-  aqGroup.add(aqWhiteMesh);
+  aqConcreteMesh.receiveShadow = true;
+  aqGroup.add(aqConcreteMesh);
 
-  // 波モチーフの曲線屋根（ExtrudeGeometry で波打つシルエット）＋青い外装バンド
-  const waveShape = new THREE.Shape();
-  waveShape.moveTo(-17.8, 0);
-  const waveSegs = 24;
+  // 3-B. 御影石基礎幅木・ピロティ柱台座・東側海望テラス段差
+  const aqGraniteParts: THREE.BufferGeometry[] = [
+    makeBox(33.8, 0.65, 20.6, 0, 0.325, -0.6),
+    makeBox(3.65, 0.85, 4.65, -14.8, 0.425, 8.9),
+    makeBox(3.65, 0.85, 4.65, 14.8, 0.425, 8.9),
+    makeCyl(0.5, 0.56, 0.5, 12, -6.2, 0.25, 10.55),
+    makeCyl(0.5, 0.56, 0.5, 12, -3.4, 0.25, 10.55),
+    makeCyl(0.5, 0.56, 0.5, 12, 3.4, 0.25, 10.55),
+    makeCyl(0.5, 0.56, 0.5, 12, 6.2, 0.25, 10.55),
+  ];
+  const aqGraniteMesh = new THREE.Mesh(
+    trackGeo(mergeSimpleGeometries(aqGraniteParts, true)),
+    darkGraniteMat,
+  );
+  aqGraniteMesh.receiveShadow = true;
+  aqGroup.add(aqGraniteMesh);
+
+  // 3-C. 立体曲線メタリック大波屋根（薄いアーチシェル＋構造リブトラス＋木目軒天）
+  const waveArchShape = new THREE.Shape();
+  const waveSegs = 28;
   for (let i = 0; i <= waveSegs; i += 1) {
     const t = i / waveSegs;
-    const wx = -17.8 + t * 35.6;
-    const wy = 1.45 + Math.sin(t * Math.PI * 3.0) * 0.95 + Math.sin(t * Math.PI) * 1.1;
-    waveShape.lineTo(wx, wy);
+    const wx = -18.2 + t * 36.4;
+    const wyTop = 1.6 + Math.sin(t * Math.PI * 3.0) * 0.72 + Math.sin(t * Math.PI) * 1.45;
+    if (i === 0) waveArchShape.moveTo(wx, wyTop);
+    else waveArchShape.lineTo(wx, wyTop);
   }
-  waveShape.lineTo(17.8, 0);
-  waveShape.closePath();
-  const waveRoofGeo = new THREE.ExtrudeGeometry(waveShape, {
-    depth: 21.8,
+  for (let i = waveSegs; i >= 0; i -= 1) {
+    const t = i / waveSegs;
+    const wx = -18.2 + t * 36.4;
+    const wyBot = 1.05 + Math.sin(t * Math.PI * 3.0) * 0.72 + Math.sin(t * Math.PI) * 1.45;
+    waveArchShape.lineTo(wx, wyBot);
+  }
+  waveArchShape.closePath();
+  const waveShellGeo = new THREE.ExtrudeGeometry(waveArchShape, {
+    depth: 22.6,
     bevelEnabled: false,
   });
-  waveRoofGeo.translate(0, 11.6, -11.2);
+  waveShellGeo.translate(0, 11.45, -11.4);
 
-  const aqBlueParts: THREE.BufferGeometry[] = [
-    waveRoofGeo,
-    // エントランス曲庇＆ブルーライン帯
-    makeBox(13.2, 0.65, 3.4, 0, 4.65, 9.8),
-    makeBox(33.8, 0.55, 20.2, 0, 9.15, -0.8),
-    makeBox(22.6, 0.5, 14.2, 0, 12.1, -1.6),
+  const aqRoofMetalParts: THREE.BufferGeometry[] = [
+    waveShellGeo,
+    // エントランス大庇（スリムなメタリック水平キャンチレバー）
+    makeBox(15.6, 0.44, 4.0, 0, 4.82, 9.6),
+    // 各層メタリック庇・水平コーニス帯
+    makeBox(34.2, 0.42, 20.8, 0, 9.25, -0.7),
+    makeBox(23.2, 0.36, 14.2, 0, 12.15, -1.8),
   ];
-  const aqBlueMesh = new THREE.Mesh(
-    trackGeo(mergeSimpleGeometries(aqBlueParts, true)),
-    oceanBlueArchMat,
+  aqGroup.add(
+    new THREE.Mesh(
+      trackGeo(mergeSimpleGeometries(aqRoofMetalParts, true)),
+      aquariumRoofMetalMat,
+    ),
   );
-  aqGroup.add(aqBlueMesh);
 
-  // パノラマガラスファサード＋マリオン柱
+  // エントランス大庇裏の木目軒天（温かみのある現代日本公共建築テイスト）
+  aqGroup.add(
+    new THREE.Mesh(trackGeo(makeBox(14.8, 0.08, 3.4, 0, 4.58, 9.5)), coastalWoodMat),
+  );
+
+  // 3-D. 大型ガラスカーテンウォール（アルミ縦横マリオン枠＋奥行き大水槽＋低不透明反射ガラス）
+  const aqMullionParts: THREE.BufferGeometry[] = [];
+  // 正面カーテンウォール 縦マリオン 11 本＋横トランサム 4 段
+  for (let i = -5; i <= 5; i += 1) {
+    aqMullionParts.push(makeBox(0.14, 8.2, 0.24, i * 2.55, 4.85, 8.88));
+  }
+  for (const ty of [0.85, 2.85, 4.85, 6.85, 8.85]) {
+    aqMullionParts.push(makeBox(26.2, 0.14, 0.24, 0, ty, 8.88));
+  }
+  // 中央エントランス自動ドアフレーム
+  aqMullionParts.push(
+    makeBox(0.16, 2.8, 0.3, -2.55, 1.5, 9.02),
+    makeBox(0.16, 2.8, 0.3, 2.55, 1.5, 9.02),
+    makeBox(5.26, 0.18, 0.3, 0, 2.88, 9.02),
+  );
+  // 上層展望デッキガラス枠
+  for (let i = -4; i <= 4; i += 1) {
+    aqMullionParts.push(makeBox(0.12, 2.4, 0.2, i * 2.25, 10.65, 4.35));
+  }
+  aqMullionParts.push(makeBox(18.6, 0.12, 0.2, 0, 11.82, 4.35));
+  // 屋根下構造アーチ支柱列（ピロティ上・波屋根支持）
+  for (const rx of [-14.0, -7.0, 0, 7.0, 14.0]) {
+    aqMullionParts.push(makeCyl(0.18, 0.2, 2.2, 8, rx, 11.2, 8.6));
+    aqMullionParts.push(makeCyl(0.18, 0.2, 2.2, 8, rx, 11.2, -10.2));
+  }
+  // 東側・北側海望ガラス帯のマリオン
+  for (let z = -7.5; z <= 5.5; z += 2.6) {
+    aqMullionParts.push(makeBox(0.22, 5.8, 0.12, 16.65, 4.8, z));
+  }
+  aqMullionParts.push(
+    makeBox(0.22, 0.14, 13.6, 16.65, 1.95, -1.0),
+    makeBox(0.22, 0.14, 13.6, 16.65, 4.8, -1.0),
+    makeBox(0.22, 0.14, 13.6, 16.65, 7.65, -1.0),
+  );
+  for (let x = -12.0; x <= 12.0; x += 3.0) {
+    aqMullionParts.push(makeBox(0.12, 5.4, 0.22, x, 4.9, -10.65));
+  }
+  aqMullionParts.push(
+    makeBox(24.4, 0.14, 0.22, 0, 2.25, -10.65),
+    makeBox(24.4, 0.14, 0.22, 0, 4.9, -10.65),
+    makeBox(24.4, 0.14, 0.22, 0, 7.55, -10.65),
+  );
+  // 館内アトリウムの奥行きスラブ＆内部柱（ガラス越しに透けて見える構造）
+  aqMullionParts.push(makeBox(25.2, 0.35, 1.8, 0, 4.65, 7.8));
+  aqGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(aqMullionParts, true)), steelNavyMat),
+  );
+
+  // 奥行き大水槽バックドロップ（ガラス面より 1.6m 奥へ配置し立体視差を生む）
+  const aqTankBackdropParts: THREE.BufferGeometry[] = [];
+  const frontTank = new THREE.PlaneGeometry(25.4, 8.0);
+  frontTank.translate(0, 4.8, 7.15);
+  aqTankBackdropParts.push(frontTank);
+  const upperTank = new THREE.PlaneGeometry(18.0, 2.3);
+  upperTank.translate(0, 10.6, 3.85);
+  aqTankBackdropParts.push(upperTank);
+  const eastTank = new THREE.PlaneGeometry(13.2, 5.5);
+  eastTank.rotateY(Math.PI * 0.5);
+  eastTank.translate(16.05, 4.8, -1.0);
+  aqTankBackdropParts.push(eastTank);
+  const northTank = new THREE.PlaneGeometry(23.8, 5.2);
+  northTank.rotateY(Math.PI);
+  northTank.translate(0, 4.9, -10.1);
+  aqTankBackdropParts.push(northTank);
+  aqGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(aqTankBackdropParts, true)), aquariumTankMat),
+  );
+
+  // 表層カーテンウォール低不透明反射ガラス（大水槽の奥行きを透過させつつ青空を反射）
   const aqGlassParts: THREE.BufferGeometry[] = [
-    makeBox(25.6, 7.6, 0.45, 0, 4.4, 9.0),
-    makeBox(18.0, 2.2, 0.45, 0, 10.5, 5.25),
-    // 東側・北側の海望ガラス帯
-    makeBox(0.45, 5.6, 13.5, 16.65, 4.6, -1.0),
-    makeBox(24.0, 5.2, 0.45, 0, 4.8, -10.65),
+    makeBox(25.8, 8.0, 0.06, 0, 4.85, 8.85),
+    makeBox(18.2, 2.35, 0.06, 0, 10.65, 4.32),
+    makeBox(0.06, 5.6, 13.4, 16.62, 4.8, -1.0),
+    makeBox(24.0, 5.2, 0.06, 0, 4.9, -10.62),
   ];
   const aqGlassMesh = new THREE.Mesh(
     trackGeo(mergeSimpleGeometries(aqGlassParts, true)),
-    aquariumGlassMat,
+    archClearGlassMat,
   );
+  aqGlassMesh.renderOrder = 2;
   aqGroup.add(aqGlassMesh);
 
-  // 入口アーチ＆「たけしば すいぞくかん」看板（ペンギン＆クジラ入り）
+  // エントランス庇ダウンライト＆柱根元夜間アップライト
+  const aqLightParts: THREE.BufferGeometry[] = [];
+  for (let lx = -5.6; lx <= 5.6; lx += 2.8) {
+    aqLightParts.push(makeCyl(0.16, 0.16, 0.06, 8, lx, 4.53, 9.8));
+  }
+  for (const cx of [-6.2, -3.4, 3.4, 6.2]) {
+    aqLightParts.push(makeCyl(0.42, 0.44, 0.06, 10, cx, 0.52, 10.55));
+  }
+  aqGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(aqLightParts, true)), shopWarmGlowMat),
+  );
+
+  // 「たけしば すいぞくかん」立体額縁サイン＋スポットライト
   const aqSignTex = trackTex(
     createBaysideSignTexture(
       'たけしば すいぞくかん',
@@ -1473,18 +1651,64 @@ export function buildTakeshibaBaysideStructures(
     new THREE.MeshStandardMaterial({
       map: aqSignTex,
       emissiveMap: aqSignTex,
-      roughness: 0.34,
-      metalness: 0.08,
+      roughness: 0.32,
+      metalness: 0.1,
       envMapIntensity: 0.85,
     }),
   );
   registerNightEmissive(aqSignMat, 0xffffff, 0.22, 1.0);
   const aqSignMesh = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(11.6, 2.55, 0.3)),
+    trackGeo(new THREE.BoxGeometry(11.6, 2.45, 0.26)),
     aqSignMat,
   );
-  aqSignMesh.position.set(0, 6.25, 11.15);
+  aqSignMesh.position.set(0, 6.35, 11.15);
   aqGroup.add(aqSignMesh);
+  appendSignFrameAndSpots(allSignFrameParts, allSignBulbParts, -44.0, TAKESHIBA_BASE_GROUND_Y + 6.35, 6.15, 11.6, 2.45, 0.26, '+z', 4);
+
+  // 水族館エントランス脇の自立式案内板（ショー時刻・館内ガイド、既存建物コライダー内側で導線非干渉）
+  const aqGuideTex = trackTex(
+    createBaysideSignTexture(
+      'すいぞくかん ごあんない',
+      'イルカショー 11:00 / 14:00・だいすいそう 2F',
+      '#082f49',
+      '#38bdf8',
+      '#e0f2fe',
+      aniso,
+      'aquarium',
+    ),
+  );
+  const aqGuideMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: aqGuideTex,
+      emissiveMap: aqGuideTex,
+      roughness: 0.34,
+      metalness: 0.08,
+      envMapIntensity: 0.84,
+    }),
+  );
+  registerNightEmissive(aqGuideMat, 0xffffff, 0.16, 0.9);
+  aqGroup.add(
+    new THREE.Mesh(
+      trackGeo(
+        mergeSimpleGeometries(
+          [
+            makeBox(2.8, 0.16, 0.44, -9.8, 0.08, 10.65),
+            makeCyl(0.055, 0.065, 2.15, 8, -11.0, 1.15, 10.65),
+            makeCyl(0.055, 0.065, 2.15, 8, -8.6, 1.15, 10.65),
+          ],
+          true,
+        ),
+      ),
+      steelNavyMat,
+    ),
+  );
+  const aqGuideFace = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.6, 1.02, 0.14)),
+    aqGuideMat,
+  );
+  aqGuideFace.position.set(-9.8, 1.72, 10.65);
+  aqGroup.add(aqGuideFace);
+  appendSignFrameAndSpots(allSignFrameParts, allSignBulbParts, -53.8, TAKESHIBA_BASE_GROUND_Y + 1.72, 5.65, 2.6, 1.02, 0.14, '+z', 2);
 
   // 屋外展示プール＆イルカ・クジラモニュメント（水族館正面 (-44, +15)）
   const monGroup = new THREE.Group();
@@ -1493,60 +1717,80 @@ export function buildTakeshibaBaysideStructures(
   group.add(monGroup);
 
   const poolRimParts: THREE.BufferGeometry[] = [
-    makeBox(10.6, 0.92, 0.65, 0, 0.46, -3.1),
-    makeBox(10.6, 0.92, 0.65, 0, 0.46, 3.1),
-    makeBox(0.65, 0.92, 6.8, -5.0, 0.46, 0),
-    makeBox(0.65, 0.92, 6.8, 5.0, 0.46, 0),
-    // 中央モニュメント台座岩
-    makeCyl(1.45, 2.0, 1.1, 10, 0, 0.55, 0),
+    makeBox(10.8, 0.86, 0.68, 0, 0.43, -3.1),
+    makeBox(10.8, 0.86, 0.68, 0, 0.43, 3.1),
+    makeBox(0.68, 0.86, 6.88, -5.06, 0.43, 0),
+    makeBox(0.68, 0.86, 6.88, 5.06, 0.43, 0),
+    // 笠石オーバーハング
+    makeBox(11.0, 0.12, 0.82, 0, 0.9, -3.1),
+    makeBox(11.0, 0.12, 0.82, 0, 0.9, 3.1),
+    makeBox(0.82, 0.12, 7.02, -5.06, 0.9, 0),
+    makeBox(0.82, 0.12, 7.02, 5.06, 0.9, 0),
   ];
   const poolRimMesh = new THREE.Mesh(
     trackGeo(mergeSimpleGeometries(poolRimParts, true)),
-    whiteArchMat,
+    commercialStoneMat,
   );
   poolRimMesh.receiveShadow = true;
   monGroup.add(poolRimMesh);
 
-  // 屋外展示水槽のターコイズ水面（夜間ライトアップ付き）
+  // 中央多段岩礁台座（御影石質感）
+  const rockParts: THREE.BufferGeometry[] = [
+    makeCyl(1.65, 2.25, 0.72, 10, 0, 0.36, 0),
+    makeCyl(1.15, 1.58, 0.56, 9, -0.35, 0.88, -0.15),
+    makeCyl(0.75, 1.1, 0.44, 8, 1.45, 0.65, 0.35),
+  ];
+  monGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(rockParts, true)), darkGraniteMat),
+  );
+
+  // 屋外展示水槽のターコイズ水面
   const poolWaterMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x06b6d4,
+      color: 0x0891b2,
       normalMap: bayWaterNormalTex,
       normalScale: new THREE.Vector2(0.35, 0.35),
       roughness: 0.14,
-      metalness: 0.12,
-      envMapIntensity: 0.92,
+      metalness: 0.14,
+      envMapIntensity: 0.94,
     }),
   );
   registerNightEmissive(poolWaterMat, 0x22d3ee, 0.08, 0.72);
-  const poolWaterMesh = new THREE.Mesh(
-    trackGeo(makeBox(9.4, 0.12, 5.6, 0, 0.74, 0)),
-    poolWaterMat,
-  );
-  monGroup.add(poolWaterMesh);
+  monGroup.add(new THREE.Mesh(trackGeo(makeBox(9.44, 0.12, 5.54, 0, 0.74, 0)), poolWaterMat));
 
-  // 跳ねるイルカ＆親クジラの彫刻モニュメント（滑らかな多段造形）
+  // パティナ調メタリック・クジラ＆跳ねるイルカ彫刻（高質感ブロンズブルー仕上げ）
+  const marineSculptMat = trackMat(
+    applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0x3b8aa8,
+        roughness: 0.34,
+        metalness: 0.68,
+      }),
+      sharedPbr,
+      0.28,
+      0.92,
+    ),
+  );
   const marineSculptParts: THREE.BufferGeometry[] = [];
-  // 親クジラ胴体（楕円プロファイル LatheGeometry）
-  const whalePts: THREE.Vector2[] = [
-    new THREE.Vector2(0.01, -1.9),
-    new THREE.Vector2(0.45, -1.55),
-    new THREE.Vector2(0.86, -0.75),
-    new THREE.Vector2(0.92, 0.25),
-    new THREE.Vector2(0.64, 1.25),
-    new THREE.Vector2(0.24, 1.85),
-    new THREE.Vector2(0.01, 2.1),
-  ];
-  const whaleBody = new THREE.LatheGeometry(whalePts, 14);
+  const whaleBody = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0.01, -1.9),
+      new THREE.Vector2(0.45, -1.55),
+      new THREE.Vector2(0.86, -0.75),
+      new THREE.Vector2(0.92, 0.25),
+      new THREE.Vector2(0.64, 1.25),
+      new THREE.Vector2(0.24, 1.85),
+      new THREE.Vector2(0.01, 2.1),
+    ],
+    16,
+  );
   whaleBody.rotateZ(Math.PI * 0.42);
   whaleBody.translate(-0.7, 2.15, -0.2);
   marineSculptParts.push(whaleBody);
-  // クジラ尾びれ＆胸びれ
   marineSculptParts.push(makeBox(0.18, 0.9, 1.55, 1.1, 1.75, -0.2, 0, 0, 0.45));
   marineSculptParts.push(makeBox(0.95, 0.16, 0.65, -0.6, 1.65, 0.78, 0.32, 0.2, 0));
   marineSculptParts.push(makeBox(0.95, 0.16, 0.65, -0.6, 1.65, -1.18, -0.32, -0.2, 0));
 
-  // 跳ねる子イルカ（右上でアーチジャンプ）
   const dolphinBody = new THREE.LatheGeometry(
     [
       new THREE.Vector2(0.01, -1.1),
@@ -1556,104 +1800,295 @@ export function buildTakeshibaBaysideStructures(
       new THREE.Vector2(0.08, 1.15),
       new THREE.Vector2(0.01, 1.3),
     ],
-    12,
+    14,
   );
   dolphinBody.rotateZ(-Math.PI * 0.34);
   dolphinBody.translate(2.15, 3.05, 0.45);
   marineSculptParts.push(dolphinBody);
   marineSculptParts.push(makeBox(0.14, 0.45, 0.75, 1.15, 2.48, 0.45, 0, 0, -0.5));
-
-  const marineSculptMesh = new THREE.Mesh(
-    trackGeo(mergeSimpleGeometries(marineSculptParts, true)),
-    skyAccentMat,
+  monGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(marineSculptParts, true)), marineSculptMat),
   );
-  monGroup.add(marineSculptMesh);
 
   // =========================================================================
-  // 4. お土産屋さん（おみやげ ショップ「たけしばマーケット」）
+  // 4. おみやげ「たけしばマーケット」（現代日本の臨海商業建築へ全面刷新）
+  //    座標 (-44, 35.5) / コライダー X∈[-57,-31], Z∈[28,43]
+  //    店頭店員 (-30.15, 37.6) = ローカル (13.85, 2.10) と完全非干渉！
   // =========================================================================
   const mktGroup = new THREE.Group();
   mktGroup.name = 'TakeshibaSouvenirMarket';
   mktGroup.position.set(-44.0, TAKESHIBA_BASE_GROUND_Y, 35.5);
   group.add(mktGroup);
 
+  // 4-A. 基礎コンクリート幅木＆石材腰壁（ダーク御影石）
+  const mktPlinthParts: THREE.BufferGeometry[] = [
+    makeBox(25.8, 0.3, 14.8, 0, 0.15, 0),
+    // 北・西の腰壁
+    makeBox(25.6, 0.92, 0.32, 0, 0.62, -7.15),
+    makeBox(0.32, 0.92, 14.6, -12.65, 0.62, 0),
+    // 東・南ショーウィンドウ下の腰壁
+    makeBox(0.34, 0.72, 14.5, 12.62, 0.5, 0),
+    makeBox(25.4, 0.72, 0.34, 0, 0.5, 7.12),
+  ];
+  const mktPlinthMesh = new THREE.Mesh(
+    trackGeo(mergeSimpleGeometries(mktPlinthParts, true)),
+    darkGraniteMat,
+  );
+  mktPlinthMesh.receiveShadow = true;
+  mktGroup.add(mktPlinthMesh);
+
+  // 4-B. タイル目地石材パネル外壁（東・南に 1.3m 奥行きのある凹型ショーウィンドウベイを形成）
   const mktWallParts: THREE.BufferGeometry[] = [
-    makeBox(25.4, 5.8, 14.4, 0, 2.9, 0),
-    // 2階屋根裏アクセント切妻壁
-    makeBox(24.6, 1.6, 13.6, 0, 6.5, 0),
+    // 建物コア（東 x=+11.35、南 z=+5.85 で止めてショーウィンドウ空間を確保）
+    makeBox(24.05, 5.9, 13.05, -0.68, 3.15, -0.68),
+    // 東側上部ファサード帯（y=3.55..6.1）＋左右コーナー壁
+    makeBox(1.5, 2.55, 14.4, 12.0, 4.82, 0),
+    makeBox(1.5, 3.55, 1.65, 12.0, 1.85, -6.38),
+    makeBox(1.5, 3.55, 1.65, 12.0, 1.85, 6.38),
+    // 南側上部ファサード帯（y=3.55..6.1）＋左右コーナー壁
+    makeBox(25.4, 2.55, 1.5, 0, 4.82, 6.45),
+    makeBox(3.8, 3.55, 1.5, -10.8, 1.85, 6.45),
+    makeBox(3.8, 3.55, 1.5, 10.8, 1.85, 6.45),
+    // 2階切妻妻壁ボリューム
+    makeBox(24.8, 1.55, 13.8, 0, 6.8, 0),
   ];
   const mktWallMesh = new THREE.Mesh(
     trackGeo(mergeSimpleGeometries(mktWallParts, true)),
-    creamStuccoMat,
+    commercialStoneMat,
   );
   mktWallMesh.receiveShadow = true;
   mktGroup.add(mktWallMesh);
 
-  // 温かみのあるテラコッタ切妻屋根＋庇
-  const mktRoofParts: THREE.BufferGeometry[] = [
-    makeBox(27.0, 0.45, 8.6, 0, 7.65, -3.7, 0.24, 0, 0),
-    makeBox(27.0, 0.45, 8.6, 0, 7.65, 3.7, -0.24, 0, 0),
-    makeBox(27.2, 0.55, 0.7, 0, 8.68, 0),
-  ];
-  const mktRoofMesh = new THREE.Mesh(
-    trackGeo(mergeSimpleGeometries(mktRoofParts, true)),
-    terracottaRoofMat,
+  // 4-C. 縦木目ルーバーアクセント＆木目軒天（軒裏）＆立体店内床・木製陳列棚
+  const mktWoodParts: THREE.BufferGeometry[] = [];
+  // 東側・南側上部壁の縦シダールーバー列
+  for (let lz = -6.6; lz <= 6.6; lz += 0.42) {
+    if (Math.abs(lz) < 5.3) continue; // 看板設置部を避ける
+    mktWoodParts.push(makeBox(0.14, 2.2, 0.1, 12.78, 4.85, lz));
+  }
+  for (let lx = -11.8; lx <= 11.8; lx += 0.46) {
+    if (Math.abs(lx) < 5.6) continue;
+    mktWoodParts.push(makeBox(0.1, 2.2, 0.14, lx, 4.85, 7.24));
+  }
+  // 屋根軒裏の木目軒天（前後オーバーハング下）
+  mktWoodParts.push(
+    makeBox(27.0, 0.1, 1.5, 0, 6.66, -7.8),
+    makeBox(27.0, 0.1, 1.5, 0, 6.66, 7.8),
+    makeBox(1.2, 0.1, 16.4, -13.1, 6.66, 0),
+    makeBox(1.2, 0.1, 16.4, 13.1, 6.66, 0),
   );
-  mktGroup.add(mktRoofMesh);
+  // 凹型ショーウィンドウ内部：床板＆3段木製陳列棚（東側＋南側）
+  mktWoodParts.push(
+    makeBox(1.35, 0.12, 11.2, 11.98, 0.86, 0),
+    makeBox(17.8, 0.12, 1.35, 0, 0.86, 6.48),
+  );
+  // 東側ショーウィンドウ内 3 段木製棚板＆側板
+  for (const sy of [1.22, 1.92, 2.62]) {
+    mktWoodParts.push(makeBox(0.62, 0.06, 9.8, 11.78, sy, 0));
+  }
+  for (const sz of [-4.8, -1.6, 1.6, 4.8]) {
+    mktWoodParts.push(makeBox(0.64, 2.2, 0.08, 11.78, 1.92, sz));
+  }
+  // 南側ショーウィンドウ内 3 段木製棚板＆側板
+  for (const sy of [1.22, 1.92, 2.62]) {
+    mktWoodParts.push(makeBox(15.6, 0.06, 0.62, 0, sy, 6.26));
+  }
+  for (const sx of [-7.6, -3.8, 0, 3.8, 7.6]) {
+    mktWoodParts.push(makeBox(0.08, 2.2, 0.64, sx, 1.92, 6.26));
+  }
+  // 店頭ディスプレイ棚（東側ローカル x=13.8, z=-3.0、既存 OBB bayside_market_rack と完全一致）
+  mktWoodParts.push(
+    makeBox(1.12, 0.86, 5.2, 13.8, 0.43, -3.0),
+    makeBox(1.18, 0.08, 5.3, 13.8, 0.88, -3.0),
+    makeBox(0.66, 0.34, 4.9, 13.62, 1.09, -3.0),
+  );
+  const mktWoodMesh = new THREE.Mesh(
+    trackGeo(mergeSimpleGeometries(mktWoodParts, true)),
+    coastalWoodMat,
+  );
+  mktWoodMesh.receiveShadow = true;
+  mktGroup.add(mktWoodMesh);
 
-  // カラフルなストライプオーニング（東正面＆南側面）
+  // 4-D. 立体店内バックウォール＆ショーウィンドウ内スポットライト
+  const mktInteriorBackParts: THREE.BufferGeometry[] = [
+    makeBox(0.08, 2.7, 11.2, 11.38, 2.2, 0),
+    makeBox(17.6, 2.7, 0.08, 0, 2.2, 5.88),
+  ];
+  mktGroup.add(
+    new THREE.Mesh(
+      trackGeo(mergeSimpleGeometries(mktInteriorBackParts, true)),
+      shopInteriorWallMat,
+    ),
+  );
+
+  // 4-E. 立体商品シルエット群（箱・ボトル・土産袋・海のぬいぐるみシルエット / 2色 2 DC）
+  const mktGoodsWarmParts: THREE.BufferGeometry[] = [];
+  const mktGoodsCoolParts: THREE.BufferGeometry[] = [];
+  const shelfYs = [1.25, 1.95, 2.65];
+  // 東側ショーウィンドウ内商品
+  for (let s = 0; s < shelfYs.length; s += 1) {
+    const sy = shelfYs[s];
+    for (let k = 0; k < 12; k += 1) {
+      const sz = -4.3 + k * 0.78;
+      const target = (k + s) % 2 === 0 ? mktGoodsWarmParts : mktGoodsCoolParts;
+      if ((k + s) % 3 === 0) {
+        // ぬいぐるみ・丸型土産シルエット
+        target.push(makeCyl(0.14, 0.17, 0.28, 7, 11.82, sy + 0.15, sz));
+        target.push(makeCyl(0.09, 0.12, 0.14, 7, 11.82, sy + 0.34, sz));
+      } else if ((k + s) % 3 === 1) {
+        // 菓子ギフト箱＆土産袋
+        target.push(makeBox(0.28, 0.34, 0.36, 11.82, sy + 0.18, sz));
+      } else {
+        // 瓶・ドリンクボトル 2 本セット
+        target.push(makeCyl(0.06, 0.08, 0.34, 7, 11.82, sy + 0.18, sz - 0.1));
+        target.push(makeCyl(0.06, 0.08, 0.3, 7, 11.82, sy + 0.16, sz + 0.1));
+      }
+    }
+  }
+  // 南側ショーウィンドウ内商品
+  for (let s = 0; s < shelfYs.length; s += 1) {
+    const sy = shelfYs[s];
+    for (let k = 0; k < 16; k += 1) {
+      const sx = -7.0 + k * 0.93;
+      const target = (k + s) % 2 === 0 ? mktGoodsCoolParts : mktGoodsWarmParts;
+      if ((k + s) % 3 === 0) {
+        target.push(makeBox(0.38, 0.34, 0.28, sx, sy + 0.18, 6.3));
+      } else if ((k + s) % 3 === 1) {
+        target.push(makeCyl(0.15, 0.18, 0.3, 7, sx, sy + 0.16, 6.3));
+      } else {
+        target.push(makeCyl(0.065, 0.085, 0.36, 7, sx - 0.12, sy + 0.19, 6.3));
+        target.push(makeCyl(0.065, 0.085, 0.32, 7, sx + 0.12, sy + 0.17, 6.3));
+      }
+    }
+  }
+  // 店頭屋外ラック上の立体土産ボックス・カゴ
+  for (let r = 0; r < 5; r += 1) {
+    const rz = -4.9 + r * 0.95;
+    const target = r % 2 === 0 ? mktGoodsWarmParts : mktGoodsCoolParts;
+    target.push(makeBox(0.46, 0.32, 0.62, 13.78, 1.08, rz));
+    target.push(makeCyl(0.14, 0.16, 0.28, 7, 13.62, 1.4, rz));
+  }
+  const mktGoodsWarmMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd98a5f,
+      roughness: 0.62,
+      metalness: 0.06,
+      envMapIntensity: 0.8,
+    }),
+  );
+  const mktGoodsCoolMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x4b92b5,
+      roughness: 0.52,
+      metalness: 0.12,
+      envMapIntensity: 0.82,
+    }),
+  );
+  mktGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(mktGoodsWarmParts, true)), mktGoodsWarmMat),
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(mktGoodsCoolParts, true)), mktGoodsCoolMat),
+  );
+
+  // 4-F. 厚みのある折板金属切妻屋根＋棟カバー（ブロンズ金属 PBR）
+  const mktRoofParts: THREE.BufferGeometry[] = [
+    makeBox(27.6, 0.38, 9.2, 0, 7.82, -4.15, 0.24, 0, 0),
+    makeBox(27.6, 0.38, 9.2, 0, 7.82, 4.15, -0.24, 0, 0),
+    makeBox(27.8, 0.42, 0.78, 0, 8.95, 0),
+  ];
+  mktGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(mktRoofParts, true)), bronzeMetalRoofMat),
+  );
+
+  // 4-G. アルミサッシ枠・軒先フレーム・雨どい＆竪樋・オーニング支持ブラケット
+  const mktMetalParts: THREE.BufferGeometry[] = [
+    // 軒先破風・雨どい・コーナー竪樋
+    makeBox(27.7, 0.24, 0.16, 0, 6.72, -8.56),
+    makeBox(27.7, 0.24, 0.16, 0, 6.72, 8.56),
+    makeCyl(0.06, 0.06, 6.7, 8, -12.78, 3.35, -7.28),
+    makeCyl(0.06, 0.06, 6.7, 8, 12.78, 3.35, -7.28),
+    makeCyl(0.06, 0.06, 6.7, 8, -12.78, 3.35, 7.28),
+    makeCyl(0.06, 0.06, 6.7, 8, 12.78, 3.35, 7.28),
+    // 東ショーウィンドウ アルミサッシ縦横マリオン
+    makeBox(0.14, 0.12, 11.4, 12.68, 0.88, 0),
+    makeBox(0.14, 0.12, 11.4, 12.68, 3.52, 0),
+    makeBox(0.14, 0.08, 11.4, 12.68, 2.86, 0),
+    // 南ショーウィンドウ アルミサッシ縦横マリオン
+    makeBox(18.0, 0.12, 0.14, 0, 0.88, 7.18),
+    makeBox(18.0, 0.12, 0.14, 0, 3.52, 7.18),
+    makeBox(18.0, 0.08, 0.14, 0, 2.86, 7.18),
+  ];
+  for (const sz of [-5.55, -2.75, 0, 2.75, 5.55]) {
+    mktMetalParts.push(makeBox(0.14, 2.72, 0.12, 12.68, 2.2, sz));
+  }
+  for (const sx of [-8.85, -5.9, -2.95, 0, 2.95, 5.9, 8.85]) {
+    mktMetalParts.push(makeBox(0.12, 2.72, 0.14, sx, 2.2, 7.18));
+  }
+  // オーニング鋼製ブラケット＆吊りロッド（店員位置 z=+2.10 と完全非干渉）
+  for (const az of [-6.4, -2.2, 0.2, 4.4, 6.4]) {
+    mktMetalParts.push(makeBox(2.2, 0.07, 0.07, 13.65, 3.82, az, 0, 0, -0.24));
+    mktMetalParts.push(makeBox(1.85, 0.05, 0.05, 13.5, 4.28, az, 0, 0, 0.28));
+  }
+  for (const ax of [-10.2, -5.0, 0, 5.0, 10.2]) {
+    mktMetalParts.push(makeBox(0.07, 0.07, 2.2, ax, 3.82, 8.15, 0.24, 0, 0));
+    mktMetalParts.push(makeBox(0.05, 0.05, 1.85, ax, 4.28, 8.0, -0.28, 0, 0));
+  }
+  mktGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(mktMetalParts, true)), castIronMat),
+  );
+
+  // ショーウィンドウ反射ガラス（低不透明で立体陳列棚＆商品が自然に見える）
+  const mktGlassParts: THREE.BufferGeometry[] = [
+    makeBox(0.05, 2.6, 11.2, 12.65, 2.2, 0),
+    makeBox(17.8, 2.6, 0.05, 0, 2.2, 7.15),
+  ];
+  const mktGlassMesh = new THREE.Mesh(
+    trackGeo(mergeSimpleGeometries(mktGlassParts, true)),
+    archClearGlassMat,
+  );
+  mktGlassMesh.renderOrder = 2;
+  mktGroup.add(mktGlassMesh);
+
+  // 軒先ダウンライト＆店内スポットバー（夕方・夜間点灯）
+  const mktLightParts: THREE.BufferGeometry[] = [];
+  for (let lz = -5.2; lz <= 5.2; lz += 2.6) {
+    mktLightParts.push(makeCyl(0.11, 0.11, 0.05, 8, 12.0, 3.45, lz));
+    mktLightParts.push(makeCyl(0.11, 0.11, 0.05, 8, 13.1, 6.62, lz));
+  }
+  for (let lx = -7.5; lx <= 7.5; lx += 3.0) {
+    mktLightParts.push(makeCyl(0.11, 0.11, 0.05, 8, lx, 3.45, 6.5));
+    mktLightParts.push(makeCyl(0.11, 0.11, 0.05, 8, lx, 6.62, 7.75));
+  }
+  mktGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(mktLightParts, true)), shopWarmGlowMat),
+  );
+
+  // 織り目ストライプオーニング（落ち着いたワインレッド×オフホワイト）
   const marketAwningMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xf472b6,
-      map: stripedAwningTex,
-      roughness: 0.78,
-      metalness: 0.04,
+      color: 0xc2556e,
+      map: texBundle.wovenAwningMap,
+      roughness: 0.82,
+      metalness: 0.02,
       envMapIntensity: 0.76,
     }),
   );
   const mktAwningParts: THREE.BufferGeometry[] = [
-    makeBox(2.2, 0.16, 13.6, 13.6, 3.85, 0, 0, 0, -0.26),
-    makeBox(22.0, 0.16, 2.2, 0, 3.85, 8.1, 0.26, 0, 0),
+    makeBox(2.25, 0.12, 13.6, 13.68, 3.88, 0, 0, 0, -0.24),
+    makeBox(0.06, 0.24, 13.6, 14.76, 3.52, 0),
+    makeBox(22.2, 0.12, 2.25, 0, 3.88, 8.18, 0.24, 0, 0),
+    makeBox(22.2, 0.24, 0.06, 0, 3.52, 9.26),
   ];
-  const mktAwningMesh = new THREE.Mesh(
-    trackGeo(mergeSimpleGeometries(mktAwningParts, true)),
-    marketAwningMat,
+  mktGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(mktAwningParts, true)), marketAwningMat),
   );
-  mktGroup.add(mktAwningMesh);
 
-  // 商品棚の見えるショーウィンドウ（東側メイン通り向き＆南側広場向き）
-  const showcaseMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      map: showcaseTex,
-      emissiveMap: showcaseTex,
-      roughness: 0.22,
-      metalness: 0.08,
-      envMapIntensity: 0.88,
-    }),
-  );
-  registerNightEmissive(showcaseMat, 0xfff3d6, 0.18, 0.92);
-  const showcaseEast = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(11.6, 2.8)),
-    showcaseMat,
-  );
-  showcaseEast.position.set(12.78, 2.0, 0);
-  showcaseEast.rotation.y = Math.PI * 0.5;
-  mktGroup.add(showcaseEast);
-
-  const showcaseSouth = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(16.0, 2.8)),
-    showcaseMat,
-  );
-  showcaseSouth.position.set(0, 2.0, 7.28);
-  mktGroup.add(showcaseSouth);
-
-  // お土産屋さん看板（東側＋南側 2 面）
+  // お土産屋さん看板（東側＋南側 2 面・アルミ額縁＋スポットライト付き）
   const mktSignTex = trackTex(
     createBaysideSignTexture(
       'おみやげ たけしばマーケット',
       'ぬいぐるみ・おかし・うみのグッズ',
-      '#831843',
-      '#facc15',
+      '#701a3c',
+      '#e5b449',
       '#ffffff',
       aniso,
       'market',
@@ -1670,33 +2105,22 @@ export function buildTakeshibaBaysideStructures(
   );
   registerNightEmissive(mktSignMat, 0xffffff, 0.2, 0.95);
   const mktSignEast = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.28, 2.1, 10.2)),
+    trackGeo(new THREE.BoxGeometry(0.24, 2.0, 10.2)),
     mktSignMat,
   );
-  mktSignEast.position.set(12.95, 5.2, 0);
+  mktSignEast.position.set(12.92, 5.2, 0);
   mktGroup.add(mktSignEast);
+  appendSignFrameAndSpots(allSignFrameParts, allSignBulbParts, -44.0 + 12.92, TAKESHIBA_BASE_GROUND_Y + 5.2, 35.5, 10.2, 2.0, 0.24, '+x', 3);
 
   const mktSignSouth = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(10.8, 2.1, 0.28)),
+    trackGeo(new THREE.BoxGeometry(10.8, 2.0, 0.24)),
     mktSignMat,
   );
   mktSignSouth.position.set(0, 5.2, 7.42);
   mktGroup.add(mktSignSouth);
+  appendSignFrameAndSpots(allSignFrameParts, allSignBulbParts, -44.0, TAKESHIBA_BASE_GROUND_Y + 5.2, 35.5 + 7.42, 10.8, 2.0, 0.24, '+z', 3);
 
-  // 店頭ディスプレイ棚＆カラフルのぼり旗（東側店頭）
-  const marketRackParts: THREE.BufferGeometry[] = [
-    makeBox(1.1, 1.15, 5.2, 13.8, 0.58, -3.0),
-    makeBox(0.8, 0.42, 0.8, 13.8, 1.36, -4.4),
-    makeBox(0.8, 0.42, 0.8, 13.8, 1.36, -3.0),
-    makeBox(0.8, 0.42, 0.8, 13.8, 1.36, -1.6),
-  ];
-  const marketRackMesh = new THREE.Mesh(
-    trackGeo(mergeSimpleGeometries(marketRackParts, true)),
-    coastalWoodMat,
-  );
-  mktGroup.add(marketRackMesh);
-
-  // のぼり旗 4 本（ポール＋布面）
+  // のぼり旗 4 本（注水ベース＋ステンレス竿＋織り目布面）
   const noboriPoleParts: THREE.BufferGeometry[] = [];
   const noboriClothParts: THREE.BufferGeometry[] = [];
   const noboriOffsets: ReadonlyArray<readonly [number, number]> = [
@@ -1706,19 +2130,21 @@ export function buildTakeshibaBaysideStructures(
     [-9.8, 8.6],
   ];
   for (const [nx, nz] of noboriOffsets) {
-    noboriPoleParts.push(makeCyl(0.03, 0.035, 3.1, 6, nx, 1.55, nz));
-    noboriPoleParts.push(makeBox(0.7, 0.04, 0.04, nx + 0.35, 3.05, nz));
-    noboriClothParts.push(makeBox(0.68, 1.75, 0.03, nx + 0.35, 2.15, nz));
+    noboriPoleParts.push(makeBox(0.36, 0.24, 0.36, nx, 0.12, nz));
+    noboriPoleParts.push(makeCyl(0.024, 0.03, 3.05, 6, nx, 1.65, nz));
+    noboriPoleParts.push(makeBox(0.72, 0.032, 0.032, nx + 0.36, 3.12, nz));
+    noboriClothParts.push(makeBox(0.68, 1.72, 0.025, nx + 0.36, 2.24, nz, 0, 0.08, 0));
   }
   mktGroup.add(
     new THREE.Mesh(trackGeo(mergeSimpleGeometries(noboriPoleParts, true)), steelWhiteMat),
   );
   const noboriClothMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xf43f5e,
-      roughness: 0.78,
+      color: 0xc9425a,
+      map: texBundle.wovenAwningMap,
+      roughness: 0.82,
       metalness: 0.02,
-      envMapIntensity: 0.78,
+      envMapIntensity: 0.76,
     }),
   );
   mktGroup.add(
@@ -1735,45 +2161,104 @@ export function buildTakeshibaBaysideStructures(
   restGroup.position.set(45.0, TAKESHIBA_BASE_GROUND_Y, 26.0);
   group.add(restGroup);
 
-  const restWallParts: THREE.BufferGeometry[] = [
-    makeBox(21.4, 7.6, 15.2, 0, 3.8, 0),
-    // 2階海望デッキバルコニー手すり壁
-    makeBox(22.2, 1.1, 0.4, 0, 4.4, -8.0),
-    makeBox(0.4, 1.1, 16.0, -11.0, 4.4, 0),
+  // 1F 石材タイル外壁＆基礎
+  const restStoneParts: THREE.BufferGeometry[] = [
+    makeBox(21.6, 3.9, 15.4, 0, 1.95, 0),
+    makeBox(22.4, 0.34, 16.4, 0, 0.17, 0),
   ];
-  const restWallMesh = new THREE.Mesh(
-    trackGeo(mergeSimpleGeometries(restWallParts, true)),
-    creamStuccoMat,
+  const restStoneMesh = new THREE.Mesh(
+    trackGeo(mergeSimpleGeometries(restStoneParts, true)),
+    commercialStoneMat,
   );
-  restWallMesh.receiveShadow = true;
-  restGroup.add(restWallMesh);
+  restStoneMesh.receiveShadow = true;
+  restGroup.add(restStoneMesh);
 
-  const restTimberParts: THREE.BufferGeometry[] = [
-    // 1階ウッドベランダ床＆柱
-    makeBox(23.0, 0.28, 17.2, -0.8, 0.14, 0),
-    makeBox(22.6, 0.35, 16.6, -0.6, 3.9, 0),
-    makeBox(0.32, 3.8, 0.32, -11.2, 1.9, -7.6),
-    makeBox(0.32, 3.8, 0.32, -11.2, 1.9, 0),
-    makeBox(0.32, 3.8, 0.32, -11.2, 1.9, 7.6),
+  // 2F 海辺シダー木目サイディング外壁＋ウッドベランダ床＆軒天
+  const restWoodParts: THREE.BufferGeometry[] = [
+    makeBox(21.2, 3.7, 15.0, 0, 5.75, 0),
+    makeBox(23.2, 0.26, 17.4, -0.8, 0.13, 0),
+    makeBox(22.8, 0.34, 16.8, -0.6, 3.92, 0),
+    // 2Fバルコニー木製手すり笠木＆屋根軒天
+    makeBox(22.6, 0.09, 0.16, -0.5, 5.02, -8.1),
+    makeBox(0.16, 0.09, 16.2, -11.4, 5.02, 0),
+    makeBox(23.4, 0.1, 1.6, 0, 7.62, -8.2),
+    makeBox(23.4, 0.1, 1.6, 0, 7.62, 8.2),
   ];
+  const restWoodMesh = new THREE.Mesh(
+    trackGeo(mergeSimpleGeometries(restWoodParts, true)),
+    coastalWoodMat,
+  );
+  restWoodMesh.receiveShadow = true;
+  restGroup.add(restWoodMesh);
+
+  // ダークスチール柱・バルコニー手すり支柱・窓マリオン・雨どい
+  const restMetalParts: THREE.BufferGeometry[] = [
+    // 1Fベランダ柱列
+    makeBox(0.28, 3.85, 0.28, -11.3, 1.95, -7.8),
+    makeBox(0.28, 3.85, 0.28, -11.3, 1.95, -2.6),
+    makeBox(0.28, 3.85, 0.28, -11.3, 1.95, 2.6),
+    makeBox(0.28, 3.85, 0.28, -11.3, 1.95, 7.8),
+    // 2Fガラスバルコニー枠
+    makeBox(22.4, 0.08, 0.08, -0.5, 4.46, -8.1),
+    makeBox(0.08, 0.08, 16.0, -11.4, 4.46, 0),
+    // 西・北パノラマ窓の横トランサム
+    makeBox(0.16, 0.14, 13.0, -10.82, 3.95, 0),
+    makeBox(0.16, 0.12, 13.0, -10.82, 6.72, 0),
+    makeBox(0.16, 0.12, 13.0, -10.82, 1.05, 0),
+    makeBox(17.2, 0.14, 0.16, 0, 3.95, -7.72),
+    makeBox(17.2, 0.12, 0.16, 0, 6.72, -7.72),
+    makeBox(17.2, 0.12, 0.16, 0, 1.05, -7.72),
+  ];
+  for (let wz = -6.4; wz <= 6.4; wz += 2.13) {
+    restMetalParts.push(makeBox(0.16, 5.75, 0.12, -10.82, 3.9, wz));
+  }
+  for (let wx = -8.4; wx <= 8.4; wx += 2.4) {
+    restMetalParts.push(makeBox(0.12, 5.75, 0.16, wx, 3.9, -7.72));
+  }
   restGroup.add(
-    new THREE.Mesh(trackGeo(mergeSimpleGeometries(restTimberParts, true)), darkTimberMat),
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(restMetalParts, true)), castIronMat),
   );
 
+  // 立平葺きダークスレート金属切妻屋根
   const restRoofParts: THREE.BufferGeometry[] = [
-    makeBox(23.4, 0.45, 9.4, 0, 8.65, -4.1, 0.26, 0, 0),
-    makeBox(23.4, 0.45, 9.4, 0, 8.65, 4.1, -0.26, 0, 0),
+    makeBox(23.8, 0.4, 9.8, 0, 8.75, -4.25, 0.25, 0, 0),
+    makeBox(23.8, 0.4, 9.8, 0, 8.75, 4.25, -0.25, 0, 0),
+    makeBox(24.0, 0.36, 0.72, 0, 9.95, 0),
   ];
   restGroup.add(
     new THREE.Mesh(trackGeo(mergeSimpleGeometries(restRoofParts, true)), slateRoofMat),
   );
 
+  // パノラマ窓ガラス＋2Fガラスバルコニー風防
   const restGlassParts: THREE.BufferGeometry[] = [
-    makeBox(0.35, 5.8, 12.6, -10.75, 3.6, 0),
-    makeBox(16.8, 5.6, 0.35, 0, 3.6, -7.65),
+    makeBox(0.24, 5.65, 12.8, -10.72, 3.88, 0),
+    makeBox(17.0, 5.65, 0.24, 0, 3.88, -7.62),
   ];
   restGroup.add(
     new THREE.Mesh(trackGeo(mergeSimpleGeometries(restGlassParts, true)), warmWindowGlassMat),
+  );
+  const restBalconyGlass = new THREE.Mesh(
+    trackGeo(
+      mergeSimpleGeometries(
+        [
+          makeBox(22.2, 0.88, 0.05, -0.5, 4.54, -8.08),
+          makeBox(0.05, 0.88, 15.8, -11.38, 4.54, 0),
+        ],
+        true,
+      ),
+    ),
+    archClearGlassMat,
+  );
+  restBalconyGlass.renderOrder = 2;
+  restGroup.add(restBalconyGlass);
+
+  // 軒先ダウンライト
+  const restLightParts: THREE.BufferGeometry[] = [];
+  for (let wz = -6.0; wz <= 6.0; wz += 3.0) {
+    restLightParts.push(makeCyl(0.11, 0.11, 0.05, 8, -11.2, 3.72, wz));
+  }
+  restGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(restLightParts, true)), shopWarmGlowMat),
   );
 
   const restSignTex = trackTex(
@@ -1791,46 +2276,142 @@ export function buildTakeshibaBaysideStructures(
     new THREE.MeshStandardMaterial({
       map: restSignTex,
       emissiveMap: restSignTex,
-      roughness: 0.35,
+      roughness: 0.34,
       metalness: 0.08,
       envMapIntensity: 0.84,
     }),
   );
   registerNightEmissive(restSignMat, 0xffffff, 0.2, 0.95);
   const restSignWest = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.28, 2.0, 9.8)),
+    trackGeo(new THREE.BoxGeometry(0.24, 2.0, 9.8)),
     restSignMat,
   );
-  restSignWest.position.set(-11.15, 6.2, 0);
+  restSignWest.position.set(-11.18, 6.25, 0);
   restGroup.add(restSignWest);
+  appendSignFrameAndSpots(allSignFrameParts, allSignBulbParts, 45.0 - 11.18, TAKESHIBA_BASE_GROUND_Y + 6.25, 26.0, 9.8, 2.0, 0.24, '-x', 3);
 
-  // 5-B. うみべの カフェ (+17, +10)
+  // 5-B. うみべの カフェ (+17, +10) — 北側店頭店員 (17.0, 3.15) = ローカル (0, -6.85) 保護
   const cafeGroup = new THREE.Group();
   cafeGroup.name = 'TakeshibaSeasideCafe';
   cafeGroup.position.set(17.0, TAKESHIBA_BASE_GROUND_Y, 10.0);
   group.add(cafeGroup);
 
-  const cafeWhiteMesh = new THREE.Mesh(
+  // 石材腰壁＋基礎幅木
+  const cafeBaseParts: THREE.BufferGeometry[] = [
+    makeBox(13.8, 0.28, 11.8, 0, 0.14, 0),
+    makeBox(13.5, 1.05, 11.5, 0, 0.65, 0),
+  ];
+  const cafeBaseMesh = new THREE.Mesh(
+    trackGeo(mergeSimpleGeometries(cafeBaseParts, true)),
+    commercialStoneMat,
+  );
+  cafeBaseMesh.receiveShadow = true;
+  cafeGroup.add(cafeBaseMesh);
+
+  // 上部シダー木目サイディング外壁＆凹型窓インテリアカウンター＋木目軒天
+  const cafeWoodParts: THREE.BufferGeometry[] = [
+    // 奥へ 1.0m 控えた躯体コア（西・北に立体ウィンドウ空間を作る）
+    makeBox(12.2, 3.85, 10.2, 0.6, 3.08, 0.6),
+    // 上部パラペット帯＋角柱壁
+    makeBox(13.5, 1.35, 11.5, 0, 4.35, 0),
+    makeBox(1.5, 2.7, 1.5, -6.0, 2.45, -5.0),
+    makeBox(1.5, 2.7, 1.5, -6.0, 2.45, 5.0),
+    makeBox(1.5, 2.7, 1.5, 6.0, 2.45, -5.0),
+    // 軒裏木目軒天
+    makeBox(14.3, 0.08, 12.3, 0, 5.02, 0),
+    // 店内カウンター天板（窓越しに見える奥行き家具）
+    makeBox(0.75, 0.96, 8.2, -5.75, 1.15, 0),
+    makeBox(9.4, 0.96, 0.75, 0.2, 1.15, -4.85),
+  ];
+  const cafeWoodMesh = new THREE.Mesh(
+    trackGeo(mergeSimpleGeometries(cafeWoodParts, true)),
+    coastalWoodMat,
+  );
+  cafeWoodMesh.receiveShadow = true;
+  cafeGroup.add(cafeWoodMesh);
+
+  // 店内壁（暖かいカフェ照明が映える背景）
+  cafeGroup.add(
+    new THREE.Mesh(
+      trackGeo(
+        mergeSimpleGeometries(
+          [
+            makeBox(0.08, 2.65, 8.8, -5.42, 2.42, 0),
+            makeBox(10.0, 2.65, 0.08, 0, 2.42, -4.45),
+          ],
+          true,
+        ),
+      ),
+      shopInteriorWallMat,
+    ),
+  );
+
+  // ダークスチール屋根笠木・アルミ窓マリオン・オーニング支持アーム
+  const cafeMetalParts: THREE.BufferGeometry[] = [
+    makeBox(14.6, 0.34, 12.6, 0, 5.22, 0),
+    // 西・北ウィンドウ横枠
+    makeBox(0.14, 0.12, 9.2, -6.72, 1.12, 0),
+    makeBox(0.14, 0.12, 9.2, -6.72, 3.68, 0),
+    makeBox(0.14, 0.08, 9.2, -6.72, 2.95, 0),
+    makeBox(10.4, 0.12, 0.14, 0, 1.12, -5.72),
+    makeBox(10.4, 0.12, 0.14, 0, 3.68, -5.72),
+    makeBox(10.4, 0.08, 0.14, 0, 2.95, -5.72),
+    // エスプレッソマシン＆ケーキケース風シルエット（窓内）
+    makeBox(0.42, 0.45, 0.72, -5.75, 1.85, -1.6),
+    makeBox(0.85, 0.42, 0.48, 1.6, 1.84, -4.85),
+  ];
+  for (const cz of [-4.4, -2.2, 0, 2.2, 4.4]) {
+    cafeMetalParts.push(makeBox(0.14, 2.65, 0.1, -6.72, 2.4, cz));
+  }
+  for (const cx of [-5.0, -2.5, 0, 2.5, 5.0]) {
+    cafeMetalParts.push(makeBox(0.1, 2.65, 0.14, cx, 2.4, -5.72));
+  }
+  // オーニング鋼製アーム
+  for (const az of [-5.0, 0, 5.0]) {
+    cafeMetalParts.push(makeBox(2.2, 0.06, 0.06, -7.65, 3.62, az, 0, 0, 0.25));
+  }
+  for (const ax of [-5.6, -2.2, 2.2, 5.6]) {
+    cafeMetalParts.push(makeBox(0.06, 0.06, 2.2, ax, 3.62, -6.65, -0.25, 0, 0));
+  }
+  cafeGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(cafeMetalParts, true)), castIronMat),
+  );
+
+  // カフェ反射ガラス（透過でカウンター＆ペンダントライトが見える）
+  const cafeGlassMesh = new THREE.Mesh(
     trackGeo(
       mergeSimpleGeometries(
         [
-          makeBox(13.4, 4.9, 11.4, 0, 2.45, 0),
-          makeBox(14.4, 0.55, 12.4, 0, 5.15, 0),
+          makeBox(0.05, 2.52, 8.9, -6.7, 2.4, 0),
+          makeBox(10.1, 2.52, 0.05, 0, 2.4, -5.7),
         ],
         true,
       ),
     ),
-    whiteArchMat,
+    archClearGlassMat,
   );
-  cafeWhiteMesh.receiveShadow = true;
-  cafeGroup.add(cafeWhiteMesh);
+  cafeGlassMesh.renderOrder = 2;
+  cafeGroup.add(cafeGlassMesh);
 
+  // 店内ペンダントライト＆軒下ダウンライト
+  const cafeLightParts: THREE.BufferGeometry[] = [];
+  for (const lz of [-3.0, 0, 3.0]) {
+    cafeLightParts.push(makeCyl(0.14, 0.18, 0.16, 8, -5.9, 3.18, lz));
+  }
+  for (const lx of [-3.2, 0, 3.2]) {
+    cafeLightParts.push(makeCyl(0.14, 0.18, 0.16, 8, lx, 3.18, -4.95));
+  }
+  cafeGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(cafeLightParts, true)), shopWarmGlowMat),
+  );
+
+  // カフェ織り目ストライプオーニング
   const cafeAwningMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x0ea5e9,
-      map: stripedAwningTex,
-      roughness: 0.75,
-      metalness: 0.04,
+      color: 0x0e7ca8,
+      map: texBundle.wovenAwningMap,
+      roughness: 0.78,
+      metalness: 0.02,
       envMapIntensity: 0.78,
     }),
   );
@@ -1839,8 +2420,10 @@ export function buildTakeshibaBaysideStructures(
       trackGeo(
         mergeSimpleGeometries(
           [
-            makeBox(2.2, 0.16, 10.8, -7.6, 3.6, 0, 0, 0, 0.26),
-            makeBox(12.2, 0.16, 2.2, 0, 3.6, -6.6, -0.26, 0, 0),
+            makeBox(2.25, 0.12, 10.8, -7.65, 3.68, 0, 0, 0, 0.25),
+            makeBox(0.06, 0.22, 10.8, -8.72, 3.32, 0),
+            makeBox(12.2, 0.12, 2.25, 0, 3.68, -6.65, -0.25, 0, 0),
+            makeBox(12.2, 0.22, 0.06, 0, 3.32, -7.72),
           ],
           true,
         ),
@@ -1848,19 +2431,10 @@ export function buildTakeshibaBaysideStructures(
       cafeAwningMat,
     ),
   );
+
+  // カフェ入口脇の A 型メニュー黒板（店員 (0,-6.85) から離した (-4.6, -6.3) に配置）
   cafeGroup.add(
-    new THREE.Mesh(
-      trackGeo(
-        mergeSimpleGeometries(
-          [
-            makeBox(0.32, 2.9, 8.8, -6.75, 1.85, 0),
-            makeBox(10.2, 2.9, 0.32, 0, 1.85, -5.75),
-          ],
-          true,
-        ),
-      ),
-      shopWarmGlowMat,
-    ),
+    new THREE.Mesh(trackGeo(makeChalkboardBoardGeo(-4.6, 0, -6.3, 0.28)), chalkboardMat),
   );
 
   const cafeSignTex = trackTex(
@@ -1885,13 +2459,15 @@ export function buildTakeshibaBaysideStructures(
   );
   registerNightEmissive(cafeSignMat, 0xffffff, 0.2, 0.95);
   const cafeSignWest = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.26, 1.65, 7.6)),
+    trackGeo(new THREE.BoxGeometry(0.24, 1.65, 7.6)),
     cafeSignMat,
   );
-  cafeSignWest.position.set(-6.95, 5.15, 0);
+  cafeSignWest.position.set(-7.0, 5.25, 0);
   cafeGroup.add(cafeSignWest);
+  appendSignFrameAndSpots(allSignFrameParts, allSignBulbParts, 17.0 - 7.0, TAKESHIBA_BASE_GROUND_Y + 5.25, 10.0, 7.6, 1.65, 0.24, '-x', 3);
 
-  // 5-C. 海辺の屋台・軽食ショップ 3 棟（カラフルオーニング＆ひらがなメニュー看板）
+  // 5-C. 海辺の屋台・軽食ショップ 3 棟（中空スタッフ接客空間＋タイル腰壁＋木製天板＋黒板メニュー）
+  //      中央たこやき屋台店員 (22.75, 39.82, floorOffsetY=0.12) がカウンター後ろに自然に立つ構造！
   const stallDefs: ReadonlyArray<{
     readonly cx: number;
     readonly cz: number;
@@ -1906,7 +2482,7 @@ export function buildTakeshibaBaysideStructures(
       cz: 41.0,
       title: 'うみべの ソフトクリーム',
       sub: 'バニラ・うみソーダ ¥350',
-      awningHex: 0x38bdf8,
+      awningHex: 0x0284c7,
       signBg: '#0c4a6e',
       signAccent: '#38bdf8',
     },
@@ -1915,7 +2491,7 @@ export function buildTakeshibaBaysideStructures(
       cz: 41.0,
       title: 'あつあつ たこやき',
       sub: 'できたて 6こいり ¥450',
-      awningHex: 0xef4444,
+      awningHex: 0xb91c1c,
       signBg: '#7f1d1d',
       signAccent: '#f97316',
     },
@@ -1924,43 +2500,87 @@ export function buildTakeshibaBaysideStructures(
       cz: 41.0,
       title: 'クレープ ＆ ドリンク',
       sub: 'いちご・バナナチョコ ¥400',
-      awningHex: 0xf59e0b,
+      awningHex: 0xd97706,
       signBg: '#78350f',
       signAccent: '#facc15',
     },
   ];
 
+  const stallStoneParts: THREE.BufferGeometry[] = [];
   const stallWoodParts: THREE.BufferGeometry[] = [];
+  const stallMetalParts: THREE.BufferGeometry[] = [];
   const stallGlowParts: THREE.BufferGeometry[] = [];
+  const stallChalkParts: THREE.BufferGeometry[] = [];
+
   for (let i = 0; i < stallDefs.length; i += 1) {
     const st = stallDefs[i];
     const y0 = TAKESHIBA_BASE_GROUND_Y;
-    // 屋台本体・カウンター・屋根枠
-    stallWoodParts.push(makeBox(6.1, 1.15, 4.6, st.cx, y0 + 0.58, st.cz));
-    stallWoodParts.push(makeBox(6.3, 0.14, 1.0, st.cx, y0 + 1.18, st.cz - 2.15));
-    stallWoodParts.push(makeBox(6.1, 2.2, 2.6, st.cx, y0 + 2.25, st.cz + 1.0));
-    stallWoodParts.push(makeBox(0.24, 2.2, 0.24, st.cx - 2.85, y0 + 2.25, st.cz - 2.05));
-    stallWoodParts.push(makeBox(0.24, 2.2, 0.24, st.cx + 2.85, y0 + 2.25, st.cz - 2.05));
-    // 屋台内部の暖かい明かり面
-    stallGlowParts.push(makeBox(5.4, 1.65, 0.18, st.cx, y0 + 2.15, st.cz - 0.32));
 
-    // 個別カラーのストライプオーニング
+    // タイル腰壁カウンター前壁＋左右側壁（中央 z∈[-1.65, -0.35] は中空で店員が立てる！）
+    stallStoneParts.push(
+      makeBox(6.1, 1.06, 0.56, st.cx, y0 + 0.53, st.cz - 1.98),
+      makeBox(0.42, 1.06, 2.2, st.cx - 2.84, y0 + 0.53, st.cz - 0.8),
+      makeBox(0.42, 1.06, 2.2, st.cx + 2.84, y0 + 0.53, st.cz - 0.8),
+      // 背面キッチン躯体下部
+      makeBox(6.1, 1.06, 2.15, st.cx, y0 + 0.53, st.cz + 1.22),
+    );
+
+    // 木製カウンター天板・内部床マット (y0 + 0.12 = 店員 floorOffsetY 厳密一致)・背面木製キャビネット＆軒天
+    stallWoodParts.push(
+      makeBox(6.35, 0.11, 0.96, st.cx, y0 + 1.11, st.cz - 2.02),
+      makeBox(5.26, 0.12, 1.78, st.cx, y0 + 0.06, st.cz - 0.95),
+      makeBox(6.1, 2.28, 2.15, st.cx, y0 + 2.2, st.cz + 1.22),
+      makeBox(6.2, 0.1, 4.7, st.cx, y0 + 3.3, st.cz - 0.05),
+    );
+
+    // ダークスチール構造フレーム柱・屋根笠木・カウンター上調理機器シルエット（左右端配置で中央店員非干渉）
+    stallMetalParts.push(
+      makeBox(0.18, 3.32, 0.18, st.cx - 2.94, y0 + 1.66, st.cz - 2.12),
+      makeBox(0.18, 3.32, 0.18, st.cx + 2.94, y0 + 1.66, st.cz - 2.12),
+      makeBox(0.18, 3.32, 0.18, st.cx - 2.94, y0 + 1.66, st.cz + 2.22),
+      makeBox(0.18, 3.32, 0.18, st.cx + 2.94, y0 + 1.66, st.cz + 2.22),
+      makeBox(6.4, 0.24, 4.9, st.cx, y0 + 3.44, st.cz - 0.05),
+      // 調理カウンター機器シルエット（右端・左端へ配置）
+      makeBox(0.95, 0.32, 0.52, st.cx - 1.95, y0 + 1.32, st.cz - 1.92),
+      makeCyl(0.16, 0.2, 0.56, 8, st.cx + 2.05, y0 + 1.44, st.cz - 1.92),
+    );
+
+    // 屋台内部の暖かいダウンライト＆背面間接照明バー
+    stallGlowParts.push(
+      makeBox(5.2, 0.12, 0.18, st.cx, y0 + 3.22, st.cz - 1.3),
+      makeCyl(0.12, 0.16, 0.14, 8, st.cx - 1.6, y0 + 2.98, st.cz - 1.75),
+      makeCyl(0.12, 0.16, 0.14, 8, st.cx + 1.6, y0 + 2.98, st.cz - 1.75),
+    );
+
+    // 各屋台横のチョークボードミニメニュー
+    stallChalkParts.push(makeChalkboardBoardGeo(st.cx - 3.38, y0, st.cz - 1.9, 0.22));
+
+    // 個別カラーの織り目ストライプオーニング＋先端フリル
     const awningMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: st.awningHex,
-        map: stripedAwningTex,
-        roughness: 0.74,
-        metalness: 0.04,
+        map: texBundle.wovenAwningMap,
+        roughness: 0.78,
+        metalness: 0.02,
         envMapIntensity: 0.78,
       }),
     );
-    const awningMesh = new THREE.Mesh(
-      trackGeo(makeBox(6.6, 0.18, 2.8, st.cx, y0 + 3.35, st.cz - 1.5, -0.24, 0, 0)),
-      awningMat,
+    group.add(
+      new THREE.Mesh(
+        trackGeo(
+          mergeSimpleGeometries(
+            [
+              makeBox(6.6, 0.12, 2.4, st.cx, y0 + 3.22, st.cz - 2.95, -0.24, 0, 0),
+              makeBox(6.6, 0.24, 0.06, st.cx, y0 + 2.86, st.cz - 4.08),
+            ],
+            true,
+          ),
+        ),
+        awningMat,
+      ),
     );
-    group.add(awningMesh);
 
-    // 屋台ひらがな看板（北向き・南向き両側から視認可能）
+    // 屋台ひらがな看板（立体アルミ額縁＋スポット付き）
     const stSignTex = trackTex(
       createBaysideSignTexture(
         st.title,
@@ -1975,45 +2595,85 @@ export function buildTakeshibaBaysideStructures(
       new THREE.MeshStandardMaterial({
         map: stSignTex,
         emissiveMap: stSignTex,
-        roughness: 0.35,
+        roughness: 0.34,
         metalness: 0.06,
         envMapIntensity: 0.84,
       }),
     );
     registerNightEmissive(stSignMat, 0xffffff, 0.22, 0.96);
     const stSignMesh = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(5.6, 1.25, 0.22)),
+      trackGeo(new THREE.BoxGeometry(5.6, 1.25, 0.2)),
       stSignMat,
     );
-    stSignMesh.position.set(st.cx, y0 + 4.1, st.cz - 2.1);
+    stSignMesh.position.set(st.cx, y0 + 4.18, st.cz - 2.15);
     group.add(stSignMesh);
+    appendSignFrameAndSpots(allSignFrameParts, allSignBulbParts, st.cx, y0 + 4.18, st.cz - 2.15, 5.6, 1.25, 0.2, '-z', 2);
   }
+  const stallsStoneMesh = new THREE.Mesh(
+    trackGeo(mergeSimpleGeometries(stallStoneParts, true)),
+    commercialStoneMat,
+  );
+  stallsStoneMesh.receiveShadow = true;
   const stallsWoodMesh = new THREE.Mesh(
     trackGeo(mergeSimpleGeometries(stallWoodParts, true)),
     coastalWoodMat,
   );
   stallsWoodMesh.receiveShadow = true;
-  group.add(stallsWoodMesh);
   group.add(
+    stallsStoneMesh,
+    stallsWoodMesh,
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(stallMetalParts, true)), castIronMat),
     new THREE.Mesh(trackGeo(mergeSimpleGeometries(stallGlowParts, true)), shopWarmGlowMat),
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(stallChalkParts, true)), chalkboardMat),
   );
 
   // =========================================================================
-  // 6. 船着き場待合シェルター・駅前ウェルカム案内板・揺れる遊覧船 2 隻・灯台・遠景吊り橋
+  // 6. 船着き場待合シェルター・駅前案内板・乗船券売所・灯台・遠景吊り橋
   // =========================================================================
 
-  // 6-A. 船着き場待合シェルター（桟橋上 -14.7, -49.5）
-  const pierShelterParts: THREE.BufferGeometry[] = [
-    makeBox(3.8, 0.18, 5.6, -14.7, TAKESHIBA_PIER_Y + 3.2, -49.5),
-    makeCyl(0.1, 0.12, 3.2, 8, -16.2, TAKESHIBA_PIER_Y + 1.6, -51.8),
-    makeCyl(0.1, 0.12, 3.2, 8, -13.2, TAKESHIBA_PIER_Y + 1.6, -51.8),
-    makeCyl(0.1, 0.12, 3.2, 8, -16.2, TAKESHIBA_PIER_Y + 1.6, -47.2),
-    makeCyl(0.1, 0.12, 3.2, 8, -13.2, TAKESHIBA_PIER_Y + 1.6, -47.2),
-    makeBox(0.28, 2.1, 4.4, -16.1, TAKESHIBA_PIER_Y + 1.2, -49.5),
+  // 6-A. 船着き場待合シェルター（桟橋上 -14.7, -49.5 — 木目軒天＋ガラス風防＋内蔵ベンチ）
+  const pierShelterMetalParts: THREE.BufferGeometry[] = [
+    // キャノピー鋼鉄フレーム＆軒先梁
+    makeBox(3.95, 0.22, 5.85, -14.7, TAKESHIBA_PIER_Y + 3.26, -49.5),
+    // フランジ付き鋼管柱 4 本
+    makeCyl(0.11, 0.13, 3.22, 10, -16.2, TAKESHIBA_PIER_Y + 1.61, -51.8),
+    makeCyl(0.11, 0.13, 3.22, 10, -13.2, TAKESHIBA_PIER_Y + 1.61, -51.8),
+    makeCyl(0.11, 0.13, 3.22, 10, -16.2, TAKESHIBA_PIER_Y + 1.61, -47.2),
+    makeCyl(0.11, 0.13, 3.22, 10, -13.2, TAKESHIBA_PIER_Y + 1.61, -47.2),
+    makeCyl(0.2, 0.22, 0.06, 10, -16.2, TAKESHIBA_PIER_Y + 0.03, -51.8),
+    makeCyl(0.2, 0.22, 0.06, 10, -13.2, TAKESHIBA_PIER_Y + 0.03, -51.8),
+    makeCyl(0.2, 0.22, 0.06, 10, -16.2, TAKESHIBA_PIER_Y + 0.03, -47.2),
+    makeCyl(0.2, 0.22, 0.06, 10, -13.2, TAKESHIBA_PIER_Y + 0.03, -47.2),
+    // 風防ガラス枠フレーム
+    makeBox(0.12, 0.1, 4.5, -16.15, TAKESHIBA_PIER_Y + 2.45, -49.5),
+    makeBox(0.12, 0.1, 4.5, -16.15, TAKESHIBA_PIER_Y + 0.35, -49.5),
+    makeBox(0.12, 2.1, 0.1, -16.15, TAKESHIBA_PIER_Y + 1.4, -49.5),
   ];
   group.add(
-    new THREE.Mesh(trackGeo(mergeSimpleGeometries(pierShelterParts, true)), steelNavyMat),
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(pierShelterMetalParts, true)), steelNavyMat),
   );
+  // シェルター木目軒天＋待合ベンチ
+  group.add(
+    new THREE.Mesh(
+      trackGeo(
+        mergeSimpleGeometries(
+          [
+            makeBox(3.65, 0.08, 5.5, -14.7, TAKESHIBA_PIER_Y + 3.12, -49.5),
+            makeBox(0.5, 0.08, 3.8, -15.65, TAKESHIBA_PIER_Y + 0.48, -49.5),
+          ],
+          true,
+        ),
+      ),
+      coastalWoodMat,
+    ),
+  );
+  const shelterGlassMesh = new THREE.Mesh(
+    trackGeo(makeBox(0.05, 2.02, 4.4, -16.15, TAKESHIBA_PIER_Y + 1.4, -49.5)),
+    archClearGlassMat,
+  );
+  shelterGlassMesh.renderOrder = 2;
+  group.add(shelterGlassMesh);
+
   const pierSignTex = trackTex(
     createBaysideSignTexture(
       'ふなつきば / ゆうらんせん',
@@ -2036,13 +2696,14 @@ export function buildTakeshibaBaysideStructures(
   );
   registerNightEmissive(pierSignMat, 0xffffff, 0.22, 0.96);
   const pierSignMesh = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.24, 1.35, 4.8)),
+    trackGeo(new THREE.BoxGeometry(0.22, 1.35, 4.8)),
     pierSignMat,
   );
-  pierSignMesh.position.set(-13.15, TAKESHIBA_PIER_Y + 3.4, -49.5);
+  pierSignMesh.position.set(-13.15, TAKESHIBA_PIER_Y + 3.45, -49.5);
   group.add(pierSignMesh);
+  appendSignFrameAndSpots(allSignFrameParts, allSignBulbParts, -13.15, TAKESHIBA_PIER_Y + 3.45, -49.5, 4.8, 1.35, 0.22, '+x', 2);
 
-  // 駅前ウェルカム案内板（駅スロープ出てすぐ北東 (-2.2, 51.5) に配置・導線を塞がない）
+  // 駅前ウェルカム案内板（石材ベース＋フランジ付き支柱＋立体額縁＆スポット）
   const welcomeSignTex = trackTex(
     createBaysideSignTexture(
       'ようこそ たけしば ベイサイド！',
@@ -2068,11 +2729,19 @@ export function buildTakeshibaBaysideStructures(
   welcomeBoardGroup.position.set(-2.0, TAKESHIBA_PROMENADE_Y, 51.0);
   welcomeBoardGroup.add(
     new THREE.Mesh(
+      trackGeo(makeBox(5.2, 0.22, 0.62, 0, 0.11, 0)),
+      darkGraniteMat,
+    ),
+  );
+  welcomeBoardGroup.add(
+    new THREE.Mesh(
       trackGeo(
         mergeSimpleGeometries(
           [
-            makeCyl(0.08, 0.09, 2.8, 8, -2.2, 1.4, 0),
-            makeCyl(0.08, 0.09, 2.8, 8, 2.2, 1.4, 0),
+            makeCyl(0.08, 0.095, 2.9, 10, -2.25, 1.55, 0),
+            makeCyl(0.08, 0.095, 2.9, 10, 2.25, 1.55, 0),
+            makeCyl(0.15, 0.16, 0.06, 10, -2.25, 0.24, 0),
+            makeCyl(0.15, 0.16, 0.06, 10, 2.25, 0.24, 0),
           ],
           true,
         ),
@@ -2084,9 +2753,10 @@ export function buildTakeshibaBaysideStructures(
     trackGeo(new THREE.BoxGeometry(5.0, 1.65, 0.18)),
     welcomeSignMat,
   );
-  welcomeBoardFace.position.set(0, 2.15, 0);
+  welcomeBoardFace.position.set(0, 2.18, 0);
   welcomeBoardGroup.add(welcomeBoardFace);
   group.add(welcomeBoardGroup);
+  appendSignFrameAndSpots(allSignFrameParts, allSignBulbParts, -2.0, TAKESHIBA_PROMENADE_Y + 2.18, 51.0, 5.0, 1.65, 0.18, '+z', 2);
   collisionWorld.upsertCollider(
     'bayside_welcome_board',
     -2.0,
@@ -2099,23 +2769,19 @@ export function buildTakeshibaBaysideStructures(
     false,
   );
 
-  // 6-B. PHASE 6-BAYSIDE2: 桟橋入口の遊覧船 乗船券売所（「ゆうらんせん のりば / ¥300」）＆桟橋先端の乗船案内サイン
-  // （旧プロシージャル船2隻は撤去し、実GLBの海賊遊覧船・すれ違いタグボートへ takeshibaCruiseBoats.ts で完全置換）
+  // 6-B. 桟橋入口の遊覧船 乗船券売所（FIX-BAYSIDE-QUALITY1 中空窓口＆係員視界を完全保護＋外装リアル化）
   const tb = TAKESHIBA_CRUISE_TICKET_BOOTH_SPEC;
   const ticketBoothGroup = new THREE.Group();
   ticketBoothGroup.name = 'TakeshibaCruiseTicketBooth';
   ticketBoothGroup.position.set(tb.x, TAKESHIBA_PIER_Y, tb.z);
   group.add(ticketBoothGroup);
 
-  // FIX-BAYSIDE-QUALITY1: 内部に案内係員が見える立体窓口構造（中空壁＋受付カウンター＋内部時刻表＋透過ガラス）
   const wallT = 0.22;
-  const boothWhiteParts: THREE.BufferGeometry[] = [
-    // 正面腰壁（高さ 1.05m・この上部を開口＋透過ガラス窓口化）
+  // 石材パネル腰壁・側壁・背面壁（正面 y=1.05..2.26 は開放窓口）
+  const boothWallParts: THREE.BufferGeometry[] = [
     makeBox(tb.width, 1.05, wallT, 0, 0.525, tb.depth * 0.5 - wallT * 0.5),
-    // 左右側壁（床〜庇までフル高さ）
     makeBox(wallT, 2.26, tb.depth, -tb.width * 0.5 + wallT * 0.5, 1.13, 0),
     makeBox(wallT, 2.26, tb.depth, tb.width * 0.5 - wallT * 0.5, 1.13, 0),
-    // 背面壁（床〜庇までフル高さ）
     makeBox(
       tb.width - wallT * 2,
       2.26,
@@ -2124,22 +2790,20 @@ export function buildTakeshibaBaysideStructures(
       1.13,
       -tb.depth * 0.5 + wallT * 0.5,
     ),
-    // 天井・軒先スラブ
     makeBox(tb.width + 0.48, 0.24, tb.depth + 0.62, 0, 2.38, 0.12),
   ];
-  const boothWhiteMesh = new THREE.Mesh(
-    trackGeo(mergeSimpleGeometries(boothWhiteParts, true)),
-    whiteArchMat,
+  const boothWallMesh = new THREE.Mesh(
+    trackGeo(mergeSimpleGeometries(boothWallParts, true)),
+    commercialStoneMat,
   );
-  boothWhiteMesh.receiveShadow = true;
-  ticketBoothGroup.add(boothWhiteMesh);
+  boothWallMesh.receiveShadow = true;
+  ticketBoothGroup.add(boothWallMesh);
 
-  // 内部カウンター天板＆床マット（窓口越しに見える奥行きディテール）
+  // 内部受付デスク・床マット・軒裏木目軒天
   const boothInteriorWoodParts: THREE.BufferGeometry[] = [
-    // 内部受付デスク天板（係員のすぐ手前）
     makeBox(tb.width - wallT * 2 - 0.04, 0.08, 0.48, 0, 1.01, 0.34),
-    // 内部床マット
     makeBox(tb.width - wallT * 2 - 0.06, 0.03, tb.depth - wallT * 2 - 0.04, 0, 0.015, 0),
+    makeBox(tb.width + 0.38, 0.06, tb.depth + 0.52, 0, 2.26, 0.12),
   ];
   const boothInteriorWoodMesh = new THREE.Mesh(
     trackGeo(mergeSimpleGeometries(boothInteriorWoodParts, true)),
@@ -2148,16 +2812,22 @@ export function buildTakeshibaBaysideStructures(
   boothInteriorWoodMesh.receiveShadow = true;
   ticketBoothGroup.add(boothInteriorWoodMesh);
 
-  // 濃いマリンブルーの傾斜屋根＆外側カウンター棚＆アルミ窓枠マリオン
+  // 立平金属傾斜屋根＋ダークマリン鋼フレーム＋ステンレス受け渡しカウンター棚＋アルミ窓口マリオン
   const glassZ = tb.depth * 0.5 - 0.11;
+  ticketBoothGroup.add(
+    new THREE.Mesh(
+      trackGeo(makeBox(tb.width + 0.68, 0.22, tb.depth + 0.84, 0, 2.62, 0.14, 0.08, 0, 0)),
+      slateRoofMat,
+    ),
+  );
   const boothNavyParts: THREE.BufferGeometry[] = [
-    makeBox(tb.width + 0.64, 0.22, tb.depth + 0.8, 0, 2.62, 0.14, 0.08, 0, 0),
-    // お客様側カウンター棚
-    makeBox(tb.width + 0.24, 0.1, 0.44, 0, 1.06, tb.depth * 0.5 + 0.12),
+    // お客様側カウンター棚＆下部巾木
+    makeBox(tb.width + 0.26, 0.09, 0.46, 0, 1.06, tb.depth * 0.5 + 0.12),
+    makeBox(tb.width + 0.12, 0.14, tb.depth + 0.12, 0, 0.07, 0),
     // 軒先ピラー
     makeCyl(0.055, 0.065, 1.22, 8, -tb.width * 0.46, 1.66, tb.depth * 0.5 + 0.04),
     makeCyl(0.055, 0.065, 1.22, 8, tb.width * 0.46, 1.66, tb.depth * 0.5 + 0.04),
-    // 受付ガラスの縦マリオン2本＋上部ランマ枠＋下部受け渡し開口レール（y=1.06..1.42 は開放開口）
+    // 受付ガラスの縦マリオン2本＋上部ランマ枠＋下部受け渡し開口レール（y=1.06..1.44 開放維持）
     makeBox(0.05, 1.18, 0.06, -0.62, 1.65, glassZ),
     makeBox(0.05, 1.18, 0.06, 0.62, 1.65, glassZ),
     makeBox(tb.width - wallT * 2, 0.06, 0.07, 0, 2.22, glassZ),
@@ -2167,10 +2837,8 @@ export function buildTakeshibaBaysideStructures(
     new THREE.Mesh(trackGeo(mergeSimpleGeometries(boothNavyParts, true)), steelNavyMat),
   );
 
-  // 内部背面壁の航路＆運賃案内ボード（係員の背後に見えて立体感と奥行きを演出）
-  const boothInteriorBoardTex = trackTex(
-    createTicketBoothInteriorBoardTexture(aniso),
-  );
+  // 内部背面壁の航路＆運賃案内ボード（FIX-BAYSIDE-QUALITY1 維持）
+  const boothInteriorBoardTex = trackTex(createTicketBoothInteriorBoardTexture(aniso));
   const boothInteriorBoardMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: boothInteriorBoardTex,
@@ -2188,41 +2856,25 @@ export function buildTakeshibaBaysideStructures(
   boothInteriorBoardMesh.position.set(0, 1.68, -tb.depth * 0.5 + wallT + 0.015);
   ticketBoothGroup.add(boothInteriorBoardMesh);
 
-  // ブース天井の暖かい室内灯バー（昼も自然な明るさ・夕方〜夜間は係員と窓口を明るく照らす）
-  const boothCeilingLightMesh = new THREE.Mesh(
-    trackGeo(makeBox(1.78, 0.06, 0.24, 0, 2.22, 0.06)),
-    shopWarmGlowMat,
+  // ブース天井の暖かい室内灯バー
+  ticketBoothGroup.add(
+    new THREE.Mesh(trackGeo(makeBox(1.78, 0.06, 0.24, 0, 2.21, 0.06)), shopWarmGlowMat),
   );
-  ticketBoothGroup.add(boothCeilingLightMesh);
 
-  // 軽量半透明ガラス（transmission 不使用・中央下部 y=1.06..1.44 はチケット受け渡し用に開放）
-  const boothGlassMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xdcf4ff,
-      transparent: true,
-      opacity: 0.24,
-      roughness: 0.08,
-      metalness: 0.18,
-      envMapIntensity: 0.95,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    }),
-  );
+  // 軽量半透明ガラス（transmission 不使用・中央下部 y=1.06..1.44 は開放維持）
   const boothGlassParts: THREE.BufferGeometry[] = [
-    // 上部ワイドガラス (y=1.44..2.20)
     makeBox(tb.width - wallT * 2 - 0.02, 0.76, 0.02, 0, 1.82, glassZ),
-    // 左右サイドガラス下部 (y=1.06..1.44, 中央 1.24m は開放開口)
     makeBox(0.45, 0.36, 0.02, -0.86, 1.25, glassZ),
     makeBox(0.45, 0.36, 0.02, 0.86, 1.25, glassZ),
   ];
   const boothGlassMesh = new THREE.Mesh(
     trackGeo(mergeSimpleGeometries(boothGlassParts, true)),
-    boothGlassMat,
+    archClearGlassMat,
   );
   boothGlassMesh.renderOrder = 2;
   ticketBoothGroup.add(boothGlassMesh);
 
-  // 屋根上の「ゆうらんせん のりば / ¥300」ひらがな併記イルミ看板
+  // 屋根上の「ゆうらんせん のりば / ¥300」立体額縁看板＋スポット
   const cruiseBoothSignTex = trackTex(
     createBaysideSignTexture(
       `ゆうらんせん のりば / ¥${TAKESHIBA_CRUISE_TICKET_FARE_YEN}`,
@@ -2250,8 +2902,9 @@ export function buildTakeshibaBaysideStructures(
   );
   boothRoofSign.position.set(0, 3.24, 0.12);
   ticketBoothGroup.add(boothRoofSign);
+  appendSignFrameAndSpots(allSignFrameParts, allSignBulbParts, tb.x, TAKESHIBA_PIER_Y + 3.24, tb.z + 0.12, 2.9, 1.02, 0.16, '+z', 2);
 
-  // 乗船券売所 OBB コライダー（桟橋入口の東側通行路を広く確保）
+  // 乗船券売所 OBB コライダー完全維持
   collisionWorld.upsertCollider(
     tb.colliderId,
     tb.x,
@@ -2264,7 +2917,7 @@ export function buildTakeshibaBaysideStructures(
     false,
   );
 
-  // 桟橋先端の「ふねに のるばしょ」案内スタンド（海賊船の目の前・手すり内側 -11.2, -62.9）
+  // 桟橋先端の「ゆうらんせん のりば」案内スタンド
   const boardSignTex = trackTex(
     createBaysideSignTexture(
       '⛵ ゆうらんせん のりば',
@@ -2296,6 +2949,8 @@ export function buildTakeshibaBaysideStructures(
           [
             makeCyl(0.05, 0.06, 2.2, 8, -0.95, 1.1, 0),
             makeCyl(0.05, 0.06, 2.2, 8, 0.95, 1.1, 0),
+            makeCyl(0.11, 0.12, 0.05, 8, -0.95, 0.025, 0),
+            makeCyl(0.11, 0.12, 0.05, 8, 0.95, 0.025, 0),
           ],
           true,
         ),
@@ -2310,6 +2965,19 @@ export function buildTakeshibaBaysideStructures(
   boardStandFace.position.set(0, 1.88, 0);
   boardStandGroup.add(boardStandFace);
   group.add(boardStandGroup);
+  appendSignFrameAndSpots(allSignFrameParts, allSignBulbParts, -11.2, TAKESHIBA_PIER_Y + 1.88, -62.7, 2.3, 0.86, 0.12, '+z', 2);
+
+  // 全施設の立体看板アルミ額縁＋スポットライトを一括統合（2 DC！）
+  if (allSignFrameParts.length > 0) {
+    group.add(
+      new THREE.Mesh(trackGeo(mergeSimpleGeometries(allSignFrameParts, true)), castIronMat),
+    );
+  }
+  if (allSignBulbParts.length > 0) {
+    group.add(
+      new THREE.Mesh(trackGeo(mergeSimpleGeometries(allSignBulbParts, true)), shopWarmGlowMat),
+    );
+  }
 
   // 6-C. 港の灯台（防波堤上 +64, -78・夜間回転ビーコン付き）
   const lhGroup = new THREE.Group();
@@ -2317,14 +2985,12 @@ export function buildTakeshibaBaysideStructures(
   lhGroup.position.set(TAKESHIBA_LIGHTHOUSE_POS.x, TAKESHIBA_WATER_Y, TAKESHIBA_LIGHTHOUSE_POS.z);
   group.add(lhGroup);
 
-  // 石積み防波堤マウンド
   lhGroup.add(
     new THREE.Mesh(
       trackGeo(makeCyl(6.2, 8.8, 2.8, 12, 0, 1.1, 0)),
       concreteSeawallMat,
     ),
   );
-  // 白い灯台塔体（LatheGeometry）
   const lhBodyGeo = trackGeo(
     new THREE.LatheGeometry(
       [
@@ -2335,29 +3001,53 @@ export function buildTakeshibaBaysideStructures(
         new THREE.Vector2(1.95, 15.8),
         new THREE.Vector2(1.4, 15.8),
       ],
-      14,
+      16,
     ),
   );
-  lhGroup.add(new THREE.Mesh(lhBodyGeo, whiteArchMat));
+  lhGroup.add(new THREE.Mesh(lhBodyGeo, archConcreteMat));
 
-  // 赤いストライプ帯＆ドーム屋根
   const lhRedMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xdc2626,
-      roughness: 0.48,
-      metalness: 0.14,
-      envMapIntensity: 0.84,
-    }),
+    applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0xc22b2b,
+        roughness: 0.48,
+        metalness: 0.24,
+      }),
+      sharedPbr,
+      0.3,
+      0.84,
+    ),
   );
-  const lhRedParts: THREE.BufferGeometry[] = [
-    makeCyl(1.75, 1.88, 2.6, 14, 0, 10.6, 0),
-    makeCyl(0.2, 1.55, 1.6, 12, 0, 18.7, 0),
-  ];
   lhGroup.add(
-    new THREE.Mesh(trackGeo(mergeSimpleGeometries(lhRedParts, true)), lhRedMat),
+    new THREE.Mesh(
+      trackGeo(
+        mergeSimpleGeometries(
+          [
+            makeCyl(1.75, 1.88, 2.6, 16, 0, 10.6, 0),
+            makeCyl(0.2, 1.55, 1.6, 14, 0, 18.7, 0),
+          ],
+          true,
+        ),
+      ),
+      lhRedMat,
+    ),
   );
 
-  // 灯室ガラス＆夜間回転光条
+  // 灯台ギャラリー手すりリング＆灯室縦フレーム
+  const lhGalleryParts: THREE.BufferGeometry[] = [];
+  const railRing = new THREE.TorusGeometry(1.92, 0.05, 6, 16);
+  railRing.rotateX(Math.PI * 0.5);
+  railRing.translate(0, 16.55, 0);
+  lhGalleryParts.push(railRing);
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i / 8) * Math.PI * 2;
+    lhGalleryParts.push(makeCyl(0.04, 0.04, 0.8, 6, Math.cos(a) * 1.9, 16.15, Math.sin(a) * 1.9));
+    lhGalleryParts.push(makeCyl(0.045, 0.045, 2.15, 6, Math.cos(a) * 1.22, 16.85, Math.sin(a) * 1.22));
+  }
+  lhGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(lhGalleryParts, true)), castIronMat),
+  );
+
   const lhLanternMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xfef08a,
@@ -2367,7 +3057,7 @@ export function buildTakeshibaBaysideStructures(
     }),
   );
   registerNightEmissive(lhLanternMat, 0xfff3a8, 0.25, 2.2);
-  lhGroup.add(new THREE.Mesh(trackGeo(makeCyl(1.15, 1.15, 2.1, 12, 0, 16.85, 0)), lhLanternMat));
+  lhGroup.add(new THREE.Mesh(trackGeo(makeCyl(1.15, 1.15, 2.1, 14, 0, 16.85, 0)), lhLanternMat));
 
   const lighthouseBeaconGroup = new THREE.Group();
   lighthouseBeaconGroup.position.set(0, 16.85, 0);
@@ -2389,10 +3079,7 @@ export function buildTakeshibaBaysideStructures(
   lighthouseBeaconGroup.add(beaconMeshA, beaconMeshB);
   lhGroup.add(lighthouseBeaconGroup);
 
-  // 6-D. FIX-BAYSIDE-QUALITY1: リアル東京湾吊り橋（レインボーブリッジ風・Z = -172）
-  // - 橋脚・アンカレイジ（海洋コンクリート目地＋喫水線濡れ汚れ）、ライトグレー鋼板主塔＋3段横梁＋航空障害灯、
-  //   二層道路桁＋開放型3D鋼鉄ワーレントラス（InstancedMesh 1 DC）、メタリック鋼線ケーブル＆等間隔垂直ハンガー、
-  //   昼間カラフル球を全撤去し夕方〜夜間のみ上品な白色主塔照明＆ケーブル/道路ライトアップを点灯
+  // 6-D. FIX-BAYSIDE-QUALITY1 保護: リアル東京湾吊り橋（Z = -172）
   const bridgeGroup = new THREE.Group();
   bridgeGroup.name = 'TakeshibaRainbowBridgeBackdrop';
   bridgeGroup.position.set(0, TAKESHIBA_WATER_Y, TAKESHIBA_BRIDGE_Z);
@@ -2412,29 +3099,32 @@ export function buildTakeshibaBaysideStructures(
     }),
   );
 
-  // 主塔の鋼板塗装マテリアル（真っ白を避けた落ち着いたライトグレー〜オフホワイト・夜間のみ上品な白色照明）
   const bridgeTowerSteelMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xcfd6de,
-      roughness: 0.46,
-      metalness: 0.34,
-      envMapIntensity: 0.84,
-    }),
+    applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0xcfd6de,
+        roughness: 0.46,
+        metalness: 0.34,
+      }),
+      sharedPbr,
+      0.42,
+      0.84,
+    ),
   );
-  applySharedMetalPbr(bridgeTowerSteelMat, sharedPbr);
 
-  // 橋体トラス鋼鉄マテリアル（重厚な鋼鉄グレー）
   const bridgeTrussSteelMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x627080,
-      roughness: 0.48,
-      metalness: 0.54,
-      envMapIntensity: 0.84,
-    }),
+    applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0x627080,
+        roughness: 0.48,
+        metalness: 0.54,
+      }),
+      sharedPbr,
+      0.42,
+      0.84,
+    ),
   );
-  applySharedMetalPbr(bridgeTrussSteelMat, sharedPbr);
 
-  // 二層道路デッキ＆側壁マテリアル（陰影が締まるダークスレート）
   const bridgeDeckRoadMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x4b5563,
@@ -2446,81 +3136,66 @@ export function buildTakeshibaBaysideStructures(
     }),
   );
 
-  // メインケーブル＆ハンガーロープ用メタリック鋼線マテリアル
   const bridgeCableMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x9aa6b5,
-      roughness: 0.34,
-      metalness: 0.72,
-      envMapIntensity: 0.88,
-    }),
+    applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0x9aa6b5,
+        roughness: 0.34,
+        metalness: 0.72,
+      }),
+      sharedPbr,
+      0.42,
+      0.88,
+    ),
   );
-  applySharedMetalPbr(bridgeCableMat, sharedPbr);
 
-  // 1) 橋脚・アンカレイジ・アプローチ橋脚（海洋コンクリート 1 DC）
   const bridgeConcreteParts: THREE.BufferGeometry[] = [];
-  // 主塔 2 基の多段ケーソン橋脚 (X = -82, +82)
   for (const tx of [-82, 82]) {
     bridgeConcreteParts.push(makeBox(22.0, 4.2, 26.0, tx, 0.3, 0));
     bridgeConcreteParts.push(makeBox(17.6, 3.2, 22.0, tx, 4.0, 0));
     bridgeConcreteParts.push(makeBox(14.4, 2.2, 19.0, tx, 6.6, 0));
   }
-  // 両岸の大型コンクリート・アンカレイジ (X = -205, +205)
   for (const ax of [-205, 205]) {
     const inward = ax < 0 ? 1 : -1;
     bridgeConcreteParts.push(makeBox(26.0, 6.0, 25.0, ax, 1.2, 0));
     bridgeConcreteParts.push(makeBox(22.0, 10.5, 22.0, ax, 9.4, 0));
     bridgeConcreteParts.push(makeBox(16.0, 8.0, 19.5, ax - inward * 2.5, 18.4, 0));
-    // ケーブル定着部の段差キャップ
     bridgeConcreteParts.push(makeBox(8.5, 3.6, 17.5, ax + inward * 6.5, 16.0, 0));
   }
-  // 側径間・アプローチ高架の補助橋脚 (X = ±144, ±238)
   for (const px of [-144, 144, -238, 238]) {
     bridgeConcreteParts.push(makeBox(5.4, 13.8, 4.2, px, 5.1, -4.6));
     bridgeConcreteParts.push(makeBox(5.4, 13.8, 4.2, px, 5.1, 4.6));
     bridgeConcreteParts.push(makeBox(5.6, 2.2, 13.8, px, 11.2, 0));
   }
-  const bridgeConcreteMesh = new THREE.Mesh(
-    trackGeo(mergeSimpleGeometries(bridgeConcreteParts, true)),
-    bridgeConcreteMat,
+  bridgeGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(bridgeConcreteParts, true)), bridgeConcreteMat),
   );
-  bridgeGroup.add(bridgeConcreteMesh);
 
-  // 2) 主塔本体（ライトグレー鋼板＋基礎段差＋水平フランジ帯＋3段立体クロスビーム＋ケーブルサドル 1 DC）
   const bridgeTowerParts: THREE.BufferGeometry[] = [];
   for (const tx of [-82, 82]) {
-    // 橋脚上の鋼製ベース段差
     bridgeTowerParts.push(makeBox(5.2, 2.8, 5.4, tx, 8.9, -6.4));
     bridgeTowerParts.push(makeBox(5.2, 2.8, 5.4, tx, 8.9, 6.4));
-    // 左右タワー脚（下部→中段→上部へわずかにテーパー段差をつけた重厚シルエット）
     for (const tz of [-6.4, 6.4]) {
       bridgeTowerParts.push(makeBox(4.0, 18.0, 4.4, tx, 19.3, tz));
       bridgeTowerParts.push(makeBox(3.5, 16.0, 3.9, tx, 36.3, tz));
       bridgeTowerParts.push(makeBox(3.1, 12.6, 3.5, tx, 50.6, tz));
-      // 鋼板継手の水平リブ（陰影アクセント）
       bridgeTowerParts.push(makeBox(4.4, 0.75, 4.8, tx, 28.2, tz));
       bridgeTowerParts.push(makeBox(3.9, 0.75, 4.3, tx, 44.2, tz));
-      // 頂部ケーブルサドル＆点検マスト台座
       bridgeTowerParts.push(makeBox(4.2, 1.8, 4.0, tx, 56.9, tz));
       bridgeTowerParts.push(makeCyl(0.14, 0.2, 1.6, 6, tx, 58.3, tz));
     }
-    // 3段の立体横梁（クロスビーム）：下部桁受け梁・中段横梁・頂部ポータル横梁＋ハンチ補強
     bridgeTowerParts.push(makeBox(3.4, 2.4, 13.0, tx, 11.4, 0));
     bridgeTowerParts.push(makeBox(3.1, 3.0, 13.0, tx, 33.8, 0));
     bridgeTowerParts.push(makeBox(2.9, 3.4, 12.8, tx, 52.8, 0));
-    // 横梁端部の斜めハンチ（レインボーブリッジ主塔らしい立体感）
     for (const tz of [-4.4, 4.4]) {
       bridgeTowerParts.push(makeBox(2.6, 2.2, 2.4, tx, 31.8, tz));
       bridgeTowerParts.push(makeBox(2.4, 2.4, 2.4, tx, 50.5, tz));
     }
   }
-  const bridgeTowerMesh = new THREE.Mesh(
-    trackGeo(mergeSimpleGeometries(bridgeTowerParts, true)),
-    bridgeTowerSteelMat,
+  bridgeGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(bridgeTowerParts, true)), bridgeTowerSteelMat),
   );
-  bridgeGroup.add(bridgeTowerMesh);
 
-  // 3) 主塔頂部の赤い航空障害灯（4基統合 1 DC・昼は控えめな赤、夕/夜は明瞭に点灯）
   const bridgeAviationBeaconMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xdc2626,
@@ -2544,29 +3219,20 @@ export function buildTakeshibaBaysideStructures(
     ),
   );
 
-  // 4) 二層構造 道路桁（上層高速道路＋側壁パラペット＋下層一般道/ゆりかもめ床 1 DC）
   const bridgeDeckSpan = 488;
   const bridgeDeckParts: THREE.BufferGeometry[] = [
-    // 上層デッキ本体 (y=17.8)
     makeBox(bridgeDeckSpan, 0.95, 11.4, 0, 17.85, 0),
-    // 上層左右パラペット壁（陰影を強調）
     makeBox(bridgeDeckSpan, 1.05, 0.45, 0, 18.75, -5.55),
     makeBox(bridgeDeckSpan, 1.05, 0.45, 0, 18.75, 5.55),
-    // 上層中央分離帯ライン
     makeBox(bridgeDeckSpan, 0.55, 0.45, 0, 18.5, 0),
-    // 下層デッキ本体 (y=12.2)
     makeBox(bridgeDeckSpan, 0.9, 10.8, 0, 12.2, 0),
     makeBox(bridgeDeckSpan, 0.75, 0.35, 0, 12.85, -5.25),
     makeBox(bridgeDeckSpan, 0.75, 0.35, 0, 12.85, 5.25),
   ];
   bridgeGroup.add(
-    new THREE.Mesh(
-      trackGeo(mergeSimpleGeometries(bridgeDeckParts, true)),
-      bridgeDeckRoadMat,
-    ),
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(bridgeDeckParts, true)), bridgeDeckRoadMat),
   );
 
-  // 5) 開放型 3D 鋼鉄ワーレントラス側面フレーム（上下弦材 1 DC ＋ 54 スパン × 両面 InstancedMesh 1 DC）
   const trussChordParts: THREE.BufferGeometry[] = [
     makeBox(bridgeDeckSpan, 0.62, 0.62, 0, 17.55, -5.72),
     makeBox(bridgeDeckSpan, 0.62, 0.62, 0, 17.55, 5.72),
@@ -2574,10 +3240,7 @@ export function buildTakeshibaBaysideStructures(
     makeBox(bridgeDeckSpan, 0.62, 0.62, 0, 12.25, 5.72),
   ];
   bridgeGroup.add(
-    new THREE.Mesh(
-      trackGeo(mergeSimpleGeometries(trussChordParts, true)),
-      bridgeTrussSteelMat,
-    ),
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(trussChordParts, true)), bridgeTrussSteelMat),
   );
 
   const trussBayW = 8.0;
@@ -2587,31 +3250,9 @@ export function buildTakeshibaBaysideStructures(
   const trussBayGeo = trackGeo(
     mergeSimpleGeometries(
       [
-        // 垂直ポスト
         makeBox(0.42, trussH, 0.46, -trussBayW * 0.5, 0, 0),
-        // V 字ワーレン斜材 2 本
-        makeBox(
-          trussDiagLen,
-          0.38,
-          0.42,
-          -trussBayW * 0.25,
-          0,
-          0,
-          0,
-          0,
-          trussDiagAng,
-        ),
-        makeBox(
-          trussDiagLen,
-          0.38,
-          0.42,
-          trussBayW * 0.25,
-          0,
-          0,
-          0,
-          0,
-          -trussDiagAng,
-        ),
+        makeBox(trussDiagLen, 0.38, 0.42, -trussBayW * 0.25, 0, 0, 0, 0, trussDiagAng),
+        makeBox(trussDiagLen, 0.38, 0.42, trussBayW * 0.25, 0, 0, 0, 0, -trussDiagAng),
       ],
       true,
     ),
@@ -2627,8 +3268,7 @@ export function buildTakeshibaBaysideStructures(
   const trussMidY = 14.9;
   for (const tz of [-5.72, 5.72]) {
     for (let b = 0; b < trussBaysPerSide; b += 1) {
-      const bx = -212.0 + b * trussBayW;
-      _gondolaDummy.position.set(bx, trussMidY, tz);
+      _gondolaDummy.position.set(-212.0 + b * trussBayW, trussMidY, tz);
       _gondolaDummy.rotation.set(0, 0, 0);
       _gondolaDummy.scale.setScalar(1);
       _gondolaDummy.updateMatrix();
@@ -2639,7 +3279,6 @@ export function buildTakeshibaBaysideStructures(
   bridgeTrussInst.instanceMatrix.needsUpdate = true;
   bridgeGroup.add(bridgeTrussInst);
 
-  // 6) メタリック鋼線メインケーブル＆等間隔垂直ハンガーロープ（1 DC 統合）
   const evalCableY = (x: number): number => {
     const absX = Math.abs(x);
     if (absX <= 82) {
@@ -2649,7 +3288,6 @@ export function buildTakeshibaBaysideStructures(
     const u = Math.max(0, 1 - (absX - 82) / 123);
     return 17.2 + u * u * 39.3;
   };
-
   const bridgeCableParts: THREE.BufferGeometry[] = [];
   const cableSegs = 44;
   for (let s = 0; s < cableSegs; s += 1) {
@@ -2662,13 +3300,11 @@ export function buildTakeshibaBaysideStructures(
     const mx = (x0 + x1) * 0.5;
     const my = (y0 + y1) * 0.5;
     for (const cz of [-6.2, 6.2]) {
-      // 円筒形メインケーブル（+Y 軸を角度回転してセグメント方向へ整列）
       bridgeCableParts.push(
         makeCyl(0.42, 0.42, len + 0.35, 6, mx, my, cz, 0, 0, ang - Math.PI * 0.5),
       );
     }
   }
-  // 等間隔の垂直ハンガーロープ＋ケーブルバンド（主径間＆側径間を整然と吊る）
   for (let hx = -188; hx <= 188; hx += 9.5) {
     if (Math.abs(Math.abs(hx) - 82) < 5.5) continue;
     const topY = evalCableY(hx);
@@ -2677,18 +3313,13 @@ export function buildTakeshibaBaysideStructures(
     if (drop < 1.2) continue;
     for (const cz of [-6.2, 6.2]) {
       bridgeCableParts.push(makeCyl(0.11, 0.11, drop, 6, hx, bottomY + drop * 0.5, cz));
-      // ケーブル締結バンド
       bridgeCableParts.push(makeBox(0.75, 0.85, 0.95, hx, topY, cz));
     }
   }
   bridgeGroup.add(
-    new THREE.Mesh(
-      trackGeo(mergeSimpleGeometries(bridgeCableParts, true)),
-      bridgeCableMat,
-    ),
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(bridgeCableParts, true)), bridgeCableMat),
   );
 
-  // 7) 夕方〜夜間専用の上品な東京湾ライトアップ（昼間は visible=false で 0 DC・カラフル球完全撤去）
   const bridgeCableLightMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xf8fbff,
@@ -2717,8 +3348,7 @@ export function buildTakeshibaBaysideStructures(
   for (const cz of [-6.25, 6.25]) {
     for (let i = 0; i < cableLightXs.length; i += 1) {
       const bx = cableLightXs[i];
-      const by = evalCableY(bx) + 0.36;
-      _gondolaDummy.position.set(bx, by, cz);
+      _gondolaDummy.position.set(bx, evalCableY(bx) + 0.36, cz);
       _gondolaDummy.rotation.set(0, 0, 0);
       _gondolaDummy.scale.setScalar(1);
       _gondolaDummy.updateMatrix();
@@ -2729,7 +3359,6 @@ export function buildTakeshibaBaysideStructures(
   bridgeCableLightInst.instanceMatrix.needsUpdate = true;
   bridgeGroup.add(bridgeCableLightInst);
 
-  // 夜間専用：上層高速道路の控えめな暖色街灯ライン（昼間は visible=false で 0 DC）
   const bridgeDeckLightMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xffe8bd,
@@ -2751,8 +3380,7 @@ export function buildTakeshibaBaysideStructures(
   bridgeDeckLightInst.receiveShadow = false;
   bridgeDeckLightInst.visible = false;
   for (let i = 0; i < deckLightCount; i += 1) {
-    const dx = -218 + (i / (deckLightCount - 1)) * 436;
-    _gondolaDummy.position.set(dx, 19.35, 5.72);
+    _gondolaDummy.position.set(-218 + (i / (deckLightCount - 1)) * 436, 19.35, 5.72);
     _gondolaDummy.rotation.set(0, 0, 0);
     _gondolaDummy.scale.setScalar(1);
     _gondolaDummy.updateMatrix();
@@ -2763,10 +3391,8 @@ export function buildTakeshibaBaysideStructures(
   const bridgeTowerNightGlowColor = new THREE.Color(0xeef4ff);
 
   // =========================================================================
-  // 7. InstancedMesh / 結合メッシュによる街具一括配置＋完全コライダー登録
+  // 7. 建物コライダー登録 ＋ リアル植栽・街具・排水グレーチング・AO 一括構築
   // =========================================================================
-
-  // 7-A. 建物・施設 OBB コライダー全 10 基を単一ソース定数から登録
   for (let i = 0; i < TAKESHIBA_BUILDING_COLLIDERS.length; i += 1) {
     const b = TAKESHIBA_BUILDING_COLLIDERS[i];
     collisionWorld.upsertCollider(
@@ -2781,7 +3407,6 @@ export function buildTakeshibaBaysideStructures(
       false,
     );
   }
-  // お土産屋さん店頭ディスプレイ棚 OBB
   collisionWorld.upsertCollider(
     'bayside_market_rack',
     -30.2,
@@ -2794,559 +3419,31 @@ export function buildTakeshibaBaysideStructures(
     false,
   );
 
-  // 7-B. 海辺の転落防止柵・桟橋柵・線路フェンス・西側外周壁（見た目 2 DC ＋ 連続 OBB）
-  const railMetalParts: THREE.BufferGeometry[] = [];
-  const wallStoneParts: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < TAKESHIBA_RAILING_SEGMENTS.length; i += 1) {
-    const seg = TAKESHIBA_RAILING_SEGMENTS[i];
-    const dx = seg.x1 - seg.x0;
-    const dz = seg.z1 - seg.z0;
-    const len = Math.hypot(dx, dz);
-    if (len < 0.1) continue;
-    const cx = (seg.x0 + seg.x1) * 0.5;
-    const cz = (seg.z0 + seg.z1) * 0.5;
-    const rotY = Math.atan2(-dz, dx);
-    const groundY = sampleTakeshibaGroundY(cx, cz);
-
-    if (seg.kind === 'perimeter_wall') {
-      wallStoneParts.push(
-        makeBox(len, 1.65, 0.55, cx, groundY + 0.825, cz, 0, rotY, 0),
-      );
-      collisionWorld.upsertCollider(
-        `bayside_${seg.id}`,
-        cx,
-        cz,
-        len + 0.3,
-        0.65,
-        rotY,
-        groundY,
-        groundY + 2.4,
-        false,
-      );
-    } else {
-      const h = seg.kind === 'track_fence' ? 1.45 : 1.12;
-      // 上部手すり＋中間バー＋下部バー
-      railMetalParts.push(makeBox(len, 0.08, 0.08, cx, groundY + h, cz, 0, rotY, 0));
-      railMetalParts.push(makeBox(len, 0.05, 0.05, cx, groundY + h * 0.62, cz, 0, rotY, 0));
-      railMetalParts.push(makeBox(len, 0.05, 0.05, cx, groundY + h * 0.28, cz, 0, rotY, 0));
-      const postCount = Math.max(2, Math.round(len / 3.0) + 1);
-      for (let p = 0; p < postCount; p += 1) {
-        const t = p / (postCount - 1);
-        const px = seg.x0 + dx * t;
-        const pz = seg.z0 + dz * t;
-        railMetalParts.push(makeBox(0.08, h, 0.08, px, groundY + h * 0.5, pz));
-      }
-      collisionWorld.upsertCollider(
-        `bayside_${seg.id}`,
-        cx,
-        cz,
-        len + 0.25,
-        0.42,
-        rotY,
-        groundY - 0.5,
-        groundY + 2.2,
-        false,
-      );
-    }
-  }
-  if (railMetalParts.length > 0) {
-    group.add(
-      new THREE.Mesh(trackGeo(mergeSimpleGeometries(railMetalParts, true)), steelWhiteMat),
-    );
-  }
-  if (wallStoneParts.length > 0) {
-    const wallMesh = new THREE.Mesh(
-      trackGeo(mergeSimpleGeometries(wallStoneParts, true)),
+  const { lampHaloInst, lampHaloMat, aoMat } = buildTakeshibaFloraAndProps({
+    group,
+    collisionWorld,
+    aniso,
+    sharedPbr,
+    texBundle,
+    mats: {
+      steelWhiteMat,
+      steelNavyMat,
+      castIronMat,
       concreteSeawallMat,
-    );
-    wallMesh.receiveShadow = true;
-    group.add(wallMesh);
-  }
-
-  // 7-C. 係船ボラード（LatheGeometry 1 DC InstancedMesh + コライダー）
-  const bollardGeo = trackGeo(
-    new THREE.LatheGeometry(
-      [
-        new THREE.Vector2(0.01, 0),
-        new THREE.Vector2(0.26, 0),
-        new THREE.Vector2(0.24, 0.12),
-        new THREE.Vector2(0.15, 0.18),
-        new THREE.Vector2(0.14, 0.52),
-        new THREE.Vector2(0.23, 0.62),
-        new THREE.Vector2(0.22, 0.72),
-        new THREE.Vector2(0.01, 0.75),
-      ],
-      10,
-    ),
-  );
-  const bollardInst = new THREE.InstancedMesh<
-    THREE.BufferGeometry,
-    THREE.MeshStandardMaterial
-  >(bollardGeo, castIronMat, TAKESHIBA_BOLLARDS.length);
-  bollardInst.castShadow = false;
-  for (let i = 0; i < TAKESHIBA_BOLLARDS.length; i += 1) {
-    const b = TAKESHIBA_BOLLARDS[i];
-    const gy = sampleTakeshibaGroundY(b.x, b.z);
-    _gondolaDummy.position.set(b.x, gy, b.z);
-    _gondolaDummy.rotation.set(0, 0, 0);
-    _gondolaDummy.scale.setScalar(1);
-    _gondolaDummy.updateMatrix();
-    bollardInst.setMatrixAt(i, _gondolaDummy.matrix);
-    collisionWorld.upsertCollider(
-      `bayside_bollard_${i}`,
-      b.x,
-      b.z,
-      0.55,
-      0.55,
-      0,
-      gy,
-      gy + 0.9,
-      false,
-    );
-  }
-  bollardInst.instanceMatrix.needsUpdate = true;
-  group.add(bollardInst);
-
-  // 7-D. 海辺のベンチ（木製座面＆背もたれ 1 DC ＋ 鋼脚 1 DC ＋ コライダー）
-  const benchWoodGeo = trackGeo(
-    mergeSimpleGeometries(
-      [
-        makeBox(2.0, 0.08, 0.5, 0, 0.46, 0),
-        makeBox(2.0, 0.42, 0.07, 0, 0.76, -0.22, -0.16, 0, 0),
-      ],
-      true,
-    ),
-  );
-  const benchLegGeo = trackGeo(
-    mergeSimpleGeometries(
-      [
-        makeBox(0.1, 0.46, 0.5, -0.82, 0.23, 0),
-        makeBox(0.1, 0.46, 0.5, 0.82, 0.23, 0),
-      ],
-      true,
-    ),
-  );
-  const benchWoodInst = new THREE.InstancedMesh<
-    THREE.BufferGeometry,
-    THREE.MeshStandardMaterial
-  >(benchWoodGeo, coastalWoodMat, TAKESHIBA_BENCHES.length);
-  const benchLegInst = new THREE.InstancedMesh<
-    THREE.BufferGeometry,
-    THREE.MeshStandardMaterial
-  >(benchLegGeo, castIronMat, TAKESHIBA_BENCHES.length);
-  for (let i = 0; i < TAKESHIBA_BENCHES.length; i += 1) {
-    const bn = TAKESHIBA_BENCHES[i];
-    const gy = sampleTakeshibaGroundY(bn.x, bn.z);
-    _gondolaDummy.position.set(bn.x, gy, bn.z);
-    _gondolaDummy.rotation.set(0, bn.yaw, 0);
-    _gondolaDummy.scale.setScalar(1);
-    _gondolaDummy.updateMatrix();
-    benchWoodInst.setMatrixAt(i, _gondolaDummy.matrix);
-    benchLegInst.setMatrixAt(i, _gondolaDummy.matrix);
-    collisionWorld.upsertCollider(
-      `bayside_bench_${i}`,
-      bn.x,
-      bn.z,
-      2.1,
-      0.72,
-      bn.yaw,
-      gy,
-      gy + 1.1,
-      false,
-    );
-  }
-  benchWoodInst.instanceMatrix.needsUpdate = true;
-  benchLegInst.instanceMatrix.needsUpdate = true;
-  group.add(benchWoodInst, benchLegInst);
-
-  // 7-E. パラソル付きテーブル＆チェア（テーブル+ポール 1 DC ＋ カラフル傘 1 DC ＋ チェア 1 DC）
-  const tableGeo = trackGeo(
-    mergeSimpleGeometries(
-      [
-        makeCyl(0.75, 0.75, 0.08, 12, 0, 0.78, 0),
-        makeCyl(0.05, 0.06, 2.55, 8, 0, 1.28, 0),
-        makeCyl(0.38, 0.42, 0.08, 10, 0, 0.04, 0),
-      ],
-      true,
-    ),
-  );
-  const parasolConeGeo = trackGeo(
-    new THREE.ConeGeometry(1.65, 0.56, 10, 1, true),
-  );
-  parasolConeGeo.translate(0, 2.48, 0);
-  const chairGeo = trackGeo(
-    mergeSimpleGeometries(
-      [
-        makeBox(0.46, 0.06, 0.46, 0, 0.45, 0),
-        makeBox(0.46, 0.44, 0.06, 0, 0.7, -0.21),
-        makeCyl(0.03, 0.03, 0.45, 6, -0.18, 0.225, -0.18),
-        makeCyl(0.03, 0.03, 0.45, 6, 0.18, 0.225, -0.18),
-        makeCyl(0.03, 0.03, 0.45, 6, -0.18, 0.225, 0.18),
-        makeCyl(0.03, 0.03, 0.45, 6, 0.18, 0.225, 0.18),
-      ],
-      true,
-    ),
-  );
-  const parasolMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: stripedAwningTex,
-      roughness: 0.72,
-      metalness: 0.04,
-      side: THREE.DoubleSide,
-      envMapIntensity: 0.8,
-    }),
-  );
-  const tableInst = new THREE.InstancedMesh<
-    THREE.BufferGeometry,
-    THREE.MeshStandardMaterial
-  >(tableGeo, steelWhiteMat, TAKESHIBA_PARASOL_TABLES.length);
-  const parasolInst = new THREE.InstancedMesh<
-    THREE.BufferGeometry,
-    THREE.MeshStandardMaterial
-  >(parasolConeGeo, parasolMat, TAKESHIBA_PARASOL_TABLES.length);
-  const chairInst = new THREE.InstancedMesh<
-    THREE.BufferGeometry,
-    THREE.MeshStandardMaterial
-  >(chairGeo, coastalWoodMat, TAKESHIBA_PARASOL_TABLES.length * 2);
-  const parasolPalette = [0x0ea5e9, 0xf97316, 0xf43f5e, 0x10b981];
-
-  for (let i = 0; i < TAKESHIBA_PARASOL_TABLES.length; i += 1) {
-    const pt = TAKESHIBA_PARASOL_TABLES[i];
-    const gy = sampleTakeshibaGroundY(pt.x, pt.z);
-    _gondolaDummy.position.set(pt.x, gy, pt.z);
-    _gondolaDummy.rotation.set(0, 0, 0);
-    _gondolaDummy.scale.setScalar(1);
-    _gondolaDummy.updateMatrix();
-    tableInst.setMatrixAt(i, _gondolaDummy.matrix);
-    parasolInst.setMatrixAt(i, _gondolaDummy.matrix);
-    _gondolaColor.setHex(parasolPalette[pt.colorIndex % parasolPalette.length]);
-    parasolInst.setColorAt(i, _gondolaColor);
-
-    // テーブル左右の 2 脚
-    _gondolaDummy.position.set(pt.x - 1.02, gy, pt.z);
-    _gondolaDummy.rotation.set(0, Math.PI * 0.5, 0);
-    _gondolaDummy.updateMatrix();
-    chairInst.setMatrixAt(i * 2, _gondolaDummy.matrix);
-
-    _gondolaDummy.position.set(pt.x + 1.02, gy, pt.z);
-    _gondolaDummy.rotation.set(0, -Math.PI * 0.5, 0);
-    _gondolaDummy.updateMatrix();
-    chairInst.setMatrixAt(i * 2 + 1, _gondolaDummy.matrix);
-
-    collisionWorld.upsertCollider(
-      `bayside_parasol_table_${i}`,
-      pt.x,
-      pt.z,
-      2.35,
-      1.65,
-      0,
-      gy,
-      gy + 1.2,
-      false,
-    );
-  }
-  tableInst.instanceMatrix.needsUpdate = true;
-  parasolInst.instanceMatrix.needsUpdate = true;
-  if (parasolInst.instanceColor) parasolInst.instanceColor.needsUpdate = true;
-  chairInst.instanceMatrix.needsUpdate = true;
-  group.add(tableInst, parasolInst, chairInst);
-
-  // 7-F. 海辺の街灯 28 基（ポール 1 DC ＋ 発光グローブ 1 DC ＋ 夜間光輪 1 DC ＋ コライダー）
-  const lampPoleGeo = trackGeo(
-    mergeSimpleGeometries(
-      [
-        makeCyl(0.16, 0.22, 0.55, 8, 0, 0.275, 0),
-        makeCyl(0.07, 0.11, 4.15, 8, 0, 2.55, 0),
-        makeBox(0.95, 0.08, 0.08, 0, 4.45, 0),
-      ],
-      true,
-    ),
-  );
-  const lampGlobeGeo = trackGeo(
-    mergeSimpleGeometries(
-      [
-        new THREE.SphereGeometry(0.24, 10, 8).translate(-0.44, 4.72, 0),
-        new THREE.SphereGeometry(0.24, 10, 8).translate(0.44, 4.72, 0),
-      ],
-      true,
-    ),
-  );
-  const lampGlobeMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xf8fafc,
-      roughness: 0.22,
-      metalness: 0.08,
-      envMapIntensity: 0.9,
-    }),
-  );
-  registerNightEmissive(lampGlobeMat, 0xffdf99, 0.05, 1.9);
-
-  const lampHaloGeo = trackGeo(new THREE.PlaneGeometry(7.2, 7.2));
-  lampHaloGeo.rotateX(-Math.PI / 2);
-  const lampHaloMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      map: lampHaloTex,
-      transparent: true,
-      opacity: 0.0,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
-    }),
-  );
-
-  const lampPoleInst = new THREE.InstancedMesh<
-    THREE.BufferGeometry,
-    THREE.MeshStandardMaterial
-  >(lampPoleGeo, steelNavyMat, TAKESHIBA_STREETLAMPS.length);
-  const lampGlobeInst = new THREE.InstancedMesh<
-    THREE.BufferGeometry,
-    THREE.MeshStandardMaterial
-  >(lampGlobeGeo, lampGlobeMat, TAKESHIBA_STREETLAMPS.length);
-  const lampHaloInst = new THREE.InstancedMesh<
-    THREE.BufferGeometry,
-    THREE.MeshBasicMaterial
-  >(lampHaloGeo, lampHaloMat, TAKESHIBA_STREETLAMPS.length);
-  lampHaloInst.visible = false;
-
-  for (let i = 0; i < TAKESHIBA_STREETLAMPS.length; i += 1) {
-    const lm = TAKESHIBA_STREETLAMPS[i];
-    const gy = sampleTakeshibaGroundY(lm.x, lm.z);
-    _gondolaDummy.position.set(lm.x, gy, lm.z);
-    _gondolaDummy.rotation.set(0, 0, 0);
-    _gondolaDummy.scale.setScalar(1);
-    _gondolaDummy.updateMatrix();
-    lampPoleInst.setMatrixAt(i, _gondolaDummy.matrix);
-    lampGlobeInst.setMatrixAt(i, _gondolaDummy.matrix);
-
-    _gondolaDummy.position.set(lm.x, gy + 0.025, lm.z);
-    _gondolaDummy.updateMatrix();
-    lampHaloInst.setMatrixAt(i, _gondolaDummy.matrix);
-
-    collisionWorld.upsertCollider(
-      `bayside_lamp_${i}`,
-      lm.x,
-      lm.z,
-      0.46,
-      0.46,
-      0,
-      gy,
-      gy + 4.8,
-      false,
-    );
-  }
-  lampPoleInst.instanceMatrix.needsUpdate = true;
-  lampGlobeInst.instanceMatrix.needsUpdate = true;
-  lampHaloInst.instanceMatrix.needsUpdate = true;
-  group.add(lampPoleInst, lampGlobeInst, lampHaloInst);
-
-  // 7-G. 海辺の街路樹（ヤシの木＆常緑広葉樹＋石造プランター InstancedMesh + コライダー）
-  const planterGeo = trackGeo(
-    mergeSimpleGeometries(
-      [
-        makeBox(1.85, 0.52, 1.85, 0, 0.26, 0),
-        makeBox(2.02, 0.1, 2.02, 0, 0.54, 0),
-      ],
-      true,
-    ),
-  );
-  const planterInst = new THREE.InstancedMesh<
-    THREE.BufferGeometry,
-    THREE.MeshStandardMaterial
-  >(planterGeo, concreteSeawallMat, TAKESHIBA_TREES.length);
-
-  // ヤシの木ジオメトリ（カーブ幹＋8本の弓状葉）
-  const palmTrunkParts: THREE.BufferGeometry[] = [];
-  for (let s = 0; s < 5; s += 1) {
-    const rBot = 0.24 - s * 0.025;
-    const rTop = 0.21 - s * 0.024;
-    const leanX = s * s * 0.04;
-    palmTrunkParts.push(makeCyl(rTop, rBot, 1.18, 7, leanX, 0.55 + s * 1.1, 0, 0, 0, -s * 0.03));
-  }
-  const palmTrunkGeo = trackGeo(mergeSimpleGeometries(palmTrunkParts, true));
-
-  const palmFrondParts: THREE.BufferGeometry[] = [];
-  for (let f = 0; f < 8; f += 1) {
-    const a = (f / 8) * Math.PI * 2;
-    const frond = makeBox(0.56, 0.06, 2.55, 0, 0, 1.25, 0.28, 0, 0);
-    frond.rotateY(a);
-    frond.translate(0.62, 5.95, 0);
-    palmFrondParts.push(frond);
-  }
-  const palmFrondGeo = trackGeo(mergeSimpleGeometries(palmFrondParts, true));
-
-  // 常緑広葉樹ジオメトリ（幹＋枝＋有機的多重樹冠）
-  const broadTrunkGeo = trackGeo(
-    mergeSimpleGeometries(
-      [
-        makeCyl(0.14, 0.22, 2.7, 7, 0, 1.65, 0),
-        makeCyl(0.08, 0.11, 1.2, 6, 0.35, 3.1, 0.15, 0.15, 0, -0.52),
-        makeCyl(0.08, 0.11, 1.2, 6, -0.35, 3.15, -0.15, -0.15, 0, 0.48),
-      ],
-      true,
-    ),
-  );
-  const broadCrownParts: THREE.BufferGeometry[] = [
-    new THREE.DodecahedronGeometry(1.55, 1).scale(1.15, 0.85, 1.1).translate(0, 4.25, 0),
-    new THREE.DodecahedronGeometry(1.18, 1).scale(1.1, 0.82, 1.05).translate(0.95, 3.75, 0.45),
-    new THREE.DodecahedronGeometry(1.12, 1).scale(1.05, 0.85, 1.1).translate(-0.92, 3.8, -0.35),
-    new THREE.DodecahedronGeometry(1.05, 1).scale(1.05, 0.8, 1.05).translate(0.1, 4.95, -0.2),
-  ];
-  const broadCrownGeo = trackGeo(mergeSimpleGeometries(broadCrownParts, true));
-
-  const barkMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x6f533c,
-      roughness: 0.92,
-      metalness: 0.02,
-      envMapIntensity: 0.72,
-    }),
-  );
-  const palmLeafMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x3b8c47,
-      roughness: 0.76,
-      metalness: 0.02,
-      envMapIntensity: 0.76,
-    }),
-  );
-  const broadLeafMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x2f7d40,
-      roughness: 0.82,
-      metalness: 0.02,
-      envMapIntensity: 0.74,
-    }),
-  );
-
-  const palmTrees = TAKESHIBA_TREES.filter((t) => t.kind === 'palm');
-  const broadTrees = TAKESHIBA_TREES.filter((t) => t.kind === 'broadleaf');
-
-  const palmTrunkInst = new THREE.InstancedMesh<
-    THREE.BufferGeometry,
-    THREE.MeshStandardMaterial
-  >(palmTrunkGeo, barkMat, Math.max(1, palmTrees.length));
-  const palmFrondInst = new THREE.InstancedMesh<
-    THREE.BufferGeometry,
-    THREE.MeshStandardMaterial
-  >(palmFrondGeo, palmLeafMat, Math.max(1, palmTrees.length));
-  const broadTrunkInst = new THREE.InstancedMesh<
-    THREE.BufferGeometry,
-    THREE.MeshStandardMaterial
-  >(broadTrunkGeo, barkMat, Math.max(1, broadTrees.length));
-  const broadCrownInst = new THREE.InstancedMesh<
-    THREE.BufferGeometry,
-    THREE.MeshStandardMaterial
-  >(broadCrownGeo, broadLeafMat, Math.max(1, broadTrees.length));
-
-  let palmIdx = 0;
-  let broadIdx = 0;
-  for (let i = 0; i < TAKESHIBA_TREES.length; i += 1) {
-    const tr = TAKESHIBA_TREES[i];
-    const gy = sampleTakeshibaGroundY(tr.x, tr.z);
-    _gondolaDummy.position.set(tr.x, gy, tr.z);
-    _gondolaDummy.rotation.set(0, 0, 0);
-    _gondolaDummy.scale.setScalar(1);
-    _gondolaDummy.updateMatrix();
-    planterInst.setMatrixAt(i, _gondolaDummy.matrix);
-
-    _gondolaDummy.position.set(tr.x, gy + 0.1, tr.z);
-    _gondolaDummy.rotation.set(0, (i * 1.37) % (Math.PI * 2), 0);
-    _gondolaDummy.scale.setScalar(tr.scale);
-    _gondolaDummy.updateMatrix();
-    if (tr.kind === 'palm') {
-      palmTrunkInst.setMatrixAt(palmIdx, _gondolaDummy.matrix);
-      palmFrondInst.setMatrixAt(palmIdx, _gondolaDummy.matrix);
-      palmIdx += 1;
-    } else {
-      broadTrunkInst.setMatrixAt(broadIdx, _gondolaDummy.matrix);
-      broadCrownInst.setMatrixAt(broadIdx, _gondolaDummy.matrix);
-      broadIdx += 1;
-    }
-
-    collisionWorld.upsertCollider(
-      `bayside_planter_${i}`,
-      tr.x,
-      tr.z,
-      2.05,
-      2.05,
-      0,
-      gy,
-      gy + 3.2,
-      false,
-    );
-  }
-  planterInst.instanceMatrix.needsUpdate = true;
-  palmTrunkInst.count = palmIdx;
-  palmFrondInst.count = palmIdx;
-  broadTrunkInst.count = broadIdx;
-  broadCrownInst.count = broadIdx;
-  palmTrunkInst.instanceMatrix.needsUpdate = true;
-  palmFrondInst.instanceMatrix.needsUpdate = true;
-  broadTrunkInst.instanceMatrix.needsUpdate = true;
-  broadCrownInst.instanceMatrix.needsUpdate = true;
-  group.add(planterInst, palmTrunkInst, palmFrondInst, broadTrunkInst, broadCrownInst);
-
-  // 7-H. 街具のベイク接地影 AO デカール（1 DC InstancedMesh）
-  const aoCount =
-    TAKESHIBA_BENCHES.length +
-    TAKESHIBA_PARASOL_TABLES.length +
-    TAKESHIBA_TREES.length;
-  const aoGeo = trackGeo(new THREE.PlaneGeometry(1, 1));
-  aoGeo.rotateX(-Math.PI / 2);
-  const aoMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      map: contactAoTex,
-      transparent: true,
-      opacity: 0.34,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -3,
-      polygonOffsetUnits: -3,
-    }),
-  );
-  const aoInst = new THREE.InstancedMesh<
-    THREE.BufferGeometry,
-    THREE.MeshBasicMaterial
-  >(aoGeo, aoMat, aoCount);
-  let aoIdx = 0;
-  for (let i = 0; i < TAKESHIBA_BENCHES.length; i += 1) {
-    const bn = TAKESHIBA_BENCHES[i];
-    const gy = sampleTakeshibaGroundY(bn.x, bn.z);
-    _gondolaDummy.position.set(bn.x, gy + 0.015, bn.z);
-    _gondolaDummy.rotation.set(0, bn.yaw, 0);
-    _gondolaDummy.scale.set(2.4, 1, 1.1);
-    _gondolaDummy.updateMatrix();
-    aoInst.setMatrixAt(aoIdx, _gondolaDummy.matrix);
-    aoIdx += 1;
-  }
-  for (let i = 0; i < TAKESHIBA_PARASOL_TABLES.length; i += 1) {
-    const pt = TAKESHIBA_PARASOL_TABLES[i];
-    const gy = sampleTakeshibaGroundY(pt.x, pt.z);
-    _gondolaDummy.position.set(pt.x, gy + 0.015, pt.z);
-    _gondolaDummy.rotation.set(0, 0, 0);
-    _gondolaDummy.scale.set(3.2, 1, 3.2);
-    _gondolaDummy.updateMatrix();
-    aoInst.setMatrixAt(aoIdx, _gondolaDummy.matrix);
-    aoIdx += 1;
-  }
-  for (let i = 0; i < TAKESHIBA_TREES.length; i += 1) {
-    const tr = TAKESHIBA_TREES[i];
-    const gy = sampleTakeshibaGroundY(tr.x, tr.z);
-    _gondolaDummy.position.set(tr.x, gy + 0.015, tr.z);
-    _gondolaDummy.rotation.set(0, 0, 0);
-    _gondolaDummy.scale.set(2.8, 1, 2.8);
-    _gondolaDummy.updateMatrix();
-    aoInst.setMatrixAt(aoIdx, _gondolaDummy.matrix);
-    aoIdx += 1;
-  }
-  aoInst.instanceMatrix.needsUpdate = true;
-  group.add(aoInst);
+      coastalWoodMat,
+      darkTimberMat,
+      commercialStoneMat,
+    },
+    lampHaloTex,
+    contactAoTex,
+    trackGeo,
+    trackMat,
+    trackTex,
+    registerNightEmissive,
+  });
 
   // =========================================================================
-  // 8. ランタイム更新（観覧車回転・波アニメ・船揺れ・灯台ビーコン・昼夜発光）
+  // 8. ランタイム更新（観覧車回転・波アニメ・灯台ビーコン・昼夜発光）
   // =========================================================================
   let elapsedSec = 0;
   let wheelAngle = 0;
@@ -3356,22 +3453,18 @@ export function buildTakeshibaBaysideStructures(
     currentNightFactor = Math.max(0, Math.min(1, factor));
     const nf = currentNightFactor;
 
-    // 東京湾の水色（昼：爽やかブルー → 夕/夜：深い湾岸ネイビー）
     bayWaterMat.color.setRGB(
       0.102 - nf * 0.068,
       0.447 - nf * 0.285,
       0.62 - nf * 0.34,
     );
 
-    // 街灯の地上ソフト光輪と接地影透過度
     lampHaloInst.visible = nf > 0.12;
     lampHaloMat.opacity = Math.max(0, (nf - 0.12) / 0.88) * 0.56;
     aoMat.opacity = 0.34 * (1 - nf * 0.45);
-
-    // 灯台の回転光条
     beaconMat.opacity = Math.max(0, (nf - 0.18) / 0.82) * 0.24;
 
-    // FIX-BAYSIDE-QUALITY1: 吊り橋ライトアップは夕方〜夜間のみ表示（昼は 0 DC・リアルな鋼橋景観）
+    // FIX-BAYSIDE-QUALITY1 保護: 吊り橋ライトアップは夕方〜夜間のみ表示
     const bridgeNightVisible = nf > 0.22;
     bridgeCableLightInst.visible = bridgeNightVisible;
     bridgeDeckLightInst.visible = bridgeNightVisible;
@@ -3384,7 +3477,6 @@ export function buildTakeshibaBaysideStructures(
       bridgeTowerSteelMat.emissiveIntensity = 0;
     }
 
-    // 建物窓・看板・観覧車 LED・街灯グローブの一括エミッシブ制御
     for (let i = 0; i < nightEmissives.length; i += 1) {
       const e = nightEmissives[i];
       const intensity = e.dayIntensity + (e.nightIntensity - e.dayIntensity) * nf;
@@ -3402,16 +3494,13 @@ export function buildTakeshibaBaysideStructures(
     const safeDt = Math.min(0.05, Math.max(0, dt));
     elapsedSec += safeDt;
 
-    // 1. 大観覧車の回転＆16ゴンドラの常時水平維持
     wheelAngle = (wheelAngle + fw.angularSpeedRadSec * safeDt) % (Math.PI * 2);
     wheelRotorGroup.rotation.z = wheelAngle;
     updateFerrisGondolas(wheelAngle);
 
-    // 2. 穏やかな東京湾の波 UV スクロール
     bayWaterNormalTex.offset.x = (elapsedSec * 0.022) % 1;
     bayWaterNormalTex.offset.y = (elapsedSec * 0.014) % 1;
 
-    // 3. 灯台の夜間回転ビーコン＆観覧車イルミネーションの穏やかな輝き脈動
     if (currentNightFactor > 0.15) {
       lighthouseBeaconGroup.rotation.y = (elapsedSec * 0.55) % (Math.PI * 2);
       const pulse = 0.88 + 0.18 * Math.sin(elapsedSec * 2.4);
