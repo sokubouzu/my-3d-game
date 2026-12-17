@@ -167,10 +167,12 @@ import {
   MissionLoopSystem,
   ParkPlaygroundPlaySystem,
   type BankStatusSnapshot,
+  type BaysideCruiseStatusSnapshot,
   type KonbiniShopStatusSnapshot,
   SCENIC_DISCOVERY_REWARD_YEN,
   StreetLifeSystem,
   TIME_ATTACK_RETRY_POSE,
+  TakeshibaCruiseSystem,
   TimeAttackSystem,
   TrainTransitSystem,
   VENDING_DRINK_PRICE_YEN,
@@ -195,6 +197,7 @@ import {
   type WalletStatusSnapshot,
   type WorldAreaId,
 } from '../gameplay';
+import { TAKESHIBA_CRUISE_BOARDING_SPEC } from '../world/takeshibaBaysideConfig';
 import type { PaymentPracticeCompletionPayload } from '../ui/paymentPractice';
 
 export type ControlMode = 'foot' | 'vehicle';
@@ -277,6 +280,8 @@ export interface EngineStatus {
   konbiniShop: KonbiniShopStatusSnapshot;
   /** PHASE 6-TRAIN1a: 駅券売機・電車乗車・竹芝エリア往復状態 */
   trainTransit: TrainTransitStatusSnapshot;
+  /** PHASE 6-BAYSIDE2: 竹芝ベイサイド 東京湾遊覧船クルーズ状態 */
+  baysideCruise: BaysideCruiseStatusSnapshot;
 }
 
 export interface GameEngineHandle {
@@ -316,6 +321,15 @@ export interface GameEngineHandle {
   ) => void;
   issueFreeReturnTrainTicket: () => void;
   skipTrainCabinRide: () => void;
+  /** PHASE 6-BAYSIDE2: 竹芝 遊覧船クルーズ API */
+  triggerCruiseInteract: () => void;
+  closeCruiseTicketModal: () => void;
+  purchaseCruiseTicketDirect: () => void;
+  purchaseCruiseTicketWithPractice: (
+    payload: PaymentPracticeCompletionPayload,
+  ) => void;
+  toggleCruiseCameraMode: () => void;
+  returnCruiseToPort: () => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
   setTouchSprint: (active: boolean) => void;
@@ -617,15 +631,18 @@ export function startGameEngine(
   homeGarageSystem.setInventoryProvider(() =>
     konbiniShopSystem.exportSaveRecord(),
   );
-  // 6-TRAIN1a: 駅券売機・切符所持・竹芝エリア往復トランジション管理（旧セーブ欠損時は安全に初期値）
-  const trainTransitSystem = new TrainTransitSystem(
-    homeGarageSystem.hasInitialSave()
-      ? homeGarageSystem.getInitialSavedTrainTransit()
-      : undefined,
+  // 6-TRAIN1a / 6-BAYSIDE2: 駅券売機・切符所持・竹芝エリア往復＆遊覧船チケット管理（旧セーブ欠損時は安全に初期値）
+  const initialTrainTransitSave = homeGarageSystem.hasInitialSave()
+    ? homeGarageSystem.getInitialSavedTrainTransit()
+    : undefined;
+  const trainTransitSystem = new TrainTransitSystem(initialTrainTransitSave);
+  const baysideCruiseSystem = new TakeshibaCruiseSystem(
+    initialTrainTransitSave?.cruiseTickets ?? 0,
   );
-  homeGarageSystem.setTrainTransitProvider(() =>
-    trainTransitSystem.exportSaveRecord(),
-  );
+  homeGarageSystem.setTrainTransitProvider(() => ({
+    ...trainTransitSystem.exportSaveRecord(),
+    cruiseTickets: baysideCruiseSystem.getTicketCount(),
+  }));
   // 5-LOOP1: 統合ミッション（配達・バス運行・タイムアタック報酬連携）＆アンロック／カスタムペイント／シティランク
   const savedProgression = homeGarageSystem.getInitialSavedProgression();
   if (savedProgression) {
@@ -1114,6 +1131,7 @@ export function startGameEngine(
       bank: bankSystem.getStatusSnapshot(),
       konbiniShop: konbiniShopSystem.getStatusSnapshot(),
       trainTransit: trainTransitSystem.getStatus(),
+      baysideCruise: baysideCruiseSystem.getStatus(),
     });
   };
   emitStatusSafe = emitStatus;
@@ -1483,6 +1501,10 @@ export function startGameEngine(
   // PHASE 6-TRAIN1b: 乗車中の明るい通勤電車内＆車窓 3D ビュー（初回乗車時に遅延初期化・非乗車時 0 DC）
   const trainCabinView = createTrainCabinViewController();
   const trainCameraFocusScratch = new THREE.Vector3();
+  // PHASE 6-BAYSIDE2: 東京湾遊覧船クルーズ用ゼロアロケーションカメラ・船体座標スクラッチ
+  const cruiseCamPosScratch = new THREE.Vector3();
+  const cruiseCamLookScratch = new THREE.Vector3();
+  const cruiseShipPosScratch = new THREE.Vector3();
 
   const inputManager = new InputManager(canvas);
 
@@ -1534,6 +1556,8 @@ export function startGameEngine(
       takeshibaArea?.setActive(true);
       takeshibaArea?.setNightFactor(timeOfDayController?.getNightFactor() ?? 0);
     } else {
+      baysideCruiseSystem.resetTransientState(false);
+      soundManager.updateBayCruiseAudio(0, false);
       takeshibaArea?.setActive(false);
       for (let i = 0; i < hiddenCityObjects.length; i += 1) {
         const obj = hiddenCityObjects[i];
@@ -1645,10 +1669,109 @@ export function startGameEngine(
   const resetTrainStationsAndCabin = (): void => {
     trainCabinView.endRide();
     soundManager.updateTrainCabinAudio(0, false);
+    soundManager.updateBayCruiseAudio(0, false);
+    baysideCruiseSystem.resetTransientState(false);
     cityTrainStation.resetStationState();
     takeshibaArea?.resetStationState();
+    takeshibaArea?.resetCruiseBoatsToDock();
     playerController?.setVisible(true);
     syncLightingAndTone();
+  };
+
+  const finishBaysideCruiseAndDisembark = (playArrivalSound: boolean): void => {
+    soundManager.updateBayCruiseAudio(0, false);
+    takeshibaArea?.resetCruiseBoatsToDock();
+    if (playerController) {
+      playerController.teleportTo(
+        TAKESHIBA_CRUISE_BOARDING_SPEC.disembarkX,
+        TAKESHIBA_CRUISE_BOARDING_SPEC.disembarkY,
+        TAKESHIBA_CRUISE_BOARDING_SPEC.disembarkZ,
+        TAKESHIBA_CRUISE_BOARDING_SPEC.disembarkYaw,
+      );
+      playerController.setVisible(true);
+      playerController.getPosition(playerPos);
+      focusPos.copy(playerPos);
+      tpsCamera.snapToTarget(
+        playerPos,
+        TAKESHIBA_CRUISE_BOARDING_SPEC.disembarkYaw,
+        TAKESHIBA_CRUISE_BOARDING_SPEC.disembarkY,
+      );
+    }
+    // PHASE 6-BAYSIDE2: 下船時に現在時間帯・天候のライティング＆露出を必ず再同期（暗転トーン残留防止）
+    syncLightingAndTone();
+    if (playArrivalSound) {
+      soundManager.playCruiseArrivalBell();
+    }
+    inputManager.clearAllInputs();
+    emitStatus();
+  };
+
+  const executeCruiseInteractAction = (): boolean => {
+    if (
+      appScreenMode !== 'playing' ||
+      activeWorldArea !== 'takeshiba' ||
+      controlMode !== 'foot' ||
+      !playerController ||
+      arrestCinematic?.isActive() ||
+      trainTransitSystem.isInTransit() ||
+      trainTransitSystem.isTicketModalOpen() ||
+      baysideCruiseSystem.isCruiseActive() ||
+      baysideCruiseSystem.isTicketModalOpen() ||
+      homeGarageSystem.isModalOpen() ||
+      homeGarageSystem.isRestFadeActive() ||
+      homeGarageSystem.isSittingOnHomeSeat() ||
+      homeGarageSystem.isShowerActive() ||
+      missionLoopSystem.isModalOpen() ||
+      bankSystem.isModalOpen() ||
+      konbiniShopSystem.isModalOpen() ||
+      fullMapOpen ||
+      npcDialogueSession.isActive() ||
+      playgroundPlaySystem.isPlaying() ||
+      streetLifeSystem.isSittingOnBench()
+    ) {
+      return false;
+    }
+    const kind = baysideCruiseSystem.getNearbyKind();
+    if (kind === 'ticket_booth') {
+      if (baysideCruiseSystem.openTicketModal()) {
+        inputManager.clearAllInputs();
+        soundManager.playAtmBeep('tap');
+        return true;
+      }
+      return false;
+    }
+    if (kind === 'ship_boarding') {
+      const res = baysideCruiseSystem.beginCruise();
+      if (res.started) {
+        inputManager.clearAllInputs();
+        playerController.setVisible(false);
+        soundManager.updateFootsteps(0, false, 0, false);
+        soundManager.playShipHorn();
+        takeshibaArea?.updateArea(0, true, 0);
+        if (
+          takeshibaArea?.computeCruiseCamera(
+            baysideCruiseSystem.getCameraMode(),
+            baysideCruiseSystem.getLookYawOffset(),
+            baysideCruiseSystem.getLookPitchOffset(),
+            baysideCruiseSystem.getOverviewDistance(),
+            cruiseCamPosScratch,
+            cruiseCamLookScratch,
+          )
+        ) {
+          camera.position.copy(cruiseCamPosScratch);
+          camera.lookAt(cruiseCamLookScratch);
+        }
+        homeGarageSystem.saveProgressionImmediate(
+          timeOfDayController?.getMode() ?? 'day',
+          weatherController?.getMode() ?? 'sunny',
+          coinSystem.getStatus().totalCollected,
+        );
+      } else if (res.reason === 'no_ticket') {
+        soundManager.playTicketGateReject();
+      }
+      return true;
+    }
+    return false;
   };
 
   const executeTrainInteractAction = (): boolean => {
@@ -1658,6 +1781,8 @@ export function startGameEngine(
       !playerController ||
       arrestCinematic?.isActive() ||
       trainTransitSystem.isInTransit() ||
+      baysideCruiseSystem.isCruiseActive() ||
+      baysideCruiseSystem.isTicketModalOpen() ||
       homeGarageSystem.isModalOpen() ||
       homeGarageSystem.isRestFadeActive() ||
       homeGarageSystem.isSittingOnHomeSeat() ||
@@ -2778,6 +2903,7 @@ export function startGameEngine(
       npcDialogueSession.isActive() ||
       trainTransitSystem.isTicketModalOpen() ||
       trainTransitSystem.isInTransit() ||
+      baysideCruiseSystem.isTicketModalOpen() ||
       fullMapOpen;
     if (isHomeUiBlocking) {
       input.moveX = 0;
@@ -2798,36 +2924,19 @@ export function startGameEngine(
       input.zoomDelta = 0;
     }
 
-    tpsCamera.applyLookDelta(input.lookDeltaX, input.lookDeltaY);
-    tpsCamera.applyZoomDelta(input.zoomDelta);
+    const isBaysideCruisingNow =
+      activeWorldArea === 'takeshiba' && baysideCruiseSystem.isCruiseActive();
+    if (isBaysideCruisingNow) {
+      baysideCruiseSystem.applyLookDelta(input.lookDeltaX, input.lookDeltaY);
+      baysideCruiseSystem.applyZoomDelta(input.zoomDelta);
+    } else {
+      tpsCamera.applyLookDelta(input.lookDeltaX, input.lookDeltaY);
+      tpsCamera.applyZoomDelta(input.zoomDelta);
+    }
 
     if (activeWorldArea === 'takeshiba') {
-      // PHASE 6-TRAIN1a: 竹芝エリア滞在中は既存市街地のNPC・車両・街具更新を全停止し60FPSを維持
+      // PHASE 6-TRAIN1a / 6-BAYSIDE2: 竹芝エリア滞在中は既存市街地のNPC・車両・街具更新を全停止し60FPSを維持
       enforceTakeshibaCityHidden();
-      if (input.interactPressed && playerController) {
-        if (executeTrainInteractAction()) {
-          modeOrPromptChanged = true;
-        }
-      }
-      if (playerController) {
-        playerController.setSpeedMultiplier(
-          Math.max(
-            streetLifeSystem.getPlayerSpeedMultiplier(),
-            konbiniShopSystem.getPlayerSpeedMultiplier(),
-            homeGarageSystem.getPlayerSpeedMultiplier(),
-          ),
-        );
-        playerController.update(dt, input, tpsCamera.getYaw());
-        playerController.getPosition(playerPos);
-      }
-      focusPos.copy(playerPos);
-      const activeCw = getActiveCollisionWorld();
-      const groundY = activeCw.getGroundHeightAtY(
-        playerPos.x,
-        playerPos.z,
-        playerPos.y,
-      );
-      tpsCamera.update(dt, playerPos, groundY);
       if (canEnterVehicle || canExitVehicle || nearbyVehicle !== null) {
         canEnterVehicle = false;
         canExitVehicle = false;
@@ -2841,59 +2950,148 @@ export function startGameEngine(
       vehicleAudioFrame.handbrake = false;
       vehicleAudioFrame.isReversing = false;
       soundManager.updateVehicleAudio(vehicleAudioFrame);
-      if (playerController) {
-        const landingSpeed = playerController.consumeLandingSpeed();
-        if (landingSpeed > 0) {
-          soundManager.playLanding(landingSpeed);
+
+      if (baysideCruiseSystem.isCruiseActive()) {
+        // クルーズ中は徒歩移動・足音を停止し、東京湾周遊＆専用カメラ・波音のみ更新
+        soundManager.updateFootsteps(0, false, 0, false);
+        if (
+          baysideCruiseSystem.update(dt, now, true, false, playerPos.x, playerPos.z, {
+            onCruiseFinished: () => {
+              finishBaysideCruiseAndDisembark(true);
+            },
+          })
+        ) {
+          modeOrPromptChanged = true;
         }
-        const footSpeed = playerController.getHorizontalSpeed();
-        const isRunningNow = playerController.getLocomotionState() === 'run';
-        soundManager.updateFootsteps(
+        const stillCruising = baysideCruiseSystem.isCruiseActive();
+        takeshibaArea?.updateArea(
           dt,
-          playerController.getIsGrounded(),
-          footSpeed,
-          isRunningNow,
-          false,
-          false,
+          stillCruising,
+          baysideCruiseSystem.getProgress01(),
         );
-      }
-      // PHASE 6-BAYSIDE1: 竹芝滞在時のみ観覧車・波・遊覧船・灯台・観光客NPC・カモメを更新（元の街滞在中は完全停止）
-      takeshibaArea?.updateArea(dt);
-      const canTrainInteractTakeshiba =
-        controlMode === 'foot' && playerController !== null && !isHomeUiBlocking;
-      const takeshibaStationRuntime = takeshibaArea?.updateStation(
-        dt,
-        now,
-        playerPos.x,
-        playerPos.y,
-        playerPos.z,
-        trainTransitSystem.getCurrentDirectionTicketCount() > 0,
-        canTrainInteractTakeshiba,
-        stationUpdateCallbacks,
-      );
-      if (trainTransitSystem.isDepartingPhase() && takeshibaArea) {
-        takeshibaArea.getTrainWorldCenter(trainCameraFocusScratch);
-        camera.lookAt(trainCameraFocusScratch);
-      }
-      if (
-        trainTransitSystem.update(
+        if (stillCruising && takeshibaArea) {
+          takeshibaArea.getHeroCruiseShipPose(cruiseShipPosScratch);
+          focusPos.copy(cruiseShipPosScratch);
+          if (
+            takeshibaArea.computeCruiseCamera(
+              baysideCruiseSystem.getCameraMode(),
+              baysideCruiseSystem.getLookYawOffset(),
+              baysideCruiseSystem.getLookPitchOffset(),
+              baysideCruiseSystem.getOverviewDistance(),
+              cruiseCamPosScratch,
+              cruiseCamLookScratch,
+            )
+          ) {
+            camera.position.copy(cruiseCamPosScratch);
+            camera.lookAt(cruiseCamLookScratch);
+          }
+          soundManager.updateBayCruiseAudio(dt, true);
+        } else {
+          soundManager.updateBayCruiseAudio(0, false);
+        }
+      } else {
+        soundManager.updateBayCruiseAudio(0, false);
+        if (input.interactPressed && playerController) {
+          if (
+            baysideCruiseSystem.getNearbyKind() !== 'none' &&
+            executeCruiseInteractAction()
+          ) {
+            modeOrPromptChanged = true;
+          } else if (executeTrainInteractAction()) {
+            modeOrPromptChanged = true;
+          }
+        }
+        if (playerController) {
+          playerController.setSpeedMultiplier(
+            Math.max(
+              streetLifeSystem.getPlayerSpeedMultiplier(),
+              konbiniShopSystem.getPlayerSpeedMultiplier(),
+              homeGarageSystem.getPlayerSpeedMultiplier(),
+            ),
+          );
+          playerController.update(dt, input, tpsCamera.getYaw());
+          playerController.getPosition(playerPos);
+        }
+        focusPos.copy(playerPos);
+        const activeCw = getActiveCollisionWorld();
+        const groundY = activeCw.getGroundHeightAtY(
+          playerPos.x,
+          playerPos.z,
+          playerPos.y,
+        );
+        tpsCamera.update(dt, playerPos, groundY);
+        if (playerController) {
+          const landingSpeed = playerController.consumeLandingSpeed();
+          if (landingSpeed > 0) {
+            soundManager.playLanding(landingSpeed);
+          }
+          const footSpeed = playerController.getHorizontalSpeed();
+          const isRunningNow = playerController.getLocomotionState() === 'run';
+          soundManager.updateFootsteps(
+            dt,
+            playerController.getIsGrounded(),
+            footSpeed,
+            isRunningNow,
+            false,
+            false,
+          );
+        }
+        // PHASE 6-BAYSIDE1 / 6-BAYSIDE2: 竹芝滞在時のみ観覧車・波・遊覧船・すれ違い船・灯台・観光客NPC・カモメを更新
+        takeshibaArea?.updateArea(dt, false, 0);
+        const canTakeshibaFootInteract =
+          controlMode === 'foot' && playerController !== null && !isHomeUiBlocking;
+        if (
+          baysideCruiseSystem.update(
+            dt,
+            now,
+            true,
+            canTakeshibaFootInteract,
+            playerPos.x,
+            playerPos.z,
+            {
+              onCruiseFinished: () => {
+                finishBaysideCruiseAndDisembark(true);
+              },
+            },
+          )
+        ) {
+          modeOrPromptChanged = true;
+        }
+        const takeshibaStationRuntime = takeshibaArea?.updateStation(
           dt,
           now,
-          canTrainInteractTakeshiba,
           playerPos.x,
           playerPos.y,
           playerPos.z,
-          takeshibaArea?.getTicketMachinePos() ?? null,
-          takeshibaArea?.getTicketGatePos() ?? null,
-          takeshibaArea?.getBoardingPos() ?? null,
-          takeshibaStationRuntime?.trainState ?? 'away',
-          takeshibaStationRuntime?.isGateOpen ?? false,
-          trainTransitCallbacks,
-        )
-      ) {
-        modeOrPromptChanged = true;
+          trainTransitSystem.getCurrentDirectionTicketCount() > 0,
+          canTakeshibaFootInteract,
+          stationUpdateCallbacks,
+        );
+        if (trainTransitSystem.isDepartingPhase() && takeshibaArea) {
+          takeshibaArea.getTrainWorldCenter(trainCameraFocusScratch);
+          camera.lookAt(trainCameraFocusScratch);
+        }
+        if (
+          trainTransitSystem.update(
+            dt,
+            now,
+            canTakeshibaFootInteract,
+            playerPos.x,
+            playerPos.y,
+            playerPos.z,
+            takeshibaArea?.getTicketMachinePos() ?? null,
+            takeshibaArea?.getTicketGatePos() ?? null,
+            takeshibaArea?.getBoardingPos() ?? null,
+            takeshibaStationRuntime?.trainState ?? 'away',
+            takeshibaStationRuntime?.isGateOpen ?? false,
+            trainTransitCallbacks,
+          )
+        ) {
+          modeOrPromptChanged = true;
+        }
       }
     } else {
+    soundManager.updateBayCruiseAudio(0, false);
     // 5-F3c-2: 降車後のブランコ・スプリング木馬は常に自然な減衰振動で静止状態へ戻す
     playgroundPlaySystem.updatePassiveDamping(dt);
 
@@ -4415,7 +4613,8 @@ export function startGameEngine(
           ? 75
           : controlMode === 'vehicle' ||
               (policeSystem?.getWantedLevel() ?? 0) > 0 ||
-              missionLoopSystem.isActive()
+              missionLoopSystem.isActive() ||
+              baysideCruiseSystem.isCruiseActive()
             ? 100
             : 250;
     if (modeOrPromptChanged || now - lastHudUpdateTime >= hudInterval) {
@@ -4505,6 +4704,7 @@ export function startGameEngine(
       bankSystem.resetToInitial();
       konbiniShopSystem.resetToInitial();
       trainTransitSystem.resetToInitial(true);
+      baysideCruiseSystem.resetTransientState(true);
       resetTrainStationsAndCabin();
       if (activeWorldArea !== 'city') {
         applyActiveAreaVisibility('city');
@@ -4922,6 +5122,66 @@ export function startGameEngine(
         emitStatus();
       }
     },
+    triggerCruiseInteract: () => {
+      if (executeCruiseInteractAction()) {
+        emitStatus();
+      }
+    },
+    closeCruiseTicketModal: () => {
+      if (baysideCruiseSystem.closeTicketModal()) {
+        inputManager.clearAllInputs();
+        soundManager.playAtmBeep('tap');
+        emitStatus();
+      }
+    },
+    purchaseCruiseTicketDirect: () => {
+      if (!baysideCruiseSystem.isTicketModalOpen()) return;
+      const res = baysideCruiseSystem.purchaseTicketDirect(walletSystem);
+      if (res.ok) {
+        soundManager.playTrainTicketIssue();
+        homeGarageSystem.saveProgressionImmediate(
+          timeOfDayController?.getMode() ?? 'day',
+          weatherController?.getMode() ?? 'sunny',
+          coinSystem.getStatus().totalCollected,
+        );
+        refreshTitleSaveSummary();
+      } else {
+        soundManager.playAtmBeep('error');
+      }
+      emitStatus();
+    },
+    purchaseCruiseTicketWithPractice: (
+      payload: PaymentPracticeCompletionPayload,
+    ) => {
+      if (!baysideCruiseSystem.isTicketModalOpen()) return;
+      const res = baysideCruiseSystem.purchaseTicketWithPractice(
+        walletSystem,
+        payload,
+      );
+      if (res.ok) {
+        soundManager.playTrainTicketIssue();
+        homeGarageSystem.saveProgressionImmediate(
+          timeOfDayController?.getMode() ?? 'day',
+          weatherController?.getMode() ?? 'sunny',
+          coinSystem.getStatus().totalCollected,
+        );
+        refreshTitleSaveSummary();
+      } else {
+        soundManager.playAtmBeep('error');
+      }
+      emitStatus();
+    },
+    toggleCruiseCameraMode: () => {
+      if (!baysideCruiseSystem.isCruiseActive()) return;
+      baysideCruiseSystem.toggleCameraMode();
+      soundManager.playAtmBeep('tap');
+      emitStatus();
+    },
+    returnCruiseToPort: () => {
+      if (!baysideCruiseSystem.isCruiseActive()) return;
+      baysideCruiseSystem.finishCruise(true);
+      finishBaysideCruiseAndDisembark(true);
+    },
     triggerNpcTalk: () => {
       if (startNpcDialogueWithNearby()) {
         emitStatus();
@@ -5061,6 +5321,7 @@ export function startGameEngine(
       bankSystem.resetToInitial();
       konbiniShopSystem.resetToInitial();
       trainTransitSystem.resetToInitial(true);
+      baysideCruiseSystem.resetTransientState(true);
       resetTrainStationsAndCabin();
       if (activeWorldArea !== 'city') {
         applyActiveAreaVisibility('city');
@@ -5367,9 +5628,16 @@ export function startGameEngine(
       out.takeshibaBuildings = takeshibaArea?.getBuildingRects() ?? [];
 
       if (activeWorldArea === 'takeshiba') {
-        out.playerX = playerPos.x;
-        out.playerZ = playerPos.z;
-        out.playerYaw = playerController ? playerController.getYaw() : 0;
+        if (baysideCruiseSystem.isCruiseActive() && takeshibaArea) {
+          const shipYaw = takeshibaArea.getHeroCruiseShipPose(minimapPosScratch);
+          out.playerX = minimapPosScratch.x;
+          out.playerZ = minimapPosScratch.z;
+          out.playerYaw = shipYaw;
+        } else {
+          out.playerX = playerPos.x;
+          out.playerZ = playerPos.z;
+          out.playerYaw = playerController ? playerController.getYaw() : 0;
+        }
         out.cameraYaw = tpsCamera.getYaw();
         out.isDriving = false;
         out.drivableCount = 0;

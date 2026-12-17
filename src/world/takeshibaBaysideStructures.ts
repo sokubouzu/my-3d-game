@@ -11,10 +11,11 @@ import {
   TAKESHIBA_BENCHES,
   TAKESHIBA_BOARDWALK_RECTS,
   TAKESHIBA_BOARDWALK_Y,
-  TAKESHIBA_BOATS,
   TAKESHIBA_BOLLARDS,
   TAKESHIBA_BRIDGE_Z,
   TAKESHIBA_BUILDING_COLLIDERS,
+  TAKESHIBA_CRUISE_TICKET_BOOTH_SPEC,
+  TAKESHIBA_CRUISE_TICKET_FARE_YEN,
   TAKESHIBA_FERRIS_WHEEL_SPEC,
   TAKESHIBA_GREEN_PATCHES,
   TAKESHIBA_LAND_RECT,
@@ -30,7 +31,6 @@ import {
   TAKESHIBA_TREES,
   TAKESHIBA_WATER_Y,
   sampleTakeshibaGroundY,
-  type TakeshibaBoatSpec,
 } from './takeshibaBaysideConfig';
 
 export interface TakeshibaBaysideStructuresHandle {
@@ -45,12 +45,6 @@ interface NightEmissiveEntry {
   readonly color: THREE.Color;
   readonly dayIntensity: number;
   readonly nightIntensity: number;
-}
-
-interface BoatRuntimeEntry {
-  readonly group: THREE.Group;
-  readonly spec: TakeshibaBoatSpec;
-  readonly baseY: number;
 }
 
 const SIGN_FONT = '"Hiragino Sans", "Noto Sans JP", "Yu Gothic", sans-serif';
@@ -538,7 +532,6 @@ export function buildTakeshibaBaysideStructures(
   const ownedMats: THREE.Material[] = [];
   const ownedTexs: THREE.Texture[] = [];
   const nightEmissives: NightEmissiveEntry[] = [];
-  const boats: BoatRuntimeEntry[] = [];
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     ownedGeos.push(g);
@@ -1882,62 +1875,136 @@ export function buildTakeshibaBaysideStructures(
     false,
   );
 
-  // 6-B. 海に浮かんでゆらゆら揺れる遊覧船・フェリー 2 隻
-  for (let i = 0; i < TAKESHIBA_BOATS.length; i += 1) {
-    const spec = TAKESHIBA_BOATS[i];
-    const boatGroup = new THREE.Group();
-    boatGroup.name = `TakeshibaBoat_${spec.id}`;
-    const baseY = TAKESHIBA_WATER_Y + 0.12;
-    boatGroup.position.set(spec.x, baseY, spec.z);
-    boatGroup.rotation.y = spec.yaw;
-    group.add(boatGroup);
+  // 6-B. PHASE 6-BAYSIDE2: 桟橋入口の遊覧船 乗船券売所（「ゆうらんせん のりば / ¥300」）＆桟橋先端の乗船案内サイン
+  // （旧プロシージャル船2隻は撤去し、実GLBの海賊遊覧船・すれ違いタグボートへ takeshibaCruiseBoats.ts で完全置換）
+  const tb = TAKESHIBA_CRUISE_TICKET_BOOTH_SPEC;
+  const ticketBoothGroup = new THREE.Group();
+  ticketBoothGroup.name = 'TakeshibaCruiseTicketBooth';
+  ticketBoothGroup.position.set(tb.x, TAKESHIBA_PIER_Y, tb.z);
+  group.add(ticketBoothGroup);
 
-    const L = spec.length;
-    const B = spec.beam;
+  // 白いマリン調キオスク本体＋木製受付カウンター＋軒先ピラー
+  const boothWhiteParts: THREE.BufferGeometry[] = [
+    makeBox(tb.width, 1.05, tb.depth, 0, 0.525, 0),
+    makeBox(tb.width * 0.94, 1.22, 0.24, 0, 1.66, -tb.depth * 0.42),
+    makeBox(0.24, 1.22, tb.depth * 0.88, -tb.width * 0.42, 1.66, 0),
+    makeBox(0.24, 1.22, tb.depth * 0.88, tb.width * 0.42, 1.66, 0),
+    makeBox(tb.width + 0.48, 0.24, tb.depth + 0.62, 0, 2.38, 0.12),
+  ];
+  const boothWhiteMesh = new THREE.Mesh(
+    trackGeo(mergeSimpleGeometries(boothWhiteParts, true)),
+    whiteArchMat,
+  );
+  boothWhiteMesh.receiveShadow = true;
+  ticketBoothGroup.add(boothWhiteMesh);
 
-    // 船体（白い上部構造＋先細り船首）
-    const hullWhiteParts: THREE.BufferGeometry[] = [
-      makeBox(B * 0.94, 1.65, L * 0.72, 0, 0.9, -L * 0.08),
-      // 船首テーパー
-      makeCyl(B * 0.12, B * 0.47, L * 0.3, 6, 0, 0.95, L * 0.4, Math.PI * 0.5, 0, 0),
-      // 1階客室キャビン
-      makeBox(B * 0.78, 2.1, L * 0.58, 0, 2.75, -L * 0.06),
-      // 2階操舵室・展望デッキ
-      makeBox(B * 0.6, 1.65, L * 0.36, 0, 4.55, L * 0.04),
-    ];
-    boatGroup.add(
-      new THREE.Mesh(trackGeo(mergeSimpleGeometries(hullWhiteParts, true)), whiteArchMat),
-    );
+  // 濃いマリンブルーの傾斜屋根＆受付カウンター棚＆支柱
+  const boothNavyParts: THREE.BufferGeometry[] = [
+    makeBox(tb.width + 0.64, 0.22, tb.depth + 0.8, 0, 2.62, 0.14, 0.08, 0, 0),
+    makeBox(tb.width + 0.22, 0.12, 0.42, 0, 1.06, tb.depth * 0.5 + 0.16),
+    makeCyl(0.06, 0.07, 1.28, 8, -tb.width * 0.46, 1.72, tb.depth * 0.48),
+    makeCyl(0.06, 0.07, 1.28, 8, tb.width * 0.46, 1.72, tb.depth * 0.48),
+  ];
+  ticketBoothGroup.add(
+    new THREE.Mesh(trackGeo(mergeSimpleGeometries(boothNavyParts, true)), steelNavyMat),
+  );
 
-    // 喫水ライン＆カラーアクセント帯＋煙突ファンネル
-    const accentMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: spec.accentHex,
-        roughness: 0.44,
-        metalness: 0.16,
-        envMapIntensity: 0.86,
-      }),
-    );
-    const accentParts: THREE.BufferGeometry[] = [
-      makeBox(B * 0.97, 0.7, L * 0.74, 0, 0.18, -L * 0.08),
-      makeBox(B * 0.82, 0.34, L * 0.6, 0, 1.9, -L * 0.06),
-      makeCyl(0.55, 0.68, 2.1, 10, 0, 6.2, -L * 0.06),
-    ];
-    boatGroup.add(
-      new THREE.Mesh(trackGeo(mergeSimpleGeometries(accentParts, true)), accentMat),
-    );
+  // 窓口の温かい室内灯ガラス（夕方・夜間に優しく点灯）
+  const boothWinMesh = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(tb.width * 0.68, 0.96, 0.12)),
+    shopWarmGlowMat,
+  );
+  boothWinMesh.position.set(0, 1.64, tb.depth * 0.24);
+  ticketBoothGroup.add(boothWinMesh);
 
-    // 船室パノラマ窓（夜間は暖かく点灯）
-    const boatWinParts: THREE.BufferGeometry[] = [
-      makeBox(B * 0.81, 0.95, L * 0.48, 0, 2.85, -L * 0.04),
-      makeBox(B * 0.63, 0.75, L * 0.28, 0, 4.65, L * 0.06),
-    ];
-    boatGroup.add(
-      new THREE.Mesh(trackGeo(mergeSimpleGeometries(boatWinParts, true)), shopWarmGlowMat),
-    );
+  // 屋根上の「ゆうらんせん のりば / ¥300」ひらがな併記イルミ看板
+  const cruiseBoothSignTex = trackTex(
+    createBaysideSignTexture(
+      `ゆうらんせん のりば / ¥${TAKESHIBA_CRUISE_TICKET_FARE_YEN}`,
+      'とうきょうわん クルーズ きっぷうりば',
+      '#0c4a6e',
+      '#f59e0b',
+      '#ffffff',
+      aniso,
+      'pier',
+    ),
+  );
+  const cruiseBoothSignMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: cruiseBoothSignTex,
+      emissiveMap: cruiseBoothSignTex,
+      roughness: 0.34,
+      metalness: 0.08,
+      envMapIntensity: 0.84,
+    }),
+  );
+  registerNightEmissive(cruiseBoothSignMat, 0xffffff, 0.24, 0.98);
+  const boothRoofSign = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.9, 1.02, 0.16)),
+    cruiseBoothSignMat,
+  );
+  boothRoofSign.position.set(0, 3.24, 0.12);
+  ticketBoothGroup.add(boothRoofSign);
 
-    boats.push({ group: boatGroup, spec, baseY });
-  }
+  // 乗船券売所 OBB コライダー（桟橋入口の東側通行路を広く確保）
+  collisionWorld.upsertCollider(
+    tb.colliderId,
+    tb.x,
+    tb.z,
+    tb.width + 0.18,
+    tb.depth + 0.28,
+    0,
+    TAKESHIBA_PIER_Y,
+    TAKESHIBA_PIER_Y + tb.height,
+    false,
+  );
+
+  // 桟橋先端の「ふねに のるばしょ」案内スタンド（海賊船の目の前・手すり内側 -11.2, -62.9）
+  const boardSignTex = trackTex(
+    createBaysideSignTexture(
+      '⛵ ゆうらんせん のりば',
+      'チケットを もって ふねに のろう！',
+      '#1e3a5f',
+      '#38bdf8',
+      '#ffffff',
+      aniso,
+      'pier',
+    ),
+  );
+  const boardSignMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: boardSignTex,
+      emissiveMap: boardSignTex,
+      roughness: 0.34,
+      metalness: 0.08,
+      envMapIntensity: 0.84,
+    }),
+  );
+  registerNightEmissive(boardSignMat, 0xffffff, 0.22, 0.95);
+  const boardStandGroup = new THREE.Group();
+  boardStandGroup.name = 'TakeshibaCruiseBoardingSign';
+  boardStandGroup.position.set(-11.2, TAKESHIBA_PIER_Y, -62.7);
+  boardStandGroup.add(
+    new THREE.Mesh(
+      trackGeo(
+        mergeSimpleGeometries(
+          [
+            makeCyl(0.05, 0.06, 2.2, 8, -0.95, 1.1, 0),
+            makeCyl(0.05, 0.06, 2.2, 8, 0.95, 1.1, 0),
+          ],
+          true,
+        ),
+      ),
+      steelNavyMat,
+    ),
+  );
+  const boardStandFace = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.3, 0.86, 0.12)),
+    boardSignMat,
+  );
+  boardStandFace.position.set(0, 1.88, 0);
+  boardStandGroup.add(boardStandFace);
+  group.add(boardStandGroup);
 
   // 6-C. 港の灯台（防波堤上 +64, -78・夜間回転ビーコン付き）
   const lhGroup = new THREE.Group();
@@ -2731,16 +2798,7 @@ export function buildTakeshibaBaysideStructures(
     bayWaterNormalTex.offset.x = (elapsedSec * 0.022) % 1;
     bayWaterNormalTex.offset.y = (elapsedSec * 0.014) % 1;
 
-    // 3. 遊覧船・フェリー 2 隻の穏やかな揺れ（上下ピッチ・ロール）
-    for (let i = 0; i < boats.length; i += 1) {
-      const b = boats[i];
-      const ph = elapsedSec * 1.15 + b.spec.bobPhase;
-      b.group.position.y = b.baseY + Math.sin(ph) * b.spec.bobAmp;
-      b.group.rotation.z = Math.sin(ph * 0.82 + 0.6) * b.spec.rollAmp;
-      b.group.rotation.x = Math.cos(ph * 0.65) * (b.spec.rollAmp * 0.45);
-    }
-
-    // 4. 灯台の夜間回転ビーコン＆観覧車イルミネーションの穏やかな輝き脈動
+    // 3. 灯台の夜間回転ビーコン＆観覧車イルミネーションの穏やかな輝き脈動
     if (currentNightFactor > 0.15) {
       lighthouseBeaconGroup.rotation.y = (elapsedSec * 0.55) % (Math.PI * 2);
       const pulse = 0.88 + 0.18 * Math.sin(elapsedSec * 2.4);

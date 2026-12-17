@@ -7759,3 +7759,190 @@ body,
   }
 }
 
+/* ============================================================================
+ * PHASE 6-BAYSIDE2: 東京湾 観光遊覧船クルーズ UI・全画面ドラッグ見回し・チケットバッジ
+ * ============================================================================ */
+
+.camera-drag-zone.is-cruise-full {
+  left: 0;
+  width: 100%;
+}
+
+.train-area-ticket-pill.is-cruise {
+  background: rgba(245, 158, 11, 0.24);
+  border-color: rgba(251, 191, 36, 0.72);
+  color: #fef3c7;
+}
+
+.cruise-interact-btn {
+  border-color: rgba(56, 189, 248, 0.85);
+}
+
+.bayside-cruise-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 56;
+  pointer-events: none;
+}
+
+.bayside-cruise-top-bar {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 14px);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(500px, calc(100vw - 220px));
+  pointer-events: none;
+}
+
+.bayside-cruise-banner {
+  padding: 10px 20px 12px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, rgba(8, 34, 62, 0.88), rgba(14, 58, 92, 0.86));
+  border: 2px solid rgba(56, 189, 248, 0.78);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.44);
+  text-align: center;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.bayside-cruise-banner-sub {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #bae6fd;
+}
+
+.bayside-cruise-banner-main {
+  margin-top: 3px;
+  font-size: 20px;
+  font-weight: 900;
+  color: #ffffff;
+  letter-spacing: 0.03em;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+
+.bayside-cruise-mini-progress {
+  padding: 7px 16px 9px;
+  border-radius: 999px;
+  background: rgba(8, 34, 62, 0.74);
+  border: 1.5px solid rgba(125, 211, 252, 0.52);
+  color: #e0f2fe;
+  font-size: 12.5px;
+  font-weight: 800;
+  text-align: center;
+  min-width: 240px;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.bayside-cruise-progress-track {
+  margin-top: 7px;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.3);
+  overflow: hidden;
+}
+
+.bayside-cruise-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8 0%, #fbbf24 100%);
+  transition: width 0.1s linear;
+}
+
+.bayside-cruise-return-btn {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 14px);
+  right: calc(env(safe-area-inset-right, 0px) + 16px);
+  min-width: 138px;
+  min-height: 46px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 2px solid rgba(251, 191, 36, 0.85);
+  background: rgba(12, 34, 58, 0.88);
+  color: #fef3c7;
+  font-size: 14.5px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  pointer-events: auto;
+  touch-action: manipulation;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  transition: transform 0.08s ease, background-color 0.12s ease;
+}
+
+.bayside-cruise-return-btn:active {
+  transform: scale(0.94);
+  background: rgba(30, 58, 95, 0.96);
+}
+
+.bayside-cruise-bottom-bar {
+  position: absolute;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.bayside-cruise-cam-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: min(310px, calc(100vw - 36px));
+  padding: 10px 22px;
+  border-radius: 999px;
+  border: 2px solid rgba(125, 211, 252, 0.88);
+  background: linear-gradient(135deg, rgba(12, 46, 82, 0.9), rgba(2, 132, 199, 0.86));
+  color: #ffffff;
+  pointer-events: auto;
+  touch-action: manipulation;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 8px 24px rgba(2, 132, 199, 0.42);
+  transition: transform 0.08s ease, box-shadow 0.12s ease;
+}
+
+.bayside-cruise-cam-btn:active {
+  transform: scale(0.95);
+}
+
+.bayside-cruise-cam-main {
+  font-size: 15.5px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+}
+
+.bayside-cruise-cam-sub {
+  font-size: 11px;
+  font-weight: 700;
+  color: #e0f2fe;
+}
+
+@media (max-width: 720px) {
+  .bayside-cruise-top-bar {
+    max-width: calc(100vw - 170px);
+    left: 12px;
+    transform: none;
+  }
+
+  .bayside-cruise-banner {
+    padding: 8px 12px 10px;
+  }
+
+  .bayside-cruise-banner-main {
+    font-size: 15.5px;
+  }
+
+  .bayside-cruise-return-btn {
+    min-width: 112px;
+    min-height: 42px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+}
+

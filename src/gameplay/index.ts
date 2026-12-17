@@ -191,4 +191,15 @@ export {
   type WorldAreaId,
 } from './trainTransitSystem';
 
+export {
+  INITIAL_BAYSIDE_CRUISE_STATUS,
+  TakeshibaCruiseSystem,
+  type BaysideCruiseBoardResult,
+  type BaysideCruiseCameraMode,
+  type BaysideCruisePromptKind,
+  type BaysideCruiseStatusSnapshot,
+  type BaysideCruiseTickCallbacks,
+  type BaysideCruiseTicketPurchaseResult,
+} from './takeshibaCruiseSystem';
+
 

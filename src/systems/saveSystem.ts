@@ -77,11 +77,12 @@ export interface KonbiniInventorySaveRecord {
   items: Record<string, number>;
 }
 
-/** PHASE 6-TRAIN1a: 後方互換の電車きっぷ＆竹芝エリア訪問セーブレコード */
+/** PHASE 6-TRAIN1a / 6-BAYSIDE2: 後方互換の電車きっぷ・竹芝訪問・遊覧船チケットセーブレコード */
 export interface TrainTransitSaveRecord {
   toTakeshibaTickets: number;
   toCityTickets: number;
   hasVisitedTakeshiba?: boolean;
+  cruiseTickets?: number;
 }
 
 export interface GameSaveDataV1 {
@@ -582,6 +583,9 @@ export function sanitizeSaveData(
       toCityTickets: Math.min(9, sanitizeNonNegativeInt(tt.toCityTickets, 0)),
       ...(typeof tt.hasVisitedTakeshiba === 'boolean'
         ? { hasVisitedTakeshiba: tt.hasVisitedTakeshiba }
+        : {}),
+      ...(typeof tt.cruiseTickets === 'number'
+        ? { cruiseTickets: Math.min(9, sanitizeNonNegativeInt(tt.cruiseTickets, 0)) }
         : {}),
     };
   }

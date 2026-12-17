@@ -18,6 +18,11 @@ import {
   type TakeshibaBaysideStructuresHandle,
 } from './takeshibaBaysideStructures';
 import {
+  createTakeshibaCruiseBoats,
+  type CruiseCameraMode,
+  type TakeshibaCruiseBoatsHandle,
+} from './takeshibaCruiseBoats';
+import {
   TAKESHIBA_TRAIN_STATION_SPEC,
   buildTrainStationInstance,
   computeTrainStationLayout,
@@ -35,6 +40,7 @@ export {
   TAKESHIBA_ROOT_NAME,
   TAKESHIBA_WORLD_BOUNDS,
   type TakeshibaBuildingRect,
+  type CruiseCameraMode,
 };
 
 export interface TakeshibaAreaHandle {
@@ -45,7 +51,21 @@ export interface TakeshibaAreaHandle {
   readonly ensureLoaded: () => Promise<void>;
   readonly setActive: (active: boolean) => void;
   readonly setNightFactor: (factor: number) => void;
-  readonly updateArea: (dt: number) => void;
+  readonly updateArea: (
+    dt: number,
+    isCruising?: boolean,
+    cruiseProgress01?: number,
+  ) => void;
+  readonly resetCruiseBoatsToDock: () => void;
+  readonly getHeroCruiseShipPose: (outPos: THREE.Vector3) => number;
+  readonly computeCruiseCamera: (
+    mode: CruiseCameraMode,
+    lookYawOffset: number,
+    lookPitchOffset: number,
+    overviewDist: number,
+    outPos: THREE.Vector3,
+    outLookAt: THREE.Vector3,
+  ) => boolean;
   readonly attachCitizenTemplate: (
     modelId: string,
     template: LoadedPedestrianTemplate,
@@ -79,12 +99,9 @@ export interface TakeshibaAreaHandle {
 }
 
 /**
- * PHASE 6-BAYSIDE1: 竹芝ベイサイドエリア（オリジナル海辺観光・港町区画）の隔離ワールド管理。
- * - 旧 PLATEAU データ（takeshiba_district_lite.glb / 7.7MB）の読込を完全撤去し、
- *   共有 PBR テクスチャ＋軽量プロシージャル建築・InstancedMesh 街具・回転観覧車・揺れる遊覧船・
- *   観光客 NPC 10 名・旋回カモメ 8 羽で構成する。
- * - 初回竹芝乗車時（ensureLoaded / setActive(true)）に 1 回だけ遅延構築し、
- *   元の街滞在中は描画・更新を完全停止して M1 iPad Air 60FPS を維持する。
+ * PHASE 6-BAYSIDE1 / 6-BAYSIDE2: 竹芝ベイサイドエリア（オリジナル海辺観光・港町区画＋東京湾遊覧船クルーズ）の隔離ワールド管理。
+ * - 初回竹芝乗車時（ensureLoaded / setActive(true)）に 1 回だけ遅延構築＆船 GLB（pirate_ship.glb / tow_boat_lite.glb）を遅延ロードし、
+ *   元の街滞在中は描画・更新・音声を完全停止して M1 iPad Air 60FPS を維持する。
  */
 export function createTakeshibaAreaController(
   scene: THREE.Scene,
@@ -112,6 +129,7 @@ export function createTakeshibaAreaController(
   let returnStation: TrainStationHandle | null = null;
   let baysideStructures: TakeshibaBaysideStructuresHandle | null = null;
   let baysideLife: TakeshibaBaysideLifeHandle | null = null;
+  let cruiseBoats: TakeshibaCruiseBoatsHandle | null = null;
   let loaded = false;
   let isDisposed = false;
   let currentNightFactor = 0;
@@ -155,6 +173,12 @@ export function createTakeshibaAreaController(
         baysideLife?.attachTemplate(modelId, tpl);
       });
     }
+    if (!cruiseBoats) {
+      cruiseBoats = createTakeshibaCruiseBoats(root);
+      cruiseBoats.setNightFactor(currentNightFactor);
+    }
+    // PHASE 6-BAYSIDE2: 竹芝初回進入時にのみ船 GLB を遅延ロード（元の街起動負荷・VRAM 0）
+    cruiseBoats.ensureModelsLoaded();
     loaded = true;
   };
 
@@ -163,6 +187,7 @@ export function createTakeshibaAreaController(
     returnStation?.setNightFactor(currentNightFactor);
     baysideStructures?.setNightFactor(currentNightFactor);
     baysideLife?.setNightFactor(currentNightFactor);
+    cruiseBoats?.setNightFactor(currentNightFactor);
   };
 
   const ensureLoaded = (): Promise<void> => {
@@ -179,14 +204,46 @@ export function createTakeshibaAreaController(
     setActive: (active: boolean) => {
       if (active) {
         ensureBaysideBuilt();
+      } else {
+        cruiseBoats?.resetToDock();
       }
       root.visible = active;
     },
     setNightFactor: applyNightFactor,
-    updateArea: (dt: number) => {
+    updateArea: (dt: number, isCruising = false, cruiseProgress01 = 0) => {
       if (!root.visible || isDisposed) return;
       baysideStructures?.update(dt);
       baysideLife?.update(dt);
+      cruiseBoats?.update(dt, isCruising, cruiseProgress01);
+    },
+    resetCruiseBoatsToDock: () => {
+      cruiseBoats?.resetToDock();
+    },
+    getHeroCruiseShipPose: (outPos: THREE.Vector3) => {
+      if (cruiseBoats) {
+        return cruiseBoats.getHeroShipPose(outPos);
+      }
+      outPos.set(-7.0, 0, -68.5);
+      return -Math.PI * 0.5;
+    },
+    computeCruiseCamera: (
+      mode: CruiseCameraMode,
+      lookYawOffset: number,
+      lookPitchOffset: number,
+      overviewDist: number,
+      outPos: THREE.Vector3,
+      outLookAt: THREE.Vector3,
+    ) => {
+      if (!cruiseBoats) return false;
+      cruiseBoats.computeCruiseCamera(
+        mode,
+        lookYawOffset,
+        lookPitchOffset,
+        overviewDist,
+        outPos,
+        outLookAt,
+      );
+      return true;
     },
     attachCitizenTemplate: (
       modelId: string,
@@ -259,6 +316,8 @@ export function createTakeshibaAreaController(
       cachedCitizenTemplates.clear();
       returnStation?.dispose();
       returnStation = null;
+      cruiseBoats?.dispose();
+      cruiseBoats = null;
       baysideLife?.dispose();
       baysideLife = null;
       baysideStructures?.dispose();
