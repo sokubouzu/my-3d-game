@@ -61,12 +61,14 @@ import {
   buildTrainStationInstance,
   disposeSharedTrainStationTemplate,
   type TrainStationHandle,
+  type TrainStationUpdateCallbacks,
 } from '../world/trainStationBuilder';
 import {
   TAKESHIBA_ROOT_NAME,
   createTakeshibaAreaController,
   type TakeshibaAreaHandle,
 } from '../world/takeshibaAreaBuilder';
+import { createTrainCabinViewController } from '../world/trainCabinView';
 import type { HomeSeatId } from '../world/playerHomeLifeConfig';
 import {
   loadGameSave,
@@ -313,6 +315,7 @@ export interface GameEngineHandle {
     payload: PaymentPracticeCompletionPayload,
   ) => void;
   issueFreeReturnTrainTicket: () => void;
+  skipTrainCabinRide: () => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
   setTouchSprint: (active: boolean) => void;
@@ -1464,6 +1467,10 @@ export function startGameEngine(
     sharedPbr,
   });
 
+  // PHASE 6-TRAIN1b: 乗車中の明るい通勤電車内＆車窓 3D ビュー（初回乗車時に遅延初期化・非乗車時 0 DC）
+  const trainCabinView = createTrainCabinViewController();
+  const trainCameraFocusScratch = new THREE.Vector3();
+
   const inputManager = new InputManager(canvas);
 
   // エリア切替時の共有常駐オブジェクト判定（空・天候・太陽・照明・プレイヤー・竹芝ルート）
@@ -1530,6 +1537,7 @@ export function startGameEngine(
   const performTrainAreaSwitch = (
     targetArea: WorldAreaId,
     teleportToStation = true,
+    triggerStationArrivalTrain = false,
   ): void => {
     applyActiveAreaVisibility(targetArea);
     tpsCamera.setIndoorConstraint(false);
@@ -1539,6 +1547,13 @@ export function startGameEngine(
       soundManager.updateHomeWaterAudio(0, 0);
       soundManager.updatePoliceSiren(0.016, false, 999, 0, 0, 0);
       playerHeadlightSpot.intensity = 0;
+    }
+    if (triggerStationArrivalTrain) {
+      if (targetArea === 'takeshiba') {
+        takeshibaArea?.triggerArrivalStop();
+      } else {
+        cityTrainStation.triggerArrivalStop();
+      }
     }
     if (teleportToStation && playerController) {
       const spawnPose =
@@ -1558,6 +1573,64 @@ export function startGameEngine(
     }
     inputManager.clearAllInputs();
     emitStatus();
+  };
+
+  const stationUpdateCallbacks: TrainStationUpdateCallbacks = {
+    onGatePass: () => {
+      soundManager.playTicketGatePass();
+    },
+    onGateBlocked: () => {
+      soundManager.playTicketGateReject();
+      trainTransitSystem.showToast(
+        '🎫 きっぷを かってね！',
+        'すぐよこの ① きっぷうりば で かえるよ',
+        'warn',
+        2800,
+      );
+    },
+    onTrainApproaching: () => {
+      trainTransitSystem.showToast(
+        '🚃 でんしゃが まもなく つきます！',
+        'ホームで すこし まってね',
+        'info',
+        2600,
+      );
+    },
+    onTrainArrived: () => {
+      soundManager.playTrainApproachChime();
+    },
+  };
+
+  const trainTransitCallbacks = {
+    onEnterCabinView: (targetArea: WorldAreaId) => {
+      playerController?.setVisible(false);
+      trainCabinView.beginRide(
+        targetArea === 'takeshiba' ? 'to_takeshiba' : 'to_city',
+        timeOfDayController?.getMode() ?? 'day',
+        camera.aspect,
+      );
+      soundManager.updateFountainAudio(999);
+      soundManager.updateHomeWaterAudio(0, 0);
+      soundManager.updateFootsteps(0, false, 0, false);
+    },
+    onExitCabinView: () => {
+      trainCabinView.endRide();
+      soundManager.updateTrainCabinAudio(0, false);
+    },
+    onPerformAreaSwitch: (target: WorldAreaId) => {
+      performTrainAreaSwitch(target, true, true);
+    },
+    onPlayArrivalChime: () => {
+      soundManager.playTrainArrival();
+    },
+  };
+
+  const resetTrainStationsAndCabin = (): void => {
+    trainCabinView.endRide();
+    soundManager.updateTrainCabinAudio(0, false);
+    cityTrainStation.resetStationState();
+    takeshibaArea?.resetStationState();
+    playerController?.setVisible(true);
   };
 
   const executeTrainInteractAction = (): boolean => {
@@ -1589,6 +1662,26 @@ export function startGameEngine(
       }
       return false;
     }
+    if (kind === 'ticket_gate') {
+      const hasTicket =
+        trainTransitSystem.getCurrentDirectionTicketCount() > 0;
+      const result =
+        activeWorldArea === 'takeshiba' && takeshibaArea
+          ? takeshibaArea.tryOpenGateManually(hasTicket, false)
+          : cityTrainStation.tryOpenGateManually(hasTicket, false);
+      if (result === 'opened') {
+        soundManager.playTicketGatePass();
+      } else {
+        soundManager.playTicketGateReject();
+        trainTransitSystem.showToast(
+          '🎫 きっぷを かってね！',
+          'すぐよこの ① きっぷうりば で かえるよ',
+          'warn',
+          2800,
+        );
+      }
+      return true;
+    }
     if (kind === 'train_boarding') {
       if ((policeSystem?.getWantedLevel() ?? 0) > 0) {
         trainTransitSystem.showToast(
@@ -1609,22 +1702,36 @@ export function startGameEngine(
         return true;
       }
       const isGoingToTakeshiba = trainTransitSystem.getActiveArea() === 'city';
+      const currentStationTrainState =
+        activeWorldArea === 'takeshiba' && takeshibaArea
+          ? takeshibaArea.getTrainState()
+          : cityTrainStation.getTrainState();
       const res = trainTransitSystem.beginBoardingTransit(
+        currentStationTrainState,
         isGoingToTakeshiba && takeshibaArea
           ? () => takeshibaArea!.ensureLoaded()
           : undefined,
       );
       if (res.started) {
         inputManager.clearAllInputs();
+        playerController.setVisible(false);
         soundManager.updateFootsteps(0, false, 0, false);
+        soundManager.playTrainDoorClose();
         soundManager.playTrainDeparture();
+        if (activeWorldArea === 'takeshiba' && takeshibaArea) {
+          takeshibaArea.startTrainDeparture();
+        } else {
+          cityTrainStation.startTrainDeparture();
+        }
         homeGarageSystem.saveProgressionImmediate(
           timeOfDayController?.getMode() ?? 'day',
           weatherController?.getMode() ?? 'sunny',
           coinSystem.getStatus().totalCollected,
         );
+      } else if (res.reason === 'no_ticket') {
+        soundManager.playTicketGateReject();
       } else {
-        soundManager.playAtmBeep('error');
+        soundManager.playAtmBeep('tap');
       }
       return true;
     }
@@ -2462,6 +2569,7 @@ export function startGameEngine(
     const h = window.innerHeight;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    trainCabinView.resize(w / h);
     rendererBundle.resize(w, h);
     syncLightingAndTone();
   };
@@ -2715,20 +2823,36 @@ export function startGameEngine(
           false,
         );
       }
+      const canTrainInteractTakeshiba =
+        controlMode === 'foot' && playerController !== null && !isHomeUiBlocking;
+      const takeshibaStationRuntime = takeshibaArea?.updateStation(
+        dt,
+        now,
+        playerPos.x,
+        playerPos.y,
+        playerPos.z,
+        trainTransitSystem.getCurrentDirectionTicketCount() > 0,
+        canTrainInteractTakeshiba,
+        stationUpdateCallbacks,
+      );
+      if (trainTransitSystem.isDepartingPhase() && takeshibaArea) {
+        takeshibaArea.getTrainWorldCenter(trainCameraFocusScratch);
+        camera.lookAt(trainCameraFocusScratch);
+      }
       if (
         trainTransitSystem.update(
           dt,
           now,
-          controlMode === 'foot' && playerController !== null && !isHomeUiBlocking,
+          canTrainInteractTakeshiba,
           playerPos.x,
           playerPos.y,
           playerPos.z,
           takeshibaArea?.getTicketMachinePos() ?? null,
+          takeshibaArea?.getTicketGatePos() ?? null,
           takeshibaArea?.getBoardingPos() ?? null,
-          {
-            onPerformAreaSwitch: (target) => performTrainAreaSwitch(target, true),
-            onPlayArrivalChime: () => soundManager.playTrainArrival(),
-          },
+          takeshibaStationRuntime?.trainState ?? 'away',
+          takeshibaStationRuntime?.isGateOpen ?? false,
+          trainTransitCallbacks,
         )
       ) {
         modeOrPromptChanged = true;
@@ -3990,24 +4114,40 @@ export function startGameEngine(
       modeOrPromptChanged = true;
     }
 
-    // 6-TRAIN1a: 中央駅（竹芝線）券売機・乗車口近接判定＆トランジション進行
+    // 6-TRAIN1b: 中央駅（竹芝線）自動改札・動く電車・券売機/乗車口近接判定＆トランジション進行
+    const canTrainInteractCity =
+      isOnFootNow &&
+      !isHomeUiBlocking &&
+      !streetLifeSystem.isSittingOnBench() &&
+      !isHomeLifeBusyNow;
+    const cityStationRuntime = cityTrainStation.update(
+      dt,
+      now,
+      playerPos.x,
+      playerPos.y,
+      playerPos.z,
+      trainTransitSystem.getCurrentDirectionTicketCount() > 0,
+      canTrainInteractCity,
+      stationUpdateCallbacks,
+    );
+    if (trainTransitSystem.isDepartingPhase()) {
+      cityTrainStation.getTrainWorldCenter(trainCameraFocusScratch);
+      camera.lookAt(trainCameraFocusScratch);
+    }
     if (
       trainTransitSystem.update(
         dt,
         now,
-        isOnFootNow &&
-          !isHomeUiBlocking &&
-          !streetLifeSystem.isSittingOnBench() &&
-          !isHomeLifeBusyNow,
+        canTrainInteractCity,
         playerPos.x,
         playerPos.y,
         playerPos.z,
         cityTrainStation.ticketMachinePos,
+        cityTrainStation.ticketGatePos,
         cityTrainStation.boardingPos,
-        {
-          onPerformAreaSwitch: (target) => performTrainAreaSwitch(target, true),
-          onPlayArrivalChime: () => soundManager.playTrainArrival(),
-        },
+        cityStationRuntime.trainState,
+        cityStationRuntime.isGateOpen,
+        trainTransitCallbacks,
       )
     ) {
       modeOrPromptChanged = true;
@@ -4179,16 +4319,27 @@ export function startGameEngine(
       timeOfDayController.getSunOffset(sunOffsetScratch);
     }
 
-    // リアルタイムシャドウカメラを操作対象（プレイヤーまたは運転中の車両）周囲へ追従させる
-    dirLight.position.set(
-      focusPos.x + sunOffsetScratch.x,
-      focusPos.y + sunOffsetScratch.y,
-      focusPos.z + sunOffsetScratch.z,
-    );
-    dirLight.target.position.copy(focusPos);
-    dirLight.target.updateMatrixWorld();
+    if (trainTransitSystem.isCabinViewActive() && trainCabinView.isActive()) {
+      trainCabinView.update(
+        dt,
+        trainTransitSystem.getCabinProgress01(),
+        timeOfDayController?.getMode() ?? 'day',
+      );
+      soundManager.updateTrainCabinAudio(dt, true);
+      trainCabinView.render(renderer);
+    } else {
+      soundManager.updateTrainCabinAudio(dt, false);
+      // リアルタイムシャドウカメラを操作対象（プレイヤーまたは運転中の車両）周囲へ追従させる
+      dirLight.position.set(
+        focusPos.x + sunOffsetScratch.x,
+        focusPos.y + sunOffsetScratch.y,
+        focusPos.z + sunOffsetScratch.z,
+      );
+      dirLight.target.position.copy(focusPos);
+      dirLight.target.updateMatrixWorld();
 
-    renderer.render(scene, camera);
+      renderer.render(scene, camera);
+    }
 
     frameCount += 1;
     const fpsElapsed = now - lastFpsTime;
@@ -4318,6 +4469,7 @@ export function startGameEngine(
       bankSystem.resetToInitial();
       konbiniShopSystem.resetToInitial();
       trainTransitSystem.resetToInitial(true);
+      resetTrainStationsAndCabin();
       if (activeWorldArea !== 'city') {
         applyActiveAreaVisibility('city');
       }
@@ -4439,6 +4591,7 @@ export function startGameEngine(
       bankSystem.setCanUseAtm(false);
       konbiniShopSystem.clearTransientSessionState();
       trainTransitSystem.resetToInitial(false);
+      resetTrainStationsAndCabin();
       if (activeWorldArea !== 'city') {
         performTrainAreaSwitch('city', true);
       }
@@ -4727,6 +4880,12 @@ export function startGameEngine(
         emitStatus();
       }
     },
+    skipTrainCabinRide: () => {
+      if (trainTransitSystem.requestSkipCabin()) {
+        soundManager.playAtmBeep('tap');
+        emitStatus();
+      }
+    },
     triggerNpcTalk: () => {
       if (startNpcDialogueWithNearby()) {
         emitStatus();
@@ -4866,6 +5025,7 @@ export function startGameEngine(
       bankSystem.resetToInitial();
       konbiniShopSystem.resetToInitial();
       trainTransitSystem.resetToInitial(true);
+      resetTrainStationsAndCabin();
       if (activeWorldArea !== 'city') {
         applyActiveAreaVisibility('city');
       }
@@ -4906,6 +5066,7 @@ export function startGameEngine(
       if (trainTransitSystem.isInTransit()) return;
       if (activeWorldArea !== 'city') {
         trainTransitSystem.resetToInitial(false);
+        resetTrainStationsAndCabin();
         applyActiveAreaVisibility('city');
       }
       if ((policeSystem?.getWantedLevel() ?? 0) > 0) {
@@ -5340,6 +5501,7 @@ export function startGameEngine(
       playgroundPlaySystem.dispose();
       takeshibaArea?.dispose();
       takeshibaArea = null;
+      trainCabinView.dispose();
       cityTrainStation.dispose();
       disposeSharedTrainStationTemplate();
       eastJapanStreet.dispose();

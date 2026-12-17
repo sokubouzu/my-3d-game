@@ -65,8 +65,8 @@ export function TrainTicketModal({
     transit.toCityTickets === 0 &&
     Boolean(onIssueFreeReturnPass);
   const ticketName = isCity
-    ? '竹芝エリアゆき 片道きっぷ'
-    : '中央駅ゆき 片道きっぷ';
+    ? 'たけしば いき きっぷ（竹芝エリア）'
+    : 'もとのまち いき きっぷ（中央駅）';
 
   const practiceItems: readonly PaymentPracticeLineItem[] = useMemo(
     () => [
@@ -104,7 +104,7 @@ export function TrainTicketModal({
       className="konbini-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label={`${transit.currentStationName} 券売機`}
+      aria-label={`${transit.currentStationName} きっぷうりば`}
       onPointerDown={stopProp}
       onTouchStart={stopTouch}
       onClick={(e) => {
@@ -124,14 +124,14 @@ export function TrainTicketModal({
               TICKET MACHINE / {transit.currentStationName}
             </div>
             <h2 className="konbini-modal-title">
-              🎫 {transit.currentStationName} 自動券売機
+              🎫 ① きっぷうりば（{transit.currentTicketLabel}）
             </h2>
           </div>
           <button
             type="button"
             className="konbini-modal-close"
             onClick={onClose}
-            aria-label="券売機を閉じる"
+            aria-label="きっぷうりばをとじる"
           >
             ✕
           </button>
@@ -140,17 +140,17 @@ export function TrainTicketModal({
         {/* 所持金・切符所持数・けいさんモードトグル */}
         <div className="konbini-wallet-bar">
           <div className="konbini-wallet-pill">
-            <span className="konbini-wallet-label">手持ち現金</span>
+            <span className="konbini-wallet-label">もっている おかね</span>
             <strong className="konbini-wallet-value">
               {formatYen(safeWallet)}
             </strong>
           </div>
           <div className="konbini-wallet-pill">
             <span className="konbini-wallet-label">
-              {isCity ? '竹芝ゆき切符' : '中央駅ゆき切符'}
+              🎫 {transit.currentTicketLabel}
             </span>
             <strong className="konbini-wallet-value">
-              {transit.currentDirectionTickets} 枚
+              {transit.currentDirectionTickets} まい
             </strong>
           </div>
           {onTogglePaymentPracticeMode && (
@@ -171,25 +171,25 @@ export function TrainTicketModal({
           {isAtMaxStack ? (
             <div className="train-ticket-direct-box">
               <div className="train-ticket-route-badge">
-                🚃 {transit.currentStationName} → {transit.destinationAreaLabel}
+                🚃 {transit.currentStationName} ➔ {transit.destinationAreaLabel}
               </div>
               <div className="train-ticket-warn-note">
-                きっぷは最大 {TRAIN_TICKET_MAX_STACK} 枚まで所持しています。
-                ホームの電車ドア（乗車口）へお進みください。
+                きっぷは さいだい {TRAIN_TICKET_MAX_STACK} まい まで もっているよ！
+                ② かいさつぐち を とおって でんしゃに のろう！
               </div>
               <button
                 type="button"
                 className="train-ticket-close-action-btn"
                 onClick={onClose}
               >
-                ホームへ戻る
+                ② かいさつぐち へ すすむ
               </button>
             </div>
           ) : paymentPracticeMode ? (
             <>
               <PaymentPracticePanel
                 key={`train_practice_${transit.activeArea}_${purchaseCycle}`}
-                contextLabel="駅の券売機"
+                contextLabel="えきの きっぷうりば"
                 items={practiceItems}
                 totalYen={fareYen}
                 totalItemCount={1}
@@ -198,10 +198,10 @@ export function TrainTicketModal({
                 shortfallYen={shortfallYen}
                 shortfallHelpText={
                   isCity
-                    ? '所持金が不足しています。街のコインやミッション、コンビニATMで現金を用意してください。'
-                    : '所持金が不足しています。下の「無料帰還パス」で元の街へ戻ることができます。'
+                    ? 'おかねが たりないよ。まちの コインや コンビニの ATM で おかねを よういしてね！'
+                    : 'おかねが たりないよ。したの「むりょう きっぷ」で もとのまち へ かえれるよ！'
                 }
-                emptyMessage="購入するきっぷを選んでください。"
+                emptyMessage="かう きっぷを えらんでね。"
                 onCompleteCheckout={handlePracticeComplete}
                 onPlaySe={onPlayPracticeSe}
                 onChallengeKindChange={setActivePracticeKind}
@@ -213,7 +213,7 @@ export function TrainTicketModal({
                   style={{ marginTop: 10 }}
                   onClick={onIssueFreeReturnPass}
                 >
-                  🆓 無料帰還パスを発行する（中央駅ゆき）
+                  🆓 むりょう きっぷを もらう（もとのまち いき）
                 </button>
               )}
             </>
@@ -230,7 +230,7 @@ export function TrainTicketModal({
                   <div>
                     <div className="train-ticket-fare-title">{ticketName}</div>
                     <div className="train-ticket-fare-sub">
-                      片道乗車券（ホームの電車ドアから乗車できます）
+                      かったら ② かいさつぐち を とおって ③ でんしゃに のろう！
                     </div>
                   </div>
                 </div>
@@ -240,23 +240,23 @@ export function TrainTicketModal({
               </div>
 
               <div className="train-ticket-balance-summary">
-                <span>購入後の残り所持金</span>
+                <span>かったあとの のこり おかね</span>
                 <strong
                   className={shortfallYen > 0 ? 'is-shortfall' : 'is-ok'}
                 >
                   {shortfallYen > 0
-                    ? `あと ${formatYen(shortfallYen)} 不足`
+                    ? `あと ${formatYen(shortfallYen)} たりないよ`
                     : formatYen(remainingAfterYen)}
                 </strong>
               </div>
 
               {shortfallYen > 0 && (
                 <div className="train-ticket-warn-note">
-                  ⚠️ 残高不足のため購入できません（必要額 {formatYen(fareYen)} /
-                  所持金 {formatYen(safeWallet)}）。
+                  ⚠️ おかねが たりないよ（ひつよう {formatYen(fareYen)} /
+                  もっている おかね {formatYen(safeWallet)}）。
                   {isCity
-                    ? 'コイン収集・ミッション・コンビニATMで現金を用意してください。'
-                    : '帰還用の無料パスを発行して中央駅へ戻ることができます。'}
+                    ? 'コインをあつめたり、コンビニの ATM で おかねを おろしてね！'
+                    : 'したの むりょうきっぷ で いつでも もとのまち へ かえれるよ！'}
                 </div>
               )}
 
@@ -266,7 +266,7 @@ export function TrainTicketModal({
                   className="train-ticket-buy-btn"
                   onClick={onIssueFreeReturnPass}
                 >
-                  🆓 無料帰還パスを発行する（中央駅ゆき）
+                  🆓 むりょう きっぷを もらう（もとのまち いき）
                 </button>
               ) : (
                 <button
@@ -275,7 +275,7 @@ export function TrainTicketModal({
                   disabled={!canAfford}
                   onClick={onPurchaseDirect}
                 >
-                  🎫 きっぷを購入する（{formatYen(fareYen)}）
+                  🎫 {transit.currentTicketLabel} を かう（{formatYen(fareYen)}）
                 </button>
               )}
             </div>

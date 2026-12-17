@@ -7054,3 +7054,110 @@ body,
   font-weight: 700;
   color: #bae6fd;
 }
+
+/* =========================================================================
+ * PHASE 6-TRAIN1b: 動く電車待機ボタン・切符ピル・車内ビュー案内HUD＆スキップボタン
+ * ========================================================================= */
+
+.train-interact-btn.is-waiting-train {
+  border-color: rgba(250, 204, 21, 0.92);
+  background: rgba(66, 32, 6, 0.88);
+  box-shadow: 0 6px 22px rgba(234, 179, 8, 0.34);
+}
+
+.train-area-ticket-pill.is-return {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(125, 211, 252, 0.62);
+  color: #e0f2fe;
+}
+
+.train-cabin-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 58;
+  pointer-events: none;
+}
+
+.train-cabin-banner {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 14px);
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: min(420px, calc(100vw - 180px));
+  padding: 10px 20px 12px;
+  border-radius: 16px;
+  background: rgba(11, 25, 44, 0.86);
+  border: 2px solid rgba(56, 189, 248, 0.72);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  text-align: center;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.train-cabin-banner-sub {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #7dd3fc;
+}
+
+.train-cabin-banner-main {
+  margin-top: 2px;
+  font-size: 20px;
+  font-weight: 900;
+  color: #f8fafc;
+  letter-spacing: 0.03em;
+}
+
+.train-cabin-progress-track {
+  margin-top: 8px;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.28);
+  overflow: hidden;
+}
+
+.train-cabin-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8 0%, #34d399 100%);
+  transition: width 0.08s linear;
+}
+
+.train-cabin-skip-btn {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 14px);
+  right: calc(env(safe-area-inset-right, 0px) + 16px);
+  min-width: 112px;
+  min-height: 46px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.78);
+  background: rgba(15, 23, 42, 0.84);
+  color: #f8fafc;
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  pointer-events: auto;
+  touch-action: manipulation;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
+  transition: transform 0.08s ease, background-color 0.12s ease;
+}
+
+.train-cabin-skip-btn:active {
+  transform: scale(0.94);
+  background: rgba(30, 41, 59, 0.94);
+}
+
+.train-cabin-fade-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: #030712;
+  pointer-events: none;
+  transition: opacity 0.06s linear;
+}

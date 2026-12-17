@@ -602,6 +602,9 @@ export function App() {
   const handleIssueFreeReturnPass = useCallback(() => {
     engineRef.current?.issueFreeReturnTrainTicket();
   }, []);
+  const handleSkipTrainCabin = useCallback(() => {
+    engineRef.current?.skipTrainCabinRide();
+  }, []);
 
   const arrestCinematic = status.arrestCinematic;
   const isCinematicActive = arrestCinematic.active;
@@ -613,10 +616,12 @@ export function App() {
   const konbiniShopModalOpen = status.konbiniShop.modalOpen;
   const trainTicketModalOpen = status.trainTransit.ticketModalOpen;
   const isTrainInTransit = status.trainTransit.isInTransit;
+  const isTrainCabinView = status.trainTransit.isCabinViewActive;
   const isTitleScreen = status.appScreenMode === 'title';
   const isPausedScreen = status.appScreenMode === 'paused';
   const isPlayingScreen = status.appScreenMode === 'playing';
   const showGameplayHud = isPlayingScreen && !isCinematicActive;
+  const showNormalHud = showGameplayHud && !isTrainCabinView;
 
   // 5-UI1 / 5-NPC3a / 5-ATM1 / 5-KONBINI2 / 6-TRAIN1a: プレイ中の Esc キーで各種モーダルを優先閉鎖、なければポーズメニューを開く
   useEffect(() => {
@@ -801,7 +806,7 @@ export function App() {
           aria-hidden="true"
         />
       )}
-      {showGameplayHud && (
+      {showNormalHud && (
         <>
           <TouchControls
         controlMode={status.controlMode}
@@ -846,13 +851,28 @@ export function App() {
         onHorn={handleHorn}
       />
       <DebugHud status={status} />
-      {/* 6-TRAIN1a: 竹芝エリア滞在バッジ＆きっぷ所持数インジケータ */}
-      {status.trainTransit.activeArea === 'takeshiba' && (
+      {/* 6-TRAIN1b: エリア＆きっぷ所持 HUD（たけしば いき / もとのまち いき をひらがな表示） */}
+      {(status.trainTransit.activeArea === 'takeshiba' ||
+        status.trainTransit.toTakeshibaTickets > 0 ||
+        status.trainTransit.toCityTickets > 0) && (
         <div className="train-area-badge" role="status" aria-live="polite">
-          <span>🌊 竹芝エリア</span>
-          {status.trainTransit.toCityTickets > 0 && (
+          {status.trainTransit.activeArea === 'takeshiba' && (
+            <span>🌊 たけしば エリア</span>
+          )}
+          {status.trainTransit.toTakeshibaTickets > 0 && (
             <span className="train-area-ticket-pill">
-              🎫 帰還きっぷ {status.trainTransit.toCityTickets}枚
+              🎫 たけしば いき
+              {status.trainTransit.toTakeshibaTickets > 1
+                ? ` ×${status.trainTransit.toTakeshibaTickets}`
+                : ''}
+            </span>
+          )}
+          {status.trainTransit.toCityTickets > 0 && (
+            <span className="train-area-ticket-pill is-return">
+              🎫 もとのまち いき
+              {status.trainTransit.toCityTickets > 1
+                ? ` ×${status.trainTransit.toCityTickets}`
+                : ''}
             </span>
           )}
         </div>
@@ -1888,25 +1908,76 @@ export function App() {
           onClose={handleCloseTrainTicketModal}
         />
       )}
-      {/* 6-TRAIN1a: 電車発車〜竹芝／中央駅到着トランジション軽量フェード＆アナウンス */}
-      {showGameplayHud && status.trainTransit.transitFadeOpacity > 0.005 && (
+      {/* 6-TRAIN1b: 乗車中の明るい通勤電車内ビュー専用 HUD（上部ひらがな行き先案内＋右上スキップ） */}
+      {showGameplayHud && isTrainCabinView && (
         <div
-          className="train-transit-overlay"
-          style={{ opacity: status.trainTransit.transitFadeOpacity }}
-          role="status"
-          aria-live="assertive"
+          className="train-cabin-hud"
+          role="region"
+          aria-label="でんしゃ じょうしゃちゅう"
         >
-          <div className="train-transit-card">
-            <div className="train-transit-kicker">TAKESHIBA LINE TRANSIT</div>
-            <div className="train-transit-headline">
-              {status.trainTransit.transitHeadline}
+          <div className="train-cabin-banner" role="status" aria-live="polite">
+            <div className="train-cabin-banner-sub">
+              {status.trainTransit.cabinAnnouncementSub}
             </div>
-            <div className="train-transit-subline">
-              {status.trainTransit.transitSubline}
+            <div className="train-cabin-banner-main">
+              🚃 {status.trainTransit.cabinAnnouncementMain}
+            </div>
+            <div className="train-cabin-progress-track" aria-hidden="true">
+              <div
+                className="train-cabin-progress-fill"
+                style={{
+                  width: `${Math.max(
+                    0,
+                    Math.min(100, status.trainTransit.cabinProgress01 * 100),
+                  ).toFixed(1)}%`,
+                }}
+              />
             </div>
           </div>
+          {status.trainTransit.canSkipCabin && (
+            <button
+              type="button"
+              className="train-cabin-skip-btn"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={handleSkipTrainCabin}
+              aria-label="しゃないビューを スキップ"
+            >
+              スキップ ▶
+            </button>
+          )}
         </div>
       )}
+      {/* 6-TRAIN1b: 車内ビュー開始時の軽い暗転フェードベール */}
+      {showGameplayHud &&
+        isTrainCabinView &&
+        status.trainTransit.transitFadeOpacity > 0.005 && (
+          <div
+            className="train-cabin-fade-veil"
+            style={{ opacity: status.trainTransit.transitFadeOpacity }}
+            aria-hidden="true"
+          />
+        )}
+      {/* 6-TRAIN1b: 電車発車〜竹芝／中央駅到着トランジション軽量フェード＆アナウンス */}
+      {showGameplayHud &&
+        !isTrainCabinView &&
+        status.trainTransit.transitFadeOpacity > 0.005 && (
+          <div
+            className="train-transit-overlay"
+            style={{ opacity: status.trainTransit.transitFadeOpacity }}
+            role="status"
+            aria-live="assertive"
+          >
+            <div className="train-transit-card">
+              <div className="train-transit-kicker">TAKESHIBA LINE TRANSIT</div>
+              <div className="train-transit-headline">
+                {status.trainTransit.transitHeadline}
+              </div>
+              <div className="train-transit-subline">
+                {status.trainTransit.transitSubline}
+              </div>
+            </div>
+          </div>
+        )}
       {/* HOME-07B: 2F シャワー入浴演出中の軽量ミスト＆進捗バー */}
       {showGameplayHud && status.homeGarage.isShowerActive && (
         <div className="home-shower-overlay" role="status" aria-live="polite">
@@ -1969,7 +2040,7 @@ export function App() {
         onClose={handleCloseSubModal}
       />
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: FIX-BLACK-SCREEN
+        BUILD: PHASE 6-TRAIN1b
       </div>
     </div>
   );
