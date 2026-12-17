@@ -6849,36 +6849,46 @@ body,
 }
 
 .train-area-badge {
-  position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 12px);
-  left: 50%;
-  transform: translateX(-50%);
+  position: static;
+  transform: none;
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 6px 14px;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  max-width: 100%;
+  padding: 5px 12px;
   border-radius: 999px;
   background: rgba(12, 35, 64, 0.84);
-  border: 1px solid rgba(56, 189, 248, 0.55);
+  border: 1.5px solid rgba(56, 189, 248, 0.55);
   color: #e0f2fe;
   font-size: 13px;
   font-weight: 800;
   letter-spacing: 0.03em;
   pointer-events: none;
-  z-index: 12;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   box-shadow: 0 4px 16px rgba(2, 132, 199, 0.25);
 }
 
+.train-area-label {
+  white-space: nowrap;
+  line-height: 1.2;
+}
+
 .train-area-ticket-pill {
-  padding: 2px 8px;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
   border-radius: 999px;
   background: rgba(16, 185, 129, 0.22);
   border: 1px solid rgba(52, 211, 153, 0.55);
   color: #a7f3d0;
   font-size: 11px;
   font-weight: 800;
+  white-space: nowrap;
+  line-height: 1.2;
 }
 
 .train-ticket-modal-card {

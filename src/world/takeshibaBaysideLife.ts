@@ -1,12 +1,21 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { LoadedPedestrianTemplate } from '../pedestrians/pedestrianManager';
+import { createNormalizedBoneLookup } from '../player/playerModel';
 import {
   TAKESHIBA_SEAGULL_ORBITS,
+  TAKESHIBA_STAFF_SPECS,
   TAKESHIBA_TOURIST_ROUTES,
   sampleTakeshibaGroundY,
+  type TakeshibaStaffSpec,
   type TakeshibaTouristRouteSpec,
 } from './takeshibaBaysideConfig';
+
+export interface TakeshibaNpcCollisionOut {
+  x: number;
+  z: number;
+  collided: boolean;
+}
 
 export interface TakeshibaBaysideLifeHandle {
   readonly group: THREE.Group;
@@ -14,7 +23,14 @@ export interface TakeshibaBaysideLifeHandle {
     modelId: string,
     template: LoadedPedestrianTemplate,
   ) => void;
-  readonly update: (dt: number) => void;
+  readonly update: (dt: number, playerX?: number, playerZ?: number) => void;
+  readonly resolveNpcCollision: (
+    px: number,
+    py: number,
+    pz: number,
+    playerRadius: number,
+    out: TakeshibaNpcCollisionOut,
+  ) => boolean;
   readonly setNightFactor: (factor: number) => void;
   readonly dispose: () => void;
 }
@@ -22,8 +38,10 @@ export interface TakeshibaBaysideLifeHandle {
 interface TouristAgentRuntime {
   readonly spec: TakeshibaTouristRouteSpec;
   readonly wrapper: THREE.Group;
+  clonedModel: THREE.Object3D | null;
   modelAttached: boolean;
   attachedTemplateId: string | null;
+  poseNormalizedWithIdle: boolean;
   mixer: THREE.AnimationMixer | null;
   idleClip: THREE.AnimationClip | null;
   walkClip: THREE.AnimationClip | null;
@@ -38,6 +56,26 @@ interface TouristAgentRuntime {
   pauseRemainingSec: number;
 }
 
+interface StaffAgentRuntime {
+  readonly spec: TakeshibaStaffSpec;
+  readonly wrapper: THREE.Group;
+  clonedModel: THREE.Object3D | null;
+  modelAttached: boolean;
+  attachedTemplateId: string | null;
+  poseNormalizedWithIdle: boolean;
+  mixer: THREE.AnimationMixer | null;
+  idleClip: THREE.AnimationClip | null;
+  idleAction: THREE.AnimationAction | null;
+  headBone: THREE.Object3D | null;
+  headRestQuat: THREE.Quaternion;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  wasPlayerNear: boolean;
+  nodTimerSec: number;
+}
+
 interface SeagullRuntime {
   readonly orbitIndex: number;
   angle: number;
@@ -49,8 +87,20 @@ interface SeagullRuntime {
 
 const SEAGULL_SHADER_KEY = 'takeshiba-seagull-v1';
 
+/** FIX-BAYSIDE-QUALITY1: 竹芝全 NPC の水平押し出し衝突半径 (m) */
+const TAKESHIBA_NPC_COLLISION_RADIUS = 0.44;
+const TOURIST_PLAYER_YIELD_DIST = 1.22;
+const TOURIST_PLAYER_CLOSE_STOP_DIST = 0.94;
+const STAFF_MAX_TURN_FROM_DEFAULT_RAD = 0.92;
+const STAFF_GREET_NOD_DURATION_SEC = 1.05;
+
 // ゼロアロケーション再利用スクラッチ
 const _instDummy = new THREE.Object3D();
+const _measureBox = new THREE.Box3();
+const _measureVecA = new THREE.Vector3();
+const _measureVecB = new THREE.Vector3();
+const _greetPitchQuat = new THREE.Quaternion();
+const _greetPitchAxis = new THREE.Vector3(1, 0, 0);
 
 function normalizeAngle(rad: number): number {
   let a = rad;
@@ -59,10 +109,126 @@ function normalizeAngle(rad: number): number {
   return a;
 }
 
-function moveAngleToward(current: number, target: number, maxStep: number): number {
+function moveAngleToward(
+  current: number,
+  target: number,
+  maxStep: number,
+): number {
   const diff = normalizeAngle(target - current);
   if (Math.abs(diff) <= maxStep) return normalizeAngle(target);
   return normalizeAngle(current + Math.sign(diff) * maxStep);
+}
+
+/**
+ * FIX-BAYSIDE-QUALITY1:
+ * クローン済み Mixamo 人物モデルに対して実測 Box3（および SkinnedMesh 異常値時の骨格/ジオメトリ安全フォールバック）
+ * から目標身長へ厳密に正規化し、足裏 minY を正確に y = 0 へ接地させる。
+ * - 元の街のプレイヤー表示身長 1.70m を基準に、竹芝の全観光客・店員を自然な等身大比率へ統一する。
+ */
+function normalizeTakeshibaCharacterScaleAndGround(
+  cloned: THREE.Object3D,
+  template: LoadedPedestrianTemplate,
+  targetHeightMeters: number,
+): void {
+  cloned.scale.set(1, 1, 1);
+  cloned.position.set(0, 0, 0);
+  cloned.rotation.set(0, 0, 0);
+  cloned.updateMatrixWorld(true);
+
+  let geomMinY = Infinity;
+  let geomMaxY = -Infinity;
+  cloned.traverse((node) => {
+    if (node instanceof THREE.SkinnedMesh && node.skeleton) {
+      node.skeleton.update();
+    }
+    if (node instanceof THREE.Mesh && node.geometry) {
+      if (!node.geometry.boundingBox) {
+        node.geometry.computeBoundingBox();
+      }
+      const bb = node.geometry.boundingBox;
+      if (bb) {
+        if (bb.min.y < geomMinY) geomMinY = bb.min.y;
+        if (bb.max.y > geomMaxY) geomMaxY = bb.max.y;
+      }
+    }
+  });
+
+  // 1) 実測 Box3 高さを最優先で検証（SkinnedMesh ワールド変換済み AABB）
+  _measureBox.setFromObject(cloned);
+  const boxHeight = _measureBox.max.y - _measureBox.min.y;
+  const boxValid =
+    Number.isFinite(boxHeight) &&
+    boxHeight >= 0.7 &&
+    boxHeight <= 3.2 &&
+    Number.isFinite(_measureBox.min.y) &&
+    Math.abs(_measureBox.min.y) < 1.5;
+
+  // 2) Armature.scale=0.01 等の影響で Box3 がメートル範囲外となった場合は骨格/ジオメトリ実測へ安全フォールバック
+  const geomHeight =
+    Number.isFinite(geomMinY) && Number.isFinite(geomMaxY)
+      ? geomMaxY - geomMinY
+      : 0;
+  let measuredHeight: number;
+  let measuredMinY: number;
+
+  if (boxValid) {
+    measuredHeight = boxHeight;
+    measuredMinY = _measureBox.min.y;
+  } else if (geomHeight >= 0.7 && geomHeight <= 3.2) {
+    measuredHeight = geomHeight;
+    measuredMinY = geomMinY;
+  } else {
+    const bones = createNormalizedBoneLookup(cloned);
+    const headTop = bones.find('HeadTop_End') ?? bones.find('Head');
+    const footBone =
+      bones.find('LeftToe_End') ??
+      bones.find('LeftFoot') ??
+      bones.find('RightFoot');
+    let boneHeight = 0;
+    let boneMinY = 0;
+    if (headTop && footBone) {
+      headTop.getWorldPosition(_measureVecA);
+      footBone.getWorldPosition(_measureVecB);
+      const rawDiff = _measureVecA.y - _measureVecB.y;
+      if (Number.isFinite(rawDiff) && rawDiff >= 0.7 && rawDiff <= 3.2) {
+        boneHeight = rawDiff;
+        boneMinY = Math.min(0, _measureVecB.y);
+      }
+    }
+    if (boneHeight >= 0.7) {
+      measuredHeight = boneHeight;
+      measuredMinY = boneMinY;
+    } else {
+      measuredHeight = Math.max(0.7, template.rawHeight);
+      measuredMinY = template.rawMinY;
+    }
+  }
+
+  const rawScale = targetHeightMeters / Math.max(0.5, measuredHeight);
+  const clampedScale = Math.max(0.55, Math.min(1.55, rawScale));
+  cloned.scale.setScalar(clampedScale);
+  cloned.updateMatrixWorld(true);
+  cloned.traverse((node) => {
+    if (node instanceof THREE.SkinnedMesh && node.skeleton) {
+      node.skeleton.update();
+    }
+  });
+
+  // スケール適用後の実測 Box3 minY で足裏を厳密に y = 0 へ接地補正
+  _measureBox.setFromObject(cloned);
+  const scaledBoxH = _measureBox.max.y - _measureBox.min.y;
+  const scaledBoxValid =
+    Number.isFinite(scaledBoxH) &&
+    scaledBoxH >= 0.7 &&
+    scaledBoxH <= 3.2 &&
+    Number.isFinite(_measureBox.min.y) &&
+    Math.abs(_measureBox.min.y) < 1.2;
+
+  const groundOffsetY = scaledBoxValid
+    ? -_measureBox.min.y
+    : -measuredMinY * clampedScale;
+  cloned.position.set(0, groundOffsetY, 0);
+  cloned.updateMatrixWorld(true);
 }
 
 function createNpcFootAoTexture(): THREE.CanvasTexture {
@@ -195,8 +361,10 @@ function createSeagullGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * PHASE 6-BAYSIDE1: 竹芝エリア専用の観光客 NPC 10 名（既存 Mixamo 市民テンプレート共有再利用・追加GLB 0）
- * ＆ 上空旋回カモメ 8 羽（1 DC InstancedMesh・GPU 羽ばたき）。
+ * PHASE 6-BAYSIDE1 / FIX-BAYSIDE-QUALITY1:
+ * 竹芝エリア専用の観光客 NPC 10 名 ＋ 売り場店員・係員 NPC 4 名
+ * （既存 Mixamo 市民テンプレート共有再利用・追加 GLB 0・厳密 Box3 等身大正規化・滑らか水平衝突判定）
+ * ＆ 上空旋回カモメ 12 羽（1 DC InstancedMesh・GPU 羽ばたき）。
  * 竹芝滞在時のみ update() が呼ばれるため、元の街滞在中の CPU / GPU コストは完全 0。
  */
 export function createTakeshibaBaysideLife(
@@ -230,8 +398,10 @@ export function createTakeshibaBaysideLife(
     agents.push({
       spec,
       wrapper,
+      clonedModel: null,
       modelAttached: false,
       attachedTemplateId: null,
+      poseNormalizedWithIdle: false,
       mixer: null,
       idleClip: null,
       walkClip: null,
@@ -247,7 +417,43 @@ export function createTakeshibaBaysideLife(
     });
   }
 
-  // 全観光客共有の足元接地影 AO（1 DC InstancedMesh）
+  // =========================================================================
+  // 1-B. FIX-BAYSIDE-QUALITY1: 各売り場の店員・係員 NPC 4 名（きっぷうりば・マーケット・カフェ・屋台）
+  // =========================================================================
+  const staffAgents: StaffAgentRuntime[] = [];
+  for (let i = 0; i < TAKESHIBA_STAFF_SPECS.length; i += 1) {
+    const spec = TAKESHIBA_STAFF_SPECS[i];
+    const startY = sampleTakeshibaGroundY(spec.x, spec.z) + spec.floorOffsetY;
+
+    const wrapper = new THREE.Group();
+    wrapper.name = `TakeshibaStaff_${spec.id}`;
+    wrapper.position.set(spec.x, startY, spec.z);
+    wrapper.rotation.y = spec.defaultYaw;
+    group.add(wrapper);
+
+    staffAgents.push({
+      spec,
+      wrapper,
+      clonedModel: null,
+      modelAttached: false,
+      attachedTemplateId: null,
+      poseNormalizedWithIdle: false,
+      mixer: null,
+      idleClip: null,
+      idleAction: null,
+      headBone: null,
+      headRestQuat: new THREE.Quaternion(),
+      x: spec.x,
+      y: startY,
+      z: spec.z,
+      yaw: spec.defaultYaw,
+      wasPlayerNear: false,
+      nodTimerSec: 0,
+    });
+  }
+
+  // 全観光客＆屋外店員共有の足元接地影 AO（1 DC InstancedMesh）
+  const maxFootAoCount = agents.length + staffAgents.length;
   const footAoTex = createNpcFootAoTexture();
   ownedTexs.push(footAoTex);
   const footAoGeo = new THREE.PlaneGeometry(0.88, 0.88);
@@ -266,12 +472,24 @@ export function createTakeshibaBaysideLife(
   const footAoInst = new THREE.InstancedMesh<
     THREE.BufferGeometry,
     THREE.MeshBasicMaterial
-  >(footAoGeo, footAoMat, agents.length);
+  >(footAoGeo, footAoMat, maxFootAoCount);
   footAoInst.name = 'TakeshibaNpcFootAo';
   footAoInst.castShadow = false;
   footAoInst.receiveShadow = false;
   footAoInst.frustumCulled = false;
   group.add(footAoInst);
+
+  const prepareClonedNpcMeshes = (cloned: THREE.Object3D): void => {
+    cloned.traverse((node) => {
+      if (node instanceof THREE.SkinnedMesh) {
+        node.frustumCulled = false;
+      }
+      if (node instanceof THREE.Mesh) {
+        node.castShadow = false;
+        node.receiveShadow = true;
+      }
+    });
+  };
 
   const syncAgentClips = (
     agent: TouristAgentRuntime,
@@ -306,48 +524,132 @@ export function createTakeshibaBaysideLife(
       agent.walkAction.setEffectiveWeight(1);
     }
     agent.mixer.update(0);
+
+    // Idle リターゲット完了時に 1 回だけ実ポーズ基準の身長・足元接地を再確定
+    if (nextIdle && !agent.poseNormalizedWithIdle && agent.clonedModel) {
+      normalizeTakeshibaCharacterScaleAndGround(
+        agent.clonedModel,
+        tpl,
+        agent.spec.targetHeightMeters,
+      );
+      agent.poseNormalizedWithIdle = true;
+    }
+  };
+
+  const syncStaffClips = (
+    staff: StaffAgentRuntime,
+    tpl: LoadedPedestrianTemplate,
+    staffIndex: number,
+  ): void => {
+    if (!staff.mixer) return;
+    const nextIdle = tpl.retargetedClips.idle;
+    if (nextIdle && nextIdle !== staff.idleClip) {
+      staff.idleAction?.stop();
+      staff.idleClip = nextIdle;
+      staff.idleAction = staff.mixer.clipAction(nextIdle);
+      staff.idleAction.setLoop(THREE.LoopRepeat, Infinity);
+      staff.idleAction.enabled = true;
+      staff.idleAction.time = (staffIndex * 0.9) % Math.max(0.5, nextIdle.duration);
+      staff.idleAction.play();
+      staff.idleAction.setEffectiveWeight(1);
+      staff.mixer.update(0);
+    }
+    if (nextIdle && !staff.poseNormalizedWithIdle && staff.clonedModel) {
+      normalizeTakeshibaCharacterScaleAndGround(
+        staff.clonedModel,
+        tpl,
+        staff.spec.targetHeightMeters,
+      );
+      staff.poseNormalizedWithIdle = true;
+    }
   };
 
   const attachTemplate = (
     modelId: string,
     template: LoadedPedestrianTemplate,
   ): void => {
+    // 1) 観光客 NPC 10 名
     for (let i = 0; i < agents.length; i += 1) {
       const ag = agents[i];
       const exactMatch = ag.spec.preferredModelId === modelId;
-      if (!exactMatch && ag.modelAttached) continue;
+      if (!exactMatch) continue;
       if (ag.modelAttached && ag.attachedTemplateId === template.spec.id) {
         syncAgentClips(ag, template);
         continue;
       }
-      if (!exactMatch) continue;
 
-      // 既存ロード済み Mixamo テンプレートを軽量クローン（ジオメトリ・テクスチャ 100% 共有）
+      if (ag.clonedModel) {
+        ag.mixer?.stopAllAction();
+        ag.wrapper.remove(ag.clonedModel);
+        ag.clonedModel = null;
+        ag.idleClip = null;
+        ag.walkClip = null;
+        ag.idleAction = null;
+        ag.walkAction = null;
+      }
+
       const cloned = SkeletonUtils.clone(template.scene);
-      const childScale = ag.spec.isChild ? 0.72 : 1.0;
-      const finalScale = template.baseScaleFactor * childScale;
-      cloned.scale.setScalar(finalScale);
-      cloned.position.set(0, template.baseMinYOffset * childScale, 0);
-      cloned.traverse((node) => {
-        if (node instanceof THREE.SkinnedMesh) {
-          node.frustumCulled = false;
-        }
-        if (node instanceof THREE.Mesh) {
-          node.castShadow = false;
-          node.receiveShadow = true;
-        }
-      });
+      prepareClonedNpcMeshes(cloned);
+      normalizeTakeshibaCharacterScaleAndGround(
+        cloned,
+        template,
+        ag.spec.targetHeightMeters,
+      );
 
       ag.wrapper.add(cloned);
+      ag.clonedModel = cloned;
       ag.mixer = new THREE.AnimationMixer(cloned);
       ag.modelAttached = true;
       ag.attachedTemplateId = template.spec.id;
+      ag.poseNormalizedWithIdle = false;
       syncAgentClips(ag, template);
+    }
+
+    // 2) 各売り場の店員・係員 NPC 4 名
+    for (let i = 0; i < staffAgents.length; i += 1) {
+      const st = staffAgents[i];
+      const exactMatch = st.spec.preferredModelId === modelId;
+      if (!exactMatch) continue;
+      if (st.modelAttached && st.attachedTemplateId === template.spec.id) {
+        syncStaffClips(st, template, i);
+        continue;
+      }
+
+      if (st.clonedModel) {
+        st.mixer?.stopAllAction();
+        st.wrapper.remove(st.clonedModel);
+        st.clonedModel = null;
+        st.idleClip = null;
+        st.idleAction = null;
+      }
+
+      const cloned = SkeletonUtils.clone(template.scene);
+      prepareClonedNpcMeshes(cloned);
+      normalizeTakeshibaCharacterScaleAndGround(
+        cloned,
+        template,
+        st.spec.targetHeightMeters,
+      );
+
+      const bones = createNormalizedBoneLookup(cloned);
+      const headBone = bones.find('Head') ?? bones.find('Neck');
+      st.headBone = headBone;
+      if (headBone) {
+        st.headRestQuat.copy(headBone.quaternion);
+      }
+
+      st.wrapper.add(cloned);
+      st.clonedModel = cloned;
+      st.mixer = new THREE.AnimationMixer(cloned);
+      st.modelAttached = true;
+      st.attachedTemplateId = template.spec.id;
+      st.poseNormalizedWithIdle = false;
+      syncStaffClips(st, template, i);
     }
   };
 
   // =========================================================================
-  // 2. 上空を旋回するカモメ 8 羽（1 DC InstancedMesh + GPU 羽ばたきシェーダ）
+  // 2. 上空を旋回するカモメ 12 羽（1 DC InstancedMesh + GPU 羽ばたきシェーダ）
   // =========================================================================
   const gullCount = TAKESHIBA_SEAGULL_ORBITS.length;
   const gullGeo = createSeagullGeometry();
@@ -420,11 +722,88 @@ if (aPartKind > 1.5) {
 
   let elapsedSec = 0;
 
-  const update = (dt: number): void => {
+  /**
+   * FIX-BAYSIDE-QUALITY1:
+   * 竹芝の全アクティブ NPC（移動中の観光客 10 名＋屋外店員）との滑らかな円形水平押し出し衝突解決。
+   * ゼロアロケーション・2 パス解決・中心重複時の決定論的退避ベクトルによりすり抜けとスタックを両防止。
+   */
+  const resolveNpcCollision = (
+    px: number,
+    py: number,
+    pz: number,
+    playerRadius: number,
+    out: TakeshibaNpcCollisionOut,
+  ): boolean => {
+    out.x = px;
+    out.z = pz;
+    out.collided = false;
+
+    const minDist = playerRadius + TAKESHIBA_NPC_COLLISION_RADIUS;
+    const minDistSq = minDist * minDist;
+
+    for (let pass = 0; pass < 2; pass += 1) {
+      let passHit = false;
+
+      for (let i = 0; i < agents.length; i += 1) {
+        const ag = agents[i];
+        if (!ag.modelAttached) continue;
+        if (Math.abs(py - ag.y) > 1.75) continue;
+        const dx = out.x - ag.x;
+        const dz = out.z - ag.z;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < minDistSq) {
+          if (distSq > 1e-6) {
+            const dist = Math.sqrt(distSq);
+            out.x = ag.x + (dx / dist) * minDist;
+            out.z = ag.z + (dz / dist) * minDist;
+          } else {
+            // 万一完全一致しても NaN / スタックせず NPC の側面方向へ押し出す
+            out.x = ag.x + Math.cos(ag.yaw) * minDist;
+            out.z = ag.z - Math.sin(ag.yaw) * minDist;
+          }
+          out.collided = true;
+          passHit = true;
+        }
+      }
+
+      for (let i = 0; i < staffAgents.length; i += 1) {
+        const st = staffAgents[i];
+        if (!st.modelAttached || !st.spec.enableDirectCollision) continue;
+        if (Math.abs(py - st.y) > 1.75) continue;
+        const dx = out.x - st.x;
+        const dz = out.z - st.z;
+        const distSq = dx * dx + dz * dz;
+        if (distSq < minDistSq) {
+          if (distSq > 1e-6) {
+            const dist = Math.sqrt(distSq);
+            out.x = st.x + (dx / dist) * minDist;
+            out.z = st.z + (dz / dist) * minDist;
+          } else {
+            out.x = st.x + Math.sin(st.yaw) * minDist;
+            out.z = st.z + Math.cos(st.yaw) * minDist;
+          }
+          out.collided = true;
+          passHit = true;
+        }
+      }
+
+      if (!passHit) break;
+    }
+
+    return out.collided;
+  };
+
+  const update = (dt: number, playerX?: number, playerZ?: number): void => {
     const safeDt = Math.min(0.05, Math.max(0, dt));
     elapsedSec += safeDt;
 
-    // 1. 観光客 NPC の散策・立ち止まり・向き・モーション更新
+    const hasPlayer =
+      playerX !== undefined &&
+      playerZ !== undefined &&
+      Number.isFinite(playerX) &&
+      Number.isFinite(playerZ);
+
+    // 1. 観光客 NPC の散策・プレイヤー譲り一時停止・立ち止まり・向き・モーション更新
     let visibleAoCount = 0;
     for (let i = 0; i < agents.length; i += 1) {
       const ag = agents[i];
@@ -450,12 +829,35 @@ if (aPartKind > 1.5) {
           ag.pauseRemainingSec = ag.spec.pauseSec;
           ag.isWalking = false;
         } else {
-          const step = Math.min(dist, ag.spec.speed * safeDt);
-          ag.x += (dx / dist) * step;
-          ag.z += (dz / dist) * step;
-          const moveYaw = Math.atan2(dx, dz);
-          ag.yaw = moveAngleToward(ag.yaw, moveYaw, 4.2 * safeDt);
-          ag.isWalking = true;
+          const dirX = dx / dist;
+          const dirZ = dz / dist;
+
+          // プレイヤーが進路上にいる場合は踏みつけ・挟み込みを防ぐため一時停止して譲る
+          let yieldToPlayer = false;
+          if (hasPlayer) {
+            const pdx = playerX - ag.x;
+            const pdz = playerZ - ag.z;
+            const pDist = Math.hypot(pdx, pdz);
+            if (pDist < TOURIST_PLAYER_CLOSE_STOP_DIST) {
+              yieldToPlayer = true;
+            } else if (pDist < TOURIST_PLAYER_YIELD_DIST && pDist > 1e-4) {
+              const fwdDot = (pdx * dirX + pdz * dirZ) / pDist;
+              if (fwdDot > 0.25) {
+                yieldToPlayer = true;
+              }
+            }
+          }
+
+          if (yieldToPlayer) {
+            ag.isWalking = false;
+          } else {
+            const step = Math.min(dist, ag.spec.speed * safeDt);
+            ag.x += dirX * step;
+            ag.z += dirZ * step;
+            const moveYaw = Math.atan2(dx, dz);
+            ag.yaw = moveAngleToward(ag.yaw, moveYaw, 4.2 * safeDt);
+            ag.isWalking = true;
+          }
         }
       }
 
@@ -467,16 +869,17 @@ if (aPartKind > 1.5) {
         if (ag.idleAction && ag.walkAction) {
           const targetWalkW = ag.isWalking ? 1 : 0;
           const curWalkW = ag.walkAction.getEffectiveWeight();
-          const nextWalkW = curWalkW + (targetWalkW - curWalkW) * Math.min(1, safeDt * 7.5);
+          const nextWalkW =
+            curWalkW + (targetWalkW - curWalkW) * Math.min(1, safeDt * 7.5);
           ag.walkAction.setEffectiveWeight(nextWalkW);
           ag.idleAction.setEffectiveWeight(1 - nextWalkW);
-          ag.walkAction.setEffectiveTimeScale(ag.spec.isChild ? 1.18 : 0.96);
+          ag.walkAction.setEffectiveTimeScale(ag.spec.isChild ? 1.08 : 0.96);
         }
         ag.mixer.update(safeDt);
       }
 
       if (ag.modelAttached) {
-        const aoScale = ag.spec.isChild ? 0.74 : 1.0;
+        const aoScale = ag.spec.isChild ? 0.88 : 1.0;
         _instDummy.position.set(ag.x, ag.y + 0.018, ag.z);
         _instDummy.rotation.set(0, 0, 0);
         _instDummy.scale.set(aoScale, 1, aoScale);
@@ -485,6 +888,73 @@ if (aPartKind > 1.5) {
         visibleAoCount += 1;
       }
     }
+
+    // 1-B. FIX-BAYSIDE-QUALITY1: 売り場店員・係員 NPC 4 名の Idle＆接近挨拶演出
+    for (let i = 0; i < staffAgents.length; i += 1) {
+      const st = staffAgents[i];
+      let targetYaw = st.spec.defaultYaw;
+      let isNearFront = false;
+
+      if (hasPlayer) {
+        const pdx = playerX - st.x;
+        const pdz = playerZ - st.z;
+        const pDist = Math.hypot(pdx, pdz);
+        if (pDist < st.spec.greetRangeMeters && pDist > 0.05) {
+          const toPlayerYaw = Math.atan2(pdx, pdz);
+          const relYaw = normalizeAngle(toPlayerYaw - st.spec.defaultYaw);
+          if (Math.abs(relYaw) < 1.75) {
+            isNearFront = true;
+            const clampedRel = Math.max(
+              -STAFF_MAX_TURN_FROM_DEFAULT_RAD,
+              Math.min(STAFF_MAX_TURN_FROM_DEFAULT_RAD, relYaw),
+            );
+            targetYaw = normalizeAngle(st.spec.defaultYaw + clampedRel);
+          }
+        }
+      }
+
+      if (isNearFront && !st.wasPlayerNear && st.nodTimerSec <= 0) {
+        st.nodTimerSec = STAFF_GREET_NOD_DURATION_SEC;
+      }
+      st.wasPlayerNear = isNearFront;
+      const prevNodTimer = st.nodTimerSec;
+      if (st.nodTimerSec > 0) {
+        st.nodTimerSec = Math.max(0, st.nodTimerSec - safeDt);
+      }
+
+      st.yaw = moveAngleToward(st.yaw, targetYaw, 3.2 * safeDt);
+      st.wrapper.rotation.y = st.yaw;
+
+      if (st.mixer) {
+        st.mixer.update(safeDt);
+      }
+
+      // プレイヤー接近時のさりげない会釈演出（Mixer 更新後に 1 フレーム分の角度を適用し累積なし）
+      if (st.headBone && st.nodTimerSec > 0) {
+        const nodProgress =
+          1.0 - st.nodTimerSec / STAFF_GREET_NOD_DURATION_SEC;
+        const nodPitch = Math.sin(nodProgress * Math.PI) * 0.2;
+        if (!st.idleAction) {
+          st.headBone.quaternion.copy(st.headRestQuat);
+        }
+        _greetPitchQuat.setFromAxisAngle(_greetPitchAxis, nodPitch);
+        st.headBone.quaternion.multiply(_greetPitchQuat);
+        st.wrapper.updateMatrixWorld(true);
+      } else if (st.headBone && prevNodTimer > 0 && !st.idleAction) {
+        st.headBone.quaternion.copy(st.headRestQuat);
+        st.wrapper.updateMatrixWorld(true);
+      }
+
+      if (st.modelAttached && st.spec.showFootAo) {
+        _instDummy.position.set(st.x, st.y + 0.018, st.z);
+        _instDummy.rotation.set(0, 0, 0);
+        _instDummy.scale.set(1, 1, 1);
+        _instDummy.updateMatrix();
+        footAoInst.setMatrixAt(visibleAoCount, _instDummy.matrix);
+        visibleAoCount += 1;
+      }
+    }
+
     footAoInst.count = visibleAoCount;
     footAoInst.visible = visibleAoCount > 0;
     if (visibleAoCount > 0) {
@@ -515,7 +985,9 @@ if (aPartKind > 1.5) {
       // 旋回中に羽ばたきと優雅な滑空を交互に繰り返す
       const glideWave = Math.sin(elapsedSec * 0.6 + orb.phase * 2.1);
       const flapAngle =
-        glideWave > -0.15 ? Math.sin(g.flapCycle) * 0.56 : 0.08 * Math.sin(g.flapCycle * 0.35);
+        glideWave > -0.15
+          ? Math.sin(g.flapCycle) * 0.56
+          : 0.08 * Math.sin(g.flapCycle * 0.35);
       gullFlapAttr.setX(i, flapAngle);
 
       _instDummy.position.set(gx, gy, gz);
@@ -539,10 +1011,14 @@ if (aPartKind > 1.5) {
     group,
     attachTemplate,
     update,
+    resolveNpcCollision,
     setNightFactor,
     dispose: () => {
       for (let i = 0; i < agents.length; i += 1) {
         agents[i].mixer?.stopAllAction();
+      }
+      for (let i = 0; i < staffAgents.length; i += 1) {
+        staffAgents[i].mixer?.stopAllAction();
       }
       for (let i = 0; i < ownedGeos.length; i += 1) ownedGeos[i].dispose();
       for (let i = 0; i < ownedMats.length; i += 1) ownedMats[i].dispose();

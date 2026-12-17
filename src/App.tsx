@@ -1040,41 +1040,6 @@ export function App() {
       {showNormalHud && (
         <>
       <DebugHud status={status} />
-      {/* 6-TRAIN1b / 6-BAYSIDE2: エリア＆きっぷ・ゆうらんせんチケット所持 HUD */}
-      {(status.trainTransit.activeArea === 'takeshiba' ||
-        status.trainTransit.toTakeshibaTickets > 0 ||
-        status.trainTransit.toCityTickets > 0 ||
-        status.baysideCruise.tickets > 0) && (
-        <div className="train-area-badge" role="status" aria-live="polite">
-          {status.trainTransit.activeArea === 'takeshiba' && (
-            <span>🌊 たけしば エリア</span>
-          )}
-          {status.trainTransit.toTakeshibaTickets > 0 && (
-            <span className="train-area-ticket-pill">
-              🎫 たけしば いき
-              {status.trainTransit.toTakeshibaTickets > 1
-                ? ` ×${status.trainTransit.toTakeshibaTickets}`
-                : ''}
-            </span>
-          )}
-          {status.trainTransit.toCityTickets > 0 && (
-            <span className="train-area-ticket-pill is-return">
-              🎫 もとのまち いき
-              {status.trainTransit.toCityTickets > 1
-                ? ` ×${status.trainTransit.toCityTickets}`
-                : ''}
-            </span>
-          )}
-          {status.baysideCruise.tickets > 0 && (
-            <span className="train-area-ticket-pill is-cruise">
-              ⚓ ゆうらんせん チケット
-              {status.baysideCruise.tickets > 1
-                ? ` ×${status.baysideCruise.tickets}`
-                : ''}
-            </span>
-          )}
-        </div>
-      )}
       {/* 6-TRAIN1a: 切符購入・乗車案内トースト */}
       {status.trainTransit.toastMessage && (
         <div
@@ -1434,6 +1399,42 @@ export function App() {
             {streetLife.discoveredSpotCount}/{streetLife.totalSpotCount}
           </span>
         </div>
+
+        {/* 6-TRAIN1b / 6-BAYSIDE2 / FIX-BAYSIDE-QUALITY1: エリア＆きっぷ・ゆうらんせんチケット所持 HUD（gameplay-top-hud 内フレックス配置で重なり完全解消） */}
+        {(status.trainTransit.activeArea === 'takeshiba' ||
+          status.trainTransit.toTakeshibaTickets > 0 ||
+          status.trainTransit.toCityTickets > 0 ||
+          status.baysideCruise.tickets > 0) && (
+          <div className="train-area-badge" role="status" aria-live="polite">
+            {status.trainTransit.activeArea === 'takeshiba' && (
+              <span className="train-area-label">🌊 たけしば エリア</span>
+            )}
+            {status.trainTransit.toTakeshibaTickets > 0 && (
+              <span className="train-area-ticket-pill">
+                🎫 たけしば いき
+                {status.trainTransit.toTakeshibaTickets > 1
+                  ? ` ×${status.trainTransit.toTakeshibaTickets}`
+                  : ''}
+              </span>
+            )}
+            {status.trainTransit.toCityTickets > 0 && (
+              <span className="train-area-ticket-pill is-return">
+                🎫 もとのまち いき
+                {status.trainTransit.toCityTickets > 1
+                  ? ` ×${status.trainTransit.toCityTickets}`
+                  : ''}
+              </span>
+            )}
+            {status.baysideCruise.tickets > 0 && (
+              <span className="train-area-ticket-pill is-cruise">
+                ⚓ ゆうらんせん チケット
+                {status.baysideCruise.tickets > 1
+                  ? ` ×${status.baysideCruise.tickets}`
+                  : ''}
+              </span>
+            )}
+          </div>
+        )}
 
         {activeBoostRemainingSec > 0 && (
           <div
@@ -2435,7 +2436,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-BAYSIDE2
+        BUILD: FIX-BAYSIDE-QUALITY1
       </div>
     </div>
   );
