@@ -2262,7 +2262,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: FIX-STATION-LIGHTING
+        BUILD: PHASE 6-BAYSIDE1
       </div>
     </div>
   );

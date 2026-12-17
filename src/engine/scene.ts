@@ -1475,7 +1475,7 @@ export function startGameEngine(
   );
   cityTrainStation.setNightFactor(timeOfDayController.getNightFactor());
 
-  // 竹芝エリアは起動時には takeshiba_district_lite.glb を一切読み込まず、初回乗車時に遅延ロードする
+  // PHASE 6-BAYSIDE1: 竹芝ベイサイドエリア（旧 PLATEAU GLB 撤去済・初回乗車時に軽量プロシージャル遅延構築）
   takeshibaArea = createTakeshibaAreaController(scene, maxAnisotropy, {
     sharedPbr,
   });
@@ -1869,6 +1869,19 @@ export function startGameEngine(
       japaneseLandmarks.attachKonbiniNorthClerkTemplate(clerkTemplate);
     },
   );
+  // PHASE 6-BAYSIDE1: 既存ロード済み Mixamo 市民モデルを竹芝エリア観光客 NPC へ共有再利用（追加GLB/テクスチャ0）
+  for (const baysideModelId of [
+    'claire',
+    'ch09',
+    'ch29',
+    'ch01',
+    'talking_phone',
+    'ch42',
+  ]) {
+    pedestrianManager.onCitizenTemplateReady(baysideModelId, (tpl) => {
+      takeshibaArea?.attachCitizenTemplate(baysideModelId, tpl);
+    });
+  }
 
   // 5-F2: 散歩する犬3匹（dog_opt.glb 共有・GPU プロシージャル骨格）＆ 空の鳥16羽＋公園/駅前ハト12羽（各1DC）
   dogSystem = new DogSystem(scene, collisionWorld, maxAnisotropy);
@@ -2844,6 +2857,8 @@ export function startGameEngine(
           false,
         );
       }
+      // PHASE 6-BAYSIDE1: 竹芝滞在時のみ観覧車・波・遊覧船・灯台・観光客NPC・カモメを更新（元の街滞在中は完全停止）
+      takeshibaArea?.updateArea(dt);
       const canTrainInteractTakeshiba =
         controlMode === 'foot' && playerController !== null && !isHomeUiBlocking;
       const takeshibaStationRuntime = takeshibaArea?.updateStation(

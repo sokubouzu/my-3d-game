@@ -138,8 +138,7 @@ export const INITIAL_TRAIN_TRANSIT_STATUS: TrainTransitStatusSnapshot = {
 /**
  * PHASE 6-TRAIN1b: 駅券売機・自動改札・動く電車乗車・車内ビュー＆往復トランジション制御システム。
  * - 毎フレーム update() はゼロアロケーション。
- * - `takeshiba_district_lite.glb` の初回遅延ロードは発車〜車内ビューの裏で非同期完了させ、
- *   未完了の場合のみ到着前フェードで安全待機してからエリア切替を実行する。
+ * - 初回竹芝乗車時に軽量プロシージャル竹芝ベイサイドエリアを裏で初期化完了させてからエリア切替を実行する。
  */
 export class TrainTransitSystem {
   private activeArea: WorldAreaId = 'city';

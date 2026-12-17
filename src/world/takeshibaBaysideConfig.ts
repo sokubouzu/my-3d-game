@@ -1,0 +1,663 @@
+/**
+ * PHASE 6-BAYSIDE1: 竹芝ベイサイドエリアの単一ソース配置・レイアウト・コライダー定数。
+ * - Three.js や他モジュールに一切依存しない純粋 TypeScript リーフモジュール（循環参照・TDZ 完全ゼロ）。
+ * - 3D 建築・InstancedMesh 街具・当たり判定 OBB・観光客 NPC・ミニマップ・全体マップのすべてが
+ *   このファイルの座標定義を参照するため、見た目と当たり判定・マップ表示が 0mm で完全一致する。
+ */
+
+export const TAKESHIBA_ROOT_NAME = 'TakeshibaDistrictRoot';
+
+/** 竹芝駅（TAKESHIBA_TRAIN_STATION_SPEC.baseGroundY = 0.06）と厳密一致する基準地盤高さ (m) */
+export const TAKESHIBA_BASE_GROUND_Y = 0.06;
+export const TAKESHIBA_PROMENADE_Y = 0.068;
+export const TAKESHIBA_BOARDWALK_Y = 0.076;
+export const TAKESHIBA_PIER_Y = 0.082;
+export const TAKESHIBA_WATER_Y = -1.35;
+
+export interface TakeshibaRect2D {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+export const TAKESHIBA_WORLD_BOUNDS: TakeshibaRect2D = {
+  minX: -74.5,
+  maxX: 73.5,
+  minZ: -64.0,
+  maxZ: 89.5,
+};
+
+/** 陸地舗装ベース（幅 150m × 奥行 134m） */
+export const TAKESHIBA_LAND_RECT: TakeshibaRect2D = {
+  minX: -75.0,
+  maxX: 74.0,
+  minZ: -44.0,
+  maxZ: 90.0,
+};
+
+/** ウッドデッキ・海辺プロムナード帯（北岸・東岸） */
+export const TAKESHIBA_BOARDWALK_RECTS: readonly TakeshibaRect2D[] = [
+  // 北側ベイサイドウッドデッキ（幅 148m × 奥行 22m）
+  { minX: -74.0, maxX: 74.0, minZ: -44.0, maxZ: -22.0 },
+  // 東側海辺プロムナード（幅 14m × 奥行 81m）
+  { minX: 60.0, maxX: 74.0, minZ: -22.0, maxZ: 59.0 },
+];
+
+/** 海へ突き出す船着き場・木製桟橋（幅 22m × 奥行 20m） */
+export const TAKESHIBA_PIER_RECT: TakeshibaRect2D = {
+  minX: -18.0,
+  maxX: 4.0,
+  minZ: -64.0,
+  maxZ: -44.0,
+};
+
+/** 竹芝駅正面から桟橋へ直通する中央メインストリート舗装 */
+export const TAKESHIBA_MAIN_BOULEVARD_RECT: TakeshibaRect2D = {
+  minX: -20.0,
+  maxX: 6.0,
+  minZ: -22.0,
+  maxZ: 58.0,
+};
+
+/** 駅前ウェルカム広場 */
+export const TAKESHIBA_STATION_PLAZA_RECT: TakeshibaRect2D = {
+  minX: -36.0,
+  maxX: 36.0,
+  minZ: 44.0,
+  maxZ: 59.0,
+};
+
+/** 海辺の緑地帯・芝生パークポケット（ミニマップ・3D 両方で同期） */
+export const TAKESHIBA_GREEN_PATCHES: readonly TakeshibaRect2D[] = [
+  { minX: -72.0, maxX: -63.0, minZ: -18.0, maxZ: 46.0 },
+  { minX: 25.5, maxX: 32.0, minZ: -16.0, maxZ: 12.0 },
+  { minX: -30.0, maxX: -22.0, minZ: -16.0, maxZ: 6.0 },
+];
+
+export type TakeshibaFacilityKind =
+  | 'aquarium'
+  | 'ferris_wheel'
+  | 'restaurant'
+  | 'cafe'
+  | 'market'
+  | 'stall'
+  | 'pier_shelter'
+  | 'monument';
+
+export interface TakeshibaBuildingRect {
+  readonly id: string;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+  readonly maxY: number;
+  readonly kind: TakeshibaFacilityKind;
+  readonly label: string;
+}
+
+/**
+ * 竹芝ベイサイドエリアの全主要施設フットプリント（3D 建築・OBB コライダー・ミニマップ単一ソース）。
+ */
+export const TAKESHIBA_BUILDING_COLLIDERS: readonly TakeshibaBuildingRect[] = [
+  {
+    id: 'bayside_aquarium',
+    minX: -61.0,
+    maxX: -27.0,
+    minZ: -16.0,
+    maxZ: 6.0,
+    maxY: 14.5,
+    kind: 'aquarium',
+    label: 'すいぞくかん',
+  },
+  {
+    id: 'bayside_aquarium_monument',
+    minX: -49.5,
+    maxX: -38.5,
+    minZ: 11.5,
+    maxZ: 18.5,
+    maxY: 4.8,
+    kind: 'monument',
+    label: 'イルカすいそう',
+  },
+  {
+    id: 'bayside_souvenir_market',
+    minX: -57.0,
+    maxX: -31.0,
+    minZ: 28.0,
+    maxZ: 43.0,
+    maxY: 9.2,
+    kind: 'market',
+    label: 'おみやげ',
+  },
+  {
+    id: 'bayside_ferris_wheel_base',
+    minX: 33.0,
+    maxX: 53.0,
+    minZ: -16.0,
+    maxZ: 0.0,
+    maxY: 47.0,
+    kind: 'ferris_wheel',
+    label: 'かんらんしゃ',
+  },
+  {
+    id: 'bayside_seaside_cafe',
+    minX: 10.0,
+    maxX: 24.0,
+    minZ: 4.0,
+    maxZ: 16.0,
+    maxY: 7.4,
+    kind: 'cafe',
+    label: 'カフェ',
+  },
+  {
+    id: 'bayside_seafood_restaurant',
+    minX: 34.0,
+    maxX: 56.0,
+    minZ: 18.0,
+    maxZ: 34.0,
+    maxY: 10.6,
+    kind: 'restaurant',
+    label: 'レストラン',
+  },
+  {
+    id: 'bayside_stall_softcream',
+    minX: 10.0,
+    maxX: 16.5,
+    minZ: 38.5,
+    maxZ: 43.5,
+    maxY: 4.2,
+    kind: 'stall',
+    label: 'ソフトクリーム',
+  },
+  {
+    id: 'bayside_stall_takoyaki',
+    minX: 19.5,
+    maxX: 26.0,
+    minZ: 38.5,
+    maxZ: 43.5,
+    maxY: 4.2,
+    kind: 'stall',
+    label: 'たこやき',
+  },
+  {
+    id: 'bayside_stall_crepe',
+    minX: 29.0,
+    maxX: 35.5,
+    minZ: 38.5,
+    maxZ: 43.5,
+    maxY: 4.2,
+    kind: 'stall',
+    label: 'クレープ',
+  },
+  {
+    id: 'bayside_pier_shelter',
+    minX: -16.8,
+    maxX: -12.6,
+    minZ: -52.5,
+    maxZ: -46.5,
+    maxY: 3.8,
+    kind: 'pier_shelter',
+    label: 'ふなつきば',
+  },
+];
+
+/** 観覧車の中心座標・回転仕様 */
+export const TAKESHIBA_FERRIS_WHEEL_SPEC = {
+  centerX: 43.0,
+  centerZ: -8.0,
+  baseY: TAKESHIBA_BASE_GROUND_Y,
+  hubHeight: 26.5,
+  wheelRadius: 20.0,
+  rotationY: -0.26,
+  gondolaCount: 16,
+  angularSpeedRadSec: 0.11,
+} as const;
+
+/** 海辺の転落防止柵・エリア外周安全壁セグメント（見た目＋連続 OBB を単一ソース化） */
+export interface TakeshibaRailingSegment {
+  readonly id: string;
+  readonly x0: number;
+  readonly z0: number;
+  readonly x1: number;
+  readonly z1: number;
+  readonly kind: 'waterfront_rail' | 'pier_rail' | 'track_fence' | 'perimeter_wall';
+}
+
+export const TAKESHIBA_RAILING_SEGMENTS: readonly TakeshibaRailingSegment[] = [
+  // 北岸ウォーターフロント転落防止柵（桟橋入口 X∈[-18, +4] を開放）
+  { id: 'rail_north_west', x0: -73.8, z0: -43.7, x1: -18.0, z1: -43.7, kind: 'waterfront_rail' },
+  { id: 'rail_north_east', x0: 4.0, z0: -43.7, x1: 73.7, z1: -43.7, kind: 'waterfront_rail' },
+  // 桟橋（船着き場）3辺の転落防止柵
+  { id: 'rail_pier_west', x0: -17.7, z0: -43.7, x1: -17.7, z1: -63.7, kind: 'pier_rail' },
+  { id: 'rail_pier_east', x0: 3.7, z0: -43.7, x1: 3.7, z1: -63.7, kind: 'pier_rail' },
+  { id: 'rail_pier_tip', x0: -17.7, z0: -63.7, x1: 3.7, z1: -63.7, kind: 'pier_rail' },
+  // 東岸ウォーターフロント転落防止柵
+  { id: 'rail_east_shore', x0: 73.7, z0: -43.7, x1: 73.7, z1: 59.0, kind: 'waterfront_rail' },
+  // 西側エリア外周プロムナード壁
+  { id: 'wall_west_border', x0: -73.8, z0: -43.7, x1: -73.8, z1: 59.0, kind: 'perimeter_wall' },
+  // 線路沿い安全フェンス（竹芝駅左右・線路侵入と転落を防止）
+  { id: 'fence_track_west', x0: -73.8, z0: 59.0, x1: -28.6, z1: 59.0, kind: 'track_fence' },
+  { id: 'fence_track_west_ret', x0: -28.6, z0: 59.0, x1: -28.6, z1: 62.0, kind: 'track_fence' },
+  { id: 'fence_track_east', x0: 33.6, z0: 59.0, x1: 73.7, z1: 59.0, kind: 'track_fence' },
+  { id: 'fence_track_east_ret', x0: 33.6, z0: 59.0, x1: 33.6, z1: 62.0, kind: 'track_fence' },
+];
+
+export interface TakeshibaPointPose {
+  readonly x: number;
+  readonly z: number;
+  readonly yaw: number;
+}
+
+/** 海辺・プロムナードのベンチ配置（InstancedMesh + 個別 OBB） */
+export const TAKESHIBA_BENCHES: readonly TakeshibaPointPose[] = [
+  // 北岸ウッドデッキ（海向き）
+  { x: -56.0, z: -38.5, yaw: Math.PI },
+  { x: -42.0, z: -38.5, yaw: Math.PI },
+  { x: -28.0, z: -38.5, yaw: Math.PI },
+  { x: 14.0, z: -38.5, yaw: Math.PI },
+  { x: 28.0, z: -38.5, yaw: Math.PI },
+  { x: 46.0, z: -38.5, yaw: Math.PI },
+  { x: 58.0, z: -38.5, yaw: Math.PI },
+  // 東岸プロムナード（東京湾東側向き）
+  { x: 68.5, z: -12.0, yaw: Math.PI * 0.5 },
+  { x: 68.5, z: 8.0, yaw: Math.PI * 0.5 },
+  { x: 68.5, z: 28.0, yaw: Math.PI * 0.5 },
+  // 中央メインプロムナード沿い
+  { x: -18.2, z: 18.0, yaw: Math.PI * 0.5 },
+  { x: -18.2, z: 36.0, yaw: Math.PI * 0.5 },
+  { x: 4.2, z: 22.0, yaw: -Math.PI * 0.5 },
+  // 駅前広場
+  { x: -24.0, z: 50.5, yaw: 0 },
+  { x: 14.0, z: 50.5, yaw: 0 },
+];
+
+export interface TakeshibaParasolSpec {
+  readonly x: number;
+  readonly z: number;
+  readonly colorIndex: number;
+}
+
+/** パラソル付きテラス席テーブル（カフェ前・レストラン前・北岸デッキ） */
+export const TAKESHIBA_PARASOL_TABLES: readonly TakeshibaParasolSpec[] = [
+  // うみべのカフェ テラス席（北側オープンテラス）
+  { x: 11.5, z: -3.0, colorIndex: 0 },
+  { x: 17.5, z: -3.0, colorIndex: 1 },
+  { x: 23.0, z: -3.0, colorIndex: 2 },
+  { x: 11.5, z: -10.5, colorIndex: 1 },
+  { x: 17.5, z: -10.5, colorIndex: 0 },
+  { x: 23.0, z: -10.5, colorIndex: 3 },
+  // シーフードレストラン 西側テラス席
+  { x: 27.5, z: 22.0, colorIndex: 2 },
+  { x: 27.5, z: 29.0, colorIndex: 0 },
+  // 海辺ウッドデッキの休憩テーブル
+  { x: -34.0, z: -28.0, colorIndex: 3 },
+  { x: -46.0, z: -28.0, colorIndex: 0 },
+  { x: 48.0, z: -28.0, colorIndex: 1 },
+  // 屋台ショップ前フードコート席
+  { x: 13.2, z: 32.5, colorIndex: 2 },
+  { x: 22.8, z: 32.5, colorIndex: 3 },
+];
+
+/** 港の係船ボラード（北岸・桟橋・東岸） */
+export const TAKESHIBA_BOLLARDS: ReadonlyArray<{ readonly x: number; readonly z: number }> = [
+  { x: -66.0, z: -42.4 },
+  { x: -50.0, z: -42.4 },
+  { x: -34.0, z: -42.4 },
+  { x: -16.4, z: -55.0 },
+  { x: -16.4, z: -61.5 },
+  { x: 2.4, z: -48.0 },
+  { x: 2.4, z: -55.0 },
+  { x: 2.4, z: -61.5 },
+  { x: 14.0, z: -42.4 },
+  { x: 30.0, z: -42.4 },
+  { x: 46.0, z: -42.4 },
+  { x: 62.0, z: -42.4 },
+  { x: 72.2, z: -28.0 },
+  { x: 72.2, z: -6.0 },
+  { x: 72.2, z: 16.0 },
+  { x: 72.2, z: 38.0 },
+];
+
+/** 海辺の街灯（夕方・夜間に暖色グローブ点灯・InstancedMesh 共通） */
+export const TAKESHIBA_STREETLAMPS: ReadonlyArray<{ readonly x: number; readonly z: number }> = [
+  // 北岸ウッドデッキ沿い
+  { x: -64.0, z: -41.5 },
+  { x: -46.0, z: -41.5 },
+  { x: -26.0, z: -41.5 },
+  { x: 10.0, z: -41.5 },
+  { x: 28.0, z: -41.5 },
+  { x: 46.0, z: -41.5 },
+  { x: 64.0, z: -41.5 },
+  // 桟橋左右
+  { x: -16.6, z: -45.5 },
+  { x: -16.6, z: -59.0 },
+  { x: 2.6, z: -45.5 },
+  { x: 2.6, z: -59.0 },
+  // 東岸プロムナード
+  { x: 71.2, z: -22.0 },
+  { x: 71.2, z: 0.0 },
+  { x: 71.2, z: 22.0 },
+  { x: 71.2, z: 44.0 },
+  // 中央メインプロムナード
+  { x: -19.2, z: -14.0 },
+  { x: -19.2, z: 6.0 },
+  { x: -19.2, z: 26.0 },
+  { x: -19.2, z: 46.0 },
+  { x: 5.2, z: -14.0 },
+  { x: 5.2, z: 6.0 },
+  { x: 5.2, z: 26.0 },
+  { x: 5.2, z: 46.0 },
+  // 駅前広場＆水族館前
+  { x: -34.0, z: 22.0 },
+  { x: -54.0, z: 22.0 },
+  { x: -32.0, z: 54.0 },
+  { x: 22.0, z: 54.0 },
+  { x: 48.0, z: 48.0 },
+];
+
+/** 海辺の街路樹＆石造プランター（InstancedMesh 統合・プランター OBB 登録） */
+export interface TakeshibaTreeSpec {
+  readonly x: number;
+  readonly z: number;
+  readonly kind: 'palm' | 'broadleaf';
+  readonly scale: number;
+}
+
+export const TAKESHIBA_TREES: readonly TakeshibaTreeSpec[] = [
+  // 北岸プロムナードのヤシ並木
+  { x: -64.0, z: -25.0, kind: 'palm', scale: 1.08 },
+  { x: -52.0, z: -25.0, kind: 'palm', scale: 0.96 },
+  { x: -24.0, z: -25.0, kind: 'palm', scale: 1.04 },
+  { x: 10.0, z: -25.0, kind: 'palm', scale: 1.02 },
+  { x: 26.0, z: -25.0, kind: 'palm', scale: 0.98 },
+  { x: 58.0, z: -25.0, kind: 'palm', scale: 1.1 },
+  // 東岸ヤシ並木
+  { x: 62.5, z: -4.0, kind: 'palm', scale: 1.0 },
+  { x: 62.5, z: 16.0, kind: 'palm', scale: 0.95 },
+  { x: 62.5, z: 36.0, kind: 'palm', scale: 1.06 },
+  // 中央メインプロムナード＆広場の常緑広葉樹
+  { x: -22.5, z: 12.0, kind: 'broadleaf', scale: 1.05 },
+  { x: -22.5, z: 30.0, kind: 'broadleaf', scale: 0.96 },
+  { x: -22.5, z: 47.0, kind: 'broadleaf', scale: 1.02 },
+  { x: 7.5, z: 24.0, kind: 'broadleaf', scale: 0.98 },
+  { x: 7.5, z: 48.0, kind: 'broadleaf', scale: 1.04 },
+  // 西側グリーン帯の樹木
+  { x: -67.5, z: -8.0, kind: 'broadleaf', scale: 1.12 },
+  { x: -67.5, z: 10.0, kind: 'broadleaf', scale: 1.0 },
+  { x: -67.5, z: 28.0, kind: 'broadleaf', scale: 1.08 },
+  { x: -67.5, z: 44.0, kind: 'palm', scale: 1.0 },
+  // 駅前広場＆南東
+  { x: -42.0, z: 51.0, kind: 'broadleaf', scale: 1.0 },
+  { x: 46.0, z: 48.0, kind: 'palm', scale: 1.05 },
+];
+
+/** 係留中の遊覧船・フェリー 2 隻 */
+export interface TakeshibaBoatSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly x: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly length: number;
+  readonly beam: number;
+  readonly accentHex: number;
+  readonly bobPhase: number;
+  readonly bobAmp: number;
+  readonly rollAmp: number;
+}
+
+export const TAKESHIBA_BOATS: readonly TakeshibaBoatSpec[] = [
+  {
+    id: 'boat_takeshiba_maru',
+    name: 'ゆうらんせん たけしばまる',
+    x: -26.5,
+    z: -57.0,
+    yaw: 0.14,
+    length: 22.0,
+    beam: 6.0,
+    accentHex: 0x0284c7,
+    bobPhase: 0.0,
+    bobAmp: 0.14,
+    rollAmp: 0.028,
+  },
+  {
+    id: 'boat_bayside_ferry',
+    name: 'ベイサイド フェリー',
+    x: 16.5,
+    z: -60.0,
+    yaw: -0.22,
+    length: 27.0,
+    beam: 7.2,
+    accentHex: 0x0d9488,
+    bobPhase: 1.9,
+    bobAmp: 0.12,
+    rollAmp: 0.022,
+  },
+];
+
+/** 港の灯台＆遠景レインボーブリッジ風吊り橋 */
+export const TAKESHIBA_LIGHTHOUSE_POS = { x: 64.0, z: -78.0 } as const;
+export const TAKESHIBA_BRIDGE_Z = -172.0;
+
+/** 竹芝エリア専用 観光客 NPC 10 名の散策ルート（親子連れ2組・観光客6名） */
+export interface TakeshibaTouristRouteSpec {
+  readonly id: string;
+  readonly preferredModelId: 'claire' | 'ch09' | 'ch29' | 'ch01' | 'talking_phone' | 'ch42';
+  readonly isChild: boolean;
+  readonly speed: number;
+  readonly pauseSec: number;
+  readonly lookAtX?: number;
+  readonly lookAtZ?: number;
+  readonly waypoints: ReadonlyArray<{ readonly x: number; readonly z: number }>;
+}
+
+export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
+  // 1-2. 親子連れA（北岸ウッドデッキ〜桟橋をゆっくり散策）
+  {
+    id: 'takeshiba_npc_parent_a',
+    preferredModelId: 'claire',
+    isChild: false,
+    speed: 1.12,
+    pauseSec: 4.5,
+    lookAtX: -7.0,
+    lookAtZ: -70.0,
+    waypoints: [
+      { x: -10.5, z: -34.0 },
+      { x: -7.5, z: -56.0 },
+      { x: -1.5, z: -56.0 },
+      { x: 0.5, z: -34.0 },
+    ],
+  },
+  {
+    id: 'takeshiba_npc_child_a',
+    preferredModelId: 'ch42',
+    isChild: true,
+    speed: 1.12,
+    pauseSec: 4.5,
+    lookAtX: -7.0,
+    lookAtZ: -70.0,
+    waypoints: [
+      { x: -9.3, z: -34.0 },
+      { x: -6.3, z: -56.0 },
+      { x: -0.3, z: -56.0 },
+      { x: 1.7, z: -34.0 },
+    ],
+  },
+  // 3-4. 親子連れB（水族館前広場〜お土産屋さん通り）
+  {
+    id: 'takeshiba_npc_parent_b',
+    preferredModelId: 'ch09',
+    isChild: false,
+    speed: 1.08,
+    pauseSec: 5.0,
+    lookAtX: -44.0,
+    lookAtZ: 15.0,
+    waypoints: [
+      { x: -35.5, z: 14.0 },
+      { x: -26.5, z: 24.0 },
+      { x: -26.5, z: 36.0 },
+      { x: -26.5, z: 24.0 },
+      { x: -37.5, z: 24.0 },
+    ],
+  },
+  {
+    id: 'takeshiba_npc_child_b',
+    preferredModelId: 'claire',
+    isChild: true,
+    speed: 1.08,
+    pauseSec: 5.0,
+    lookAtX: -44.0,
+    lookAtZ: 15.0,
+    waypoints: [
+      { x: -34.3, z: 14.0 },
+      { x: -25.3, z: 24.0 },
+      { x: -25.3, z: 36.0 },
+      { x: -25.3, z: 24.0 },
+      { x: -36.3, z: 24.0 },
+    ],
+  },
+  // 5. メインプロムナード散策（駅から海辺へ）
+  {
+    id: 'takeshiba_npc_stroll_main',
+    preferredModelId: 'ch29',
+    isChild: false,
+    speed: 1.24,
+    pauseSec: 3.5,
+    waypoints: [
+      { x: -10.5, z: 48.0 },
+      { x: -10.5, z: 18.0 },
+      { x: -10.5, z: -18.0 },
+      { x: -2.0, z: -18.0 },
+      { x: -2.0, z: 24.0 },
+      { x: -2.0, z: 48.0 },
+    ],
+  },
+  // 6. 観覧車＆北東デッキの観光客
+  {
+    id: 'takeshiba_npc_ferris_viewer',
+    preferredModelId: 'ch01',
+    isChild: false,
+    speed: 1.18,
+    pauseSec: 5.5,
+    lookAtX: 43.0,
+    lookAtZ: -8.0,
+    waypoints: [
+      { x: 28.0, z: -20.0 },
+      { x: 56.0, z: -20.0 },
+      { x: 56.0, z: 6.0 },
+      { x: 28.0, z: 6.0 },
+    ],
+  },
+  // 7. 屋台・カフェ通りを楽しむ観光客
+  {
+    id: 'takeshiba_npc_food_court',
+    preferredModelId: 'talking_phone',
+    isChild: false,
+    speed: 1.15,
+    pauseSec: 4.8,
+    waypoints: [
+      { x: 7.5, z: 36.0 },
+      { x: 38.0, z: 36.0 },
+      { x: 38.0, z: 46.0 },
+      { x: 10.5, z: 46.0 },
+      { x: 7.5, z: 42.0 },
+    ],
+  },
+  // 8. 北西ウォーターフロント散歩客
+  {
+    id: 'takeshiba_npc_nw_deck',
+    preferredModelId: 'ch42',
+    isChild: false,
+    speed: 1.32,
+    pauseSec: 3.0,
+    waypoints: [
+      { x: -60.0, z: -35.0 },
+      { x: -20.0, z: -35.0 },
+      { x: -20.0, z: -31.5 },
+      { x: -60.0, z: -31.5 },
+    ],
+  },
+  // 9. 東岸プロムナードの海眺め客
+  {
+    id: 'takeshiba_npc_east_promenade',
+    preferredModelId: 'ch09',
+    isChild: false,
+    speed: 1.16,
+    pauseSec: 5.2,
+    lookAtX: 88.0,
+    lookAtZ: 8.0,
+    waypoints: [
+      { x: 65.0, z: -26.0 },
+      { x: 65.0, z: 2.0 },
+      { x: 65.0, z: 32.0 },
+      { x: 65.0, z: 50.0 },
+    ],
+  },
+  // 10. 駅前〜お土産屋さんの往復客
+  {
+    id: 'takeshiba_npc_station_market',
+    preferredModelId: 'ch29',
+    isChild: false,
+    speed: 1.2,
+    pauseSec: 4.0,
+    waypoints: [
+      { x: -16.0, z: 51.0 },
+      { x: -26.5, z: 48.0 },
+      { x: -26.5, z: 24.0 },
+      { x: -14.0, z: 24.0 },
+    ],
+  },
+];
+
+/** 上空を旋回するカモメ 8 羽 */
+export interface TakeshibaSeagullOrbitSpec {
+  readonly centerX: number;
+  readonly centerZ: number;
+  readonly radiusX: number;
+  readonly radiusZ: number;
+  readonly altitude: number;
+  readonly angularSpeed: number;
+  readonly phase: number;
+  readonly scale: number;
+}
+
+export const TAKESHIBA_SEAGULL_ORBITS: readonly TakeshibaSeagullOrbitSpec[] = [
+  { centerX: -8, centerZ: -54, radiusX: 24, radiusZ: 16, altitude: 14.5, angularSpeed: 0.34, phase: 0.0, scale: 1.05 },
+  { centerX: 10, centerZ: -52, radiusX: 28, radiusZ: 18, altitude: 17.0, angularSpeed: -0.29, phase: 1.1, scale: 0.96 },
+  { centerX: -28, centerZ: -38, radiusX: 22, radiusZ: 15, altitude: 15.5, angularSpeed: 0.31, phase: 2.3, scale: 1.0 },
+  { centerX: 34, centerZ: -36, radiusX: 26, radiusZ: 18, altitude: 20.5, angularSpeed: -0.26, phase: 3.4, scale: 1.08 },
+  { centerX: 0, centerZ: -20, radiusX: 36, radiusZ: 22, altitude: 23.0, angularSpeed: 0.24, phase: 4.5, scale: 0.95 },
+  { centerX: 54, centerZ: -12, radiusX: 20, radiusZ: 28, altitude: 18.5, angularSpeed: 0.28, phase: 5.2, scale: 1.02 },
+  { centerX: -14, centerZ: -64, radiusX: 18, radiusZ: 14, altitude: 12.2, angularSpeed: -0.37, phase: 0.7, scale: 0.92 },
+  { centerX: 24, centerZ: -66, radiusX: 22, radiusZ: 14, altitude: 13.8, angularSpeed: 0.33, phase: 2.9, scale: 0.98 },
+];
+
+/**
+ * O(1) ゼロアロケーション地盤高さ評価（駅スロープ Y=0.06 と 0mm 整合）。
+ */
+export function sampleTakeshibaGroundY(x: number, z: number): number {
+  if (
+    x >= TAKESHIBA_PIER_RECT.minX &&
+    x <= TAKESHIBA_PIER_RECT.maxX &&
+    z >= TAKESHIBA_PIER_RECT.minZ &&
+    z <= TAKESHIBA_PIER_RECT.maxZ
+  ) {
+    return TAKESHIBA_PIER_Y;
+  }
+  for (let i = 0; i < TAKESHIBA_BOARDWALK_RECTS.length; i += 1) {
+    const r = TAKESHIBA_BOARDWALK_RECTS[i];
+    if (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ) {
+      return TAKESHIBA_BOARDWALK_Y;
+    }
+  }
+  if (
+    x >= TAKESHIBA_MAIN_BOULEVARD_RECT.minX &&
+    x <= TAKESHIBA_MAIN_BOULEVARD_RECT.maxX &&
+    z >= TAKESHIBA_MAIN_BOULEVARD_RECT.minZ &&
+    z <= TAKESHIBA_MAIN_BOULEVARD_RECT.maxZ
+  ) {
+    return TAKESHIBA_PROMENADE_Y;
+  }
+  return TAKESHIBA_BASE_GROUND_Y;
+}
