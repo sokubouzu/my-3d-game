@@ -207,11 +207,17 @@ export function createTrainCabinViewController(): TrainCabinViewController {
         : '🚃 ちゅうおうえき いき',
       14,
       13,
+      290,
     );
 
     ctx.textAlign = 'right';
     ctx.fillStyle = '#fef08a';
-    ctx.fillText(soonPhase ? 'まもなく とうちゃく' : 'うんてんちゅう', 498, 13);
+    ctx.fillText(
+      soonPhase ? 'まもなく とうちゃく' : 'うんてんちゅう',
+      498,
+      13,
+      180,
+    );
 
     // メイン案内テキスト（ひらがな併記）
     const mainText =
@@ -226,7 +232,7 @@ export function createTrainCabinViewController(): TrainCabinViewController {
     ctx.textAlign = 'center';
     ctx.fillStyle = soonPhase ? '#fde047' : '#f8fafc';
     ctx.font = 'bold 34px "Hiragino Sans", "Noto Sans JP", sans-serif';
-    ctx.fillText(mainText, 256, 70);
+    ctx.fillText(mainText, 256, 70, 456);
 
     // 下部ルートインジケータ
     ctx.fillStyle = '#1e293b';

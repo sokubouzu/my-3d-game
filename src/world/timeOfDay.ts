@@ -54,14 +54,14 @@ export const TIME_OF_DAY_LABELS: Record<
   night: { ja: '夜', en: 'NIGHT' },
 };
 
-/** FIX-LIGHTING-TONE: 昼・晴れ基準の単一ソース定数（renderer.ts / scene.ts / environment.ts と完全統一） */
+/** FIX-LIGHTING-TONE / FIX-STATION-LIGHTING: 昼・晴れ基準の単一ソース定数（renderer.ts / scene.ts / environment.ts と完全統一） */
 export const DAY_DEFAULT_EXPOSURE = 1.20;
 export const DAY_DEFAULT_DIR_INTENSITY = 2.75;
-export const DAY_DEFAULT_HEMI_INTENSITY = 0.95;
-export const DAY_DEFAULT_ENV_INTENSITY = 1.0;
+export const DAY_DEFAULT_HEMI_INTENSITY = 0.98;
+export const DAY_DEFAULT_ENV_INTENSITY = 1.06;
 export const DAY_DEFAULT_FOG_COLOR_HEX = 0xcce6fc;
 export const DAY_DEFAULT_FOG_DENSITY = 0.00145;
-/** Poly Haven 屋外 HDRI はスタジオ RoomEnvironment より拡散照度が低いため、IBL 輝度を均一化する補正係数 */
+/** 外部 HDRI 切替時用の予備 IBL 補正係数（単一校正済み PMREM 時は 1.0） */
 const HDRI_IBL_COMPENSATION_SCALE = 1.28;
 
 const PRESETS: Record<TimeOfDayMode, TimeOfDayPreset> = {
@@ -788,6 +788,7 @@ export class TimeOfDayController {
       hemiScale + (Math.max(hemiScale, 1.0) - hemiScale) * this.curNightFactor;
 
     this.outDirColor.copy(this.curDirColor).lerp(this.outHorizon, overcast * 0.35);
+    this.dirLight.visible = true;
     this.dirLight.color.copy(this.outDirColor);
     this.dirLight.intensity = this.curDirIntensity * effectiveDirScale;
 
@@ -797,6 +798,7 @@ export class TimeOfDayController {
     this.outHemiGround
       .copy(this.curHemiGround)
       .lerp(this.outFogColor, fogAmt * 0.35);
+    this.hemiLight.visible = true;
     this.hemiLight.color.copy(this.outHemiSky);
     this.hemiLight.groundColor.copy(this.outHemiGround);
     this.hemiLight.intensity = this.curHemiIntensity * effectiveHemiScale;

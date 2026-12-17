@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { CITY_METRICS } from './collisionWorld';
 import type { SharedPbrTexturePack } from './sharedPbrTextures';
 import {
@@ -22,6 +21,10 @@ export interface CityEnvironmentHandle {
   pavementMaterial: THREE.MeshStandardMaterial;
   setDayHdriBackgroundVisible: (visible: boolean) => boolean;
   hasLoadedHdri: () => boolean;
+  /** FIX-STATION-LIGHTING: scene.environment が有効な校正済み PMREM であることを保証する */
+  ensureEnvironmentAttached: () => void;
+  /** FIX-STATION-LIGHTING: WebGL コンテキスト復旧時などに PMREM 環境マップを安全再生成する */
+  rebuildEnvironment: () => void;
   dispose: () => void;
 }
 
@@ -74,16 +77,32 @@ export function createCityEnvironment(
   };
 
   // =========================================================================
-  // 1. 初期ライティング環境 (FIX-LIGHTING-TONE: 昼・晴天校正済みプロシージャル青空 PMREM)
-  //    スタジオ白箱 RoomEnvironment との輝度差による HDRI ロード後の暗転段差を解消する
+  // 1. 初期ライティング環境 (FIX-STATION-LIGHTING: 昼・晴天校正済みプロシージャル青空 PMREM を単一安定ソース化)
+  //    プレイ途中の非同期 Poly Haven .hdr ホットスワップによる突然の暗転・暗部黒潰れを根絶し、
+  //    WebGL コンテキスト復旧時にも確実に環境マップを再生成・再適用できるようにする。
   // =========================================================================
-  const pmremGenerator = new THREE.PMREMGenerator(renderer);
-  pmremGenerator.compileEquirectangularShader();
-
+  let pmremGenerator = new THREE.PMREMGenerator(renderer);
   let currentEnvTarget: THREE.WebGLRenderTarget =
     createInitialDaySkyEnvTarget(pmremGenerator);
-  let loadedHdriTexture: THREE.Texture | null = null;
   const fallbackBgColor = new THREE.Color(DAY_DEFAULT_FOG_COLOR_HEX);
+
+  const ensureEnvironmentAttached = (): void => {
+    if (isDisposed) return;
+    if (scene.environment !== currentEnvTarget.texture) {
+      scene.environment = currentEnvTarget.texture;
+    }
+  };
+
+  const rebuildEnvironment = (): void => {
+    if (isDisposed) return;
+    const prevTarget = currentEnvTarget;
+    const prevGenerator = pmremGenerator;
+    pmremGenerator = new THREE.PMREMGenerator(renderer);
+    currentEnvTarget = createInitialDaySkyEnvTarget(pmremGenerator);
+    scene.environment = currentEnvTarget.texture;
+    prevTarget.dispose();
+    prevGenerator.dispose();
+  };
 
   scene.environment = currentEnvTarget.texture;
   scene.environmentIntensity = DAY_DEFAULT_ENV_INTENSITY;
@@ -321,41 +340,10 @@ export function createCityEnvironment(
     'pavement',
   );
 
-  // Poly Haven 1K HDRI (kloofendal_38d_partly_cloudy_puresky)
-  void (async () => {
-    const hdriUrl =
-      (await resolvePolyHavenHdriUrl('kloofendal_38d_partly_cloudy_puresky')) ??
-      'https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/kloofendal_38d_partly_cloudy_puresky_1k.hdr';
-    if (isDisposed) return;
-
-    const rgbeLoader = new RGBELoader();
-    rgbeLoader.setCrossOrigin('anonymous');
-
-    try {
-      const hdrTexture = await rgbeLoader.loadAsync(hdriUrl);
-      if (isDisposed) {
-        hdrTexture.dispose();
-        return;
-      }
-
-      hdrTexture.mapping = THREE.EquirectangularReflectionMapping;
-      const nextEnvTarget = pmremGenerator.fromEquirectangular(hdrTexture);
-      const prevEnvTarget = currentEnvTarget;
-      currentEnvTarget = nextEnvTarget;
-
-      loadedHdriTexture = hdrTexture;
-      scene.environment = currentEnvTarget.texture;
-
-      disposableTextures.push(hdrTexture);
-      prevEnvTarget.dispose();
-
-      status.sky = 'polyhaven-1k';
-      notifyStatus();
-    } catch {
-      // 取得失敗時は校正済みプロシージャル青空 PMREM を維持
-    }
-  })();
-
+  // FIX-STATION-LIGHTING:
+  // 起動後の非同期 Poly Haven .hdr 差し替えは、下半球の暗い実写 HDRI や WebGL2 HalfFloat
+  // PMREM 切替によって「昼・晴れ表示のまま突然全体が暗くなりバス・バイク・駅舎の暗部が真っ黒に潰れる」
+  // 現象の直接原因となっていたため廃止し、起動時から終了まで校正済み青空 PMREM で完全統一する。
   notifyStatus();
 
   return {
@@ -363,11 +351,15 @@ export function createCityEnvironment(
     asphaltMaterial,
     pavementMaterial,
     setDayHdriBackgroundVisible: (_visible: boolean) => false,
-    hasLoadedHdri: () => loadedHdriTexture !== null,
+    hasLoadedHdri: () => false,
+    ensureEnvironmentAttached,
+    rebuildEnvironment,
     dispose: () => {
       isDisposed = true;
-      loadedHdriTexture = null;
       scene.remove(envGroup);
+      if (scene.environment === currentEnvTarget.texture) {
+        scene.environment = null;
+      }
       currentEnvTarget.dispose();
       pmremGenerator.dispose();
       for (const g of disposableGeometries) g.dispose();
@@ -397,18 +389,6 @@ async function resolvePolyHavenTextureUrls(
       return { diffuse, normal, roughness };
     }
     return null;
-  } catch {
-    return null;
-  }
-}
-
-/** Poly Haven REST API から 1K HDRI URL を解決 */
-async function resolvePolyHavenHdriUrl(assetId: string): Promise<string | null> {
-  try {
-    const res = await fetch(`${POLY_HAVEN_API_BASE}/${assetId}`);
-    if (!res.ok) return null;
-    const data = (await res.json()) as Record<string, unknown>;
-    return extractNestedUrl(data, ['hdri', '1k', 'hdr', 'url']);
   } catch {
     return null;
   }
@@ -724,8 +704,9 @@ function createProceduralPavementTextures(
 }
 
 /**
- * FIX-LIGHTING-TONE: 起動直後（Poly Haven HDRI 到着前・オフライン時）用の昼・晴天校正済み PMREM を生成する。
- * RoomEnvironment（高輝度白スタジオ）との極端な照度差を無くし、HDRI ロード完了前後で全体輝度が落ちないようにする。
+ * FIX-STATION-LIGHTING: 起動フレーム 0 から終了まで一貫して使用する昼・晴天校正済み PMREM を生成する。
+ * 上半球の青空・地平の明るい大気・下半球の都市コンクリート照り返し・太陽ハイライト＋反対側の
+ * 柔らかなスカイフィルを備え、バス・バイク・駅舎の金属面や影部が真っ黒に潰れない実写トーンを保証する。
  */
 function createInitialDaySkyEnvTarget(
   pmremGenerator: THREE.PMREMGenerator,
@@ -740,14 +721,23 @@ function createInitialDaySkyEnvTarget(
   const domeMesh = new THREE.Mesh(domeGeo, domeMat);
   envScene.add(domeMesh);
 
-  // 昼の太陽光方向 (26, 26, 16) に適度なハイライト球を配置し、車体・ガラスの鏡面反射を自然化
+  // 昼の太陽光方向 (26, 26, 16) にハイライト球を配置し、車体・ガラスの鏡面反射を自然化
   const sunGeo = new THREE.SphereGeometry(2.2, 12, 8);
   const sunMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(3.4, 3.2, 2.8),
+    color: new THREE.Color(3.2, 3.05, 2.75),
   });
   const sunMesh = new THREE.Mesh(sunGeo, sunMat);
   sunMesh.position.set(26, 26, 16).normalize().multiplyScalar(15);
   envScene.add(sunMesh);
+
+  // 反対側（影側）の空バウンス光を柔らかく補い、金属ボディ・駅舎軒下の暗部黒潰れを防止
+  const fillGeo = new THREE.SphereGeometry(4.2, 12, 8);
+  const fillMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(1.28, 1.38, 1.52),
+  });
+  const fillMesh = new THREE.Mesh(fillGeo, fillMat);
+  fillMesh.position.set(-22, 14, -18).normalize().multiplyScalar(15);
+  envScene.add(fillMesh);
 
   const target = pmremGenerator.fromScene(envScene, 0.04);
 
@@ -756,11 +746,13 @@ function createInitialDaySkyEnvTarget(
   skyTex.dispose();
   sunGeo.dispose();
   sunMat.dispose();
+  fillGeo.dispose();
+  fillMat.dispose();
 
   return target;
 }
 
-/** プロシージャル青空グラデーションテクスチャ (初期昼間 PMREM 生成用) */
+/** プロシージャル青空＋都市照り返しグラデーションテクスチャ (校正済み PMREM 生成用) */
 function createProceduralSkyTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
@@ -768,11 +760,12 @@ function createProceduralSkyTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const grad = ctx.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0.0, '#4482d6');
-    grad.addColorStop(0.35, '#82bae8');
-    grad.addColorStop(0.55, '#cde4f7');
-    grad.addColorStop(0.65, '#e8f0f6');
-    grad.addColorStop(1.0, '#8d99a5');
+    grad.addColorStop(0.0, '#4a88dc');
+    grad.addColorStop(0.32, '#86bee9');
+    grad.addColorStop(0.52, '#d4e8f8');
+    grad.addColorStop(0.62, '#edf3f8');
+    grad.addColorStop(0.76, '#c2ccd6');
+    grad.addColorStop(1.0, '#9faab6');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 512, 256);
   }
