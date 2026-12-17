@@ -889,8 +889,8 @@ export function startGameEngine(
     refreshTitleSaveSummary();
   };
 
-  // FIX-LIGHTING-TONE: ライティング・露出・トーンマッピングの単一同期フック（初期化後に本体を接続）
-  let syncLightingAndTone = (): void => {
+  // FIX-LIGHTING-TONE / FIX-STATION-LIGHTING: ライティング・露出・環境マップの単一同期フック（初期化後に本体を接続）
+  let syncLightingAndTone = (_options?: { rebuildEnv?: boolean }): void => {
     rendererBundle.syncColorManagement();
   };
 
@@ -1146,12 +1146,22 @@ export function startGameEngine(
     cityEnv.pavementMaterial,
   );
 
-  syncLightingAndTone = (): void => {
+  syncLightingAndTone = (options?: { rebuildEnv?: boolean }): void => {
+    if (options?.rebuildEnv) {
+      cityEnv.rebuildEnvironment();
+    } else {
+      cityEnv.ensureEnvironmentAttached();
+    }
+    dirLight.visible = true;
+    hemiLight.visible = true;
     rendererBundle.syncColorManagement();
     timeOfDayController?.forceSync(
       weatherController?.getLightingModifier() ?? null,
       cityEnv.hasLoadedHdri(),
     );
+    if (activeWorldArea === 'takeshiba') {
+      takeshibaArea?.setNightFactor(timeOfDayController?.getNightFactor() ?? 0);
+    }
   };
 
   // 5-HOME1: ローカルセーブがある場合は保存済み天候・時間帯を即時復元
@@ -1574,6 +1584,8 @@ export function startGameEngine(
       focusPos.copy(playerPos);
       tpsCamera.snapToTarget(playerPos, spawnPose.yaw, spawnPose.y);
     }
+    // FIX-STATION-LIGHTING: エリア移動完了時にライティング・露出・PMREM環境マップを必ず再適用
+    syncLightingAndTone();
     inputManager.clearAllInputs();
     emitStatus();
   };
@@ -1619,6 +1631,8 @@ export function startGameEngine(
     onExitCabinView: () => {
       trainCabinView.endRide();
       soundManager.updateTrainCabinAudio(0, false);
+      // FIX-STATION-LIGHTING: 電車車内ビュー終了・降車時にメインシーンのライティング・露出・環境マップを再同期
+      syncLightingAndTone();
     },
     onPerformAreaSwitch: (target: WorldAreaId) => {
       performTrainAreaSwitch(target, true, true);
@@ -1634,6 +1648,7 @@ export function startGameEngine(
     cityTrainStation.resetStationState();
     takeshibaArea?.resetStationState();
     playerController?.setVisible(true);
+    syncLightingAndTone();
   };
 
   const executeTrainInteractAction = (): boolean => {
@@ -2587,7 +2602,7 @@ export function startGameEngine(
     syncLightingAndTone();
   };
   const handleWebGlContextRestored = () => {
-    syncLightingAndTone();
+    syncLightingAndTone({ rebuildEnv: true });
   };
   window.addEventListener('resize', handleResize);
   document.addEventListener('visibilitychange', handleVisibilityResume);
@@ -4364,7 +4379,7 @@ export function startGameEngine(
         if (currentFps < RENDER_CONFIG.targetFps - 2 && currentDpr > qSpec.minDpr) {
           currentDpr = Math.max(qSpec.minDpr, Number((currentDpr - 0.1).toFixed(2)));
           rendererBundle.setDpr(currentDpr, qSpec.minDpr, qSpec.maxDpr);
-          rendererBundle.syncColorManagement();
+          syncLightingAndTone();
           lastDprAdjustTime = now;
         } else if (
           currentFps >= RENDER_CONFIG.idealFps - 4 &&
@@ -4372,7 +4387,7 @@ export function startGameEngine(
         ) {
           currentDpr = Math.min(nativeCap, Number((currentDpr + 0.05).toFixed(2)));
           rendererBundle.setDpr(currentDpr, qSpec.minDpr, qSpec.maxDpr);
-          rendererBundle.syncColorManagement();
+          syncLightingAndTone();
           lastDprAdjustTime = now;
         }
       }
@@ -5252,11 +5267,13 @@ export function startGameEngine(
     },
     cycleTimeOfDay: () => {
       const next = timeOfDayController?.cycleMode() ?? 'day';
+      syncLightingAndTone();
       emitStatus();
       return next;
     },
     cycleWeather: () => {
       const next = weatherController?.cycleMode() ?? 'sunny';
+      syncLightingAndTone();
       const isClosedCar =
         controlMode === 'vehicle' &&
         activeVehicle !== null &&

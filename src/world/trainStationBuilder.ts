@@ -40,9 +40,10 @@ export const TRAIN_CAR_GLB_URL = resolvePublicAssetUrl(
  */
 export const TRAIN_STATION_SCALE = 0.72;
 const RAW_STATION_MIN_Y = -3.1579;
-const RAW_PLATFORM_FLOOR_Y = -1.32;
+// FIX-STATION-LIGHTING: station_only_lite.glb 実測ホーム床上面 (scaledY = 1.324m) に +1mm で厳密一致
+const RAW_PLATFORM_FLOOR_Y = -1.3175;
 export const TRAIN_STATION_PLATFORM_HEIGHT =
-  (RAW_PLATFORM_FLOOR_Y - RAW_STATION_MIN_Y) * TRAIN_STATION_SCALE; // ≈ 1.323m
+  (RAW_PLATFORM_FLOOR_Y - RAW_STATION_MIN_Y) * TRAIN_STATION_SCALE; // ≈ 1.325m
 
 export type StationTrainState =
   | 'away'
@@ -54,10 +55,12 @@ export type StationTrainState =
 export interface TrainStationPlacementSpec {
   /** コライダー・ノード識別用プレフィックス（例: 'city_train_station' / 'takeshiba_train_station'） */
   readonly idPrefix: string;
-  /** 駅名表示（案内看板・券売機画面用） */
+  /** 駅名表示（ミニマップ・HUD 用） */
   readonly stationName: string;
   /** 子ども向けひらがな駅名表示 */
   readonly stationHiragana: string;
+  /** 駅入口看板の1行目タイトル（見切れ防止のため簡潔表記） */
+  readonly signTitle: string;
   /** 行き先表示（例: 'たけしば いき' / 'もとのまち いき'） */
   readonly destinationLabel: string;
   /** 片道運賃（円） */
@@ -150,6 +153,7 @@ export const CITY_TRAIN_STATION_SPEC: TrainStationPlacementSpec = {
   idPrefix: 'city_train_station',
   stationName: '中央駅（竹芝線）',
   stationHiragana: 'ちゅうおうえき',
+  signTitle: 'ちゅうおうえき（中央駅）',
   destinationLabel: 'たけしば いき',
   fareYen: 200,
   originX: -1.5,
@@ -164,6 +168,7 @@ export const TAKESHIBA_TRAIN_STATION_SPEC: TrainStationPlacementSpec = {
   idPrefix: 'takeshiba_train_station',
   stationName: '竹芝駅',
   stationHiragana: 'たけしばえき',
+  signTitle: 'たけしばえき（竹芝駅）',
   destinationLabel: 'もとのまち いき',
   fareYen: 200,
   originX: -12.0,
@@ -194,9 +199,15 @@ let cachedTrainCarTemplate: CachedGlbTemplate | null = null;
 
 const UNLIT_COLOR = new THREE.Color(0x000000);
 
-// 駅内ローカル配置定数（コンコース → 券売機 → 自動改札機 → ホーム乗車口）
+// 駅内ローカル配置定数（入口スロープ → 駅門 → コンコース → 券売機 → 自動改札機 → ホーム乗車口）
+// FIX-STATION-LIGHTING: station_only_lite.glb 実測コンクリート土台北縁 lx=-15.024 の外側へスロープを配置
+const STATION_PLATFORM_NORTH_EDGE_LX = -15.02;
+const STATION_RAMP_FOOT_LX = -18.55;
+const STATION_RAMP_TOP_LX = STATION_PLATFORM_NORTH_EDGE_LX;
 const STATION_RAMP_CENTER_LZ = -0.85;
-const STATION_ARCH_LX = -15.55;
+const STATION_RAMP_MIN_LZ = -3.15;
+const STATION_RAMP_MAX_LZ = 1.45;
+const STATION_ARCH_LX = -15.05;
 const STATION_TICKET_LX = -9.8;
 const STATION_TICKET_LZ = 2.35;
 const STATION_GATE_LX = -6.5;
@@ -238,7 +249,11 @@ function sanitizeGlbTemplate(root: THREE.Group, maxAnisotropy: number): void {
         m instanceof THREE.MeshStandardMaterial ||
         m instanceof THREE.MeshPhysicalMaterial
       ) {
-        m.envMapIntensity = Math.min(m.envMapIntensity ?? 1.0, 0.84);
+        // FIX-STATION-LIGHTING: 駅舎・電車のメタリック影部が暗転しないよう IBL 強度下限を保護
+        m.envMapIntensity = Math.max(
+          0.84,
+          Math.min(m.envMapIntensity ?? 1.0, 0.96),
+        );
         if (m.map) m.map.anisotropy = aniso;
         if (m.normalMap) m.normalMap.anisotropy = aniso;
         if (m.roughnessMap) m.roughnessMap.anisotropy = aniso;
@@ -467,7 +482,7 @@ export function computeTrainStationLayout(
     },
     entranceSignPos: {
       x: entranceWorldXZ.x,
-      y: spec.baseGroundY,
+      y: spec.baseGroundY + platformH,
       z: entranceWorldXZ.z,
     },
     minimapRect: {
@@ -482,35 +497,71 @@ export function computeTrainStationLayout(
   };
 }
 
+const SIGN_FONT_FAMILY =
+  '"Hiragino Sans", "Noto Sans JP", "Yu Gothic", sans-serif';
+
+/**
+ * FIX-STATION-LIGHTING:
+ * どんな文字数・端末フォント環境でも看板幅の 86% 以内に中央揃えで収め、
+ * 左右の文字見切れを構造上 0% にする二重ガード描画（measureText 動的縮小 + fillText maxWidth）。
+ */
+function drawFittedCenteredText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  centerX: number,
+  centerY: number,
+  baseFontPx: number,
+  minFontPx: number,
+  maxWidthPx: number,
+): void {
+  let fontPx = baseFontPx;
+  ctx.font = `bold ${fontPx}px ${SIGN_FONT_FAMILY}`;
+  const measured = ctx.measureText(text).width;
+  if (measured > maxWidthPx && measured > 0) {
+    fontPx = Math.max(
+      minFontPx,
+      Math.floor(baseFontPx * (maxWidthPx / measured)),
+    );
+    ctx.font = `bold ${fontPx}px ${SIGN_FONT_FAMILY}`;
+    // 縮小後もフォント丸め誤差で超過する場合は 1px 刻みで微調整
+    while (fontPx > minFontPx && ctx.measureText(text).width > maxWidthPx) {
+      fontPx -= 1;
+      ctx.font = `bold ${fontPx}px ${SIGN_FONT_FAMILY}`;
+    }
+  }
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, centerX, centerY, maxWidthPx);
+}
+
 function createStationSignTexture(
   title: string,
   subtitle: string,
   accentColor: string,
   anisotropy: number,
 ): THREE.CanvasTexture {
+  const width = 512;
+  const height = 192;
+  const safeMaxWidth = Math.round(width * 0.86); // 440px (86% 以内に確実に収める)
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 192;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 0, 512, 192);
+    ctx.fillRect(0, 0, width, height);
     ctx.fillStyle = accentColor;
-    ctx.fillRect(0, 0, 512, 22);
-    ctx.fillRect(0, 174, 512, 18);
+    ctx.fillRect(0, 0, width, 22);
+    ctx.fillRect(0, 174, width, 18);
     ctx.strokeStyle = 'rgba(255,255,255,0.24)';
     ctx.lineWidth = 4;
-    ctx.strokeRect(8, 28, 496, 138);
+    ctx.strokeRect(8, 28, width - 16, height - 54);
 
     ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 42px "Hiragino Sans", "Noto Sans JP", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(title, 256, 76);
+    drawFittedCenteredText(ctx, title, width * 0.5, 76, 40, 20, safeMaxWidth);
 
     ctx.fillStyle = '#bae6fd';
-    ctx.font = 'bold 28px "Hiragino Sans", "Noto Sans JP", sans-serif';
-    ctx.fillText(subtitle, 256, 132);
+    drawFittedCenteredText(ctx, subtitle, width * 0.5, 132, 28, 16, safeMaxWidth);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -524,20 +575,20 @@ function createTicketScreenTexture(
   fareYen: number,
   anisotropy: number,
 ): THREE.CanvasTexture {
+  const width = 256;
+  const height = 256;
+  const safeMaxWidth = Math.round(width * 0.86); // 220px
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.fillStyle = '#0c2340';
-    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillRect(0, 0, width, height);
     ctx.fillStyle = '#0284c7';
-    ctx.fillRect(0, 0, 256, 48);
+    ctx.fillRect(0, 0, width, 48);
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 22px "Hiragino Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('① きっぷうりば', 128, 25);
+    drawFittedCenteredText(ctx, '① きっぷうりば', 128, 25, 22, 14, safeMaxWidth);
 
     ctx.fillStyle = '#1e3a5f';
     ctx.fillRect(18, 66, 220, 110);
@@ -546,18 +597,15 @@ function createTicketScreenTexture(
     ctx.strokeRect(18, 66, 220, 110);
 
     ctx.fillStyle = '#e0f2fe';
-    ctx.font = 'bold 22px "Hiragino Sans", sans-serif';
-    ctx.fillText(destinationLabel, 128, 102);
+    drawFittedCenteredText(ctx, destinationLabel, 128, 102, 22, 14, 204);
 
     ctx.fillStyle = '#fde047';
-    ctx.font = 'bold 38px sans-serif';
-    ctx.fillText(`¥${fareYen}`, 128, 148);
+    drawFittedCenteredText(ctx, `¥${fareYen}`, 128, 148, 38, 24, 204);
 
     ctx.fillStyle = '#22c55e';
     ctx.fillRect(28, 194, 200, 42);
     ctx.fillStyle = '#052e16';
-    ctx.font = 'bold 20px "Hiragino Sans", sans-serif';
-    ctx.fillText('きっぷを かう', 128, 215);
+    drawFittedCenteredText(ctx, 'きっぷを かう', 128, 215, 20, 14, 188);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -711,48 +759,87 @@ export function buildTrainStationInstance(
   // =========================================================================
   // 1. 歩行可能サーフェス＆安全コライダー（GLBロード前から即時有効）
   // =========================================================================
-  // 入口スロープ＆階段（外周歩道/広場 lx=-15.6 Y=0 -> ホームコンコース lx=-11.2 Y=platformH）
+  // FIX-STATION-LIGHTING:
+  // station_only_lite.glb の実測コンクリート土台は lx∈[-15.024, -1.394], lz∈[-44.516, +15.835] で
+  // 高さ Y=1.324m の水平プラットフォーム。入口スロープを土台の完全外側 lx∈[-18.55, -15.02] へ配置し、
+  // 土台全域へ隙間なく platform_main を接続することでコンクリートへの身体めり込みを完全解消する。
   addLocalSurface(
     'entrance_ramp',
-    -15.6,
-    -11.2,
-    -3.1,
-    1.4,
+    STATION_RAMP_FOOT_LX,
+    STATION_RAMP_TOP_LX,
+    STATION_RAMP_MIN_LZ,
+    STATION_RAMP_MAX_LZ,
     'localX',
     0,
     platformH,
     false,
   );
-  // メインホーム床面（コンコース〜ホーム全域・継ぎ目ゼロ）
+  // メインホーム床面（実測コンクリート土台・コンコース〜ホーム全域・スロープ終端と4cm重複で継ぎ目ゼロ）
   addLocalSurface(
     'platform_main',
-    -11.4,
-    -1.58,
-    -42.5,
+    STATION_PLATFORM_NORTH_EDGE_LX - 0.04,
+    -1.38,
+    -44.2,
     15.8,
     'none',
     platformH,
     platformH,
     false,
   );
-  // 券売機前のコンコース張出し床（lx∈[-13.4, -11.2], lz∈[1.2, 4.4]）
-  addLocalSurface(
-    'platform_ticket_bay',
-    -13.4,
-    -11.2,
-    1.2,
-    4.4,
-    'none',
-    platformH,
-    platformH,
+
+  // 車両進入防止ガード（入口スロープ手前・車がスロープやホームへ乗り上げるのを防止、徒歩は通過可能）
+  addLocalCollider(
+    'veh_guard_entrance',
+    STATION_RAMP_FOOT_LX - 0.3,
+    STATION_RAMP_FOOT_LX + 0.2,
+    STATION_RAMP_MIN_LZ - 0.35,
+    STATION_RAMP_MAX_LZ + 0.35,
+    0,
+    2.0,
+    true,
+  );
+  // スロープ両側の手すりガード（スロープ脇からの転落およびコンクリート側面への横めり込みを防止）
+  addLocalCollider(
+    'ramp_guard_left',
+    STATION_RAMP_FOOT_LX,
+    STATION_RAMP_TOP_LX,
+    STATION_RAMP_MIN_LZ - 0.14,
+    STATION_RAMP_MIN_LZ + 0.06,
+    0,
+    platformH + 1.1,
     false,
   );
-
-  // 車両進入防止ガード（入口スロープ前・車がホームへ乗り上げるのを防止、徒歩は通過可能）
-  addLocalCollider('veh_guard_entrance', -15.8, -14.8, -3.4, 1.7, 0, 2.0, true);
-  // 入口左右のホーム縁ガード（歩道からホーム側面へのめり込み防止）
-  addLocalCollider('front_wall_left', -15.2, -13.6, -44.0, -3.2, 0, 3.6, false);
-  addLocalCollider('front_wall_right', -15.2, -13.6, 1.5, 16.4, 0, 3.6, false);
+  addLocalCollider(
+    'ramp_guard_right',
+    STATION_RAMP_FOOT_LX,
+    STATION_RAMP_TOP_LX,
+    STATION_RAMP_MAX_LZ - 0.06,
+    STATION_RAMP_MAX_LZ + 0.14,
+    0,
+    platformH + 1.1,
+    false,
+  );
+  // 入口左右のホーム土台外縁ガード（歩道から土台壁面へのめり込み・ホーム北縁からの転落を防止）
+  addLocalCollider(
+    'front_wall_left',
+    STATION_PLATFORM_NORTH_EDGE_LX - 0.16,
+    STATION_PLATFORM_NORTH_EDGE_LX + 0.48,
+    -44.6,
+    STATION_RAMP_MIN_LZ,
+    0,
+    platformH + 2.4,
+    false,
+  );
+  addLocalCollider(
+    'front_wall_right',
+    STATION_PLATFORM_NORTH_EDGE_LX - 0.16,
+    STATION_PLATFORM_NORTH_EDGE_LX + 0.48,
+    STATION_RAMP_MAX_LZ,
+    16.2,
+    0,
+    platformH + 2.4,
+    false,
+  );
   // ホーム線路端の常設安全ガード（電車不在時も線路へ転落しない・電車停車時は車体側面と一致）
   addLocalCollider('train_body', -1.35, 1.45, -31.5, 11.6, 0, 4.2, false);
   // 列車前後の線路転落防止ガード
@@ -761,13 +848,13 @@ export function buildTrainStationInstance(
   // 反対側線路＆対向ホーム外周の安全封鎖
   addLocalCollider('far_side_block', 1.4, 12.8, -31.5, 11.6, 0, 4.5, false);
   // ホーム両端エンドガード
-  addLocalCollider('end_guard_east', -15.0, -1.4, -44.6, -42.6, 0, 2.6, false);
-  addLocalCollider('end_guard_west', -15.0, -1.4, 15.7, 16.8, 0, 2.6, false);
+  addLocalCollider('end_guard_east', -15.1, -1.4, -44.6, -42.6, 0, platformH + 2.2, false);
+  addLocalCollider('end_guard_west', -15.1, -1.4, 15.7, 16.8, 0, platformH + 2.2, false);
 
-  // コンコース区画フェンス（改札を迂回せず自然に「券売機 → 自動改札 → ホーム」を通る導線）
+  // コンコース区画フェンス（改札を迂回せず自然に「スロープ → 券売機 → 自動改札 → ホーム」を通る導線）
   addLocalCollider(
     'concourse_fence_left',
-    -13.8,
+    STATION_PLATFORM_NORTH_EDGE_LX,
     -6.3,
     -4.85,
     -4.45,
@@ -777,7 +864,7 @@ export function buildTrainStationInstance(
   );
   addLocalCollider(
     'concourse_fence_right',
-    -13.8,
+    STATION_PLATFORM_NORTH_EDGE_LX,
     -6.3,
     3.65,
     4.05,
@@ -869,28 +956,48 @@ export function buildTrainStationInstance(
     }),
   );
 
-  // 2-A. 入口バリアフリースロープ＆手すり
-  const rampLen = 4.4;
-  const rampW = 4.5;
-  const rampCenterLx = -13.4;
-  const rampCenterLz = -0.85;
+  // 2-A. 入口バリアフリースロープ＆手すり（コンクリート土台北縁 lx=-15.02 の外側へ厳密接合）
+  const rampLen = STATION_RAMP_TOP_LX - STATION_RAMP_FOOT_LX; // 3.53m
+  const rampW = STATION_RAMP_MAX_LZ - STATION_RAMP_MIN_LZ; // 4.60m
+  const rampCenterLx = (STATION_RAMP_FOOT_LX + STATION_RAMP_TOP_LX) * 0.5;
+  const rampCenterLz = STATION_RAMP_CENTER_LZ;
   const rampSlopeAngle = Math.atan2(platformH, rampLen);
   const rampHyp = Math.hypot(rampLen, platformH);
+  const rampDeckThickness = 0.12;
 
+  // スロープ天板：法線方向へ -thickness/2 オフセットし上面を厳密に Y=0..platformH へ一致させる
   const rampDeck = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(rampHyp, 0.16, rampW)),
+    trackGeo(new THREE.BoxGeometry(rampHyp, rampDeckThickness, rampW)),
     concreteMat,
   );
-  rampDeck.position.set(rampCenterLx, platformH * 0.5 - 0.06, rampCenterLz);
+  rampDeck.position.set(
+    rampCenterLx + Math.sin(rampSlopeAngle) * (rampDeckThickness * 0.5),
+    platformH * 0.5 - Math.cos(rampSlopeAngle) * (rampDeckThickness * 0.5),
+    rampCenterLz,
+  );
   rampDeck.rotation.z = rampSlopeAngle;
   rampDeck.receiveShadow = true;
   root.add(rampDeck);
 
-  const rampBase = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(rampLen * 0.55, platformH * 0.65, rampW - 0.04)),
-    concreteMat,
+  // スロープ下の楔状コンクリート基礎（地上 Y=0 から土台側面まで隙間ゼロで密着）
+  const wedgeShape = new THREE.Shape();
+  wedgeShape.moveTo(0, 0);
+  wedgeShape.lineTo(rampLen + 0.08, 0);
+  wedgeShape.lineTo(rampLen + 0.08, Math.max(0.05, platformH - 0.04));
+  wedgeShape.lineTo(rampLen, Math.max(0.05, platformH - 0.04));
+  wedgeShape.closePath();
+  const rampWedgeGeo = trackGeo(
+    new THREE.ExtrudeGeometry(wedgeShape, {
+      depth: rampW - 0.06,
+      bevelEnabled: false,
+    }),
   );
-  rampBase.position.set(-12.4, platformH * 0.325, rampCenterLz);
+  rampWedgeGeo.translate(
+    STATION_RAMP_FOOT_LX,
+    0,
+    rampCenterLz - (rampW - 0.06) * 0.5,
+  );
+  const rampBase = new THREE.Mesh(rampWedgeGeo, concreteMat);
   rampBase.receiveShadow = true;
   root.add(rampBase);
 
@@ -903,9 +1010,9 @@ export function buildTrainStationInstance(
     rail.position.set(rampCenterLx, platformH * 0.5 + 0.88, railLz);
     rail.rotation.z = rampSlopeAngle;
     root.add(rail);
-    for (const postLx of [-15.3, -13.4, -11.5]) {
-      const t = (postLx - -15.6) / rampLen;
-      const py = t * platformH;
+    for (const frac of [0.06, 0.5, 0.94]) {
+      const postLx = STATION_RAMP_FOOT_LX + rampLen * frac;
+      const py = platformH * frac;
       const post = new THREE.Mesh(
         trackGeo(new THREE.CylinderGeometry(0.035, 0.04, 0.92, 6)),
         darkMetalMat,
@@ -915,10 +1022,10 @@ export function buildTrainStationInstance(
     }
   }
 
-  // 2-B. 駅入口案内アーチ看板（ひらがな併記）
+  // 2-B. 駅入口案内アーチ看板（ひらがな併記・自動フィットで左右見切れゼロ）
   const signTex = trackTex(
     createStationSignTexture(
-      `🚃 ${spec.stationHiragana}（${spec.stationName}）`,
+      spec.signTitle,
       `${spec.destinationLabel} / ¥${spec.fareYen}`,
       '#0284c7',
       maxAnisotropy,
@@ -942,12 +1049,17 @@ export function buildTrainStationInstance(
     nightIntensity: 0.95,
   });
 
-  for (const postLz of [-3.05, 1.35]) {
+  const archPillarHeight = 3.55;
+  for (const postLz of [STATION_RAMP_MIN_LZ + 0.1, STATION_RAMP_MAX_LZ - 0.1]) {
     const pillar = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.2, 3.6, 0.2)),
+      trackGeo(new THREE.BoxGeometry(0.2, archPillarHeight, 0.2)),
       darkMetalMat,
     );
-    pillar.position.set(STATION_ARCH_LX, 1.8, postLz);
+    pillar.position.set(
+      STATION_ARCH_LX,
+      platformH + archPillarHeight * 0.5,
+      postLz,
+    );
     root.add(pillar);
   }
   const signBox = new THREE.Mesh(
@@ -961,7 +1073,7 @@ export function buildTrainStationInstance(
       darkMetalMat,
     ],
   );
-  signBox.position.set(STATION_ARCH_LX, 3.35, rampCenterLz);
+  signBox.position.set(STATION_ARCH_LX, platformH + 3.1, rampCenterLz);
   root.add(signBox);
 
   // 2-C. 日本式 自動券売機（コンコース右側 lx=-9.8, lz=2.35）
@@ -1114,9 +1226,9 @@ export function buildTrainStationInstance(
     root.add(glass);
   };
 
-  // 左右コンコース外縁ガラスフェンス
-  addGlassFenceSpan(-9.95, -4.65, 6.9, 0.08);
-  addGlassFenceSpan(-9.95, 3.85, 6.9, 0.08);
+  // 左右コンコース外縁ガラスフェンス（土台北縁 lx=-15.02 から自動改札 lx=-6.5 まで隙間なく接続）
+  addGlassFenceSpan(-10.76, -4.65, 8.52, 0.08);
+  addGlassFenceSpan(-10.76, 3.85, 8.52, 0.08);
   // 改札機左右ウィングガラスフェンス
   addGlassFenceSpan(STATION_GATE_LX, -3.3, 0.08, 2.7);
   addGlassFenceSpan(STATION_GATE_LX, 2.0, 0.08, 3.7);
@@ -1629,7 +1741,11 @@ export function buildTrainStationInstance(
     const onPlatformLevel = Math.abs(playerY - platformY) <= 1.45;
 
     const isPlayerInConcourse =
-      onPlatformLevel && lx >= -13.6 && lx <= -6.5 && lz >= -4.8 && lz <= 4.1;
+      onPlatformLevel &&
+      lx >= STATION_PLATFORM_NORTH_EDGE_LX - 0.15 &&
+      lx <= -6.5 &&
+      lz >= -4.8 &&
+      lz <= 4.1;
     const isPlayerOnPlatform =
       onPlatformLevel && lx > -6.35 && lx <= -1.2 && lz >= -43.0 && lz <= 16.0;
 
