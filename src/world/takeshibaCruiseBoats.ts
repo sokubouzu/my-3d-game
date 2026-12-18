@@ -6,6 +6,7 @@ import {
   TAKESHIBA_CRUISE_ROUTE_POINTS,
   TAKESHIBA_PASSING_BOAT_ORBIT,
   TAKESHIBA_WATER_Y,
+  sampleTakeshibaOceanWaveOffset,
 } from './takeshibaBaysideConfig';
 
 export type CruiseCameraMode = 'deck' | 'overview';
@@ -17,10 +18,12 @@ export interface TakeshibaCruiseBoatsHandle {
     dt: number,
     isCruising: boolean,
     cruiseProgress01: number,
+    oceanTimeSec?: number,
   ) => void;
   readonly setNightFactor: (factor: number) => void;
   readonly resetToDock: () => void;
   readonly getHeroShipPose: (outPos: THREE.Vector3) => number;
+  readonly getCruiseSpeed01: () => number;
   readonly computeCruiseCamera: (
     mode: CruiseCameraMode,
     lookYawOffset: number,
@@ -37,9 +40,9 @@ const HERO_FALLBACK_TOW_LENGTH_M = 18.5;
 const PASSING_BOAT_TARGET_LENGTH_M =
   TAKESHIBA_PASSING_BOAT_ORBIT.targetLengthMeters;
 
-const WAKE_TOTAL_PARTICLES = 96;
-const WAKE_HERO_SLOTS = 72;
-const WAKE_LIFETIME_SEC = 2.6;
+const WAKE_TOTAL_PARTICLES = 148;
+const WAKE_HERO_SLOTS = 120;
+const WAKE_LIFETIME_SEC = 2.85;
 
 const _boxScratch = new THREE.Box3();
 const _sizeScratch = new THREE.Vector3();
@@ -732,15 +735,19 @@ export function createTakeshibaCruiseBoats(
     wakePosAttr.needsUpdate = true;
   };
 
+  let currentCruiseSpeed01 = 0;
+
   const update = (
     dt: number,
     isCruising: boolean,
     cruiseProgress01: number,
+    oceanTimeSec?: number,
   ): void => {
     const safeDt = Math.min(0.05, Math.max(0, dt));
     elapsedSec += safeDt;
+    const waveTime = oceanTimeSec !== undefined ? oceanTimeSec : elapsedSec;
 
-    // 1. 主役 観光海賊船の移動・波揺れ・航跡生成
+    // 1. 主役 観光海賊船の移動・波リズム連動ピッチ＆ロール揺れ・船首波＆船尾航跡生成
     if (isCruising) {
       const u = easeCruiseProgress(cruiseProgress01);
       const uNext = (u + 0.008) % 1;
@@ -754,51 +761,109 @@ export function createTakeshibaCruiseBoats(
       const yawDiff = normalizeAngle(targetYaw - currentHeroYaw);
       currentHeroYaw = lerpAngle(currentHeroYaw, targetYaw, Math.min(1, safeDt * 5.2));
 
-      const wavePh = elapsedSec * 1.25;
-      const heave = Math.sin(wavePh) * 0.14;
-      const turnBank = Math.max(-0.045, Math.min(0.045, -yawDiff * 0.32));
-      currentHeroPitch = Math.cos(wavePh * 0.78) * 0.022;
-      currentHeroRoll = Math.sin(wavePh * 0.92 + 0.5) * 0.036 + turnBank;
+      // 出航加速 (0..0.09) → 巡航 (1.0) → 着岸減速 (0.90..1.0)
+      const departRamp = Math.min(1, cruiseProgress01 / 0.09);
+      const dockRamp = Math.min(1, Math.max(0, (1 - cruiseProgress01) / 0.1));
+      const targetSpeed01 = Math.max(0.18, Math.min(departRamp, dockRamp));
+      currentCruiseSpeed01 +=
+        (targetSpeed01 - currentCruiseSpeed01) * Math.min(1, safeDt * 4.5);
+
+      const sinY = Math.sin(currentHeroYaw);
+      const cosY = Math.cos(currentHeroYaw);
+      // 船首・船尾・右舷・左舷の4点で実海面波高をサンプリングし、優しいピッチ/ロール揺れを算出
+      const hCenter = sampleTakeshibaOceanWaveOffset(
+        _curvePosA.x,
+        _curvePosA.z,
+        waveTime,
+      );
+      const hBow = sampleTakeshibaOceanWaveOffset(
+        _curvePosA.x + sinY * 8.0,
+        _curvePosA.z + cosY * 8.0,
+        waveTime,
+      );
+      const hStern = sampleTakeshibaOceanWaveOffset(
+        _curvePosA.x - sinY * 8.0,
+        _curvePosA.z - cosY * 8.0,
+        waveTime,
+      );
+      const hRight = sampleTakeshibaOceanWaveOffset(
+        _curvePosA.x + cosY * 3.2,
+        _curvePosA.z - sinY * 3.2,
+        waveTime,
+      );
+      const hLeft = sampleTakeshibaOceanWaveOffset(
+        _curvePosA.x - cosY * 3.2,
+        _curvePosA.z + sinY * 3.2,
+        waveTime,
+      );
+
+      // 3D酔い防止のためピッチ ±0.028 rad・ロール ±0.042 rad に控えめ制限し、着岸時は静かに水平へ収束
+      const rockScale = 0.42 + 0.58 * currentCruiseSpeed01;
+      const rawPitch = Math.max(-0.028, Math.min(0.028, -(hBow - hStern) * 0.095));
+      const turnBank = Math.max(-0.032, Math.min(0.032, -yawDiff * 0.24));
+      const rawRoll =
+        Math.max(-0.032, Math.min(0.032, (hRight - hLeft) * 0.115)) + turnBank;
+      const targetPitch = rawPitch * rockScale;
+      const targetRoll = rawRoll * rockScale;
+
+      const damp = Math.min(1, safeDt * 5.0);
+      currentHeroPitch += (targetPitch - currentHeroPitch) * damp;
+      currentHeroRoll += (targetRoll - currentHeroRoll) * damp;
 
       heroShipRoot.position.set(
         _curvePosA.x,
-        TAKESHIBA_WATER_Y + heave,
+        TAKESHIBA_WATER_Y + hCenter * 0.85,
         _curvePosA.z,
       );
       heroShipRoot.rotation.set(currentHeroPitch, currentHeroYaw, currentHeroRoll);
 
-      // 船尾の左右から柔らかな白波航跡を発生
-      heroWakeAccum += safeDt;
-      if (heroWakeAccum >= 0.065) {
+      // 航行中の船首波（V字白波）＆船尾の泡航跡を速度連動で発生
+      heroWakeAccum += safeDt * (0.45 + currentCruiseSpeed01 * 0.85);
+      if (heroWakeAccum >= 0.048) {
         heroWakeAccum = 0;
-        const sinY = Math.sin(currentHeroYaw);
-        const cosY = Math.cos(currentHeroYaw);
         const sideSign = heroWakeCursor % 2 === 0 ? 1 : -1;
-        const sternDist = 8.6 + (heroWakeCursor % 3) * 0.45;
-        const sideOffset = sideSign * (1.5 + ((heroWakeCursor >> 1) % 3) * 0.45);
+        // 船尾泡ウェイク
+        const sternDist = 8.4 + (heroWakeCursor % 3) * 0.55;
+        const sternSide = sideSign * (1.45 + ((heroWakeCursor >> 1) % 3) * 0.52);
         _sternWorld.set(
-          _curvePosA.x - sinY * sternDist + cosY * sideOffset,
-          TAKESHIBA_WATER_Y + 0.08,
-          _curvePosA.z - cosY * sternDist - sinY * sideOffset,
+          _curvePosA.x - sinY * sternDist + cosY * sternSide,
+          TAKESHIBA_WATER_Y + 0.09,
+          _curvePosA.z - cosY * sternDist - sinY * sternSide,
         );
         spawnWakeParticle(
           heroWakeCursor,
           _sternWorld.x,
           _sternWorld.z,
-          cosY * sideSign * 0.82 - sinY * 0.4,
-          -sinY * sideSign * 0.82 - cosY * 0.4,
+          cosY * sideSign * (0.95 * currentCruiseSpeed01) - sinY * 0.45,
+          -sinY * sideSign * (0.95 * currentCruiseSpeed01) - cosY * 0.45,
         );
         heroWakeCursor = (heroWakeCursor + 1) % WAKE_HERO_SLOTS;
+
+        // 船首波（左右の船首ショルダーから外側後方へ開く V 字白波）
+        if (currentCruiseSpeed01 > 0.32) {
+          const bowDist = 7.4;
+          const bowSide = sideSign * 2.15;
+          spawnWakeParticle(
+            heroWakeCursor,
+            _curvePosA.x + sinY * bowDist + cosY * bowSide,
+            _curvePosA.z + cosY * bowDist - sinY * bowSide,
+            cosY * sideSign * (1.55 * currentCruiseSpeed01) - sinY * 0.7,
+            -sinY * sideSign * (1.55 * currentCruiseSpeed01) - cosY * 0.7,
+          );
+          heroWakeCursor = (heroWakeCursor + 1) % WAKE_HERO_SLOTS;
+        }
       }
     } else {
-      // 桟橋係留中も穏やかに海面でゆらゆら揺れる
-      const wavePh = elapsedSec * 1.1;
+      // 桟橋係留中は水平へ穏やかに収束しつつ海面の静かな上下のみ反映
+      currentCruiseSpeed01 = 0;
+      const hDock = sampleTakeshibaOceanWaveOffset(dockX, dockZ, waveTime);
+      const damp = Math.min(1, safeDt * 3.5);
       currentHeroYaw = dockYaw;
-      currentHeroPitch = Math.cos(wavePh * 0.68) * 0.014;
-      currentHeroRoll = Math.sin(wavePh * 0.84 + 0.4) * 0.024;
+      currentHeroPitch += (Math.cos(waveTime * 0.75) * 0.006 - currentHeroPitch) * damp;
+      currentHeroRoll += (Math.sin(waveTime * 0.92 + 0.4) * 0.011 - currentHeroRoll) * damp;
       heroShipRoot.position.set(
         dockX,
-        TAKESHIBA_WATER_Y + Math.sin(wavePh) * 0.12,
+        TAKESHIBA_WATER_Y + hDock * 0.65,
         dockZ,
       );
       heroShipRoot.rotation.set(currentHeroPitch, currentHeroYaw, currentHeroRoll);
@@ -911,6 +976,7 @@ export function createTakeshibaCruiseBoats(
     setNightFactor,
     resetToDock,
     getHeroShipPose,
+    getCruiseSpeed01: () => currentCruiseSpeed01,
     computeCruiseCamera,
     dispose: () => {
       isDisposed = true;

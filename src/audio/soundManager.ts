@@ -195,8 +195,22 @@ export class SoundManager {
 
   // PHASE 6-TRAIN1b: 電車車内ビュー「ガタンゴトン」走行リズムタイマー
   private trainCabinPulseTimer = 0;
-  // PHASE 6-BAYSIDE2: 東京湾遊覧船クルーズ中の波・航跡音タイマー
-  private bayCruiseWaveTimer = 0;
+  // PHASE 6-BAYSIDE-OCEAN1: 竹芝港の波音・カモメ・遊覧船エンジン＆航行水音常設バス
+  private oceanSurfSource: AudioBufferSourceNode | null = null;
+  private oceanSurfLowpass: BiquadFilterNode | null = null;
+  private oceanSurfLfo: OscillatorNode | null = null;
+  private oceanSurfGain: GainNode | null = null;
+  private cruiseEngineOsc1: OscillatorNode | null = null;
+  private cruiseEngineOsc2: OscillatorNode | null = null;
+  private cruiseEngineLfo: OscillatorNode | null = null;
+  private cruiseEngineFilter: BiquadFilterNode | null = null;
+  private cruiseEngineGain: GainNode | null = null;
+  private cruiseWakeSource: AudioBufferSourceNode | null = null;
+  private cruiseWakeFilter: BiquadFilterNode | null = null;
+  private cruiseWakeGain: GainNode | null = null;
+  private baySeagullTimerSec = 4.2;
+  private lastDolphinSplashMs = -1000;
+  private lastFireworkBurstMs = -1000;
 
   // バックグラウンド遷移・AudioContext 状態監視・グローバル操作アンロックハンドラ
   private readonly handleVisibilityChange: () => void;
@@ -1571,9 +1585,9 @@ export class SoundManager {
   }
 
   /**
-   * PHASE 6-BAYSIDE2: 東京湾遊覧船 出航時の汽笛音（「ボーッ！」・二声低音ブラス合成）。
+   * PHASE 6-BAYSIDE2 / 6-BAYSIDE-OCEAN1: 東京湾遊覧船の重厚な汽笛音（低音＋倍音和音＋空気立ち上がり＋湾内余韻）。
    */
-  public playShipHorn(): void {
+  public playShipHorn(isArrival = false): void {
     if (
       !this.ctx ||
       !this.masterGain ||
@@ -1587,37 +1601,73 @@ export class SoundManager {
 
     const ctx = this.ctx;
     const now = ctx.currentTime;
+    const dur = isArrival ? 1.45 : 2.15;
+
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(540, now);
-    filter.frequency.linearRampToValueAtTime(680, now + 0.25);
-    filter.frequency.exponentialRampToValueAtTime(340, now + 1.55);
-    filter.Q.value = 1.6;
+    filter.frequency.setValueAtTime(480, now);
+    filter.frequency.linearRampToValueAtTime(760, now + 0.24);
+    filter.frequency.exponentialRampToValueAtTime(320, now + dur);
+    filter.Q.value = 1.9;
+
+    const midBody = ctx.createBiquadFilter();
+    midBody.type = 'peaking';
+    midBody.frequency.setValueAtTime(240, now);
+    midBody.Q.value = 1.2;
+    midBody.gain.setValueAtTime(4.5, now);
 
     const env = ctx.createGain();
     env.gain.setValueAtTime(0.0001, now);
-    env.gain.linearRampToValueAtTime(0.24, now + 0.16);
-    env.gain.setValueAtTime(0.22, now + 1.05);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + 1.62);
+    env.gain.linearRampToValueAtTime(0.27, now + 0.18);
+    env.gain.setValueAtTime(0.24, now + dur * 0.68);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur + 0.32);
 
-    filter.connect(env);
+    filter.connect(midBody);
+    midBody.connect(env);
     env.connect(this.masterGain);
 
-    const freqs = [123.5, 185.0, 247.0];
-    const types: OscillatorType[] = ['sawtooth', 'sawtooth', 'triangle'];
-    const gains = [0.55, 0.32, 0.22];
+    // 船舶ブラス和音（基音 + わずかにデチューンした第2汽笛 + 完全5度 + オクターブ倍音）
+    const base = isArrival ? 123.47 : 110.0;
+    const freqs = [base, base * 1.011, base * 1.498, base * 2.0, base * 2.502];
+    const types: OscillatorType[] = [
+      'sawtooth',
+      'sawtooth',
+      'sawtooth',
+      'triangle',
+      'sine',
+    ];
+    const gains = [0.42, 0.34, 0.28, 0.22, 0.12];
     for (let i = 0; i < freqs.length; i += 1) {
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = types[i];
-      osc.frequency.setValueAtTime(freqs[i] * 0.985, now);
-      osc.frequency.linearRampToValueAtTime(freqs[i], now + 0.14);
-      osc.frequency.linearRampToValueAtTime(freqs[i] * 0.992, now + 1.55);
+      osc.frequency.setValueAtTime(freqs[i] * 0.982, now);
+      osc.frequency.linearRampToValueAtTime(freqs[i], now + 0.16);
+      osc.frequency.linearRampToValueAtTime(freqs[i] * 0.992, now + dur);
       g.gain.setValueAtTime(gains[i], now);
       osc.connect(g);
       g.connect(filter);
       osc.start(now);
-      osc.stop(now + 1.66);
+      osc.stop(now + dur + 0.36);
+    }
+
+    // 汽笛立ち上がりの圧縮空気「フワッ」成分
+    if (this.pinkNoiseBuffer) {
+      const air = ctx.createBufferSource();
+      air.buffer = this.pinkNoiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(920, now);
+      bp.Q.value = 1.4;
+      const ag = ctx.createGain();
+      ag.gain.setValueAtTime(0.0001, now);
+      ag.gain.linearRampToValueAtTime(0.055, now + 0.08);
+      ag.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+      air.connect(bp);
+      bp.connect(ag);
+      ag.connect(this.masterGain);
+      air.start(now, Math.random() * 0.5);
+      air.stop(now + 0.46);
     }
   }
 
@@ -1672,19 +1722,114 @@ export class SoundManager {
   }
 
   /**
-   * PHASE 6-BAYSIDE2: 東京湾遊覧船クルーズ中の穏やかな波・航跡しぶき音。
-   * - クルーズ中かつ竹芝滞在時のみ軽量ワンショット波うねり音を再生。
-   * - 非クルーズ時・元の街滞在時は即停止（負荷ゼロ）。
+   * PHASE 6-BAYSIDE-OCEAN1: 竹芝港の波音＋遠くのカモメ＋遊覧船エンジン脈動＆航行水音を連続制御。
+   * - エリア離脱時・ミュート時は常設バスを滑らかに 0.0001 へ落とし、新規ノード生成ゼロ。
    */
-  public updateBayCruiseAudio(dt: number, active: boolean): void {
-    if (!active) {
-      this.bayCruiseWaveTimer = 0;
-      return;
-    }
+  public updateBayCruiseAudio(
+    dt: number,
+    isCruising: boolean,
+    isInTakeshiba = isCruising,
+    cruiseSpeed01 = isCruising ? 0.85 : 0,
+    nightFactor = 0,
+  ): void {
     if (
       !this.ctx ||
       !this.masterGain ||
-      !this.pinkNoiseBuffer ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.disposed
+    ) {
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    const safeDt = Math.min(0.1, Math.max(0, dt));
+
+    if (!isInTakeshiba || this.muted) {
+      this.oceanSurfGain?.gain.setTargetAtTime(0.0001, now, 0.22);
+      this.cruiseEngineGain?.gain.setTargetAtTime(0.0001, now, 0.18);
+      this.cruiseWakeGain?.gain.setTargetAtTime(0.0001, now, 0.18);
+      this.baySeagullTimerSec = 3.8;
+      return;
+    }
+
+    // 1. 寄せては返す港の波音（常設ピンクノイズ＋0.14Hz LFOうねり）
+    const targetSurfGain = isCruising ? 0.095 : 0.145;
+    const targetSurfCutoff = isCruising ? 640 : 520;
+    this.oceanSurfGain?.gain.setTargetAtTime(targetSurfGain, now, 0.25);
+    this.oceanSurfLowpass?.frequency.setTargetAtTime(targetSurfCutoff, now, 0.3);
+
+    // 2. クルーズ航行音（低音船体エンジン脈動＋波を切るザザーッ水音）
+    if (isCruising) {
+      const sp = Math.max(0.12, Math.min(1, cruiseSpeed01));
+      const engFreq = 46 + sp * 26;
+      this.cruiseEngineOsc1?.frequency.setTargetAtTime(engFreq, now, 0.18);
+      this.cruiseEngineOsc2?.frequency.setTargetAtTime(engFreq * 1.503, now, 0.18);
+      this.cruiseEngineLfo?.frequency.setTargetAtTime(3.2 + sp * 2.8, now, 0.2);
+      this.cruiseEngineFilter?.frequency.setTargetAtTime(165 + sp * 145, now, 0.2);
+      this.cruiseEngineGain?.gain.setTargetAtTime(0.048 + sp * 0.068, now, 0.18);
+
+      this.cruiseWakeFilter?.frequency.setTargetAtTime(390 + sp * 680, now, 0.18);
+      this.cruiseWakeGain?.gain.setTargetAtTime(0.032 + sp * 0.098, now, 0.18);
+    } else {
+      this.cruiseEngineGain?.gain.setTargetAtTime(0.0001, now, 0.2);
+      this.cruiseWakeGain?.gain.setTargetAtTime(0.0001, now, 0.2);
+    }
+
+    // 3. 昼・夕方の竹芝港で時折聞こえる遠くのカモメの鳴き声（夜は静かに控える）
+    if (nightFactor < 0.72) {
+      this.baySeagullTimerSec -= safeDt;
+      if (this.baySeagullTimerSec <= 0) {
+        this.baySeagullTimerSec = 7.5 + Math.random() * 6.5;
+        this.playDistantSeagullCry(1 - nightFactor * 0.65);
+      }
+    }
+  }
+
+  /** PHASE 6-BAYSIDE-OCEAN1: 港の遠くで鳴くカモメの自然な鳴き声（ワンショット） */
+  private playDistantSeagullCry(levelScale: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const cries = Math.random() < 0.55 ? 2 : 3;
+    const baseHz = 1650 + Math.random() * 280;
+    const amp = Math.max(0.015, Math.min(0.06, 0.045 * levelScale));
+
+    let offset = 0;
+    for (let i = 0; i < cries; i += 1) {
+      const t0 = now + offset;
+      const dur = 0.28 + Math.random() * 0.11;
+      const osc = ctx.createOscillator();
+      const bp = ctx.createBiquadFilter();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      const p0 = baseHz * (1.0 - i * 0.05);
+      osc.frequency.setValueAtTime(p0 * 0.92, t0);
+      osc.frequency.exponentialRampToValueAtTime(p0 * 1.22, t0 + dur * 0.26);
+      osc.frequency.exponentialRampToValueAtTime(p0 * 0.74, t0 + dur);
+
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(p0 * 1.05, t0);
+      bp.Q.setValueAtTime(2.6, t0);
+
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(amp, t0 + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.03);
+      offset += dur + 0.16 + Math.random() * 0.12;
+    }
+  }
+
+  /** PHASE 6-BAYSIDE-OCEAN1: イルカの水面ジャンプ＆しぶき＋軽やかな鳴き声 */
+  public playDolphinSplash(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
       this.ctx.state !== 'running' ||
       !this.unlocked ||
       this.muted ||
@@ -1692,35 +1837,321 @@ export class SoundManager {
     ) {
       return;
     }
-
-    const safeDt = Math.min(0.1, Math.max(0, dt));
-    this.bayCruiseWaveTimer -= safeDt;
-    if (this.bayCruiseWaveTimer > 0) return;
-    this.bayCruiseWaveTimer = 1.45;
+    const nowMs = performance.now();
+    if (nowMs - this.lastDolphinSplashMs < 360) return;
+    this.lastDolphinSplashMs = nowMs;
 
     const ctx = this.ctx;
     const now = ctx.currentTime;
-    const noise = ctx.createBufferSource();
-    noise.buffer = this.pinkNoiseBuffer;
-    noise.loop = true;
 
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(420, now);
-    bp.frequency.linearRampToValueAtTime(760, now + 0.55);
-    bp.frequency.linearRampToValueAtTime(360, now + 1.5);
-    bp.Q.value = 0.85;
+    // ザバッという水しぶき
+    if (this.pinkNoiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.pinkNoiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1450, now);
+      bp.frequency.exponentialRampToValueAtTime(420, now + 0.48);
+      bp.Q.value = 0.95;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.16, now + 0.035);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.masterGain);
+      src.start(now, Math.random() * 0.6);
+      src.stop(now + 0.56);
+    }
 
+    // イルカの愛らしい高音ホイッスル（控えめ）
+    const osc = ctx.createOscillator();
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.085, now + 0.45);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 1.52);
-
-    noise.connect(bp);
-    bp.connect(g);
+    osc.type = 'sine';
+    const startHz = 2100 + Math.random() * 450;
+    osc.frequency.setValueAtTime(startHz, now + 0.04);
+    osc.frequency.exponentialRampToValueAtTime(startHz * 1.42, now + 0.16);
+    osc.frequency.exponentialRampToValueAtTime(startHz * 0.92, now + 0.28);
+    g.gain.setValueAtTime(0.0001, now + 0.04);
+    g.gain.linearRampToValueAtTime(0.045, now + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.3);
+    osc.connect(g);
     g.connect(this.masterGain);
-    noise.start(now, Math.random() * 0.8);
-    noise.stop(now + 1.56);
+    osc.start(now + 0.04);
+    osc.stop(now + 0.33);
+  }
+
+  /** PHASE 6-BAYSIDE-OCEAN1: 巨大クジラの大ジャンプ着水＆豪快な水柱音 */
+  public playWhaleSplash(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    // 水面を叩く重厚な低音インパクト
+    const thump = ctx.createOscillator();
+    const tg = ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(108, now);
+    thump.frequency.exponentialRampToValueAtTime(34, now + 0.55);
+    tg.gain.setValueAtTime(0.0001, now);
+    tg.gain.linearRampToValueAtTime(0.32, now + 0.025);
+    tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.65);
+    thump.connect(tg);
+    tg.connect(this.masterGain);
+    thump.start(now);
+    thump.stop(now + 0.68);
+
+    // 大きく立ち上がるザバーッという2秒の水柱・泡音
+    if (this.pinkNoiseBuffer) {
+      const splash = ctx.createBufferSource();
+      splash.buffer = this.pinkNoiseBuffer;
+      splash.loop = true;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2200, now);
+      lp.frequency.exponentialRampToValueAtTime(340, now + 2.0);
+      lp.Q.value = 0.7;
+      const sg = ctx.createGain();
+      sg.gain.setValueAtTime(0.0001, now);
+      sg.gain.linearRampToValueAtTime(0.28, now + 0.08);
+      sg.gain.exponentialRampToValueAtTime(0.0001, now + 2.15);
+      splash.connect(lp);
+      lp.connect(sg);
+      sg.connect(this.masterGain);
+      splash.start(now, Math.random() * 0.5);
+      splash.stop(now + 2.2);
+    }
+  }
+
+  /** PHASE 6-BAYSIDE-OCEAN1: 巨大ザトウクジラの穏やかで神秘的な鳴き声（ホエールソング） */
+  public playWhaleCall(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(620, now);
+    lp.Q.value = 2.4;
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.16, now + 0.35);
+    env.gain.setValueAtTime(0.14, now + 1.45);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 2.45);
+
+    lp.connect(env);
+    env.connect(this.masterGain);
+
+    const osc1 = ctx.createOscillator();
+    osc1.type = 'sine';
+    osc1.frequency.setValueAtTime(185, now);
+    osc1.frequency.exponentialRampToValueAtTime(310, now + 0.75);
+    osc1.frequency.exponentialRampToValueAtTime(148, now + 2.35);
+
+    const osc2 = ctx.createOscillator();
+    osc2.type = 'triangle';
+    osc2.frequency.setValueAtTime(370, now);
+    osc2.frequency.exponentialRampToValueAtTime(618, now + 0.75);
+    osc2.frequency.exponentialRampToValueAtTime(294, now + 2.35);
+
+    const g2 = ctx.createGain();
+    g2.gain.setValueAtTime(0.28, now);
+
+    osc1.connect(lp);
+    osc2.connect(g2);
+    g2.connect(lp);
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + 2.5);
+    osc2.stop(now + 2.5);
+  }
+
+  /** PHASE 6-BAYSIDE-OCEAN1: 打ち上げ花火の打ち上げ音（「ヒューッ」） */
+  public playFireworkLaunch(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    const whistle = ctx.createOscillator();
+    whistle.type = 'sine';
+    whistle.frequency.setValueAtTime(480 + Math.random() * 90, now);
+    whistle.frequency.exponentialRampToValueAtTime(1750 + Math.random() * 240, now + 0.96);
+
+    const wg = ctx.createGain();
+    wg.gain.setValueAtTime(0.0001, now);
+    wg.gain.linearRampToValueAtTime(0.055, now + 0.14);
+    wg.gain.exponentialRampToValueAtTime(0.0001, now + 0.98);
+    whistle.connect(wg);
+    wg.connect(this.masterGain);
+    whistle.start(now);
+    whistle.stop(now + 1.02);
+
+    if (this.pinkNoiseBuffer) {
+      const fizz = ctx.createBufferSource();
+      fizz.buffer = this.pinkNoiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1200, now);
+      bp.frequency.exponentialRampToValueAtTime(2600, now + 0.92);
+      bp.Q.value = 1.8;
+      const fg = ctx.createGain();
+      fg.gain.setValueAtTime(0.0001, now);
+      fg.gain.linearRampToValueAtTime(0.04, now + 0.1);
+      fg.gain.exponentialRampToValueAtTime(0.0001, now + 0.95);
+      fizz.connect(bp);
+      bp.connect(fg);
+      fg.connect(this.masterGain);
+      fizz.start(now, Math.random() * 0.5);
+      fizz.stop(now + 0.98);
+    }
+  }
+
+  /** PHASE 6-BAYSIDE-OCEAN1: 打ち上げ花火の破裂音（「ドンッ」＋パチパチ余韻） */
+  public playFireworkBurst(intensity01 = 0.85): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const nowMs = performance.now();
+    if (nowMs - this.lastFireworkBurstMs < 140) return;
+    this.lastFireworkBurstMs = nowMs;
+
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const scale = Math.max(0.45, Math.min(1.15, intensity01));
+
+    // 低音の胸に響く「ドンッ！」
+    const boom = ctx.createOscillator();
+    boom.type = 'sine';
+    boom.frequency.setValueAtTime(118, now);
+    boom.frequency.exponentialRampToValueAtTime(34, now + 0.42);
+    const bg = ctx.createGain();
+    bg.gain.setValueAtTime(0.0001, now);
+    bg.gain.linearRampToValueAtTime(0.32 * scale, now + 0.015);
+    bg.gain.exponentialRampToValueAtTime(0.0001, now + 0.65);
+    boom.connect(bg);
+    bg.connect(this.masterGain);
+    boom.start(now);
+    boom.stop(now + 0.7);
+
+    // 炸裂ノイズ＆湾上の余韻
+    if (this.pinkNoiseBuffer) {
+      const burst = ctx.createBufferSource();
+      burst.buffer = this.pinkNoiseBuffer;
+      burst.loop = true;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2400, now);
+      lp.frequency.exponentialRampToValueAtTime(280, now + 1.55);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.0001, now);
+      ng.gain.linearRampToValueAtTime(0.24 * scale, now + 0.02);
+      ng.gain.exponentialRampToValueAtTime(0.0001, now + 1.65);
+      burst.connect(lp);
+      lp.connect(ng);
+      ng.connect(this.masterGain);
+      burst.start(now, Math.random() * 0.7);
+      burst.stop(now + 1.7);
+    }
+
+    // パチパチ広がる星火のきらめき（軽い高域ノイズバースト2発）
+    if (this.whiteNoiseBuffer) {
+      for (let i = 0; i < 2; i += 1) {
+        const t0 = now + 0.16 + i * 0.19;
+        const cr = ctx.createBufferSource();
+        cr.buffer = this.whiteNoiseBuffer;
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'bandpass';
+        hp.frequency.setValueAtTime(3400 + i * 700, t0);
+        hp.Q.value = 1.6;
+        const cg = ctx.createGain();
+        cg.gain.setValueAtTime(0.0001, t0);
+        cg.gain.linearRampToValueAtTime(0.065 * scale, t0 + 0.02);
+        cg.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.36);
+        cr.connect(hp);
+        hp.connect(cg);
+        cg.connect(this.masterGain);
+        cr.start(t0, Math.random() * 0.5);
+        cr.stop(t0 + 0.4);
+      }
+    }
+  }
+
+  /** PHASE 6-BAYSIDE-OCEAN1: クルーズ中のカメラシャッター音＋発見ごほうびチャイム */
+  public playCameraShutter(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    // カシャッ！（2連メカシャッタークリック）
+    if (this.whiteNoiseBuffer) {
+      for (const offset of [0.0, 0.055]) {
+        const t0 = now + offset;
+        const src = ctx.createBufferSource();
+        src.buffer = this.whiteNoiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(offset === 0 ? 2900 : 2100, t0);
+        bp.Q.value = 2.0;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(0.22, t0 + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.042);
+        src.connect(bp);
+        bp.connect(g);
+        g.connect(this.masterGain);
+        src.start(t0, Math.random() * 0.4);
+        src.stop(t0 + 0.05);
+      }
+    }
+
+    // 明るい発見チャイム（ド→ミ→ソ）
+    this.scheduleTone(ctx, 'sine', 659.25, now + 0.11, 0.11, 0.16);
+    this.scheduleTone(ctx, 'sine', 880.0, now + 0.18, 0.14, 0.18);
+    this.scheduleTone(ctx, 'sine', 1318.5, now + 0.26, 0.28, 0.19);
   }
 
   /** PHASE 5-LOOP1: ミッション受注・開始時の軽快な開始音（ワンショット） */
@@ -4357,6 +4788,12 @@ export class SoundManager {
     stopSafely(this.homeFaucetHissSource);
     stopSafely(this.homeShowerSource);
     stopSafely(this.homeShowerMistSource);
+    stopSafely(this.oceanSurfSource);
+    stopSafely(this.oceanSurfLfo);
+    stopSafely(this.cruiseEngineOsc1);
+    stopSafely(this.cruiseEngineOsc2);
+    stopSafely(this.cruiseEngineLfo);
+    stopSafely(this.cruiseWakeSource);
     this.rainBodySource = null;
     this.rainPatterSource = null;
 
@@ -5061,6 +5498,116 @@ export class SoundManager {
     this.homeShowerSource = homeShowerSource;
     this.homeShowerMistSource = homeShowerMistSource;
     this.homeShowerGain = homeShowerGain;
+
+    // --- 7c. PHASE 6-BAYSIDE-OCEAN1: 竹芝港の波音＆遊覧船エンジン・航行水音常設バス ---
+    const oceanSurfSource = ctx.createBufferSource();
+    oceanSurfSource.buffer = this.pinkNoiseBuffer;
+    oceanSurfSource.loop = true;
+
+    const oceanSurfHp = ctx.createBiquadFilter();
+    oceanSurfHp.type = 'highpass';
+    oceanSurfHp.frequency.setValueAtTime(110, now);
+    oceanSurfHp.Q.setValueAtTime(0.6, now);
+
+    const oceanSurfLowpass = ctx.createBiquadFilter();
+    oceanSurfLowpass.type = 'lowpass';
+    oceanSurfLowpass.frequency.setValueAtTime(520, now);
+    oceanSurfLowpass.Q.setValueAtTime(0.85, now);
+
+    const oceanSurfModGain = ctx.createGain();
+    oceanSurfModGain.gain.setValueAtTime(0.72, now);
+
+    // 約 7 秒周期で寄せては返す波のうねり（フィルターと音量の両方を優しく揺らす）
+    const oceanSurfLfo = ctx.createOscillator();
+    oceanSurfLfo.type = 'sine';
+    oceanSurfLfo.frequency.setValueAtTime(0.145, now);
+    const oceanSurfLfoFreqDepth = ctx.createGain();
+    oceanSurfLfoFreqDepth.gain.setValueAtTime(210, now);
+    const oceanSurfLfoAmpDepth = ctx.createGain();
+    oceanSurfLfoAmpDepth.gain.setValueAtTime(0.28, now);
+    oceanSurfLfo.connect(oceanSurfLfoFreqDepth);
+    oceanSurfLfoFreqDepth.connect(oceanSurfLowpass.frequency);
+    oceanSurfLfo.connect(oceanSurfLfoAmpDepth);
+    oceanSurfLfoAmpDepth.connect(oceanSurfModGain.gain);
+
+    const oceanSurfGain = ctx.createGain();
+    oceanSurfGain.gain.setValueAtTime(0.0001, now);
+
+    oceanSurfSource.connect(oceanSurfHp);
+    oceanSurfHp.connect(oceanSurfLowpass);
+    oceanSurfLowpass.connect(oceanSurfModGain);
+    oceanSurfModGain.connect(oceanSurfGain);
+    oceanSurfGain.connect(masterGain);
+
+    oceanSurfSource.start(now, 0.72);
+    oceanSurfLfo.start(now);
+    this.oceanSurfSource = oceanSurfSource;
+    this.oceanSurfLowpass = oceanSurfLowpass;
+    this.oceanSurfLfo = oceanSurfLfo;
+    this.oceanSurfGain = oceanSurfGain;
+
+    // 遊覧船の心地よい低音船体エンジン脈動バス
+    const cruiseEngineOsc1 = ctx.createOscillator();
+    cruiseEngineOsc1.type = 'triangle';
+    cruiseEngineOsc1.frequency.setValueAtTime(56, now);
+    const cruiseEngineOsc2 = ctx.createOscillator();
+    cruiseEngineOsc2.type = 'sawtooth';
+    cruiseEngineOsc2.frequency.setValueAtTime(84, now);
+    const cruiseOsc2Mix = ctx.createGain();
+    cruiseOsc2Mix.gain.setValueAtTime(0.32, now);
+
+    const cruiseEngineFilter = ctx.createBiquadFilter();
+    cruiseEngineFilter.type = 'lowpass';
+    cruiseEngineFilter.frequency.setValueAtTime(220, now);
+    cruiseEngineFilter.Q.setValueAtTime(1.1, now);
+
+    const cruiseEnginePulseGain = ctx.createGain();
+    cruiseEnginePulseGain.gain.setValueAtTime(0.82, now);
+    const cruiseEngineLfo = ctx.createOscillator();
+    cruiseEngineLfo.type = 'sine';
+    cruiseEngineLfo.frequency.setValueAtTime(4.8, now);
+    const cruiseLfoDepth = ctx.createGain();
+    cruiseLfoDepth.gain.setValueAtTime(0.18, now);
+    cruiseEngineLfo.connect(cruiseLfoDepth);
+    cruiseLfoDepth.connect(cruiseEnginePulseGain.gain);
+
+    const cruiseEngineGain = ctx.createGain();
+    cruiseEngineGain.gain.setValueAtTime(0.0001, now);
+
+    cruiseEngineOsc1.connect(cruiseEngineFilter);
+    cruiseEngineOsc2.connect(cruiseOsc2Mix);
+    cruiseOsc2Mix.connect(cruiseEngineFilter);
+    cruiseEngineFilter.connect(cruiseEnginePulseGain);
+    cruiseEnginePulseGain.connect(cruiseEngineGain);
+    cruiseEngineGain.connect(masterGain);
+
+    cruiseEngineOsc1.start(now);
+    cruiseEngineOsc2.start(now);
+    cruiseEngineLfo.start(now);
+    this.cruiseEngineOsc1 = cruiseEngineOsc1;
+    this.cruiseEngineOsc2 = cruiseEngineOsc2;
+    this.cruiseEngineLfo = cruiseEngineLfo;
+    this.cruiseEngineFilter = cruiseEngineFilter;
+    this.cruiseEngineGain = cruiseEngineGain;
+
+    // 船体が波を切る「ザザーッ」という航行水音バス
+    const cruiseWakeSource = ctx.createBufferSource();
+    cruiseWakeSource.buffer = this.pinkNoiseBuffer;
+    cruiseWakeSource.loop = true;
+    const cruiseWakeFilter = ctx.createBiquadFilter();
+    cruiseWakeFilter.type = 'bandpass';
+    cruiseWakeFilter.frequency.setValueAtTime(760, now);
+    cruiseWakeFilter.Q.setValueAtTime(0.72, now);
+    const cruiseWakeGain = ctx.createGain();
+    cruiseWakeGain.gain.setValueAtTime(0.0001, now);
+
+    cruiseWakeSource.connect(cruiseWakeFilter);
+    cruiseWakeFilter.connect(cruiseWakeGain);
+    cruiseWakeGain.connect(masterGain);
+    cruiseWakeSource.start(now, 1.18);
+    this.cruiseWakeSource = cruiseWakeSource;
+    this.cruiseWakeFilter = cruiseWakeFilter;
+    this.cruiseWakeGain = cruiseWakeGain;
 
     if (this.rainActive) {
       this.syncRainPlayback();

@@ -1091,25 +1091,8 @@ export function buildTakeshibaBaysideStructures(
   seawallMesh.receiveShadow = true;
   group.add(seawallMesh);
 
-  // 東京湾の波アニメ海面
-  const bayWaterMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x1a729e,
-      normalMap: bayWaterNormalTex,
-      normalScale: new THREE.Vector2(0.55, 0.55),
-      roughness: 0.16,
-      metalness: 0.18,
-      envMapIntensity: 0.96,
-    }),
-  );
-  const bayWaterGeo = trackGeo(new THREE.PlaneGeometry(980, 980));
-  bayWaterGeo.rotateX(-Math.PI / 2);
-  const bayWaterMesh = new THREE.Mesh(bayWaterGeo, bayWaterMat);
-  bayWaterMesh.name = 'TakeshibaBayWater';
-  bayWaterMesh.position.set(110, TAKESHIBA_WATER_Y, -170);
-  bayWaterMesh.castShadow = false;
-  bayWaterMesh.receiveShadow = false;
-  group.add(bayWaterMesh);
+  // PHASE 6-BAYSIDE-OCEAN1: 東京湾の海面および対岸夜景は takeshibaOceanVisuals.ts へ移行済み
+  // （bayWaterNormalTex は水族館屋外イルカ水槽の水面アニメ用に継続使用）
 
   // =========================================================================
   // 2. 回る大観覧車（鋼鉄トラス・コンクリート段台座・窓枠付きゴンドラ＋夜間イルミ）
@@ -3277,12 +3260,6 @@ export function buildTakeshibaBaysideStructures(
   const setNightFactor = (factor: number): void => {
     currentNightFactor = Math.max(0, Math.min(1, factor));
     const nf = currentNightFactor;
-
-    bayWaterMat.color.setRGB(
-      0.102 - nf * 0.068,
-      0.447 - nf * 0.285,
-      0.62 - nf * 0.34,
-    );
 
     lampHaloInst.visible = nf > 0.12;
     lampHaloMat.opacity = Math.max(0, (nf - 0.12) / 0.88) * 0.56;

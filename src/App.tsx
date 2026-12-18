@@ -54,6 +54,7 @@ import {
 } from './world/mapPoiRegistry';
 import { TIME_OF_DAY_LABELS, type TimeOfDayMode } from './world/timeOfDay';
 import { WEATHER_LABELS } from './world/weather';
+import type { BaysideCruiseCourseId } from './world/takeshibaBaysideConfig';
 
 function createInitialStatus(): EngineStatus {
   return {
@@ -638,15 +639,33 @@ export function App() {
   const handleCloseCruiseTicketModal = useCallback(() => {
     engineRef.current?.closeCruiseTicketModal();
   }, []);
-  const handlePurchaseCruiseTicketDirect = useCallback(() => {
-    engineRef.current?.purchaseCruiseTicketDirect();
-  }, []);
-  const handlePurchaseCruiseTicketWithPractice = useCallback(
-    (payload: PaymentPracticeCompletionPayload) => {
-      engineRef.current?.purchaseCruiseTicketWithPractice(payload);
+  const handleSelectCruiseCourse = useCallback(
+    (courseId: BaysideCruiseCourseId) => {
+      engineRef.current?.selectCruiseCourse(courseId);
     },
     [],
   );
+  const handlePurchaseCruiseTicketDirect = useCallback(
+    (courseId: BaysideCruiseCourseId) => {
+      engineRef.current?.purchaseCruiseTicketDirect(courseId);
+    },
+    [],
+  );
+  const handlePurchaseCruiseTicketWithPractice = useCallback(
+    (
+      payload: PaymentPracticeCompletionPayload,
+      courseId: BaysideCruiseCourseId,
+    ) => {
+      engineRef.current?.purchaseCruiseTicketWithPractice(payload, courseId);
+    },
+    [],
+  );
+  const handleCaptureCruisePhoto = useCallback(() => {
+    engineRef.current?.captureCruisePhoto();
+  }, []);
+  const handleDismissCruiseResultBanner = useCallback(() => {
+    engineRef.current?.dismissCruiseResultBanner();
+  }, []);
   const handleToggleCruiseCameraMode = useCallback(() => {
     engineRef.current?.toggleCruiseCameraMode();
   }, []);
@@ -1425,11 +1444,19 @@ export function App() {
                   : ''}
               </span>
             )}
-            {status.baysideCruise.tickets > 0 && (
+            {status.baysideCruise.wildlifeTickets > 0 && (
               <span className="train-area-ticket-pill is-cruise">
-                ⚓ ゆうらんせん チケット
-                {status.baysideCruise.tickets > 1
-                  ? ` ×${status.baysideCruise.tickets}`
+                🐬 イルカ・クジラ券
+                {status.baysideCruise.wildlifeTickets > 1
+                  ? ` ×${status.baysideCruise.wildlifeTickets}`
+                  : ''}
+              </span>
+            )}
+            {status.baysideCruise.nightTickets > 0 && (
+              <span className="train-area-ticket-pill is-cruise is-night-cruise">
+                🎆 やけい＆はなび券
+                {status.baysideCruise.nightTickets > 1
+                  ? ` ×${status.baysideCruise.nightTickets}`
                   : ''}
               </span>
             )}
@@ -2195,26 +2222,78 @@ export function App() {
           onClose={handleCloseTrainTicketModal}
         />
       )}
-      {/* 6-BAYSIDE2: 竹芝ふなつきば 遊覧船 乗船券売所モーダル（けいさんモード再利用＆ワンタップ購入） */}
+      {/* 6-BAYSIDE2 / 6-BAYSIDE-OCEAN1: 竹芝ふなつきば 遊覧船 2コース選択＆乗船券売所モーダル */}
       {showGameplayHud && (
         <CruiseTicketModal
           cruise={status.baysideCruise}
           walletBalance={status.wallet.balance}
           paymentPracticeMode={status.settings.paymentPracticeMode}
           onTogglePaymentPracticeMode={handleTogglePaymentPracticeMode}
+          onSelectCourse={handleSelectCruiseCourse}
           onPurchaseDirect={handlePurchaseCruiseTicketDirect}
           onPurchaseWithPractice={handlePurchaseCruiseTicketWithPractice}
           onPlayPracticeSe={handlePlayPaymentPracticeSe}
           onClose={handleCloseCruiseTicketModal}
         />
       )}
-      {/* 6-BAYSIDE2: 東京湾遊覧船クルーズ専用 HUD（観光アナウンス・カメラ視点切替・右上「みなとに もどる」） */}
+      {/* 6-BAYSIDE-OCEAN1: クルーズ終了後の発見ご褒美＆記念リザルトバナー */}
+      {showGameplayHud && !isBaysideCruising && status.baysideCruise.resultBanner && (
+        <div
+          className="bayside-cruise-result-banner"
+          role="status"
+          aria-live="polite"
+          onPointerDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+        >
+          <div className="bayside-cruise-result-header">
+            <div className="bayside-cruise-result-title">
+              {status.baysideCruise.resultBanner.title}
+            </div>
+            <div className="bayside-cruise-result-sub">
+              {status.baysideCruise.resultBanner.subtitle}
+            </div>
+          </div>
+          <ul className="bayside-cruise-result-list">
+            {status.baysideCruise.resultBanner.highlights.map((line, idx) => (
+              <li key={idx}>{line}</li>
+            ))}
+          </ul>
+          <div className="bayside-cruise-result-footer">
+            <span className="bayside-cruise-result-records">
+              きろく：🐬 {status.baysideCruise.resultBanner.totalDolphinDiscoveries}かい ／ 🐳{' '}
+              {status.baysideCruise.resultBanner.totalWhaleDiscoveries}かい ／ 🎆{' '}
+              {status.baysideCruise.resultBanner.totalNightPhotos}かい
+            </span>
+            <button
+              type="button"
+              className="bayside-cruise-result-close-btn"
+              onClick={handleDismissCruiseResultBanner}
+            >
+              👌 とじる
+            </button>
+          </div>
+        </div>
+      )}
+      {/* 6-BAYSIDE2 / 6-BAYSIDE-OCEAN1: 東京湾遊覧船クルーズ専用 HUD（コース表示・発見しゃしん・シャッターフラッシュ・視点切替） */}
       {showGameplayHud && isBaysideCruising && (
         <div
           className="bayside-cruise-hud"
           role="region"
           aria-label="とうきょうわん ゆうらんせん クルーズ"
         >
+          {status.baysideCruise.photoFlashAlpha > 0.01 && (
+            <div
+              className="bayside-cruise-shutter-flash"
+              aria-hidden="true"
+              style={{
+                opacity: Math.max(
+                  0,
+                  Math.min(0.88, status.baysideCruise.photoFlashAlpha * 0.85),
+                ),
+              }}
+            />
+          )}
+
           <div className="bayside-cruise-top-bar">
             {status.baysideCruise.announcementVisible ? (
               <div
@@ -2226,7 +2305,50 @@ export function App() {
                   {status.baysideCruise.announcementSub}
                 </div>
                 <div className="bayside-cruise-banner-main">
-                  ⛵ {status.baysideCruise.announcementMain}
+                  {status.baysideCruise.announcementMain}
+                </div>
+                <div className="bayside-cruise-discovery-row">
+                  {status.baysideCruise.activeCourseId === 'night_fireworks' ? (
+                    <span
+                      className={`bayside-cruise-disc-chip${
+                        status.baysideCruise.tookFireworksPhotoThisCruise
+                          ? ' is-found'
+                          : ''
+                      }`}
+                    >
+                      🎆 きねんしゃしん：
+                      {status.baysideCruise.tookFireworksPhotoThisCruise
+                        ? 'さつえいずみ！'
+                        : 'はなびで しゃしん！'}
+                    </span>
+                  ) : (
+                    <>
+                      <span
+                        className={`bayside-cruise-disc-chip${
+                          status.baysideCruise.foundDolphinsThisCruise
+                            ? ' is-found'
+                            : ''
+                        }`}
+                      >
+                        🐬 イルカ：
+                        {status.baysideCruise.foundDolphinsThisCruise
+                          ? 'はっけん！'
+                          : 'さがそう'}
+                      </span>
+                      <span
+                        className={`bayside-cruise-disc-chip${
+                          status.baysideCruise.foundWhaleThisCruise
+                            ? ' is-found'
+                            : ''
+                        }`}
+                      >
+                        🐳 クジラ：
+                        {status.baysideCruise.foundWhaleThisCruise
+                          ? 'はっけん！'
+                          : 'さがそう'}
+                      </span>
+                    </>
+                  )}
                 </div>
                 <div className="bayside-cruise-progress-track" aria-hidden="true">
                   <div
@@ -2242,7 +2364,12 @@ export function App() {
               </div>
             ) : (
               <div className="bayside-cruise-mini-progress" aria-hidden="true">
-                <span>⚓ とうきょうわん クルーズ（のこり 約{status.baysideCruise.remainingSec}びょう）</span>
+                <span>
+                  {status.baysideCruise.activeCourseId === 'night_fireworks'
+                    ? '🎆 やけい＆はなび クルーズ'
+                    : '🐬 イルカ・クジラ ウォッチングびん'}
+                  （のこり 約{status.baysideCruise.remainingSec}びょう）
+                </span>
                 <div className="bayside-cruise-progress-track">
                   <div
                     className="bayside-cruise-progress-fill"
@@ -2270,6 +2397,23 @@ export function App() {
           </button>
 
           <div className="bayside-cruise-bottom-bar">
+            {status.baysideCruise.photoAvailable && (
+              <button
+                type="button"
+                className="bayside-cruise-photo-btn"
+                onPointerDown={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+                onClick={handleCaptureCruisePhoto}
+                aria-label="しゃしんをとる"
+              >
+                <span className="bayside-cruise-photo-main">
+                  {status.baysideCruise.photoButtonLabel}
+                </span>
+                <span className="bayside-cruise-photo-sub">
+                  タップ または Space / E キーで ボーナスゲット！
+                </span>
+              </button>
+            )}
             <button
               type="button"
               className="bayside-cruise-cam-btn"
@@ -2436,7 +2580,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-BAYSIDE-LIFE1
+        BUILD: PHASE 6-BAYSIDE-OCEAN1
       </div>
     </div>
   );

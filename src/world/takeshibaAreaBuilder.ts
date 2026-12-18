@@ -7,6 +7,7 @@ import {
   TAKESHIBA_ROOT_NAME,
   TAKESHIBA_WORLD_BOUNDS,
   sampleTakeshibaGroundY,
+  type BaysideCruiseCourseId,
   type TakeshibaBuildingRect,
 } from './takeshibaBaysideConfig';
 import {
@@ -24,6 +25,17 @@ import {
   type CruiseCameraMode,
   type TakeshibaCruiseBoatsHandle,
 } from './takeshibaCruiseBoats';
+import {
+  createTakeshibaCruiseEvents,
+  type CruiseEventAudioHooks,
+  type CruiseFireworkFlashOut,
+  type TakeshibaCruiseEventsHandle,
+} from './takeshibaCruiseEvents';
+import {
+  buildTakeshibaOceanVisuals,
+  type TakeshibaOceanAtmosphereInput,
+  type TakeshibaOceanVisualsHandle,
+} from './takeshibaOceanVisuals';
 import {
   TAKESHIBA_TRAIN_STATION_SPEC,
   buildTrainStationInstance,
@@ -45,6 +57,8 @@ export {
   type CruiseCameraMode,
   type TakeshibaNpcCollisionOut,
   type TakeshibaTalkableNpcOut,
+  type CruiseEventAudioHooks,
+  type TakeshibaOceanAtmosphereInput,
 };
 
 export interface TakeshibaAreaHandle {
@@ -55,12 +69,15 @@ export interface TakeshibaAreaHandle {
   readonly ensureLoaded: () => Promise<void>;
   readonly setActive: (active: boolean) => void;
   readonly setNightFactor: (factor: number) => void;
+  readonly syncOceanAtmosphere: (input: TakeshibaOceanAtmosphereInput) => void;
   readonly updateArea: (
     dt: number,
     isCruising?: boolean,
     cruiseProgress01?: number,
     playerX?: number,
     playerZ?: number,
+    cruiseCourseId?: BaysideCruiseCourseId | null,
+    cruiseAudioHooks?: CruiseEventAudioHooks,
   ) => void;
   readonly resolveNpcCollision: (
     px: number,
@@ -82,6 +99,7 @@ export interface TakeshibaAreaHandle {
   readonly endNpcDialogue: (npcId: string | null) => void;
   readonly resetCruiseBoatsToDock: () => void;
   readonly getHeroCruiseShipPose: (outPos: THREE.Vector3) => number;
+  readonly getCruiseSpeed01: () => number;
   readonly computeCruiseCamera: (
     mode: CruiseCameraMode,
     lookYawOffset: number,
@@ -152,11 +170,23 @@ export function createTakeshibaAreaController(
 
   let returnStation: TrainStationHandle | null = null;
   let baysideStructures: TakeshibaBaysideStructuresHandle | null = null;
+  let oceanVisuals: TakeshibaOceanVisualsHandle | null = null;
   let baysideLife: TakeshibaBaysideLifeHandle | null = null;
   let cruiseBoats: TakeshibaCruiseBoatsHandle | null = null;
+  let cruiseEvents: TakeshibaCruiseEventsHandle | null = null;
   let loaded = false;
   let isDisposed = false;
   let currentNightFactor = 0;
+
+  const heroShipPosScratch = new THREE.Vector3();
+  const fwFlashScratch: CruiseFireworkFlashOut = {
+    x: 0,
+    y: 50,
+    z: -200,
+    color: new THREE.Color(0x000000),
+    intensity: 0,
+  };
+  const zeroFlashColor = new THREE.Color(0x000000);
 
   // 既存 PedestrianManager から共有される Mixamo 市民テンプレートのキャッシュ
   const cachedCitizenTemplates = new Map<string, LoadedPedestrianTemplate>();
@@ -190,6 +220,14 @@ export function createTakeshibaAreaController(
       );
       baysideStructures.setNightFactor(currentNightFactor);
     }
+    if (!oceanVisuals) {
+      oceanVisuals = buildTakeshibaOceanVisuals(
+        root,
+        maxAnisotropy,
+        options.sharedPbr,
+      );
+      oceanVisuals.setNightFactor(currentNightFactor);
+    }
     if (!baysideLife) {
       baysideLife = createTakeshibaBaysideLife(root);
       baysideLife.setNightFactor(currentNightFactor);
@@ -201,6 +239,9 @@ export function createTakeshibaAreaController(
       cruiseBoats = createTakeshibaCruiseBoats(root);
       cruiseBoats.setNightFactor(currentNightFactor);
     }
+    if (!cruiseEvents) {
+      cruiseEvents = createTakeshibaCruiseEvents(root);
+    }
     // PHASE 6-BAYSIDE2: 竹芝初回進入時にのみ船 GLB を遅延ロード（元の街起動負荷・VRAM 0）
     cruiseBoats.ensureModelsLoaded();
     loaded = true;
@@ -210,6 +251,7 @@ export function createTakeshibaAreaController(
     currentNightFactor = Math.max(0, Math.min(1, factor));
     returnStation?.setNightFactor(currentNightFactor);
     baysideStructures?.setNightFactor(currentNightFactor);
+    oceanVisuals?.setNightFactor(currentNightFactor);
     baysideLife?.setNightFactor(currentNightFactor);
     cruiseBoats?.setNightFactor(currentNightFactor);
   };
@@ -230,21 +272,58 @@ export function createTakeshibaAreaController(
         ensureBaysideBuilt();
       } else {
         cruiseBoats?.resetToDock();
+        cruiseEvents?.reset();
+        oceanVisuals?.setFireworkFlash(0, 50, -200, zeroFlashColor, 0);
       }
       root.visible = active;
     },
     setNightFactor: applyNightFactor,
+    syncOceanAtmosphere: (input: TakeshibaOceanAtmosphereInput) => {
+      oceanVisuals?.syncAtmosphere(input);
+    },
     updateArea: (
       dt: number,
       isCruising = false,
       cruiseProgress01 = 0,
       playerX?: number,
       playerZ?: number,
+      cruiseCourseId: BaysideCruiseCourseId | null = null,
+      cruiseAudioHooks?: CruiseEventAudioHooks,
     ) => {
       if (!root.visible || isDisposed) return;
       baysideStructures?.update(dt);
+      oceanVisuals?.update(dt);
+      const oceanTime = oceanVisuals?.getElapsedSec() ?? 0;
       baysideLife?.update(dt, playerX, playerZ);
-      cruiseBoats?.update(dt, isCruising, cruiseProgress01);
+      cruiseBoats?.update(dt, isCruising, cruiseProgress01, oceanTime);
+      if (cruiseEvents) {
+        const shipYaw = cruiseBoats
+          ? cruiseBoats.getHeroShipPose(heroShipPosScratch)
+          : -Math.PI * 0.5;
+        cruiseEvents.update(
+          dt,
+          oceanTime,
+          isCruising,
+          cruiseCourseId,
+          cruiseProgress01,
+          heroShipPosScratch,
+          shipYaw,
+          cruiseAudioHooks,
+        );
+        if (oceanVisuals) {
+          if (cruiseEvents.getFireworkFlash(fwFlashScratch)) {
+            oceanVisuals.setFireworkFlash(
+              fwFlashScratch.x,
+              fwFlashScratch.y,
+              fwFlashScratch.z,
+              fwFlashScratch.color,
+              fwFlashScratch.intensity,
+            );
+          } else {
+            oceanVisuals.setFireworkFlash(0, 50, -200, zeroFlashColor, 0);
+          }
+        }
+      }
     },
     resolveNpcCollision: (
       px: number,
@@ -288,6 +367,8 @@ export function createTakeshibaAreaController(
     },
     resetCruiseBoatsToDock: () => {
       cruiseBoats?.resetToDock();
+      cruiseEvents?.reset();
+      oceanVisuals?.setFireworkFlash(0, 50, -200, zeroFlashColor, 0);
     },
     getHeroCruiseShipPose: (outPos: THREE.Vector3) => {
       if (cruiseBoats) {
@@ -296,6 +377,7 @@ export function createTakeshibaAreaController(
       outPos.set(-7.0, 0, -68.5);
       return -Math.PI * 0.5;
     },
+    getCruiseSpeed01: () => cruiseBoats?.getCruiseSpeed01() ?? 0,
     computeCruiseCamera: (
       mode: CruiseCameraMode,
       lookYawOffset: number,
@@ -386,10 +468,14 @@ export function createTakeshibaAreaController(
       cachedCitizenTemplates.clear();
       returnStation?.dispose();
       returnStation = null;
+      cruiseEvents?.dispose();
+      cruiseEvents = null;
       cruiseBoats?.dispose();
       cruiseBoats = null;
       baysideLife?.dispose();
       baysideLife = null;
+      oceanVisuals?.dispose();
+      oceanVisuals = null;
       baysideStructures?.dispose();
       baysideStructures = null;
       root.removeFromParent();
