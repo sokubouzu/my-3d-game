@@ -66,8 +66,10 @@ import {
 import {
   TAKESHIBA_ROOT_NAME,
   createTakeshibaAreaController,
+  type CruiseEventAudioHooks,
   type TakeshibaAreaHandle,
   type TakeshibaNpcCollisionOut,
+  type TakeshibaOceanAtmosphereInput,
   type TakeshibaTalkableNpcOut,
 } from '../world/takeshibaAreaBuilder';
 import { createTrainCabinViewController } from '../world/trainCabinView';
@@ -203,7 +205,10 @@ import {
   type WalletStatusSnapshot,
   type WorldAreaId,
 } from '../gameplay';
-import { TAKESHIBA_CRUISE_BOARDING_SPEC } from '../world/takeshibaBaysideConfig';
+import {
+  TAKESHIBA_CRUISE_BOARDING_SPEC,
+  type BaysideCruiseCourseId,
+} from '../world/takeshibaBaysideConfig';
 import type { PaymentPracticeCompletionPayload } from '../ui/paymentPractice';
 
 export type ControlMode = 'foot' | 'vehicle';
@@ -327,13 +332,17 @@ export interface GameEngineHandle {
   ) => void;
   issueFreeReturnTrainTicket: () => void;
   skipTrainCabinRide: () => void;
-  /** PHASE 6-BAYSIDE2: 竹芝 遊覧船クルーズ API */
+  /** PHASE 6-BAYSIDE2 / 6-BAYSIDE-OCEAN1: 竹芝 遊覧船2大イベントクルーズ API */
   triggerCruiseInteract: () => void;
   closeCruiseTicketModal: () => void;
-  purchaseCruiseTicketDirect: () => void;
+  selectCruiseCourse: (courseId: BaysideCruiseCourseId) => void;
+  purchaseCruiseTicketDirect: (courseId?: BaysideCruiseCourseId) => void;
   purchaseCruiseTicketWithPractice: (
     payload: PaymentPracticeCompletionPayload,
+    courseId?: BaysideCruiseCourseId,
   ) => void;
+  captureCruisePhoto: () => void;
+  dismissCruiseResultBanner: () => void;
   toggleCruiseCameraMode: () => void;
   returnCruiseToPort: () => void;
   setTouchMove: (x: number, y: number) => void;
@@ -643,11 +652,11 @@ export function startGameEngine(
     : undefined;
   const trainTransitSystem = new TrainTransitSystem(initialTrainTransitSave);
   const baysideCruiseSystem = new TakeshibaCruiseSystem(
-    initialTrainTransitSave?.cruiseTickets ?? 0,
+    initialTrainTransitSave,
   );
   homeGarageSystem.setTrainTransitProvider(() => ({
     ...trainTransitSystem.exportSaveRecord(),
-    cruiseTickets: baysideCruiseSystem.getTicketCount(),
+    ...baysideCruiseSystem.exportSaveFields(),
   }));
   // 5-LOOP1: 統合ミッション（配達・バス運行・タイムアタック報酬連携）＆アンロック／カスタムペイント／シティランク
   const savedProgression = homeGarageSystem.getInitialSavedProgression();
@@ -1196,6 +1205,43 @@ export function startGameEngine(
     cityEnv.pavementMaterial,
   );
 
+  const oceanAtmoSunDirScratch = new THREE.Vector3(0.42, 0.55, -0.72);
+  const oceanAtmoFogColorScratch = new THREE.Color(0xcce6fc);
+  const oceanAtmoInputScratch: TakeshibaOceanAtmosphereInput = {
+    nightFactor: 0,
+    sunsetFactor: 0,
+    sunDir: oceanAtmoSunDirScratch,
+    fogColor: oceanAtmoFogColorScratch,
+    fogDensity: 0.00145,
+  };
+  const cruiseEventAudioHooks: CruiseEventAudioHooks = {
+    onDolphinSplash: () => soundManager.playDolphinSplash(),
+    onWhaleCall: () => soundManager.playWhaleCall(),
+    onWhaleSplash: () => soundManager.playWhaleSplash(),
+    onFireworkLaunch: () => soundManager.playFireworkLaunch(),
+    onFireworkBurst: (intensity01) => soundManager.playFireworkBurst(intensity01),
+  };
+
+  const syncTakeshibaOceanAtmosphere = (): void => {
+    if (!takeshibaArea || !timeOfDayController) return;
+    const nf = timeOfDayController.getNightFactor();
+    const sf =
+      timeOfDayController.getMode() === 'sunset' ? Math.max(0, 1 - nf * 0.45) : 0;
+    timeOfDayController.getSunOffset(oceanAtmoSunDirScratch);
+    if (oceanAtmoSunDirScratch.lengthSq() > 1e-6) {
+      oceanAtmoSunDirScratch.normalize();
+    } else {
+      oceanAtmoSunDirScratch.set(0.42, 0.55, -0.72).normalize();
+    }
+    timeOfDayController.getFogColor(oceanAtmoFogColorScratch);
+    const fogDensity =
+      scene.fog instanceof THREE.FogExp2 ? scene.fog.density : 0.00145;
+    (oceanAtmoInputScratch as { nightFactor: number }).nightFactor = nf;
+    (oceanAtmoInputScratch as { sunsetFactor: number }).sunsetFactor = sf;
+    (oceanAtmoInputScratch as { fogDensity: number }).fogDensity = fogDensity;
+    takeshibaArea.syncOceanAtmosphere(oceanAtmoInputScratch);
+  };
+
   syncLightingAndTone = (options?: { rebuildEnv?: boolean }): void => {
     if (options?.rebuildEnv) {
       cityEnv.rebuildEnvironment();
@@ -1214,6 +1260,7 @@ export function startGameEngine(
     );
     if (activeWorldArea === 'takeshiba') {
       takeshibaArea?.setNightFactor(timeOfDayController?.getNightFactor() ?? 0);
+      syncTakeshibaOceanAtmosphere();
     }
   };
 
@@ -1737,8 +1784,22 @@ export function startGameEngine(
     syncLightingAndTone();
   };
 
-  const finishBaysideCruiseAndDisembark = (playArrivalSound: boolean): void => {
-    soundManager.updateBayCruiseAudio(0, false);
+  const finishBaysideCruiseAndDisembark = (
+    playArrivalSound: boolean,
+    completedNaturally = false,
+  ): void => {
+    const finishRes = baysideCruiseSystem.finishCruise(
+      playArrivalSound,
+      walletSystem,
+      completedNaturally,
+    );
+    soundManager.updateBayCruiseAudio(
+      0,
+      false,
+      activeWorldArea === 'takeshiba',
+      0,
+      timeOfDayController?.getNightFactor() ?? 0,
+    );
     takeshibaArea?.resetCruiseBoatsToDock();
     if (playerController) {
       playerController.teleportTo(
@@ -1756,9 +1817,18 @@ export function startGameEngine(
         TAKESHIBA_CRUISE_BOARDING_SPEC.disembarkY,
       );
     }
-    // PHASE 6-BAYSIDE2: 下船時に現在時間帯・天候のライティング＆露出を必ず再同期（暗転トーン残留防止）
+    if (finishRes.finished) {
+      homeGarageSystem.saveProgressionImmediate(
+        timeOfDayController?.getMode() ?? 'day',
+        weatherController?.getMode() ?? 'sunny',
+        coinSystem.getStatus().totalCollected,
+      );
+      refreshTitleSaveSummary();
+    }
+    // PHASE 6-BAYSIDE2 / 6-BAYSIDE-OCEAN1: 下船時に現在時間帯・天候のライティング＆露出を必ず再同期
     syncLightingAndTone();
     if (playArrivalSound) {
+      soundManager.playShipHorn(true);
       soundManager.playCruiseArrivalBell();
     }
     inputManager.clearAllInputs();
@@ -1805,8 +1875,28 @@ export function startGameEngine(
         inputManager.clearAllInputs();
         playerController.setVisible(false);
         soundManager.updateFootsteps(0, false, 0, false);
-        soundManager.playShipHorn();
-        takeshibaArea?.updateArea(0, true, 0);
+        // PHASE 6-BAYSIDE-OCEAN1: 「やけい＆はなび クルーズ」は昼/夕方でも出航時に自動で夜へ切替＆完全同期
+        if (
+          res.shouldSwitchToNight &&
+          timeOfDayController &&
+          timeOfDayController.getMode() !== 'night'
+        ) {
+          timeOfDayController.setModeImmediate(
+            'night',
+            weatherController?.getLightingModifier() ?? null,
+          );
+          syncLightingAndTone();
+        }
+        soundManager.playShipHorn(false);
+        takeshibaArea?.updateArea(
+          0,
+          true,
+          0,
+          undefined,
+          undefined,
+          baysideCruiseSystem.getActiveCourseId(),
+          cruiseEventAudioHooks,
+        );
         if (
           takeshibaArea?.computeCruiseCamera(
             baysideCruiseSystem.getCameraMode(),
@@ -3101,7 +3191,7 @@ export function startGameEngine(
       soundManager.updateVehicleAudio(vehicleAudioFrame);
 
       if (baysideCruiseSystem.isCruiseActive()) {
-        // クルーズ中は徒歩移動・着座・会話・足音を停止し、東京湾周遊＆専用カメラ・波音のみ更新
+        // クルーズ中は徒歩移動・着座・会話・足音を停止し、東京湾周遊＆イベント＆専用カメラ・波音のみ更新
         if (streetLifeSystem.isSittingOnBench()) {
           streetLifeSystem.exitBench();
         }
@@ -3112,10 +3202,23 @@ export function startGameEngine(
         nearbyTakeshibaNpcScratch.npcId = '';
         nearbyTakeshibaNpcScratch.distanceMeters = Infinity;
         soundManager.updateFootsteps(0, false, 0, false);
+
+        // Space / E / F キーでもクルーズ中の「📸 しゃしんをとる！」を発火可能
+        if (
+          (input.jumpPressed || input.interactPressed) &&
+          baysideCruiseSystem.isPhotoAvailable()
+        ) {
+          const photoRes = baysideCruiseSystem.captureCruisePhoto();
+          if (photoRes.captured) {
+            soundManager.playCameraShutter();
+            modeOrPromptChanged = true;
+          }
+        }
+
         if (
           baysideCruiseSystem.update(dt, now, true, false, playerPos.x, playerPos.z, {
             onCruiseFinished: () => {
-              finishBaysideCruiseAndDisembark(true);
+              finishBaysideCruiseAndDisembark(true, true);
             },
           })
         ) {
@@ -3126,6 +3229,10 @@ export function startGameEngine(
           dt,
           stillCruising,
           baysideCruiseSystem.getProgress01(),
+          undefined,
+          undefined,
+          stillCruising ? baysideCruiseSystem.getActiveCourseId() : null,
+          cruiseEventAudioHooks,
         );
         if (stillCruising && takeshibaArea) {
           takeshibaArea.getHeroCruiseShipPose(cruiseShipPosScratch);
@@ -3143,12 +3250,30 @@ export function startGameEngine(
             camera.position.copy(cruiseCamPosScratch);
             camera.lookAt(cruiseCamLookScratch);
           }
-          soundManager.updateBayCruiseAudio(dt, true);
+          soundManager.updateBayCruiseAudio(
+            dt,
+            true,
+            true,
+            takeshibaArea.getCruiseSpeed01(),
+            timeOfDayController?.getNightFactor() ?? 0,
+          );
         } else {
-          soundManager.updateBayCruiseAudio(0, false);
+          soundManager.updateBayCruiseAudio(
+            dt,
+            false,
+            true,
+            0,
+            timeOfDayController?.getNightFactor() ?? 0,
+          );
         }
       } else {
-        soundManager.updateBayCruiseAudio(0, false);
+        soundManager.updateBayCruiseAudio(
+          dt,
+          false,
+          true,
+          0,
+          timeOfDayController?.getNightFactor() ?? 0,
+        );
         let takeshibaInputConsumed = false;
 
         // 6-BAYSIDE-LIFE1: 竹芝ベンチ／テラス席イス着座中の起立処理
@@ -3356,7 +3481,7 @@ export function startGameEngine(
         }
       }
     } else {
-    soundManager.updateBayCruiseAudio(0, false);
+    soundManager.updateBayCruiseAudio(0, false, false, 0, 0);
     // 5-F3c-2: 降車後のブランコ・スプリング木馬は常に自然な減衰振動で静止状態へ戻す
     playgroundPlaySystem.updatePassiveDamping(dt);
 
@@ -4673,12 +4798,15 @@ export function startGameEngine(
       );
     } else {
       soundManager.updateFountainAudio(999);
-      soundManager.updateAmbientWildlife(
-        dt,
-        timeOfDayController?.getMode() ?? 'day',
-        fountainRainAmount,
-        false,
-      );
+      // 竹芝エリア滞在中は港の波音＆カモメ環境音を優先し、市街地の小鳥・カラス再生を控える
+      if (activeWorldArea === 'city') {
+        soundManager.updateAmbientWildlife(
+          dt,
+          timeOfDayController?.getMode() ?? 'day',
+          fountainRainAmount,
+          false,
+        );
+      }
     }
 
     // 3-G / 5-A: 天候・時間帯トランジション・雨粒・濡れた路面・街灯・信号・建物窓・車両ライト更新
@@ -4764,6 +4892,7 @@ export function startGameEngine(
         }
       } else {
         takeshibaArea?.setNightFactor(nightFactor);
+        syncTakeshibaOceanAtmosphere();
       }
 
       if (
@@ -5399,9 +5528,18 @@ export function startGameEngine(
         emitStatus();
       }
     },
-    purchaseCruiseTicketDirect: () => {
+    selectCruiseCourse: (courseId: BaysideCruiseCourseId) => {
+      if (baysideCruiseSystem.selectCourse(courseId)) {
+        soundManager.playAtmBeep('tap');
+        emitStatus();
+      }
+    },
+    purchaseCruiseTicketDirect: (courseId?: BaysideCruiseCourseId) => {
       if (!baysideCruiseSystem.isTicketModalOpen()) return;
-      const res = baysideCruiseSystem.purchaseTicketDirect(walletSystem);
+      const res = baysideCruiseSystem.purchaseTicketDirect(
+        walletSystem,
+        courseId,
+      );
       if (res.ok) {
         soundManager.playTrainTicketIssue();
         homeGarageSystem.saveProgressionImmediate(
@@ -5417,11 +5555,13 @@ export function startGameEngine(
     },
     purchaseCruiseTicketWithPractice: (
       payload: PaymentPracticeCompletionPayload,
+      courseId?: BaysideCruiseCourseId,
     ) => {
       if (!baysideCruiseSystem.isTicketModalOpen()) return;
       const res = baysideCruiseSystem.purchaseTicketWithPractice(
         walletSystem,
         payload,
+        courseId,
       );
       if (res.ok) {
         soundManager.playTrainTicketIssue();
@@ -5436,6 +5576,20 @@ export function startGameEngine(
       }
       emitStatus();
     },
+    captureCruisePhoto: () => {
+      if (!baysideCruiseSystem.isCruiseActive()) return;
+      const res = baysideCruiseSystem.captureCruisePhoto();
+      if (res.captured) {
+        soundManager.playCameraShutter();
+        emitStatus();
+      }
+    },
+    dismissCruiseResultBanner: () => {
+      if (baysideCruiseSystem.dismissResultBanner()) {
+        soundManager.playAtmBeep('tap');
+        emitStatus();
+      }
+    },
     toggleCruiseCameraMode: () => {
       if (!baysideCruiseSystem.isCruiseActive()) return;
       baysideCruiseSystem.toggleCameraMode();
@@ -5444,8 +5598,7 @@ export function startGameEngine(
     },
     returnCruiseToPort: () => {
       if (!baysideCruiseSystem.isCruiseActive()) return;
-      baysideCruiseSystem.finishCruise(true);
-      finishBaysideCruiseAndDisembark(true);
+      finishBaysideCruiseAndDisembark(true, false);
     },
     triggerNpcTalk: () => {
       if (startNpcDialogueWithNearby()) {

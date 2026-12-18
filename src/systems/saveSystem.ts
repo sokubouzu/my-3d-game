@@ -77,12 +77,18 @@ export interface KonbiniInventorySaveRecord {
   items: Record<string, number>;
 }
 
-/** PHASE 6-TRAIN1a / 6-BAYSIDE2: 後方互換の電車きっぷ・竹芝訪問・遊覧船チケットセーブレコード */
+/** PHASE 6-TRAIN1a / 6-BAYSIDE2 / 6-BAYSIDE-OCEAN1: 後方互換の電車きっぷ・竹芝訪問・遊覧船チケット＆発見記録セーブレコード */
 export interface TrainTransitSaveRecord {
   toTakeshibaTickets: number;
   toCityTickets: number;
   hasVisitedTakeshiba?: boolean;
   cruiseTickets?: number;
+  cruiseWildlifeTickets?: number;
+  cruiseNightTickets?: number;
+  cruiseSelectedCourse?: 'wildlife' | 'night_fireworks';
+  cruiseDolphinDiscoveries?: number;
+  cruiseWhaleDiscoveries?: number;
+  cruiseNightPhotos?: number;
 }
 
 export interface GameSaveDataV1 {
@@ -575,6 +581,11 @@ export function sanitizeSaveData(
   let trainTransit: TrainTransitSaveRecord | undefined;
   if (obj.trainTransit && typeof obj.trainTransit === 'object') {
     const tt = obj.trainTransit as Record<string, unknown>;
+    const selectedCourse =
+      tt.cruiseSelectedCourse === 'wildlife' ||
+      tt.cruiseSelectedCourse === 'night_fireworks'
+        ? tt.cruiseSelectedCourse
+        : undefined;
     trainTransit = {
       toTakeshibaTickets: Math.min(
         9,
@@ -586,6 +597,49 @@ export function sanitizeSaveData(
         : {}),
       ...(typeof tt.cruiseTickets === 'number'
         ? { cruiseTickets: Math.min(9, sanitizeNonNegativeInt(tt.cruiseTickets, 0)) }
+        : {}),
+      ...(typeof tt.cruiseWildlifeTickets === 'number'
+        ? {
+            cruiseWildlifeTickets: Math.min(
+              9,
+              sanitizeNonNegativeInt(tt.cruiseWildlifeTickets, 0),
+            ),
+          }
+        : {}),
+      ...(typeof tt.cruiseNightTickets === 'number'
+        ? {
+            cruiseNightTickets: Math.min(
+              9,
+              sanitizeNonNegativeInt(tt.cruiseNightTickets, 0),
+            ),
+          }
+        : {}),
+      ...(selectedCourse !== undefined
+        ? { cruiseSelectedCourse: selectedCourse }
+        : {}),
+      ...(typeof tt.cruiseDolphinDiscoveries === 'number'
+        ? {
+            cruiseDolphinDiscoveries: Math.min(
+              9999,
+              sanitizeNonNegativeInt(tt.cruiseDolphinDiscoveries, 0),
+            ),
+          }
+        : {}),
+      ...(typeof tt.cruiseWhaleDiscoveries === 'number'
+        ? {
+            cruiseWhaleDiscoveries: Math.min(
+              9999,
+              sanitizeNonNegativeInt(tt.cruiseWhaleDiscoveries, 0),
+            ),
+          }
+        : {}),
+      ...(typeof tt.cruiseNightPhotos === 'number'
+        ? {
+            cruiseNightPhotos: Math.min(
+              9999,
+              sanitizeNonNegativeInt(tt.cruiseNightPhotos, 0),
+            ),
+          }
         : {}),
     };
   }

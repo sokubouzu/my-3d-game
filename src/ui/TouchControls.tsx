@@ -1157,15 +1157,22 @@ export function TouchControls({
             const hasCruiseTicket = baysideCruise.tickets > 0;
             const isBooth = baysideCruise.nearbyKind === 'ticket_booth';
             const isReadyBoard = !isBooth && hasCruiseTicket;
+            const isNightNext =
+              baysideCruise.nextBoardingCourseId === 'night_fireworks';
+            const courseShortLabel = isNightNext
+              ? '🎆 やけい＆はなび'
+              : '🐬 イルカ＆クジラ';
             const mainText = isBooth
-              ? `⚓ ゆうらんせん チケット（${formatYen(baysideCruise.ticketFareYen)}）`
+              ? `⚓ ゆうらんせん コースをえらぶ（${formatYen(baysideCruise.ticketFareYen)}）`
               : isReadyBoard
-                ? '⛵ ふねに のる！（クルーズ しゅっぱつ）'
+                ? `⛵ ふねに のる！（${courseShortLabel}）`
                 : '⛵ ふねに のる（チケットが ひつよう）';
             const subText = isBooth
-              ? 'のりば きっぷうりば (E/F)'
+              ? '2コースえらべる きっぷうりば (E/F)'
               : isReadyBoard
-                ? `⚓ チケット ${baysideCruise.tickets}まい (E/F)`
+                ? isNightNext
+                  ? `よる に きりかえ出航！ チケット ${baysideCruise.tickets}まい (E/F)`
+                  : `🐬 イルカ＆クジラびん！ チケット ${baysideCruise.tickets}まい (E/F)`
                 : 'さんばし いりぐち で かってね';
             const ariaText = isBooth
               ? 'ゆうらんせんチケットを買う'

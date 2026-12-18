@@ -8,7 +8,12 @@ import {
   formatYen,
   type BaysideCruiseStatusSnapshot,
 } from '../gameplay';
-import { TAKESHIBA_CRUISE_TICKET_MAX_STACK } from '../world/takeshibaBaysideConfig';
+import {
+  TAKESHIBA_CRUISE_COURSES,
+  TAKESHIBA_CRUISE_TICKET_MAX_STACK,
+  getTakeshibaCruiseCourseSpec,
+  type BaysideCruiseCourseId,
+} from '../world/takeshibaBaysideConfig';
 import {
   PaymentPracticePanel,
   type PaymentPracticeChallengeKind,
@@ -22,23 +27,27 @@ export interface CruiseTicketModalProps {
   walletBalance: number;
   paymentPracticeMode: boolean;
   onTogglePaymentPracticeMode?: (enabled: boolean) => void;
-  onPurchaseDirect: () => void;
-  onPurchaseWithPractice: (payload: PaymentPracticeCompletionPayload) => void;
+  onSelectCourse: (courseId: BaysideCruiseCourseId) => void;
+  onPurchaseDirect: (courseId: BaysideCruiseCourseId) => void;
+  onPurchaseWithPractice: (
+    payload: PaymentPracticeCompletionPayload,
+    courseId: BaysideCruiseCourseId,
+  ) => void;
   onPlayPracticeSe?: (kind: PaymentPracticeSeKind) => void;
   onClose: () => void;
 }
 
 /**
- * PHASE 6-BAYSIDE2: 竹芝ふなつきば 遊覧船 乗船券売所モーダル。
- * - 再利用可能な計算練習モジュール `PaymentPracticePanel` をそのまま連携。
- * - 「けいさんモード」ON ならお金計算練習経由で購入＋正解ボーナス獲得、
- *   OFF ならワンタップ購入、残高不足時は理由を優しく案内する。
+ * PHASE 6-BAYSIDE2 / 6-BAYSIDE-OCEAN1: 竹芝ふなつきば 遊覧船 2大クルーズコース選択＆乗船券売所モーダル。
+ * - 「イルカ・クジラ ウォッチングびん（¥300）」「とうきょうわん やけい＆はなび クルーズ（¥300）」の2コース選択対応。
+ * - 再利用可能な計算練習モジュール `PaymentPracticePanel` と完全連携。
  */
 export function CruiseTicketModal({
   cruise,
   walletBalance,
   paymentPracticeMode,
   onTogglePaymentPracticeMode,
+  onSelectCourse,
   onPurchaseDirect,
   onPurchaseWithPractice,
   onPlayPracticeSe,
@@ -48,8 +57,9 @@ export function CruiseTicketModal({
     useState<PaymentPracticeChallengeKind | null>(null);
   const [purchaseCycle, setPurchaseCycle] = useState(0);
 
+  const selectedCourse = getTakeshibaCruiseCourseSpec(cruise.selectedCourseId);
   const safeWallet = Math.max(0, Math.floor(walletBalance));
-  const fareYen = cruise.ticketFareYen;
+  const fareYen = selectedCourse.fareYen;
   const remainingAfterYen = safeWallet - fareYen;
   const shortfallYen = remainingAfterYen < 0 ? -remainingAfterYen : 0;
   const isAtMaxStack = cruise.tickets >= TAKESHIBA_CRUISE_TICKET_MAX_STACK;
@@ -58,15 +68,15 @@ export function CruiseTicketModal({
   const practiceItems: readonly PaymentPracticeLineItem[] = useMemo(
     () => [
       {
-        id: `takeshiba_cruise_ticket_${purchaseCycle}`,
-        name: 'とうきょうわん ゆうらんせん チケット',
-        icon: '⚓',
+        id: `takeshiba_cruise_${selectedCourse.id}_${purchaseCycle}`,
+        name: `${selectedCourse.titleJa} チケット`,
+        icon: selectedCourse.icon,
         unitPriceYen: fareYen,
         quantity: 1,
         subtotalYen: fareYen,
       },
     ],
-    [fareYen, purchaseCycle],
+    [selectedCourse.id, selectedCourse.titleJa, selectedCourse.icon, fareYen, purchaseCycle],
   );
 
   if (!cruise.ticketModalOpen) return null;
@@ -82,7 +92,7 @@ export function CruiseTicketModal({
     paymentPracticeMode && activePracticeKind === 'total_quiz' && canAfford;
 
   const handlePracticeComplete = (payload: PaymentPracticeCompletionPayload) => {
-    onPurchaseWithPractice(payload);
+    onPurchaseWithPractice(payload, selectedCourse.id);
     setPurchaseCycle((prev) => prev + 1);
   };
 
@@ -101,7 +111,7 @@ export function CruiseTicketModal({
       }}
     >
       <div
-        className="konbini-modal-card train-ticket-modal-card"
+        className="konbini-modal-card train-ticket-modal-card cruise-ticket-modal-card"
         onPointerDown={stopProp}
         onTouchStart={stopTouch}
       >
@@ -111,7 +121,7 @@ export function CruiseTicketModal({
               TOKYO BAY CRUISE / たけしば ふなつきば
             </div>
             <h2 className="konbini-modal-title">
-              ⚓ ゆうらんせん のりば（チケットうりば）
+              ⚓ ゆうらんせん コースを えらぼう！
             </h2>
           </div>
           <button
@@ -124,7 +134,7 @@ export function CruiseTicketModal({
           </button>
         </div>
 
-        {/* 所持金・チケット所持数・けいさんモードトグル */}
+        {/* 所持金・コース別チケット所持数・けいさんモードトグル */}
         <div className="konbini-wallet-bar">
           <div className="konbini-wallet-pill">
             <span className="konbini-wallet-label">もっている おかね</span>
@@ -134,10 +144,10 @@ export function CruiseTicketModal({
           </div>
           <div className="konbini-wallet-pill">
             <span className="konbini-wallet-label">
-              ⚓ ゆうらんせん チケット
+              ⚓ もっている チケット
             </span>
             <strong className="konbini-wallet-value">
-              {cruise.tickets} まい
+              🐬 {cruise.wildlifeTickets} / 🎆 {cruise.nightTickets}
             </strong>
           </div>
           {onTogglePaymentPracticeMode && (
@@ -154,11 +164,56 @@ export function CruiseTicketModal({
           )}
         </div>
 
+        {/* 2大クルーズコース選択カード（子どもでも直感的に選べるひらがなUI） */}
+        <div className="cruise-course-grid" role="radiogroup" aria-label="クルーズ コース選択">
+          {TAKESHIBA_CRUISE_COURSES.map((course) => {
+            const isSelected = course.id === selectedCourse.id;
+            const heldCount =
+              course.id === 'night_fireworks'
+                ? cruise.nightTickets
+                : cruise.wildlifeTickets;
+            return (
+              <button
+                key={course.id}
+                type="button"
+                role="radio"
+                aria-checked={isSelected}
+                className={`cruise-course-card is-${course.id}${
+                  isSelected ? ' is-selected' : ''
+                }`}
+                onClick={() => onSelectCourse(course.id)}
+              >
+                <div className="cruise-course-card-top">
+                  <span className="cruise-course-badge">{course.badgeJa}</span>
+                  <span className="cruise-course-price">
+                    {formatYen(course.fareYen)}
+                  </span>
+                </div>
+                <div className="cruise-course-title">
+                  <span className="cruise-course-icon" aria-hidden="true">
+                    {course.icon}
+                  </span>
+                  <span>{course.titleJa}</span>
+                </div>
+                <p className="cruise-course-desc">{course.descriptionJa}</p>
+                <div className="cruise-course-footer">
+                  <span className="cruise-course-reward">{course.rewardHintJa}</span>
+                  {heldCount > 0 && (
+                    <span className="cruise-course-held">
+                      しょじ {heldCount}まい
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
         <div className="train-ticket-modal-body">
           {isAtMaxStack ? (
             <div className="train-ticket-direct-box">
               <div className="train-ticket-route-badge">
-                ⛵ たけしば みなと ➔ とうきょうわん ぐるっと クルーズ
+                {selectedCourse.icon} {selectedCourse.titleJa}
               </div>
               <div className="train-ticket-warn-note">
                 チケットは さいだい {TAKESHIBA_CRUISE_TICKET_MAX_STACK} まい まで もっているよ！
@@ -174,8 +229,8 @@ export function CruiseTicketModal({
             </div>
           ) : paymentPracticeMode ? (
             <PaymentPracticePanel
-              key={`cruise_practice_${purchaseCycle}`}
-              contextLabel="ふなつきば チケットうりば"
+              key={`cruise_practice_${selectedCourse.id}_${purchaseCycle}`}
+              contextLabel={`ふなつきば（${selectedCourse.shortTitleJa}）`}
               items={practiceItems}
               totalYen={fareYen}
               totalItemCount={1}
@@ -190,20 +245,19 @@ export function CruiseTicketModal({
             />
           ) : (
             <div className="train-ticket-direct-box">
-              <div className="train-ticket-route-badge">
-                ⛵ たけしば みなと ➔ とうきょうわん ぐるっと クルーズ（約50びょう）
-              </div>
               <div className="train-ticket-fare-row">
                 <div className="train-ticket-fare-name">
                   <span className="train-ticket-fare-icon" aria-hidden="true">
-                    ⚓
+                    {selectedCourse.icon}
                   </span>
                   <div>
                     <div className="train-ticket-fare-title">
-                      とうきょうわん ゆうらんせん チケット
+                      {selectedCourse.titleJa}
                     </div>
                     <div className="train-ticket-fare-sub">
-                      かったら さんばし の さき で かいぞくせん に のれるよ！
+                      {selectedCourse.autoSwitchToNight
+                        ? 'かったら さんばし で のろう！ しゅっこうじ に じどうで「よる」になるよ！'
+                        : 'かったら さんばし の さき で かいぞくせん に のれるよ！'}
                     </div>
                   </div>
                 </div>
@@ -235,9 +289,10 @@ export function CruiseTicketModal({
                 type="button"
                 className="train-ticket-buy-btn"
                 disabled={!canAfford}
-                onClick={onPurchaseDirect}
+                onClick={() => onPurchaseDirect(selectedCourse.id)}
               >
-                ⚓ ゆうらんせん チケットを かう（{formatYen(fareYen)}）
+                {selectedCourse.icon} {selectedCourse.shortTitleJa} チケットを かう（
+                {formatYen(fareYen)}）
               </button>
             </div>
           )}

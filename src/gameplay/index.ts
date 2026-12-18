@@ -196,10 +196,16 @@ export {
   TakeshibaCruiseSystem,
   type BaysideCruiseBoardResult,
   type BaysideCruiseCameraMode,
+  type BaysideCruiseEventWindow,
+  type BaysideCruiseFinishResult,
+  type BaysideCruisePhotoResult,
   type BaysideCruisePromptKind,
+  type BaysideCruiseResultBanner,
+  type BaysideCruiseSaveInit,
   type BaysideCruiseStatusSnapshot,
   type BaysideCruiseTickCallbacks,
   type BaysideCruiseTicketPurchaseResult,
 } from './takeshibaCruiseSystem';
+
 
 

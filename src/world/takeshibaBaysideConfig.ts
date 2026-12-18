@@ -423,10 +423,109 @@ export const TAKESHIBA_BOATS: readonly TakeshibaBoatSpec[] = [
   },
 ];
 
-/** PHASE 6-BAYSIDE2: 遊覧船乗船券売所・乗船口・安全下船・東京湾周遊航路の単一ソース定義 */
+/** PHASE 6-BAYSIDE2 / 6-BAYSIDE-OCEAN1: 遊覧船乗船券売所・乗船口・安全下船・2大イベントクルーズの単一ソース定義 */
 export const TAKESHIBA_CRUISE_TICKET_FARE_YEN = 300;
 export const TAKESHIBA_CRUISE_TICKET_MAX_STACK = 9;
-export const TAKESHIBA_CRUISE_DURATION_SEC = 50.0;
+export const TAKESHIBA_CRUISE_DURATION_SEC = 54.0;
+
+/**
+ * PHASE 6-BAYSIDE-OCEAN1: 東京湾リアル海面の波頂点高さ・デッキ安全クリアランス定数。
+ * - 北/東ウッドデッキ下面: 0.076 - 0.16 = -0.084m（デッキ直下基礎天面 -0.100m）
+ * - 木製桟橋下面: 0.082 - 0.34 = -0.258m
+ * - 海面基準 Y = -1.35m、最大波頂点振幅 = +0.24m（沖合）/ +0.08m（桟橋・岸壁近傍減衰）
+ * - 最悪波頂点 Y = -1.11m であり、桟橋下面（-0.258m）との安全クリアランス >= 0.852m、
+ *   ウッドデッキ下面（-0.084m）との安全クリアランス >= 1.026m を数値で厳格担保する。
+ */
+export const TAKESHIBA_OCEAN_MAX_WAVE_AMPLITUDE_M = 0.24;
+export const TAKESHIBA_PIER_UNDERSIDE_Y = TAKESHIBA_PIER_Y - 0.34; // -0.258m
+export const TAKESHIBA_BOARDWALK_UNDERSIDE_Y = TAKESHIBA_BOARDWALK_Y - 0.16; // -0.084m
+
+/**
+ * CPU 側でシェーダーと同一の東京湾波高 (m)・勾配をサンプリングする軽量関数（ゼロアロケーション）。
+ * 船体ピッチ/ロール揺れ・波しぶき高さ同期に使用する。
+ */
+export function sampleTakeshibaOceanWaveOffset(
+  worldX: number,
+  worldZ: number,
+  timeSec: number,
+): number {
+  // 岸壁・桟橋近傍（陸地・桟橋直下含む）は穏やかに減衰し貫通を物理的に防止
+  const distNorth = Math.max(0, -44.0 - worldZ);
+  const distEast = Math.max(0, worldX - 74.0);
+  const inPierZone = worldX > -22.0 && worldX < 8.0 && worldZ > -68.0;
+  const rawOffshore = inPierZone
+    ? Math.max(0, (-64.0 - worldZ) / 24.0)
+    : Math.min(1, Math.max(distNorth, distEast) / 26.0);
+  const ampScale = 0.28 + 0.72 * Math.max(0, Math.min(1, rawOffshore));
+
+  const w1 = Math.sin(worldX * 0.048 + worldZ * 0.032 + timeSec * 1.15) * 0.105;
+  const w2 = Math.sin(-worldX * 0.031 + worldZ * 0.064 + timeSec * 1.48) * 0.072;
+  const w3 = Math.cos(worldX * 0.095 - worldZ * 0.082 + timeSec * 2.05) * 0.038;
+  const w4 = Math.sin(worldX * 0.14 + worldZ * 0.11 - timeSec * 2.45) * 0.022;
+  const disp = (w1 + w2 + w3 + w4) * ampScale;
+  return Math.max(
+    -TAKESHIBA_OCEAN_MAX_WAVE_AMPLITUDE_M,
+    Math.min(TAKESHIBA_OCEAN_MAX_WAVE_AMPLITUDE_M, disp),
+  );
+}
+
+/** PHASE 6-BAYSIDE-OCEAN1: 2大イベントクルーズ コースID */
+export type BaysideCruiseCourseId = 'wildlife' | 'night_fireworks';
+
+export interface BaysideCruiseCourseSpec {
+  readonly id: BaysideCruiseCourseId;
+  readonly icon: string;
+  readonly titleJa: string;
+  readonly shortTitleJa: string;
+  readonly badgeJa: string;
+  readonly descriptionJa: string;
+  readonly rewardHintJa: string;
+  readonly fareYen: number;
+  readonly durationSec: number;
+  readonly autoSwitchToNight: boolean;
+}
+
+export const TAKESHIBA_CRUISE_COURSES: readonly BaysideCruiseCourseSpec[] = [
+  {
+    id: 'wildlife',
+    icon: '🐬',
+    titleJa: 'イルカ・クジラ ウォッチングびん',
+    shortTitleJa: 'イルカ＆クジラ',
+    badgeJa: 'おすすめ：ひる・ゆうがた',
+    descriptionJa:
+      'イルカの むれ が ふねの よこで ジャンプ！ おきあい では おおきな クジラ の だいジャンプ と しおふき が みられるよ！',
+    rewardHintJa: '📸 はっけんしゃしん ごほうび：最大 ¥300（イルカ ¥100 / クジラ ¥200）',
+    fareYen: TAKESHIBA_CRUISE_TICKET_FARE_YEN,
+    durationSec: 54.0,
+    autoSwitchToNight: false,
+  },
+  {
+    id: 'night_fireworks',
+    icon: '🎆',
+    titleJa: 'とうきょうわん やけい＆はなび クルーズ',
+    shortTitleJa: 'やけい＆はなび',
+    badgeJa: 'じどうで よる に きりかえ！',
+    descriptionJa:
+      'ひる でも しゅっこうじ に じどうで よる に きりかえ！ キラキラの やけい と おおぞらの うちあげはなび を たのしもう！',
+    rewardHintJa: '🎁 かんしょうボーナス ¥150 ＋ 📸 きねんしゃしん ¥150（最大 ¥300）',
+    fareYen: TAKESHIBA_CRUISE_TICKET_FARE_YEN,
+    durationSec: 56.0,
+    autoSwitchToNight: true,
+  },
+];
+
+export function getTakeshibaCruiseCourseSpec(
+  courseId: BaysideCruiseCourseId,
+): BaysideCruiseCourseSpec {
+  return courseId === 'night_fireworks'
+    ? TAKESHIBA_CRUISE_COURSES[1]
+    : TAKESHIBA_CRUISE_COURSES[0];
+}
+
+export const TAKESHIBA_CRUISE_REWARD_DOLPHIN_YEN = 100;
+export const TAKESHIBA_CRUISE_REWARD_WHALE_YEN = 200;
+export const TAKESHIBA_CRUISE_REWARD_NIGHT_VIEW_YEN = 150;
+export const TAKESHIBA_CRUISE_REWARD_NIGHT_PHOTO_YEN = 150;
 
 /** 桟橋入口の乗船券売所（X∈[-15.5,-12.9], Z∈[-45.8,-44.2]、シェルター・街灯・観光客動線と非干渉） */
 export const TAKESHIBA_CRUISE_TICKET_BOOTH_SPEC = {
