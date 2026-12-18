@@ -4799,14 +4799,6 @@ export function startGameEngine(
     } else {
       soundManager.updateFountainAudio(999);
       // 竹芝エリア滞在中は港の波音＆カモメ環境音を優先し、市街地の小鳥・カラス再生を控える
-      if (activeWorldArea === 'city') {
-        soundManager.updateAmbientWildlife(
-          dt,
-          timeOfDayController?.getMode() ?? 'day',
-          fountainRainAmount,
-          false,
-        );
-      }
     }
 
     // 3-G / 5-A: 天候・時間帯トランジション・雨粒・濡れた路面・街灯・信号・建物窓・車両ライト更新
