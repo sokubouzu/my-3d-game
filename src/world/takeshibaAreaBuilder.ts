@@ -13,6 +13,7 @@ import {
   createTakeshibaBaysideLife,
   type TakeshibaBaysideLifeHandle,
   type TakeshibaNpcCollisionOut,
+  type TakeshibaTalkableNpcOut,
 } from './takeshibaBaysideLife';
 import {
   buildTakeshibaBaysideStructures,
@@ -43,6 +44,7 @@ export {
   type TakeshibaBuildingRect,
   type CruiseCameraMode,
   type TakeshibaNpcCollisionOut,
+  type TakeshibaTalkableNpcOut,
 };
 
 export interface TakeshibaAreaHandle {
@@ -67,6 +69,17 @@ export interface TakeshibaAreaHandle {
     playerRadius: number,
     out: TakeshibaNpcCollisionOut,
   ) => boolean;
+  readonly findNearestTalkableNpc: (
+    playerX: number,
+    playerZ: number,
+    out: TakeshibaTalkableNpcOut,
+  ) => boolean;
+  readonly beginNpcDialogue: (
+    npcId: string,
+    playerX: number,
+    playerZ: number,
+  ) => boolean;
+  readonly endNpcDialogue: (npcId: string | null) => void;
   readonly resetCruiseBoatsToDock: () => void;
   readonly getHeroCruiseShipPose: (outPos: THREE.Vector3) => number;
   readonly computeCruiseCamera: (
@@ -247,6 +260,31 @@ export function createTakeshibaAreaController(
         return false;
       }
       return baysideLife.resolveNpcCollision(px, py, pz, playerRadius, out);
+    },
+    findNearestTalkableNpc: (
+      playerX: number,
+      playerZ: number,
+      out: TakeshibaTalkableNpcOut,
+    ) => {
+      if (!root.visible || isDisposed || !baysideLife) {
+        out.found = false;
+        out.npcId = '';
+        out.speakerName = '';
+        out.speakerSubtitle = '';
+        out.dialogueRole = 'tourist_plaza';
+        out.distanceMeters = Infinity;
+        out.x = 0;
+        out.z = 0;
+        return false;
+      }
+      return baysideLife.findNearestTalkableNpc(playerX, playerZ, out);
+    },
+    beginNpcDialogue: (npcId: string, playerX: number, playerZ: number) => {
+      if (!root.visible || isDisposed || !baysideLife) return false;
+      return baysideLife.beginNpcDialogue(npcId, playerX, playerZ);
+    },
+    endNpcDialogue: (npcId: string | null) => {
+      baysideLife?.endNpcDialogue(npcId);
     },
     resetCruiseBoatsToDock: () => {
       cruiseBoats?.resetToDock();

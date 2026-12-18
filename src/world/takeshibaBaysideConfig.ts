@@ -487,10 +487,149 @@ export const TAKESHIBA_PASSING_BOAT_ORBIT = {
 export const TAKESHIBA_LIGHTHOUSE_POS = { x: 64.0, z: -78.0 } as const;
 export const TAKESHIBA_BRIDGE_Z = -172.0;
 
-/** 竹芝エリア専用 観光客 NPC 10 名の散策ルート（親子連れ2組・観光客6名） */
+/** PHASE 6-BAYSIDE-LIFE1: 竹芝エリア NPC の会話役割カテゴリ */
+export type TakeshibaNpcDialogueRole =
+  | 'staff_ticket'
+  | 'staff_market'
+  | 'staff_softcream'
+  | 'staff_takoyaki'
+  | 'staff_crepe'
+  | 'tourist_family'
+  | 'tourist_aquarium'
+  | 'tourist_ferris'
+  | 'tourist_stalls'
+  | 'tourist_waterfront'
+  | 'tourist_seated'
+  | 'tourist_plaza';
+
+/** PHASE 6-BAYSIDE-LIFE1: 竹芝エリア着座可能シート（ベンチ15基＋テラス席イス26脚＝全41席） */
+export interface TakeshibaSeatSpec {
+  readonly id: string;
+  readonly kind: 'bench' | 'terrace_chair';
+  readonly label: string;
+  readonly x: number;
+  readonly z: number;
+  readonly facingYaw: number;
+  /** プレイヤー着座時のモデル原点 X/Z（Mixamo Sitting の -0.34m 後方オフセットを補正） */
+  readonly seatRootX: number;
+  readonly seatRootZ: number;
+  /** 立ち上がり時の OBB 外安全座標 X/Z */
+  readonly standX: number;
+  readonly standZ: number;
+  /** 観光客 NPC が座って専有している席（プレイヤーと重ならないよう空席判定に使用） */
+  readonly occupiedByNpcId: string | null;
+}
+
+const TAKESHIBA_OCCUPIED_SEATS: Readonly<Record<string, string>> = {
+  takeshiba_chair_0_l: 'takeshiba_npc_sit_cafe',
+  takeshiba_chair_11_r: 'takeshiba_npc_sit_foodcourt',
+  takeshiba_bench_1: 'takeshiba_npc_sit_deck_bench',
+};
+
+let cachedTakeshibaSeats: readonly TakeshibaSeatSpec[] | null = null;
+
+/**
+ * PHASE 6-BAYSIDE-LIFE1: 竹芝エリア全 41 席（ベンチ 15 基＋テラス席イス 26 脚）の単一ソース定義を遅延生成する。
+ * - ベンチは前方 +0.98m へ安全起立、テラス席イスはテーブル OBB（幅 2.35m）外側の後方 -0.72m へ安全起立。
+ */
+export function getTakeshibaSeats(): readonly TakeshibaSeatSpec[] {
+  if (cachedTakeshibaSeats) return cachedTakeshibaSeats;
+  const seats: TakeshibaSeatSpec[] = [];
+
+  for (let i = 0; i < TAKESHIBA_BENCHES.length; i += 1) {
+    const bn = TAKESHIBA_BENCHES[i];
+    const id = `takeshiba_bench_${i}`;
+    const fwdX = Math.sin(bn.yaw);
+    const fwdZ = Math.cos(bn.yaw);
+    const label =
+      i <= 6
+        ? 'うみべの ベンチ'
+        : i <= 9
+          ? 'ひがしうみべ ベンチ'
+          : i <= 12
+            ? 'プロムナード ベンチ'
+            : 'えきまえ ベンチ';
+    seats.push({
+      id,
+      kind: 'bench',
+      label,
+      x: bn.x,
+      z: bn.z,
+      facingYaw: bn.yaw,
+      seatRootX: bn.x + fwdX * 0.4,
+      seatRootZ: bn.z + fwdZ * 0.4,
+      standX: bn.x + fwdX * 0.98,
+      standZ: bn.z + fwdZ * 0.98,
+      occupiedByNpcId: TAKESHIBA_OCCUPIED_SEATS[id] ?? null,
+    });
+  }
+
+  for (let i = 0; i < TAKESHIBA_PARASOL_TABLES.length; i += 1) {
+    const pt = TAKESHIBA_PARASOL_TABLES[i];
+    const label =
+      i <= 5
+        ? 'カフェ テラスせき'
+        : i <= 7
+          ? 'レストラン テラスせき'
+          : i <= 10
+            ? 'うみべ テラスせき'
+            : 'やたい テラスせき';
+    // 左イス（テーブル中心 +X 向き）
+    const leftId = `takeshiba_chair_${i}_l`;
+    const leftX = pt.x - 1.02;
+    seats.push({
+      id: leftId,
+      kind: 'terrace_chair',
+      label,
+      x: leftX,
+      z: pt.z,
+      facingYaw: Math.PI * 0.5,
+      seatRootX: leftX + 0.36,
+      seatRootZ: pt.z,
+      standX: leftX - 0.72,
+      standZ: pt.z,
+      occupiedByNpcId: TAKESHIBA_OCCUPIED_SEATS[leftId] ?? null,
+    });
+    // 右イス（テーブル中心 -X 向き）
+    const rightId = `takeshiba_chair_${i}_r`;
+    const rightX = pt.x + 1.02;
+    seats.push({
+      id: rightId,
+      kind: 'terrace_chair',
+      label,
+      x: rightX,
+      z: pt.z,
+      facingYaw: -Math.PI * 0.5,
+      seatRootX: rightX - 0.36,
+      seatRootZ: pt.z,
+      standX: rightX + 0.72,
+      standZ: pt.z,
+      occupiedByNpcId: TAKESHIBA_OCCUPIED_SEATS[rightId] ?? null,
+    });
+  }
+
+  cachedTakeshibaSeats = seats;
+  return cachedTakeshibaSeats;
+}
+
+export function findTakeshibaSeatById(seatId: string): TakeshibaSeatSpec | null {
+  const seats = getTakeshibaSeats();
+  for (let i = 0; i < seats.length; i += 1) {
+    if (seats[i].id === seatId) return seats[i];
+  }
+  return null;
+}
+
+/** PHASE 6-BAYSIDE-LIFE1: 竹芝エリア専用 観光客 NPC 14 名（散策 9 名・着席休憩 3 名・海/屋台眺め 2 名） */
+export type TakeshibaTouristBehavior = 'walk' | 'sit' | 'gaze';
+
 export interface TakeshibaTouristRouteSpec {
   readonly id: string;
-  readonly preferredModelId: 'claire' | 'ch09' | 'ch29' | 'ch01' | 'talking_phone' | 'ch42';
+  readonly speakerName: string;
+  readonly speakerSubtitle: string;
+  readonly dialogueRole: TakeshibaNpcDialogueRole;
+  readonly behavior: TakeshibaTouristBehavior;
+  readonly preferredModelId: 'claire' | 'ch29' | 'ch01' | 'talking_phone' | 'ch42';
   readonly isChild: boolean;
   /** FIX-BAYSIDE-QUALITY1: プレイヤー実測身長 1.70m を基準とした自然等身大ターゲット身長 (m) */
   readonly targetHeightMeters: number;
@@ -498,6 +637,8 @@ export interface TakeshibaTouristRouteSpec {
   readonly pauseSec: number;
   readonly lookAtX?: number;
   readonly lookAtZ?: number;
+  /** behavior === 'sit' 時に着席する TAKESHIBA_SEATS の ID */
+  readonly seatId?: string;
   readonly waypoints: ReadonlyArray<{ readonly x: number; readonly z: number }>;
 }
 
@@ -505,6 +646,10 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
   // 1-2. 親子連れA（北岸ウッドデッキ〜桟橋をゆっくり散策）
   {
     id: 'takeshiba_npc_parent_a',
+    speakerName: 'おやこの おかあさん',
+    speakerSubtitle: 'たけしば かんこうきゃく',
+    dialogueRole: 'tourist_family',
+    behavior: 'walk',
     preferredModelId: 'claire',
     isChild: false,
     targetHeightMeters: 1.66,
@@ -521,6 +666,10 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
   },
   {
     id: 'takeshiba_npc_child_a',
+    speakerName: 'あそびにきた こども',
+    speakerSubtitle: 'たけしば かんこうきゃく',
+    dialogueRole: 'tourist_family',
+    behavior: 'walk',
     preferredModelId: 'talking_phone',
     isChild: true,
     targetHeightMeters: 1.52,
@@ -538,6 +687,10 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
   // 3-4. 親子連れB（水族館前広場〜お土産屋さん通り）
   {
     id: 'takeshiba_npc_parent_b',
+    speakerName: 'おやこの おとうさん',
+    speakerSubtitle: 'すいぞくかん かえり',
+    dialogueRole: 'tourist_aquarium',
+    behavior: 'walk',
     preferredModelId: 'ch01',
     isChild: false,
     targetHeightMeters: 1.75,
@@ -555,9 +708,13 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
   },
   {
     id: 'takeshiba_npc_child_b',
+    speakerName: 'イルカずきの こども',
+    speakerSubtitle: 'すいぞくかん かえり',
+    dialogueRole: 'tourist_aquarium',
+    behavior: 'walk',
     preferredModelId: 'claire',
     isChild: true,
-    targetHeightMeters: 1.50,
+    targetHeightMeters: 1.5,
     speed: 1.08,
     pauseSec: 5.0,
     lookAtX: -44.0,
@@ -573,6 +730,10 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
   // 5. メインプロムナード散策（駅から海辺へ）
   {
     id: 'takeshiba_npc_stroll_main',
+    speakerName: 'おさんぽの おねえさん',
+    speakerSubtitle: 'たけしば かんこうきゃく',
+    dialogueRole: 'tourist_plaza',
+    behavior: 'walk',
     preferredModelId: 'ch29',
     isChild: false,
     targetHeightMeters: 1.65,
@@ -590,6 +751,10 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
   // 6. 観覧車＆北東デッキの観光客
   {
     id: 'takeshiba_npc_ferris_viewer',
+    speakerName: 'かんらんしゃ まえの おにいさん',
+    speakerSubtitle: 'たけしば かんこうきゃく',
+    dialogueRole: 'tourist_ferris',
+    behavior: 'walk',
     preferredModelId: 'ch01',
     isChild: false,
     targetHeightMeters: 1.76,
@@ -604,40 +769,56 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
       { x: 28.0, z: 6.0 },
     ],
   },
-  // 7. 屋台・カフェ通りを楽しむ観光客
+  // 7. 屋台・フードコート通りを楽しむ観光客
   {
     id: 'takeshiba_npc_food_court',
+    speakerName: 'たべあるきの かんこうきゃく',
+    speakerSubtitle: 'やたいどおり さんさくちゅう',
+    dialogueRole: 'tourist_stalls',
+    behavior: 'walk',
     preferredModelId: 'talking_phone',
     isChild: false,
     targetHeightMeters: 1.67,
     speed: 1.15,
-    pauseSec: 4.8,
+    pauseSec: 4.4,
+    lookAtX: 22.75,
+    lookAtZ: 41.0,
     waypoints: [
-      { x: 7.5, z: 36.0 },
-      { x: 38.0, z: 36.0 },
-      { x: 38.0, z: 46.0 },
-      { x: 10.5, z: 46.0 },
-      { x: 7.5, z: 42.0 },
+      { x: 8.0, z: 35.4 },
+      { x: 37.8, z: 35.4 },
+      { x: 37.8, z: 46.2 },
+      { x: 10.5, z: 46.2 },
+      { x: 8.0, z: 42.0 },
     ],
   },
   // 8. 北西ウォーターフロント散歩客
   {
     id: 'takeshiba_npc_nw_deck',
+    speakerName: 'うみべ さんぽの おにいさん',
+    speakerSubtitle: 'ウッドデッキ さんさくちゅう',
+    dialogueRole: 'tourist_waterfront',
+    behavior: 'walk',
     preferredModelId: 'ch42',
     isChild: false,
     targetHeightMeters: 1.69,
-    speed: 1.32,
-    pauseSec: 3.0,
+    speed: 1.28,
+    pauseSec: 3.4,
+    lookAtX: -32.0,
+    lookAtZ: -80.0,
     waypoints: [
-      { x: -60.0, z: -35.0 },
-      { x: -20.0, z: -35.0 },
-      { x: -20.0, z: -31.5 },
-      { x: -60.0, z: -31.5 },
+      { x: -60.0, z: -34.5 },
+      { x: -21.0, z: -34.5 },
+      { x: -21.0, z: -31.0 },
+      { x: -60.0, z: -31.0 },
     ],
   },
-  // 9. 東岸プロムナードの海眺め客
+  // 9. 東岸プロムナードの海眺め散歩客
   {
     id: 'takeshiba_npc_east_promenade',
+    speakerName: 'うみかぜの かんこうきゃく',
+    speakerSubtitle: 'ひがし プロムナード',
+    dialogueRole: 'tourist_waterfront',
+    behavior: 'walk',
     preferredModelId: 'ch01',
     isChild: false,
     targetHeightMeters: 1.73,
@@ -652,42 +833,108 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
       { x: 65.0, z: 50.0 },
     ],
   },
-  // 10. 駅前〜お土産屋さんの往復客
+  // 10. テラス席（カフェ前）でくつろぐ観光客
   {
-    id: 'takeshiba_npc_station_market',
+    id: 'takeshiba_npc_sit_cafe',
+    speakerName: 'テラスで ひとやすみ の おねえさん',
+    speakerSubtitle: 'カフェ テラスせき',
+    dialogueRole: 'tourist_seated',
+    behavior: 'sit',
+    preferredModelId: 'claire',
+    isChild: false,
+    targetHeightMeters: 1.65,
+    speed: 0,
+    pauseSec: 0,
+    seatId: 'takeshiba_chair_0_l',
+    waypoints: [{ x: 10.48, z: -3.0 }],
+  },
+  // 11. テラス席（屋台前フードコート）でくつろぐ観光客
+  {
+    id: 'takeshiba_npc_sit_foodcourt',
+    speakerName: 'やたいまえで きゅうけいちゅう',
+    speakerSubtitle: 'やたい テラスせき',
+    dialogueRole: 'tourist_seated',
+    behavior: 'sit',
+    preferredModelId: 'ch29',
+    isChild: false,
+    targetHeightMeters: 1.67,
+    speed: 0,
+    pauseSec: 0,
+    seatId: 'takeshiba_chair_11_r',
+    waypoints: [{ x: 14.22, z: 32.5 }],
+  },
+  // 12. 北岸ウッドデッキのベンチで海を眺める観光客
+  {
+    id: 'takeshiba_npc_sit_deck_bench',
+    speakerName: 'うみを ながめる かんこうきゃく',
+    speakerSubtitle: 'うみべの ベンチ',
+    dialogueRole: 'tourist_seated',
+    behavior: 'sit',
+    preferredModelId: 'ch01',
+    isChild: false,
+    targetHeightMeters: 1.74,
+    speed: 0,
+    pauseSec: 0,
+    seatId: 'takeshiba_bench_1',
+    waypoints: [{ x: -42.0, z: -38.5 }],
+  },
+  // 13. 北岸手すり際で海賊船と吊り橋を眺める観光客
+  {
+    id: 'takeshiba_npc_gaze_pier',
+    speakerName: 'ふねと はしを みる かんこうきゃく',
+    speakerSubtitle: 'うみべ てすり まえ',
+    dialogueRole: 'tourist_waterfront',
+    behavior: 'gaze',
+    preferredModelId: 'ch42',
+    isChild: false,
+    targetHeightMeters: 1.71,
+    speed: 0,
+    pauseSec: 0,
+    lookAtX: -7.0,
+    lookAtZ: -78.0,
+    waypoints: [{ x: -22.5, z: -42.2 }],
+  },
+  // 14. 屋台の前で美味しそうな屋台を眺める観光客
+  {
+    id: 'takeshiba_npc_gaze_stalls',
+    speakerName: 'やたいを みる かんこうきゃく',
+    speakerSubtitle: 'やたいどおり まえ',
+    dialogueRole: 'tourist_stalls',
+    behavior: 'gaze',
     preferredModelId: 'ch29',
     isChild: false,
     targetHeightMeters: 1.66,
-    speed: 1.2,
-    pauseSec: 4.0,
-    waypoints: [
-      { x: -16.0, z: 51.0 },
-      { x: -26.5, z: 48.0 },
-      { x: -26.5, z: 24.0 },
-      { x: -14.0, z: 24.0 },
-    ],
+    speed: 0,
+    pauseSec: 0,
+    lookAtX: 22.75,
+    lookAtZ: 41.0,
+    waypoints: [{ x: 22.6, z: 36.8 }],
   },
 ];
 
 /**
- * FIX-BAYSIDE-QUALITY1: 竹芝ベイサイド各売り場の店員・係員 NPC 配置定義（既存共有リアル人物モデル再利用）。
- * - すべて Box3 実測身長正規化（1.65〜1.74m）＆ Idle 再生＆接近時の自然な接客向き直り対応。
+ * PHASE 6-BAYSIDE-LIFE1: 竹芝ベイサイド全 5 店舗の店員・係員 NPC 配置定義（既存共有リアル人物モデル再利用）。
+ * - すべて Box3 実測身長正規化（1.65〜1.74m）＆ Idle 再生＆接近時の自然な接客向き直り＆会話対応。
+ * - たけしばマーケット店員は東側オープンカウンター内へ整理（外での棒立ち解消）。
  */
 export interface TakeshibaStaffSpec {
   readonly id: string;
   readonly roleLabel: string;
+  readonly speakerName: string;
+  readonly speakerSubtitle: string;
+  readonly dialogueRole: TakeshibaNpcDialogueRole;
   readonly preferredModelId: 'claire' | 'ch29' | 'ch01' | 'talking_phone' | 'ch42';
   readonly x: number;
   readonly z: number;
-  /** 地面高さからの追加床段差（屋台内部マット等） */
+  /** 地面高さからの追加床段差（屋台・カウンター内部マット等） */
   readonly floorOffsetY: number;
   readonly defaultYaw: number;
   readonly targetHeightMeters: number;
   /** プレイヤー接近時に向き直る最大水平距離 (m) */
   readonly greetRangeMeters: number;
-  /** カウンター外にいる屋外スタッフは直接円形押し出し衝突も有効化（ブース内係員は既存 OBB が保護） */
+  /** カウンター外にいる屋外スタッフは直接円形押し出し衝突も有効化（ブース/カウンター内は既存 OBB が保護） */
   readonly enableDirectCollision: boolean;
-  /** 屋外接地影 AO を描画するか（ブース・屋台内は床が隠れるため不要） */
+  /** 屋外接地影 AO を描画するか（ブース・屋台・カウンター内は床が隠れるため不要） */
   readonly showFootAo: boolean;
 }
 
@@ -696,6 +943,9 @@ export const TAKESHIBA_STAFF_SPECS: readonly TakeshibaStaffSpec[] = [
   {
     id: 'takeshiba_staff_ticket_booth',
     roleLabel: 'ゆうらんせん きっぷうりば係員',
+    speakerName: 'きっぷうりばの かかりいん',
+    speakerSubtitle: 'ゆうらんせん のりば',
+    dialogueRole: 'staff_ticket',
     preferredModelId: 'ch01',
     x: TAKESHIBA_CRUISE_TICKET_BOOTH_SPEC.x,
     z: TAKESHIBA_CRUISE_TICKET_BOOTH_SPEC.z - 0.14,
@@ -706,45 +956,71 @@ export const TAKESHIBA_STAFF_SPECS: readonly TakeshibaStaffSpec[] = [
     enableDirectCollision: false,
     showFootAo: false,
   },
-  // 2. おみやげ たけしばマーケット 店員（東側オーニング下の店頭接客位置・+X 通り向き）
+  // 2. おみやげ たけしばマーケット 店員（東側オープンレジカウンター内・+X 通り向き）
   {
     id: 'takeshiba_staff_souvenir_market',
     roleLabel: 'たけしばマーケット店員',
+    speakerName: 'たけしばマーケット てんいん',
+    speakerSubtitle: 'おみやげ コーナー',
+    dialogueRole: 'staff_market',
     preferredModelId: 'ch29',
-    x: -30.15,
-    z: 37.6,
-    floorOffsetY: 0.0,
+    x: -32.02,
+    z: 39.05,
+    floorOffsetY: 0.14,
     defaultYaw: Math.PI * 0.5,
     targetHeightMeters: 1.66,
-    greetRangeMeters: 4.8,
-    enableDirectCollision: true,
-    showFootAo: true,
+    greetRangeMeters: 5.2,
+    enableDirectCollision: false,
+    showFootAo: false,
   },
-  // 3. うみべの カフェ 店員（北側オーニング下・テラス席向き -Z）
+  // 3. うみべのソフトクリーム屋台 店員（開放カウンター内側・北向き -Z）
   {
-    id: 'takeshiba_staff_seaside_cafe',
-    roleLabel: 'うみべのカフェ店員',
+    id: 'takeshiba_staff_softcream_stall',
+    roleLabel: 'うみべのソフト店員',
+    speakerName: 'ソフトクリームやの てんいん',
+    speakerSubtitle: 'うみべの ソフトクリーム',
+    dialogueRole: 'staff_softcream',
     preferredModelId: 'claire',
-    x: 17.0,
-    z: 3.15,
-    floorOffsetY: 0.0,
-    defaultYaw: Math.PI,
-    targetHeightMeters: 1.65,
-    greetRangeMeters: 4.8,
-    enableDirectCollision: true,
-    showFootAo: true,
-  },
-  // 4. 海辺の屋台（中央 たこやき屋台）店員（開放カウンター内側・北向き -Z）
-  {
-    id: 'takeshiba_staff_takoyaki_stall',
-    roleLabel: '海辺の屋台店員',
-    preferredModelId: 'ch42',
-    x: 22.75,
-    z: 39.82,
+    x: 13.25,
+    z: 40.02,
     floorOffsetY: 0.12,
     defaultYaw: Math.PI,
-    targetHeightMeters: 1.69,
-    greetRangeMeters: 4.8,
+    targetHeightMeters: 1.65,
+    greetRangeMeters: 5.0,
+    enableDirectCollision: false,
+    showFootAo: false,
+  },
+  // 4. あつあつたこやき屋台 店員（開放カウンター内側・北向き -Z）
+  {
+    id: 'takeshiba_staff_takoyaki_stall',
+    roleLabel: 'あつあつたこやき店員',
+    speakerName: 'たこやきやの てんいん',
+    speakerSubtitle: 'あつあつ たこやき',
+    dialogueRole: 'staff_takoyaki',
+    preferredModelId: 'ch42',
+    x: 22.75,
+    z: 40.02,
+    floorOffsetY: 0.12,
+    defaultYaw: Math.PI,
+    targetHeightMeters: 1.7,
+    greetRangeMeters: 5.0,
+    enableDirectCollision: false,
+    showFootAo: false,
+  },
+  // 5. クレープ＆ドリンク屋台 店員（開放カウンター内側・北向き -Z）
+  {
+    id: 'takeshiba_staff_crepe_stall',
+    roleLabel: 'クレープ＆ドリンク店員',
+    speakerName: 'クレープやの てんいん',
+    speakerSubtitle: 'クレープ ＆ ドリンク',
+    dialogueRole: 'staff_crepe',
+    preferredModelId: 'talking_phone',
+    x: 32.25,
+    z: 40.02,
+    floorOffsetY: 0.12,
+    defaultYaw: Math.PI,
+    targetHeightMeters: 1.66,
+    greetRangeMeters: 5.0,
     enableDirectCollision: false,
     showFootAo: false,
   },

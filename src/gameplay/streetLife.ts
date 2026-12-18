@@ -1,4 +1,9 @@
 import { EXPANDED_BENCH_PLACEMENTS, type BenchPlacement } from '../world/expandedWorld';
+import {
+  findTakeshibaSeatById,
+  getTakeshibaSeats,
+  type TakeshibaSeatSpec,
+} from '../world/takeshibaBaysideConfig';
 import type { PettableDogInfo } from '../world/dogSystem';
 
 export type StreetLifePromptKind =
@@ -222,10 +227,24 @@ function toActiveBenchSeat(bench: BenchPlacement): ActiveBenchSeat {
   };
 }
 
+function takeshibaSeatToActiveBenchSeat(seat: TakeshibaSeatSpec): ActiveBenchSeat {
+  return {
+    id: seat.id,
+    label: seat.label,
+    benchX: seat.x,
+    benchZ: seat.z,
+    seatRootX: seat.seatRootX,
+    seatRootZ: seat.seatRootZ,
+    standX: seat.standX,
+    standZ: seat.standZ,
+    facingYaw: seat.facingYaw,
+  };
+}
+
 /**
- * PHASE 5-F2: 街歩き寄り道要素の統合コントローラー。
+ * PHASE 5-F2 / PHASE 6-BAYSIDE-LIFE1: 街歩き＆竹芝ベイサイド寄り道要素の統合コントローラー。
  * - 自販機ドリンク購入（¥120 → 30秒間ダッシュ速度UP＆スタミナ快調バフ）
- * - 公園＆駅前広場ベンチでの休憩・環境ビデオ風街眺めモード
+ * - 公園・駅前広場ベンチおよび竹芝エリアの全ベンチ・テラス席イス着座・眺めモード
  * - 街中＆拡張エリアのフォトジェニック景観スポット8箇所の発見（初回 +¥300・localStorage 保存）
  * - 犬のふれあいプロンプトと統合したコンテキストUI管理
  */
@@ -241,6 +260,7 @@ export class StreetLifeSystem {
   private promptLabel = '';
   private promptSubLabel = '';
   private promptTargetId: string | null = null;
+  private promptDistanceMeters = Infinity;
 
   private toastMessage: string | null = null;
   private toastSubText: string | null = null;
@@ -279,6 +299,10 @@ export class StreetLifeSystem {
     return this.promptTargetId;
   }
 
+  public getPromptDistanceMeters(): number {
+    return this.promptDistanceMeters;
+  }
+
   public getDiscoveredSpotCount(): number {
     return this.discoveredSpots.size;
   }
@@ -311,13 +335,21 @@ export class StreetLifeSystem {
 
   public enterBench(benchId: string): ActiveBenchSeat | null {
     const found = EXPANDED_BENCH_PLACEMENTS.find((b) => b.id === benchId);
-    if (!found) return null;
-    const seat = toActiveBenchSeat(found);
+    let seat: ActiveBenchSeat | null = null;
+    if (found) {
+      seat = toActiveBenchSeat(found);
+    } else {
+      const tkSeat = findTakeshibaSeatById(benchId);
+      if (tkSeat && tkSeat.occupiedByNpcId === null) {
+        seat = takeshibaSeatToActiveBenchSeat(tkSeat);
+      }
+    }
+    if (!seat) return null;
     this.activeBench = seat;
     this.benchElapsedSec = 0;
     this.showToast(
-      `🪑 ${seat.label}でひと休み`,
-      '街眺めモード中 — タップまたは移動入力で立ち上がる',
+      `🪑 ${seat.label}で ひとやすみ`,
+      'ながめモード中 — タップ または いどうで たちあがる',
       'bench',
       3200,
     );
@@ -329,6 +361,84 @@ export class StreetLifeSystem {
     this.activeBench = null;
     this.benchElapsedSec = 0;
     return prev;
+  }
+
+  /**
+   * PHASE 6-BAYSIDE-LIFE1: 竹芝エリア滞在時の毎フレーム更新。
+   * - 元の街の自販機・景観スポット座標との誤発火を防ぎつつ、竹芝内の空席ベンチ＆テラス席イス（全38空席）のみ近接判定。
+   */
+  public updateTakeshiba(
+    dt: number,
+    isOnFoot: boolean,
+    playerX: number,
+    playerZ: number,
+  ): { stateChanged: boolean } {
+    let stateChanged = false;
+
+    const prevBuffActive = this.drinkBuffRemainingSec > 0;
+    if (this.drinkBuffRemainingSec > 0) {
+      this.drinkBuffRemainingSec = Math.max(0, this.drinkBuffRemainingSec - dt);
+      if (prevBuffActive && this.drinkBuffRemainingSec === 0) {
+        stateChanged = true;
+      }
+    }
+
+    if (this.activeBench) {
+      this.benchElapsedSec += dt;
+    }
+
+    const nowMs = performance.now();
+    if (this.toastMessage !== null && nowMs > this.toastUntilMs) {
+      this.toastMessage = null;
+      this.toastSubText = null;
+      stateChanged = true;
+    }
+
+    let nextKind: StreetLifePromptKind = 'none';
+    let nextLabel = '';
+    let nextSubLabel = '';
+    let nextTargetId: string | null = null;
+    let bestDist = Infinity;
+
+    if (this.activeBench) {
+      nextKind = 'bench_stand';
+      nextLabel = '🚶 たつ';
+      nextSubLabel = `${this.activeBench.label} (E/F)`;
+      nextTargetId = this.activeBench.id;
+      bestDist = 0;
+    } else if (isOnFoot) {
+      const seats = getTakeshibaSeats();
+      for (let i = 0; i < seats.length; i += 1) {
+        const seat = seats[i];
+        if (seat.occupiedByNpcId !== null) continue;
+        const maxRange = seat.kind === 'terrace_chair' ? 2.15 : 2.35;
+        const dist = Math.hypot(playerX - seat.x, playerZ - seat.z);
+        if (dist <= maxRange && dist < bestDist) {
+          bestDist = dist;
+          nextKind = 'bench';
+          nextLabel = '🪑 すわる';
+          nextSubLabel = `${seat.label} (E/F)`;
+          nextTargetId = seat.id;
+        }
+      }
+    }
+
+    this.promptDistanceMeters = bestDist;
+
+    if (
+      this.promptKind !== nextKind ||
+      this.promptLabel !== nextLabel ||
+      this.promptSubLabel !== nextSubLabel ||
+      this.promptTargetId !== nextTargetId
+    ) {
+      this.promptKind = nextKind;
+      this.promptLabel = nextLabel;
+      this.promptSubLabel = nextSubLabel;
+      this.promptTargetId = nextTargetId;
+      stateChanged = true;
+    }
+
+    return { stateChanged };
   }
 
   /**
@@ -396,15 +506,15 @@ export class StreetLifeSystem {
     let nextLabel = '';
     let nextSubLabel = '';
     let nextTargetId: string | null = null;
+    let bestDist = Infinity;
 
     if (this.activeBench) {
       nextKind = 'bench_stand';
       nextLabel = '🚶 立つ';
       nextSubLabel = `${this.activeBench.label} (E/F)`;
       nextTargetId = this.activeBench.id;
+      bestDist = 0;
     } else if (isOnFoot) {
-      let bestDist = Infinity;
-
       // 2a. 犬（2.65m 以内）
       if (nearestDog && nearestDog.dist < bestDist) {
         bestDist = nearestDog.dist;
@@ -445,6 +555,8 @@ export class StreetLifeSystem {
         }
       }
     }
+
+    this.promptDistanceMeters = bestDist;
 
     if (
       this.promptKind !== nextKind ||

@@ -2436,7 +2436,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-BAYSIDE-VISUAL
+        BUILD: PHASE 6-BAYSIDE-LIFE1
       </div>
     </div>
   );
