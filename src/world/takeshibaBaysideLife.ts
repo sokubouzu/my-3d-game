@@ -6,7 +6,9 @@ import {
   TAKESHIBA_SEAGULL_ORBITS,
   TAKESHIBA_STAFF_SPECS,
   TAKESHIBA_TOURIST_ROUTES,
+  findTakeshibaSeatById,
   sampleTakeshibaGroundY,
+  type TakeshibaNpcDialogueRole,
   type TakeshibaStaffSpec,
   type TakeshibaTouristRouteSpec,
 } from './takeshibaBaysideConfig';
@@ -15,6 +17,17 @@ export interface TakeshibaNpcCollisionOut {
   x: number;
   z: number;
   collided: boolean;
+}
+
+export interface TakeshibaTalkableNpcOut {
+  found: boolean;
+  npcId: string;
+  speakerName: string;
+  speakerSubtitle: string;
+  dialogueRole: TakeshibaNpcDialogueRole;
+  distanceMeters: number;
+  x: number;
+  z: number;
 }
 
 export interface TakeshibaBaysideLifeHandle {
@@ -31,6 +44,17 @@ export interface TakeshibaBaysideLifeHandle {
     playerRadius: number,
     out: TakeshibaNpcCollisionOut,
   ) => boolean;
+  readonly findNearestTalkableNpc: (
+    playerX: number,
+    playerZ: number,
+    out: TakeshibaTalkableNpcOut,
+  ) => boolean;
+  readonly beginNpcDialogue: (
+    npcId: string,
+    playerX: number,
+    playerZ: number,
+  ) => boolean;
+  readonly endNpcDialogue: (npcId: string | null) => void;
   readonly setNightFactor: (factor: number) => void;
   readonly dispose: () => void;
 }
@@ -45,15 +69,21 @@ interface TouristAgentRuntime {
   mixer: THREE.AnimationMixer | null;
   idleClip: THREE.AnimationClip | null;
   walkClip: THREE.AnimationClip | null;
+  benchSitClip: THREE.AnimationClip | null;
   idleAction: THREE.AnimationAction | null;
   walkAction: THREE.AnimationAction | null;
+  benchSitAction: THREE.AnimationAction | null;
+  headBone: THREE.Object3D | null;
+  headRestQuat: THREE.Quaternion;
   isWalking: boolean;
   x: number;
   y: number;
   z: number;
   yaw: number;
+  readonly defaultYaw: number;
   waypointIndex: number;
   pauseRemainingSec: number;
+  readonly glancePhase: number;
 }
 
 interface StaffAgentRuntime {
@@ -87,12 +117,15 @@ interface SeagullRuntime {
 
 const SEAGULL_SHADER_KEY = 'takeshiba-seagull-v1';
 
-/** FIX-BAYSIDE-QUALITY1: 竹芝全 NPC の水平押し出し衝突半径 (m) */
+/** FIX-BAYSIDE-QUALITY1 / PHASE 6-BAYSIDE-LIFE1: 竹芝全 NPC の衝突・会話パラメータ */
 const TAKESHIBA_NPC_COLLISION_RADIUS = 0.44;
 const TOURIST_PLAYER_YIELD_DIST = 1.22;
 const TOURIST_PLAYER_CLOSE_STOP_DIST = 0.94;
 const STAFF_MAX_TURN_FROM_DEFAULT_RAD = 0.92;
+const STAFF_DIALOGUE_MAX_TURN_RAD = 1.28;
 const STAFF_GREET_NOD_DURATION_SEC = 1.05;
+const TOURIST_TALK_RANGE_M = 3.15;
+const STAFF_TALK_RANGE_M = 3.75;
 
 // ゼロアロケーション再利用スクラッチ
 const _instDummy = new THREE.Object3D();
@@ -101,6 +134,8 @@ const _measureVecA = new THREE.Vector3();
 const _measureVecB = new THREE.Vector3();
 const _greetPitchQuat = new THREE.Quaternion();
 const _greetPitchAxis = new THREE.Vector3(1, 0, 0);
+const _headYawQuat = new THREE.Quaternion();
+const _headYawAxis = new THREE.Vector3(0, 1, 0);
 
 function normalizeAngle(rad: number): number {
   let a = rad;
@@ -361,9 +396,9 @@ function createSeagullGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * PHASE 6-BAYSIDE1 / FIX-BAYSIDE-QUALITY1:
- * 竹芝エリア専用の観光客 NPC 10 名 ＋ 売り場店員・係員 NPC 4 名
- * （既存 Mixamo 市民テンプレート共有再利用・追加 GLB 0・厳密 Box3 等身大正規化・滑らか水平衝突判定）
+ * PHASE 6-BAYSIDE-LIFE1:
+ * 竹芝エリア専用の観光客 NPC 14 名（散策 9 名・着席休憩 3 名・海/屋台眺め 2 名）＋ 店舗店員・係員 NPC 5 名
+ * （既存 Mixamo 市民テンプレート共有再利用・追加 GLB 0・厳密 Box3 等身大正規化・滑らか水平衝突判定・全 NPC 会話連携）
  * ＆ 上空旋回カモメ 12 羽（1 DC InstancedMesh・GPU 羽ばたき）。
  * 竹芝滞在時のみ update() が呼ばれるため、元の街滞在中の CPU / GPU コストは完全 0。
  */
@@ -378,20 +413,47 @@ export function createTakeshibaBaysideLife(
   const ownedMats: THREE.Material[] = [];
   const ownedTexs: THREE.Texture[] = [];
 
+  // 現在会話中の竹芝 NPC 状態（会話中は歩行停止＆プレイヤー向き直り、終了後に元行動へ復帰）
+  let activeDialogueNpcId: string | null = null;
+  let dialogueTargetX = 0;
+  let dialogueTargetZ = 0;
+
   // =========================================================================
-  // 1. 観光客 NPC 10 名（親子連れ 2 組＋海辺散策客 6 名）
+  // 1. 観光客 NPC 14 名（散策 9 名・テラス/ベンチ着席 3 名・海/屋台眺め 2 名）
   // =========================================================================
   const agents: TouristAgentRuntime[] = [];
   for (let i = 0; i < TAKESHIBA_TOURIST_ROUTES.length; i += 1) {
     const spec = TAKESHIBA_TOURIST_ROUTES[i];
-    const startWp = spec.waypoints[0];
-    const nextWp = spec.waypoints[1 % spec.waypoints.length];
-    const startY = sampleTakeshibaGroundY(startWp.x, startWp.z);
-    const startYaw = Math.atan2(nextWp.x - startWp.x, nextWp.z - startWp.z);
+    let startX = spec.waypoints[0].x;
+    let startZ = spec.waypoints[0].z;
+    let startY = sampleTakeshibaGroundY(startX, startZ);
+    let startYaw = 0;
+
+    if (spec.behavior === 'sit' && spec.seatId) {
+      const seat = findTakeshibaSeatById(spec.seatId);
+      if (seat) {
+        const fwdX = Math.sin(seat.facingYaw);
+        const fwdZ = Math.cos(seat.facingYaw);
+        // リターゲット済み benchSit クリップは lockHorizontalHips=true のため +0.14m で座面中央に自然着席
+        startX = seat.x + fwdX * 0.14;
+        startZ = seat.z + fwdZ * 0.14;
+        startY = sampleTakeshibaGroundY(seat.x, seat.z);
+        startYaw = seat.facingYaw;
+      }
+    } else if (
+      spec.behavior === 'gaze' &&
+      spec.lookAtX !== undefined &&
+      spec.lookAtZ !== undefined
+    ) {
+      startYaw = Math.atan2(spec.lookAtX - startX, spec.lookAtZ - startZ);
+    } else {
+      const nextWp = spec.waypoints[1 % spec.waypoints.length];
+      startYaw = Math.atan2(nextWp.x - startX, nextWp.z - startZ);
+    }
 
     const wrapper = new THREE.Group();
     wrapper.name = `TakeshibaTourist_${spec.id}`;
-    wrapper.position.set(startWp.x, startY, startWp.z);
+    wrapper.position.set(startX, startY, startZ);
     wrapper.rotation.y = startYaw;
     group.add(wrapper);
 
@@ -405,20 +467,27 @@ export function createTakeshibaBaysideLife(
       mixer: null,
       idleClip: null,
       walkClip: null,
+      benchSitClip: null,
       idleAction: null,
       walkAction: null,
-      isWalking: true,
-      x: startWp.x,
+      benchSitAction: null,
+      headBone: null,
+      headRestQuat: new THREE.Quaternion(),
+      isWalking: spec.behavior === 'walk',
+      x: startX,
       y: startY,
-      z: startWp.z,
+      z: startZ,
       yaw: startYaw,
-      waypointIndex: 1 % spec.waypoints.length,
-      pauseRemainingSec: i % 3 === 0 ? 1.2 + i * 0.35 : 0,
+      defaultYaw: startYaw,
+      waypointIndex: spec.waypoints.length > 1 ? 1 : 0,
+      pauseRemainingSec:
+        spec.behavior === 'walk' && i % 3 === 0 ? 1.2 + i * 0.35 : 0,
+      glancePhase: i * 1.37,
     });
   }
 
   // =========================================================================
-  // 1-B. FIX-BAYSIDE-QUALITY1: 各売り場の店員・係員 NPC 4 名（きっぷうりば・マーケット・カフェ・屋台）
+  // 1-B. PHASE 6-BAYSIDE-LIFE1: 全 5 店舗の店員・係員 NPC（屋台 3・マーケット・きっぷうりば）
   // =========================================================================
   const staffAgents: StaffAgentRuntime[] = [];
   for (let i = 0; i < TAKESHIBA_STAFF_SPECS.length; i += 1) {
@@ -494,10 +563,12 @@ export function createTakeshibaBaysideLife(
   const syncAgentClips = (
     agent: TouristAgentRuntime,
     tpl: LoadedPedestrianTemplate,
+    agentIndex: number,
   ): void => {
     if (!agent.mixer) return;
     const nextIdle = tpl.retargetedClips.idle;
     const nextWalk = tpl.retargetedClips.walk;
+    const nextBenchSit = tpl.retargetedClips.benchSit;
 
     if (nextIdle && nextIdle !== agent.idleClip) {
       agent.idleAction?.stop();
@@ -505,6 +576,7 @@ export function createTakeshibaBaysideLife(
       agent.idleAction = agent.mixer.clipAction(nextIdle);
       agent.idleAction.setLoop(THREE.LoopRepeat, Infinity);
       agent.idleAction.enabled = true;
+      agent.idleAction.time = (agentIndex * 0.65) % Math.max(0.5, nextIdle.duration);
       agent.idleAction.play();
     }
     if (nextWalk && nextWalk !== agent.walkClip) {
@@ -515,18 +587,24 @@ export function createTakeshibaBaysideLife(
       agent.walkAction.enabled = true;
       agent.walkAction.play();
     }
-    if (agent.idleAction && agent.walkAction) {
-      agent.idleAction.setEffectiveWeight(agent.isWalking ? 0 : 1);
-      agent.walkAction.setEffectiveWeight(agent.isWalking ? 1 : 0);
-    } else if (agent.idleAction) {
-      agent.idleAction.setEffectiveWeight(1);
-    } else if (agent.walkAction) {
-      agent.walkAction.setEffectiveWeight(1);
+    if (nextBenchSit && nextBenchSit !== agent.benchSitClip) {
+      agent.benchSitAction?.stop();
+      agent.benchSitClip = nextBenchSit;
+      agent.benchSitAction = agent.mixer.clipAction(nextBenchSit);
+      agent.benchSitAction.setLoop(THREE.LoopRepeat, Infinity);
+      agent.benchSitAction.enabled = true;
+      agent.benchSitAction.timeScale = 0.85;
+      agent.benchSitAction.time =
+        (agentIndex * 0.4) % Math.max(0.4, nextBenchSit.duration);
+      agent.benchSitAction.play();
     }
-    agent.mixer.update(0);
 
-    // Idle リターゲット完了時に 1 回だけ実ポーズ基準の身長・足元接地を再確定
+    // 重要: 着席 NPC もまず立ち Idle ポーズで 1 回だけ厳密身長正規化＋足元接地を完了してから benchSit へ切替
     if (nextIdle && !agent.poseNormalizedWithIdle && agent.clonedModel) {
+      if (agent.idleAction) agent.idleAction.setEffectiveWeight(1);
+      if (agent.walkAction) agent.walkAction.setEffectiveWeight(0);
+      if (agent.benchSitAction) agent.benchSitAction.setEffectiveWeight(0);
+      agent.mixer.update(0);
       normalizeTakeshibaCharacterScaleAndGround(
         agent.clonedModel,
         tpl,
@@ -534,6 +612,23 @@ export function createTakeshibaBaysideLife(
       );
       agent.poseNormalizedWithIdle = true;
     }
+
+    if (agent.spec.behavior === 'sit' && agent.benchSitAction) {
+      agent.benchSitAction.setEffectiveWeight(1);
+      if (agent.idleAction) agent.idleAction.setEffectiveWeight(0);
+      if (agent.walkAction) agent.walkAction.setEffectiveWeight(0);
+    } else if (agent.idleAction && agent.walkAction) {
+      if (agent.benchSitAction) agent.benchSitAction.setEffectiveWeight(0);
+      agent.idleAction.setEffectiveWeight(agent.isWalking ? 0 : 1);
+      agent.walkAction.setEffectiveWeight(agent.isWalking ? 1 : 0);
+    } else if (agent.idleAction) {
+      if (agent.benchSitAction) agent.benchSitAction.setEffectiveWeight(0);
+      agent.idleAction.setEffectiveWeight(1);
+    } else if (agent.walkAction) {
+      if (agent.benchSitAction) agent.benchSitAction.setEffectiveWeight(0);
+      agent.walkAction.setEffectiveWeight(1);
+    }
+    agent.mixer.update(0);
   };
 
   const syncStaffClips = (
@@ -568,13 +663,13 @@ export function createTakeshibaBaysideLife(
     modelId: string,
     template: LoadedPedestrianTemplate,
   ): void => {
-    // 1) 観光客 NPC 10 名
+    // 1) 観光客 NPC 14 名
     for (let i = 0; i < agents.length; i += 1) {
       const ag = agents[i];
       const exactMatch = ag.spec.preferredModelId === modelId;
       if (!exactMatch) continue;
       if (ag.modelAttached && ag.attachedTemplateId === template.spec.id) {
-        syncAgentClips(ag, template);
+        syncAgentClips(ag, template, i);
         continue;
       }
 
@@ -584,8 +679,10 @@ export function createTakeshibaBaysideLife(
         ag.clonedModel = null;
         ag.idleClip = null;
         ag.walkClip = null;
+        ag.benchSitClip = null;
         ag.idleAction = null;
         ag.walkAction = null;
+        ag.benchSitAction = null;
       }
 
       const cloned = SkeletonUtils.clone(template.scene);
@@ -596,16 +693,23 @@ export function createTakeshibaBaysideLife(
         ag.spec.targetHeightMeters,
       );
 
+      const bones = createNormalizedBoneLookup(cloned);
+      const headBone = bones.find('Head') ?? bones.find('Neck');
+      ag.headBone = headBone;
+      if (headBone) {
+        ag.headRestQuat.copy(headBone.quaternion);
+      }
+
       ag.wrapper.add(cloned);
       ag.clonedModel = cloned;
       ag.mixer = new THREE.AnimationMixer(cloned);
       ag.modelAttached = true;
       ag.attachedTemplateId = template.spec.id;
       ag.poseNormalizedWithIdle = false;
-      syncAgentClips(ag, template);
+      syncAgentClips(ag, template, i);
     }
 
-    // 2) 各売り場の店員・係員 NPC 4 名
+    // 2) 全 5 店舗の店員・係員 NPC
     for (let i = 0; i < staffAgents.length; i += 1) {
       const st = staffAgents[i];
       const exactMatch = st.spec.preferredModelId === modelId;
@@ -723,9 +827,9 @@ if (aPartKind > 1.5) {
   let elapsedSec = 0;
 
   /**
-   * FIX-BAYSIDE-QUALITY1:
-   * 竹芝の全アクティブ NPC（移動中の観光客 10 名＋屋外店員）との滑らかな円形水平押し出し衝突解決。
-   * ゼロアロケーション・2 パス解決・中心重複時の決定論的退避ベクトルによりすり抜けとスタックを両防止。
+   * FIX-BAYSIDE-QUALITY1 / PHASE 6-BAYSIDE-LIFE1:
+   * 竹芝の全アクティブ立位 NPC（散策・眺め観光客＋屋外スタッフ）との滑らかな円形水平押し出し衝突解決。
+   * 着席観光客はベンチ／テーブル OBB により保護済みのため二重押し出しを回避。
    */
   const resolveNpcCollision = (
     px: number,
@@ -746,7 +850,7 @@ if (aPartKind > 1.5) {
 
       for (let i = 0; i < agents.length; i += 1) {
         const ag = agents[i];
-        if (!ag.modelAttached) continue;
+        if (!ag.modelAttached || ag.spec.behavior === 'sit') continue;
         if (Math.abs(py - ag.y) > 1.75) continue;
         const dx = out.x - ag.x;
         const dz = out.z - ag.z;
@@ -757,7 +861,6 @@ if (aPartKind > 1.5) {
             out.x = ag.x + (dx / dist) * minDist;
             out.z = ag.z + (dz / dist) * minDist;
           } else {
-            // 万一完全一致しても NaN / スタックせず NPC の側面方向へ押し出す
             out.x = ag.x + Math.cos(ag.yaw) * minDist;
             out.z = ag.z - Math.sin(ag.yaw) * minDist;
           }
@@ -793,6 +896,95 @@ if (aPartKind > 1.5) {
     return out.collided;
   };
 
+  /**
+   * PHASE 6-BAYSIDE-LIFE1: 徒歩プレイヤー最寄りの会話可能竹芝 NPC（店員 5 名＋観光客 14 名）をゼロアロケーション検知。
+   */
+  const findNearestTalkableNpc = (
+    playerX: number,
+    playerZ: number,
+    out: TakeshibaTalkableNpcOut,
+  ): boolean => {
+    out.found = false;
+    out.npcId = '';
+    out.speakerName = '';
+    out.speakerSubtitle = '';
+    out.dialogueRole = 'tourist_plaza';
+    out.distanceMeters = Infinity;
+    out.x = 0;
+    out.z = 0;
+
+    let bestDist = Infinity;
+
+    for (let i = 0; i < staffAgents.length; i += 1) {
+      const st = staffAgents[i];
+      if (!st.modelAttached) continue;
+      const dist = Math.hypot(playerX - st.x, playerZ - st.z);
+      if (dist <= STAFF_TALK_RANGE_M && dist < bestDist) {
+        bestDist = dist;
+        out.found = true;
+        out.npcId = st.spec.id;
+        out.speakerName = st.spec.speakerName;
+        out.speakerSubtitle = st.spec.speakerSubtitle;
+        out.dialogueRole = st.spec.dialogueRole;
+        out.distanceMeters = dist;
+        out.x = st.x;
+        out.z = st.z;
+      }
+    }
+
+    for (let i = 0; i < agents.length; i += 1) {
+      const ag = agents[i];
+      if (!ag.modelAttached) continue;
+      const dist = Math.hypot(playerX - ag.x, playerZ - ag.z);
+      if (dist <= TOURIST_TALK_RANGE_M && dist < bestDist) {
+        bestDist = dist;
+        out.found = true;
+        out.npcId = ag.spec.id;
+        out.speakerName = ag.spec.speakerName;
+        out.speakerSubtitle = ag.spec.speakerSubtitle;
+        out.dialogueRole = ag.spec.dialogueRole;
+        out.distanceMeters = dist;
+        out.x = ag.x;
+        out.z = ag.z;
+      }
+    }
+
+    return out.found;
+  };
+
+  const beginNpcDialogue = (
+    npcId: string,
+    playerX: number,
+    playerZ: number,
+  ): boolean => {
+    for (let i = 0; i < staffAgents.length; i += 1) {
+      const st = staffAgents[i];
+      if (st.spec.id === npcId && st.modelAttached) {
+        activeDialogueNpcId = npcId;
+        dialogueTargetX = playerX;
+        dialogueTargetZ = playerZ;
+        st.nodTimerSec = STAFF_GREET_NOD_DURATION_SEC;
+        return true;
+      }
+    }
+    for (let i = 0; i < agents.length; i += 1) {
+      const ag = agents[i];
+      if (ag.spec.id === npcId && ag.modelAttached) {
+        activeDialogueNpcId = npcId;
+        dialogueTargetX = playerX;
+        dialogueTargetZ = playerZ;
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const endNpcDialogue = (npcId: string | null): void => {
+    if (npcId === null || activeDialogueNpcId === npcId) {
+      activeDialogueNpcId = null;
+    }
+  };
+
   const update = (dt: number, playerX?: number, playerZ?: number): void => {
     const safeDt = Math.min(0.05, Math.max(0, dt));
     elapsedSec += safeDt;
@@ -803,79 +995,148 @@ if (aPartKind > 1.5) {
       Number.isFinite(playerX) &&
       Number.isFinite(playerZ);
 
-    // 1. 観光客 NPC の散策・プレイヤー譲り一時停止・立ち止まり・向き・モーション更新
+    // 1. 観光客 NPC 14 名（散策 9 名・着席休憩 3 名・海/屋台眺め 2 名）
     let visibleAoCount = 0;
     for (let i = 0; i < agents.length; i += 1) {
       const ag = agents[i];
-      const wps = ag.spec.waypoints;
-      const target = wps[ag.waypointIndex];
+      const isTalking = activeDialogueNpcId === ag.spec.id;
 
-      if (ag.pauseRemainingSec > 0) {
-        ag.pauseRemainingSec -= safeDt;
+      if (ag.spec.behavior === 'sit') {
         ag.isWalking = false;
-        if (ag.spec.lookAtX !== undefined && ag.spec.lookAtZ !== undefined) {
-          const lookYaw = Math.atan2(
-            ag.spec.lookAtX - ag.x,
-            ag.spec.lookAtZ - ag.z,
-          );
-          ag.yaw = moveAngleToward(ag.yaw, lookYaw, 2.8 * safeDt);
-        }
-      } else {
-        const dx = target.x - ag.x;
-        const dz = target.z - ag.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist < 0.45) {
-          ag.waypointIndex = (ag.waypointIndex + 1) % wps.length;
-          ag.pauseRemainingSec = ag.spec.pauseSec;
-          ag.isWalking = false;
-        } else {
-          const dirX = dx / dist;
-          const dirZ = dz / dist;
+        ag.yaw = ag.defaultYaw;
+        ag.wrapper.position.set(ag.x, ag.y, ag.z);
+        ag.wrapper.rotation.y = ag.yaw;
 
-          // プレイヤーが進路上にいる場合は踏みつけ・挟み込みを防ぐため一時停止して譲る
-          let yieldToPlayer = false;
-          if (hasPlayer) {
-            const pdx = playerX - ag.x;
-            const pdz = playerZ - ag.z;
-            const pDist = Math.hypot(pdx, pdz);
-            if (pDist < TOURIST_PLAYER_CLOSE_STOP_DIST) {
-              yieldToPlayer = true;
-            } else if (pDist < TOURIST_PLAYER_YIELD_DIST && pDist > 1e-4) {
-              const fwdDot = (pdx * dirX + pdz * dirZ) / pDist;
-              if (fwdDot > 0.25) {
-                yieldToPlayer = true;
-              }
-            }
-          }
-
-          if (yieldToPlayer) {
-            ag.isWalking = false;
-          } else {
-            const step = Math.min(dist, ag.spec.speed * safeDt);
-            ag.x += dirX * step;
-            ag.z += dirZ * step;
-            const moveYaw = Math.atan2(dx, dz);
-            ag.yaw = moveAngleToward(ag.yaw, moveYaw, 4.2 * safeDt);
-            ag.isWalking = true;
-          }
+        if (ag.mixer) {
+          ag.mixer.update(safeDt);
         }
+
+        // 着席中：ゆったり周囲を見回す／会話中はプレイヤー方向へ首を安全角度クランプで向ける
+        if (ag.headBone) {
+          let headYaw = Math.sin(elapsedSec * 0.55 + ag.glancePhase) * 0.26;
+          if (isTalking) {
+            const toPlayerYaw = Math.atan2(
+              dialogueTargetX - ag.x,
+              dialogueTargetZ - ag.z,
+            );
+            const rel = normalizeAngle(toPlayerYaw - ag.yaw);
+            headYaw = Math.max(-0.78, Math.min(0.78, rel));
+          }
+          _headYawQuat.setFromAxisAngle(_headYawAxis, headYaw);
+          if (!ag.benchSitAction && !ag.idleAction) {
+            ag.headBone.quaternion.copy(ag.headRestQuat);
+          }
+          ag.headBone.quaternion.multiply(_headYawQuat);
+          ag.wrapper.updateMatrixWorld(true);
+        }
+        continue;
       }
 
-      ag.y = sampleTakeshibaGroundY(ag.x, ag.z);
-      ag.wrapper.position.set(ag.x, ag.y, ag.z);
-      ag.wrapper.rotation.y = ag.yaw;
+      if (ag.spec.behavior === 'gaze') {
+        ag.isWalking = false;
+        const targetYaw = isTalking
+          ? Math.atan2(dialogueTargetX - ag.x, dialogueTargetZ - ag.z)
+          : ag.defaultYaw;
+        ag.yaw = moveAngleToward(ag.yaw, targetYaw, 3.8 * safeDt);
+        ag.wrapper.position.set(ag.x, ag.y, ag.z);
+        ag.wrapper.rotation.y = ag.yaw;
 
-      if (ag.mixer) {
-        if (ag.idleAction && ag.walkAction) {
-          const targetWalkW = ag.isWalking ? 1 : 0;
-          const curWalkW = ag.walkAction.getEffectiveWeight();
-          const nextWalkW =
-            curWalkW + (targetWalkW - curWalkW) * Math.min(1, safeDt * 7.5);
-          ag.walkAction.setEffectiveWeight(nextWalkW);
-          ag.idleAction.setEffectiveWeight(1 - nextWalkW);
-          ag.walkAction.setEffectiveTimeScale(ag.spec.isChild ? 1.08 : 0.96);
+        if (ag.mixer) {
+          if (ag.idleAction && ag.walkAction) {
+            ag.walkAction.setEffectiveWeight(0);
+            ag.idleAction.setEffectiveWeight(1);
+          }
+          ag.mixer.update(safeDt);
         }
-        ag.mixer.update(safeDt);
+
+        if (ag.headBone && !isTalking) {
+          const glance = Math.sin(elapsedSec * 0.62 + ag.glancePhase) * 0.22;
+          _headYawQuat.setFromAxisAngle(_headYawAxis, glance);
+          if (!ag.idleAction) {
+            ag.headBone.quaternion.copy(ag.headRestQuat);
+          }
+          ag.headBone.quaternion.multiply(_headYawQuat);
+          ag.wrapper.updateMatrixWorld(true);
+        }
+      } else {
+        // 散策観光客（walk）
+        const wps = ag.spec.waypoints;
+        const target = wps[ag.waypointIndex];
+
+        if (isTalking) {
+          ag.isWalking = false;
+          const talkYaw = Math.atan2(
+            dialogueTargetX - ag.x,
+            dialogueTargetZ - ag.z,
+          );
+          ag.yaw = moveAngleToward(ag.yaw, talkYaw, 4.6 * safeDt);
+        } else if (ag.pauseRemainingSec > 0) {
+          ag.pauseRemainingSec -= safeDt;
+          ag.isWalking = false;
+          if (ag.spec.lookAtX !== undefined && ag.spec.lookAtZ !== undefined) {
+            const lookYaw = Math.atan2(
+              ag.spec.lookAtX - ag.x,
+              ag.spec.lookAtZ - ag.z,
+            );
+            ag.yaw = moveAngleToward(ag.yaw, lookYaw, 2.8 * safeDt);
+          }
+        } else {
+          const dx = target.x - ag.x;
+          const dz = target.z - ag.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 0.45) {
+            ag.waypointIndex = (ag.waypointIndex + 1) % wps.length;
+            ag.pauseRemainingSec = ag.spec.pauseSec;
+            ag.isWalking = false;
+          } else {
+            const dirX = dx / dist;
+            const dirZ = dz / dist;
+
+            // プレイヤーが進路上にいる場合は踏みつけ・挟み込みを防ぐため一時停止して譲る
+            let yieldToPlayer = false;
+            if (hasPlayer) {
+              const pdx = playerX - ag.x;
+              const pdz = playerZ - ag.z;
+              const pDist = Math.hypot(pdx, pdz);
+              if (pDist < TOURIST_PLAYER_CLOSE_STOP_DIST) {
+                yieldToPlayer = true;
+              } else if (pDist < TOURIST_PLAYER_YIELD_DIST && pDist > 1e-4) {
+                const fwdDot = (pdx * dirX + pdz * dirZ) / pDist;
+                if (fwdDot > 0.25) {
+                  yieldToPlayer = true;
+                }
+              }
+            }
+
+            if (yieldToPlayer) {
+              ag.isWalking = false;
+            } else {
+              const step = Math.min(dist, ag.spec.speed * safeDt);
+              ag.x += dirX * step;
+              ag.z += dirZ * step;
+              const moveYaw = Math.atan2(dx, dz);
+              ag.yaw = moveAngleToward(ag.yaw, moveYaw, 4.2 * safeDt);
+              ag.isWalking = true;
+            }
+          }
+        }
+
+        ag.y = sampleTakeshibaGroundY(ag.x, ag.z);
+        ag.wrapper.position.set(ag.x, ag.y, ag.z);
+        ag.wrapper.rotation.y = ag.yaw;
+
+        if (ag.mixer) {
+          if (ag.idleAction && ag.walkAction) {
+            const targetWalkW = ag.isWalking ? 1 : 0;
+            const curWalkW = ag.walkAction.getEffectiveWeight();
+            const nextWalkW =
+              curWalkW + (targetWalkW - curWalkW) * Math.min(1, safeDt * 7.5);
+            ag.walkAction.setEffectiveWeight(nextWalkW);
+            ag.idleAction.setEffectiveWeight(1 - nextWalkW);
+            ag.walkAction.setEffectiveTimeScale(ag.spec.isChild ? 1.08 : 0.96);
+          }
+          ag.mixer.update(safeDt);
+        }
       }
 
       if (ag.modelAttached) {
@@ -889,13 +1150,26 @@ if (aPartKind > 1.5) {
       }
     }
 
-    // 1-B. FIX-BAYSIDE-QUALITY1: 売り場店員・係員 NPC 4 名の Idle＆接近挨拶演出
+    // 1-B. PHASE 6-BAYSIDE-LIFE1: 全 5 店舗の店員・係員 NPC の Idle＆接近挨拶＆会話向き直り
     for (let i = 0; i < staffAgents.length; i += 1) {
       const st = staffAgents[i];
+      const isTalking = activeDialogueNpcId === st.spec.id;
       let targetYaw = st.spec.defaultYaw;
       let isNearFront = false;
 
-      if (hasPlayer) {
+      if (isTalking) {
+        const toPlayerYaw = Math.atan2(
+          dialogueTargetX - st.x,
+          dialogueTargetZ - st.z,
+        );
+        const relYaw = normalizeAngle(toPlayerYaw - st.spec.defaultYaw);
+        const clampedRel = Math.max(
+          -STAFF_DIALOGUE_MAX_TURN_RAD,
+          Math.min(STAFF_DIALOGUE_MAX_TURN_RAD, relYaw),
+        );
+        targetYaw = normalizeAngle(st.spec.defaultYaw + clampedRel);
+        isNearFront = true;
+      } else if (hasPlayer) {
         const pdx = playerX - st.x;
         const pdz = playerZ - st.z;
         const pDist = Math.hypot(pdx, pdz);
@@ -922,7 +1196,7 @@ if (aPartKind > 1.5) {
         st.nodTimerSec = Math.max(0, st.nodTimerSec - safeDt);
       }
 
-      st.yaw = moveAngleToward(st.yaw, targetYaw, 3.2 * safeDt);
+      st.yaw = moveAngleToward(st.yaw, targetYaw, (isTalking ? 4.4 : 3.2) * safeDt);
       st.wrapper.rotation.y = st.yaw;
 
       if (st.mixer) {
@@ -1012,8 +1286,12 @@ if (aPartKind > 1.5) {
     attachTemplate,
     update,
     resolveNpcCollision,
+    findNearestTalkableNpc,
+    beginNpcDialogue,
+    endNpcDialogue,
     setNightFactor,
     dispose: () => {
+      activeDialogueNpcId = null;
       for (let i = 0; i < agents.length; i += 1) {
         agents[i].mixer?.stopAllAction();
       }

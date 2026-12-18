@@ -95,6 +95,7 @@ export interface DialogueContext {
   readonly npcRole?: string;
   readonly speakerNameOverride?: string;
   readonly speakerSubtitleOverride?: string;
+  readonly areaLabelOverride?: string;
   readonly timeOfDay: DialogueTimeBand;
   readonly weather: DialogueWeatherInput;
   readonly playerX: number;
@@ -1269,7 +1270,7 @@ export function selectNpcDialogue(
     speakerName: ctx.speakerNameOverride ?? defaultSpeaker.name,
     speakerSubtitle: ctx.speakerSubtitleOverride ?? defaultSpeaker.subtitle,
     areaId,
-    areaLabel: DIALOGUE_AREA_LABELS[areaId],
+    areaLabel: ctx.areaLabelOverride ?? DIALOGUE_AREA_LABELS[areaId],
     pages: chosen.pages,
   };
 }

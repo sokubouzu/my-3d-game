@@ -26,6 +26,7 @@ import {
   TAKESHIBA_WATER_Y,
 } from './takeshibaBaysideConfig';
 import { buildTakeshibaFloraAndProps } from './takeshibaBaysideFloraAndProps';
+import { buildTakeshibaShopsAndMarket } from './takeshibaBaysideShops';
 import { createTakeshibaBaysideTextureBundle } from './takeshibaBaysideTextures';
 import { createRealisticLawnPbr } from './vegetationSystem';
 
@@ -1821,13 +1822,17 @@ export function buildTakeshibaBaysideStructures(
   group.add(mktGroup);
 
   // 4-A. 基礎コンクリート幅木＆石材腰壁（ダーク御影石）
+  //      東側南寄り z∈[+1.65,+5.55] はオープンレジカウンター（店員が内側に立つ接客スペース）
   const mktPlinthParts: THREE.BufferGeometry[] = [
     makeBox(25.8, 0.3, 14.8, 0, 0.15, 0),
     // 北・西の腰壁
     makeBox(25.6, 0.92, 0.32, 0, 0.62, -7.15),
     makeBox(0.32, 0.92, 14.6, -12.65, 0.62, 0),
-    // 東・南ショーウィンドウ下の腰壁
-    makeBox(0.34, 0.72, 14.5, 12.62, 0.5, 0),
+    // 東ショーウィンドウ下腰壁（z∈[-7.25,+1.65]）＋東オープンカウンター腰壁（z∈[+1.65,+5.55]）＋南端腰壁
+    makeBox(0.34, 0.72, 8.9, 12.62, 0.5, -2.8),
+    makeBox(0.46, 1.04, 3.9, 12.62, 0.52, 3.6),
+    makeBox(0.34, 0.72, 1.7, 12.62, 0.5, 6.4),
+    // 南ショーウィンドウ下の腰壁
     makeBox(25.4, 0.72, 0.34, 0, 0.5, 7.12),
   ];
   const mktPlinthMesh = new THREE.Mesh(
@@ -1837,9 +1842,9 @@ export function buildTakeshibaBaysideStructures(
   mktPlinthMesh.receiveShadow = true;
   mktGroup.add(mktPlinthMesh);
 
-  // 4-B. タイル目地石材パネル外壁（東・南に 1.3m 奥行きのある凹型ショーウィンドウベイを形成）
+  // 4-B. タイル目地石材パネル外壁（東・南に 1.3m 奥行きのある凹型ショーウィンドウ＆東カウンターベイを形成）
   const mktWallParts: THREE.BufferGeometry[] = [
-    // 建物コア（東 x=+11.35、南 z=+5.85 で止めてショーウィンドウ空間を確保）
+    // 建物コア（東 x=+11.35、南 z=+5.85 で止めてショーウィンドウ＆カウンター空間を確保）
     makeBox(24.05, 5.9, 13.05, -0.68, 3.15, -0.68),
     // 東側上部ファサード帯（y=3.55..6.1）＋左右コーナー壁
     makeBox(1.5, 2.55, 14.4, 12.0, 4.82, 0),
@@ -1859,7 +1864,7 @@ export function buildTakeshibaBaysideStructures(
   mktWallMesh.receiveShadow = true;
   mktGroup.add(mktWallMesh);
 
-  // 4-C. 縦木目ルーバーアクセント＆木目軒天（軒裏）＆立体店内床・木製陳列棚
+  // 4-C. 縦木目ルーバーアクセント＆木目軒天（軒裏）＆立体店内床・木製陳列棚＆東オープンレジカウンター
   const mktWoodParts: THREE.BufferGeometry[] = [];
   // 東側・南側上部壁の縦シダールーバー列
   for (let lz = -6.6; lz <= 6.6; lz += 0.42) {
@@ -1877,16 +1882,21 @@ export function buildTakeshibaBaysideStructures(
     makeBox(1.2, 0.1, 16.4, -13.1, 6.66, 0),
     makeBox(1.2, 0.1, 16.4, 13.1, 6.66, 0),
   );
-  // 凹型ショーウィンドウ内部：床板＆3段木製陳列棚（東側＋南側）
+  // 凹型ショーウィンドウ内部床（東側北半分 z∈[-5.55,+1.65]＋南側全域）
   mktWoodParts.push(
-    makeBox(1.35, 0.12, 11.2, 11.98, 0.86, 0),
+    makeBox(1.35, 0.12, 7.2, 11.98, 0.86, -1.95),
     makeBox(17.8, 0.12, 1.35, 0, 0.86, 6.48),
   );
-  // 東側ショーウィンドウ内 3 段木製棚板＆側板
+  // 東オープンレジカウンター（z∈[+1.65,+5.55]：床マット topY=0.14＝店員 floorOffsetY 一致＋木製天板 topY=1.12）
+  mktWoodParts.push(
+    makeBox(1.28, 0.14, 3.88, 11.98, 0.07, 3.6),
+    makeBox(0.86, 0.1, 3.94, 12.62, 1.07, 3.6),
+  );
+  // 東側ショーウィンドウ内 3 段木製棚板＆側板（ショーケース区間 z∈[-4.8,+1.6] のみ）
   for (const sy of [1.22, 1.92, 2.62]) {
-    mktWoodParts.push(makeBox(0.62, 0.06, 9.8, 11.78, sy, 0));
+    mktWoodParts.push(makeBox(0.62, 0.06, 6.4, 11.78, sy, -1.6));
   }
-  for (const sz of [-4.8, -1.6, 1.6, 4.8]) {
+  for (const sz of [-4.8, -1.6, 1.6]) {
     mktWoodParts.push(makeBox(0.64, 2.2, 0.08, 11.78, 1.92, sz));
   }
   // 南側ショーウィンドウ内 3 段木製棚板＆側板
@@ -1909,9 +1919,9 @@ export function buildTakeshibaBaysideStructures(
   mktWoodMesh.receiveShadow = true;
   mktGroup.add(mktWoodMesh);
 
-  // 4-D. 立体店内バックウォール＆ショーウィンドウ内スポットライト
+  // 4-D. 立体店内バックウォール（ショーウィンドウ＋東カウンター背面の明るいクリーム壁）
   const mktInteriorBackParts: THREE.BufferGeometry[] = [
-    makeBox(0.08, 2.7, 11.2, 11.38, 2.2, 0),
+    makeBox(0.08, 3.35, 11.2, 11.38, 1.85, 0),
     makeBox(17.6, 2.7, 0.08, 0, 2.2, 5.88),
   ];
   mktGroup.add(
@@ -1921,73 +1931,8 @@ export function buildTakeshibaBaysideStructures(
     ),
   );
 
-  // 4-E. 立体商品シルエット群（箱・ボトル・土産袋・海のぬいぐるみシルエット / 2色 2 DC）
-  const mktGoodsWarmParts: THREE.BufferGeometry[] = [];
-  const mktGoodsCoolParts: THREE.BufferGeometry[] = [];
-  const shelfYs = [1.25, 1.95, 2.65];
-  // 東側ショーウィンドウ内商品
-  for (let s = 0; s < shelfYs.length; s += 1) {
-    const sy = shelfYs[s];
-    for (let k = 0; k < 12; k += 1) {
-      const sz = -4.3 + k * 0.78;
-      const target = (k + s) % 2 === 0 ? mktGoodsWarmParts : mktGoodsCoolParts;
-      if ((k + s) % 3 === 0) {
-        // ぬいぐるみ・丸型土産シルエット
-        target.push(makeCyl(0.14, 0.17, 0.28, 7, 11.82, sy + 0.15, sz));
-        target.push(makeCyl(0.09, 0.12, 0.14, 7, 11.82, sy + 0.34, sz));
-      } else if ((k + s) % 3 === 1) {
-        // 菓子ギフト箱＆土産袋
-        target.push(makeBox(0.28, 0.34, 0.36, 11.82, sy + 0.18, sz));
-      } else {
-        // 瓶・ドリンクボトル 2 本セット
-        target.push(makeCyl(0.06, 0.08, 0.34, 7, 11.82, sy + 0.18, sz - 0.1));
-        target.push(makeCyl(0.06, 0.08, 0.3, 7, 11.82, sy + 0.16, sz + 0.1));
-      }
-    }
-  }
-  // 南側ショーウィンドウ内商品
-  for (let s = 0; s < shelfYs.length; s += 1) {
-    const sy = shelfYs[s];
-    for (let k = 0; k < 16; k += 1) {
-      const sx = -7.0 + k * 0.93;
-      const target = (k + s) % 2 === 0 ? mktGoodsCoolParts : mktGoodsWarmParts;
-      if ((k + s) % 3 === 0) {
-        target.push(makeBox(0.38, 0.34, 0.28, sx, sy + 0.18, 6.3));
-      } else if ((k + s) % 3 === 1) {
-        target.push(makeCyl(0.15, 0.18, 0.3, 7, sx, sy + 0.16, 6.3));
-      } else {
-        target.push(makeCyl(0.065, 0.085, 0.36, 7, sx - 0.12, sy + 0.19, 6.3));
-        target.push(makeCyl(0.065, 0.085, 0.32, 7, sx + 0.12, sy + 0.17, 6.3));
-      }
-    }
-  }
-  // 店頭屋外ラック上の立体土産ボックス・カゴ
-  for (let r = 0; r < 5; r += 1) {
-    const rz = -4.9 + r * 0.95;
-    const target = r % 2 === 0 ? mktGoodsWarmParts : mktGoodsCoolParts;
-    target.push(makeBox(0.46, 0.32, 0.62, 13.78, 1.08, rz));
-    target.push(makeCyl(0.14, 0.16, 0.28, 7, 13.62, 1.4, rz));
-  }
-  const mktGoodsWarmMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xd98a5f,
-      roughness: 0.62,
-      metalness: 0.06,
-      envMapIntensity: 0.8,
-    }),
-  );
-  const mktGoodsCoolMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x4b92b5,
-      roughness: 0.52,
-      metalness: 0.12,
-      envMapIntensity: 0.82,
-    }),
-  );
-  mktGroup.add(
-    new THREE.Mesh(trackGeo(mergeSimpleGeometries(mktGoodsWarmParts, true)), mktGoodsWarmMat),
-    new THREE.Mesh(trackGeo(mergeSimpleGeometries(mktGoodsCoolParts, true)), mktGoodsCoolMat),
-  );
+  // 4-E. おみやげ商品陳列は PHASE 6-BAYSIDE-LIFE1 の takeshibaBaysideShops.ts にて全面刷新
+  //      （海のぬいぐるみ4種・パッケージ菓子＆紙袋・ミニ帆船ボトル・マグ・キーホルダー・ビーチグッズ・レジ・値札POP）
 
   // 4-F. 厚みのある折板金属切妻屋根＋棟カバー（ブロンズ金属 PBR）
   const mktRoofParts: THREE.BufferGeometry[] = [
@@ -2008,22 +1953,22 @@ export function buildTakeshibaBaysideStructures(
     makeCyl(0.06, 0.06, 6.7, 8, 12.78, 3.35, -7.28),
     makeCyl(0.06, 0.06, 6.7, 8, -12.78, 3.35, 7.28),
     makeCyl(0.06, 0.06, 6.7, 8, 12.78, 3.35, 7.28),
-    // 東ショーウィンドウ アルミサッシ縦横マリオン
-    makeBox(0.14, 0.12, 11.4, 12.68, 0.88, 0),
+    // 東ショーウィンドウ＆オープンカウンター上部サッシ横枠（カウンター区間は中央開口を維持）
+    makeBox(0.14, 0.12, 7.25, 12.68, 0.88, -1.95),
     makeBox(0.14, 0.12, 11.4, 12.68, 3.52, 0),
-    makeBox(0.14, 0.08, 11.4, 12.68, 2.86, 0),
+    makeBox(0.14, 0.08, 7.25, 12.68, 2.86, -1.95),
     // 南ショーウィンドウ アルミサッシ縦横マリオン
     makeBox(18.0, 0.12, 0.14, 0, 0.88, 7.18),
     makeBox(18.0, 0.12, 0.14, 0, 3.52, 7.18),
     makeBox(18.0, 0.08, 0.14, 0, 2.86, 7.18),
   ];
-  for (const sz of [-5.55, -2.75, 0, 2.75, 5.55]) {
+  for (const sz of [-5.55, -2.0, 1.65, 5.55]) {
     mktMetalParts.push(makeBox(0.14, 2.72, 0.12, 12.68, 2.2, sz));
   }
   for (const sx of [-8.85, -5.9, -2.95, 0, 2.95, 5.9, 8.85]) {
     mktMetalParts.push(makeBox(0.12, 2.72, 0.14, sx, 2.2, 7.18));
   }
-  // オーニング鋼製ブラケット＆吊りロッド（店員位置 z=+2.10 と完全非干渉）
+  // オーニング鋼製ブラケット＆吊りロッド
   for (const az of [-6.4, -2.2, 0.2, 4.4, 6.4]) {
     mktMetalParts.push(makeBox(2.2, 0.07, 0.07, 13.65, 3.82, az, 0, 0, -0.24));
     mktMetalParts.push(makeBox(1.85, 0.05, 0.05, 13.5, 4.28, az, 0, 0, 0.28));
@@ -2036,9 +1981,9 @@ export function buildTakeshibaBaysideStructures(
     new THREE.Mesh(trackGeo(mergeSimpleGeometries(mktMetalParts, true)), castIronMat),
   );
 
-  // ショーウィンドウ反射ガラス（低不透明で立体陳列棚＆商品が自然に見える）
+  // ショーウィンドウ反射ガラス（東カウンター区間 z∈[+1.65,+5.55] は完全開放して店員がはっきり見える構造）
   const mktGlassParts: THREE.BufferGeometry[] = [
-    makeBox(0.05, 2.6, 11.2, 12.65, 2.2, 0),
+    makeBox(0.05, 2.6, 7.16, 12.65, 2.2, -1.95),
     makeBox(17.8, 2.6, 0.05, 0, 2.2, 7.15),
   ];
   const mktGlassMesh = new THREE.Mesh(
@@ -2466,166 +2411,46 @@ export function buildTakeshibaBaysideStructures(
   cafeGroup.add(cafeSignWest);
   appendSignFrameAndSpots(allSignFrameParts, allSignBulbParts, 17.0 - 7.0, TAKESHIBA_BASE_GROUND_Y + 5.25, 10.0, 7.6, 1.65, 0.24, '-x', 3);
 
-  // 5-C. 海辺の屋台・軽食ショップ 3 棟（中空スタッフ接客空間＋タイル腰壁＋木製天板＋黒板メニュー）
-  //      中央たこやき屋台店員 (22.75, 39.82, floorOffsetY=0.12) がカウンター後ろに自然に立つ構造！
-  const stallDefs: ReadonlyArray<{
-    readonly cx: number;
-    readonly cz: number;
-    readonly title: string;
-    readonly sub: string;
-    readonly awningHex: number;
-    readonly signBg: string;
-    readonly signAccent: string;
-  }> = [
-    {
-      cx: 13.25,
-      cz: 41.0,
-      title: 'うみべの ソフトクリーム',
-      sub: 'バニラ・うみソーダ ¥350',
-      awningHex: 0x0284c7,
-      signBg: '#0c4a6e',
-      signAccent: '#38bdf8',
+  // 5-C. PHASE 6-BAYSIDE-LIFE1: 屋台 3 店舗（完全開放カウンター・明るい店内・店別調理小物・湯気・提灯）
+  //      ＆ たけしばマーケット立体商品（ぬいぐるみ4種・パッケージ菓子・帆船ボトル・雑貨・レジ・POP）を一括構築
+  const shopsHandle = buildTakeshibaShopsAndMarket({
+    group,
+    mktGroup,
+    aniso,
+    mats: {
+      commercialStoneMat,
+      coastalWoodMat,
+      darkTimberMat,
+      castIronMat,
+      steelWhiteMat,
+      shopInteriorWallMat,
+      shopWarmGlowMat,
+      archClearGlassMat,
+      chalkboardMat,
+      wovenAwningMap: texBundle.wovenAwningMap,
     },
-    {
-      cx: 22.75,
-      cz: 41.0,
-      title: 'あつあつ たこやき',
-      sub: 'できたて 6こいり ¥450',
-      awningHex: 0xb91c1c,
-      signBg: '#7f1d1d',
-      signAccent: '#f97316',
+    createSignTexture: (title, subtitle, bgHex, accentHex, textHex, anisotropy) =>
+      createBaysideSignTexture(title, subtitle, bgHex, accentHex, textHex, anisotropy),
+    appendSignFrameAndSpots: (cx, cy, cz, faceW, faceH, depth, facing, spotCount) => {
+      appendSignFrameAndSpots(
+        allSignFrameParts,
+        allSignBulbParts,
+        cx,
+        cy,
+        cz,
+        faceW,
+        faceH,
+        depth,
+        facing,
+        spotCount,
+      );
     },
-    {
-      cx: 32.25,
-      cz: 41.0,
-      title: 'クレープ ＆ ドリンク',
-      sub: 'いちご・バナナチョコ ¥400',
-      awningHex: 0xd97706,
-      signBg: '#78350f',
-      signAccent: '#facc15',
-    },
-  ];
-
-  const stallStoneParts: THREE.BufferGeometry[] = [];
-  const stallWoodParts: THREE.BufferGeometry[] = [];
-  const stallMetalParts: THREE.BufferGeometry[] = [];
-  const stallGlowParts: THREE.BufferGeometry[] = [];
-  const stallChalkParts: THREE.BufferGeometry[] = [];
-
-  for (let i = 0; i < stallDefs.length; i += 1) {
-    const st = stallDefs[i];
-    const y0 = TAKESHIBA_BASE_GROUND_Y;
-
-    // タイル腰壁カウンター前壁＋左右側壁（中央 z∈[-1.65, -0.35] は中空で店員が立てる！）
-    stallStoneParts.push(
-      makeBox(6.1, 1.06, 0.56, st.cx, y0 + 0.53, st.cz - 1.98),
-      makeBox(0.42, 1.06, 2.2, st.cx - 2.84, y0 + 0.53, st.cz - 0.8),
-      makeBox(0.42, 1.06, 2.2, st.cx + 2.84, y0 + 0.53, st.cz - 0.8),
-      // 背面キッチン躯体下部
-      makeBox(6.1, 1.06, 2.15, st.cx, y0 + 0.53, st.cz + 1.22),
-    );
-
-    // 木製カウンター天板・内部床マット (y0 + 0.12 = 店員 floorOffsetY 厳密一致)・背面木製キャビネット＆軒天
-    stallWoodParts.push(
-      makeBox(6.35, 0.11, 0.96, st.cx, y0 + 1.11, st.cz - 2.02),
-      makeBox(5.26, 0.12, 1.78, st.cx, y0 + 0.06, st.cz - 0.95),
-      makeBox(6.1, 2.28, 2.15, st.cx, y0 + 2.2, st.cz + 1.22),
-      makeBox(6.2, 0.1, 4.7, st.cx, y0 + 3.3, st.cz - 0.05),
-    );
-
-    // ダークスチール構造フレーム柱・屋根笠木・カウンター上調理機器シルエット（左右端配置で中央店員非干渉）
-    stallMetalParts.push(
-      makeBox(0.18, 3.32, 0.18, st.cx - 2.94, y0 + 1.66, st.cz - 2.12),
-      makeBox(0.18, 3.32, 0.18, st.cx + 2.94, y0 + 1.66, st.cz - 2.12),
-      makeBox(0.18, 3.32, 0.18, st.cx - 2.94, y0 + 1.66, st.cz + 2.22),
-      makeBox(0.18, 3.32, 0.18, st.cx + 2.94, y0 + 1.66, st.cz + 2.22),
-      makeBox(6.4, 0.24, 4.9, st.cx, y0 + 3.44, st.cz - 0.05),
-      // 調理カウンター機器シルエット（右端・左端へ配置）
-      makeBox(0.95, 0.32, 0.52, st.cx - 1.95, y0 + 1.32, st.cz - 1.92),
-      makeCyl(0.16, 0.2, 0.56, 8, st.cx + 2.05, y0 + 1.44, st.cz - 1.92),
-    );
-
-    // 屋台内部の暖かいダウンライト＆背面間接照明バー
-    stallGlowParts.push(
-      makeBox(5.2, 0.12, 0.18, st.cx, y0 + 3.22, st.cz - 1.3),
-      makeCyl(0.12, 0.16, 0.14, 8, st.cx - 1.6, y0 + 2.98, st.cz - 1.75),
-      makeCyl(0.12, 0.16, 0.14, 8, st.cx + 1.6, y0 + 2.98, st.cz - 1.75),
-    );
-
-    // 各屋台横のチョークボードミニメニュー
-    stallChalkParts.push(makeChalkboardBoardGeo(st.cx - 3.38, y0, st.cz - 1.9, 0.22));
-
-    // 個別カラーの織り目ストライプオーニング＋先端フリル
-    const awningMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: st.awningHex,
-        map: texBundle.wovenAwningMap,
-        roughness: 0.78,
-        metalness: 0.02,
-        envMapIntensity: 0.78,
-      }),
-    );
-    group.add(
-      new THREE.Mesh(
-        trackGeo(
-          mergeSimpleGeometries(
-            [
-              makeBox(6.6, 0.12, 2.4, st.cx, y0 + 3.22, st.cz - 2.95, -0.24, 0, 0),
-              makeBox(6.6, 0.24, 0.06, st.cx, y0 + 2.86, st.cz - 4.08),
-            ],
-            true,
-          ),
-        ),
-        awningMat,
-      ),
-    );
-
-    // 屋台ひらがな看板（立体アルミ額縁＋スポット付き）
-    const stSignTex = trackTex(
-      createBaysideSignTexture(
-        st.title,
-        st.sub,
-        st.signBg,
-        st.signAccent,
-        '#ffffff',
-        aniso,
-      ),
-    );
-    const stSignMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        map: stSignTex,
-        emissiveMap: stSignTex,
-        roughness: 0.34,
-        metalness: 0.06,
-        envMapIntensity: 0.84,
-      }),
-    );
-    registerNightEmissive(stSignMat, 0xffffff, 0.22, 0.96);
-    const stSignMesh = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(5.6, 1.25, 0.2)),
-      stSignMat,
-    );
-    stSignMesh.position.set(st.cx, y0 + 4.18, st.cz - 2.15);
-    group.add(stSignMesh);
-    appendSignFrameAndSpots(allSignFrameParts, allSignBulbParts, st.cx, y0 + 4.18, st.cz - 2.15, 5.6, 1.25, 0.2, '-z', 2);
-  }
-  const stallsStoneMesh = new THREE.Mesh(
-    trackGeo(mergeSimpleGeometries(stallStoneParts, true)),
-    commercialStoneMat,
-  );
-  stallsStoneMesh.receiveShadow = true;
-  const stallsWoodMesh = new THREE.Mesh(
-    trackGeo(mergeSimpleGeometries(stallWoodParts, true)),
-    coastalWoodMat,
-  );
-  stallsWoodMesh.receiveShadow = true;
-  group.add(
-    stallsStoneMesh,
-    stallsWoodMesh,
-    new THREE.Mesh(trackGeo(mergeSimpleGeometries(stallMetalParts, true)), castIronMat),
-    new THREE.Mesh(trackGeo(mergeSimpleGeometries(stallGlowParts, true)), shopWarmGlowMat),
-    new THREE.Mesh(trackGeo(mergeSimpleGeometries(stallChalkParts, true)), chalkboardMat),
-  );
+    makeChalkboardBoardGeo,
+    trackGeo,
+    trackMat,
+    trackTex,
+    registerNightEmissive,
+  });
 
   // =========================================================================
   // 6. 船着き場待合シェルター・駅前案内板・乗船券売所・灯台・遠景吊り橋
@@ -3500,6 +3325,7 @@ export function buildTakeshibaBaysideStructures(
 
     bayWaterNormalTex.offset.x = (elapsedSec * 0.022) % 1;
     bayWaterNormalTex.offset.y = (elapsedSec * 0.014) % 1;
+    shopsHandle.update(safeDt);
 
     if (currentNightFactor > 0.15) {
       lighthouseBeaconGroup.rotation.y = (elapsedSec * 0.55) % (Math.PI * 2);

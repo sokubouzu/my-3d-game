@@ -68,6 +68,7 @@ import {
   createTakeshibaAreaController,
   type TakeshibaAreaHandle,
   type TakeshibaNpcCollisionOut,
+  type TakeshibaTalkableNpcOut,
 } from '../world/takeshibaAreaBuilder';
 import { createTrainCabinViewController } from '../world/trainCabinView';
 import type { HomeSeatId } from '../world/playerHomeLifeConfig';
@@ -145,6 +146,10 @@ import {
   resolveCitizenSpeakerInfo,
   type NpcDialogueStatusSnapshot,
 } from '../data/npcDialogues';
+import {
+  TAKESHIBA_DIALOGUES,
+  resolveTakeshibaAreaLabel,
+} from '../data/takeshibaDialogues';
 import {
   ArrestCinematicController,
   POLICE_CRUISER_GLB_URL,
@@ -891,7 +896,18 @@ export function startGameEngine(
     z: 0,
     distanceMeters: Infinity,
   };
+  const nearbyTakeshibaNpcScratch: TakeshibaTalkableNpcOut = {
+    found: false,
+    npcId: '',
+    speakerName: '',
+    speakerSubtitle: '',
+    dialogueRole: 'tourist_plaza',
+    distanceMeters: Infinity,
+    x: 0,
+    z: 0,
+  };
   let lastNearbyTalkNpcId: string | null = null;
+  let npcDialogueOpenedAtMs = 0;
 
   const refreshTitleSaveSummary = () => {
     titleSaveSummary = extractTitleSaveSummary(loadGameSave());
@@ -1111,24 +1127,39 @@ export function startGameEngine(
       hasActiveSession,
       settings: { ...currentSettings },
       titleSaveSummary,
-      npcDialogue: npcDialogueSession.buildStatusSnapshot(
-        nearbyTalkableCitizenScratch.found,
-        nearbyTalkableCitizenScratch.found
-          ? nearbyTalkableCitizenScratch.npcId
-          : null,
-        nearbyTalkableCitizenScratch.found
-          ? resolveCitizenSpeakerInfo(
-              nearbyTalkableCitizenScratch.npcId,
-              nearbyTalkableCitizenScratch.npcRole,
-            ).name
-          : '',
-        nearbyTalkableCitizenScratch.found
-          ? nearbyTalkableCitizenScratch.distanceMeters
-          : Infinity,
-        nearbyTalkableCitizenScratch.found
-          ? nearbyTalkableCitizenScratch.npcKind
-          : 'citizen',
-      ),
+      npcDialogue:
+        activeWorldArea === 'takeshiba'
+          ? npcDialogueSession.buildStatusSnapshot(
+              nearbyTakeshibaNpcScratch.found,
+              nearbyTakeshibaNpcScratch.found
+                ? nearbyTakeshibaNpcScratch.npcId
+                : null,
+              nearbyTakeshibaNpcScratch.found
+                ? nearbyTakeshibaNpcScratch.speakerName
+                : '',
+              nearbyTakeshibaNpcScratch.found
+                ? nearbyTakeshibaNpcScratch.distanceMeters
+                : Infinity,
+              'citizen',
+            )
+          : npcDialogueSession.buildStatusSnapshot(
+              nearbyTalkableCitizenScratch.found,
+              nearbyTalkableCitizenScratch.found
+                ? nearbyTalkableCitizenScratch.npcId
+                : null,
+              nearbyTalkableCitizenScratch.found
+                ? resolveCitizenSpeakerInfo(
+                    nearbyTalkableCitizenScratch.npcId,
+                    nearbyTalkableCitizenScratch.npcRole,
+                  ).name
+                : '',
+              nearbyTalkableCitizenScratch.found
+                ? nearbyTalkableCitizenScratch.distanceMeters
+                : Infinity,
+              nearbyTalkableCitizenScratch.found
+                ? nearbyTalkableCitizenScratch.npcKind
+                : 'citizen',
+            ),
       bank: bankSystem.getStatusSnapshot(),
       konbiniShop: konbiniShopSystem.getStatusSnapshot(),
       trainTransit: trainTransitSystem.getStatus(),
@@ -1560,6 +1591,21 @@ export function startGameEngine(
 
   const applyActiveAreaVisibility = (targetArea: WorldAreaId): void => {
     activeWorldArea = targetArea;
+    if (streetLifeSystem.isSittingOnBench()) {
+      streetLifeSystem.exitBench();
+    }
+    if (npcDialogueSession.isActive()) {
+      npcDialogueSession.close();
+      takeshibaArea?.endNpcDialogue(null);
+    }
+    nearbyTakeshibaNpcScratch.found = false;
+    nearbyTakeshibaNpcScratch.npcId = '';
+    nearbyTakeshibaNpcScratch.distanceMeters = Infinity;
+    nearbyTalkableCitizenScratch.found = false;
+    nearbyTalkableCitizenScratch.npcId = '';
+    nearbyTalkableCitizenScratch.distanceMeters = Infinity;
+    lastNearbyTalkNpcId = null;
+
     timeOfDayController?.setAreaAtmosphereProfile(
       targetArea === 'takeshiba' ? 'takeshiba' : 'city',
     );
@@ -1570,6 +1616,7 @@ export function startGameEngine(
     } else {
       baysideCruiseSystem.resetTransientState(false);
       soundManager.updateBayCruiseAudio(0, false);
+      takeshibaArea?.endNpcDialogue(null);
       takeshibaArea?.setActive(false);
       for (let i = 0; i < hiddenCityObjects.length; i += 1) {
         const obj = hiddenCityObjects[i];
@@ -2025,11 +2072,14 @@ export function startGameEngine(
   wildlifeSystem = new WildlifeSystem(scene, collisionWorld);
   impactWildlifeSystem = wildlifeSystem;
 
-  /** 5-F2: ベンチから立ち上がり、ベンチ正面の安全な歩道位置へ復帰 */
+  /** 5-F2 / 6-BAYSIDE-LIFE1: ベンチ・テラス席から立ち上がり、安全な歩道位置へ復帰 */
   const standUpFromBench = (): void => {
     const seat = streetLifeSystem.exitBench();
     if (!seat || !playerController) return;
-    const gy = Math.max(0, collisionWorld.getGroundHeight(seat.standX, seat.standZ));
+    const gy = Math.max(
+      0,
+      getActiveCollisionWorld().getGroundHeight(seat.standX, seat.standZ),
+    );
     playerController.teleportTo(seat.standX, gy, seat.standZ, seat.facingYaw);
     playerController.getPosition(playerPos);
     focusPos.copy(playerPos);
@@ -2156,11 +2206,12 @@ export function startGameEngine(
     return false;
   };
 
-  /** PHASE 5-NPC3a: 会話終了・中断時の100%クリーン復帰（NPC歩行AI・入力・HUD） */
+  /** PHASE 5-NPC3a / 6-BAYSIDE-LIFE1: 会話終了・中断時の100%クリーン復帰（元の街＆竹芝NPC歩行AI・入力・HUD） */
   const closeNpcDialogueInternal = (playSe: boolean): boolean => {
     const activeNpcId = npcDialogueSession.getActiveNpcId();
     const wasActive = npcDialogueSession.close();
     pedestrianManager.endCitizenDialogue(activeNpcId);
+    takeshibaArea?.endNpcDialogue(activeNpcId);
     if (wasActive) {
       inputManager.clearAllInputs();
       if (playSe) {
@@ -2171,7 +2222,7 @@ export function startGameEngine(
     return false;
   };
 
-  /** PHASE 5-NPC3a: 近接している最寄り市民NPCとの状況連動会話を開始する */
+  /** PHASE 5-NPC3a / 6-BAYSIDE-LIFE1: 近接している最寄りNPC（元の街／竹芝）との状況連動会話を開始する */
   const startNpcDialogueWithNearby = (): boolean => {
     if (
       appScreenMode !== 'playing' ||
@@ -2183,6 +2234,10 @@ export function startGameEngine(
       missionLoopSystem.isModalOpen() ||
       bankSystem.isModalOpen() ||
       konbiniShopSystem.isModalOpen() ||
+      trainTransitSystem.isTicketModalOpen() ||
+      trainTransitSystem.isInTransit() ||
+      baysideCruiseSystem.isTicketModalOpen() ||
+      baysideCruiseSystem.isCruiseActive() ||
       fullMapOpen ||
       playgroundPlaySystem.isPlaying() ||
       streetLifeSystem.isSittingOnBench() ||
@@ -2192,8 +2247,51 @@ export function startGameEngine(
     ) {
       return false;
     }
-    // 最新の徒歩座標で2.8m以内を再確認（ゼロアロケーション）
     playerController.getPosition(playerPos);
+    const missionSnap = missionLoopSystem.getStatus();
+    const homeSnap = homeGarageSystem.getStatus();
+
+    if (activeWorldArea === 'takeshiba') {
+      if (
+        !takeshibaArea ||
+        !takeshibaArea.findNearestTalkableNpc(
+          playerPos.x,
+          playerPos.z,
+          nearbyTakeshibaNpcScratch,
+        )
+      ) {
+        return false;
+      }
+      const npcId = nearbyTakeshibaNpcScratch.npcId;
+      if (!takeshibaArea.beginNpcDialogue(npcId, playerPos.x, playerPos.z)) {
+        return false;
+      }
+      npcDialogueSession.start(
+        {
+          npcId,
+          npcKind: 'citizen',
+          npcRole: nearbyTakeshibaNpcScratch.dialogueRole,
+          speakerNameOverride: nearbyTakeshibaNpcScratch.speakerName,
+          speakerSubtitleOverride: nearbyTakeshibaNpcScratch.speakerSubtitle,
+          areaLabelOverride: resolveTakeshibaAreaLabel(playerPos.x, playerPos.z),
+          timeOfDay: timeOfDayController?.getMode() ?? 'day',
+          weather: weatherController?.getMode() ?? 'sunny',
+          playerX: playerPos.x,
+          playerZ: playerPos.z,
+          cityRankLevel: missionSnap.cityRankLevel,
+          totalClears: missionSnap.totalClears,
+          nowMs: Date.now(),
+        },
+        TAKESHIBA_DIALOGUES,
+      );
+      npcDialogueOpenedAtMs = performance.now();
+      inputManager.clearAllInputs();
+      soundManager.updateFootsteps(0, false, 0, false);
+      soundManager.playDialogueUiSe('open');
+      return true;
+    }
+
+    // 元の街: 最新の徒歩座標で2.8m以内を再確認（ゼロアロケーション）
     if (
       !pedestrianManager.findNearestTalkableCitizen(
         playerPos.x,
@@ -2210,8 +2308,6 @@ export function startGameEngine(
     if (!pedestrianManager.beginCitizenDialogue(npcId, playerPos.x, playerPos.z)) {
       return false;
     }
-    const missionSnap = missionLoopSystem.getStatus();
-    const homeSnap = homeGarageSystem.getStatus();
     npcDialogueSession.start({
       npcId,
       npcKind,
@@ -2228,6 +2324,7 @@ export function startGameEngine(
       storedGarageCount: homeSnap.storedCount,
       nowMs: Date.now(),
     });
+    npcDialogueOpenedAtMs = performance.now();
     persistNpcRelationsIfDirty();
     inputManager.clearAllInputs();
     soundManager.updateFootsteps(0, false, 0, false);
@@ -2235,7 +2332,7 @@ export function startGameEngine(
     return true;
   };
 
-  /** 5-F2: 犬なで・自販機購入・ベンチ着座/起立のコンテキストアクション実行 */
+  /** 5-F2 / 6-BAYSIDE-LIFE1: 犬なで・自販機購入・ベンチ/テラス席着座＆起立のコンテキストアクション実行 */
   const handleStreetLifeAction = (): boolean => {
     if (!playerController || controlMode !== 'foot') return false;
     if (streetLifeSystem.isSittingOnBench()) {
@@ -2287,7 +2384,10 @@ export function startGameEngine(
     if (kind === 'bench') {
       const seat = streetLifeSystem.enterBench(targetId);
       if (!seat) return false;
-      const gy = Math.max(0, collisionWorld.getGroundHeight(seat.benchX, seat.benchZ));
+      const gy = Math.max(
+        0,
+        getActiveCollisionWorld().getGroundHeight(seat.benchX, seat.benchZ),
+      );
       playerController.enterBenchSit(seat.seatRootX, gy, seat.seatRootZ, seat.facingYaw);
       playerController.getPosition(playerPos);
       tpsCamera.alignBehind(seat.facingYaw);
@@ -2931,6 +3031,17 @@ export function startGameEngine(
         modeOrPromptChanged = true;
       }
     } else {
+    // PHASE 6-BAYSIDE-LIFE1: 竹芝会話中に移動入力したら即座にスムーズ閉鎖（操作ロック完全防止）
+    if (
+      activeWorldArea === 'takeshiba' &&
+      npcDialogueSession.isActive() &&
+      now - npcDialogueOpenedAtMs > 380 &&
+      Math.hypot(input.moveX, input.moveY) > 0.35
+    ) {
+      closeNpcDialogueInternal(false);
+      modeOrPromptChanged = true;
+    }
+
     const isHomeUiBlocking =
       homeGarageSystem.isModalOpen() ||
       homeGarageSystem.isRestFadeActive() ||
@@ -2973,7 +3084,7 @@ export function startGameEngine(
     }
 
     if (activeWorldArea === 'takeshiba') {
-      // PHASE 6-TRAIN1a / 6-BAYSIDE2: 竹芝エリア滞在中は既存市街地のNPC・車両・街具更新を全停止し60FPSを維持
+      // PHASE 6-TRAIN1a / 6-BAYSIDE2 / 6-BAYSIDE-LIFE1: 竹芝エリア滞在中は既存市街地のNPC・車両・街具更新を全停止し60FPSを維持
       enforceTakeshibaCityHidden();
       if (canEnterVehicle || canExitVehicle || nearbyVehicle !== null) {
         canEnterVehicle = false;
@@ -2990,7 +3101,16 @@ export function startGameEngine(
       soundManager.updateVehicleAudio(vehicleAudioFrame);
 
       if (baysideCruiseSystem.isCruiseActive()) {
-        // クルーズ中は徒歩移動・足音を停止し、東京湾周遊＆専用カメラ・波音のみ更新
+        // クルーズ中は徒歩移動・着座・会話・足音を停止し、東京湾周遊＆専用カメラ・波音のみ更新
+        if (streetLifeSystem.isSittingOnBench()) {
+          streetLifeSystem.exitBench();
+        }
+        if (npcDialogueSession.isActive()) {
+          closeNpcDialogueInternal(false);
+        }
+        nearbyTakeshibaNpcScratch.found = false;
+        nearbyTakeshibaNpcScratch.npcId = '';
+        nearbyTakeshibaNpcScratch.distanceMeters = Infinity;
         soundManager.updateFootsteps(0, false, 0, false);
         if (
           baysideCruiseSystem.update(dt, now, true, false, playerPos.x, playerPos.z, {
@@ -3029,55 +3149,162 @@ export function startGameEngine(
         }
       } else {
         soundManager.updateBayCruiseAudio(0, false);
-        if (input.interactPressed && playerController) {
+        let takeshibaInputConsumed = false;
+
+        // 6-BAYSIDE-LIFE1: 竹芝ベンチ／テラス席イス着座中の起立処理
+        if (controlMode === 'foot' && streetLifeSystem.isSittingOnBench()) {
+          if (
+            Math.hypot(input.moveX, input.moveY) > 0.16 ||
+            input.jumpPressed ||
+            input.interactPressed ||
+            input.streetInteractPressed
+          ) {
+            standUpFromBench();
+            takeshibaInputConsumed = true;
+            modeOrPromptChanged = true;
+          }
+        }
+
+        // 6-BAYSIDE-LIFE1: 竹芝ベンチ／テラス席の専用タッチボタン（「🪑 すわる」）
+        if (
+          !takeshibaInputConsumed &&
+          input.streetInteractPressed &&
+          controlMode === 'foot' &&
+          !isHomeUiBlocking
+        ) {
+          if (handleStreetLifeAction()) {
+            modeOrPromptChanged = true;
+          }
+          takeshibaInputConsumed = true;
+        }
+
+        // 6-BAYSIDE-LIFE1: E/F キー統合インタラクト（遊覧船 > 駅 > 近い方の座席／NPC会話）
+        if (!takeshibaInputConsumed && input.interactPressed && playerController) {
           if (
             baysideCruiseSystem.getNearbyKind() !== 'none' &&
             executeCruiseInteractAction()
           ) {
             modeOrPromptChanged = true;
-          } else if (executeTrainInteractAction()) {
+          } else if (
+            trainTransitSystem.getNearbyKind() !== 'none' &&
+            executeTrainInteractAction()
+          ) {
             modeOrPromptChanged = true;
+          } else {
+            const hasSeatPrompt = streetLifeSystem.getPromptKind() === 'bench';
+            const hasTalkPrompt = nearbyTakeshibaNpcScratch.found;
+            if (hasSeatPrompt && hasTalkPrompt) {
+              if (
+                streetLifeSystem.getPromptDistanceMeters() <=
+                nearbyTakeshibaNpcScratch.distanceMeters
+              ) {
+                if (handleStreetLifeAction()) modeOrPromptChanged = true;
+              } else if (startNpcDialogueWithNearby()) {
+                modeOrPromptChanged = true;
+              }
+            } else if (hasSeatPrompt) {
+              if (handleStreetLifeAction()) modeOrPromptChanged = true;
+            } else if (hasTalkPrompt) {
+              if (startNpcDialogueWithNearby()) modeOrPromptChanged = true;
+            }
           }
         }
-        if (playerController) {
-          playerController.setSpeedMultiplier(
-            Math.max(
-              streetLifeSystem.getPlayerSpeedMultiplier(),
-              konbiniShopSystem.getPlayerSpeedMultiplier(),
-              homeGarageSystem.getPlayerSpeedMultiplier(),
-            ),
-          );
-          playerController.update(dt, input, tpsCamera.getYaw());
-          playerController.getPosition(playerPos);
-        }
-        focusPos.copy(playerPos);
+
         const activeCw = getActiveCollisionWorld();
-        const groundY = activeCw.getGroundHeightAtY(
+        if (playerController && streetLifeSystem.isSittingOnBench()) {
+          playerController.updateBenchSit(dt);
+          playerController.getPosition(playerPos);
+          focusPos.copy(playerPos);
+          const seat = streetLifeSystem.getActiveBench();
+          if (seat) {
+            const benchGy = activeCw.getGroundHeight(seat.benchX, seat.benchZ);
+            benchPosScratch.set(seat.benchX, benchGy, seat.benchZ);
+            tpsCamera.updateBenchScenic(
+              dt,
+              benchPosScratch,
+              seat.facingYaw,
+              benchGy,
+              streetLifeSystem.getBenchElapsedSec(),
+            );
+          }
+          soundManager.updateFootsteps(dt, false, 0, false);
+        } else {
+          if (playerController) {
+            playerController.setSpeedMultiplier(
+              Math.max(
+                streetLifeSystem.getPlayerSpeedMultiplier(),
+                konbiniShopSystem.getPlayerSpeedMultiplier(),
+                homeGarageSystem.getPlayerSpeedMultiplier(),
+              ),
+            );
+            playerController.update(dt, input, tpsCamera.getYaw());
+            playerController.getPosition(playerPos);
+          }
+          focusPos.copy(playerPos);
+          const groundY = activeCw.getGroundHeightAtY(
+            playerPos.x,
+            playerPos.z,
+            playerPos.y,
+          );
+          tpsCamera.update(dt, playerPos, groundY);
+          if (playerController) {
+            const landingSpeed = playerController.consumeLandingSpeed();
+            if (landingSpeed > 0) {
+              soundManager.playLanding(landingSpeed);
+            }
+            const footSpeed = playerController.getHorizontalSpeed();
+            const isRunningNow = playerController.getLocomotionState() === 'run';
+            soundManager.updateFootsteps(
+              dt,
+              playerController.getIsGrounded(),
+              footSpeed,
+              isRunningNow,
+              false,
+              false,
+            );
+          }
+        }
+
+        // PHASE 6-BAYSIDE1 / 6-BAYSIDE2 / 6-BAYSIDE-LIFE1: 観覧車・波・湯気・船・灯台・観光客14名＆店員5名・カモメを更新
+        takeshibaArea?.updateArea(dt, false, 0, playerPos.x, playerPos.z);
+
+        const canTakeshibaFootInteract =
+          controlMode === 'foot' &&
+          playerController !== null &&
+          !isHomeUiBlocking &&
+          !streetLifeSystem.isSittingOnBench();
+
+        // 竹芝エリア全ベンチ・テラス席イス着座プロンプト更新
+        const takeshibaSeatTick = streetLifeSystem.updateTakeshiba(
+          dt,
+          controlMode === 'foot' && playerController !== null && !isHomeUiBlocking,
           playerPos.x,
           playerPos.z,
-          playerPos.y,
         );
-        tpsCamera.update(dt, playerPos, groundY);
-        if (playerController) {
-          const landingSpeed = playerController.consumeLandingSpeed();
-          if (landingSpeed > 0) {
-            soundManager.playLanding(landingSpeed);
-          }
-          const footSpeed = playerController.getHorizontalSpeed();
-          const isRunningNow = playerController.getLocomotionState() === 'run';
-          soundManager.updateFootsteps(
-            dt,
-            playerController.getIsGrounded(),
-            footSpeed,
-            isRunningNow,
-            false,
-            false,
-          );
+        if (takeshibaSeatTick.stateChanged) {
+          modeOrPromptChanged = true;
         }
-        // PHASE 6-BAYSIDE1 / 6-BAYSIDE2 / FIX-BAYSIDE-QUALITY1: 竹芝滞在時のみ観覧車・波・遊覧船・すれ違い船・灯台・観光客/店員NPC・カモメを更新
-        takeshibaArea?.updateArea(dt, false, 0, playerPos.x, playerPos.z);
-        const canTakeshibaFootInteract =
-          controlMode === 'foot' && playerController !== null && !isHomeUiBlocking;
+
+        // 竹芝エリア全 NPC（店員 5 名・観光客 14 名）近接会話検知
+        if (canTakeshibaFootInteract && takeshibaArea) {
+          takeshibaArea.findNearestTalkableNpc(
+            playerPos.x,
+            playerPos.z,
+            nearbyTakeshibaNpcScratch,
+          );
+        } else {
+          nearbyTakeshibaNpcScratch.found = false;
+          nearbyTakeshibaNpcScratch.npcId = '';
+          nearbyTakeshibaNpcScratch.distanceMeters = Infinity;
+        }
+        const curTakeshibaTalkNpcId = nearbyTakeshibaNpcScratch.found
+          ? nearbyTakeshibaNpcScratch.npcId
+          : null;
+        if (curTakeshibaTalkNpcId !== lastNearbyTalkNpcId) {
+          lastNearbyTalkNpcId = curTakeshibaTalkNpcId;
+          modeOrPromptChanged = true;
+        }
+
         if (
           baysideCruiseSystem.update(
             dt,
@@ -5234,6 +5461,7 @@ export function startGameEngine(
         emitStatus();
       } else if (outcome === 'ended') {
         pedestrianManager.endCitizenDialogue(null);
+        takeshibaArea?.endNpcDialogue(null);
         inputManager.clearAllInputs();
         soundManager.playDialogueUiSe('close');
         emitStatus();
@@ -5245,6 +5473,7 @@ export function startGameEngine(
         persistNpcRelationsIfDirty();
         if (!npcDialogueSession.isActive()) {
           pedestrianManager.endCitizenDialogue(null);
+          takeshibaArea?.endNpcDialogue(null);
           inputManager.clearAllInputs();
           soundManager.playDialogueUiSe('close');
         } else {

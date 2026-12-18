@@ -860,15 +860,23 @@ export function TouchControls({
           </button>
         )}
 
-        {/* 5-F2: 徒歩 犬なで / 自販機購入 / ベンチ座る・立つ コンテキストボタン（乗るボタンと重ならないよう段違い配置） */}
+        {/* 5-F2 / 6-BAYSIDE-LIFE1: 徒歩 犬なで / 自販機購入 / ベンチ・テラス席座る・立つ コンテキストボタン */}
         {isFootMode &&
           !playground.isPlaying &&
           !npcDialogue.active &&
+          !baysideCruise.isCruising &&
+          !baysideCruise.ticketModalOpen &&
+          !trainTransit.isInTransit &&
+          !trainTransit.ticketModalOpen &&
           streetLife.promptKind !== 'none' && (
             <button
               type="button"
               className={`street-interact-btn is-kind-${streetLife.promptKind}${
-                canEnterVehicle ? ' is-stacked-above-enter' : ''
+                canEnterVehicle ||
+                baysideCruise.nearbyKind !== 'none' ||
+                trainTransit.nearbyKind !== 'none'
+                  ? ' is-stacked-above-enter'
+                  : ''
               }`}
               onPointerDown={handleStreetInteractDown}
               aria-label={streetLife.promptLabel}
@@ -925,10 +933,14 @@ export function TouchControls({
             </button>
           )}
 
-        {/* 5-NPC3a: 一般市民NPC近接時の「話しかける」ボタン（既存アクションボタンと非重複段違い配置） */}
+        {/* 5-NPC3a / 6-BAYSIDE-LIFE1: NPC近接時の「はなす / 話しかける」ボタン（他ボタンと非重複段違い配置） */}
         {isFootMode &&
           !playground.isPlaying &&
           !npcDialogue.active &&
+          !baysideCruise.isCruising &&
+          !baysideCruise.ticketModalOpen &&
+          !trainTransit.isInTransit &&
+          !trainTransit.ticketModalOpen &&
           npcDialogue.canTalk && (
             <button
               type="button"
@@ -941,12 +953,16 @@ export function TouchControls({
                   (homeGarage.promptKind !== 'none' &&
                   homeGarage.promptKind !== 'garage_store'
                     ? 1
-                    : 0) >=
+                    : 0) +
+                  (baysideCruise.nearbyKind !== 'none' ? 1 : 0) +
+                  (trainTransit.nearbyKind !== 'none' ? 1 : 0) >=
                 2
                   ? ' is-stacked-2'
                   : canEnterVehicle ||
                       streetLife.promptKind !== 'none' ||
                       playground.promptKind !== null ||
+                      baysideCruise.nearbyKind !== 'none' ||
+                      trainTransit.nearbyKind !== 'none' ||
                       (homeGarage.promptKind !== 'none' &&
                         homeGarage.promptKind !== 'garage_store')
                     ? ' is-stacked-1'
@@ -959,7 +975,9 @@ export function TouchControls({
                 {npcDialogue.nearbyNpcKind === 'important' &&
                 npcDialogue.nearbySpeakerName
                   ? `💬 ${npcDialogue.nearbySpeakerName}に話しかける`
-                  : '💬 話しかける'}
+                  : trainTransit.activeArea === 'takeshiba'
+                    ? '💬 はなす'
+                    : '💬 話しかける'}
               </span>
               <span className="street-interact-sub">
                 {npcDialogue.nearbySpeakerName
