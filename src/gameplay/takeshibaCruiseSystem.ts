@@ -183,13 +183,13 @@ const WILDLIFE_ANNOUNCEMENTS: readonly CruiseAnnouncementBand[] = [
     start01: 0.16,
     end01: 0.45,
     main: '🐬 イルカの むれが きたよ！',
-    sub: 'ふねの よこで ジャンプ！ しゃしんを とって はっけんしよう！',
+    sub: 'ふねの さゆう で ジャンプ！ しゃしんを とって はっけんしよう！',
   },
   {
     start01: 0.49,
     end01: 0.83,
     main: '🐳 おおきな クジラだ！！',
-    sub: 'だいジャンプ と しおふき！ しゃしんを とって ボーナスを もらおう！',
+    sub: 'しょうめん おきあい に だいジャンプ と しおふき！ しゃしんを とろう！',
   },
   {
     start01: 0.86,
@@ -216,7 +216,7 @@ const NIGHT_FIREWORKS_ANNOUNCEMENTS: readonly CruiseAnnouncementBand[] = [
     start01: 0.36,
     end01: 0.86,
     main: '🎆 おおぞらに うちあげはなび だ！！',
-    sub: 'いろとりどりの はなび！ きねんしゃしん を とろう！',
+    sub: 'しょうめん よぞら に いろとりどりの はなび！ きねんしゃしん を とろう！',
   },
   {
     start01: 0.88,
@@ -597,7 +597,7 @@ export class TakeshibaCruiseSystem {
     this.progress01 = 0;
     this.cameraMode = 'deck';
     this.lookYawOffset = 0;
-    this.lookPitchOffset = -0.04;
+    this.lookPitchOffset = 0.04;
     this.overviewDist = 23.0;
 
     this.activeEventWindow = 'none';
@@ -673,7 +673,7 @@ export class TakeshibaCruiseSystem {
   public toggleCameraMode(): BaysideCruiseCameraMode {
     this.cameraMode = this.cameraMode === 'deck' ? 'overview' : 'deck';
     this.lookYawOffset = 0;
-    this.lookPitchOffset = this.cameraMode === 'deck' ? -0.04 : 0.0;
+    this.lookPitchOffset = this.cameraMode === 'deck' ? 0.04 : 0.0;
     return this.cameraMode;
   }
 
@@ -685,15 +685,15 @@ export class TakeshibaCruiseSystem {
     if (this.cameraMode === 'deck') {
       this.lookYawOffset = Math.max(-2.7, Math.min(2.7, this.lookYawOffset));
       this.lookPitchOffset = Math.max(
-        -0.42,
-        Math.min(0.62, this.lookPitchOffset - deltaY * pitchSens),
+        -0.45,
+        Math.min(0.78, this.lookPitchOffset - deltaY * pitchSens),
       );
     } else {
       while (this.lookYawOffset > Math.PI) this.lookYawOffset -= Math.PI * 2;
       while (this.lookYawOffset < -Math.PI) this.lookYawOffset += Math.PI * 2;
       this.lookPitchOffset = Math.max(
-        -0.2,
-        Math.min(0.42, this.lookPitchOffset + deltaY * pitchSens),
+        -0.65,
+        Math.min(0.5, this.lookPitchOffset + deltaY * pitchSens),
       );
     }
   }

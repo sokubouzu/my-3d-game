@@ -43,6 +43,8 @@ const PASSING_BOAT_TARGET_LENGTH_M =
 const WAKE_TOTAL_PARTICLES = 148;
 const WAKE_HERO_SLOTS = 120;
 const WAKE_LIFETIME_SEC = 2.85;
+const WAKE_RIBBON_SEGMENTS = 22;
+const WAKE_RIBBON_SAMPLE_DIST_M = 1.65;
 
 const _boxScratch = new THREE.Box3();
 const _sizeScratch = new THREE.Vector3();
@@ -344,19 +346,40 @@ function createFallbackCruiseShip(
 }
 
 function createWakeFoamTexture(): THREE.CanvasTexture {
-  const size = 64;
+  const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const h = size * 0.5;
-    const grad = ctx.createRadialGradient(h, h, 2, h, h, h - 1);
-    grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.92)');
-    grad.addColorStop(0.45, 'rgba(224, 245, 255, 0.58)');
-    grad.addColorStop(1.0, 'rgba(186, 230, 253, 0.0)');
+    const grad = ctx.createRadialGradient(h, h, 2, h, h, h - 2);
+    grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.9)');
+    grad.addColorStop(0.38, 'rgba(238, 249, 255, 0.58)');
+    grad.addColorStop(0.72, 'rgba(212, 238, 252, 0.18)');
+    grad.addColorStop(1.0, 'rgba(200, 232, 250, 0.0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
+
+    let seed = 8821;
+    const rand = (): number => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let i = 0; i < 6; i += 1) {
+      const ang = (i / 6) * Math.PI * 2 + rand() * 0.5;
+      const dist = 10 + rand() * 18;
+      const cx = h + Math.cos(ang) * dist;
+      const cy = h + Math.sin(ang) * dist;
+      const r = 14 + rand() * 14;
+      const p = ctx.createRadialGradient(cx, cy, 1, cx, cy, r);
+      p.addColorStop(0.0, 'rgba(255, 255, 255, 0.42)');
+      p.addColorStop(1.0, 'rgba(220, 244, 255, 0.0)');
+      ctx.fillStyle = p;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -364,6 +387,149 @@ function createWakeFoamTexture(): THREE.CanvasTexture {
   tex.minFilter = THREE.LinearFilter;
   tex.magFilter = THREE.LinearFilter;
   return tex;
+}
+
+/**
+ * 船尾から後方へ V 字に広がる柔らかい航跡泡テクスチャ（256x256）。
+ * 左右縁と前後端のアルファを 0 へ落とし、硬い長方形の板に見えない有機的な波跡にする。
+ */
+function createWakeRibbonTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    const hash = (x: number, y: number): number => {
+      const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+      return n - Math.floor(n);
+    };
+    const vnoise = (x: number, y: number): number => {
+      const ix = Math.floor(x);
+      const iy = Math.floor(y);
+      const fx = x - ix;
+      const fy = y - iy;
+      const ux = fx * fx * (3 - 2 * fx);
+      const uy = fy * fy * (3 - 2 * fy);
+      const a = hash(ix, iy);
+      const b = hash(ix + 1, iy);
+      const c = hash(ix, iy + 1);
+      const d = hash(ix + 1, iy + 1);
+      return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+    };
+    const smoothstep = (e0: number, e1: number, x: number): number => {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+
+    for (let py = 0; py < size; py += 1) {
+      // v=0: 船尾直後、v=1: 後方終端
+      const v = py / (size - 1);
+      const frontFade = smoothstep(0.0, 0.09, v);
+      const backFade = 1 - smoothstep(0.28, 1.0, v);
+      const longEnv = frontFade * backFade;
+
+      // V 字クレスト位置（船尾で ±0.16、後端で ±0.42）
+      const armPos = 0.16 + v * 0.25;
+      const armWidth = 0.08 + v * 0.08;
+
+      for (let px = 0; px < size; px += 1) {
+        const u = px / (size - 1);
+        const ax = Math.abs(u - 0.5);
+
+        const n1 = vnoise(u * 16.0, v * 10.0);
+        const n2 = vnoise(u * 34.0 + 7.3, v * 22.0 + 3.1);
+        const streaks = 0.5 + 0.5 * Math.sin(ax * 48.0 - v * 22.0 + n1 * 4.5);
+        const foamBreakup = 0.45 + 0.35 * n1 + 0.2 * n2;
+
+        // 左右 V 字白波クレスト
+        const armDist = Math.abs(ax - armPos);
+        const armAlpha = Math.exp(-(armDist * armDist) / (armWidth * armWidth));
+
+        // 中央のプロペラ後流（少し柔らかくかすれる）
+        const coreWidth = 0.12 + v * 0.16;
+        const coreAlpha = Math.exp(-(ax * ax) / (coreWidth * coreWidth)) * 0.58;
+
+        // 左右マージン完全フェード
+        const edgeFade = 1 - smoothstep(0.38, 0.5, ax);
+
+        const rawAlpha =
+          (armAlpha * (0.72 + 0.28 * streaks) + coreAlpha * foamBreakup) *
+          longEnv *
+          edgeFade *
+          (0.68 + 0.32 * n2);
+        const alphaByte = Math.max(0, Math.min(255, Math.round(rawAlpha * 235)));
+        const idx = (py * size + px) * 4;
+        data[idx] = 246;
+        data[idx + 1] = 252;
+        data[idx + 2] = 255;
+        data[idx + 3] = alphaByte;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+const WAKE_BILLBOARD_VERTEX_SHADER = /* glsl */ `
+  attribute vec3 aCenter;
+  attribute vec4 aColor;
+  attribute vec2 aSize;
+
+  varying vec2 vUv;
+  varying vec4 vColor;
+
+  void main() {
+    vUv = uv;
+    vColor = aColor;
+    if (aColor.a <= 0.004 || aSize.x <= 0.001) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+    vec3 worldPos = vec3(
+      aCenter.x + position.x * aSize.x,
+      aCenter.y,
+      aCenter.z + position.y * aSize.y
+    );
+    gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+  }
+`;
+
+const WAKE_BILLBOARD_FRAGMENT_SHADER = /* glsl */ `
+  uniform sampler2D uMap;
+  varying vec2 vUv;
+  varying vec4 vColor;
+
+  void main() {
+    vec4 tex = texture2D(uMap, vUv);
+    float a = tex.a * vColor.a;
+    if (a <= 0.004) discard;
+    gl_FragColor = vec4(vColor.rgb * tex.rgb, a);
+  }
+`;
+
+function createWakeQuadGeometry(): THREE.InstancedBufferGeometry {
+  const geo = new THREE.InstancedBufferGeometry();
+  const positions = new Float32Array([
+    -0.5, -0.5, 0,
+    0.5, -0.5, 0,
+    0.5, 0.5, 0,
+    -0.5, 0.5, 0,
+  ]);
+  const uvs = new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]);
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex([0, 1, 2, 0, 2, 3]);
+  return geo;
 }
 
 /**
@@ -490,44 +656,141 @@ export function createTakeshibaCruiseBoats(
   passingBoatRoot.add(passingLanternMesh);
 
   // =========================================================================
-  // 3. 軽量 白波（航跡）パーティクル（1 DC THREE.Points・毎フレーム新規確保ゼロ）
+  // 3. リアル白波航跡：曲線 V 字泡リボン (1 DC) ＋ 拡散ソフト泡ビルボード (1 DC)
   // =========================================================================
-  const wakeTex = createWakeFoamTexture();
-  ownedTexs.push(wakeTex);
-  const wakePositions = new Float32Array(WAKE_TOTAL_PARTICLES * 3);
-  const wakeColors = new Float32Array(WAKE_TOTAL_PARTICLES * 3);
-  const wakeVelX = new Float32Array(WAKE_TOTAL_PARTICLES);
-  const wakeVelZ = new Float32Array(WAKE_TOTAL_PARTICLES);
-  const wakeAge = new Float32Array(WAKE_TOTAL_PARTICLES);
-  for (let i = 0; i < WAKE_TOTAL_PARTICLES; i += 1) {
-    wakeAge[i] = WAKE_LIFETIME_SEC + 1;
-    wakePositions[i * 3 + 1] = TAKESHIBA_WATER_Y - 10;
+  const wakeRibbonTex = createWakeRibbonTexture();
+  ownedTexs.push(wakeRibbonTex);
+
+  const wakeRibbonVertCount = WAKE_RIBBON_SEGMENTS * 2;
+  const wakeRibbonPosArr = new Float32Array(wakeRibbonVertCount * 3);
+  const wakeRibbonUvArr = new Float32Array(wakeRibbonVertCount * 2);
+  const wakeRibbonIndices: number[] = [];
+  for (let i = 0; i < WAKE_RIBBON_SEGMENTS; i += 1) {
+    const v = i / (WAKE_RIBBON_SEGMENTS - 1);
+    wakeRibbonUvArr[i * 4] = 0;
+    wakeRibbonUvArr[i * 4 + 1] = v;
+    wakeRibbonUvArr[i * 4 + 2] = 1;
+    wakeRibbonUvArr[i * 4 + 3] = v;
+    if (i < WAKE_RIBBON_SEGMENTS - 1) {
+      const a = i * 2;
+      const b = a + 1;
+      const c = a + 2;
+      const d = a + 3;
+      wakeRibbonIndices.push(a, c, b, b, c, d);
+    }
   }
+  const wakeRibbonGeo = new THREE.BufferGeometry();
+  const wakeRibbonPosAttr = new THREE.BufferAttribute(wakeRibbonPosArr, 3);
+  wakeRibbonPosAttr.setUsage(THREE.DynamicDrawUsage);
+  wakeRibbonGeo.setAttribute('position', wakeRibbonPosAttr);
+  wakeRibbonGeo.setAttribute('uv', new THREE.BufferAttribute(wakeRibbonUvArr, 2));
+  wakeRibbonGeo.setIndex(wakeRibbonIndices);
+  ownedGeos.push(wakeRibbonGeo);
 
-  const wakeGeo = new THREE.BufferGeometry();
-  const wakePosAttr = new THREE.BufferAttribute(wakePositions, 3);
-  wakePosAttr.setUsage(THREE.DynamicDrawUsage);
-  const wakeColAttr = new THREE.BufferAttribute(wakeColors, 3);
-  wakeColAttr.setUsage(THREE.DynamicDrawUsage);
-  wakeGeo.setAttribute('position', wakePosAttr);
-  wakeGeo.setAttribute('color', wakeColAttr);
-  ownedGeos.push(wakeGeo);
-
-  const wakeMat = new THREE.PointsMaterial({
-    map: wakeTex,
-    size: 2.35,
-    sizeAttenuation: true,
-    vertexColors: true,
+  const wakeRibbonMat = new THREE.MeshBasicMaterial({
+    map: wakeRibbonTex,
+    color: new THREE.Color(0xf2faff),
     transparent: true,
     opacity: 0.72,
     depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    side: THREE.DoubleSide,
+  });
+  ownedMats.push(wakeRibbonMat);
+
+  const wakeRibbonMesh = new THREE.Mesh(wakeRibbonGeo, wakeRibbonMat);
+  wakeRibbonMesh.name = 'TakeshibaShipWakeRibbon';
+  wakeRibbonMesh.frustumCulled = false;
+  wakeRibbonMesh.renderOrder = 8;
+  wakeRibbonMesh.visible = false;
+  group.add(wakeRibbonMesh);
+
+  const wakeTrailX = new Float32Array(WAKE_RIBBON_SEGMENTS);
+  const wakeTrailZ = new Float32Array(WAKE_RIBBON_SEGMENTS);
+  const wakeTrailRx = new Float32Array(WAKE_RIBBON_SEGMENTS);
+  const wakeTrailRz = new Float32Array(WAKE_RIBBON_SEGMENTS);
+  let wakeTrailCount = 0;
+  let wakeTrailLastX = dockX;
+  let wakeTrailLastZ = dockZ;
+
+  const clearWakeRibbon = (): void => {
+    wakeTrailCount = 0;
+    wakeRibbonMesh.visible = false;
+  };
+
+  const pushWakeTrailSample = (
+    sx: number,
+    sz: number,
+    rx: number,
+    rz: number,
+  ): void => {
+    for (let i = WAKE_RIBBON_SEGMENTS - 1; i > 0; i -= 1) {
+      wakeTrailX[i] = wakeTrailX[i - 1];
+      wakeTrailZ[i] = wakeTrailZ[i - 1];
+      wakeTrailRx[i] = wakeTrailRx[i - 1];
+      wakeTrailRz[i] = wakeTrailRz[i - 1];
+    }
+    wakeTrailX[0] = sx;
+    wakeTrailZ[0] = sz;
+    wakeTrailRx[0] = rx;
+    wakeTrailRz[0] = rz;
+    if (wakeTrailCount < WAKE_RIBBON_SEGMENTS) {
+      wakeTrailCount += 1;
+    }
+    wakeTrailLastX = sx;
+    wakeTrailLastZ = sz;
+  };
+
+  const wakeTex = createWakeFoamTexture();
+  ownedTexs.push(wakeTex);
+  const wakeCenterArr = new Float32Array(WAKE_TOTAL_PARTICLES * 3);
+  const wakeColorArr = new Float32Array(WAKE_TOTAL_PARTICLES * 4);
+  const wakeSizeArr = new Float32Array(WAKE_TOTAL_PARTICLES * 2);
+  const wakeVelX = new Float32Array(WAKE_TOTAL_PARTICLES);
+  const wakeVelZ = new Float32Array(WAKE_TOTAL_PARTICLES);
+  const wakeAge = new Float32Array(WAKE_TOTAL_PARTICLES);
+  const wakeStartSize = new Float32Array(WAKE_TOTAL_PARTICLES);
+  const wakeEndSize = new Float32Array(WAKE_TOTAL_PARTICLES);
+  for (let i = 0; i < WAKE_TOTAL_PARTICLES; i += 1) {
+    wakeAge[i] = WAKE_LIFETIME_SEC + 1;
+    wakeColorArr[i * 4 + 3] = 0;
+  }
+
+  const wakeGeo = createWakeQuadGeometry();
+  const wakeCenterAttr = new THREE.InstancedBufferAttribute(wakeCenterArr, 3);
+  wakeCenterAttr.setUsage(THREE.DynamicDrawUsage);
+  const wakeColorAttr = new THREE.InstancedBufferAttribute(wakeColorArr, 4);
+  wakeColorAttr.setUsage(THREE.DynamicDrawUsage);
+  const wakeSizeAttr = new THREE.InstancedBufferAttribute(wakeSizeArr, 2);
+  wakeSizeAttr.setUsage(THREE.DynamicDrawUsage);
+  wakeGeo.setAttribute('aCenter', wakeCenterAttr);
+  wakeGeo.setAttribute('aColor', wakeColorAttr);
+  wakeGeo.setAttribute('aSize', wakeSizeAttr);
+  wakeGeo.instanceCount = WAKE_TOTAL_PARTICLES;
+  ownedGeos.push(wakeGeo);
+
+  const wakeMat = new THREE.ShaderMaterial({
+    uniforms: { uMap: { value: wakeTex } },
+    vertexShader: WAKE_BILLBOARD_VERTEX_SHADER,
+    fragmentShader: WAKE_BILLBOARD_FRAGMENT_SHADER,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+    side: THREE.DoubleSide,
+    fog: false,
   });
   ownedMats.push(wakeMat);
 
-  const wakePoints = new THREE.Points(wakeGeo, wakeMat);
-  wakePoints.name = 'TakeshibaShipWakeParticles';
-  wakePoints.frustumCulled = false;
-  group.add(wakePoints);
+  const wakeMesh = new THREE.Mesh(wakeGeo, wakeMat);
+  wakeMesh.name = 'TakeshibaShipWakeBillboards';
+  wakeMesh.frustumCulled = false;
+  wakeMesh.renderOrder = 9;
+  wakeMesh.visible = false;
+  group.add(wakeMesh);
 
   let heroWakeCursor = 0;
   let heroWakeAccum = 0;
@@ -540,16 +803,23 @@ export function createTakeshibaCruiseBoats(
     wz: number,
     vx: number,
     vz: number,
+    startSize = 1.25,
+    endSize = 3.5,
   ): void => {
-    wakePositions[slot * 3] = wx;
-    wakePositions[slot * 3 + 1] = TAKESHIBA_WATER_Y + 0.08;
-    wakePositions[slot * 3 + 2] = wz;
+    wakeCenterArr[slot * 3] = wx;
+    wakeCenterArr[slot * 3 + 1] = TAKESHIBA_WATER_Y + 0.11;
+    wakeCenterArr[slot * 3 + 2] = wz;
     wakeVelX[slot] = vx;
     wakeVelZ[slot] = vz;
     wakeAge[slot] = 0;
-    wakeColors[slot * 3] = 0.94;
-    wakeColors[slot * 3 + 1] = 0.98;
-    wakeColors[slot * 3 + 2] = 1.0;
+    wakeStartSize[slot] = startSize;
+    wakeEndSize[slot] = endSize;
+    wakeSizeArr[slot * 2] = startSize;
+    wakeSizeArr[slot * 2 + 1] = startSize;
+    wakeColorArr[slot * 4] = 0.94;
+    wakeColorArr[slot * 4 + 1] = 0.98;
+    wakeColorArr[slot * 4 + 2] = 1.0;
+    wakeColorArr[slot * 4 + 3] = 0.56;
   };
 
   // =========================================================================
@@ -727,12 +997,12 @@ export function createTakeshibaCruiseBoats(
     currentHeroRoll = 0;
     heroShipRoot.position.set(dockX, TAKESHIBA_WATER_Y, dockZ);
     heroShipRoot.rotation.set(0, dockYaw, 0);
-    // ヒーロー船の航跡を静かにクリア
+    clearWakeRibbon();
     for (let i = 0; i < WAKE_HERO_SLOTS; i += 1) {
       wakeAge[i] = WAKE_LIFETIME_SEC + 1;
-      wakePositions[i * 3 + 1] = TAKESHIBA_WATER_Y - 10;
+      wakeColorArr[i * 4 + 3] = 0;
     }
-    wakePosAttr.needsUpdate = true;
+    wakeColorAttr.needsUpdate = true;
   };
 
   let currentCruiseSpeed01 = 0;
@@ -747,7 +1017,7 @@ export function createTakeshibaCruiseBoats(
     elapsedSec += safeDt;
     const waveTime = oceanTimeSec !== undefined ? oceanTimeSec : elapsedSec;
 
-    // 1. 主役 観光海賊船の移動・波リズム連動ピッチ＆ロール揺れ・船首波＆船尾航跡生成
+    // 1. 主役 観光海賊船の移動・波リズム連動ピッチ＆ロール揺れ・V字航跡リボン＆泡生成
     if (isCruising) {
       const u = easeCruiseProgress(cruiseProgress01);
       const uNext = (u + 0.008) % 1;
@@ -770,7 +1040,6 @@ export function createTakeshibaCruiseBoats(
 
       const sinY = Math.sin(currentHeroYaw);
       const cosY = Math.cos(currentHeroYaw);
-      // 船首・船尾・右舷・左舷の4点で実海面波高をサンプリングし、優しいピッチ/ロール揺れを算出
       const hCenter = sampleTakeshibaOceanWaveOffset(
         _curvePosA.x,
         _curvePosA.z,
@@ -797,7 +1066,6 @@ export function createTakeshibaCruiseBoats(
         waveTime,
       );
 
-      // 3D酔い防止のためピッチ ±0.028 rad・ロール ±0.042 rad に控えめ制限し、着岸時は静かに水平へ収束
       const rockScale = 0.42 + 0.58 * currentCruiseSpeed01;
       const rawPitch = Math.max(-0.028, Math.min(0.028, -(hBow - hStern) * 0.095));
       const turnBank = Math.max(-0.032, Math.min(0.032, -yawDiff * 0.24));
@@ -817,29 +1085,93 @@ export function createTakeshibaCruiseBoats(
       );
       heroShipRoot.rotation.set(currentHeroPitch, currentHeroYaw, currentHeroRoll);
 
-      // 航行中の船首波（V字白波）＆船尾の泡航跡を速度連動で発生
+      // 船尾航跡リボンの履歴更新
+      const sternCenterX = _curvePosA.x - sinY * 7.8;
+      const sternCenterZ = _curvePosA.z - cosY * 7.8;
+      if (wakeTrailCount === 0) {
+        for (let s = WAKE_RIBBON_SEGMENTS - 1; s >= 0; s -= 1) {
+          pushWakeTrailSample(
+            sternCenterX - sinY * s * 0.35,
+            sternCenterZ - cosY * s * 0.35,
+            cosY,
+            -sinY,
+          );
+        }
+      } else {
+        const dTail = Math.hypot(
+          sternCenterX - wakeTrailLastX,
+          sternCenterZ - wakeTrailLastZ,
+        );
+        if (dTail >= WAKE_RIBBON_SAMPLE_DIST_M) {
+          pushWakeTrailSample(sternCenterX, sternCenterZ, cosY, -sinY);
+        } else {
+          // 先頭サンプルだけ滑らかに船尾へ追従させる
+          wakeTrailX[0] = sternCenterX;
+          wakeTrailZ[0] = sternCenterZ;
+          wakeTrailRx[0] = cosY;
+          wakeTrailRz[0] = -sinY;
+        }
+      }
+
+      if (wakeTrailCount >= 2) {
+        wakeRibbonMesh.visible = true;
+        for (let i = 0; i < WAKE_RIBBON_SEGMENTS; i += 1) {
+          const sampleIdx = Math.min(i, wakeTrailCount - 1);
+          const v = i / (WAKE_RIBBON_SEGMENTS - 1);
+          // 船尾で半幅 2.6m、後端で 11.5m へ自然に広がる V 字ウェイク
+          const halfW = 2.6 + Math.pow(v, 0.85) * 8.9;
+          const cx = wakeTrailX[sampleIdx];
+          const cz = wakeTrailZ[sampleIdx];
+          const rx = wakeTrailRx[sampleIdx];
+          const rz = wakeTrailRz[sampleIdx];
+          const lx = cx - rx * halfW;
+          const lz = cz - rz * halfW;
+          const px = cx + rx * halfW;
+          const pz = cz + rz * halfW;
+          const ly =
+            TAKESHIBA_WATER_Y +
+            sampleTakeshibaOceanWaveOffset(lx, lz, waveTime) +
+            0.09;
+          const ry =
+            TAKESHIBA_WATER_Y +
+            sampleTakeshibaOceanWaveOffset(px, pz, waveTime) +
+            0.09;
+          const base = i * 6;
+          wakeRibbonPosArr[base] = lx;
+          wakeRibbonPosArr[base + 1] = ly;
+          wakeRibbonPosArr[base + 2] = lz;
+          wakeRibbonPosArr[base + 3] = px;
+          wakeRibbonPosArr[base + 4] = ry;
+          wakeRibbonPosArr[base + 5] = pz;
+        }
+        wakeRibbonPosAttr.needsUpdate = true;
+        wakeRibbonMat.opacity =
+          (0.36 + 0.38 * currentCruiseSpeed01) * (1 - currentNightFactor * 0.28);
+      }
+
+      // 航行中の船首波＆船尾拡散ソフト泡ビルボードを速度連動で発生
       heroWakeAccum += safeDt * (0.45 + currentCruiseSpeed01 * 0.85);
-      if (heroWakeAccum >= 0.048) {
+      if (heroWakeAccum >= 0.056) {
         heroWakeAccum = 0;
         const sideSign = heroWakeCursor % 2 === 0 ? 1 : -1;
-        // 船尾泡ウェイク
         const sternDist = 8.4 + (heroWakeCursor % 3) * 0.55;
-        const sternSide = sideSign * (1.45 + ((heroWakeCursor >> 1) % 3) * 0.52);
+        const sternSide = sideSign * (1.55 + ((heroWakeCursor >> 1) % 3) * 0.52);
         _sternWorld.set(
           _curvePosA.x - sinY * sternDist + cosY * sternSide,
-          TAKESHIBA_WATER_Y + 0.09,
+          TAKESHIBA_WATER_Y + 0.11,
           _curvePosA.z - cosY * sternDist - sinY * sternSide,
         );
         spawnWakeParticle(
           heroWakeCursor,
           _sternWorld.x,
           _sternWorld.z,
-          cosY * sideSign * (0.95 * currentCruiseSpeed01) - sinY * 0.45,
-          -sinY * sideSign * (0.95 * currentCruiseSpeed01) - cosY * 0.45,
+          cosY * sideSign * (0.95 * currentCruiseSpeed01) - sinY * 0.42,
+          -sinY * sideSign * (0.95 * currentCruiseSpeed01) - cosY * 0.42,
+          1.35,
+          3.8,
         );
         heroWakeCursor = (heroWakeCursor + 1) % WAKE_HERO_SLOTS;
 
-        // 船首波（左右の船首ショルダーから外側後方へ開く V 字白波）
         if (currentCruiseSpeed01 > 0.32) {
           const bowDist = 7.4;
           const bowSide = sideSign * 2.15;
@@ -847,15 +1179,17 @@ export function createTakeshibaCruiseBoats(
             heroWakeCursor,
             _curvePosA.x + sinY * bowDist + cosY * bowSide,
             _curvePosA.z + cosY * bowDist - sinY * bowSide,
-            cosY * sideSign * (1.55 * currentCruiseSpeed01) - sinY * 0.7,
-            -sinY * sideSign * (1.55 * currentCruiseSpeed01) - cosY * 0.7,
+            cosY * sideSign * (1.55 * currentCruiseSpeed01) - sinY * 0.65,
+            -sinY * sideSign * (1.55 * currentCruiseSpeed01) - cosY * 0.65,
+            1.1,
+            3.2,
           );
           heroWakeCursor = (heroWakeCursor + 1) % WAKE_HERO_SLOTS;
         }
       }
     } else {
-      // 桟橋係留中は水平へ穏やかに収束しつつ海面の静かな上下のみ反映
       currentCruiseSpeed01 = 0;
+      clearWakeRibbon();
       const hDock = sampleTakeshibaOceanWaveOffset(dockX, dockZ, waveTime);
       const damp = Math.min(1, safeDt * 3.5);
       currentHeroYaw = dockYaw;
@@ -872,37 +1206,49 @@ export function createTakeshibaCruiseBoats(
     // 2. 沖合すれ違いタグボート更新
     updatePassingBoat(safeDt);
 
-    // 3. 白波パーティクル寿命・広がり・減衰更新（ゼロアロケーション）
+    // 3. 拡散ソフト泡ビルボード寿命・拡大・減衰更新（ゼロアロケーション・真アルファ減衰）
     let anyActive = false;
-    const nightTint = 1 - currentNightFactor * 0.34;
+    const foamR = 0.95 - currentNightFactor * 0.33;
+    const foamG = 0.99 - currentNightFactor * 0.25;
+    const foamB = 1.0 - currentNightFactor * 0.1;
     for (let i = 0; i < WAKE_TOTAL_PARTICLES; i += 1) {
       if (wakeAge[i] > WAKE_LIFETIME_SEC) continue;
       wakeAge[i] += safeDt;
       if (wakeAge[i] > WAKE_LIFETIME_SEC) {
-        wakePositions[i * 3 + 1] = TAKESHIBA_WATER_Y - 10;
+        wakeColorArr[i * 4 + 3] = 0;
         continue;
       }
       anyActive = true;
-      const life01 = 1 - wakeAge[i] / WAKE_LIFETIME_SEC;
-      wakePositions[i * 3] += wakeVelX[i] * safeDt;
-      wakePositions[i * 3 + 2] += wakeVelZ[i] * safeDt;
+      const t = wakeAge[i] / WAKE_LIFETIME_SEC;
+      const life01 = 1 - t;
+      wakeCenterArr[i * 3] += wakeVelX[i] * safeDt;
+      wakeCenterArr[i * 3 + 2] += wakeVelZ[i] * safeDt;
       wakeVelX[i] *= 0.985;
       wakeVelZ[i] *= 0.985;
-      const fade = life01 * life01 * nightTint;
-      wakeColors[i * 3] = 0.88 * fade;
-      wakeColors[i * 3 + 1] = 0.96 * fade;
-      wakeColors[i * 3 + 2] = 1.0 * fade;
+      const sz = wakeStartSize[i] + (wakeEndSize[i] - wakeStartSize[i]) * t;
+      wakeSizeArr[i * 2] = sz;
+      wakeSizeArr[i * 2 + 1] = sz;
+      wakeColorArr[i * 4] = foamR;
+      wakeColorArr[i * 4 + 1] = foamG;
+      wakeColorArr[i * 4 + 2] = foamB;
+      wakeColorArr[i * 4 + 3] = life01 * life01 * (0.56 - currentNightFactor * 0.18);
     }
-    wakePoints.visible = anyActive;
+    wakeMesh.visible = anyActive;
     if (anyActive) {
-      wakePosAttr.needsUpdate = true;
-      wakeColAttr.needsUpdate = true;
+      wakeCenterAttr.needsUpdate = true;
+      wakeColorAttr.needsUpdate = true;
+      wakeSizeAttr.needsUpdate = true;
     }
   };
 
   const setNightFactor = (factor: number): void => {
     currentNightFactor = Math.max(0, Math.min(1, factor));
-    // 夕方〜夜間にデッキランタンを暖かく点灯
+    // 昼の白泡〜夜の月光淡ブルー泡へ自然に調和（硬い白板・黒潰れ双方を防止）
+    wakeRibbonMat.color.setRGB(
+      0.95 - currentNightFactor * 0.33,
+      0.99 - currentNightFactor * 0.25,
+      1.0 - currentNightFactor * 0.1,
+    );
     const glow = Math.max(0, (currentNightFactor - 0.12) / 0.88);
     if (glow > 0.01) {
       lanternBulbMat.emissive.copy(_warmLanternColor);
@@ -932,11 +1278,11 @@ export function createTakeshibaCruiseBoats(
   ): void => {
     heroShipRoot.updateMatrixWorld(true);
     if (mode === 'deck') {
-      // ① デッキ目線：帆と干渉しない船首右舷展望デッキ上（local (+2.1, 3.65, +6.3)）から周囲360°を見渡す
+      // ① デッキ目線：帆と干渉しない船首右舷展望デッキ上（local (+2.1, 3.65, +6.3)）から周囲360°を見渡す（最大見上げ +44.7°）
       _localCamPos.set(2.1, 3.65, 6.3);
       outPos.copy(_localCamPos).applyMatrix4(heroShipRoot.matrixWorld);
 
-      const clampedPitch = Math.max(-0.42, Math.min(0.62, lookPitchOffset));
+      const clampedPitch = Math.max(-0.45, Math.min(0.78, lookPitchOffset));
       const worldYaw = currentHeroYaw + lookYawOffset;
       const cosP = Math.cos(clampedPitch);
       _worldCamDir.set(
@@ -948,13 +1294,14 @@ export function createTakeshibaCruiseBoats(
       return;
     }
 
-    // ② ふね全体ビュー：海賊船が東京湾を進む姿を追う三人称オービットビュー
+    // ② ふね全体ビュー：海賊船と上空の花火・クジラを一望できる低め英雄アングル（見上げ最大 +41°）
     _worldShipCenter
       .set(0, 3.6, 0.4)
       .applyMatrix4(heroShipRoot.matrixWorld);
     const clampedDist = Math.max(15.0, Math.min(34.0, overviewDist));
     const orbitYaw = currentHeroYaw + Math.PI + 0.36 + lookYawOffset;
-    const orbitPitch = Math.max(0.14, Math.min(0.76, 0.34 + lookPitchOffset));
+    const clampedLookPitch = Math.max(-0.65, Math.min(0.5, lookPitchOffset));
+    const orbitPitch = Math.max(0.06, Math.min(0.7, 0.2 + clampedLookPitch));
     const horizDist = Math.cos(orbitPitch) * clampedDist;
     outPos.set(
       _worldShipCenter.x + Math.sin(orbitYaw) * horizDist,
@@ -964,7 +1311,12 @@ export function createTakeshibaCruiseBoats(
       ),
       _worldShipCenter.z + Math.cos(orbitYaw) * horizDist,
     );
-    outLookAt.copy(_worldShipCenter);
+    let lookAtY = _worldShipCenter.y + 3.0;
+    if (clampedLookPitch < -0.14) {
+      const extraUpRad = Math.min(0.72, (-0.14 - clampedLookPitch) * 1.38);
+      lookAtY += Math.tan(extraUpRad) * clampedDist;
+    }
+    outLookAt.set(_worldShipCenter.x, lookAtY, _worldShipCenter.z);
   };
 
   setNightFactor(0);
