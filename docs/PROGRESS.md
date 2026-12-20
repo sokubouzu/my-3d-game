@@ -1,13 +1,42 @@
 # 開発進捗記録（PROGRESS.md）
 
 ### 現在のステータス
-- **完了済み作業ID**: `0-C` 〜 `FIX-OCEAN1-POLISH2` に加え、**`PHASE 6-ISLAND1a`（3つ目の独立エリア「しおかぜじま（潮風島）」リアルGLB＋512px PBR構築・竹芝⇄島往復航路・無料帰還救済・全体マップ3タブ＆ミニマップ対応・`BUILD: PHASE 6-ISLAND1a` 更新）**
+- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND1a` に加え、**`FIX-ISLAND1a`（しおかぜじまの浮き岩／浮遊アーチ岩廃止・全岩9点接地埋め込み、岩／木箱／樽／擁壁／看板／街灯の全コライダー登録、桟橋Zファイティング解消、1024×512観光マップ看板刷新、竹芝会話回帰点検＆島NPC6名会話接続、`BUILD: FIX-ISLAND1a` 更新）**
 - **次回作業ID**: 実機検証（iPad Air 第5世代 / M1）・次フェーズ（`PHASE 6-ISLAND1b` / `2`）
-- **関連コミットID**: `PHASE 6-ISLAND1a`（本ブランチ `feat/island-1a` 参照）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
+- **関連コミットID**: `FIX-ISLAND1a`（本ブランチ `fix/island-1a-polish` 参照）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
 
 ---
 
 ## 作業履歴
+
+### 作業ID: FIX-ISLAND1a（しおかぜじま 浮き岩・全コライダー・桟橋チラつき・観光マップ看板・NPC会話接続修正）
+- **新規ファイル**: `src/data/islandDialogues.ts`
+- **変更ファイル**: `src/world/islandAreaConfig.ts`、`src/world/islandGlbAssets.ts`、`src/world/islandTextures.ts`、`src/world/islandStructuresAndProps.ts`、`src/world/islandLife.ts`、`src/world/islandAreaBuilder.ts`、`src/gameplay/streetLife.ts`、`src/engine/scene.ts`、`src/ui/TouchControls.tsx`、`src/ui/DebugHud.tsx`、`src/App.tsx`、`docs/PROGRESS.md`
+- **原因特定と修正要点**:
+  1. **浮き岩・中空底面露出・空中浮遊アーチ岩の廃止（①）**:
+     - **原因**: `gray_big_rock.glb` は底面が開いた中空メッシュかつ外周リムに最大 `14.9%` の切り欠き（幅10m換算で約 `1.49m`）があり、さらに `cove_rock_arch_cap` が `yOffset: +4.5m` で頭上に浮いていた。斜面上の崖岩も中心1点の `sampleIslandGroundY` 基準だったため、低い斜面側で最大 `+3.68m` の隙間が発生していた。
+     - **修正**: `cove_rock_arch_cap` を完全撤去し、入り江入口は左右2基の巨岩を深く地面に埋める「岩の門（`cove_rock_gate_n` / `cove_rock_gate_s`）」へ変更。9点フットプリント最小高 `minGroundY` から `max(1.25, min(2.25, max(embedDepth, targetWidth * 0.185)))` を引いて接地する `sampleIslandRockFootprintGround` / `resolveIslandRockTransform` を単一ソース化し、`pitch/roll = 0`・`DoubleSide` 強制で全15基を完全接地（全岩で最上リム切り欠きが `minGroundY` より `0.25m` 以上地中）。
+  2. **島内コライダー漏れ・めり込みの全面修正（②）**:
+     - **原因**: GLBロード完了前の未登録、および灯台高台擁壁・スロープ左右石積み擁壁・海賊の入り江木箱/樽/石台座/看板・マップ看板・桟橋ボラード/サイン柱・ランタン支柱のコライダー自体が未登録だった。
+     - **修正**: 隔離済み `islandArea.collisionWorld` へ以下を登録（計 **78** テスト対象コライダー＋既存ヤシ26・広葉樹22・桟橋手すり4・海岸境界OBB38）：巨岩 **15基**（ロード完了前に即時登録・実寸 `0.82/0.68` 係数）、パラソル **6**、チェア **8**、宝箱 **1**、桟橋ボラード **4**、桟橋サイン柱 **1**、マップ看板 **1**、案内所 **1**、灯台本体 **1**（`9.0×9.0`）、展望デッキ石積み擁壁・手すり **6辺**（南石段入口 `X∈[-4.0, +4.0]` と北デッキ上 `Y=8.2` 通行は開放）、灯台スロープ左右石積み擁壁 **10ブロック**、灯台看板（支柱＋）**1**、入り江看板 **1**、宝箱石台座 **1**、木箱 **3**、樽 **3**、ランタン支柱 **15**。散策路上の干渉解消のため `ISLAND_MAP_BOARD_POS.z` を `30.6`、`ISLAND_LANTERNS[5].z` を `30.8` へ微調整。
+  3. **桟橋側面の Z ファイティング解消（③）**:
+     - **原因**: 桟橋甲板と左右縁ビームの上下面・前後面が同一平面付近で重なり、海底杭の上端が甲板内部へ突き抜け、先端角の手すり柱とレールが二重生成されていた。
+     - **修正**: 甲板（`X∈[-39.68,-28.32], Y∈[0.30,0.55], Z∈[34.04,55.96]`）、左右縁ビーム（`Y∈[0.27,0.58], Z∈[33.98,56.02]`）、南北端キャップ（`Y∈[0.28,0.56], Z=33.94/56.06`）、陸上接続スロープ（`Z≤33.82`、上面 `-0.02m` オフセット）をすべて `≥2cm` 分離。海底杭は上端 `Y=+0.28m`（甲板下面 `+0.30m` より下）へ短縮し、先端手すりの角柱/角レール重複を除去。案内所側壁・展望デッキ手すりの角干渉も解消。
+  4. **「しおかぜじま マップ」看板の本格描き込み（④）**:
+     - **原因**: `islandSignAtlas` の右下 `244×116` 区画に緑の楕円と点2つだけで描かれていた。
+     - **修正**: `1024×512` 専用 `islandMapBoardTex` を新設し、`ISLAND_OUTLINE_POLYGON` と `ISLAND_TRAIL_POLYLINES` から正確に描いた島シルエット・白砂ビーチ・緑の森・岩場・桟橋と海賊船・石段・主要5スポットのピル型ひらがなラベル・赤い現在地ピン **`📍 いま ここ！`**・北向きコンパス（`N / きた`）・**`🗻 ふじさん`** 方向・右側みどころ凡例パネルを実装（案内所内ポスター・外置き看板の両方へ適用）。
+  5. **NPC 会話の回帰点検＆しおかぜじま全 6 名会話接続（⑤）**:
+     - **点検結果**: 竹芝エリア（店員5名・観光客14名）の会話判定・`TAKESHIBA_DIALOGUES`（`76/76` 組合せ正常）・`NpcDialogueSession` にコード上の回帰はなし。一方、しおかぜじまは `islandLife.ts`・`islandAreaBuilder.ts`・`scene.ts` の会話ハンドラ・専用会話データ・`TouchControls.tsx` がすべて未接続だった。
+     - **修正**: `src/data/islandDialogues.ts`（案内係1名＋観光客5名、選択肢・朝昼夕夜バリエーション・`resolveIslandAreaLabel`）を新設し、`islandLife.ts`（`findNearestTalkableNpc`［案内係 `4.4m` / 観光客 `3.4m`］・`beginNpcDialogue`・`endNpcDialogue`・会話中停止＆プレイヤー向き直り＆終了後復帰）、`islandAreaBuilder.ts`、`streetLife.ts`（エリア切替時 `clearPrompt()`）、`scene.ts`（3エリア分岐・移動入力自動閉鎖・航海中閉鎖・夜間係数同期）、`TouchControls.tsx`（島でも `💬 はなす` 表記）を完全接続。
+- **循環参照・静的監査・Node スモークテスト結果**:
+  - Python Tarjan SCC（`src/` 全 `143` TS/TSX ファイル）：破損 TS/TSX 相対インポート **`0`** 件、値レベル循環参照 **`0`** 件、変更/関連 `26` ファイルの型含む循環参照 **`0`** 件（既存の他ドメイン型循環2件は無変更）。
+  - Python 静的 TS 監査：未使用インポート **`0`** 件、`index.html`・`src/systems/saveSystem.ts` 無変更。
+  - Node v22 `--experimental-strip-types` 単体テスト全件 PASS：
+    - 岩接地：15/15 基で最上リム切り欠きが `minGroundY` より `-0.25m` 以上地中、浮遊アーチ岩なし、中心地上高 `> +0.5m`。
+    - コライダー＆動線：78 基アクティブ、市街地側リーク `0`、散策路 `0 / 154` サンプル衝突。
+    - 桟橋 Z ファイティング：甲板・縁ビーム・端キャップ・杭・スロープすべて `≥ 2cm` 分離（`pilingTopY=0.28 < deckBottomY=0.30`）。
+    - NPC 会話：しおかぜじま `24/24`（案内係窓口距離 `2.50m <= 4.4m`）、竹芝 `76/76`。
+- **検証ランク**: **状態B**（コード実装・循環参照 0 件・静的監査・Node 単体テスト完了。環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
 
 ### 作業ID: PHASE 6-ISLAND1a（しおかぜじま リアルGLB＋PBR構築・竹芝⇄島往復航路・全体マップ3タブ対応）
 - **追加・採用 GLB（無加工配置）＆非破壊 glTF ヘッダ検査結果**:

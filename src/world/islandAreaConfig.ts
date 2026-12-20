@@ -66,6 +66,13 @@ export const ISLAND_INFO_CENTER_RECT: IslandRect2D = {
   maxZ: 31.0,
 };
 
+/** 案内所横の外置き「しおかぜじま マップ」看板の単一ソース配置 */
+export const ISLAND_MAP_BOARD_POS = {
+  x: -25.8,
+  z: 30.6,
+  yaw: 0.28,
+} as const;
+
 /** 北側高台「しおかぜ灯台」中心座標 */
 export const ISLAND_LIGHTHOUSE_POS: IslandPoint2D = {
   x: 0.0,
@@ -444,6 +451,13 @@ export const ISLAND_BALL_PLACEMENTS: readonly IslandPropPlacement[] = [
   { x: 8.5, z: 30.8, yaw: 2.5, scale: 0.95 },
 ];
 
+/**
+ * gray_big_rock.glb（幅 1.0 基準）の実測比率（底面空洞・開放リム対策の単一ソース定数）。
+ */
+export const ISLAND_ROCK_DEPTH_RATIO = 0.808;
+export const ISLAND_ROCK_HEIGHT_RATIO = 0.4245;
+export const ISLAND_ROCK_MAX_RIM_RATIO = 0.149;
+
 export interface IslandRockPlacement {
   readonly id: string;
   readonly x: number;
@@ -456,38 +470,138 @@ export interface IslandRockPlacement {
   readonly yOffset?: number;
   readonly addCollider: boolean;
   readonly colliderScale?: number;
+  readonly colliderWidthScale?: number;
+  readonly colliderDepthScale?: number;
+}
+
+export interface IslandRockFootprintGround {
+  readonly centerY: number;
+  readonly minY: number;
+  readonly maxY: number;
+}
+
+export interface IslandRockResolvedTransform {
+  readonly id: string;
+  readonly x: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly baseY: number;
+  readonly embedOffset: number;
+  readonly scaleFactor: number;
+  readonly ground: IslandRockFootprintGround;
+  readonly colliderWidth: number;
+  readonly colliderDepth: number;
+  readonly colliderMinY: number;
+  readonly colliderMaxY: number;
 }
 
 /**
- * gray_big_rock.glb（海賊の入り江・洞窟アーチ・灯台崖・海岸磯場 計16基）。
- * 不採用の beach_cave_-_rerun.glb（159k tris）と park_rocks_wall.glb（689k tris）を
- * リアル PBR 巨岩の組み合わせで高品質に代替する。
+ * gray_big_rock.glb（海賊の入り江・岩の門・灯台崖・海岸磯場 計15基）。
+ * - FIX-ISLAND1a: 底面空洞の浮遊アーチ岩（cove_rock_arch_cap）を完全廃止し、
+ *   入口は左右2基の巨岩を深く地面に埋めて並べる「岩の門（ゲート）」構成へ変更。
  */
 export const ISLAND_ROCK_PLACEMENTS: readonly IslandRockPlacement[] = [
-  // 海賊の入り江：北側・東側・南側を囲む巨岩の洞窟風アーチ＆壁
-  { id: 'cove_rock_n1', x: 41.0, z: -7.5, yaw: 0.4, targetWidth: 11.5, embedDepth: 1.6, addCollider: true, colliderScale: 0.62 },
-  { id: 'cove_rock_n2', x: 48.0, z: -4.0, yaw: 1.5, targetWidth: 10.0, embedDepth: 1.5, addCollider: true, colliderScale: 0.62 },
-  { id: 'cove_rock_e1', x: 50.5, z: 2.5, yaw: 2.3, targetWidth: 11.8, embedDepth: 1.6, addCollider: true, colliderScale: 0.6 },
-  { id: 'cove_rock_s1', x: 48.0, z: 9.0, yaw: -0.8, targetWidth: 10.4, embedDepth: 1.4, addCollider: true, colliderScale: 0.6 },
-  { id: 'cove_rock_s2', x: 40.5, z: 11.5, yaw: 0.9, targetWidth: 9.6, embedDepth: 1.4, addCollider: true, colliderScale: 0.62 },
-  // 入り江のアーチ天井岩（頭上を跨いで秘密の洞窟感を演出）
-  { id: 'cove_rock_arch_cap', x: 44.5, z: 2.0, yaw: 0.25, pitch: 0.08, roll: -0.1, targetWidth: 11.2, embedDepth: 0.0, yOffset: 4.5, addCollider: false },
-  // 入り江入口のアクセント巨岩
-  { id: 'cove_rock_gate_n', x: 34.5, z: -5.5, yaw: 1.9, targetWidth: 6.2, embedDepth: 1.1, addCollider: true, colliderScale: 0.58 },
-  { id: 'cove_rock_gate_s', x: 34.0, z: 8.8, yaw: -1.4, targetWidth: 5.8, embedDepth: 1.0, addCollider: true, colliderScale: 0.58 },
+  // 海賊の入り江：北・東・南を囲む巨岩群
+  { id: 'cove_rock_n1', x: 41.2, z: -8.2, yaw: 0.4, targetWidth: 11.2, embedDepth: 2.0, addCollider: true, colliderWidthScale: 0.82, colliderDepthScale: 0.68 },
+  { id: 'cove_rock_n2', x: 48.2, z: -4.2, yaw: 1.5, targetWidth: 9.8, embedDepth: 1.8, addCollider: true, colliderWidthScale: 0.82, colliderDepthScale: 0.68 },
+  { id: 'cove_rock_e1', x: 51.0, z: 2.2, yaw: 2.3, targetWidth: 11.4, embedDepth: 2.1, addCollider: true, colliderWidthScale: 0.82, colliderDepthScale: 0.68 },
+  { id: 'cove_rock_s1', x: 48.2, z: 9.2, yaw: -0.8, targetWidth: 10.0, embedDepth: 1.8, addCollider: true, colliderWidthScale: 0.82, colliderDepthScale: 0.68 },
+  { id: 'cove_rock_s2', x: 40.8, z: 11.8, yaw: 0.9, targetWidth: 9.4, embedDepth: 1.7, addCollider: true, colliderWidthScale: 0.82, colliderDepthScale: 0.68 },
+  // 海賊の入り江 入口「岩の門（ゲート）」：左右2基の巨岩を深く地面に埋めて配置（頭上浮遊アーチ岩を完全廃止）
+  { id: 'cove_rock_gate_n', x: 34.8, z: -5.8, yaw: 1.85, targetWidth: 8.6, embedDepth: 1.6, addCollider: true, colliderWidthScale: 0.8, colliderDepthScale: 0.66 },
+  { id: 'cove_rock_gate_s', x: 34.4, z: 9.6, yaw: -1.35, targetWidth: 8.4, embedDepth: 1.6, addCollider: true, colliderWidthScale: 0.8, colliderDepthScale: 0.66 },
 
-  // 北側「しおかぜ灯台」高台の崖擁壁ロック
-  { id: 'cliff_rock_w1', x: -16.5, z: -36.0, yaw: 0.7, targetWidth: 11.5, embedDepth: 2.2, addCollider: true, colliderScale: 0.55 },
-  { id: 'cliff_rock_w2', x: -11.5, z: -48.5, yaw: 2.1, targetWidth: 11.0, embedDepth: 2.0, addCollider: true, colliderScale: 0.55 },
-  { id: 'cliff_rock_n1', x: 0.0, z: -55.0, yaw: -0.5, targetWidth: 12.8, embedDepth: 2.4, addCollider: true, colliderScale: 0.52 },
-  { id: 'cliff_rock_e1', x: 13.5, z: -47.0, yaw: 1.2, targetWidth: 11.5, embedDepth: 2.0, addCollider: true, colliderScale: 0.55 },
-  { id: 'cliff_rock_e2', x: 17.5, z: -35.0, yaw: -1.8, targetWidth: 10.6, embedDepth: 2.1, addCollider: true, colliderScale: 0.55 },
+  // 北側「しおかぜ灯台」高台の崖擁壁ロック（斜面足元へ深く接地埋め込み）
+  { id: 'cliff_rock_w1', x: -20.0, z: -34.0, yaw: 0.7, targetWidth: 11.2, embedDepth: 2.0, addCollider: true, colliderWidthScale: 0.82, colliderDepthScale: 0.68 },
+  { id: 'cliff_rock_w2', x: -18.5, z: -48.5, yaw: 2.1, targetWidth: 10.8, embedDepth: 2.0, addCollider: true, colliderWidthScale: 0.82, colliderDepthScale: 0.68 },
+  { id: 'cliff_rock_n1', x: 0.0, z: -54.8, yaw: -0.5, targetWidth: 12.2, embedDepth: 2.2, addCollider: true, colliderWidthScale: 0.82, colliderDepthScale: 0.68 },
+  { id: 'cliff_rock_e1', x: 18.8, z: -46.5, yaw: 1.2, targetWidth: 11.2, embedDepth: 2.0, addCollider: true, colliderWidthScale: 0.82, colliderDepthScale: 0.68 },
+  { id: 'cliff_rock_e2', x: 20.0, z: -33.5, yaw: -1.8, targetWidth: 10.6, embedDepth: 1.9, addCollider: true, colliderWidthScale: 0.82, colliderDepthScale: 0.68 },
 
   // 西岸・南東磯場の風景ロック
-  { id: 'shore_rock_w1', x: -46.5, z: 8.0, yaw: 0.4, targetWidth: 9.8, embedDepth: 1.7, addCollider: true, colliderScale: 0.58 },
-  { id: 'shore_rock_w2', x: -41.5, z: -18.5, yaw: 2.6, targetWidth: 10.5, embedDepth: 1.8, addCollider: true, colliderScale: 0.58 },
-  { id: 'shore_rock_se', x: 35.5, z: 27.5, yaw: -0.9, targetWidth: 8.8, embedDepth: 1.5, addCollider: true, colliderScale: 0.58 },
+  { id: 'shore_rock_w1', x: -46.2, z: 8.0, yaw: 0.4, targetWidth: 9.8, embedDepth: 1.8, addCollider: true, colliderWidthScale: 0.82, colliderDepthScale: 0.68 },
+  { id: 'shore_rock_w2', x: -41.5, z: -18.5, yaw: 2.6, targetWidth: 10.4, embedDepth: 1.9, addCollider: true, colliderWidthScale: 0.82, colliderDepthScale: 0.68 },
+  { id: 'shore_rock_se', x: 35.5, z: 27.5, yaw: -0.9, targetWidth: 8.8, embedDepth: 1.6, addCollider: true, colliderWidthScale: 0.82, colliderDepthScale: 0.68 },
 ];
+
+/**
+ * 岩の設置フットプリント周囲 9 点（中心＋4辺＋4隅）の地面高さをサンプリングする。
+ * 斜面でも底面の隙間や中空リムが露出しないよう最小高 minY を基準に埋め込み計算する。
+ */
+export function sampleIslandRockFootprintGround(
+  x: number,
+  z: number,
+  targetWidth: number,
+  yaw: number,
+): IslandRockFootprintGround {
+  const rx = targetWidth * 0.5;
+  const rz = targetWidth * ISLAND_ROCK_DEPTH_RATIO * 0.5;
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+
+  const offsets: ReadonlyArray<readonly [number, number]> = [
+    [0, 0],
+    [rx, 0],
+    [-rx, 0],
+    [0, rz],
+    [0, -rz],
+    [rx * 0.75, rz * 0.75],
+    [-rx * 0.75, rz * 0.75],
+    [rx * 0.75, -rz * 0.75],
+    [-rx * 0.75, -rz * 0.75],
+  ];
+
+  let centerY = 0;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < offsets.length; i += 1) {
+    const [lx, lz] = offsets[i];
+    const wx = x + lx * cos + lz * sin;
+    const wz = z - lx * sin + lz * cos;
+    const gy = sampleIslandGroundY(wx, wz);
+    if (i === 0) centerY = gy;
+    if (gy < minY) minY = gy;
+    if (gy > maxY) maxY = gy;
+  }
+  return { centerY, minY, maxY };
+}
+
+/**
+ * 岩 1 基の接地埋め込み済み描画姿勢と実寸 OBB コライダー寸法を単一ソースで算出する。
+ */
+export function resolveIslandRockTransform(
+  rp: IslandRockPlacement,
+): IslandRockResolvedTransform {
+  const ground = sampleIslandRockFootprintGround(rp.x, rp.z, rp.targetWidth, rp.yaw);
+  const embedOffset = Math.max(
+    1.25,
+    Math.min(2.25, Math.max(rp.embedDepth, rp.targetWidth * 0.185)),
+  );
+  const baseY = ground.minY - embedOffset + (rp.yOffset ?? 0);
+  const scaleFactor = rp.targetWidth / 10.0;
+  const colliderWidth =
+    rp.targetWidth * (rp.colliderWidthScale ?? rp.colliderScale ?? 0.82);
+  const colliderDepth = rp.targetWidth * (rp.colliderDepthScale ?? 0.68);
+  const colliderMinY = ground.minY - 3.0;
+  const colliderMaxY = Math.max(
+    ground.maxY + 2.5,
+    baseY + rp.targetWidth * ISLAND_ROCK_HEIGHT_RATIO + 1.0,
+  );
+  return {
+    id: rp.id,
+    x: rp.x,
+    z: rp.z,
+    yaw: rp.yaw,
+    baseY,
+    embedOffset,
+    scaleFactor,
+    ground,
+    colliderWidth,
+    colliderDepth,
+    colliderMinY,
+    colliderMaxY,
+  };
+}
 
 /** 海賊の宝箱（tresure_chest.glb — 東側入り江の奥にシンボリック配置） */
 export const ISLAND_TREASURE_CHEST_PLACEMENT = {
@@ -591,7 +705,7 @@ export const ISLAND_LANTERNS: readonly IslandPoint2D[] = [
   { x: -39.0, z: 50.0 },
   { x: -29.0, z: 50.0 },
   { x: -24.0, z: 31.8 },
-  { x: -13.0, z: 31.8 },
+  { x: -13.0, z: 30.8 },
   { x: -8.5, z: 12.0 },
   { x: -2.8, z: -2.0 },
   { x: 3.8, z: -13.5 },
@@ -603,9 +717,19 @@ export const ISLAND_LANTERNS: readonly IslandPoint2D[] = [
   { x: 42.2, z: 4.4 },
 ];
 
+export type IslandNpcDialogueRole =
+  | 'island_guide'
+  | 'island_tourist_beach_a'
+  | 'island_tourist_beach_b'
+  | 'island_tourist_lighthouse'
+  | 'island_tourist_trail'
+  | 'island_tourist_pier';
+
 export interface IslandNpcSpec {
   readonly id: string;
   readonly name: string;
+  readonly speakerSubtitle: string;
+  readonly dialogueRole: IslandNpcDialogueRole;
   readonly role: 'guide' | 'tourist';
   readonly preferredModelId: 'claire' | 'ch09' | 'ch29' | 'ch01' | 'talking_phone' | 'ch42';
   readonly targetHeightMeters: number;
@@ -621,6 +745,8 @@ export const ISLAND_NPCS: readonly IslandNpcSpec[] = [
   {
     id: 'island_guide_staff',
     name: 'しまの あんないがかり',
+    speakerSubtitle: 'しまの あんないじょ',
+    dialogueRole: 'island_guide',
     role: 'guide',
     preferredModelId: 'claire',
     targetHeightMeters: 1.66,
@@ -631,6 +757,8 @@ export const ISLAND_NPCS: readonly IslandNpcSpec[] = [
   {
     id: 'island_tourist_beach_a',
     name: 'うみあそび の おねえさん',
+    speakerSubtitle: 'しろすな ビーチ',
+    dialogueRole: 'island_tourist_beach_a',
     role: 'tourist',
     preferredModelId: 'ch29',
     targetHeightMeters: 1.64,
@@ -648,6 +776,8 @@ export const ISLAND_NPCS: readonly IslandNpcSpec[] = [
   {
     id: 'island_tourist_beach_b',
     name: 'しゃしん を とる おにいさん',
+    speakerSubtitle: 'ビーチの しゃしんか',
+    dialogueRole: 'island_tourist_beach_b',
     role: 'tourist',
     preferredModelId: 'ch01',
     targetHeightMeters: 1.74,
@@ -658,6 +788,8 @@ export const ISLAND_NPCS: readonly IslandNpcSpec[] = [
   {
     id: 'island_tourist_lighthouse',
     name: 'けしき を みる おばあさん',
+    speakerSubtitle: 'しおかぜ とうだい',
+    dialogueRole: 'island_tourist_lighthouse',
     role: 'tourist',
     preferredModelId: 'ch42',
     targetHeightMeters: 1.58,
@@ -668,6 +800,8 @@ export const ISLAND_NPCS: readonly IslandNpcSpec[] = [
   {
     id: 'island_tourist_trail',
     name: 'たんけんちゅう の おにいさん',
+    speakerSubtitle: 'やしの こみち・いりえ',
+    dialogueRole: 'island_tourist_trail',
     role: 'tourist',
     preferredModelId: 'ch09',
     targetHeightMeters: 1.76,
@@ -685,6 +819,8 @@ export const ISLAND_NPCS: readonly IslandNpcSpec[] = [
   {
     id: 'island_tourist_pier',
     name: 'ふね を まつ かんこうきゃく',
+    speakerSubtitle: 'しおかぜ さんばし',
+    dialogueRole: 'island_tourist_pier',
     role: 'tourist',
     preferredModelId: 'talking_phone',
     targetHeightMeters: 1.54,

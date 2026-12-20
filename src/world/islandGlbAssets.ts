@@ -12,6 +12,7 @@ import {
   ISLAND_TREASURE_CHEST_PLACEMENT,
   ISLAND_UMBRELLA_PLACEMENTS,
   ISLAND_WATER_Y,
+  resolveIslandRockTransform,
   sampleIslandGroundY,
   sampleIslandOceanWaveOffset,
 } from './islandAreaConfig';
@@ -270,6 +271,52 @@ export function createIslandGlbAssets(
   let curShipZ: number = ISLAND_DOCKED_SHIP_POSE.z;
   let curShipYaw: number = ISLAND_DOCKED_SHIP_POSE.yaw;
 
+  // FIX-ISLAND1a: GLB ロード完了前でもめり込みが起きないよう全岩・パラソル・チェア・宝箱のコライダーを即時登録
+  const registerIslandRockColliders = () => {
+    for (let i = 0; i < ISLAND_ROCK_PLACEMENTS.length; i += 1) {
+      const rp = ISLAND_ROCK_PLACEMENTS[i];
+      if (!rp.addCollider) continue;
+      const tr = resolveIslandRockTransform(rp);
+      collisionWorld.upsertCollider(
+        `island_rock_${tr.id}`,
+        tr.x,
+        tr.z,
+        tr.colliderWidth,
+        tr.colliderDepth,
+        tr.yaw,
+        tr.colliderMinY,
+        tr.colliderMaxY,
+      );
+    }
+  };
+  for (let i = 0; i < ISLAND_UMBRELLA_PLACEMENTS.length; i += 1) {
+    const p = ISLAND_UMBRELLA_PLACEMENTS[i];
+    const gy = sampleIslandGroundY(p.x, p.z);
+    collisionWorld.upsertCollider(`island_umbrella_${i}`, p.x, p.z, 0.34, 0.34, 0, gy - 0.5, gy + 2.6);
+  }
+  for (let i = 0; i < ISLAND_CHAIR_PLACEMENTS.length; i += 1) {
+    const p = ISLAND_CHAIR_PLACEMENTS[i];
+    const gy = sampleIslandGroundY(p.x, p.z);
+    collisionWorld.upsertCollider(`island_chair_${i}`, p.x, p.z, 0.85, 1.55, p.yaw, gy - 0.3, gy + 1.0);
+  }
+  {
+    const daisY = sampleIslandGroundY(
+      ISLAND_TREASURE_CHEST_PLACEMENT.x,
+      ISLAND_TREASURE_CHEST_PLACEMENT.z,
+    );
+    collisionWorld.upsertCollider(
+      'island_treasure_chest',
+      ISLAND_TREASURE_CHEST_PLACEMENT.x,
+      ISLAND_TREASURE_CHEST_PLACEMENT.z,
+      1.4,
+      1.15,
+      ISLAND_TREASURE_CHEST_PLACEMENT.yaw,
+      daisY - 0.2,
+      daisY + 1.5,
+    );
+  }
+  registerIslandRockColliders();
+
   const ensureLoaded = (): Promise<void> => {
     if (loaded) return Promise.resolve();
     if (loadPromise) return loadPromise;
@@ -376,37 +423,31 @@ export function createIslandGlbAssets(
         );
       }
 
-      // 5) 海岸・入り江・高台崖の巨岩 × 16（raw minY = -10.094 を Box3 で 0 接地正規化）
+      // 5) 海岸・入り江・岩の門・高台崖の巨岩 × 15（raw minY を Box3 で 0 接地正規化＋9点 minGroundY 深く埋め込み）
       if (rockG) {
         sanitizeIslandGlbMaterials(rockG.scene);
+        rockG.scene.traverse((node) => {
+          if (!(node instanceof THREE.Mesh)) return;
+          const mats = Array.isArray(node.material) ? node.material : [node.material];
+          for (let i = 0; i < mats.length; i += 1) {
+            const m = mats[i];
+            if (m) {
+              m.side = THREE.DoubleSide;
+              m.needsUpdate = true;
+            }
+          }
+        });
         const baseRock = normalizeByTargetWidth(rockG.scene, 10.0);
         for (let i = 0; i < ISLAND_ROCK_PLACEMENTS.length; i += 1) {
           const rp = ISLAND_ROCK_PLACEMENTS[i];
+          const tr = resolveIslandRockTransform(rp);
           const inst = i === 0 ? baseRock : baseRock.clone(true);
-          const scaleFactor = rp.targetWidth / 10.0;
-          const gy = sampleIslandGroundY(rp.x, rp.z);
-          inst.position.set(
-            rp.x,
-            gy - rp.embedDepth + (rp.yOffset ?? 0),
-            rp.z,
-          );
-          inst.rotation.set(rp.pitch ?? 0, rp.yaw, rp.roll ?? 0);
-          inst.scale.setScalar(scaleFactor);
+          inst.position.set(tr.x, tr.baseY, tr.z);
+          inst.rotation.set(0, tr.yaw, 0);
+          inst.scale.setScalar(tr.scaleFactor);
           group.add(inst);
-          if (rp.addCollider) {
-            const cSize = rp.targetWidth * (rp.colliderScale ?? 0.58);
-            collisionWorld.upsertCollider(
-              `island_rock_${rp.id}`,
-              rp.x,
-              rp.z,
-              cSize,
-              cSize * 0.85,
-              rp.yaw,
-              gy - 1.5,
-              gy + rp.targetWidth * 0.65,
-            );
-          }
         }
+        registerIslandRockColliders();
       }
 
       // 6) ホオジロザメ（raw 長軸が +Y のため +PI/2 X回転ガード付きで水平化＋Swim アニメ再生）

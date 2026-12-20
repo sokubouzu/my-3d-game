@@ -1,4 +1,14 @@
 import * as THREE from 'three';
+import {
+  ISLAND_DECK_RECT,
+  ISLAND_DOCKED_SHIP_POSE,
+  ISLAND_INFO_CENTER_RECT,
+  ISLAND_LIGHTHOUSE_POS,
+  ISLAND_MAP_BOARD_POS,
+  ISLAND_OUTLINE_POLYGON,
+  ISLAND_PIER_RECT,
+  ISLAND_TRAIL_POLYLINES,
+} from './islandAreaConfig';
 import { createNormalTextureFromHeight } from './normalTextureUtil';
 import { samplePeriodicNoise } from './sharedPbrTextures';
 
@@ -15,6 +25,7 @@ export interface IslandTextureBundle {
   readonly weatheredWood: IslandPbrPair;
   readonly oceanNormalMap: THREE.DataTexture;
   readonly islandSignAtlas: THREE.CanvasTexture;
+  readonly islandMapBoardTex: THREE.CanvasTexture;
   readonly contactAoTex: THREE.CanvasTexture;
   readonly allTextures: readonly THREE.Texture[];
   readonly dispose: () => void;
@@ -398,7 +409,472 @@ function buildContactAoTexture(): THREE.CanvasTexture {
 }
 
 /**
- * PHASE 6-ISLAND1a: しおかぜじま専用 PBR テクスチャ一式を生成する（すべて最大 512px）。
+ * FIX-ISLAND1a: 案内所横の外置き「しおかぜじま かんこう マップ」看板用 1024×512 観光案内図。
+ * ISLAND_OUTLINE_POLYGON・ISLAND_TRAIL_POLYLINES・各施設/看板座標を単一ソースから正確に描画する。
+ */
+function buildIslandMapBoardTexture(aniso: number): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    // 1) 外枠ボード背景
+    ctx.fillStyle = '#0f2744';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#d4a35a';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, w - 8, h - 8);
+
+    // 2) ヘッダーバー
+    const headerGrad = ctx.createLinearGradient(16, 12, w - 16, 12);
+    headerGrad.addColorStop(0.0, '#0c4a6e');
+    headerGrad.addColorStop(0.55, '#0369a1');
+    headerGrad.addColorStop(1.0, '#0e7490');
+    ctx.fillStyle = headerGrad;
+    ctx.beginPath();
+    ctx.roundRect(18, 14, w - 36, 46, 10);
+    ctx.fill();
+    ctx.strokeStyle = '#7dd3fc';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fef9c3';
+    ctx.font = `900 26px ${SIGN_FONT}`;
+    ctx.fillText('🏝️ しおかぜじま かんこう マップ', 36, 38);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#e0f2fe';
+    ctx.font = `700 16px ${SIGN_FONT}`;
+    ctx.fillText('ようこそ！ みなみの しま へ', w - 38, 38);
+
+    // 3) 左側マップビューポート（world X ∈ [-65..65], Z ∈ [-60..68] を均等スケール配置）
+    const vx = 22;
+    const vy = 70;
+    const vw = 630;
+    const vh = 420;
+    const mapCx = 338;
+    const mapCy = 274;
+    const mapScale = 3.05;
+    const toX = (wx: number) => mapCx + wx * mapScale;
+    const toY = (wz: number) => mapCy + wz * mapScale;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(vx, vy, vw, vh, 14);
+    ctx.clip();
+
+    // 深い海 → ターコイズ浅瀬のラジアルグラデーション
+    const oceanGrad = ctx.createRadialGradient(mapCx, mapCy + 10, 60, mapCx, mapCy + 10, 320);
+    oceanGrad.addColorStop(0.0, '#22d3ee');
+    oceanGrad.addColorStop(0.55, '#0284c7');
+    oceanGrad.addColorStop(1.0, '#0c4a6e');
+    ctx.fillStyle = oceanGrad;
+    ctx.fillRect(vx, vy, vw, vh);
+
+    // さざ波アクセント
+    ctx.strokeStyle = 'rgba(224, 242, 254, 0.24)';
+    ctx.lineWidth = 2;
+    for (const [rx, ry, rw] of [
+      [85, 195, 42],
+      [510, 150, 48],
+      [560, 290, 40],
+      [110, 365, 50],
+      [525, 430, 56],
+      [280, 455, 46],
+    ] as const) {
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.quadraticCurveTo(rx + rw * 0.25, ry - 5, rx + rw * 0.5, ry);
+      ctx.quadraticCurveTo(rx + rw * 0.75, ry + 5, rx + rw, ry);
+      ctx.stroke();
+    }
+
+    const traceIslandPoly = (scaleFactor: number, shiftX = 0, shiftZ = 0) => {
+      ctx.beginPath();
+      for (let i = 0; i < ISLAND_OUTLINE_POLYGON.length; i += 1) {
+        const pt = ISLAND_OUTLINE_POLYGON[i];
+        const px = toX(pt.x * scaleFactor + shiftX);
+        const py = toY(pt.z * scaleFactor + shiftZ);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+    };
+
+    // 浅瀬のハロー＆白波縁取り
+    traceIslandPoly(1.13);
+    ctx.fillStyle = 'rgba(94, 234, 212, 0.34)';
+    ctx.fill();
+
+    traceIslandPoly(1.03);
+    ctx.fillStyle = 'rgba(240, 249, 255, 0.72)';
+    ctx.fill();
+
+    // 島本体（白砂ビーチ）
+    traceIslandPoly(1.0);
+    ctx.fillStyle = '#f5e7c4';
+    ctx.fill();
+    ctx.strokeStyle = '#d6bc84';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // 内側の豊かな緑の森（南側ビーチは白砂を広く残すためやや北へ寄せる）
+    traceIslandPoly(0.77, -1.0, -5.0);
+    const forestGrad = ctx.createRadialGradient(toX(-2), toY(-8), 16, toX(-2), toY(-6), 145);
+    forestGrad.addColorStop(0.0, '#2f8545');
+    forestGrad.addColorStop(0.65, '#46a34f');
+    forestGrad.addColorStop(1.0, '#67b85c');
+    ctx.fillStyle = forestGrad;
+    ctx.fill();
+
+    // 南側「しろすなビーチ」の強調砂浜アーク
+    ctx.fillStyle = '#fef3c7';
+    ctx.beginPath();
+    ctx.ellipse(toX(6), toY(32), 78, 28, -0.06, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 北側高台・岩場シェーディング
+    ctx.fillStyle = 'rgba(100, 116, 139, 0.55)';
+    ctx.beginPath();
+    ctx.ellipse(toX(0), toY(-42), 56, 32, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#84cc16';
+    ctx.beginPath();
+    ctx.ellipse(toX(0), toY(-40), 40, 24, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 東側「かいぞくの いりえ」岩場＆岩の門
+    ctx.fillStyle = '#78716c';
+    for (const [rx, rz, rr] of [
+      [41.2, -8.2, 13],
+      [48.2, -4.2, 11],
+      [51.0, 2.2, 13],
+      [48.2, 9.2, 11],
+      [40.8, 11.8, 10],
+      [34.8, -5.8, 9.5],
+      [34.4, 9.6, 9.2],
+    ] as const) {
+      ctx.beginPath();
+      ctx.arc(toX(rx), toY(rz), rr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#d6c7ab';
+    ctx.beginPath();
+    ctx.ellipse(toX(42.5), toY(2.0), 22, 15, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 散策路（破線クリーム色）
+    ctx.save();
+    ctx.strokeStyle = '#fffbeb';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.setLineDash([8, 6]);
+    for (let p = 0; p < ISLAND_TRAIL_POLYLINES.length; p += 1) {
+      const line = ISLAND_TRAIL_POLYLINES[p];
+      ctx.beginPath();
+      for (let i = 0; i < line.length; i += 1) {
+        const px = toX(line[i].x);
+        const py = toY(line[i].z);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 灯台スロープの石段表現
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2.5;
+    for (let z = -26; z <= -8; z += 3.5) {
+      ctx.beginPath();
+      ctx.moveTo(toX(-4.0), toY(z));
+      ctx.lineTo(toX(4.0), toY(z));
+      ctx.stroke();
+    }
+
+    // 南西の木造桟橋
+    ctx.fillStyle = '#8b5e3c';
+    ctx.fillRect(
+      toX(ISLAND_PIER_RECT.minX),
+      toY(ISLAND_PIER_RECT.minZ),
+      (ISLAND_PIER_RECT.maxX - ISLAND_PIER_RECT.minX) * mapScale,
+      (ISLAND_PIER_RECT.maxZ - ISLAND_PIER_RECT.minZ) * mapScale,
+    );
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(
+      toX(ISLAND_PIER_RECT.minX),
+      toY(ISLAND_PIER_RECT.minZ),
+      (ISLAND_PIER_RECT.maxX - ISLAND_PIER_RECT.minX) * mapScale,
+      (ISLAND_PIER_RECT.maxZ - ISLAND_PIER_RECT.minZ) * mapScale,
+    );
+
+    // 停泊中の海賊船シルエット
+    ctx.save();
+    ctx.translate(toX(ISLAND_DOCKED_SHIP_POSE.x), toY(ISLAND_DOCKED_SHIP_POSE.z - 1.0));
+    ctx.fillStyle = '#4a2c16';
+    ctx.beginPath();
+    ctx.moveTo(-28, -5);
+    ctx.lineTo(22, -5);
+    ctx.lineTo(31, 0);
+    ctx.lineTo(22, 6);
+    ctx.lineTo(-28, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(-10, -14, 16, 10);
+    ctx.restore();
+
+    // しまの案内所アイコン
+    const infoW = (ISLAND_INFO_CENTER_RECT.maxX - ISLAND_INFO_CENTER_RECT.minX) * mapScale;
+    const infoH = (ISLAND_INFO_CENTER_RECT.maxZ - ISLAND_INFO_CENTER_RECT.minZ) * mapScale;
+    ctx.fillStyle = '#1e3a8a';
+    ctx.strokeStyle = '#fef3c7';
+    ctx.lineWidth = 2;
+    ctx.fillRect(toX(ISLAND_INFO_CENTER_RECT.minX), toY(ISLAND_INFO_CENTER_RECT.minZ), infoW, infoH);
+    ctx.strokeRect(toX(ISLAND_INFO_CENTER_RECT.minX), toY(ISLAND_INFO_CENTER_RECT.minZ), infoW, infoH);
+
+    // 展望デッキ＆灯台アイコン
+    ctx.fillStyle = '#92400e';
+    ctx.fillRect(
+      toX(ISLAND_DECK_RECT.minX),
+      toY(ISLAND_DECK_RECT.minZ),
+      (ISLAND_DECK_RECT.maxX - ISLAND_DECK_RECT.minX) * mapScale,
+      (ISLAND_DECK_RECT.maxZ - ISLAND_DECK_RECT.minZ) * mapScale,
+    );
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#b91c1c';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(toX(ISLAND_LIGHTHOUSE_POS.x), toY(ISLAND_LIGHTHOUSE_POS.z), 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // ヤシの木アクセントアイコン
+    for (const [px, pz] of [
+      [-21, 8.5],
+      [-12, -2],
+      [12, 20.5],
+      [-34, -6],
+      [24, -21.5],
+    ] as const) {
+      ctx.font = `16px ${SIGN_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('🌴', toX(px), toY(pz));
+    }
+
+    // 宝箱アイコン
+    ctx.font = `18px ${SIGN_FONT}`;
+    ctx.fillText('💎', toX(44.5), toY(2.0));
+
+    // 北西の遠景「ふじさん」シルエット＆方向矢印
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+    ctx.beginPath();
+    ctx.roundRect(vx + 12, vy + 12, 166, 46, 10);
+    ctx.fill();
+    ctx.strokeStyle = '#93c5fd';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#60a5fa';
+    ctx.beginPath();
+    ctx.moveTo(vx + 22, vy + 49);
+    ctx.lineTo(vx + 41, vy + 22);
+    ctx.lineTo(vx + 60, vy + 49);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(vx + 34, vy + 32);
+    ctx.lineTo(vx + 41, vy + 22);
+    ctx.lineTo(vx + 48, vy + 32);
+    ctx.lineTo(vx + 44, vy + 30);
+    ctx.lineTo(vx + 41, vy + 34);
+    ctx.lineTo(vx + 38, vy + 30);
+    ctx.closePath();
+    ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = `900 16px ${SIGN_FONT}`;
+    ctx.fillText('↖ 🗻 ふじさん', vx + 66, vy + 36);
+    ctx.restore();
+
+    // 北向きコンパスローズ（右上）
+    const cx = vx + vw - 44;
+    const cy = vy + 44;
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 29, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 22);
+    ctx.lineTo(cx - 7, cy);
+    ctx.lineTo(cx + 7, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#e2e8f0';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + 20);
+    ctx.lineTo(cx - 7, cy);
+    ctx.lineTo(cx + 7, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fef08a';
+    ctx.font = `900 13px ${SIGN_FONT}`;
+    ctx.fillText('N', cx, cy - 9);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `800 11px ${SIGN_FONT}`;
+    ctx.fillText('きた', cx, cy + 37);
+    ctx.restore();
+
+    // ピル型ラベル描画ヘルパー（背景濃い紺で白文字の視認性を最大化・重複なし配置）
+    const drawPill = (label: string, lx: number, ly: number, borderColor: string) => {
+      ctx.save();
+      ctx.font = `900 13.5px ${SIGN_FONT}`;
+      const metrics = ctx.measureText(label);
+      const pw = Math.max(96, metrics.width + 18);
+      const ph = 24;
+      const rx = Math.max(vx + 6, Math.min(vx + vw - pw - 6, lx - pw * 0.5));
+      const ry = Math.max(vy + 6, Math.min(vy + vh - ph - 6, ly - ph * 0.5));
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+      ctx.beginPath();
+      ctx.roundRect(rx, ry, pw, ph, 12);
+      ctx.fill();
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(label, rx + pw * 0.5, ry + ph * 0.5 + 0.5);
+      ctx.restore();
+    };
+
+    // 主要 5 スポットラベル
+    drawPill('🗼 しおかぜ とうだい', toX(0), toY(-56), '#f87171');
+    drawPill('🌴 やしの こみち', toX(-6), toY(1), '#86efac');
+    drawPill('🏴‍☠️ かいぞくの いりえ', toX(38), toY(20), '#fbbf24');
+    drawPill('🏖️ しろすな ビーチ', toX(15), toY(42), '#fde047');
+    drawPill('⚓ さんばし・あんないじょ', toX(-30), toY(52), '#7dd3fc');
+
+    // 看板設置位置（現在地赤いピン + いま ここ！）
+    const hereX = toX(ISLAND_MAP_BOARD_POS.x);
+    const hereY = toY(ISLAND_MAP_BOARD_POS.z);
+    ctx.save();
+    ctx.fillStyle = '#ef4444';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(hereX, hereY, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(hereX, hereY, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    drawPill('📍 いま ここ！', hereX - 18, hereY - 24, '#ef4444');
+
+    ctx.restore();
+
+    // ビューポート枠線
+    ctx.strokeStyle = '#7dd3fc';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(vx, vy, vw, vh, 14);
+    ctx.stroke();
+
+    // 4) 右側・みどころ案内パネル
+    const lx = 668;
+    const ly = 70;
+    const lw = 336;
+    const lh = 420;
+    ctx.fillStyle = 'rgba(15, 32, 56, 0.94)';
+    ctx.beginPath();
+    ctx.roundRect(lx, ly, lw, lh, 14);
+    ctx.fill();
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fde68a';
+    ctx.font = `900 19px ${SIGN_FONT}`;
+    ctx.fillText('✨ しま の みどころ ✨', lx + lw * 0.5, ly + 28);
+
+    const legendItems: ReadonlyArray<{
+      readonly icon: string;
+      readonly title: string;
+      readonly desc: string;
+      readonly accent: string;
+    }> = [
+      { icon: '⚓', title: 'さんばし・あんないじょ', desc: 'かえり の ふね きっぷ は こちら', accent: '#38bdf8' },
+      { icon: '🏖️', title: 'しろすな ビーチ', desc: 'まっしろ な すな と パラソル', accent: '#facc15' },
+      { icon: '🌴', title: 'やしの こみち', desc: 'とびいし の さんぽみち', accent: '#4ade80' },
+      { icon: '🗼', title: 'しおかぜ とうだい', desc: 'いしだん の うえ から ふじさん！', accent: '#f87171' },
+      { icon: '🏴‍☠️', title: 'かいぞくの いりえ', desc: 'いわ の もん の おく に たからばこ', accent: '#fbbf24' },
+    ];
+
+    for (let i = 0; i < legendItems.length; i += 1) {
+      const item = legendItems[i];
+      const rowY = ly + 56 + i * 58;
+      ctx.fillStyle = 'rgba(30, 58, 95, 0.72)';
+      ctx.beginPath();
+      ctx.roundRect(lx + 14, rowY, lw - 28, 49, 10);
+      ctx.fill();
+      ctx.strokeStyle = item.accent;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.font = `20px ${SIGN_FONT}`;
+      ctx.fillText(item.icon, lx + 26, rowY + 25);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `900 15.5px ${SIGN_FONT}`;
+      ctx.fillText(item.title, lx + 58, rowY + 17);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = `700 12.5px ${SIGN_FONT}`;
+      ctx.fillText(item.desc, lx + 58, rowY + 35);
+    }
+
+    // 帰還案内メモ
+    ctx.fillStyle = 'rgba(12, 74, 110, 0.9)';
+    ctx.beginPath();
+    ctx.roundRect(lx + 14, ly + 352, lw - 28, 54, 10);
+    ctx.fill();
+    ctx.strokeStyle = '#7dd3fc';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fef08a';
+    ctx.font = `900 14px ${SIGN_FONT}`;
+    ctx.fillText('📍 いま ここ！ ＝ あんないじょ よこ', lx + lw * 0.5, ly + 370);
+    ctx.fillStyle = '#e0f2fe';
+    ctx.font = `700 12.5px ${SIGN_FONT}`;
+    ctx.fillText('たけしば ゆき むりょう きっぷ も あり', lx + lw * 0.5, ly + 392);
+  }
+
+  return finalizeColorTex(canvas, aniso, 1, 1);
+}
+
+/**
+ * PHASE 6-ISLAND1a / FIX-ISLAND1a: しおかぜじま専用 PBR テクスチャ一式を生成する（観光マップ看板 1024×512）。
  */
 export function createIslandTextureBundle(maxAnisotropy: number): IslandTextureBundle {
   const aniso = Math.min(4, Math.max(1, maxAnisotropy));
@@ -409,6 +885,7 @@ export function createIslandTextureBundle(maxAnisotropy: number): IslandTextureB
   const weatheredWood = buildWeatheredWoodPbr(aniso);
   const oceanNormalMap = buildOceanNormalMap(aniso);
   const islandSignAtlas = buildIslandSignAtlas(aniso);
+  const islandMapBoardTex = buildIslandMapBoardTexture(aniso);
   const contactAoTex = buildContactAoTexture();
 
   for (const n of [
@@ -436,6 +913,7 @@ export function createIslandTextureBundle(maxAnisotropy: number): IslandTextureB
     weatheredWood.normalMap,
     oceanNormalMap,
     islandSignAtlas,
+    islandMapBoardTex,
     contactAoTex,
   ];
 
@@ -447,6 +925,7 @@ export function createIslandTextureBundle(maxAnisotropy: number): IslandTextureB
     weatheredWood,
     oceanNormalMap,
     islandSignAtlas,
+    islandMapBoardTex,
     contactAoTex,
     allTextures,
     dispose: () => {

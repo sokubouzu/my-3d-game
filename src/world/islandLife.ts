@@ -5,6 +5,7 @@ import { createNormalizedBoneLookup } from '../player/playerModel';
 import {
   ISLAND_NPCS,
   sampleIslandGroundY,
+  type IslandNpcDialogueRole,
   type IslandNpcSpec,
 } from './islandAreaConfig';
 
@@ -12,6 +13,17 @@ export interface IslandNpcCollisionOut {
   x: number;
   z: number;
   collided: boolean;
+}
+
+export interface IslandTalkableNpcOut {
+  found: boolean;
+  npcId: string;
+  speakerName: string;
+  speakerSubtitle: string;
+  dialogueRole: IslandNpcDialogueRole;
+  distanceMeters: number;
+  x: number;
+  z: number;
 }
 
 export interface IslandLifeHandle {
@@ -28,6 +40,17 @@ export interface IslandLifeHandle {
     playerRadius: number,
     out: IslandNpcCollisionOut,
   ) => boolean;
+  readonly findNearestTalkableNpc: (
+    playerX: number,
+    playerZ: number,
+    out: IslandTalkableNpcOut,
+  ) => boolean;
+  readonly beginNpcDialogue: (
+    npcId: string,
+    playerX: number,
+    playerZ: number,
+  ) => boolean;
+  readonly endNpcDialogue: (npcId: string | null) => void;
   readonly dispose: () => void;
 }
 
@@ -51,6 +74,8 @@ interface IslandNpcRuntime {
 }
 
 const ISLAND_NPC_COLLISION_RADIUS = 0.44;
+const ISLAND_GUIDE_TALK_RANGE_M = 4.4;
+const ISLAND_TOURIST_TALK_RANGE_M = 3.4;
 
 const _measureBox = new THREE.Box3();
 const _vecA = new THREE.Vector3();
@@ -314,6 +339,9 @@ export function createIslandLife(parent: THREE.Group): IslandLifeHandle {
   };
 
   let elapsedSec = 0;
+  let activeDialogueNpcId: string | null = null;
+  let dialogueTargetX = 0;
+  let dialogueTargetZ = 0;
 
   return {
     group,
@@ -334,10 +362,30 @@ export function createIslandLife(parent: THREE.Group): IslandLifeHandle {
 
       for (let i = 0; i < npcs.length; i += 1) {
         const npc = npcs[i];
+        const isTalking = activeDialogueNpcId === npc.spec.id;
         const wps = npc.spec.waypoints;
         let moving = false;
 
-        if (wps && wps.length >= 2) {
+        if (isTalking) {
+          // 会話中は移動停止し、プレイヤー方向へ滑らかに向き直る（案内係はカウンター内の自然角へ制限）
+          const tx = playerX !== undefined ? playerX : dialogueTargetX;
+          const tz = playerZ !== undefined ? playerZ : dialogueTargetZ;
+          dialogueTargetX = tx;
+          dialogueTargetZ = tz;
+          const dx = tx - npc.x;
+          const dz = tz - npc.z;
+          if (Math.hypot(dx, dz) > 0.05) {
+            const rawYaw = Math.atan2(dx, dz);
+            const targetYaw =
+              npc.spec.role === 'guide'
+                ? normalizeAngle(
+                    npc.spec.yaw +
+                      Math.max(-1.25, Math.min(1.25, normalizeAngle(rawYaw - npc.spec.yaw))),
+                  )
+                : rawYaw;
+            npc.yaw = moveAngleToward(npc.yaw, targetYaw, 4.4 * safeDt);
+          }
+        } else if (wps && wps.length >= 2) {
           const nearPlayer =
             playerX !== undefined &&
             playerZ !== undefined &&
@@ -378,6 +426,9 @@ export function createIslandLife(parent: THREE.Group): IslandLifeHandle {
               ? Math.max(-0.85, Math.min(0.85, Math.atan2(dx, dz)))
               : npc.spec.yaw;
           npc.yaw = moveAngleToward(npc.yaw, targetYaw, 2.8 * safeDt);
+        } else {
+          // 立ち止まり観光客は会話終了後に元の向きへ穏やかに復帰
+          npc.yaw = moveAngleToward(npc.yaw, npc.spec.yaw, 2.6 * safeDt);
         }
 
         npc.wrapper.position.set(npc.x, npc.y, npc.z);
@@ -397,22 +448,26 @@ export function createIslandLife(parent: THREE.Group): IslandLifeHandle {
         }
         npc.mixer?.update(safeDt);
 
-        // 近いプレイヤーへの自然な首向き補正（AnimationMixer.update() 直後・レスト基準絶対適用）
+        // 近いプレイヤーまたは会話相手への自然な首向き補正（AnimationMixer.update() 直後・レスト基準絶対適用）
         if (npc.headBone) {
           let headYaw = 0;
-          if (playerX !== undefined && playerZ !== undefined) {
-            const dx = playerX - npc.x;
-            const dz = playerZ - npc.z;
+          const lookX = isTalking ? dialogueTargetX : playerX;
+          const lookZ = isTalking ? dialogueTargetZ : playerZ;
+          if (lookX !== undefined && lookZ !== undefined) {
+            const dx = lookX - npc.x;
+            const dz = lookZ - npc.z;
             const dist = Math.hypot(dx, dz);
-            if (dist < 6.0 && dist > 0.35) {
+            const maxLookDist = isTalking ? 10.0 : 6.0;
+            if (dist < maxLookDist && dist > 0.35) {
               const rel = normalizeAngle(Math.atan2(dx, dz) - npc.yaw);
-              if (Math.abs(rel) < 1.2) {
+              if (Math.abs(rel) < 1.35) {
                 headYaw = Math.max(-0.55, Math.min(0.55, rel));
               }
             }
           }
           _headYawQuat.setFromAxisAngle(_yAxis, headYaw);
           npc.headBone.quaternion.copy(npc.headRestQuat).multiply(_headYawQuat);
+          npc.wrapper.updateMatrixWorld(true);
         }
 
         // 足元 AO デカール同期
@@ -474,7 +529,62 @@ export function createIslandLife(parent: THREE.Group): IslandLifeHandle {
       out.collided = collided;
       return collided;
     },
+    findNearestTalkableNpc: (
+      playerX: number,
+      playerZ: number,
+      out: IslandTalkableNpcOut,
+    ) => {
+      out.found = false;
+      out.npcId = '';
+      out.speakerName = '';
+      out.speakerSubtitle = '';
+      out.dialogueRole = 'island_tourist_pier';
+      out.distanceMeters = Infinity;
+      out.x = 0;
+      out.z = 0;
+
+      let bestDist = Infinity;
+      for (let i = 0; i < npcs.length; i += 1) {
+        const npc = npcs[i];
+        if (!npc.clonedModel) continue;
+        const maxRange =
+          npc.spec.role === 'guide'
+            ? ISLAND_GUIDE_TALK_RANGE_M
+            : ISLAND_TOURIST_TALK_RANGE_M;
+        const dist = Math.hypot(playerX - npc.x, playerZ - npc.z);
+        if (dist <= maxRange && dist < bestDist) {
+          bestDist = dist;
+          out.found = true;
+          out.npcId = npc.spec.id;
+          out.speakerName = npc.spec.name;
+          out.speakerSubtitle = npc.spec.speakerSubtitle;
+          out.dialogueRole = npc.spec.dialogueRole;
+          out.distanceMeters = dist;
+          out.x = npc.x;
+          out.z = npc.z;
+        }
+      }
+      return out.found;
+    },
+    beginNpcDialogue: (npcId: string, playerX: number, playerZ: number) => {
+      for (let i = 0; i < npcs.length; i += 1) {
+        const npc = npcs[i];
+        if (npc.spec.id === npcId && npc.clonedModel) {
+          activeDialogueNpcId = npcId;
+          dialogueTargetX = playerX;
+          dialogueTargetZ = playerZ;
+          return true;
+        }
+      }
+      return false;
+    },
+    endNpcDialogue: (npcId: string | null) => {
+      if (npcId === null || activeDialogueNpcId === npcId) {
+        activeDialogueNpcId = null;
+      }
+    },
     dispose: () => {
+      activeDialogueNpcId = null;
       for (let i = 0; i < npcs.length; i += 1) {
         npcs[i].mixer?.stopAllAction();
         npcs[i].clonedModel = null;

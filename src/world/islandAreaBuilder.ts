@@ -21,6 +21,7 @@ import {
   createIslandLife,
   type IslandLifeHandle,
   type IslandNpcCollisionOut,
+  type IslandTalkableNpcOut,
 } from './islandLife';
 import {
   buildIslandStructuresAndProps,
@@ -42,6 +43,7 @@ export {
   ISLAND_WORLD_BOUNDS,
   type IslandBuildingRect,
   type IslandNpcCollisionOut,
+  type IslandTalkableNpcOut,
   type IslandVoyageDirection,
 };
 
@@ -68,6 +70,17 @@ export interface IslandAreaHandle {
     playerRadius: number,
     out: IslandNpcCollisionOut,
   ) => boolean;
+  readonly findNearestTalkableNpc: (
+    playerX: number,
+    playerZ: number,
+    out: IslandTalkableNpcOut,
+  ) => boolean;
+  readonly beginNpcDialogue: (
+    npcId: string,
+    playerX: number,
+    playerZ: number,
+  ) => boolean;
+  readonly endNpcDialogue: (npcId: string | null) => void;
   readonly getShipPose: (outPos: THREE.Vector3) => number;
   readonly computeVoyageCamera: (
     mode: 'deck' | 'overview',
@@ -209,6 +222,31 @@ export function createIslandAreaController(
         return false;
       }
       return islandLife.resolveNpcCollision(px, py, pz, playerRadius, out);
+    },
+    findNearestTalkableNpc: (
+      playerX: number,
+      playerZ: number,
+      out: IslandTalkableNpcOut,
+    ) => {
+      if (!root.visible || disposed || !islandLife) {
+        out.found = false;
+        out.npcId = '';
+        out.speakerName = '';
+        out.speakerSubtitle = '';
+        out.dialogueRole = 'island_tourist_pier';
+        out.distanceMeters = Infinity;
+        out.x = 0;
+        out.z = 0;
+        return false;
+      }
+      return islandLife.findNearestTalkableNpc(playerX, playerZ, out);
+    },
+    beginNpcDialogue: (npcId: string, playerX: number, playerZ: number) => {
+      if (!root.visible || disposed || !islandLife) return false;
+      return islandLife.beginNpcDialogue(npcId, playerX, playerZ);
+    },
+    endNpcDialogue: (npcId: string | null) => {
+      islandLife?.endNpcDialogue(npcId);
     },
     getShipPose: (outPos: THREE.Vector3) => {
       if (glbAssets) return glbAssets.getShipPose(outPos);
