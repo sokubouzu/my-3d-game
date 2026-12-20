@@ -2628,7 +2628,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: INFRA-QUALITY-GUARD
+        BUILD: FIX-ISLAND1a-2
       </div>
     </div>
   );

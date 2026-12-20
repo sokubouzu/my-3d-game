@@ -50,13 +50,20 @@ export const ISLAND_WORLD_BOUNDS: IslandRect2D = {
   maxZ: 62.0,
 };
 
-/** 島南西の木造桟橋（竹芝から着岸・乗船・帰還する拠点） */
+/** 南西の木造桟橋（竹芝から着岸・乗船・帰還する拠点） */
 export const ISLAND_PIER_RECT: IslandRect2D = {
   minX: -40.0,
   maxX: -28.0,
   minZ: 34.0,
   maxZ: 56.0,
 };
+
+/** 連続海岸線ガードの陸側安全マージン＆桟橋歩行安全範囲 */
+export const ISLAND_SHORE_CLAMP_MARGIN_M = 0.35;
+export const ISLAND_PIER_WALK_MIN_X = ISLAND_PIER_RECT.minX + 0.38; // -39.62
+export const ISLAND_PIER_WALK_MAX_X = ISLAND_PIER_RECT.maxX - 0.38; // -28.38
+export const ISLAND_PIER_WALK_MIN_Z = 25.5;
+export const ISLAND_PIER_WALK_MAX_Z = ISLAND_PIER_RECT.maxZ - 0.45; // 55.55
 
 /** しまの案内所（南西：桟橋を上がった正面東寄り） */
 export const ISLAND_INFO_CENTER_RECT: IslandRect2D = {
@@ -66,10 +73,32 @@ export const ISLAND_INFO_CENTER_RECT: IslandRect2D = {
   maxZ: 31.0,
 };
 
+/** しまの案内所 単一ソース寸法（木製デッキ・正面段差・本体コライダー・カウンター・係員床Y） */
+export const ISLAND_INFO_CENTER_LAYOUT = {
+  baseY: 1.4,
+  stoneTopY: 1.55,
+  deckTopY: 1.67,
+  frontStepTopY: 1.535,
+  counterTopY: 2.67, // deckTopY + 1.00m
+  deckMinX: -23.55,
+  deckMaxX: -13.45,
+  deckMinZ: 24.0,
+  deckMaxZ: 32.75,
+  stepMinX: -21.5,
+  stepMaxX: -15.5,
+  stepMinZ: 32.75,
+  stepMaxZ: 33.45,
+  // 本体／カウンター背面コライダー（正面デッキ Z ∈ [31.08, 32.75] を完全開放）
+  colliderMinX: -23.0,
+  colliderMaxX: -14.0,
+  colliderMinZ: 24.5,
+  colliderMaxZ: 31.08,
+} as const;
+
 /** 案内所横の外置き「しおかぜじま マップ」看板の単一ソース配置 */
 export const ISLAND_MAP_BOARD_POS = {
   x: -25.8,
-  z: 30.6,
+  z: 28.2,
   yaw: 0.28,
 } as const;
 
@@ -78,6 +107,23 @@ export const ISLAND_LIGHTHOUSE_POS: IslandPoint2D = {
   x: 0.0,
   z: -43.0,
 };
+
+/** 北側高台「しおかぜ灯台」基礎・玄関ポーチ・3段石段・ドア敷居の単一ソース寸法 */
+export const ISLAND_LIGHTHOUSE_LAYOUT = {
+  baseY: 8.2,
+  centerX: ISLAND_LIGHTHOUSE_POS.x,
+  centerZ: ISLAND_LIGHTHOUSE_POS.z,
+  plinthHeight: 2.1,
+  plinthTopLocalY: 1.5,
+  vestibuleWidth: 2.4,
+  vestibuleFrontLocalZ: 4.3, // world Z = -38.70
+  doorThresholdLocalY: 0.54, // world Y = 8.74
+  steps: [
+    { id: 'island_lh_step_1', localZMin: 5.35, localZMax: 5.85, width: 2.5, topLocalY: 0.18 },
+    { id: 'island_lh_step_2', localZMin: 4.85, localZMax: 5.35, width: 2.46, topLocalY: 0.36 },
+    { id: 'island_lh_step_3', localZMin: 4.3, localZMax: 4.85, width: 2.42, topLocalY: 0.54 },
+  ] as const,
+} as const;
 
 /** 北側高台 絶景展望デッキ（灯台の手前・南側） */
 export const ISLAND_DECK_RECT: IslandRect2D = {
@@ -90,8 +136,8 @@ export const ISLAND_DECK_RECT: IslandRect2D = {
 /** 案内所窓口インタラクト（たけしば ゆき きっぷ購入＆無料帰還救済） */
 export const ISLAND_TICKET_DESK_SPEC = {
   x: -18.5,
-  y: 1.15,
-  z: 32.3,
+  y: ISLAND_INFO_CENTER_LAYOUT.deckTopY,
+  z: 32.0,
   interactRange: 4.6,
 } as const;
 
@@ -244,7 +290,16 @@ export function sampleIslandGroundY(x: number, z: number): number {
     const nearWaterH = 0.28 + 0.14 * (1 - smoothstep(-2.0, 0.0, shoreSigned));
     // 高台岬の北岸は急峻な海食崖として残す
     const cliffProtect = (1 - smoothstep(14.0, 26.0, hillDist)) * 0.6;
-    const blendedEdge = h * (1 - edgeT * (1 - cliffProtect)) + nearWaterH * (edgeT * (1 - cliffProtect));
+    // 案内所テラス＋正面デッキ＋段差の南西角が海岸スロープで削られないよう平坦保護
+    const infoCoreX = Math.max(0, Math.abs(x - -18.5) - 5.4);
+    const infoCoreZ = Math.max(0, Math.abs(z - 28.4) - 5.2);
+    const infoCoreDist = Math.hypot(infoCoreX, infoCoreZ);
+    const infoProtect =
+      (1 - smoothstep(0.0, 2.8, infoCoreDist)) *
+      (1 - smoothstep(-1.4, -0.2, shoreSigned));
+    const shoreProtect = Math.max(cliffProtect, infoProtect);
+    const blendedEdge =
+      h * (1 - edgeT * (1 - shoreProtect)) + nearWaterH * (edgeT * (1 - shoreProtect));
     h = blendedEdge;
   }
 
@@ -274,6 +329,112 @@ export function sampleIslandGroundY(x: number, z: number): number {
   }
 
   return h;
+}
+
+export interface IslandShoreClampResult {
+  x: number;
+  z: number;
+  clamped: boolean;
+}
+
+/**
+ * 座標 (x, z) が木造桟橋または陸側接続スロープの安全歩行範囲内かどうかを判定する。
+ */
+export function isPointInIslandPierWalkZone(x: number, z: number): boolean {
+  return (
+    x >= ISLAND_PIER_WALK_MIN_X &&
+    x <= ISLAND_PIER_WALK_MAX_X &&
+    z >= ISLAND_PIER_WALK_MIN_Z &&
+    z <= ISLAND_PIER_WALK_MAX_Z
+  );
+}
+
+/**
+ * FIX-ISLAND1a-2: しおかぜじま滞在中のプレイヤーを深い海へ絶対に入れさせないゼロアロケーション連続ガード。
+ * - 桟橋・接続スロープの安全歩行範囲内はそのまま許可。
+ * - 桟橋脇や先端から海側へ出た場合は桟橋安全矩形内へクランプ。
+ * - それ以外の全海岸線では getIslandShoreRadiusAtAngle(theta) - margin および最低砂浜高 >= 0.20m を二重担保。
+ */
+export function clampIslandPlayerToSafeLand(
+  x: number,
+  z: number,
+  out: IslandShoreClampResult,
+): boolean {
+  // Case 1: 桟橋・スロープ歩行安全範囲内
+  if (isPointInIslandPierWalkZone(x, z)) {
+    out.x = x;
+    out.z = z;
+    out.clamped = false;
+    return false;
+  }
+
+  // Case 2: 桟橋周辺で手すり脇・先端から海へ出ようとした場合
+  if (
+    z >= 31.4 &&
+    z <= ISLAND_PIER_RECT.maxZ + 6.0 &&
+    x >= ISLAND_PIER_RECT.minX - 6.0 &&
+    x <= ISLAND_PIER_RECT.maxX + 6.0
+  ) {
+    const shoreSigned = getIslandShoreSignedDist(x, z);
+    if (
+      shoreSigned <= -ISLAND_SHORE_CLAMP_MARGIN_M &&
+      sampleIslandGroundY(x, z) >= ISLAND_MIN_WALKABLE_SAND_Y
+    ) {
+      out.x = x;
+      out.z = z;
+      out.clamped = false;
+      return false;
+    }
+    const pastTip =
+      z > ISLAND_PIER_WALK_MAX_Z &&
+      x >= ISLAND_PIER_RECT.minX - 2.0 &&
+      x <= ISLAND_PIER_RECT.maxX + 2.0;
+    const besidePierRail =
+      z >= 33.6 &&
+      ((x < ISLAND_PIER_WALK_MIN_X && x >= ISLAND_PIER_RECT.minX - 2.5) ||
+        (x > ISLAND_PIER_WALK_MAX_X && x <= ISLAND_PIER_RECT.maxX + 2.5));
+    if (pastTip || besidePierRail) {
+      out.x = Math.max(ISLAND_PIER_WALK_MIN_X, Math.min(ISLAND_PIER_WALK_MAX_X, x));
+      out.z = Math.max(ISLAND_PIER_WALK_MIN_Z, Math.min(ISLAND_PIER_WALK_MAX_Z, z));
+      out.clamped = true;
+      return true;
+    }
+  }
+
+  // Case 3: 一般海岸線＆水深二重ガード
+  const r = Math.hypot(x, z);
+  const theta = Math.atan2(z, x);
+  const maxSafeR = Math.max(
+    10.0,
+    getIslandShoreRadiusAtAngle(theta) - ISLAND_SHORE_CLAMP_MARGIN_M,
+  );
+  let cx = x;
+  let cz = z;
+  let clamped = false;
+  if (r > maxSafeR && r > 1e-5) {
+    const scale = maxSafeR / r;
+    cx *= scale;
+    cz *= scale;
+    clamped = true;
+  }
+
+  for (let iter = 0; iter < 8; iter += 1) {
+    if (sampleIslandGroundY(cx, cz) >= ISLAND_MIN_WALKABLE_SAND_Y) {
+      break;
+    }
+    const cr = Math.hypot(cx, cz);
+    if (cr <= 1.0) break;
+    const nr = Math.max(0, cr - 0.5);
+    const scale = nr / cr;
+    cx *= scale;
+    cz *= scale;
+    clamped = true;
+  }
+
+  out.x = cx;
+  out.z = cz;
+  out.clamped = clamped;
+  return clamped;
 }
 
 /**
@@ -388,9 +549,10 @@ export const ISLAND_OUTLINE_POLYGON: readonly IslandPoint2D[] = (() => {
 export const ISLAND_TRAIL_POLYLINES: ReadonlyArray<readonly IslandPoint2D[]> = [
   // 桟橋 → 案内所 → 白砂ビーチ
   [
-    { x: -34.0, z: 33.0 },
-    { x: -27.5, z: 32.0 },
-    { x: -18.5, z: 33.2 },
+    { x: -34.0, z: 28.5 },
+    { x: -27.8, z: 29.4 },
+    { x: -23.0, z: 33.5 },
+    { x: -18.5, z: 34.2 },
     { x: -8.0, z: 31.0 },
     { x: 6.0, z: 27.5 },
     { x: 20.0, z: 26.5 },
@@ -611,7 +773,7 @@ export const ISLAND_TREASURE_CHEST_PLACEMENT = {
   targetWidth: 1.35,
 } as const;
 
-/** 沖合を回遊するホオジロザメ（great_white_shark.glb）の軌道 */
+/** 沖合を回遊するホオジロザメ（great_white_shark.glb）の軌道・喫水・泳ぎ揺れ定義 */
 export const ISLAND_SHARK_ORBIT = {
   centerX: 69.0,
   centerZ: 18.0,
@@ -619,8 +781,50 @@ export const ISLAND_SHARK_ORBIT = {
   radiusZ: 31.0,
   speedRadSec: 0.145,
   targetLengthMeters: 5.0,
-  submergeOffsetY: -0.18,
+  submergeOffsetY: -1.1,
+  // 実測全長 5.0m 時 height=1.661m → 0.665 喫水で腹が -1.10m、胴体中心 -0.40m、背びれ先端 +0.56m が水面から突出
+  submergeHeightRatio: 0.665,
+  diveAmplitudeMeters: 0.13,
+  diveSpeedRadSec: 0.52,
+  diveCenterOffsetMeters: -0.02,
+  swaySpeedRadSec: 2.9,
+  swayYawAmplitudeRad: 0.055,
+  swayRollAmplitudeRad: 0.045,
+  bankRollBiasRad: 0.08,
 } as const;
+
+export interface IslandSharkPoseYOut {
+  rootY: number;
+  bellyBottomY: number;
+  dorsalTipY: number;
+  waterlineLocalY: number;
+  divePitchRad: number;
+}
+
+/**
+ * サメの正規化全高と水面高から、胴体大部分が水面下に沈み背びれ・尾びれ先端が水面を切る
+ * リアルな水深 Y と潜航ピッチ角を計算する（ゼロアロケーション）。
+ */
+export function computeIslandSharkPoseY(
+  waterSurfaceY: number,
+  sharkNormalizedHeight: number,
+  timeSec: number,
+  out: IslandSharkPoseYOut,
+): IslandSharkPoseYOut {
+  const safeH = Math.max(0.4, sharkNormalizedHeight);
+  const baseSubmerge = safeH * ISLAND_SHARK_ORBIT.submergeHeightRatio;
+  const phase = timeSec * ISLAND_SHARK_ORBIT.diveSpeedRadSec;
+  const diveOffset =
+    ISLAND_SHARK_ORBIT.diveCenterOffsetMeters +
+    Math.sin(phase) * ISLAND_SHARK_ORBIT.diveAmplitudeMeters;
+  const rootY = waterSurfaceY - baseSubmerge + diveOffset;
+  out.rootY = rootY;
+  out.bellyBottomY = rootY;
+  out.dorsalTipY = rootY + safeH;
+  out.waterlineLocalY = waterSurfaceY - rootY;
+  out.divePitchRad = -Math.cos(phase) * 0.045;
+  return out;
+}
 
 /** 遠景の富士山（既存 public/assets/buildings/mount_fuji_volcano_wide_area_model_-_japan.glb 共有） */
 export const ISLAND_MOUNT_FUJI_SPEC = {
@@ -704,7 +908,7 @@ export const ISLAND_LANTERNS: readonly IslandPoint2D[] = [
   { x: -29.0, z: 36.0 },
   { x: -39.0, z: 50.0 },
   { x: -29.0, z: 50.0 },
-  { x: -24.0, z: 31.8 },
+  { x: -24.2, z: 31.0 },
   { x: -13.0, z: 30.8 },
   { x: -8.5, z: 12.0 },
   { x: -2.8, z: -2.0 },
@@ -736,6 +940,8 @@ export interface IslandNpcSpec {
   readonly x: number;
   readonly z: number;
   readonly yaw: number;
+  /** 建物内部床などハイトフィールド以外の明示的な立ち高さ (m) */
+  readonly floorY?: number;
   readonly waypoints?: readonly IslandPoint2D[];
   readonly speed?: number;
 }
@@ -751,8 +957,9 @@ export const ISLAND_NPCS: readonly IslandNpcSpec[] = [
     preferredModelId: 'claire',
     targetHeightMeters: 1.66,
     x: -18.5,
-    z: 29.8,
+    z: 30.15,
     yaw: 0.0,
+    floorY: ISLAND_INFO_CENTER_LAYOUT.deckTopY,
   },
   {
     id: 'island_tourist_beach_a',

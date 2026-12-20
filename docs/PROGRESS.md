@@ -1,13 +1,40 @@
 # 開発進捗記録（PROGRESS.md）
 
 ### 現在のステータス
-- **完了済み作業ID**: `0-C` 〜 `FIX-ISLAND1a` に加え、**`INFRA-QUALITY-GUARD`（当たり判定漏れ・地面浮き・ベタ塗り・中空GLB事故を構造的に抑止する共通配置ヘルパー `placementMath.ts`/`placementHelper.ts`、自動品質監査CLI `scripts/quality_guard.py`、`AGENTS.md` 恒久ガード導入、`BUILD: INFRA-QUALITY-GUARD` 更新）**
+- **完了済み作業ID**: `0-C` 〜 `INFRA-QUALITY-GUARD` に加え、**`FIX-ISLAND1a-2`（しおかぜじまの残課題5点修正：深い海への進入防止・案内所の床めり込み＆正面見えない壁解消・灯台ドア＆石段の接地修正・サメの水面下リアル泳ぎ化・`BUILD: FIX-ISLAND1a-2` 更新）**
 - **次回作業ID**: 実機検証（iPad Air 第5世代 / M1）・次フェーズ（`PHASE 6-ISLAND1b` / `2`）
-- **関連コミットID**: `INFRA-QUALITY-GUARD`（本ブランチ `chore/quality-guard` 参照）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
+- **関連コミットID**: `FIX-ISLAND1a-2`（本ブランチ `fix/island-1a-2` 参照）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
 
 ---
 
 ## 作業履歴
+
+### 作業ID: FIX-ISLAND1a-2（しおかぜじま 残課題5点修正：海進入防止・案内所床＆壁・灯台ドア＆石段・サメ水中回遊）
+- **変更ファイル**: `src/world/islandAreaConfig.ts`、`src/world/islandStructuresAndProps.ts`、`src/world/islandLife.ts`、`src/world/islandGlbAssets.ts`、`src/engine/scene.ts`、`src/ui/DebugHud.tsx`、`src/App.tsx`、`docs/PROGRESS.md`
+- **原因特定と修正要点**:
+  1. **深い海への進入防止（①）**:
+     - **原因**: 旧海岸線 OBB（40分割）の桟橋開口スキップ（`mx∈[-41.5,-26.5]`）が広く、桟橋付け根スロープ脇や先端の乗船開口部から海へ落下・進入できた。また毎フレームの連続水深クランプが存在しなかった。
+     - **修正**: `islandAreaConfig.ts` にゼロアロケーション連続ガード `clampIslandPlayerToSafeLand` / `isPointInIslandPierWalkZone`（`ISLAND_SHORE_CLAMP_MARGIN_M = 0.35m`・`ISLAND_MIN_WALKABLE_SAND_Y = 0.20m` 二重担保・桟橋安全矩形 `X∈[-39.62,-28.38], Z∈[25.5,55.55]`）を追加し、`scene.ts` の `resolveHorizontalCollision`（島分岐）へ統合。押し戻し時は操作ロックなしで `3.2s` クールダウン付きトースト（`🌊 ここから さきは ふかい うみ だよ！`）を表示。`islandStructuresAndProps.ts` では桟橋付け根手すり（`island_pier_ramp_rail_w`/`e`）・先端水際ガード（`island_pier_tip_water_guard`）・48分割海岸リング＆左右接続 OBB（`island_pier_shore_join_w`/`e`）で隙間を完全封鎖。案内所アプローチ動線との干渉解消のため `ISLAND_MAP_BOARD_POS` を `z: 28.2`、`ISLAND_LANTERNS[4]` を `(-24.2, 31.0)`、`ISLAND_TRAIL_POLYLINES[0]` を陸側安全経路へ微調整。
+  2. **案内所の「床めり込み」「正面見えない壁」「係員高さ」解消（②）**:
+     - **原因**: ①`sampleIslandGroundY` 内の `h = Math.max(h, 1.4 + hillPlateau * 6.8)` により案内所テラス実測高が `1.40m` になっていた一方、木製デッキが `WalkableSurface` 未登録だったため足が床板にめり込んでいた。②`island_info_center_obb` が `Z = 31.15`（＋プレイヤー半径 `0.38m` → `31.53`）まで張り出し正面デッキ上の接近を遮っていた。
+     - **修正**: 単一ソース `ISLAND_INFO_CENTER_LAYOUT`（実測テラス `baseY = 1.40m` 基準：石基礎天端 `1.55m`・正面段差 `1.535m`・木製デッキ `1.67m`［地上 `+0.27m` で砂潜り防止］・カウンター天端 `2.67m`）を新設。`infoProtect` を岸辺スロープ減衰へ追加し南西角の地盤低下を防止、`island_info_deck_walkable` / `island_info_step_walkable` を登録、本体 OBB を `colliderMaxZ = 31.08`（正面デッキ `Z∈[31.08,32.75]` を完全開放・`stopZ = 31.46`）へ後退。`IslandNpcSpec.floorY` を追加し、`island_guide_staff` を `(x:-18.5, z:30.15, floorY:1.67)` へ配置（頭上 `+0.66m` が窓口から自然に見える高さ）。`ISLAND_TICKET_DESK_SPEC` も `(y:1.67, z:32.0)` へ同期。
+  3. **灯台ドア浮き・基礎食い込み＆正面石段の足めり込み解消（③）**:
+     - **原因**: 八角形石積み基礎の斜面に対してドアが `Z = 3.85` へめり込み上部が円塔との間で宙に浮いていた。また手前石段上面 `8.545m` が `sampleIslandGroundY`（`8.20m`）より高く `WalkableSurface` 未登録かつ灯台 OBB（`Z = -38.5`）が石段中央を塞いでいた。
+     - **修正**: 単一ソース `ISLAND_LIGHTHOUSE_LAYOUT` を新設し、八角形基礎を `PI/8` 回転（正面平坦化）、垂直正面（`local Z = +4.30`）の石積み玄関ポーチ本体、非同一平面積層の 3 段石段（`8.20 -> 8.38 -> 8.56 -> 8.74m`、`ΔY = 0.18m`）＋各段 `WalkableSurface` 登録、3 段目天端 `8.74m` に隙間ゼロ接地するドア枠・扉・真鍮ハンドル・庇を配置。コライダーを本体 `island_lighthouse_obb`（`8.4×8.4`, `cz=-43.1`）と玄関ポーチ `island_lighthouse_vestibule_obb`（`Z_max=-38.70`、`stopZ=-38.32`）へ分離し全 3 段を登攀可能化。
+  4. **サメの水面下リアル泳ぎ化＆白い V 字航跡（④）**:
+     - **原因**: `submergeOffsetY = -0.18m` しか沈めておらず、正規化全高 `1.661m` のほぼ全身が海面上に露出して滑って見えていた。
+     - **修正**: `ISLAND_SHARK_ORBIT` に実測比率喫水（`submergeHeightRatio = 0.665`：腹が水面下 `-0.99m` 以下、背びれ先端が `+0.41〜+0.67m` 突出、尾びれ先端が水面付近に覗く）・潜航上下＆ピッチサイクル・体幹ヨースウェイ／ロールを定義し、ゼロアロケーション関数 `computeIslandSharkPoseY` を実装。`Swim` クリップ（`3.917s`, `74ch`）を `timeScale = 1.15` で確実に再生しつつ `sharkBodyPivot` の揺れを補完。水面の単一水色リングを廃止し、純白 V 字航跡（`128×256`、`rotation.y = Math.PI` で先端を背びれ `+Z` 側へ配置）・背びれ/尾びれ白泡リング（`64×64`）・水面下透けシルエット影（`64×128`）へ刷新（全 `depthWrite: false`・`dispose()` 完全解放・毎フレーム GC 確保 0）。
+  5. **既存ベタ塗り警告解消・ビルド表記更新（⑤）**:
+     - `islandStructuresAndProps.ts`（`navyRoofMat`/`ironMat`/`brassMat`/`lifebuoyWhiteMat` へ共有 PBR インライン指定）と `islandGlbAssets.ts`（一時フォールバック船 2 マテリアルに `quality-guard-ignore` 明記）を整理し警告 0 件化。`DebugHud.tsx` / `App.tsx` のビルド表記を `FIX-ISLAND1a-2` へ更新。
+- **検証結果**:
+  - **Node 単体テスト（`node --experimental-strip-types`）**: 全 5 スイート **`PASS`**
+    1. `[PASS] Test 1`: Shoreline & Water-Depth Guard（外周 72 角度 × 3 距離 = `209` 検査・桟橋許可 6 点・桟橋逸脱クランプ 4 点・全 6 NPC 未クランプ）。
+    2. `[PASS] Test 2`: Info Center（`approach=1.357 -> step=1.535 -> deck=1.67`, 正面見えない壁 0, `stopZ=31.46`, `guideHeadAboveCounter=0.66m`, `deckClearance>=0.27m`）。
+    3. `[PASS] Test 3`: Lighthouse 3 Steps & Door（`8.20 -> 8.38 -> 8.56 -> 8.74`, 石段上衝突 0, `stopZ=-38.32`, `doorBottom=8.74`）。
+    4. `[PASS] Test 4`: Shark Waterline（81 サンプル、`belly<=-0.99m`, `dorsal=[0.41, 0.67]m`, 胴体中心常時水没・尾びれ上端常時水面突出）。
+    5. `[PASS] Test 5`: Pier-Shore OBB Continuity & Trail Clearance（`0 / 195` 衝突、`0` クランプ）。
+  - **`python3 scripts/quality_guard.py --changed`**: `Scanned src/ files: 145 | Target files: 7`、`value_cycles=0, target_type_cycles=0, preexisting_type_cycles=2`、**`Summary: 0 error(s), 0 warning(s)`**。
+- **検証ランク**: **状態B**（実装・Node 単体テスト全 5 件・自動品質監査 0 エラー / 0 警告完了。環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
 
 ### 作業ID: INFRA-QUALITY-GUARD（共通配置ヘルパー・自動品質監査スクリプト・AGENTS.md 恒久ルール導入）
 - **新規ファイル**: `src/world/placementMath.ts`、`src/world/placementHelper.ts`、`scripts/quality_guard.py`、`AGENTS.md`

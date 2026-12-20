@@ -204,7 +204,7 @@ export function createIslandLife(parent: THREE.Group): IslandLifeHandle {
   const npcs: IslandNpcRuntime[] = ISLAND_NPCS.map((spec) => {
     const wrapper = new THREE.Group();
     wrapper.name = `IslandNpc_${spec.id}`;
-    const y = sampleIslandGroundY(spec.x, spec.z);
+    const y = spec.floorY ?? sampleIslandGroundY(spec.x, spec.z);
     wrapper.position.set(spec.x, y, spec.z);
     wrapper.rotation.y = spec.yaw;
     group.add(wrapper);
