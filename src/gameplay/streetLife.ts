@@ -363,6 +363,14 @@ export class StreetLifeSystem {
     return prev;
   }
 
+  public clearPrompt(): void {
+    this.promptKind = 'none';
+    this.promptLabel = '';
+    this.promptSubLabel = '';
+    this.promptTargetId = null;
+    this.promptDistanceMeters = Infinity;
+  }
+
   /**
    * PHASE 6-BAYSIDE-LIFE1: 竹芝エリア滞在時の毎フレーム更新。
    * - 元の街の自販機・景観スポット座標との誤発火を防ぎつつ、竹芝内の空席ベンチ＆テラス席イス（全38空席）のみ近接判定。

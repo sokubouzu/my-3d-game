@@ -77,6 +77,7 @@ import {
   createIslandAreaController,
   type IslandAreaHandle,
   type IslandNpcCollisionOut,
+  type IslandTalkableNpcOut,
 } from '../world/islandAreaBuilder';
 import { ISLAND_ARRIVAL_SPAWN_POSE } from '../world/islandAreaConfig';
 import { createTrainCabinViewController } from '../world/trainCabinView';
@@ -159,6 +160,10 @@ import {
   TAKESHIBA_DIALOGUES,
   resolveTakeshibaAreaLabel,
 } from '../data/takeshibaDialogues';
+import {
+  ISLAND_DIALOGUES,
+  resolveIslandAreaLabel,
+} from '../data/islandDialogues';
 import {
   ArrestCinematicController,
   POLICE_CRUISER_GLB_URL,
@@ -930,6 +935,16 @@ export function startGameEngine(
     x: 0,
     z: 0,
   };
+  const nearbyIslandNpcScratch: IslandTalkableNpcOut = {
+    found: false,
+    npcId: '',
+    speakerName: '',
+    speakerSubtitle: '',
+    dialogueRole: 'island_tourist_pier',
+    distanceMeters: Infinity,
+    x: 0,
+    z: 0,
+  };
   let lastNearbyTalkNpcId: string | null = null;
   let npcDialogueOpenedAtMs = 0;
 
@@ -1166,24 +1181,38 @@ export function startGameEngine(
                 : Infinity,
               'citizen',
             )
-          : npcDialogueSession.buildStatusSnapshot(
-              nearbyTalkableCitizenScratch.found,
-              nearbyTalkableCitizenScratch.found
-                ? nearbyTalkableCitizenScratch.npcId
-                : null,
-              nearbyTalkableCitizenScratch.found
-                ? resolveCitizenSpeakerInfo(
-                    nearbyTalkableCitizenScratch.npcId,
-                    nearbyTalkableCitizenScratch.npcRole,
-                  ).name
-                : '',
-              nearbyTalkableCitizenScratch.found
-                ? nearbyTalkableCitizenScratch.distanceMeters
-                : Infinity,
-              nearbyTalkableCitizenScratch.found
-                ? nearbyTalkableCitizenScratch.npcKind
-                : 'citizen',
-            ),
+          : activeWorldArea === 'island'
+            ? npcDialogueSession.buildStatusSnapshot(
+                nearbyIslandNpcScratch.found,
+                nearbyIslandNpcScratch.found
+                  ? nearbyIslandNpcScratch.npcId
+                  : null,
+                nearbyIslandNpcScratch.found
+                  ? nearbyIslandNpcScratch.speakerName
+                  : '',
+                nearbyIslandNpcScratch.found
+                  ? nearbyIslandNpcScratch.distanceMeters
+                  : Infinity,
+                'citizen',
+              )
+            : npcDialogueSession.buildStatusSnapshot(
+                nearbyTalkableCitizenScratch.found,
+                nearbyTalkableCitizenScratch.found
+                  ? nearbyTalkableCitizenScratch.npcId
+                  : null,
+                nearbyTalkableCitizenScratch.found
+                  ? resolveCitizenSpeakerInfo(
+                      nearbyTalkableCitizenScratch.npcId,
+                      nearbyTalkableCitizenScratch.npcRole,
+                    ).name
+                  : '',
+                nearbyTalkableCitizenScratch.found
+                  ? nearbyTalkableCitizenScratch.distanceMeters
+                  : Infinity,
+                nearbyTalkableCitizenScratch.found
+                  ? nearbyTalkableCitizenScratch.npcKind
+                  : 'citizen',
+              ),
       bank: bankSystem.getStatusSnapshot(),
       konbiniShop: konbiniShopSystem.getStatusSnapshot(),
       trainTransit: trainTransitSystem.getStatus(),
@@ -1671,13 +1700,18 @@ export function startGameEngine(
     if (streetLifeSystem.isSittingOnBench()) {
       streetLifeSystem.exitBench();
     }
+    streetLifeSystem.clearPrompt();
     if (npcDialogueSession.isActive()) {
       npcDialogueSession.close();
       takeshibaArea?.endNpcDialogue(null);
+      islandArea?.endNpcDialogue(null);
     }
     nearbyTakeshibaNpcScratch.found = false;
     nearbyTakeshibaNpcScratch.npcId = '';
     nearbyTakeshibaNpcScratch.distanceMeters = Infinity;
+    nearbyIslandNpcScratch.found = false;
+    nearbyIslandNpcScratch.npcId = '';
+    nearbyIslandNpcScratch.distanceMeters = Infinity;
     nearbyTalkableCitizenScratch.found = false;
     nearbyTalkableCitizenScratch.npcId = '';
     nearbyTalkableCitizenScratch.distanceMeters = Infinity;
@@ -1686,6 +1720,7 @@ export function startGameEngine(
     timeOfDayController?.setAreaAtmosphereProfile(targetArea);
     if (targetArea === 'takeshiba') {
       enforceTakeshibaCityHidden();
+      islandArea?.endNpcDialogue(null);
       islandArea?.setActive(false);
       takeshibaArea?.setActive(true);
       takeshibaArea?.setNightFactor(timeOfDayController?.getNightFactor() ?? 0);
@@ -1700,6 +1735,7 @@ export function startGameEngine(
       soundManager.updateBayCruiseAudio(0, false);
       takeshibaArea?.endNpcDialogue(null);
       takeshibaArea?.setActive(false);
+      islandArea?.endNpcDialogue(null);
       islandArea?.setActive(false);
       for (let i = 0; i < hiddenCityObjects.length; i += 1) {
         const obj = hiddenCityObjects[i];
@@ -2479,12 +2515,13 @@ export function startGameEngine(
     return false;
   };
 
-  /** PHASE 5-NPC3a / 6-BAYSIDE-LIFE1: 会話終了・中断時の100%クリーン復帰（元の街＆竹芝NPC歩行AI・入力・HUD） */
+  /** PHASE 5-NPC3a / 6-BAYSIDE-LIFE1 / FIX-ISLAND1a: 会話終了・中断時の100%クリーン復帰（元の街＆竹芝＆島NPC歩行AI・入力・HUD） */
   const closeNpcDialogueInternal = (playSe: boolean): boolean => {
     const activeNpcId = npcDialogueSession.getActiveNpcId();
     const wasActive = npcDialogueSession.close();
     pedestrianManager.endCitizenDialogue(activeNpcId);
     takeshibaArea?.endNpcDialogue(activeNpcId);
+    islandArea?.endNpcDialogue(activeNpcId);
     if (wasActive) {
       inputManager.clearAllInputs();
       if (playSe) {
@@ -2495,7 +2532,7 @@ export function startGameEngine(
     return false;
   };
 
-  /** PHASE 5-NPC3a / 6-BAYSIDE-LIFE1: 近接している最寄りNPC（元の街／竹芝）との状況連動会話を開始する */
+  /** PHASE 5-NPC3a / 6-BAYSIDE-LIFE1 / FIX-ISLAND1a: 近接している最寄りNPC（元の街／竹芝／しおかぜじま）との状況連動会話を開始する */
   const startNpcDialogueWithNearby = (): boolean => {
     if (
       appScreenMode !== 'playing' ||
@@ -2556,6 +2593,46 @@ export function startGameEngine(
           nowMs: Date.now(),
         },
         TAKESHIBA_DIALOGUES,
+      );
+      npcDialogueOpenedAtMs = performance.now();
+      inputManager.clearAllInputs();
+      soundManager.updateFootsteps(0, false, 0, false);
+      soundManager.playDialogueUiSe('open');
+      return true;
+    }
+
+    if (activeWorldArea === 'island') {
+      if (
+        !islandArea ||
+        !islandArea.findNearestTalkableNpc(
+          playerPos.x,
+          playerPos.z,
+          nearbyIslandNpcScratch,
+        )
+      ) {
+        return false;
+      }
+      const npcId = nearbyIslandNpcScratch.npcId;
+      if (!islandArea.beginNpcDialogue(npcId, playerPos.x, playerPos.z)) {
+        return false;
+      }
+      npcDialogueSession.start(
+        {
+          npcId,
+          npcKind: 'citizen',
+          npcRole: nearbyIslandNpcScratch.dialogueRole,
+          speakerNameOverride: nearbyIslandNpcScratch.speakerName,
+          speakerSubtitleOverride: nearbyIslandNpcScratch.speakerSubtitle,
+          areaLabelOverride: resolveIslandAreaLabel(playerPos.x, playerPos.z),
+          timeOfDay: timeOfDayController?.getMode() ?? 'day',
+          weather: weatherController?.getMode() ?? 'sunny',
+          playerX: playerPos.x,
+          playerZ: playerPos.z,
+          cityRankLevel: missionSnap.cityRankLevel,
+          totalClears: missionSnap.totalClears,
+          nowMs: Date.now(),
+        },
+        ISLAND_DIALOGUES,
       );
       npcDialogueOpenedAtMs = performance.now();
       inputManager.clearAllInputs();
@@ -3326,9 +3403,9 @@ export function startGameEngine(
         modeOrPromptChanged = true;
       }
     } else {
-    // PHASE 6-BAYSIDE-LIFE1: 竹芝会話中に移動入力したら即座にスムーズ閉鎖（操作ロック完全防止）
+    // PHASE 6-BAYSIDE-LIFE1 / FIX-ISLAND1a: 竹芝・島会話中に移動入力したら即座にスムーズ閉鎖（操作ロック完全防止）
     if (
-      activeWorldArea === 'takeshiba' &&
+      (activeWorldArea === 'takeshiba' || activeWorldArea === 'island') &&
       npcDialogueSession.isActive() &&
       now - npcDialogueOpenedAtMs > 380 &&
       Math.hypot(input.moveX, input.moveY) > 0.35
@@ -3705,6 +3782,12 @@ export function startGameEngine(
 
       const voyageDir = baysideCruiseSystem.getActiveVoyageDirection();
       if (baysideCruiseSystem.isCruiseActive() && voyageDir !== 'none') {
+        if (npcDialogueSession.isActive()) {
+          closeNpcDialogueInternal(false);
+        }
+        nearbyIslandNpcScratch.found = false;
+        nearbyIslandNpcScratch.npcId = '';
+        nearbyIslandNpcScratch.distanceMeters = Infinity;
         soundManager.updateFootsteps(0, false, 0, false);
         if (
           baysideCruiseSystem.updateForIsland(
@@ -3769,6 +3852,11 @@ export function startGameEngine(
             executeCruiseInteractAction()
           ) {
             modeOrPromptChanged = true;
+          } else if (
+            nearbyIslandNpcScratch.found &&
+            startNpcDialogueWithNearby()
+          ) {
+            modeOrPromptChanged = true;
           }
         }
         const activeCw = getActiveCollisionWorld();
@@ -3811,6 +3899,24 @@ export function startGameEngine(
           controlMode === 'foot' &&
           playerController !== null &&
           !isHomeUiBlocking;
+        if (canIslandFootInteract && islandArea) {
+          islandArea.findNearestTalkableNpc(
+            playerPos.x,
+            playerPos.z,
+            nearbyIslandNpcScratch,
+          );
+        } else {
+          nearbyIslandNpcScratch.found = false;
+          nearbyIslandNpcScratch.npcId = '';
+          nearbyIslandNpcScratch.distanceMeters = Infinity;
+        }
+        const curIslandTalkNpcId = nearbyIslandNpcScratch.found
+          ? nearbyIslandNpcScratch.npcId
+          : null;
+        if (curIslandTalkNpcId !== lastNearbyTalkNpcId) {
+          lastNearbyTalkNpcId = curIslandTalkNpcId;
+          modeOrPromptChanged = true;
+        }
         if (
           baysideCruiseSystem.updateForIsland(
             dt,
@@ -5230,6 +5336,9 @@ export function startGameEngine(
         for (let i = 0; i < vehicleControllers.length; i += 1) {
           vehicleControllers[i].setLightsIntensity(headlightFactor);
         }
+      } else if (activeWorldArea === 'island') {
+        islandArea?.setNightFactor(nightFactor);
+        syncTakeshibaOceanAtmosphere();
       } else {
         takeshibaArea?.setNightFactor(nightFactor);
         syncTakeshibaOceanAtmosphere();
@@ -5984,6 +6093,7 @@ export function startGameEngine(
       } else if (outcome === 'ended') {
         pedestrianManager.endCitizenDialogue(null);
         takeshibaArea?.endNpcDialogue(null);
+        islandArea?.endNpcDialogue(null);
         inputManager.clearAllInputs();
         soundManager.playDialogueUiSe('close');
         emitStatus();
@@ -5996,6 +6106,7 @@ export function startGameEngine(
         if (!npcDialogueSession.isActive()) {
           pedestrianManager.endCitizenDialogue(null);
           takeshibaArea?.endNpcDialogue(null);
+          islandArea?.endNpcDialogue(null);
           inputManager.clearAllInputs();
           soundManager.playDialogueUiSe('close');
         } else {

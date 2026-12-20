@@ -1,0 +1,372 @@
+import type { DialogueEntry } from './npcDialogues';
+
+/**
+ * FIX-ISLAND1a: しおかぜじま専用ひらがな会話カタログ。
+ * - 案内係員 1 名（見どころ・帰り船・無料帰還救済・夕方/夜の灯台案内）
+ * - 観光客 5 名（ビーチ・沖合ホオジロザメ・富士山＆灯台・海賊の入り江＆宝箱・桟橋＆海賊船）
+ * - 時間帯（朝/昼/夕方/夜）バリエーションと共通フォールバックを備え、どの状態でも自然に会話できる。
+ */
+export const ISLAND_DIALOGUES: readonly DialogueEntry[] = [
+  // =========================================================================
+  // 1. しまの あんないがかり（3 パターン）
+  // =========================================================================
+  {
+    id: 'isl_guide_welcome',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 95,
+    condition: { roles: ['island_guide'] },
+    pages: [
+      {
+        text: 'しおかぜじま へ ようこそ！ ここは あおい うみ と しろい すなはま が じまん の しま だよ。なに が きになるかな？',
+        choices: [
+          {
+            id: 'isl_guide_spots',
+            label: '🏝️ おすすめ の ばしょ は？',
+            nextPages: [
+              {
+                text: 'きた の たかだい の「しおかぜ とうだい」からは 大きな ふじさん が みえるよ！',
+              },
+              {
+                text: 'ひがし の「かいぞくの いりえ」には いわ の もん の おく に ひみつ の たからばこ が あるんだって！',
+              },
+            ],
+          },
+          {
+            id: 'isl_guide_return',
+            label: '🚢 かえり の ふね に のりたい',
+            nextPages: [
+              {
+                text: 'すぐ まえ の まどぐち で「たけしば ゆき きっぷ」が かえるよ！ おかね が たりない とき でも むりょう きっぷ を わたす から あんしん してね。',
+              },
+              {
+                text: 'きっぷ を もったら、さんばし の さき に とまっている おおきな かいぞくせん へ むかってね！',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'isl_guide_map_tip',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 90,
+    condition: { roles: ['island_guide'] },
+    pages: [
+      {
+        text: 'たてもの の よこ に ある「しおかぜじま マップ」の かんばん を みたかな？ しま の みち が ひとめ で わかるよ！',
+      },
+      {
+        text: 'やしの こみち を まっすぐ すすむと とうだい の いしだん と、かいぞくの いりえ へ の わかれみち に でるよ。',
+      },
+    ],
+  },
+  {
+    id: 'isl_guide_evening',
+    npcKind: 'citizen',
+    category: 'time',
+    priority: 96,
+    condition: { roles: ['island_guide'], timeOfDay: ['sunset', 'night'] },
+    pages: [
+      {
+        text: 'こんばんは！ ゆうぐれ や よる に なると、しま の ランタン と とうだい の ひかり が ぐるぐる まわって とっても きれい だよ！',
+      },
+      {
+        text: 'かえりたく なったら、いつでも この あんないじょ の まどぐち で きっぷ を うけとってね。',
+      },
+    ],
+  },
+
+  // =========================================================================
+  // 2. うみあそび の おねえさん（しろすな ビーチ）
+  // =========================================================================
+  {
+    id: 'isl_beach_a_1',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 90,
+    condition: { roles: ['island_tourist_beach_a'] },
+    pages: [
+      {
+        text: 'わぁ、すな が サラサラ で まっしろ！ うみ の いろ も エメラルド みたいに キラキラ してるよ。',
+      },
+      {
+        text: 'パラソル の した で ビーチボール や イス を ながめてる だけ で わくわく しちゃうね！',
+      },
+    ],
+  },
+  {
+    id: 'isl_beach_a_2',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 86,
+    condition: { roles: ['island_tourist_beach_a'] },
+    pages: [
+      {
+        text: 'なみおと が ざざーん って きもちいい ね。きみ も しおかぜ を たくさん あびて いってね！',
+      },
+    ],
+  },
+
+  // =========================================================================
+  // 3. しゃしん を とる おにいさん（ビーチの しゃしんか・サメ情報）
+  // =========================================================================
+  {
+    id: 'isl_beach_b_1',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 92,
+    condition: { roles: ['island_tourist_beach_b'] },
+    pages: [
+      {
+        text: 'おーっ、ひがし の おき の ほう を みてごらん！ ときどき おおきな ホオジロザメ が ゆっくり およいでる んだ！',
+      },
+      {
+        text: 'すなはま から なら あんぜん に みられる から、いい しゃしん が とれそう だぞ。',
+      },
+    ],
+  },
+  {
+    id: 'isl_beach_b_2',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 86,
+    condition: { roles: ['island_tourist_beach_b'] },
+    pages: [
+      {
+        text: 'あおい うみ と ヤシ の き と しろい パラソル…… どこ を とっても えはがき みたい だね！',
+      },
+    ],
+  },
+
+  // =========================================================================
+  // 4. けしき を みる おばあさん（しおかぜ とうだい）
+  // =========================================================================
+  {
+    id: 'isl_lighthouse_1',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 92,
+    condition: { roles: ['island_tourist_lighthouse'] },
+    pages: [
+      {
+        text: 'ほら、とおく の そら を ごらん。おおきな ふじさん が くっきり みえる でしょう？',
+      },
+      {
+        text: 'いしだん を のぼって きた かい が あったねぇ。ここ の かぜ は とっても すずしい よ。',
+      },
+    ],
+  },
+  {
+    id: 'isl_lighthouse_night',
+    npcKind: 'citizen',
+    category: 'time',
+    priority: 95,
+    condition: { roles: ['island_tourist_lighthouse'], timeOfDay: ['sunset', 'night'] },
+    pages: [
+      {
+        text: 'とうだい の ひかり が うみ の うえ を ぐるーっ と てらして、ふね が みち を まちがえない ように まもって くれている んだよ。',
+      },
+    ],
+  },
+  {
+    id: 'isl_lighthouse_2',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 85,
+    condition: { roles: ['island_tourist_lighthouse'] },
+    pages: [
+      {
+        text: 'この たかだい から みおろす しろすな ビーチ と さんばし も、とっても すてき な けしき だねぇ。',
+      },
+    ],
+  },
+
+  // =========================================================================
+  // 5. たんけんちゅう の おにいさん（やしの こみち・かいぞくの いりえ）
+  // =========================================================================
+  {
+    id: 'isl_trail_1',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 92,
+    condition: { roles: ['island_tourist_trail'] },
+    pages: [
+      {
+        text: 'この さき の 大きな「いわ の もん」を くぐると、ひみつ の「かいぞくの いりえ」だよ！ どっち が きになる？',
+        choices: [
+          {
+            id: 'isl_trail_chest',
+            label: '🏴‍☠️ たからばこ を みにいく！',
+            nextPages: [
+              {
+                text: 'いわ の かこい の いちばん おく の いしだい に、きらきら の たからばこ が おいて ある んだ！ まわり の きばこ や たる も ふんいき ばつぐん だぞ！',
+              },
+            ],
+          },
+          {
+            id: 'isl_trail_palm',
+            label: '🌴 やしの こみち が すき！',
+            nextPages: [
+              {
+                text: 'とびいし の こみち を たどる と、うみ の おと と もりの かおり が どっち も たのしめる よね！',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'isl_trail_2',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 86,
+    condition: { roles: ['island_tourist_trail'] },
+    pages: [
+      {
+        text: 'かいぞくの いりえ の いわ は じめん に しっかり ねっこ を はった みたいな おおきな いわ なんだ。むかし の かいぞく も かくれてた のかな？',
+      },
+    ],
+  },
+
+  // =========================================================================
+  // 6. ふね を まつ かんこうきゃく（しおかぜ さんばし）
+  // =========================================================================
+  {
+    id: 'isl_pier_1',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 92,
+    condition: { roles: ['island_tourist_pier'] },
+    pages: [
+      {
+        text: 'もしもし、いま しおかぜじま の さんばし に いるよ！ とまってる かいぞくせん、すごく おおきくて かっこいい の！',
+      },
+      {
+        text: 'たけしば に かえる とき は、まず あんないじょ で かえり の きっぷ を かって から ふね に のる んだって。',
+      },
+    ],
+  },
+  {
+    id: 'isl_pier_2',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 86,
+    condition: { roles: ['island_tourist_pier'] },
+    pages: [
+      {
+        text: 'そら で ウミネコ が くるくる とんでる よ。ここ の さんばし は うみ が ちかくて きもちいい ね！',
+      },
+    ],
+  },
+
+  // =========================================================================
+  // 7. 観光客共通（時間帯連動・汎用フォールバック）
+  // =========================================================================
+  {
+    id: 'isl_tour_time_day',
+    npcKind: 'citizen',
+    category: 'time',
+    priority: 82,
+    condition: {
+      roles: [
+        'island_tourist_beach_a',
+        'island_tourist_beach_b',
+        'island_tourist_lighthouse',
+        'island_tourist_trail',
+        'island_tourist_pier',
+      ],
+      timeOfDay: ['morning', 'day'],
+    },
+    pages: [
+      {
+        text: 'あおぞら の した の しおかぜじま、とっても ぽかぽか で たんけん びより だね！',
+      },
+    ],
+  },
+  {
+    id: 'isl_tour_time_sunset',
+    npcKind: 'citizen',
+    category: 'time',
+    priority: 88,
+    condition: {
+      roles: [
+        'island_tourist_beach_a',
+        'island_tourist_beach_b',
+        'island_tourist_lighthouse',
+        'island_tourist_trail',
+        'island_tourist_pier',
+      ],
+      timeOfDay: ['sunset'],
+    },
+    pages: [
+      {
+        text: 'ゆうやけ が うみ に とけて オレンジいろ に ひかってる よ。そろそろ ランタン に あかり が つくね！',
+      },
+    ],
+  },
+  {
+    id: 'isl_tour_time_night',
+    npcKind: 'citizen',
+    category: 'time',
+    priority: 89,
+    condition: {
+      roles: [
+        'island_tourist_beach_a',
+        'island_tourist_beach_b',
+        'island_tourist_lighthouse',
+        'island_tourist_trail',
+        'island_tourist_pier',
+      ],
+      timeOfDay: ['night'],
+    },
+    pages: [
+      {
+        text: 'よる の しま は とうだい の ひかり と ランタン が あったかく て、ひる と は ちがった わくわく が あるね！',
+      },
+    ],
+  },
+  {
+    id: 'isl_tour_general_fun',
+    npcKind: 'citizen',
+    category: 'general',
+    priority: 74,
+    condition: {
+      roles: [
+        'island_tourist_beach_a',
+        'island_tourist_beach_b',
+        'island_tourist_lighthouse',
+        'island_tourist_trail',
+        'island_tourist_pier',
+      ],
+    },
+    pages: [
+      {
+        text: 'しおかぜじま は ビーチ も とうだい も かいぞくの いりえ も あって、いちにち じゅう あそべる すてき な しま だよ！',
+      },
+    ],
+  },
+];
+
+/** しおかぜじま内での座標に応じたやさしいひらがなエリアラベルを返す */
+export function resolveIslandAreaLabel(x: number, z: number): string {
+  if (z >= 33.5 && x <= -26.0) {
+    return 'しおかぜ さんばし';
+  }
+  if (x <= -11.0 && z >= 21.0 && z <= 35.0) {
+    return 'しまの あんないじょ';
+  }
+  if (z <= -24.0) {
+    return 'しおかぜ とうだい';
+  }
+  if (x >= 30.0 && z >= -12.0 && z <= 15.0) {
+    return 'かいぞくの いりえ';
+  }
+  if (z >= 22.0) {
+    return 'しろすな ビーチ';
+  }
+  return 'やしの こみち';
+}

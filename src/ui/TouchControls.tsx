@@ -975,7 +975,8 @@ export function TouchControls({
                 {npcDialogue.nearbyNpcKind === 'important' &&
                 npcDialogue.nearbySpeakerName
                   ? `💬 ${npcDialogue.nearbySpeakerName}に話しかける`
-                  : trainTransit.activeArea === 'takeshiba'
+                  : trainTransit.activeArea === 'takeshiba' ||
+                      trainTransit.activeArea === 'island'
                     ? '💬 はなす'
                     : '💬 話しかける'}
               </span>
