@@ -11,6 +11,7 @@ import {
   type GameSaveDataV1,
   type HomeSpawnPreference,
   type IslandTreasureSaveRecord,
+  type IslandWatercraftSaveRecord,
   type KonbiniInventorySaveRecord,
   type MissionProgressRecord,
   type NpcRelationRecord,
@@ -222,6 +223,7 @@ export class HomeGarageSystem {
   private paymentPracticeProvider: (() => boolean) | null = null;
   private trainTransitProvider: (() => TrainTransitSaveRecord) | null = null;
   private islandTreasureProvider: (() => IslandTreasureSaveRecord) | null = null;
+  private islandWatercraftProvider: (() => IslandWatercraftSaveRecord) | null = null;
 
   constructor() {
     const loaded = loadGameSave(getGarageCompatibleIds());
@@ -329,6 +331,18 @@ export class HomeGarageSystem {
     provider: (() => IslandTreasureSaveRecord) | null,
   ): void {
     this.islandTreasureProvider = provider;
+  }
+
+  /** PHASE 6-ISLAND2a: 統合ローカルセーブ内のしおかぜじま水上バイク記録（旧セーブ欠損時は undefined） */
+  public getInitialSavedIslandWatercraft(): IslandWatercraftSaveRecord | undefined {
+    return this.saveData.islandWatercraft;
+  }
+
+  /** PHASE 6-ISLAND2a: セーブ書き込み時に最新のしおかぜじま水上バイク記録を同梱するプロバイダ登録 */
+  public setIslandWatercraftProvider(
+    provider: (() => IslandWatercraftSaveRecord) | null,
+  ): void {
+    this.islandWatercraftProvider = provider;
   }
 
   /** PHASE 5-LOOP1 / 5-NPC3b: ミッション完了・アンロック購入・重要NPC会話進展時に my3dgame.save.v1 へ即時永続化 */
@@ -1390,6 +1404,9 @@ export class HomeGarageSystem {
     }
     if (this.islandTreasureProvider) {
       this.saveData.islandTreasure = this.islandTreasureProvider();
+    }
+    if (this.islandWatercraftProvider) {
+      this.saveData.islandWatercraft = this.islandWatercraftProvider();
     }
     const ok = saveGameSave(this.saveData);
     if (ok) {

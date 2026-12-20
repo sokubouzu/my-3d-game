@@ -1,0 +1,1009 @@
+/**
+ * PHASE 6-ISLAND2a: しおかぜじま 水上バイク操縦物理・3コース海上リングチャレンジ＆フリーライド・
+ * 障害ブイ・サメ警告/接触・スコア/ランク・後方互換セーブ正規化の純粋 TypeScript リーフモジュール。
+ * - Three.js や DOM に一切依存しない（循環参照・TDZ ゼロ、Node --experimental-strip-types 単体テスト直接実行可）。
+ * - 進行方向規約: watercraft.glb (+Z 前向き) に合わせ、yaw 時の前方は (sin(yaw), cos(yaw))、
+ *   右旋回 (steer > 0) で yaw 減少・船体ロール正 (右傾き)、加速で船首ピッチ負 (船首上げ)。
+ */
+
+import {
+  ISLAND_DOCKED_SHIP_POSE,
+  ISLAND_PIER_RECT,
+  ISLAND_PIER_Y,
+  ISLAND_WATER_Y,
+  getIslandShoreSignedDist,
+  sampleIslandOceanWaveOffset,
+} from '../world/islandAreaConfig';
+
+export type WatercraftModeId = 'free_ride' | 'easy' | 'normal' | 'hard';
+export type WatercraftChallengeCourseId = 'easy' | 'normal' | 'hard';
+export type WatercraftRank = 'S' | 'A' | 'B' | 'C';
+
+export interface IslandWatercraftSaveRecord {
+  bestTimesMs: Partial<Record<string, number>>;
+  bestRanks: Partial<Record<string, string>>;
+  firstSBonusClaimed: Partial<Record<string, boolean>>;
+}
+
+export interface WatercraftRingDef {
+  readonly index: number;
+  readonly x: number;
+  readonly z: number;
+  /** 進入の目安方向 (rad, atan2(dx, dz)) */
+  readonly facingYaw: number;
+  /** 通過判定半径 (m) */
+  readonly radius: number;
+}
+
+export interface WatercraftBuoyDef {
+  readonly id: string;
+  readonly x: number;
+  readonly z: number;
+  readonly radius: number;
+}
+
+export interface WatercraftCourseDef {
+  readonly id: WatercraftModeId;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly difficultyLabel: string;
+  readonly description: string;
+  readonly isChallenge: boolean;
+  readonly startX: number;
+  readonly startZ: number;
+  readonly startYaw: number;
+  readonly rings: readonly WatercraftRingDef[];
+  readonly obstacleBuoys: readonly WatercraftBuoyDef[];
+  /** S/A/B ランク基準タイム (ms)。フリーライドは 0 */
+  readonly sRankMs: number;
+  readonly aRankMs: number;
+  readonly bRankMs: number;
+  /** クリア基本報酬 (C/B/A/S) と初回Sランクボーナス (円) */
+  readonly clearRewardByRank: Readonly<Record<WatercraftRank, number>>;
+  readonly firstSBonusYen: number;
+}
+
+/** 桟橋東側フローティングドック・看板・係留水上バイク・安全帰還の単一ソース座標 */
+export const ISLAND_WATERCRAFT_DOCK_SPEC = {
+  /** フローティングドック中心（木造桟橋東側 X=-28.0 の海側、20cm 分離で Z ファイティングゼロ） */
+  dockX: -25.5,
+  dockZ: 46.0,
+  dockWidth: 4.6,
+  dockDepth: 5.0,
+  dockDeckHeightAboveWater: 0.34,
+  /** 案内看板（桟橋東寄り甲板上・ボラード/ランタン非干渉） */
+  signX: -28.9,
+  signZ: 45.2,
+  signYaw: -Math.PI * 0.5,
+  /** 係留中水上バイク待機座標（ドック東側海面） */
+  mooredX: -21.8,
+  mooredZ: 46.0,
+  mooredYaw: 1.18,
+  /** 桟橋上からの搭乗インタラクト中心＆範囲 */
+  interactX: -28.8,
+  interactZ: 46.0,
+  interactRange: 4.8,
+  /** 海上からドックへ近づいたときの「さんばしへ もどる」近接範囲 */
+  dockReturnRange: 9.5,
+  /** 桟橋上への安全帰還ポーズ（乾いた桟橋中央・海中落下ゼロ） */
+  returnPierX: -30.8,
+  returnPierY: ISLAND_PIER_Y,
+  returnPierZ: 46.0,
+  returnPierYaw: Math.PI * 0.72,
+  /** ライダー座席オフセット（watercraft.glb 実測サドル Z≈-0.36m, 座面 Y≈0.73m に厳密整合） */
+  riderOffsetY: 0.34,
+  riderOffsetZ: -0.36,
+  riderForwardLeanRad: 0.16,
+} as const;
+
+/** 水上バイク行動可能海域・境界定数 */
+export const WATERCRAFT_MIN_SHORE_SIGNED_DIST_M = 8.2;
+export const WATERCRAFT_OUTER_BOUNDARY_RADIUS_M = 172.0;
+export const WATERCRAFT_HULL_RADIUS_M = 1.35;
+export const WATERCRAFT_SHARK_WARN_DIST_M = 25.0;
+export const WATERCRAFT_SHARK_HIT_DIST_M = 4.6;
+export const WATERCRAFT_SHARK_HIT_COOLDOWN_SEC = 2.4;
+export const WATERCRAFT_BUOY_HIT_COOLDOWN_SEC = 1.15;
+
+/** 桟橋＋フローティングドックの水上バイク衝突除外 AABB */
+export const WATERCRAFT_PIER_DOCK_OBSTACLE = {
+  minX: ISLAND_PIER_RECT.minX - 1.4,
+  maxX: ISLAND_WATERCRAFT_DOCK_SPEC.dockX + ISLAND_WATERCRAFT_DOCK_SPEC.dockWidth * 0.5 + 0.5,
+  minZ: ISLAND_PIER_RECT.minZ - 1.2,
+  maxZ: ISLAND_PIER_RECT.maxZ + 1.4,
+} as const;
+
+/** 桟橋南側に停泊中の海賊船（pirate_ship.glb）の衝突除外 AABB */
+export const WATERCRAFT_SHIP_OBSTACLE = {
+  minX: ISLAND_DOCKED_SHIP_POSE.x - ISLAND_DOCKED_SHIP_POSE.length * 0.5 - 1.0,
+  maxX: ISLAND_DOCKED_SHIP_POSE.x + ISLAND_DOCKED_SHIP_POSE.length * 0.5 + 1.0,
+  minZ: ISLAND_DOCKED_SHIP_POSE.z - ISLAND_DOCKED_SHIP_POSE.beam * 0.5 - 1.0,
+  maxZ: ISLAND_DOCKED_SHIP_POSE.z + ISLAND_DOCKED_SHIP_POSE.beam * 0.5 + 1.0,
+} as const;
+
+function buildRingsFromPoints(
+  points: ReadonlyArray<readonly [number, number]>,
+  radius: number,
+  startX: number,
+  startZ: number,
+): readonly WatercraftRingDef[] {
+  const rings: WatercraftRingDef[] = [];
+  for (let i = 0; i < points.length; i += 1) {
+    const [x, z] = points[i];
+    const prevX = i === 0 ? startX : points[i - 1][0];
+    const prevZ = i === 0 ? startZ : points[i - 1][1];
+    const nextX = i + 1 < points.length ? points[i + 1][0] : x + (x - prevX);
+    const nextZ = i + 1 < points.length ? points[i + 1][1] : z + (z - prevZ);
+    const dx = nextX - prevX;
+    const dz = nextZ - prevZ;
+    const facingYaw = Math.hypot(dx, dz) > 1e-4 ? Math.atan2(dx, dz) : 0;
+    rings.push({ index: i, x, z, facingYaw, radius });
+  }
+  return rings;
+}
+
+const EASY_START = { x: -19.0, z: 50.0, yaw: 1.16 } as const;
+const EASY_RING_POINTS: ReadonlyArray<readonly [number, number]> = [
+  [10.0, 62.0],
+  [48.0, 66.0],
+  [86.0, 66.0],
+  [112.0, 86.0],
+  [98.0, 112.0],
+  [64.0, 126.0],
+  [22.0, 122.0],
+  [-12.0, 108.0],
+  [-22.0, 80.0],
+];
+
+const NORMAL_START = { x: -19.0, z: 50.0, yaw: 1.16 } as const;
+const NORMAL_RING_POINTS: ReadonlyArray<readonly [number, number]> = [
+  [6.0, 62.0],
+  [44.0, 70.0],
+  [80.0, 62.0],
+  [100.0, 32.0],
+  [102.0, -8.0],
+  [90.0, -46.0],
+  [62.0, -78.0],
+  [20.0, -92.0],
+  [-24.0, -94.0],
+  [-66.0, -78.0],
+  [-94.0, -44.0],
+  [-102.0, -4.0],
+  [-94.0, 38.0],
+  [-72.0, 76.0],
+  [-24.0, 82.0],
+];
+
+const HARD_START = { x: -19.0, z: 50.0, yaw: 1.18 } as const;
+const HARD_RING_POINTS: ReadonlyArray<readonly [number, number]> = [
+  [4.0, 58.0],
+  [30.0, 54.0],
+  [58.0, 74.0],
+  [76.0, 46.0],
+  [98.0, 22.0],
+  [74.0, 2.0],
+  [96.0, -24.0],
+  [70.0, -48.0],
+  [42.0, -78.0],
+  [6.0, -72.0],
+  [-30.0, -88.0],
+  [-58.0, -60.0],
+  [-90.0, -36.0],
+  [-74.0, -4.0],
+  [-94.0, 28.0],
+  [-74.0, 66.0],
+  [-24.0, 80.0],
+];
+
+/** むずかしい（エキスパート・スラローム）専用：大型赤白フロート障害ブイ 14 基 */
+const HARD_OBSTACLE_BUOYS: readonly WatercraftBuoyDef[] = [
+  { id: 'buoy_01', x: 18.0, z: 62.0, radius: 1.5 },
+  { id: 'buoy_02', x: 44.0, z: 60.0, radius: 1.5 },
+  { id: 'buoy_03', x: 66.0, z: 62.0, radius: 1.5 },
+  { id: 'buoy_04', x: 86.0, z: 36.0, radius: 1.5 },
+  { id: 'buoy_05', x: 84.0, z: 12.0, radius: 1.5 },
+  { id: 'buoy_06', x: 86.0, z: -12.0, radius: 1.5 },
+  { id: 'buoy_07', x: 82.0, z: -36.0, radius: 1.5 },
+  { id: 'buoy_08', x: 54.0, z: -64.0, radius: 1.5 },
+  { id: 'buoy_09', x: 24.0, z: -76.0, radius: 1.5 },
+  { id: 'buoy_10', x: -12.0, z: -80.0, radius: 1.5 },
+  { id: 'buoy_11', x: -46.0, z: -72.0, radius: 1.5 },
+  { id: 'buoy_12', x: -76.0, z: -46.0, radius: 1.5 },
+  { id: 'buoy_13', x: -82.0, z: 12.0, radius: 1.5 },
+  { id: 'buoy_14', x: -84.0, z: 48.0, radius: 1.5 },
+];
+
+export const WATERCRAFT_COURSES: Readonly<Record<WatercraftModeId, WatercraftCourseDef>> = {
+  free_ride: {
+    id: 'free_ride',
+    title: 'フリーライド',
+    subtitle: 'じかん せいげん なし！ しまの うみを じゆうに かけめぐろう',
+    difficultyLabel: 'じゆう ラン',
+    description:
+      'ドリフトや ターボブーストの れんしゅうにも ピッタリ！ いつでも さんばしへ もどれるよ。',
+    isChallenge: false,
+    startX: -19.0,
+    startZ: 49.5,
+    startYaw: 1.15,
+    rings: [],
+    obstacleBuoys: [],
+    sRankMs: 0,
+    aRankMs: 0,
+    bRankMs: 0,
+    clearRewardByRank: { S: 0, A: 0, B: 0, C: 0 },
+    firstSBonusYen: 0,
+  },
+  easy: {
+    id: 'easy',
+    title: 'かんたん（ビーチ・スプリント）',
+    subtitle: 'しろすなビーチ おき を きもちよく かけぬける 9リング',
+    difficultyLabel: '★☆☆ かんたん',
+    description:
+      'ゆるやかな カーブと ひろい かいめん。ターボブーストを つかって Sランクを めざそう！',
+    isChallenge: true,
+    startX: EASY_START.x,
+    startZ: EASY_START.z,
+    startYaw: EASY_START.yaw,
+    rings: buildRingsFromPoints(EASY_RING_POINTS, 5.4, EASY_START.x, EASY_START.z),
+    obstacleBuoys: [],
+    // 総距離 ~345m: ドリフト＋ブースト活用で S=21.0s, A=27.0s, B=35.0s
+    sRankMs: 21000,
+    aRankMs: 27000,
+    bRankMs: 35000,
+    clearRewardByRank: { S: 300, A: 250, B: 200, C: 150 },
+    firstSBonusYen: 500,
+  },
+  normal: {
+    id: 'normal',
+    title: 'ふつう（しま 1しゅう）',
+    subtitle: 'ビーチ・いりえ・とうだい下を めぐる ほんかく 15リング',
+    difficultyLabel: '★★☆ ふつう',
+    description:
+      'しおかぜじまを ぐるっと 1しゅう！ かいぞくのいりえ おきの サメにも きをつけて！',
+    isChallenge: true,
+    startX: NORMAL_START.x,
+    startZ: NORMAL_START.z,
+    startYaw: NORMAL_START.yaw,
+    rings: buildRingsFromPoints(NORMAL_RING_POINTS, 5.0, NORMAL_START.x, NORMAL_START.z),
+    obstacleBuoys: [],
+    // 総距離 ~615m: S=34.0s, A=42.0s, B=52.0s
+    sRankMs: 34000,
+    aRankMs: 42000,
+    bRankMs: 52000,
+    clearRewardByRank: { S: 450, A: 350, B: 280, C: 200 },
+    firstSBonusYen: 800,
+  },
+  hard: {
+    id: 'hard',
+    title: 'むずかしい（エキスパート・スラローム）',
+    subtitle: 'いわば＆あかしろ しょうがいブイを ぬける 17リング',
+    difficultyLabel: '★★★ むずかしい',
+    description:
+      '14この しょうがいブイを ドリフトで かわして れんぞくコンボ！ ぶつかると げんそく＆コンボリセット！',
+    isChallenge: true,
+    startX: HARD_START.x,
+    startZ: HARD_START.z,
+    startYaw: HARD_START.yaw,
+    rings: buildRingsFromPoints(HARD_RING_POINTS, 4.6, HARD_START.x, HARD_START.z),
+    obstacleBuoys: HARD_OBSTACLE_BUOYS,
+    // 総距離 ~616m + 狭路スラローム旋回: S=36.0s, A=45.0s, B=56.0s
+    sRankMs: 36000,
+    aRankMs: 45000,
+    bRankMs: 56000,
+    clearRewardByRank: { S: 650, A: 500, B: 380, C: 260 },
+    firstSBonusYen: 1200,
+  },
+};
+
+export const WATERCRAFT_MODE_ORDER: readonly WatercraftModeId[] = [
+  'free_ride',
+  'easy',
+  'normal',
+  'hard',
+];
+
+export const WATERCRAFT_CHALLENGE_IDS: readonly WatercraftChallengeCourseId[] = [
+  'easy',
+  'normal',
+  'hard',
+];
+
+export function isWatercraftChallengeCourseId(
+  id: string,
+): id is WatercraftChallengeCourseId {
+  return id === 'easy' || id === 'normal' || id === 'hard';
+}
+
+export function createDefaultIslandWatercraftSave(): IslandWatercraftSaveRecord {
+  return {
+    bestTimesMs: {},
+    bestRanks: {},
+    firstSBonusClaimed: {},
+  };
+}
+
+const VALID_WATERCRAFT_RANKS = new Set<string>(['S', 'A', 'B', 'C']);
+
+function rankOrderValue(rank: string | undefined): number {
+  if (rank === 'S') return 4;
+  if (rank === 'A') return 3;
+  if (rank === 'B') return 2;
+  if (rank === 'C') return 1;
+  return 0;
+}
+
+/**
+ * PHASE 6-ISLAND2a: 水上バイク戦績セーブを無例外で正規化する（旧セーブ欠損・破損値完全吸収）。
+ */
+export function sanitizeIslandWatercraftSave(
+  raw: unknown,
+): IslandWatercraftSaveRecord {
+  const bestTimesMs: Partial<Record<string, number>> = {};
+  const bestRanks: Partial<Record<string, string>> = {};
+  const firstSBonusClaimed: Partial<Record<string, boolean>> = {};
+
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { bestTimesMs, bestRanks, firstSBonusClaimed };
+  }
+  const obj = raw as Record<string, unknown>;
+
+  if (obj.bestTimesMs && typeof obj.bestTimesMs === 'object' && !Array.isArray(obj.bestTimesMs)) {
+    const src = obj.bestTimesMs as Record<string, unknown>;
+    for (let i = 0; i < WATERCRAFT_CHALLENGE_IDS.length; i += 1) {
+      const cid = WATERCRAFT_CHALLENGE_IDS[i];
+      const val = src[cid];
+      if (typeof val === 'number' && Number.isFinite(val) && val >= 3000 && val <= 3600000) {
+        bestTimesMs[cid] = Math.round(val);
+      }
+    }
+  }
+
+  if (obj.bestRanks && typeof obj.bestRanks === 'object' && !Array.isArray(obj.bestRanks)) {
+    const src = obj.bestRanks as Record<string, unknown>;
+    for (let i = 0; i < WATERCRAFT_CHALLENGE_IDS.length; i += 1) {
+      const cid = WATERCRAFT_CHALLENGE_IDS[i];
+      const val = src[cid];
+      if (typeof val === 'string' && VALID_WATERCRAFT_RANKS.has(val)) {
+        bestRanks[cid] = val;
+      }
+    }
+  }
+
+  if (
+    obj.firstSBonusClaimed &&
+    typeof obj.firstSBonusClaimed === 'object' &&
+    !Array.isArray(obj.firstSBonusClaimed)
+  ) {
+    const src = obj.firstSBonusClaimed as Record<string, unknown>;
+    for (let i = 0; i < WATERCRAFT_CHALLENGE_IDS.length; i += 1) {
+      const cid = WATERCRAFT_CHALLENGE_IDS[i];
+      if (src[cid] === true) {
+        firstSBonusClaimed[cid] = true;
+      }
+    }
+  }
+
+  return { bestTimesMs, bestRanks, firstSBonusClaimed };
+}
+
+export function computeWatercraftCoursePathLength(courseId: WatercraftChallengeCourseId): number {
+  const c = WATERCRAFT_COURSES[courseId];
+  let total = 0;
+  let px = c.startX;
+  let pz = c.startZ;
+  for (let i = 0; i < c.rings.length; i += 1) {
+    const r = c.rings[i];
+    total += Math.hypot(r.x - px, r.z - pz);
+    px = r.x;
+    pz = r.z;
+  }
+  return total;
+}
+
+export function evaluateWatercraftRank(
+  courseId: WatercraftChallengeCourseId,
+  elapsedMs: number,
+): WatercraftRank {
+  const c = WATERCRAFT_COURSES[courseId];
+  if (elapsedMs <= c.sRankMs) return 'S';
+  if (elapsedMs <= c.aRankMs) return 'A';
+  if (elapsedMs <= c.bRankMs) return 'B';
+  return 'C';
+}
+
+export interface WatercraftFinishOutcome {
+  readonly courseId: WatercraftChallengeCourseId;
+  readonly elapsedMs: number;
+  readonly maxCombo: number;
+  readonly rank: WatercraftRank;
+  readonly isNewBestTime: boolean;
+  readonly clearRewardYen: number;
+  readonly firstSBonusYen: number;
+  readonly totalRewardYen: number;
+  readonly nextSave: IslandWatercraftSaveRecord;
+}
+
+/**
+ * チャレンジ完走時のランク判定・初回 S ランクボーナス（各コース1回限り）・ベストタイム更新を算出する。
+ */
+export function finalizeWatercraftChallengeRun(
+  prevSave: IslandWatercraftSaveRecord,
+  courseId: WatercraftChallengeCourseId,
+  elapsedMs: number,
+  maxCombo: number,
+): WatercraftFinishOutcome {
+  const safeMs = Math.max(1000, Math.round(elapsedMs));
+  const course = WATERCRAFT_COURSES[courseId];
+  const rank = evaluateWatercraftRank(courseId, safeMs);
+  const prevBest = prevSave.bestTimesMs[courseId];
+  const isNewBestTime = prevBest === undefined || safeMs < prevBest;
+
+  const prevRank = prevSave.bestRanks[courseId];
+  const bestRank =
+    rankOrderValue(rank) >= rankOrderValue(prevRank) ? rank : (prevRank ?? rank);
+
+  const alreadyClaimedS = prevSave.firstSBonusClaimed[courseId] === true;
+  const firstSBonusYen = rank === 'S' && !alreadyClaimedS ? course.firstSBonusYen : 0;
+  const clearRewardYen = course.clearRewardByRank[rank];
+  const totalRewardYen = clearRewardYen + firstSBonusYen;
+
+  const nextSave: IslandWatercraftSaveRecord = {
+    bestTimesMs: {
+      ...prevSave.bestTimesMs,
+      [courseId]: isNewBestTime ? safeMs : prevBest,
+    },
+    bestRanks: {
+      ...prevSave.bestRanks,
+      [courseId]: bestRank,
+    },
+    firstSBonusClaimed: {
+      ...prevSave.firstSBonusClaimed,
+      ...(rank === 'S' || alreadyClaimedS ? { [courseId]: true } : {}),
+    },
+  };
+
+  return {
+    courseId,
+    elapsedMs: safeMs,
+    maxCombo: Math.max(0, Math.floor(maxCombo)),
+    rank,
+    isNewBestTime,
+    clearRewardYen,
+    firstSBonusYen,
+    totalRewardYen,
+    nextSave,
+  };
+}
+
+export function formatWatercraftTimeMs(ms: number): string {
+  const clamped = Math.max(0, Math.round(ms));
+  const minutes = Math.floor(clamped / 60000);
+  const seconds = Math.floor((clamped % 60000) / 1000);
+  const centis = Math.floor((clamped % 1000) / 10);
+  const mm = String(minutes).padStart(2, '0');
+  const ss = String(seconds).padStart(2, '0');
+  const cc = String(centis).padStart(2, '0');
+  return `${mm}:${ss}.${cc}`;
+}
+
+// ============================================================================
+// 水上バイク操縦物理シミュレーション（ゼロアロケーション・フレーム独立）
+// ============================================================================
+
+export interface WatercraftControlInput {
+  /** ステアリング (-1 = 左, +1 = 右) */
+  readonly steer: number;
+  /** アクセル (0..1) */
+  readonly throttle: number;
+  /** ブレーキ / バック (0..1) */
+  readonly brake: number;
+  /** ドリフト補助（スペース / ハンドブレーキ） */
+  readonly driftAssist: boolean;
+  /** ターボブースト発動（Shift / タッチブーストボタン） */
+  readonly boost: boolean;
+}
+
+export interface WatercraftSimState {
+  mode: WatercraftModeId;
+  active: boolean;
+  finished: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vz: number;
+  yaw: number;
+  yawRate: number;
+  pitchRad: number;
+  rollRad: number;
+  forwardSpeed: number;
+  speedKmh: number;
+  boostGauge: number; // 0..100
+  isBoosting: boolean;
+  isDrifting: boolean;
+  driftIntensity: number; // 0..1
+  /** チャレンジ進行 */
+  elapsedMs: number;
+  currentRingIndex: number;
+  totalRings: number;
+  combo: number;
+  maxCombo: number;
+  /** 衝突・スリル状態 */
+  sharkWarningLevel: number; // 0..1
+  sharkDistanceMeters: number;
+  sharkHitCooldownSec: number;
+  buoyHitCooldownSec: number;
+  boundaryToastCooldownSec: number;
+  cameraShakeSec: number;
+  nearDockReturn: boolean;
+}
+
+export interface WatercraftStepEvents {
+  ringPassed: boolean;
+  ringCombo: number;
+  courseFinished: boolean;
+  buoyHit: boolean;
+  sharkHit: boolean;
+  boundaryHit: boolean;
+  outerBoundaryHit: boolean;
+  boostStarted: boolean;
+}
+
+export function createWatercraftSimState(): WatercraftSimState {
+  return {
+    mode: 'free_ride',
+    active: false,
+    finished: false,
+    x: ISLAND_WATERCRAFT_DOCK_SPEC.mooredX,
+    y: ISLAND_WATER_Y,
+    z: ISLAND_WATERCRAFT_DOCK_SPEC.mooredZ,
+    vx: 0,
+    vz: 0,
+    yaw: ISLAND_WATERCRAFT_DOCK_SPEC.mooredYaw,
+    yawRate: 0,
+    pitchRad: 0,
+    rollRad: 0,
+    forwardSpeed: 0,
+    speedKmh: 0,
+    boostGauge: 60,
+    isBoosting: false,
+    isDrifting: false,
+    driftIntensity: 0,
+    elapsedMs: 0,
+    currentRingIndex: 0,
+    totalRings: 0,
+    combo: 0,
+    maxCombo: 0,
+    sharkWarningLevel: 0,
+    sharkDistanceMeters: 999,
+    sharkHitCooldownSec: 0,
+    buoyHitCooldownSec: 0,
+    boundaryToastCooldownSec: 0,
+    cameraShakeSec: 0,
+    nearDockReturn: false,
+  };
+}
+
+export function resetWatercraftForMode(
+  state: WatercraftSimState,
+  mode: WatercraftModeId,
+): void {
+  const course = WATERCRAFT_COURSES[mode];
+  state.mode = mode;
+  state.active = true;
+  state.finished = false;
+  state.x = course.startX;
+  state.z = course.startZ;
+  state.y = ISLAND_WATER_Y;
+  state.vx = 0;
+  state.vz = 0;
+  state.yaw = course.startYaw;
+  state.yawRate = 0;
+  state.pitchRad = 0;
+  state.rollRad = 0;
+  state.forwardSpeed = 0;
+  state.speedKmh = 0;
+  state.boostGauge = mode === 'free_ride' ? 65 : 50;
+  state.isBoosting = false;
+  state.isDrifting = false;
+  state.driftIntensity = 0;
+  state.elapsedMs = 0;
+  state.currentRingIndex = 0;
+  state.totalRings = course.rings.length;
+  state.combo = 0;
+  state.maxCombo = 0;
+  state.sharkWarningLevel = 0;
+  state.sharkDistanceMeters = 999;
+  state.sharkHitCooldownSec = 0;
+  state.buoyHitCooldownSec = 0;
+  state.boundaryToastCooldownSec = 0;
+  state.cameraShakeSec = 0;
+  state.nearDockReturn = false;
+}
+
+function normalizeAngle(rad: number): number {
+  let a = rad;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function pushOutOfAabb(
+  state: WatercraftSimState,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+  radius: number,
+): boolean {
+  const exMinX = minX - radius;
+  const exMaxX = maxX + radius;
+  const exMinZ = minZ - radius;
+  const exMaxZ = maxZ + radius;
+  if (
+    state.x <= exMinX ||
+    state.x >= exMaxX ||
+    state.z <= exMinZ ||
+    state.z >= exMaxZ
+  ) {
+    return false;
+  }
+  const dLeft = state.x - exMinX;
+  const dRight = exMaxX - state.x;
+  const dTop = state.z - exMinZ;
+  const dBottom = exMaxZ - state.z;
+  const minPen = Math.min(dLeft, dRight, dTop, dBottom);
+  if (minPen === dLeft) {
+    state.x = exMinX - 0.04;
+    if (state.vx > 0) state.vx *= -0.35;
+  } else if (minPen === dRight) {
+    state.x = exMaxX + 0.04;
+    if (state.vx < 0) state.vx *= -0.35;
+  } else if (minPen === dTop) {
+    state.z = exMinZ - 0.04;
+    if (state.vz > 0) state.vz *= -0.35;
+  } else {
+    state.z = exMaxZ + 0.04;
+    if (state.vz < 0) state.vz *= -0.35;
+  }
+  state.vx *= 0.72;
+  state.vz *= 0.72;
+  return true;
+}
+
+/**
+ * 1フレーム分の水上バイク物理・ドリフト・ブースト・波連動姿勢・境界衝突・サメ/ブイ/リング判定を更新する（ゼロアロケーション）。
+ */
+export function stepWatercraftSimulation(
+  state: WatercraftSimState,
+  input: WatercraftControlInput,
+  dt: number,
+  oceanTimeSec: number,
+  sharkPos: { readonly x: number; readonly z: number } | null,
+  eventsOut: WatercraftStepEvents,
+): WatercraftStepEvents {
+  eventsOut.ringPassed = false;
+  eventsOut.ringCombo = state.combo;
+  eventsOut.courseFinished = false;
+  eventsOut.buoyHit = false;
+  eventsOut.sharkHit = false;
+  eventsOut.boundaryHit = false;
+  eventsOut.outerBoundaryHit = false;
+  eventsOut.boostStarted = false;
+
+  if (!state.active) return eventsOut;
+
+  const safeDt = Math.max(0.001, Math.min(0.05, dt));
+  const steer = Math.max(-1, Math.min(1, input.steer));
+  const throttle = Math.max(0, Math.min(1, input.throttle));
+  const brake = Math.max(0, Math.min(1, input.brake));
+
+  if (state.sharkHitCooldownSec > 0) {
+    state.sharkHitCooldownSec = Math.max(0, state.sharkHitCooldownSec - safeDt);
+  }
+  if (state.buoyHitCooldownSec > 0) {
+    state.buoyHitCooldownSec = Math.max(0, state.buoyHitCooldownSec - safeDt);
+  }
+  if (state.boundaryToastCooldownSec > 0) {
+    state.boundaryToastCooldownSec = Math.max(0, state.boundaryToastCooldownSec - safeDt);
+  }
+  if (state.cameraShakeSec > 0) {
+    state.cameraShakeSec = Math.max(0, state.cameraShakeSec - safeDt);
+  }
+
+  const course = WATERCRAFT_COURSES[state.mode];
+
+  // 1) ターボブースト状態＆ゲージ管理
+  const wasBoosting = state.isBoosting;
+  const canStartBoost = state.boostGauge >= 12.0;
+  const wantsBoost = input.boost && !state.finished && (wasBoosting ? state.boostGauge > 0.5 : canStartBoost);
+  state.isBoosting = wantsBoost;
+  if (state.isBoosting && !wasBoosting) {
+    eventsOut.boostStarted = true;
+  }
+
+  if (state.isBoosting) {
+    state.boostGauge = Math.max(0, state.boostGauge - 33.0 * safeDt);
+    if (state.boostGauge <= 0.1) {
+      state.isBoosting = false;
+    }
+  } else {
+    // 時間経過による穏やかな回復（前進中ほど回復しやすい）
+    const passiveRate = state.forwardSpeed > 4.0 ? 5.2 : 2.2;
+    state.boostGauge = Math.min(100, state.boostGauge + passiveRate * safeDt);
+  }
+
+  // 2) 現在の船体基底ベクトル（+Z 前方、+X 左）
+  const fwdX = Math.sin(state.yaw);
+  const fwdZ = Math.cos(state.yaw);
+  const leftX = Math.cos(state.yaw);
+  const leftZ = -Math.sin(state.yaw);
+
+  let vFwd = state.vx * fwdX + state.vz * fwdZ;
+  let vLat = state.vx * leftX + state.vz * leftZ;
+
+  // 3) ドリフト判定（高速旋回またはドリフト補助押下時）
+  const wantsDrift =
+    !state.finished &&
+    Math.abs(steer) > 0.45 &&
+    vFwd > 9.0 &&
+    (Math.abs(steer) > 0.65 || input.driftAssist || brake > 0.25);
+  const targetDrift = wantsDrift ? Math.min(1, (vFwd - 8.0) / 12.0) * Math.abs(steer) : 0;
+  state.driftIntensity += (targetDrift - state.driftIntensity) * Math.min(1, safeDt * 6.5);
+  state.isDrifting = state.driftIntensity > 0.24;
+
+  // ドリフト旋回中のブーストゲージ回復（技術的な報酬！）
+  if (state.isDrifting && !state.isBoosting) {
+    state.boostGauge = Math.min(100, state.boostGauge + 19.0 * state.driftIntensity * safeDt);
+  }
+
+  // 4) ステアリング＆ヨー角速度（低速でもジェット推進で軽快に曲がり、ドリフト中は切れ味UP）
+  const speedSteerFactor = 0.42 + 0.58 * Math.min(1, Math.abs(vFwd) / 8.5);
+  const reverseSign = vFwd < -0.6 ? -1 : 1;
+  const maxTurnRate = (2.15 + state.driftIntensity * 0.68) * speedSteerFactor;
+  const targetYawRate = -steer * maxTurnRate * reverseSign;
+  const yawResponsiveness = state.isDrifting ? 6.5 : 8.5;
+  state.yawRate += (targetYawRate - state.yawRate) * Math.min(1, safeDt * yawResponsiveness);
+  state.yaw = normalizeAngle(state.yaw + state.yawRate * safeDt);
+
+  // 5) 推進・ブレーキ・水上慣性ドラッグ・横滑りグリップ
+  const effectiveThrottle = state.finished ? 0 : state.isBoosting ? Math.max(throttle, 0.95) : throttle;
+  const maxFwdSpeed = state.isBoosting ? 33.5 : 24.5;
+  const thrustAccel = state.isBoosting ? 34.0 : 22.0;
+
+  if (effectiveThrottle > 0.01) {
+    const headroom = Math.max(0, 1 - Math.max(0, vFwd) / maxFwdSpeed);
+    const minFactor = state.isBoosting ? 0.38 : 0.35;
+    vFwd += effectiveThrottle * thrustAccel * (minFactor + (1 - minFactor) * headroom) * safeDt;
+  }
+
+  if (brake > 0.01 && !state.finished) {
+    if (vFwd > 0.5) {
+      vFwd = Math.max(0, vFwd - brake * 21.0 * safeDt);
+    } else {
+      vFwd = Math.max(-6.8, vFwd - brake * 8.5 * safeDt);
+    }
+  }
+
+  // 水面ドラッグ（2次抵抗＋線形抵抗で自然な水上グライド感と適正最高速を両立）
+  const linDrag = effectiveThrottle > 0.05 ? 0.14 : 0.56;
+  const quadDrag = 0.0075;
+  const dragDecel = (linDrag * vFwd + quadDrag * vFwd * Math.abs(vFwd)) * safeDt;
+  vFwd -= dragDecel;
+  if (vFwd > maxFwdSpeed * 1.06) {
+    vFwd += (maxFwdSpeed - vFwd) * Math.min(1, safeDt * 3.5);
+  }
+
+  // ドリフト時は横グリップを緩めてリアを気持ちよくスライド
+  const latGrip = 4.2 - state.driftIntensity * 2.55;
+  // 旋回時にわずかな遠心スライドを誘発してドリフトのキレを出す
+  if (state.isDrifting) {
+    vLat += steer * Math.max(0, vFwd) * 0.16 * state.driftIntensity * safeDt;
+  }
+  vLat *= Math.exp(-latGrip * safeDt);
+
+  // 更新後の船体向きからワールド速度を再合成
+  const newFwdX = Math.sin(state.yaw);
+  const newFwdZ = Math.cos(state.yaw);
+  const newLeftX = Math.cos(state.yaw);
+  const newLeftZ = -Math.sin(state.yaw);
+
+  state.vx = newFwdX * vFwd + newLeftX * vLat;
+  state.vz = newFwdZ * vFwd + newLeftZ * vLat;
+
+  state.x += state.vx * safeDt;
+  state.z += state.vz * safeDt;
+
+  // 6) 境界衝突＆押し戻し（浅瀬/海岸線・桟橋/ドック・海賊船・外周ブイ境界）
+  const shoreSigned = getIslandShoreSignedDist(state.x, state.z);
+  if (shoreSigned < WATERCRAFT_MIN_SHORE_SIGNED_DIST_M) {
+    const r = Math.hypot(state.x, state.z);
+    const nx = r > 1e-4 ? state.x / r : 0;
+    const nz = r > 1e-4 ? state.z / r : 1;
+    const push = WATERCRAFT_MIN_SHORE_SIGNED_DIST_M - shoreSigned + 0.08;
+    state.x += nx * push;
+    state.z += nz * push;
+    const vn = state.vx * nx + state.vz * nz;
+    if (vn < 0) {
+      state.vx -= nx * vn * 1.45;
+      state.vz -= nz * vn * 1.45;
+    }
+    state.vx *= 0.72;
+    state.vz *= 0.72;
+    eventsOut.boundaryHit = true;
+  }
+
+  if (
+    pushOutOfAabb(
+      state,
+      WATERCRAFT_PIER_DOCK_OBSTACLE.minX,
+      WATERCRAFT_PIER_DOCK_OBSTACLE.maxX,
+      WATERCRAFT_PIER_DOCK_OBSTACLE.minZ,
+      WATERCRAFT_PIER_DOCK_OBSTACLE.maxZ,
+      WATERCRAFT_HULL_RADIUS_M,
+    )
+  ) {
+    eventsOut.boundaryHit = true;
+  }
+
+  if (
+    pushOutOfAabb(
+      state,
+      WATERCRAFT_SHIP_OBSTACLE.minX,
+      WATERCRAFT_SHIP_OBSTACLE.maxX,
+      WATERCRAFT_SHIP_OBSTACLE.minZ,
+      WATERCRAFT_SHIP_OBSTACLE.maxZ,
+      WATERCRAFT_HULL_RADIUS_M,
+    )
+  ) {
+    eventsOut.boundaryHit = true;
+  }
+
+  const distFromOrigin = Math.hypot(state.x, state.z);
+  if (distFromOrigin > WATERCRAFT_OUTER_BOUNDARY_RADIUS_M) {
+    const scale = WATERCRAFT_OUTER_BOUNDARY_RADIUS_M / distFromOrigin;
+    const nx = -state.x / distFromOrigin;
+    const nz = -state.z / distFromOrigin;
+    state.x *= scale;
+    state.z *= scale;
+    const vn = state.vx * nx + state.vz * nz;
+    if (vn < 0) {
+      state.vx -= nx * vn * 1.4;
+      state.vz -= nz * vn * 1.4;
+    }
+    state.vx *= 0.78;
+    state.vz *= 0.78;
+    eventsOut.outerBoundaryHit = true;
+  }
+
+  // 7) むずかしいコース障害ブイ衝突（大減速＆弾き＆コンボリセット）
+  if (course.obstacleBuoys.length > 0 && !state.finished) {
+    for (let i = 0; i < course.obstacleBuoys.length; i += 1) {
+      const b = course.obstacleBuoys[i];
+      const dx = state.x - b.x;
+      const dz = state.z - b.z;
+      const dist = Math.hypot(dx, dz);
+      const minDist = b.radius + WATERCRAFT_HULL_RADIUS_M;
+      if (dist < minDist) {
+        const nx = dist > 1e-4 ? dx / dist : newFwdX;
+        const nz = dist > 1e-4 ? dz / dist : newFwdZ;
+        const pen = minDist - dist + 0.12;
+        state.x += nx * pen;
+        state.z += nz * pen;
+        if (state.buoyHitCooldownSec <= 0) {
+          state.vx = state.vx * 0.38 + nx * 6.5;
+          state.vz = state.vz * 0.38 + nz * 6.5;
+          state.combo = 0;
+          state.buoyHitCooldownSec = WATERCRAFT_BUOY_HIT_COOLDOWN_SEC;
+          state.cameraShakeSec = Math.max(state.cameraShakeSec, 0.35);
+          eventsOut.buoyHit = true;
+        }
+      }
+    }
+  }
+
+  // 8) ホオジロザメ接近警告＆接触スリル演出（接触時は大減速＆弾き＆コンボリセット）
+  if (sharkPos) {
+    const sdx = state.x - sharkPos.x;
+    const sdz = state.z - sharkPos.z;
+    const sDist = Math.hypot(sdx, sdz);
+    state.sharkDistanceMeters = sDist;
+    if (sDist < WATERCRAFT_SHARK_WARN_DIST_M) {
+      state.sharkWarningLevel = Math.max(
+        0,
+        Math.min(1, 1 - (sDist - WATERCRAFT_SHARK_HIT_DIST_M) / (WATERCRAFT_SHARK_WARN_DIST_M - WATERCRAFT_SHARK_HIT_DIST_M)),
+      );
+    } else {
+      state.sharkWarningLevel = 0;
+    }
+    if (sDist < WATERCRAFT_SHARK_HIT_DIST_M && state.sharkHitCooldownSec <= 0) {
+      const nx = sDist > 1e-4 ? sdx / sDist : newFwdX;
+      const nz = sDist > 1e-4 ? sdz / sDist : newFwdZ;
+      state.x = sharkPos.x + nx * (WATERCRAFT_SHARK_HIT_DIST_M + 0.8);
+      state.z = sharkPos.z + nz * (WATERCRAFT_SHARK_HIT_DIST_M + 0.8);
+      state.vx = state.vx * 0.25 + nx * 11.5;
+      state.vz = state.vz * 0.25 + nz * 11.5;
+      state.combo = 0;
+      state.isBoosting = false;
+      state.sharkHitCooldownSec = WATERCRAFT_SHARK_HIT_COOLDOWN_SEC;
+      state.cameraShakeSec = Math.max(state.cameraShakeSec, 0.52);
+      eventsOut.sharkHit = true;
+    }
+  } else {
+    state.sharkWarningLevel = 0;
+    state.sharkDistanceMeters = 999;
+  }
+
+  // 9) 波高サンプリング＆船体バンク（ロール）＆加速ピッチ（船首上げ＋波うねり）
+  const waveCenter = sampleIslandOceanWaveOffset(state.x, state.z, oceanTimeSec);
+  const waveBow = sampleIslandOceanWaveOffset(
+    state.x + newFwdX * 1.55,
+    state.z + newFwdZ * 1.55,
+    oceanTimeSec,
+  );
+  const waveStern = sampleIslandOceanWaveOffset(
+    state.x - newFwdX * 1.55,
+    state.z - newFwdZ * 1.55,
+    oceanTimeSec,
+  );
+  const waveSlopePitch = Math.atan2(waveStern - waveBow, 3.1) * 0.85;
+
+  const currentFwd = state.vx * newFwdX + state.vz * newFwdZ;
+  const totalSpeed = Math.hypot(state.vx, state.vz);
+  state.forwardSpeed = currentFwd;
+  state.speedKmh = Math.round(totalSpeed * 3.6);
+
+  // 速度が上がるとプレーニングして船体がわずかに浮き上がり、波に乗る
+  const planingLift = Math.min(0.14, Math.max(0, currentFwd) * 0.005);
+  state.y = ISLAND_WATER_Y + waveCenter - 0.14 + planingLift;
+
+  const accelBowLift =
+    -(effectiveThrottle * 0.095 + (state.isBoosting ? 0.075 : 0)) *
+    Math.min(1, Math.max(0.2, Math.abs(currentFwd) / 14.0));
+  const brakeNoseDip = brake * 0.055 * Math.min(1, Math.max(0, currentFwd) / 12.0);
+  const targetPitch = Math.max(
+    -0.24,
+    Math.min(0.16, waveSlopePitch + accelBowLift + brakeNoseDip),
+  );
+  state.pitchRad += (targetPitch - state.pitchRad) * Math.min(1, safeDt * 7.5);
+
+  // 右旋回 (steer > 0) で右傾き (rollRad > 0)、ドリフト中は深めの爽快バンク
+  const bankScale = Math.min(1, totalSpeed / 11.0);
+  const targetRoll = steer * (0.28 + state.driftIntensity * 0.18) * bankScale;
+  state.rollRad += (targetRoll - state.rollRad) * Math.min(1, safeDt * 8.5);
+
+  // 10) ドック帰還近接判定
+  const dockDist = Math.hypot(
+    state.x - ISLAND_WATERCRAFT_DOCK_SPEC.mooredX,
+    state.z - ISLAND_WATERCRAFT_DOCK_SPEC.mooredZ,
+  );
+  state.nearDockReturn = dockDist <= ISLAND_WATERCRAFT_DOCK_SPEC.dockReturnRange;
+
+  // 11) 海上リングチャレンジ進行＆リング通過判定
+  if (course.isChallenge && !state.finished) {
+    state.elapsedMs += safeDt * 1000;
+    const targetRing = course.rings[state.currentRingIndex];
+    if (targetRing) {
+      const rDist = Math.hypot(state.x - targetRing.x, state.z - targetRing.z);
+      if (rDist <= targetRing.radius + 0.85) {
+        state.currentRingIndex += 1;
+        state.combo += 1;
+        if (state.combo > state.maxCombo) {
+          state.maxCombo = state.combo;
+        }
+        // リング通過でターボブースト +22% 即時回復！
+        state.boostGauge = Math.min(100, state.boostGauge + 22.0);
+        eventsOut.ringPassed = true;
+        eventsOut.ringCombo = state.combo;
+
+        if (state.currentRingIndex >= course.rings.length) {
+          state.finished = true;
+          state.isBoosting = false;
+          eventsOut.courseFinished = true;
+        }
+      }
+    }
+  }
+
+  return eventsOut;
+}

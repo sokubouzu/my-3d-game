@@ -20,6 +20,37 @@ export const BINOCULAR_ZOOM_FOV_DEG: Readonly<Record<BinocularZoomLevel, number>
 export const BINOCULAR_MIN_PITCH_RAD = -0.55;
 export const BINOCULAR_MAX_PITCH_RAD = 0.32;
 
+/** PHASE 6-ISLAND2a: 鏡筒・手すり・岩肌の映り込みを防ぐ前方＋上方オフセット (m) */
+export const BINOCULAR_CAM_FORWARD_OFFSET_M = 0.58;
+export const BINOCULAR_CAM_UP_OFFSET_M = 0.18;
+
+export interface BinocularCameraPosOut {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/**
+ * PHASE 6-ISLAND2a: 双眼鏡覗き込み時のクリーンなカメラ位置を算出する（ゼロアロケーション）。
+ * 設置座標より視線水平方向へわずかに前方・上方へオフセットし、手すりや台座・鏡筒の映り込みを防ぐ。
+ */
+export function computeBinocularCameraPosition(
+  specX: number,
+  specZ: number,
+  deckY: number,
+  deckOffsetY: number,
+  eyeHeightOffset: number,
+  yawRad: number,
+  out: BinocularCameraPosOut,
+): BinocularCameraPosOut {
+  const horizFx = -Math.sin(yawRad);
+  const horizFz = -Math.cos(yawRad);
+  out.x = specX + horizFx * BINOCULAR_CAM_FORWARD_OFFSET_M;
+  out.y = deckY + deckOffsetY + eyeHeightOffset + BINOCULAR_CAM_UP_OFFSET_M;
+  out.z = specZ + horizFz * BINOCULAR_CAM_FORWARD_OFFSET_M;
+  return out;
+}
+
 export interface BinocularLandmarkDef {
   readonly id: string;
   readonly label: string;

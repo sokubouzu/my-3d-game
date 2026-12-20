@@ -80,10 +80,11 @@ export interface TouchControlsProps {
   /** 6-BAYSIDE2: 竹芝ベイサイド 東京湾遊覧船クルーズ近接・乗船状態 */
   baysideCruise: BaysideCruiseStatusSnapshot;
   onCruiseInteract: () => void;
-  /** 6-ISLAND1b: しおかぜじま 宝探し・双眼鏡近接状態 */
+  /** 6-ISLAND1b / 6-ISLAND2a: しおかぜじま 宝探し・双眼鏡・水上バイクドック近接状態 */
   islandPlay: IslandPlayStatusSnapshot;
   onInspectIslandTreasure: () => void;
   onEnterIslandBinoculars: () => void;
+  onOpenIslandWatercraftMenu: () => void;
   onHorn: () => void;
 }
 
@@ -160,6 +161,7 @@ export function TouchControls({
   islandPlay,
   onInspectIslandTreasure,
   onEnterIslandBinoculars,
+  onOpenIslandWatercraftMenu,
   onHorn,
 }: TouchControlsProps) {
   // タッチ対応端末フラグ（常に UI を保持し、マウス/キーボード入力で絶対に非表示にしない）
@@ -253,10 +255,13 @@ export function TouchControls({
     onVehicleBrakeChange,
   ]);
 
+  const isWatercraftRiding = islandPlay.watercraft.riding;
+  const isDriveControlsActive = controlMode === 'vehicle' || isWatercraftRiding;
+
   // モード切替時に押しっぱなしポインタ状態だけを安全にリセット（UI のマウント・表示は維持）
   useEffect(() => {
     resetAllActivePointers();
-  }, [controlMode, resetAllActivePointers]);
+  }, [controlMode, isWatercraftRiding, resetAllActivePointers]);
 
   // 5-F3c-2: 遊具プレイ終了時にアクションボタン押下状態を確実に解除
   useEffect(() => {
@@ -527,7 +532,7 @@ export function TouchControls({
   };
 
   const handleSteerLeftDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (controlMode !== 'vehicle') return;
+    if (!isDriveControlsActive) return;
     if (steerLeftPointerIdRef.current !== null) return;
     event.preventDefault();
     event.stopPropagation();
@@ -558,7 +563,7 @@ export function TouchControls({
   const handleSteerRightDown = (
     event: ReactPointerEvent<HTMLButtonElement>,
   ) => {
-    if (controlMode !== 'vehicle') return;
+    if (!isDriveControlsActive) return;
     if (steerRightPointerIdRef.current !== null) return;
     event.preventDefault();
     event.stopPropagation();
@@ -721,7 +726,7 @@ export function TouchControls({
   };
 
   const handleAccelDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (controlMode !== 'vehicle') return;
+    if (!isDriveControlsActive) return;
     if (accelPointerIdRef.current !== null) return;
     event.preventDefault();
     event.stopPropagation();
@@ -772,7 +777,7 @@ export function TouchControls({
   };
 
   const handleBrakeDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (controlMode !== 'vehicle') return;
+    if (!isDriveControlsActive) return;
     if (brakePointerIdRef.current !== null) return;
     event.preventDefault();
     event.stopPropagation();
@@ -822,10 +827,10 @@ export function TouchControls({
         onLostPointerCapture={handleLookUp}
       />
 
-      {/* 徒歩モード UI（常時マウント・opacity:0 廃止・ベースリング＆ノブ固定表示・クルーズ/双眼鏡中は非表示） */}
+      {/* 徒歩モード UI（常時マウント・opacity:0 廃止・ベースリング＆ノブ固定表示・クルーズ/双眼鏡/水上バイク中は非表示） */}
       <div
-        className={`touch-mode-panel ${isFootMode && !baysideCruise.isCruising && !islandPlay.binocularsActive ? 'is-mode-active' : 'is-mode-inactive'}`}
-        aria-hidden={!isFootMode || baysideCruise.isCruising || islandPlay.binocularsActive}
+        className={`touch-mode-panel ${isFootMode && !baysideCruise.isCruising && !islandPlay.binocularsActive && !isWatercraftRiding ? 'is-mode-active' : 'is-mode-inactive'}`}
+        aria-hidden={!isFootMode || baysideCruise.isCruising || islandPlay.binocularsActive || isWatercraftRiding}
       >
         {/* 徒歩: 画面左下 移動バーチャルスティック */}
         <div
@@ -965,6 +970,37 @@ export function TouchControls({
               <span className="street-interact-main">🔭 そうがんきょうを のぞく</span>
               <span className="street-interact-sub">
                 ふじさん・サメ・いりえ を みる (E/F)
+              </span>
+            </button>
+          )}
+
+        {/* 6-ISLAND2a: 桟橋 水上バイク係留ドック搭乗ボタン */}
+        {isFootMode &&
+          !playground.isPlaying &&
+          !npcDialogue.active &&
+          !baysideCruise.isCruising &&
+          !baysideCruise.ticketModalOpen &&
+          !trainTransit.isInTransit &&
+          !trainTransit.ticketModalOpen &&
+          !islandPlay.binocularsActive &&
+          !islandPlay.bookOpen &&
+          islandPlay.discoveryCard === null &&
+          !islandPlay.watercraft.menuOpen &&
+          !isWatercraftRiding &&
+          islandPlay.watercraft.nearbyDock && (
+            <button
+              type="button"
+              className="island-watercraft-interact-btn"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onOpenIslandWatercraftMenu();
+              }}
+              aria-label="すいじょうバイクに のる"
+            >
+              <span className="street-interact-main">🚤 すいじょうバイクに のる</span>
+              <span className="street-interact-sub">
+                フリーライド ＆ 3コース チャレンジ (E/F)
               </span>
             </button>
           )}
@@ -1388,10 +1424,10 @@ export function TouchControls({
         )}
       </div>
 
-      {/* 運転モード UI（常時マウント・opacity:0 廃止・左右ステアリング固定表示） */}
+      {/* 運転モード UI（常時マウント・opacity:0 廃止・左右ステアリング固定表示・水上バイク搭乗中も共用） */}
       <div
-        className={`touch-mode-panel ${isVehicleMode ? 'is-mode-active' : 'is-mode-inactive'}`}
-        aria-hidden={!isVehicleMode}
+        className={`touch-mode-panel ${isDriveControlsActive ? 'is-mode-active' : 'is-mode-inactive'}`}
+        aria-hidden={!isDriveControlsActive}
       >
         {/* 運転: 画面左下 左右ステアリングボタン */}
         <div className="drive-steer-group" aria-label="Steering Controls">
@@ -1424,6 +1460,25 @@ export function TouchControls({
 
         {/* 運転: 画面右下 降車ボタン + ガレージ保管 + 走行モード + デジタルスピードメーター＆耐久度 + ブレーキ/バック + アクセルペダル */}
         <div className="drive-right-controls">
+          {isWatercraftRiding && (
+            <button
+              type="button"
+              className={`watercraft-boost-btn${sprintPressed || islandPlay.watercraft.isBoosting ? ' is-pressed' : ''}${
+                islandPlay.watercraft.boostGauge >= 12 ? ' is-ready' : ' is-low'
+              }`}
+              onPointerDown={handleSprintDown}
+              onPointerUp={handleSprintUp}
+              onPointerCancel={handleSprintUp}
+              onLostPointerCapture={handleSprintUp}
+              aria-label="ターボブースト"
+            >
+              <span className="watercraft-boost-main">⚡ BOOST</span>
+              <span className="watercraft-boost-sub">
+                {islandPlay.watercraft.boostGauge}% (Shift)
+              </span>
+            </button>
+          )}
+
           {isVehicleMode && homeGarage.promptKind === 'garage_store' && (
             <button
               type="button"
@@ -1436,6 +1491,7 @@ export function TouchControls({
             </button>
           )}
 
+          {isVehicleMode && (
           <button
             type="button"
             className={`interact-btn interact-btn-exit${
@@ -1460,6 +1516,7 @@ export function TouchControls({
                   : '停車で降車'}
             </span>
           </button>
+          )}
 
           {/* 3-F / 5-F1: 自転車乗車時はワンタップ「ベル」ボタン、車・バイク時は走行モード（速度リミッター）切替ボタン */}
           {isVehicleMode &&

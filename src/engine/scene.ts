@@ -92,6 +92,7 @@ import {
   formatBinocularCompass,
   getBinocularFovDeg,
   getBinocularPanScale,
+  computeBinocularCameraPosition,
   wrapBinocularYaw,
   type BinocularDetectedLandmark,
   type BinocularZoomLevel,
@@ -107,6 +108,23 @@ import {
   type IslandTreasureSaveRecord,
   type TreasureSensorBand,
 } from '../gameplay/islandTreasureLogic';
+import {
+  ISLAND_WATERCRAFT_DOCK_SPEC,
+  WATERCRAFT_COURSES,
+  createDefaultIslandWatercraftSave,
+  createWatercraftSimState,
+  finalizeWatercraftChallengeRun,
+  isWatercraftChallengeCourseId,
+  resetWatercraftForMode,
+  sanitizeIslandWatercraftSave,
+  stepWatercraftSimulation,
+  type IslandWatercraftSaveRecord,
+  type WatercraftControlInput,
+  type WatercraftFinishOutcome,
+  type WatercraftModeId,
+  type WatercraftSimState,
+  type WatercraftStepEvents,
+} from '../gameplay/islandWatercraftLogic';
 import { createTrainCabinViewController } from '../world/trainCabinView';
 import type { HomeSeatId } from '../world/playerHomeLifeConfig';
 import {
@@ -348,6 +366,28 @@ export interface IslandDiscoveryCardSnapshot {
   isGrandPrize: boolean;
 }
 
+export interface IslandWatercraftStatusSnapshot {
+  nearbyDock: boolean;
+  menuOpen: boolean;
+  riding: boolean;
+  mode: WatercraftModeId;
+  courseTitle: string;
+  isChallenge: boolean;
+  elapsedMs: number;
+  currentRingIndex: number;
+  totalRings: number;
+  combo: number;
+  maxCombo: number;
+  speedKmh: number;
+  boostGauge: number;
+  isBoosting: boolean;
+  isDrifting: boolean;
+  sharkWarningLevel: number;
+  nearDockReturn: boolean;
+  result: WatercraftFinishOutcome | null;
+  records: IslandWatercraftSaveRecord;
+}
+
 export interface IslandPlayStatusSnapshot {
   discoveredIds: string[];
   discoveredCount: number;
@@ -368,6 +408,7 @@ export interface IslandPlayStatusSnapshot {
   binocularsHeadingDeg: number;
   binocularsCardinal: string;
   binocularsLandmark: BinocularDetectedLandmark | null;
+  watercraft: IslandWatercraftStatusSnapshot;
 }
 
 export interface GameEngineHandle {
@@ -432,6 +473,11 @@ export interface GameEngineHandle {
   exitIslandBinoculars: () => void;
   setIslandBinocularsZoom: (zoom: BinocularZoomLevel) => void;
   panIslandBinoculars: (deltaYawRad: number, deltaPitchRad: number) => void;
+  /** PHASE 6-ISLAND2a: しおかぜじま 水上バイク＆3コース海上リングチャレンジ API */
+  openIslandWatercraftMenu: () => void;
+  closeIslandWatercraftMenu: () => void;
+  startIslandWatercraftMode: (mode: WatercraftModeId) => void;
+  returnIslandWatercraftToPier: () => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
   setTouchSprint: (active: boolean) => void;
@@ -775,11 +821,40 @@ export function startGameEngine(
   let islandBinocularsYaw: number = ISLAND_BINOCULARS_SPEC.initialLookYaw;
   let islandBinocularsPitch: number = ISLAND_BINOCULARS_SPEC.initialLookPitch;
   let islandBinocularsLandmark: BinocularDetectedLandmark | null = null;
+  // 6-ISLAND2a: しおかぜじま 水上バイク＆3コース海上リングチャレンジ ランタイム状態＆後方互換セーブ連携
+  let islandWatercraftSave: IslandWatercraftSaveRecord = homeGarageSystem.hasInitialSave()
+    ? sanitizeIslandWatercraftSave(homeGarageSystem.getInitialSavedIslandWatercraft())
+    : createDefaultIslandWatercraftSave();
+  homeGarageSystem.setIslandWatercraftProvider(() => ({
+    bestTimesMs: { ...islandWatercraftSave.bestTimesMs },
+    bestRanks: { ...islandWatercraftSave.bestRanks },
+    firstSBonusClaimed: { ...islandWatercraftSave.firstSBonusClaimed },
+  }));
+  const islandWatercraftSim: WatercraftSimState = createWatercraftSimState();
+  const islandWatercraftEventsScratch: WatercraftStepEvents = {
+    ringPassed: false,
+    ringCombo: 0,
+    courseFinished: false,
+    buoyHit: false,
+    sharkHit: false,
+    boundaryHit: false,
+    outerBoundaryHit: false,
+    boostStarted: false,
+  };
+  let islandNearbyWatercraftDock = false;
+  let islandWatercraftMenuOpen = false;
+  let islandWatercraftResult: WatercraftFinishOutcome | null = null;
+  let islandWatercraftCamYawOffset = 0;
+  let islandWatercraftCamFov = BINOCULAR_DEFAULT_TPS_FOV_DEG;
+  let islandWatercraftHudEmitAccumSec = 0;
+  const islandWatercraftCamPosScratch = new THREE.Vector3();
+  const islandWatercraftCamLookScratch = new THREE.Vector3();
   const islandSharkPosScratch = new THREE.Vector3();
   const islandBinoCamPosScratch = new THREE.Vector3();
   const islandBinoLookScratch = new THREE.Vector3();
   const buildIslandPlaySnapshot = (): IslandPlayStatusSnapshot => {
     const compass = formatBinocularCompass(islandBinocularsYaw);
+    const activeCourse = WATERCRAFT_COURSES[islandWatercraftSim.mode];
     return {
       discoveredIds: [...islandTreasureState.discoveredIds],
       discoveredCount: islandTreasureState.discoveredIds.length,
@@ -802,6 +877,31 @@ export function startGameEngine(
       binocularsLandmark: islandBinocularsLandmark
         ? { ...islandBinocularsLandmark }
         : null,
+      watercraft: {
+        nearbyDock: islandNearbyWatercraftDock,
+        menuOpen: islandWatercraftMenuOpen,
+        riding: islandWatercraftSim.active,
+        mode: islandWatercraftSim.mode,
+        courseTitle: activeCourse.title,
+        isChallenge: activeCourse.isChallenge,
+        elapsedMs: Math.round(islandWatercraftSim.elapsedMs),
+        currentRingIndex: islandWatercraftSim.currentRingIndex,
+        totalRings: islandWatercraftSim.totalRings,
+        combo: islandWatercraftSim.combo,
+        maxCombo: islandWatercraftSim.maxCombo,
+        speedKmh: islandWatercraftSim.speedKmh,
+        boostGauge: Math.round(islandWatercraftSim.boostGauge),
+        isBoosting: islandWatercraftSim.isBoosting,
+        isDrifting: islandWatercraftSim.isDrifting,
+        sharkWarningLevel: islandWatercraftSim.sharkWarningLevel,
+        nearDockReturn: islandWatercraftSim.nearDockReturn,
+        result: islandWatercraftResult ? { ...islandWatercraftResult } : null,
+        records: {
+          bestTimesMs: { ...islandWatercraftSave.bestTimesMs },
+          bestRanks: { ...islandWatercraftSave.bestRanks },
+          firstSBonusClaimed: { ...islandWatercraftSave.firstSBonusClaimed },
+        },
+      },
     };
   };
   // 5-LOOP1: 統合ミッション（配達・バス運行・タイムアタック報酬連携）＆アンロック／カスタムペイント／シティランク
@@ -1836,6 +1936,7 @@ export function startGameEngine(
     islandBinocularsLandmark = null;
     camera.fov = BINOCULAR_DEFAULT_TPS_FOV_DEG;
     camera.updateProjectionMatrix();
+    islandArea?.setBinocularsVisible(true);
     islandArea?.setBinocularsHeadAim(
       ISLAND_BINOCULARS_SPEC.initialLookYaw,
       ISLAND_BINOCULARS_SPEC.initialLookPitch,
@@ -1853,6 +1954,158 @@ export function startGameEngine(
     return true;
   };
 
+  const returnIslandWatercraftToPierInternal = (
+    teleportPlayerToPier: boolean,
+    playSe: boolean,
+  ): boolean => {
+    const wasActive =
+      islandWatercraftSim.active ||
+      islandWatercraftMenuOpen ||
+      islandWatercraftResult !== null;
+    const wasRiding = islandWatercraftSim.active;
+    islandWatercraftSim.active = false;
+    islandWatercraftSim.finished = false;
+    islandWatercraftSim.isBoosting = false;
+    islandWatercraftSim.isDrifting = false;
+    islandWatercraftSim.vx = 0;
+    islandWatercraftSim.vz = 0;
+    islandWatercraftSim.forwardSpeed = 0;
+    islandWatercraftSim.speedKmh = 0;
+    islandWatercraftSim.sharkWarningLevel = 0;
+    islandWatercraftSim.nearDockReturn = false;
+    islandWatercraftMenuOpen = false;
+    islandWatercraftResult = null;
+    islandWatercraftCamYawOffset = 0;
+    islandWatercraftCamFov = BINOCULAR_DEFAULT_TPS_FOV_DEG;
+
+    soundManager.stopWatercraftAudio();
+
+    if (wasRiding) {
+      camera.fov = BINOCULAR_DEFAULT_TPS_FOV_DEG;
+      camera.updateProjectionMatrix();
+      if (playerController) {
+        if (teleportPlayerToPier) {
+          playerController.exitBikeRide(
+            scene,
+            ISLAND_WATERCRAFT_DOCK_SPEC.returnPierX,
+            ISLAND_WATERCRAFT_DOCK_SPEC.returnPierY,
+            ISLAND_WATERCRAFT_DOCK_SPEC.returnPierZ,
+            ISLAND_WATERCRAFT_DOCK_SPEC.returnPierYaw,
+          );
+          playerController.getPosition(playerPos);
+          focusPos.copy(playerPos);
+          tpsCamera.alignBehind(ISLAND_WATERCRAFT_DOCK_SPEC.returnPierYaw);
+        } else {
+          playerController.exitBikeRide(
+            scene,
+            playerPos.x,
+            playerPos.y,
+            playerPos.z,
+            playerController.getYaw(),
+          );
+        }
+      }
+      islandArea?.syncWatercraftVisuals(0, islandWatercraftSim);
+      inputManager.clearAllInputs();
+      if (playSe) {
+        soundManager.playDialogueUiSe('close');
+      }
+    }
+    return wasActive;
+  };
+
+  const openIslandWatercraftMenuInternal = (): boolean => {
+    if (
+      activeWorldArea !== 'island' ||
+      !playerController ||
+      controlMode !== 'foot' ||
+      baysideCruiseSystem.isCruiseActive() ||
+      islandBinocularsActive ||
+      islandTreasureBookOpen ||
+      islandDiscoveryCard !== null ||
+      npcDialogueSession.isActive()
+    ) {
+      return false;
+    }
+    if (streetLifeSystem.isSittingOnBench()) {
+      streetLifeSystem.exitBench();
+    }
+    islandWatercraftResult = null;
+    islandWatercraftMenuOpen = true;
+    inputManager.clearAllInputs();
+    soundManager.playDialogueUiSe('open');
+    return true;
+  };
+
+  const startIslandWatercraftModeInternal = (mode: WatercraftModeId): boolean => {
+    if (
+      activeWorldArea !== 'island' ||
+      !playerController ||
+      !islandArea ||
+      baysideCruiseSystem.isCruiseActive()
+    ) {
+      return false;
+    }
+    exitIslandBinocularsInternal(false);
+    if (streetLifeSystem.isSittingOnBench()) {
+      streetLifeSystem.exitBench();
+    }
+    closeNpcDialogueInternal(false);
+    islandTreasureBookOpen = false;
+    islandDiscoveryCard = null;
+    islandWatercraftMenuOpen = false;
+    islandWatercraftResult = null;
+    islandNearbyWatercraftDock = false;
+    islandNearbyTreasureId = null;
+    islandNearbyBinoculars = false;
+    islandArea.setTreasureSparkleTarget(null);
+
+    resetWatercraftForMode(islandWatercraftSim, mode);
+    islandWatercraftCamYawOffset = 0;
+    islandWatercraftCamFov = BINOCULAR_DEFAULT_TPS_FOV_DEG;
+    islandWatercraftHudEmitAccumSec = 0;
+
+    const riderAnchor = islandArea.getWatercraftRiderAnchor();
+    if (riderAnchor) {
+      playerController.enterBikeRide(
+        riderAnchor,
+        ISLAND_WATERCRAFT_DOCK_SPEC.riderOffsetY,
+        ISLAND_WATERCRAFT_DOCK_SPEC.riderOffsetZ,
+        ISLAND_WATERCRAFT_DOCK_SPEC.riderForwardLeanRad,
+        'Driving',
+      );
+      playerController.updateRidingAnimation(0);
+    }
+    islandArea.syncWatercraftVisuals(0, islandWatercraftSim);
+    islandArea.triggerWatercraftSplash(0.85);
+    camera.fov = BINOCULAR_DEFAULT_TPS_FOV_DEG;
+    camera.updateProjectionMatrix();
+    camera.position.set(
+      islandWatercraftSim.x - Math.sin(islandWatercraftSim.yaw) * 6.8,
+      islandWatercraftSim.y + 2.6,
+      islandWatercraftSim.z - Math.cos(islandWatercraftSim.yaw) * 6.8,
+    );
+    camera.lookAt(
+      islandWatercraftSim.x + Math.sin(islandWatercraftSim.yaw) * 6.0,
+      islandWatercraftSim.y + 1.25,
+      islandWatercraftSim.z + Math.cos(islandWatercraftSim.yaw) * 6.0,
+    );
+    inputManager.clearAllInputs();
+    soundManager.updateFootsteps(0, false, 0, false);
+    soundManager.playWatercraftBoostIgnite();
+
+    const course = WATERCRAFT_COURSES[mode];
+    baysideCruiseSystem.showToast(
+      `🚤 ${course.title} スタート！`,
+      course.isChallenge
+        ? `リングを ${course.rings.length}こ くぐろう！ Shift/BOOSTで ターボ！`
+        : 'しおかぜじまの うみを じゆうに はしろう！',
+      'info',
+      2800,
+    );
+    return true;
+  };
+
   const inspectNearbyIslandTreasureInternal = (): boolean => {
     if (
       activeWorldArea !== 'island' ||
@@ -1861,6 +2114,8 @@ export function startGameEngine(
       streetLifeSystem.isSittingOnBench() ||
       baysideCruiseSystem.isCruiseActive() ||
       islandBinocularsActive ||
+      islandWatercraftSim.active ||
+      islandWatercraftMenuOpen ||
       islandTreasureBookOpen ||
       islandDiscoveryCard !== null ||
       npcDialogueSession.isActive()
@@ -1911,15 +2166,18 @@ export function startGameEngine(
 
   const resetIslandPlayTransient = (): void => {
     exitIslandBinocularsInternal(false);
+    returnIslandWatercraftToPierInternal(false, false);
     islandTreasureBookOpen = false;
     islandDiscoveryCard = null;
     islandNearbyTreasureId = null;
     islandNearbyTreasureName = '';
     islandNearbyTreasureVerb = '';
     islandNearbyBinoculars = false;
+    islandNearbyWatercraftDock = false;
     islandTreasureSonarTimerSec = 0;
     islandArea?.setTreasureSparkleTarget(null);
     soundManager.stopIslandAmbientAudio();
+    soundManager.stopWatercraftAudio();
   };
 
   const applyActiveAreaVisibility = (targetArea: WorldAreaId): void => {
@@ -1967,6 +2225,7 @@ export function startGameEngine(
       baysideCruiseSystem.resetTransientState(false);
       soundManager.updateBayCruiseAudio(0, false);
       soundManager.stopIslandAmbientAudio();
+      soundManager.stopWatercraftAudio();
       takeshibaArea?.endNpcDialogue(null);
       takeshibaArea?.setActive(false);
       islandArea?.endNpcDialogue(null);
@@ -2932,6 +3191,8 @@ export function startGameEngine(
       streetLifeSystem.isSittingOnBench() ||
       baysideCruiseSystem.isCruiseActive() ||
       islandBinocularsActive ||
+      islandWatercraftSim.active ||
+      islandWatercraftMenuOpen ||
       islandTreasureBookOpen ||
       islandDiscoveryCard !== null ||
       npcDialogueSession.isActive()
@@ -2954,6 +3215,7 @@ export function startGameEngine(
     camera.fov = getBinocularFovDeg(1);
     camera.updateProjectionMatrix();
     playerController.setVisible(false);
+    islandArea?.setBinocularsVisible(false);
     islandArea?.setBinocularsHeadAim(islandBinocularsYaw, islandBinocularsPitch);
     inputManager.clearAllInputs();
     soundManager.updateFootsteps(0, false, 0, false);
@@ -3749,6 +4011,8 @@ export function startGameEngine(
       baysideCruiseSystem.isTicketModalOpen() ||
       islandTreasureBookOpen ||
       islandDiscoveryCard !== null ||
+      islandWatercraftMenuOpen ||
+      islandWatercraftResult !== null ||
       fullMapOpen;
     if (isHomeUiBlocking) {
       input.moveX = 0;
@@ -3775,7 +4039,7 @@ export function startGameEngine(
     if (isBaysideCruisingNow) {
       baysideCruiseSystem.applyLookDelta(input.lookDeltaX, input.lookDeltaY);
       baysideCruiseSystem.applyZoomDelta(input.zoomDelta);
-    } else if (!islandBinocularsActive) {
+    } else if (!islandBinocularsActive && !islandWatercraftSim.active) {
       tpsCamera.applyLookDelta(input.lookDeltaX, input.lookDeltaY);
       tpsCamera.applyZoomDelta(input.zoomDelta);
     }
@@ -4195,14 +4459,14 @@ export function startGameEngine(
             ISLAND_BINOCULARS_SPEC.x,
             ISLAND_BINOCULARS_SPEC.z,
           );
-          const binoEyeY =
-            binoDeckY +
-            ISLAND_BINOCULARS_SPEC.deckOffsetY +
-            ISLAND_BINOCULARS_SPEC.eyeHeightOffset;
-          islandBinoCamPosScratch.set(
+          computeBinocularCameraPosition(
             ISLAND_BINOCULARS_SPEC.x,
-            binoEyeY,
             ISLAND_BINOCULARS_SPEC.z,
+            binoDeckY,
+            ISLAND_BINOCULARS_SPEC.deckOffsetY,
+            ISLAND_BINOCULARS_SPEC.eyeHeightOffset,
+            islandBinocularsYaw,
+            islandBinoCamPosScratch,
           );
           const cosP = Math.cos(islandBinocularsPitch);
           const fx = -Math.sin(islandBinocularsYaw) * cosP;
@@ -4222,8 +4486,10 @@ export function startGameEngine(
             islandBinocularsPitch,
           );
           islandArea?.updateArea(dt, 'none', 0, playerPos.x, playerPos.z);
+          islandArea?.syncWatercraftVisuals(dt, islandWatercraftSim);
           islandArea?.setTreasureSparkleTarget(null);
           soundManager.updateFootsteps(0, false, 0, false);
+          soundManager.stopWatercraftAudio();
           soundManager.updateIslandAmbientAudio(
             dt,
             true,
@@ -4256,14 +4522,204 @@ export function startGameEngine(
           ) {
             modeOrPromptChanged = true;
           }
-          if (islandNearbyTreasureId !== null || islandNearbyBinoculars) {
+          if (
+            islandNearbyTreasureId !== null ||
+            islandNearbyBinoculars ||
+            islandNearbyWatercraftDock
+          ) {
             islandNearbyTreasureId = null;
             islandNearbyTreasureName = '';
             islandNearbyTreasureVerb = '';
             islandNearbyBinoculars = false;
+            islandNearbyWatercraftDock = false;
             modeOrPromptChanged = true;
           }
+        } else if (islandWatercraftSim.active) {
+          // PHASE 6-ISLAND2a: 水上バイク操縦＆3コース海上リングチャレンジ（物理・ドリフト・ブースト・サメ警告・追従カメラ）
+          islandArea?.updateArea(
+            dt,
+            'none',
+            0,
+            islandWatercraftSim.x,
+            islandWatercraftSim.z,
+          );
+          const hasShark =
+            islandArea?.getSharkWorldPosition(islandSharkPosScratch) ?? false;
+          const craftInput: WatercraftControlInput = {
+            steer: input.vehicleSteer,
+            throttle: input.vehicleThrottle,
+            brake: input.vehicleBrake,
+            driftAssist: input.vehicleHandbrake,
+            boost: input.sprint,
+          };
+          const oceanTime = islandArea?.getOceanElapsedSec() ?? 0;
+          const ev = stepWatercraftSimulation(
+            islandWatercraftSim,
+            craftInput,
+            dt,
+            oceanTime,
+            hasShark ? islandSharkPosScratch : null,
+            islandWatercraftEventsScratch,
+          );
+
+          if (ev.boostStarted) {
+            soundManager.playWatercraftBoostIgnite();
+            islandArea?.triggerWatercraftSplash(0.95);
+            modeOrPromptChanged = true;
+          }
+          if (ev.ringPassed) {
+            soundManager.playWatercraftRingPass(ev.ringCombo);
+            islandArea?.triggerWatercraftRingFlash();
+            islandArea?.triggerWatercraftSplash(0.7);
+            modeOrPromptChanged = true;
+          }
+          if (ev.buoyHit) {
+            soundManager.playWatercraftHazardHit(false);
+            islandArea?.triggerWatercraftSplash(1.5);
+            baysideCruiseSystem.showToast(
+              '🚧 しょうがいブイに せっしょく！',
+              'スピードダウン ＆ コンボリセット！',
+              'warn',
+              2100,
+            );
+            modeOrPromptChanged = true;
+          }
+          if (ev.sharkHit) {
+            soundManager.playWatercraftHazardHit(true);
+            islandArea?.triggerWatercraftSplash(2.0);
+            baysideCruiseSystem.showToast(
+              '🦈 ホオジロザメに ぶつかった！',
+              'おおきく はじかれた！ ターボで にげよう！',
+              'warn',
+              2500,
+            );
+            modeOrPromptChanged = true;
+          }
+          if (ev.outerBoundaryHit && islandWatercraftSim.boundaryToastCooldownSec <= 0) {
+            islandWatercraftSim.boundaryToastCooldownSec = 2.8;
+            soundManager.playWatercraftHazardHit(false);
+            baysideCruiseSystem.showToast(
+              '🌊 ここから さきは おきあい エリアがい だよ！',
+              'しまの まわりの コースへ もどろう',
+              'warn',
+              2200,
+            );
+            modeOrPromptChanged = true;
+          } else if (ev.boundaryHit && islandWatercraftSim.boundaryToastCooldownSec <= 0) {
+            islandWatercraftSim.boundaryToastCooldownSec = 1.6;
+            soundManager.playWatercraftHazardHit(false);
+            islandArea?.triggerWatercraftSplash(1.0);
+          }
+
+          if (ev.courseFinished && isWatercraftChallengeCourseId(islandWatercraftSim.mode)) {
+            const outcome = finalizeWatercraftChallengeRun(
+              islandWatercraftSave,
+              islandWatercraftSim.mode,
+              islandWatercraftSim.elapsedMs,
+              islandWatercraftSim.maxCombo,
+            );
+            islandWatercraftSave = outcome.nextSave;
+            islandWatercraftResult = outcome;
+            walletSystem.addBonus(outcome.totalRewardYen);
+            soundManager.playWatercraftCourseFinish(outcome.rank);
+            homeGarageSystem.saveProgressionImmediate(
+              timeOfDayController?.getMode() ?? 'day',
+              weatherController?.getMode() ?? 'sunny',
+              coinSystem.getStatus().totalCollected,
+            );
+            refreshTitleSaveSummary();
+            inputManager.clearAllInputs();
+            modeOrPromptChanged = true;
+          }
+
+          // ドック近接時に E/F で桟橋へ安全帰還可能
+          if (input.interactPressed && islandWatercraftSim.nearDockReturn && !islandWatercraftResult) {
+            returnIslandWatercraftToPierInternal(true, true);
+            modeOrPromptChanged = true;
+          } else {
+            islandArea?.syncWatercraftVisuals(dt, islandWatercraftSim);
+            playerController?.updateRidingAnimation(dt);
+            focusPos.set(
+              islandWatercraftSim.x,
+              islandWatercraftSim.y + 0.9,
+              islandWatercraftSim.z,
+            );
+
+            // 追従チェイスカメラ（ドラッグ微調整＋走行時自動正面復帰＋ブーストFOV拡大＋衝突シェイク）
+            if (Math.abs(input.lookDeltaX) > 1e-4) {
+              islandWatercraftCamYawOffset = Math.max(
+                -1.2,
+                Math.min(1.2, islandWatercraftCamYawOffset - input.lookDeltaX * 0.0042),
+              );
+            } else if (Math.abs(islandWatercraftSim.forwardSpeed) > 2.0) {
+              islandWatercraftCamYawOffset *= Math.exp(-3.2 * dt);
+            }
+            const camYaw = islandWatercraftSim.yaw + islandWatercraftCamYawOffset;
+            const speedNorm = Math.min(1, Math.abs(islandWatercraftSim.forwardSpeed) / 26.0);
+            const camDist = 6.7 + speedNorm * 1.15 + (islandWatercraftSim.isBoosting ? 0.55 : 0);
+            const camHeight = 2.55 + speedNorm * 0.25;
+            const shakeAmp =
+              islandWatercraftSim.cameraShakeSec > 0
+                ? islandWatercraftSim.cameraShakeSec * 0.38
+                : 0;
+            const shakeX = shakeAmp > 0 ? Math.sin(oceanTime * 55.0) * shakeAmp : 0;
+            const shakeY = shakeAmp > 0 ? Math.cos(oceanTime * 47.0) * shakeAmp * 0.7 : 0;
+
+            islandWatercraftCamPosScratch.set(
+              islandWatercraftSim.x - Math.sin(camYaw) * camDist + shakeX,
+              Math.max(
+                islandWatercraftSim.y + 1.4,
+                islandWatercraftSim.y + camHeight + shakeY,
+              ),
+              islandWatercraftSim.z - Math.cos(camYaw) * camDist,
+            );
+            islandWatercraftCamLookScratch.set(
+              islandWatercraftSim.x + Math.sin(islandWatercraftSim.yaw) * 6.2,
+              islandWatercraftSim.y + 1.25,
+              islandWatercraftSim.z + Math.cos(islandWatercraftSim.yaw) * 6.2,
+            );
+            camera.position.lerp(
+              islandWatercraftCamPosScratch,
+              Math.min(1, dt * 10.5),
+            );
+            camera.lookAt(islandWatercraftCamLookScratch);
+
+            const targetFov = islandWatercraftSim.isBoosting
+              ? 67.0
+              : BINOCULAR_DEFAULT_TPS_FOV_DEG + speedNorm * 4.5;
+            if (Math.abs(islandWatercraftCamFov - targetFov) > 0.05) {
+              islandWatercraftCamFov +=
+                (targetFov - islandWatercraftCamFov) * Math.min(1, dt * 6.5);
+              camera.fov = islandWatercraftCamFov;
+              camera.updateProjectionMatrix();
+            }
+
+            soundManager.updateFootsteps(0, false, 0, false);
+            soundManager.updateWatercraftAudio(
+              !islandWatercraftResult,
+              islandWatercraftSim.forwardSpeed,
+              craftInput.throttle,
+              islandWatercraftSim.isBoosting,
+              islandWatercraftSim.driftIntensity,
+            );
+            soundManager.updateIslandAmbientAudio(
+              dt,
+              true,
+              islandWatercraftSim.x,
+              islandWatercraftSim.z,
+              0,
+              nightFactorNow,
+            );
+
+            // HUD（タイム・速度・ブースト・サメ警告）を 12Hz 程度で滑らか同期
+            islandWatercraftHudEmitAccumSec += dt;
+            if (islandWatercraftHudEmitAccumSec >= 0.08) {
+              islandWatercraftHudEmitAccumSec = 0;
+              modeOrPromptChanged = true;
+            }
+          }
         } else {
+          soundManager.stopWatercraftAudio();
           let islandInputConsumed = false;
 
           // PHASE 6-ISLAND1b: ビーチチェア 8 脚・木製ベンチ 3 基からの起立
@@ -4293,7 +4749,7 @@ export function startGameEngine(
             islandInputConsumed = true;
           }
 
-          // 統合 E/F インタラクト（船・案内所 > 宝物 > 双眼鏡 > 近い方の座席/NPC）
+          // 統合 E/F インタラクト（水上バイクドック・船・案内所 > 宝物 > 双眼鏡 > 近い方の座席/NPC）
           if (
             !islandInputConsumed &&
             input.interactPressed &&
@@ -4301,6 +4757,11 @@ export function startGameEngine(
             !isHomeUiBlocking
           ) {
             if (
+              islandNearbyWatercraftDock &&
+              openIslandWatercraftMenuInternal()
+            ) {
+              modeOrPromptChanged = true;
+            } else if (
               baysideCruiseSystem.getNearbyKind() !== 'none' &&
               executeCruiseInteractAction()
             ) {
@@ -4402,6 +4863,7 @@ export function startGameEngine(
           }
 
           islandArea?.updateArea(dt, 'none', 0, playerPos.x, playerPos.z);
+          islandArea?.syncWatercraftVisuals(dt, islandWatercraftSim);
           soundManager.updateIslandAmbientAudio(
             dt,
             true,
@@ -4469,7 +4931,7 @@ export function startGameEngine(
             islandTreasureSonarTimerSec = 0.25;
           }
 
-          // 至近宝物・灯台双眼鏡プロンプト
+          // 至近宝物・灯台双眼鏡・桟橋水上バイクドックプロンプト
           const nearbyTreasure = canIslandFootInteract
             ? findNearbyInspectableTreasure(
                 playerPos.x,
@@ -4495,6 +4957,17 @@ export function startGameEngine(
             ) <= ISLAND_BINOCULARS_SPEC.interactRange;
           if (nextNearbyBino !== islandNearbyBinoculars) {
             islandNearbyBinoculars = nextNearbyBino;
+            modeOrPromptChanged = true;
+          }
+
+          const nextNearbyWatercraft =
+            canIslandFootInteract &&
+            Math.hypot(
+              playerPos.x - ISLAND_WATERCRAFT_DOCK_SPEC.interactX,
+              playerPos.z - ISLAND_WATERCRAFT_DOCK_SPEC.interactZ,
+            ) <= ISLAND_WATERCRAFT_DOCK_SPEC.interactRange;
+          if (nextNearbyWatercraft !== islandNearbyWatercraftDock) {
+            islandNearbyWatercraftDock = nextNearbyWatercraft;
             modeOrPromptChanged = true;
           }
 
@@ -4536,6 +5009,7 @@ export function startGameEngine(
       }
     } else {
     soundManager.stopIslandAmbientAudio();
+    soundManager.stopWatercraftAudio();
     soundManager.updateBayCruiseAudio(0, false, false, 0, 0);
     // 5-F3c-2: 降車後のブランコ・スプリング木馬は常に自然な減衰振動で静止状態へ戻す
     playgroundPlaySystem.updatePassiveDamping(dt);
@@ -6150,6 +6624,7 @@ export function startGameEngine(
       trainTransitSystem.resetToInitial(true);
       baysideCruiseSystem.resetTransientState(true);
       islandTreasureState = createDefaultIslandTreasureSave();
+      islandWatercraftSave = createDefaultIslandWatercraftSave();
       islandTreasureSensorEnabled = true;
       islandTreasureSensorBand = 'idle';
       islandTreasureSensorDist = null;
@@ -6700,7 +7175,9 @@ export function startGameEngine(
       if (
         activeWorldArea !== 'island' ||
         baysideCruiseSystem.isCruiseActive() ||
-        islandBinocularsActive
+        islandBinocularsActive ||
+        islandWatercraftSim.active ||
+        islandWatercraftMenuOpen
       ) {
         return;
       }
@@ -6758,6 +7235,28 @@ export function startGameEngine(
         islandBinocularsPitch + deltaPitchRad * scale,
       );
       emitStatus();
+    },
+    openIslandWatercraftMenu: () => {
+      if (openIslandWatercraftMenuInternal()) {
+        emitStatus();
+      }
+    },
+    closeIslandWatercraftMenu: () => {
+      if (!islandWatercraftMenuOpen) return;
+      islandWatercraftMenuOpen = false;
+      inputManager.clearAllInputs();
+      soundManager.playDialogueUiSe('close');
+      emitStatus();
+    },
+    startIslandWatercraftMode: (mode: WatercraftModeId) => {
+      if (startIslandWatercraftModeInternal(mode)) {
+        emitStatus();
+      }
+    },
+    returnIslandWatercraftToPier: () => {
+      if (returnIslandWatercraftToPierInternal(true, true)) {
+        emitStatus();
+      }
     },
     triggerNpcTalk: () => {
       if (startNpcDialogueWithNearby()) {
@@ -7235,25 +7734,48 @@ export function startGameEngine(
       }
 
       if (activeWorldArea === 'island') {
-        if (baysideCruiseSystem.isCruiseActive() && islandArea) {
+        if (islandWatercraftSim.active) {
+          out.playerX = islandWatercraftSim.x;
+          out.playerZ = islandWatercraftSim.z;
+          out.playerYaw = islandWatercraftSim.yaw;
+          out.cameraYaw = islandWatercraftSim.yaw + islandWatercraftCamYawOffset;
+          out.isDriving = true;
+          const activeCourse = WATERCRAFT_COURSES[islandWatercraftSim.mode];
+          const curRing =
+            activeCourse.isChallenge && !islandWatercraftSim.finished
+              ? activeCourse.rings[islandWatercraftSim.currentRingIndex]
+              : undefined;
+          if (curRing) {
+            out.targetGate.active = true;
+            out.targetGate.x = curRing.x;
+            out.targetGate.z = curRing.z;
+            out.targetGate.isFinish =
+              islandWatercraftSim.currentRingIndex === activeCourse.rings.length - 1;
+          } else {
+            out.targetGate.active = false;
+          }
+        } else if (baysideCruiseSystem.isCruiseActive() && islandArea) {
           const shipYaw = islandArea.getShipPose(minimapPosScratch);
           out.playerX = minimapPosScratch.x;
           out.playerZ = minimapPosScratch.z;
           out.playerYaw = shipYaw;
+          out.cameraYaw = tpsCamera.getYaw();
+          out.isDriving = false;
+          out.targetGate.active = false;
         } else {
           out.playerX = playerPos.x;
           out.playerZ = playerPos.z;
           out.playerYaw = playerController ? playerController.getYaw() : 0;
+          out.cameraYaw = tpsCamera.getYaw();
+          out.isDriving = false;
+          out.targetGate.active = false;
         }
-        out.cameraYaw = tpsCamera.getYaw();
-        out.isDriving = false;
         out.drivableCount = 0;
         out.trafficCount = 0;
         out.policeCount = 0;
         out.wantedLevel = 0;
         out.coinCount = 0;
         out.timeAttackActive = false;
-        out.targetGate.active = false;
         out.missionTarget.active = false;
         out.scenicSpotCount = 0;
         out.dogCount = 0;

@@ -230,6 +230,14 @@ export class SoundManager {
     windWeight: 0,
     birdWeight: 0,
   };
+  // PHASE 6-ISLAND2a: 水上バイク常設バス（速度・ブースト連動ジェットエンジン＋波切り水音）
+  private watercraftEngOsc1: OscillatorNode | null = null;
+  private watercraftEngOsc2: OscillatorNode | null = null;
+  private watercraftEngFilter: BiquadFilterNode | null = null;
+  private watercraftEngGain: GainNode | null = null;
+  private watercraftSpraySource: AudioBufferSourceNode | null = null;
+  private watercraftSprayFilter: BiquadFilterNode | null = null;
+  private watercraftSprayGain: GainNode | null = null;
 
   // バックグラウンド遷移・AudioContext 状態監視・グローバル操作アンロックハンドラ
   private readonly handleVisibilityChange: () => void;
@@ -249,6 +257,7 @@ export class SoundManager {
       if (this.disposed) return;
       if (document.hidden) {
         this.stopIslandAmbientAudio();
+        this.stopWatercraftAudio();
         if (this.unlocked) {
           this.unlocked = false;
           this.emitState();
@@ -399,6 +408,7 @@ export class SoundManager {
         this.masterGain.gain.setValueAtTime(0.0, now);
       }
       this.stopIslandAmbientAudio();
+      this.stopWatercraftAudio();
       this.applyMasterGain();
     }
 
@@ -2061,6 +2071,197 @@ export class SoundManager {
     g.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.095);
+  }
+
+  /** PHASE 6-ISLAND2a: 水上バイク常設バス（エンジン＋波切り音）を即時サイレント化 */
+  public stopWatercraftAudio(): void {
+    if (!this.ctx || this.disposed) return;
+    const now = this.ctx.currentTime;
+    if (this.watercraftEngGain) {
+      this.watercraftEngGain.gain.cancelScheduledValues(now);
+      this.watercraftEngGain.gain.setTargetAtTime(0.0001, now, 0.08);
+    }
+    if (this.watercraftSprayGain) {
+      this.watercraftSprayGain.gain.cancelScheduledValues(now);
+      this.watercraftSprayGain.gain.setTargetAtTime(0.0001, now, 0.08);
+    }
+  }
+
+  /**
+   * PHASE 6-ISLAND2a: 水上バイクの速度・ブースト・ドリフト連動エンジン音＆波切り水音を連続制御（ゼロアロケーション）。
+   */
+  public updateWatercraftAudio(
+    active: boolean,
+    speedMs: number,
+    throttle01: number,
+    isBoosting: boolean,
+    driftIntensity: number,
+  ): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.disposed
+    ) {
+      return;
+    }
+    if (!active || this.muted) {
+      this.stopWatercraftAudio();
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const spdNorm = Math.max(0, Math.min(1, Math.abs(speedMs) / 28.0));
+    const thr = Math.max(0, Math.min(1, throttle01));
+    const drift = Math.max(0, Math.min(1, driftIntensity));
+
+    const baseFreq =
+      58 + spdNorm * 138 + thr * 28 + (isBoosting ? 46 : 0);
+    const engGain =
+      0.045 + spdNorm * 0.095 + thr * 0.035 + (isBoosting ? 0.04 : 0);
+    const engFilterFreq =
+      260 + spdNorm * 950 + thr * 260 + (isBoosting ? 580 : 0);
+
+    this.watercraftEngOsc1?.frequency.setTargetAtTime(baseFreq, now, 0.06);
+    this.watercraftEngOsc2?.frequency.setTargetAtTime(baseFreq * 1.504, now, 0.06);
+    this.watercraftEngFilter?.frequency.setTargetAtTime(engFilterFreq, now, 0.07);
+    this.watercraftEngGain?.gain.setTargetAtTime(engGain, now, 0.08);
+
+    const sprayGain =
+      Math.min(0.24, 0.004 + spdNorm * 0.13 + drift * 0.065 + (isBoosting ? 0.05 : 0));
+    const sprayFreq =
+      420 + spdNorm * 820 + drift * 280 + (isBoosting ? 240 : 0);
+    this.watercraftSprayFilter?.frequency.setTargetAtTime(sprayFreq, now, 0.08);
+    this.watercraftSprayGain?.gain.setTargetAtTime(sprayGain, now, 0.09);
+  }
+
+  /** PHASE 6-ISLAND2a: 海上リング通過音（コンボに応じて明るい音階が上昇） */
+  public playWatercraftRingPass(combo: number): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const step = Math.max(0, Math.min(12, combo - 1));
+    // 明るい長音階ペンタトニック風の半音オフセット（C D E G A C' D' E' G' A' C'' D'' E''）
+    const semitones = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28];
+    const baseHz = 523.25 * Math.pow(2, semitones[step] / 12);
+    this.scheduleTone(ctx, 'sine', baseHz, now, 0.16, 0.2);
+    this.scheduleTone(ctx, 'triangle', baseHz * 1.498, now + 0.045, 0.22, 0.16);
+    if (combo >= 5) {
+      this.scheduleTone(ctx, 'sine', baseHz * 2.0, now + 0.085, 0.24, 0.14);
+    }
+  }
+
+  /** PHASE 6-ISLAND2a: ターボブースト点火ジェット音 */
+  public playWatercraftBoostIgnite(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.28);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1400, now);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.11, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.36);
+  }
+
+  /** PHASE 6-ISLAND2a: 障害ブイ・浅瀬・サメ接触時の衝撃＆しぶき音 */
+  public playWatercraftHazardHit(isShark: boolean): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = isShark ? 'sawtooth' : 'triangle';
+    osc.frequency.setValueAtTime(isShark ? 145 : 190, now);
+    osc.frequency.exponentialRampToValueAtTime(isShark ? 44 : 68, now + 0.26);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(isShark ? 0.26 : 0.18, now + 0.014);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.34);
+
+    if (this.pinkNoiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.pinkNoiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(isShark ? 680 : 920, now);
+      bp.Q.value = 0.9;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.0001, now);
+      ng.gain.linearRampToValueAtTime(isShark ? 0.22 : 0.14, now + 0.02);
+      ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.masterGain);
+      src.start(now, Math.random() * 0.4);
+      src.stop(now + 0.4);
+    }
+  }
+
+  /** PHASE 6-ISLAND2a: 海上リングチャレンジ完走ファンファーレ */
+  public playWatercraftCourseFinish(rank: 'S' | 'A' | 'B' | 'C'): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const notes =
+      rank === 'S'
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.51]
+        : rank === 'A'
+          ? [523.25, 659.25, 783.99, 1046.5]
+          : [440, 554.37, 659.25];
+    for (let i = 0; i < notes.length; i += 1) {
+      this.scheduleTone(ctx, 'sine', notes[i], now + i * 0.095, 0.34, 0.2);
+      this.scheduleTone(ctx, 'triangle', notes[i] * 0.5, now + i * 0.095, 0.28, 0.08);
+    }
   }
 
   /** PHASE 6-BAYSIDE-OCEAN1: イルカの水面ジャンプ＆しぶき＋軽やかな鳴き声 */
@@ -5036,6 +5237,9 @@ export class SoundManager {
     stopSafely(this.islandSurfLfo);
     stopSafely(this.islandWindSource);
     stopSafely(this.islandWindLfo);
+    stopSafely(this.watercraftEngOsc1);
+    stopSafely(this.watercraftEngOsc2);
+    stopSafely(this.watercraftSpraySource);
     this.rainBodySource = null;
     this.rainPatterSource = null;
 
@@ -5918,6 +6122,50 @@ export class SoundManager {
     this.islandWindBandpass = islandWindBandpass;
     this.islandWindLfo = islandWindLfo;
     this.islandWindGain = islandWindGain;
+
+    // --- 7e. PHASE 6-ISLAND2a: 水上バイク常設バス（速度連動ジェットエンジン＋波切り水音） ---
+    const watercraftEngOsc1 = ctx.createOscillator();
+    watercraftEngOsc1.type = 'sawtooth';
+    watercraftEngOsc1.frequency.setValueAtTime(64, now);
+    const watercraftEngOsc2 = ctx.createOscillator();
+    watercraftEngOsc2.type = 'triangle';
+    watercraftEngOsc2.frequency.setValueAtTime(96, now);
+    const watercraftEngMix = ctx.createGain();
+    watercraftEngMix.gain.setValueAtTime(0.55, now);
+    const watercraftEngFilter = ctx.createBiquadFilter();
+    watercraftEngFilter.type = 'lowpass';
+    watercraftEngFilter.frequency.setValueAtTime(320, now);
+    watercraftEngFilter.Q.setValueAtTime(1.6, now);
+    const watercraftEngGain = ctx.createGain();
+    watercraftEngGain.gain.setValueAtTime(0.0001, now);
+    watercraftEngOsc1.connect(watercraftEngMix);
+    watercraftEngOsc2.connect(watercraftEngMix);
+    watercraftEngMix.connect(watercraftEngFilter);
+    watercraftEngFilter.connect(watercraftEngGain);
+    watercraftEngGain.connect(masterGain);
+    watercraftEngOsc1.start(now);
+    watercraftEngOsc2.start(now);
+    this.watercraftEngOsc1 = watercraftEngOsc1;
+    this.watercraftEngOsc2 = watercraftEngOsc2;
+    this.watercraftEngFilter = watercraftEngFilter;
+    this.watercraftEngGain = watercraftEngGain;
+
+    const watercraftSpraySource = ctx.createBufferSource();
+    watercraftSpraySource.buffer = this.pinkNoiseBuffer;
+    watercraftSpraySource.loop = true;
+    const watercraftSprayFilter = ctx.createBiquadFilter();
+    watercraftSprayFilter.type = 'bandpass';
+    watercraftSprayFilter.frequency.setValueAtTime(520, now);
+    watercraftSprayFilter.Q.setValueAtTime(0.95, now);
+    const watercraftSprayGain = ctx.createGain();
+    watercraftSprayGain.gain.setValueAtTime(0.0001, now);
+    watercraftSpraySource.connect(watercraftSprayFilter);
+    watercraftSprayFilter.connect(watercraftSprayGain);
+    watercraftSprayGain.connect(masterGain);
+    watercraftSpraySource.start(now, 0.7);
+    this.watercraftSpraySource = watercraftSpraySource;
+    this.watercraftSprayFilter = watercraftSprayFilter;
+    this.watercraftSprayGain = watercraftSprayGain;
 
     if (this.rainActive) {
       this.syncRainPlayback();
