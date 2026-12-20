@@ -2,6 +2,10 @@ import {
   VEHICLE_ENGINE_AUDIO_PROFILES,
   type VehicleAudioProfile,
 } from '../vehicle/vehicleConfig';
+import {
+  computeIslandAmbientMix,
+  type IslandAmbientMix,
+} from '../gameplay/islandTreasureLogic';
 import type { TimeOfDayMode } from '../world/timeOfDay';
 
 export type { VehicleAudioProfile };
@@ -211,6 +215,21 @@ export class SoundManager {
   private baySeagullTimerSec = 4.2;
   private lastDolphinSplashMs = -1000;
   private lastFireworkBurstMs = -1000;
+  // PHASE 6-ISLAND1b: しおかぜじま専用環境音（波音＋海風＋ウミネコ）常設バス＆状態
+  private islandSurfSource: AudioBufferSourceNode | null = null;
+  private islandSurfLowpass: BiquadFilterNode | null = null;
+  private islandSurfLfo: OscillatorNode | null = null;
+  private islandSurfGain: GainNode | null = null;
+  private islandWindSource: AudioBufferSourceNode | null = null;
+  private islandWindBandpass: BiquadFilterNode | null = null;
+  private islandWindLfo: OscillatorNode | null = null;
+  private islandWindGain: GainNode | null = null;
+  private islandGullTimerSec = 5.5;
+  private readonly islandMixScratch: IslandAmbientMix = {
+    surfWeight: 0,
+    windWeight: 0,
+    birdWeight: 0,
+  };
 
   // バックグラウンド遷移・AudioContext 状態監視・グローバル操作アンロックハンドラ
   private readonly handleVisibilityChange: () => void;
@@ -229,6 +248,7 @@ export class SoundManager {
     this.handleVisibilityChange = () => {
       if (this.disposed) return;
       if (document.hidden) {
+        this.stopIslandAmbientAudio();
         if (this.unlocked) {
           this.unlocked = false;
           this.emitState();
@@ -378,6 +398,7 @@ export class SoundManager {
         this.masterGain.gain.cancelScheduledValues(now);
         this.masterGain.gain.setValueAtTime(0.0, now);
       }
+      this.stopIslandAmbientAudio();
       this.applyMasterGain();
     }
 
@@ -427,6 +448,8 @@ export class SoundManager {
     this.sirenGain?.gain.setTargetAtTime(0.0001, now, 0.06);
     this.homeFaucetGain?.gain.setTargetAtTime(0.0001, now, 0.05);
     this.homeShowerGain?.gain.setTargetAtTime(0.0001, now, 0.05);
+    this.islandSurfGain?.gain.setTargetAtTime(0.0001, now, 0.06);
+    this.islandWindGain?.gain.setTargetAtTime(0.0001, now, 0.06);
     if (mode === 'paused') {
       this.fountainGain?.gain.setTargetAtTime(0.0001, now, 0.08);
     }
@@ -1823,6 +1846,221 @@ export class SoundManager {
       osc.stop(t0 + dur + 0.03);
       offset += dur + 0.16 + Math.random() * 0.12;
     }
+  }
+
+  /**
+   * PHASE 6-ISLAND1b: しおかぜじま専用環境音（波音・海風）を即時サイレント化する。
+   */
+  public stopIslandAmbientAudio(): void {
+    this.islandGullTimerSec = 5.5;
+    if (!this.ctx || this.disposed) return;
+    const now = this.ctx.currentTime;
+    if (this.islandSurfGain) {
+      this.islandSurfGain.gain.cancelScheduledValues(now);
+      this.islandSurfGain.gain.setTargetAtTime(0.0001, now, 0.12);
+    }
+    if (this.islandWindGain) {
+      this.islandWindGain.gain.cancelScheduledValues(now);
+      this.islandWindGain.gain.setTargetAtTime(0.0001, now, 0.12);
+    }
+  }
+
+  /**
+   * PHASE 6-ISLAND1b: しおかぜじま滞在時のみ再生する位置連動プロシージャル環境音。
+   * - 砂浜・桟橋付近: 波音を強めにミックス
+   * - ヤシの森・灯台高台: 海風とウミネコの鳴き声を強めにミックス
+   */
+  public updateIslandAmbientAudio(
+    dt: number,
+    active: boolean,
+    playerX: number,
+    playerZ: number,
+    groundY: number,
+    nightFactor: number,
+  ): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.disposed
+    ) {
+      return;
+    }
+    if (!active || this.muted) {
+      this.stopIslandAmbientAudio();
+      return;
+    }
+
+    const mix = computeIslandAmbientMix(
+      playerX,
+      playerZ,
+      groundY,
+      this.islandMixScratch,
+    );
+    const now = this.ctx.currentTime;
+    const safeDt = Math.min(0.1, Math.max(0, dt));
+
+    const targetSurfGain = 0.055 + mix.surfWeight * 0.105;
+    const targetSurfFreq = 380 + mix.surfWeight * 240;
+    this.islandSurfGain?.gain.setTargetAtTime(targetSurfGain, now, 0.3);
+    this.islandSurfLowpass?.frequency.setTargetAtTime(targetSurfFreq, now, 0.35);
+
+    const targetWindGain = 0.018 + mix.windWeight * 0.052;
+    const targetWindFreq = 340 + mix.windWeight * 240;
+    this.islandWindGain?.gain.setTargetAtTime(targetWindGain, now, 0.35);
+    this.islandWindBandpass?.frequency.setTargetAtTime(targetWindFreq, now, 0.4);
+
+    // ランダム間隔の控えめなウミネコ（夜間は静かに控える）
+    if (nightFactor < 0.78) {
+      this.islandGullTimerSec -= safeDt;
+      if (this.islandGullTimerSec <= 0) {
+        const baseInterval = 11.5 - mix.birdWeight * 3.0;
+        this.islandGullTimerSec = baseInterval + Math.random() * 8.5;
+        const levelScale = mix.birdWeight * (1 - nightFactor * 0.7);
+        this.playDistantSeagullCry(levelScale * 0.92);
+      }
+    }
+  }
+
+  /** PHASE 6-ISLAND1b: たからセンサーの距離段階別ソナー音（控えめで心地よい音色） */
+  public playTreasureSonarPing(band: 'far' | 'close' | 'very_close'): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const freq = band === 'very_close' ? 1174.66 : band === 'close' ? 783.99 : 523.25;
+    const gainPeak = band === 'very_close' ? 0.11 : band === 'close' ? 0.075 : 0.05;
+    const dur = band === 'very_close' ? 0.18 : 0.24;
+
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+    if (band === 'very_close') {
+      osc.frequency.setValueAtTime(1567.98, now + 0.07);
+    }
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(gainPeak, now + 0.014);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+
+  /** PHASE 6-ISLAND1b: 宝物発見・コンプリート時の明るいファンファーレ */
+  public playTreasureDiscoveryFanfare(
+    isGrandPrize: boolean,
+    isAllComplete: boolean,
+  ): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const notes = isAllComplete
+      ? [523.25, 659.25, 783.99, 1046.5, 1318.51]
+      : isGrandPrize
+        ? [523.25, 659.25, 783.99, 1046.5]
+        : [587.33, 739.99, 880.0];
+
+    for (let i = 0; i < notes.length; i += 1) {
+      const t0 = now + i * 0.095;
+      const isLast = i === notes.length - 1;
+      const dur = isLast ? 0.56 : 0.24;
+      const osc = ctx.createOscillator();
+      const over = ctx.createOscillator();
+      const g = ctx.createGain();
+      const og = ctx.createGain();
+      osc.type = 'triangle';
+      over.type = 'sine';
+      osc.frequency.setValueAtTime(notes[i], t0);
+      over.frequency.setValueAtTime(notes[i] * 2, t0);
+      og.gain.setValueAtTime(0.24, t0);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(isLast ? 0.16 : 0.12, t0 + 0.016);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      osc.connect(g);
+      over.connect(og);
+      og.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t0);
+      over.start(t0);
+      osc.stop(t0 + dur + 0.03);
+      over.stop(t0 + dur + 0.03);
+    }
+  }
+
+  /** PHASE 6-ISLAND1b: そうがんきょう 開始/終了の軽量クリック音 */
+  public playBinocularsToggle(entering: boolean): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(entering ? 320 : 480, now);
+    osc.frequency.exponentialRampToValueAtTime(entering ? 620 : 280, now + 0.085);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.09, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  /** PHASE 6-ISLAND1b: そうがんきょう ズーム切替音 */
+  public playBinocularsZoom(zoom: 1 | 2 | 4): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const base = zoom === 4 ? 760 : zoom === 2 ? 590 : 440;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(base, now);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.07, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.095);
   }
 
   /** PHASE 6-BAYSIDE-OCEAN1: イルカの水面ジャンプ＆しぶき＋軽やかな鳴き声 */
@@ -4794,6 +5032,10 @@ export class SoundManager {
     stopSafely(this.cruiseEngineOsc2);
     stopSafely(this.cruiseEngineLfo);
     stopSafely(this.cruiseWakeSource);
+    stopSafely(this.islandSurfSource);
+    stopSafely(this.islandSurfLfo);
+    stopSafely(this.islandWindSource);
+    stopSafely(this.islandWindLfo);
     this.rainBodySource = null;
     this.rainPatterSource = null;
 
@@ -5608,6 +5850,74 @@ export class SoundManager {
     this.cruiseWakeSource = cruiseWakeSource;
     this.cruiseWakeFilter = cruiseWakeFilter;
     this.cruiseWakeGain = cruiseWakeGain;
+
+    // --- 7d. PHASE 6-ISLAND1b: しおかぜじま専用の波音＆穏やかな海風常設バス ---
+    const islandSurfSource = ctx.createBufferSource();
+    islandSurfSource.buffer = this.pinkNoiseBuffer;
+    islandSurfSource.loop = true;
+    const islandSurfHp = ctx.createBiquadFilter();
+    islandSurfHp.type = 'highpass';
+    islandSurfHp.frequency.setValueAtTime(95, now);
+    islandSurfHp.Q.setValueAtTime(0.55, now);
+    const islandSurfLowpass = ctx.createBiquadFilter();
+    islandSurfLowpass.type = 'lowpass';
+    islandSurfLowpass.frequency.setValueAtTime(460, now);
+    islandSurfLowpass.Q.setValueAtTime(0.8, now);
+    const islandSurfModGain = ctx.createGain();
+    islandSurfModGain.gain.setValueAtTime(0.7, now);
+    const islandSurfLfo = ctx.createOscillator();
+    islandSurfLfo.type = 'sine';
+    islandSurfLfo.frequency.setValueAtTime(0.125, now);
+    const islandSurfLfoFreqDepth = ctx.createGain();
+    islandSurfLfoFreqDepth.gain.setValueAtTime(200, now);
+    const islandSurfLfoAmpDepth = ctx.createGain();
+    islandSurfLfoAmpDepth.gain.setValueAtTime(0.28, now);
+    islandSurfLfo.connect(islandSurfLfoFreqDepth);
+    islandSurfLfoFreqDepth.connect(islandSurfLowpass.frequency);
+    islandSurfLfo.connect(islandSurfLfoAmpDepth);
+    islandSurfLfoAmpDepth.connect(islandSurfModGain.gain);
+    const islandSurfGain = ctx.createGain();
+    islandSurfGain.gain.setValueAtTime(0.0001, now);
+    islandSurfSource.connect(islandSurfHp);
+    islandSurfHp.connect(islandSurfLowpass);
+    islandSurfLowpass.connect(islandSurfModGain);
+    islandSurfModGain.connect(islandSurfGain);
+    islandSurfGain.connect(masterGain);
+    islandSurfSource.start(now, 0.35);
+    islandSurfLfo.start(now);
+    this.islandSurfSource = islandSurfSource;
+    this.islandSurfLowpass = islandSurfLowpass;
+    this.islandSurfLfo = islandSurfLfo;
+    this.islandSurfGain = islandSurfGain;
+
+    const islandWindSource = ctx.createBufferSource();
+    islandWindSource.buffer = this.pinkNoiseBuffer;
+    islandWindSource.loop = true;
+    const islandWindBandpass = ctx.createBiquadFilter();
+    islandWindBandpass.type = 'bandpass';
+    islandWindBandpass.frequency.setValueAtTime(420, now);
+    islandWindBandpass.Q.setValueAtTime(1.4, now);
+    const islandWindModGain = ctx.createGain();
+    islandWindModGain.gain.setValueAtTime(0.76, now);
+    const islandWindLfo = ctx.createOscillator();
+    islandWindLfo.type = 'sine';
+    islandWindLfo.frequency.setValueAtTime(0.085, now);
+    const islandWindLfoDepth = ctx.createGain();
+    islandWindLfoDepth.gain.setValueAtTime(0.22, now);
+    islandWindLfo.connect(islandWindLfoDepth);
+    islandWindLfoDepth.connect(islandWindModGain.gain);
+    const islandWindGain = ctx.createGain();
+    islandWindGain.gain.setValueAtTime(0.0001, now);
+    islandWindSource.connect(islandWindBandpass);
+    islandWindBandpass.connect(islandWindModGain);
+    islandWindModGain.connect(islandWindGain);
+    islandWindGain.connect(masterGain);
+    islandWindSource.start(now, 1.9);
+    islandWindLfo.start(now);
+    this.islandWindSource = islandWindSource;
+    this.islandWindBandpass = islandWindBandpass;
+    this.islandWindLfo = islandWindLfo;
+    this.islandWindGain = islandWindGain;
 
     if (this.rainActive) {
       this.syncRainPlayback();

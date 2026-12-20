@@ -4,6 +4,11 @@ import {
   getTakeshibaSeats,
   type TakeshibaSeatSpec,
 } from '../world/takeshibaBaysideConfig';
+import {
+  findIslandSeatById,
+  getIslandSeats,
+  type IslandSeatSpec,
+} from '../world/islandAreaConfig';
 import type { PettableDogInfo } from '../world/dogSystem';
 
 export type StreetLifePromptKind =
@@ -49,6 +54,10 @@ export interface ActiveBenchSeat {
   standX: number;
   standZ: number;
   facingYaw: number;
+  /** ビーチチェア等、地面からの座面高さ補正 (m) */
+  seatOffsetY?: number;
+  /** ビーチチェア等のリクライニング後傾角 (rad) */
+  reclinePitchRad?: number;
 }
 
 export interface StreetLifeStatusSnapshot {
@@ -241,6 +250,22 @@ function takeshibaSeatToActiveBenchSeat(seat: TakeshibaSeatSpec): ActiveBenchSea
   };
 }
 
+function islandSeatToActiveBenchSeat(seat: IslandSeatSpec): ActiveBenchSeat {
+  return {
+    id: seat.id,
+    label: seat.label,
+    benchX: seat.x,
+    benchZ: seat.z,
+    seatRootX: seat.seatRootX,
+    seatRootZ: seat.seatRootZ,
+    standX: seat.standX,
+    standZ: seat.standZ,
+    facingYaw: seat.facingYaw,
+    seatOffsetY: seat.seatOffsetY,
+    reclinePitchRad: seat.reclinePitchRad,
+  };
+}
+
 /**
  * PHASE 5-F2 / PHASE 6-BAYSIDE-LIFE1: 街歩き＆竹芝ベイサイド寄り道要素の統合コントローラー。
  * - 自販機ドリンク購入（¥120 → 30秒間ダッシュ速度UP＆スタミナ快調バフ）
@@ -342,6 +367,11 @@ export class StreetLifeSystem {
       const tkSeat = findTakeshibaSeatById(benchId);
       if (tkSeat && tkSeat.occupiedByNpcId === null) {
         seat = takeshibaSeatToActiveBenchSeat(tkSeat);
+      } else {
+        const islSeat = findIslandSeatById(benchId);
+        if (islSeat) {
+          seat = islandSeatToActiveBenchSeat(islSeat);
+        }
       }
     }
     if (!seat) return null;
@@ -420,6 +450,83 @@ export class StreetLifeSystem {
         const seat = seats[i];
         if (seat.occupiedByNpcId !== null) continue;
         const maxRange = seat.kind === 'terrace_chair' ? 2.15 : 2.35;
+        const dist = Math.hypot(playerX - seat.x, playerZ - seat.z);
+        if (dist <= maxRange && dist < bestDist) {
+          bestDist = dist;
+          nextKind = 'bench';
+          nextLabel = '🪑 すわる';
+          nextSubLabel = `${seat.label} (E/F)`;
+          nextTargetId = seat.id;
+        }
+      }
+    }
+
+    this.promptDistanceMeters = bestDist;
+
+    if (
+      this.promptKind !== nextKind ||
+      this.promptLabel !== nextLabel ||
+      this.promptSubLabel !== nextSubLabel ||
+      this.promptTargetId !== nextTargetId
+    ) {
+      this.promptKind = nextKind;
+      this.promptLabel = nextLabel;
+      this.promptSubLabel = nextSubLabel;
+      this.promptTargetId = nextTargetId;
+      stateChanged = true;
+    }
+
+    return { stateChanged };
+  }
+
+  /**
+   * PHASE 6-ISLAND1b: しおかぜじま滞在時の毎フレーム更新。
+   * - ビーチチェア 8 脚・木製ベンチ 3 基（全 11 席）のみを近接判定し、街・竹芝の要素とは完全分離。
+   */
+  public updateIsland(
+    dt: number,
+    isOnFoot: boolean,
+    playerX: number,
+    playerZ: number,
+  ): { stateChanged: boolean } {
+    let stateChanged = false;
+
+    const prevBuffActive = this.drinkBuffRemainingSec > 0;
+    if (this.drinkBuffRemainingSec > 0) {
+      this.drinkBuffRemainingSec = Math.max(0, this.drinkBuffRemainingSec - dt);
+      if (prevBuffActive && this.drinkBuffRemainingSec === 0) {
+        stateChanged = true;
+      }
+    }
+
+    if (this.activeBench) {
+      this.benchElapsedSec += dt;
+    }
+
+    const nowMs = performance.now();
+    if (this.toastMessage !== null && nowMs > this.toastUntilMs) {
+      this.toastMessage = null;
+      this.toastSubText = null;
+      stateChanged = true;
+    }
+
+    let nextKind: StreetLifePromptKind = 'none';
+    let nextLabel = '';
+    let nextSubLabel = '';
+    let nextTargetId: string | null = null;
+    let bestDist = Infinity;
+
+    if (this.activeBench) {
+      nextKind = 'bench_stand';
+      nextLabel = '🚶 たつ';
+      nextSubLabel = `${this.activeBench.label} (E/F)`;
+      nextTargetId = this.activeBench.id;
+      bestDist = 0;
+    } else if (isOnFoot) {
+      const seats = getIslandSeats();
+      for (let i = 0; i < seats.length; i += 1) {
+        const seat = seats[i];
+        const maxRange = seat.kind === 'beach_chair' ? 2.25 : 2.35;
         const dist = Math.hypot(playerX - seat.x, playerZ - seat.z);
         if (dist <= maxRange && dist < bestDist) {
           bestDist = dist;
