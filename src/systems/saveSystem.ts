@@ -77,7 +77,7 @@ export interface KonbiniInventorySaveRecord {
   items: Record<string, number>;
 }
 
-/** PHASE 6-TRAIN1a / 6-BAYSIDE2 / 6-BAYSIDE-OCEAN1: 後方互換の電車きっぷ・竹芝訪問・遊覧船チケット＆発見記録セーブレコード */
+/** PHASE 6-TRAIN1a / 6-BAYSIDE2 / 6-BAYSIDE-OCEAN1 / 6-ISLAND1a: 後方互換の電車きっぷ・竹芝/島訪問・遊覧船チケット＆発見記録セーブレコード */
 export interface TrainTransitSaveRecord {
   toTakeshibaTickets: number;
   toCityTickets: number;
@@ -85,7 +85,10 @@ export interface TrainTransitSaveRecord {
   cruiseTickets?: number;
   cruiseWildlifeTickets?: number;
   cruiseNightTickets?: number;
-  cruiseSelectedCourse?: 'wildlife' | 'night_fireworks';
+  cruiseIslandFerryTickets?: number;
+  cruiseIslandReturnTickets?: number;
+  hasVisitedIsland?: boolean;
+  cruiseSelectedCourse?: 'wildlife' | 'night_fireworks' | 'island_ferry';
   cruiseDolphinDiscoveries?: number;
   cruiseWhaleDiscoveries?: number;
   cruiseNightPhotos?: number;
@@ -583,7 +586,8 @@ export function sanitizeSaveData(
     const tt = obj.trainTransit as Record<string, unknown>;
     const selectedCourse =
       tt.cruiseSelectedCourse === 'wildlife' ||
-      tt.cruiseSelectedCourse === 'night_fireworks'
+      tt.cruiseSelectedCourse === 'night_fireworks' ||
+      tt.cruiseSelectedCourse === 'island_ferry'
         ? tt.cruiseSelectedCourse
         : undefined;
     trainTransit = {
@@ -613,6 +617,25 @@ export function sanitizeSaveData(
               sanitizeNonNegativeInt(tt.cruiseNightTickets, 0),
             ),
           }
+        : {}),
+      ...(typeof tt.cruiseIslandFerryTickets === 'number'
+        ? {
+            cruiseIslandFerryTickets: Math.min(
+              9,
+              sanitizeNonNegativeInt(tt.cruiseIslandFerryTickets, 0),
+            ),
+          }
+        : {}),
+      ...(typeof tt.cruiseIslandReturnTickets === 'number'
+        ? {
+            cruiseIslandReturnTickets: Math.min(
+              9,
+              sanitizeNonNegativeInt(tt.cruiseIslandReturnTickets, 0),
+            ),
+          }
+        : {}),
+      ...(typeof tt.hasVisitedIsland === 'boolean'
+        ? { hasVisitedIsland: tt.hasVisitedIsland }
         : {}),
       ...(selectedCourse !== undefined
         ? { cruiseSelectedCourse: selectedCourse }

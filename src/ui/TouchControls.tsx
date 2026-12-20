@@ -1154,29 +1154,56 @@ export function TouchControls({
           !baysideCruise.ticketModalOpen &&
           !baysideCruise.isCruising &&
           baysideCruise.nearbyKind !== 'none' && (() => {
-            const hasCruiseTicket = baysideCruise.tickets > 0;
-            const isBooth = baysideCruise.nearbyKind === 'ticket_booth';
-            const isReadyBoard = !isBooth && hasCruiseTicket;
+            const kind = baysideCruise.nearbyKind;
+            const isBooth = kind === 'ticket_booth';
+            const isIslandDesk = kind === 'island_ticket_desk';
+            const isIslandBoard = kind === 'island_boarding';
+            const hasCruiseTicket = isIslandBoard
+              ? baysideCruise.islandReturnTickets > 0
+              : baysideCruise.tickets > 0;
+            const isReadyBoard = !isBooth && !isIslandDesk && hasCruiseTicket;
             const isNightNext =
               baysideCruise.nextBoardingCourseId === 'night_fireworks';
+            const isIslandNext =
+              baysideCruise.nextBoardingCourseId === 'island_ferry';
             const courseShortLabel = isNightNext
               ? '🎆 やけい＆はなび'
-              : '🐬 イルカ＆クジラ';
+              : isIslandNext
+                ? '🏝️ しおかぜじま'
+                : '🐬 イルカ＆クジラ';
             const mainText = isBooth
-              ? `⚓ ゆうらんせん コースをえらぶ（${formatYen(baysideCruise.ticketFareYen)}）`
-              : isReadyBoard
-                ? `⛵ ふねに のる！（${courseShortLabel}）`
-                : '⛵ ふねに のる（チケットが ひつよう）';
+              ? `⚓ ゆうらんせん・しま航路（${formatYen(baysideCruise.ticketFareYen)}）`
+              : isIslandDesk
+                ? `🎫 たけしば ゆき きっぷ（${formatYen(baysideCruise.ticketFareYen)}）`
+                : isIslandBoard
+                  ? isReadyBoard
+                    ? '🚢 たけしば へ かえる！'
+                    : '🚢 たけしば ゆき（きっぷが ひつよう）'
+                  : isReadyBoard
+                    ? `⛵ ふねに のる！（${courseShortLabel}）`
+                    : '⛵ ふねに のる（チケットが ひつよう）';
             const subText = isBooth
-              ? '2コースえらべる きっぷうりば (E/F)'
-              : isReadyBoard
-                ? isNightNext
-                  ? `よる に きりかえ出航！ チケット ${baysideCruise.tickets}まい (E/F)`
-                  : `🐬 イルカ＆クジラびん！ チケット ${baysideCruise.tickets}まい (E/F)`
-                : 'さんばし いりぐち で かってね';
+              ? '3コースえらべる きっぷうりば (E/F)'
+              : isIslandDesk
+                ? 'しまの あんないじょ / むりょうきっぷあり (E/F)'
+                : isIslandBoard
+                  ? isReadyBoard
+                    ? `かえりきっぷ ${baysideCruise.islandReturnTickets}まい (E/F)`
+                    : 'しまの あんないじょ で もらってね'
+                  : isReadyBoard
+                    ? isNightNext
+                      ? `よる に きりかえ出航！ チケット ${baysideCruise.tickets}まい (E/F)`
+                      : isIslandNext
+                        ? `しおかぜじま へ しゅっぱつ！ チケット ${baysideCruise.tickets}まい (E/F)`
+                        : `🐬 イルカ＆クジラびん！ チケット ${baysideCruise.tickets}まい (E/F)`
+                    : 'さんばし いりぐち で かってね';
             const ariaText = isBooth
-              ? 'ゆうらんせんチケットを買う'
-              : 'ゆうらんせんに乗る';
+              ? 'ゆうらんせん・しま航路チケットを買う'
+              : isIslandDesk
+                ? 'たけしば行きのきっぷを買う'
+                : isIslandBoard
+                  ? 'たけしば行きの船に乗る'
+                  : '船に乗る';
             return (
               <button
                 type="button"

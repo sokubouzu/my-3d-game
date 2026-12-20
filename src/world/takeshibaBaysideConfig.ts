@@ -469,8 +469,8 @@ export function sampleTakeshibaOceanWaveOffset(
   );
 }
 
-/** PHASE 6-BAYSIDE-OCEAN1: 2大イベントクルーズ コースID */
-export type BaysideCruiseCourseId = 'wildlife' | 'night_fireworks';
+/** PHASE 6-BAYSIDE-OCEAN1 / 6-ISLAND1a: イベントクルーズ＆島航路 コースID */
+export type BaysideCruiseCourseId = 'wildlife' | 'night_fireworks' | 'island_ferry';
 
 export interface BaysideCruiseCourseSpec {
   readonly id: BaysideCruiseCourseId;
@@ -512,14 +512,27 @@ export const TAKESHIBA_CRUISE_COURSES: readonly BaysideCruiseCourseSpec[] = [
     durationSec: 56.0,
     autoSwitchToNight: true,
   },
+  {
+    id: 'island_ferry',
+    icon: '🏝️',
+    titleJa: 'しおかぜじま ゆき',
+    shortTitleJa: 'しおかぜじま',
+    badgeJa: 'あたらしい エリアへ 上陸！',
+    descriptionJa:
+      'しろい すなはま・しおかぜ とうだい・かいぞく の いりえ が ある リアルな しまへ しゅっぱつ！',
+    rewardHintJa: '🚢 かえりは しまの あんないじょ で もどれるよ（むりょう きっぷ きゅうさい あり）',
+    fareYen: TAKESHIBA_CRUISE_TICKET_FARE_YEN,
+    durationSec: 16.5,
+    autoSwitchToNight: false,
+  },
 ];
 
 export function getTakeshibaCruiseCourseSpec(
   courseId: BaysideCruiseCourseId,
 ): BaysideCruiseCourseSpec {
-  return courseId === 'night_fireworks'
-    ? TAKESHIBA_CRUISE_COURSES[1]
-    : TAKESHIBA_CRUISE_COURSES[0];
+  if (courseId === 'night_fireworks') return TAKESHIBA_CRUISE_COURSES[1];
+  if (courseId === 'island_ferry') return TAKESHIBA_CRUISE_COURSES[2];
+  return TAKESHIBA_CRUISE_COURSES[0];
 }
 
 export const TAKESHIBA_CRUISE_REWARD_DOLPHIN_YEN = 100;

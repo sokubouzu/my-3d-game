@@ -1,0 +1,995 @@
+import * as THREE from 'three';
+import type { CollisionWorld } from './collisionWorld';
+import { applySharedMetalPbr, mergeSimpleGeometries } from './infraGeometry';
+import type { SharedPbrTexturePack } from './sharedPbrTextures';
+import {
+  createCoastalShrubClusterGeometry,
+  createRealisticPalmCanopyGeometry,
+  createRealisticPalmTrunkGeometry,
+} from './takeshibaBaysideFloraAndProps';
+import { createSharedPalmAndShrubTextures } from './takeshibaBaysideTextures';
+import {
+  buildRealisticInstancedTrees,
+  type VegetationTreePlacement,
+} from './vegetationSystem';
+import {
+  ISLAND_DECK_RECT,
+  ISLAND_INFO_CENTER_RECT,
+  ISLAND_LANTERNS,
+  ISLAND_LIGHTHOUSE_POS,
+  ISLAND_PIER_RECT,
+  ISLAND_PIER_Y,
+  ISLAND_TREES,
+  ISLAND_WATER_Y,
+  getIslandShoreRadiusAtAngle,
+  sampleIslandGroundY,
+} from './islandAreaConfig';
+import type { IslandTextureBundle } from './islandTextures';
+
+export interface IslandStructuresHandle {
+  readonly group: THREE.Group;
+  readonly update: (dt: number) => void;
+  readonly setNightFactor: (factor: number) => void;
+  readonly dispose: () => void;
+}
+
+function makeAtlasPlane(
+  w: number,
+  h: number,
+  u0: number,
+  v0: number,
+  u1: number,
+  v1: number,
+): THREE.BufferGeometry {
+  const g = new THREE.PlaneGeometry(w, h);
+  const uv = g.attributes.uv;
+  uv.setXY(0, u0, v1);
+  uv.setXY(1, u1, v1);
+  uv.setXY(2, u0, v0);
+  uv.setXY(3, u1, v0);
+  uv.needsUpdate = true;
+  return g;
+}
+
+function createWarmHaloTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const g = ctx.createRadialGradient(32, 32, 1, 32, 32, 30);
+    g.addColorStop(0.0, 'rgba(255, 232, 168, 0.95)');
+    g.addColorStop(0.45, 'rgba(255, 192, 92, 0.42)');
+    g.addColorStop(1.0, 'rgba(255, 160, 60, 0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function addBoxPart(
+  parent: THREE.Object3D,
+  w: number,
+  h: number,
+  d: number,
+  x: number,
+  y: number,
+  z: number,
+  mat: THREE.Material,
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  rx = 0,
+  ry = 0,
+  rz = 0,
+): THREE.Mesh {
+  const geo = trackGeo(new THREE.BoxGeometry(w, h, d));
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(x, y, z);
+  mesh.rotation.set(rx, ry, rz);
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+
+function registerWallSegmentObb(
+  cw: CollisionWorld,
+  id: string,
+  x0: number,
+  z0: number,
+  x1: number,
+  z1: number,
+  thickness: number,
+  minY: number,
+  maxY: number,
+): void {
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  const len = Math.hypot(dx, dz);
+  if (len < 0.05) return;
+  const cx = (x0 + x1) * 0.5;
+  const cz = (z0 + z1) * 0.5;
+  const rotY = Math.atan2(dx, dz);
+  cw.upsertCollider(id, cx, cz, thickness, len, rotY, minY, maxY);
+}
+
+/**
+ * PHASE 6-ISLAND1a: しおかぜじまの主要構造物（木造桟橋・ガラス開放案内所・しおかぜ灯台＆高台展望デッキ・
+ * 海賊の入り江小物・共有リアルヤシ/広葉樹/低木・海岸線安全境界 OBB・接地 AO）を構築する。
+ */
+export function buildIslandStructuresAndProps(
+  parent: THREE.Group,
+  collisionWorld: CollisionWorld,
+  maxAnisotropy: number,
+  texBundle: IslandTextureBundle,
+  sharedPbr: SharedPbrTexturePack | undefined,
+): IslandStructuresHandle {
+  const group = new THREE.Group();
+  group.name = 'IslandStructuresAndProps';
+  parent.add(group);
+
+  const trackedGeos: THREE.BufferGeometry[] = [];
+  const trackedMats: THREE.Material[] = [];
+  const trackedTexs: THREE.Texture[] = [];
+
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    trackedGeos.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    trackedMats.push(m);
+    return m;
+  };
+  const trackTex = <T extends THREE.Texture>(t: T): T => {
+    trackedTexs.push(t);
+    return t;
+  };
+
+  const nightEmissives: Array<{
+    mat: THREE.MeshStandardMaterial;
+    day: number;
+    night: number;
+  }> = [];
+
+  // 共有マテリアル群（全 PBR テクスチャ付き・ベタ塗りゼロ）
+  const woodMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: texBundle.weatheredWood.map,
+      normalMap: texBundle.weatheredWood.normalMap,
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
+      roughness: 0.86,
+      metalness: 0.0,
+      envMapIntensity: 0.78,
+    }),
+  );
+  const darkWoodMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: texBundle.weatheredWood.map,
+      normalMap: texBundle.weatheredWood.normalMap,
+      color: 0x7c5c43,
+      roughness: 0.88,
+      metalness: 0.0,
+      envMapIntensity: 0.72,
+    }),
+  );
+  const stoneMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: texBundle.dressedStone.map,
+      normalMap: texBundle.dressedStone.normalMap,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
+      roughness: 0.9,
+      metalness: 0.0,
+      envMapIntensity: 0.75,
+    }),
+  );
+  const plasterMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: texBundle.lighthousePlaster.map,
+      normalMap: texBundle.lighthousePlaster.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.84,
+      metalness: 0.0,
+      envMapIntensity: 0.8,
+    }),
+  );
+  const redAccentMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xb91c1c,
+      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughness: 0.54,
+      metalness: 0.08,
+      envMapIntensity: 0.84,
+    }),
+  );
+  const navyRoofMat = trackMat(
+    applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0x1e3a5f,
+        roughness: 0.48,
+        metalness: 0.35,
+        envMapIntensity: 0.85,
+      }),
+      sharedPbr,
+    ),
+  );
+  const ironMat = trackMat(
+    applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0x2a313a,
+        roughness: 0.46,
+        metalness: 0.65,
+        envMapIntensity: 0.86,
+      }),
+      sharedPbr,
+    ),
+  );
+  const brassMat = trackMat(
+    applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0xc29542,
+        roughness: 0.34,
+        metalness: 0.78,
+        envMapIntensity: 0.9,
+      }),
+      sharedPbr,
+    ),
+  );
+  const glassMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xbae6fd,
+      roughness: 0.14,
+      metalness: 0.12,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+      envMapIntensity: 0.92,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const ropeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xb59b6d,
+      normalMap: texBundle.coralSand.normalMap,
+      roughness: 0.95,
+      metalness: 0.0,
+    }),
+  );
+  const lifebuoyWhiteMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      roughness: 0.48,
+      metalness: 0.0,
+    }),
+  );
+  const lanternGlassMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfff3c4,
+      emissive: 0xffb347,
+      emissiveIntensity: 0.25,
+      roughness: 0.22,
+      metalness: 0.0,
+    }),
+  );
+  nightEmissives.push({ mat: lanternGlassMat, day: 0.25, night: 2.2 });
+
+  const infoInteriorGlowMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfffbeb,
+      emissive: 0xfcd34d,
+      emissiveIntensity: 0.22,
+      roughness: 0.6,
+    }),
+  );
+  nightEmissives.push({ mat: infoInteriorGlowMat, day: 0.22, night: 1.5 });
+
+  const signMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: texBundle.islandSignAtlas,
+      roughness: 0.46,
+      metalness: 0.04,
+      envMapIntensity: 0.82,
+    }),
+  );
+
+  // =========================================================================
+  // 1. 南西：木造桟橋＆係船柱・杭・救命浮き輪
+  // =========================================================================
+  const pierGroup = new THREE.Group();
+  pierGroup.name = 'IslandWoodenPier';
+  group.add(pierGroup);
+
+  const pW = ISLAND_PIER_RECT.maxX - ISLAND_PIER_RECT.minX;
+  const pD = ISLAND_PIER_RECT.maxZ - ISLAND_PIER_RECT.minZ;
+  const pCx = (ISLAND_PIER_RECT.minX + ISLAND_PIER_RECT.maxX) * 0.5;
+  const pCz = (ISLAND_PIER_RECT.minZ + ISLAND_PIER_RECT.maxZ) * 0.5;
+
+  // 甲板（上面 Y = 0.55m, 厚み 0.28m → 下面 Y = 0.27m）
+  addBoxPart(pierGroup, pW, 0.28, pD, pCx, ISLAND_PIER_Y - 0.14, pCz, woodMat, trackGeo);
+  // 陸上接続スロープ板（Z ∈ [27.5, 34.0]）
+  const slopeLen = 6.6;
+  const slopeStartY = sampleIslandGroundY(pCx, 27.5);
+  const slopePitch = Math.atan2(slopeStartY - ISLAND_PIER_Y, slopeLen);
+  addBoxPart(
+    pierGroup,
+    pW - 0.4,
+    0.22,
+    slopeLen,
+    pCx,
+    (slopeStartY + ISLAND_PIER_Y) * 0.5 - 0.1,
+    30.75,
+    woodMat,
+    trackGeo,
+    slopePitch,
+  );
+  // 桟橋縁ビーム
+  addBoxPart(pierGroup, 0.34, 0.36, pD + 0.2, ISLAND_PIER_RECT.minX + 0.17, ISLAND_PIER_Y - 0.08, pCz, darkWoodMat, trackGeo);
+  addBoxPart(pierGroup, 0.34, 0.36, pD + 0.2, ISLAND_PIER_RECT.maxX - 0.17, ISLAND_PIER_Y - 0.08, pCz, darkWoodMat, trackGeo);
+
+  // 海底杭（InstancedMesh 1 DC）
+  const pilingPositions: Array<{ x: number; z: number; h: number }> = [];
+  for (let z = 35.5; z <= 55.2; z += 4.9) {
+    pilingPositions.push({ x: ISLAND_PIER_RECT.minX + 0.55, z, h: 4.5 });
+    pilingPositions.push({ x: pCx, z, h: 4.2 });
+    pilingPositions.push({ x: ISLAND_PIER_RECT.maxX - 0.55, z, h: 4.5 });
+  }
+  const pilingGeo = trackGeo(new THREE.CylinderGeometry(0.28, 0.31, 1, 8));
+  const pilingInst = new THREE.InstancedMesh(pilingGeo, darkWoodMat, pilingPositions.length);
+  pilingInst.name = 'IslandPierPilings';
+  pilingInst.receiveShadow = true;
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < pilingPositions.length; i += 1) {
+    const p = pilingPositions[i];
+    dummy.position.set(p.x, ISLAND_PIER_Y - 1.55, p.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, p.h, 1);
+    dummy.updateMatrix();
+    pilingInst.setMatrixAt(i, dummy.matrix);
+  }
+  pilingInst.instanceMatrix.needsUpdate = true;
+  pierGroup.add(pilingInst);
+
+  // 桟橋手すり柱＆横レール＋ロープ（西辺・東辺・先端は中央3.8m開放で乗船導線）
+  const buildPierRail = (
+    id: string,
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number,
+  ) => {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const cx = (x0 + x1) * 0.5;
+    const cz = (z0 + z1) * 0.5;
+    const ry = Math.atan2(x1 - x0, z1 - z0);
+    const postCount = Math.max(2, Math.floor(len / 2.8) + 1);
+    for (let i = 0; i < postCount; i += 1) {
+      const t = i / (postCount - 1);
+      const px = x0 + (x1 - x0) * t;
+      const pz = z0 + (z1 - z0) * t;
+      addBoxPart(pierGroup, 0.16, 1.05, 0.16, px, ISLAND_PIER_Y + 0.525, pz, darkWoodMat, trackGeo);
+    }
+    addBoxPart(pierGroup, 0.12, 0.09, len, cx, ISLAND_PIER_Y + 0.96, cz, woodMat, trackGeo, 0, ry, 0);
+    addBoxPart(pierGroup, 0.07, 0.07, len, cx, ISLAND_PIER_Y + 0.5, cz, ropeMat, trackGeo, 0, ry, 0);
+    registerWallSegmentObb(
+      collisionWorld,
+      id,
+      x0,
+      z0,
+      x1,
+      z1,
+      0.34,
+      ISLAND_PIER_Y - 0.3,
+      ISLAND_PIER_Y + 1.5,
+    );
+  };
+  buildPierRail('island_pier_rail_w', ISLAND_PIER_RECT.minX + 0.25, 34.4, ISLAND_PIER_RECT.minX + 0.25, 55.6);
+  buildPierRail('island_pier_rail_e', ISLAND_PIER_RECT.maxX - 0.25, 34.4, ISLAND_PIER_RECT.maxX - 0.25, 55.6);
+  buildPierRail('island_pier_rail_tip_w', ISLAND_PIER_RECT.minX + 0.25, 55.6, -36.5, 55.6);
+  buildPierRail('island_pier_rail_tip_e', -31.5, 55.6, ISLAND_PIER_RECT.maxX - 0.25, 55.6);
+
+  // 係船柱（ボラード）
+  const bollardGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 0.62, 10));
+  for (const [bx, bz] of [
+    [-39.2, 42.0],
+    [-39.2, 52.0],
+    [-28.8, 42.0],
+    [-28.8, 52.0],
+  ] as const) {
+    const bm = new THREE.Mesh(bollardGeo, ironMat);
+    bm.position.set(bx, ISLAND_PIER_Y + 0.31, bz);
+    bm.receiveShadow = true;
+    pierGroup.add(bm);
+  }
+
+  // 救命浮き輪（赤白）
+  const buoyGeo = trackGeo(new THREE.TorusGeometry(0.36, 0.1, 8, 18));
+  const buoyMesh = new THREE.Mesh(buoyGeo, redAccentMat);
+  buoyMesh.position.set(-28.4, ISLAND_PIER_Y + 0.72, 49.0);
+  buoyMesh.rotation.y = Math.PI * 0.5;
+  pierGroup.add(buoyMesh);
+  const buoyBandGeo = trackGeo(new THREE.TorusGeometry(0.36, 0.105, 8, 18, Math.PI * 0.28));
+  for (let i = 0; i < 4; i += 1) {
+    const band = new THREE.Mesh(buoyBandGeo, lifebuoyWhiteMat);
+    band.position.copy(buoyMesh.position);
+    band.rotation.set(0, Math.PI * 0.5, (i * Math.PI) / 2);
+    pierGroup.add(band);
+  }
+
+  // =========================================================================
+  // 2. 南西：しまの案内所（開放ガラス窓口＋カウンター＋内部棚＋地図ポスター）
+  // =========================================================================
+  const infoCx = (ISLAND_INFO_CENTER_RECT.minX + ISLAND_INFO_CENTER_RECT.maxX) * 0.5;
+  const infoCz = (ISLAND_INFO_CENTER_RECT.minZ + ISLAND_INFO_CENTER_RECT.maxZ) * 0.5;
+  const infoW = ISLAND_INFO_CENTER_RECT.maxX - ISLAND_INFO_CENTER_RECT.minX;
+  const infoD = ISLAND_INFO_CENTER_RECT.maxZ - ISLAND_INFO_CENTER_RECT.minZ;
+  const infoBaseY = 1.15;
+
+  const infoGroup = new THREE.Group();
+  infoGroup.name = 'IslandInfoCenter';
+  infoGroup.position.set(infoCx, infoBaseY, infoCz);
+  group.add(infoGroup);
+
+  // 石積み基礎＋木製テラス床
+  addBoxPart(infoGroup, infoW + 1.4, 0.45, infoD + 1.8, 0, 0.05, 0.25, stoneMat, trackGeo);
+  addBoxPart(infoGroup, infoW + 1.1, 0.12, infoD + 1.5, 0, 0.3, 0.25, woodMat, trackGeo);
+  // 背面・側面壁（南側 Z=+infoD/2 は開放ガラス窓口！）
+  addBoxPart(infoGroup, infoW, 3.0, 0.28, 0, 1.85, -infoD * 0.5 + 0.14, plasterMat, trackGeo);
+  addBoxPart(infoGroup, 0.28, 3.0, infoD, -infoW * 0.5 + 0.14, 1.85, 0, woodMat, trackGeo);
+  addBoxPart(infoGroup, 0.28, 3.0, infoD, infoW * 0.5 - 0.14, 1.85, 0, woodMat, trackGeo);
+  // 南面：腰壁＋受付カウンター天板＋両端柱＋ガラス枠（開放窓口で NPC 案内係が見える）
+  addBoxPart(infoGroup, infoW, 1.02, 0.26, 0, 0.86, infoD * 0.5 - 0.13, woodMat, trackGeo);
+  addBoxPart(infoGroup, infoW - 0.2, 0.08, 0.68, 0, 1.4, infoD * 0.5 - 0.1, darkWoodMat, trackGeo);
+  for (const px of [-infoW * 0.5 + 0.18, -1.65, 1.65, infoW * 0.5 - 0.18]) {
+    addBoxPart(infoGroup, 0.22, 2.05, 0.22, px, 2.38, infoD * 0.5 - 0.12, darkWoodMat, trackGeo);
+  }
+  // 左右のサッシ付きガラス窓（中央 3.1m は開放受付窓）
+  addBoxPart(infoGroup, 2.4, 1.65, 0.05, -2.95, 2.25, infoD * 0.5 - 0.12, glassMat, trackGeo);
+  addBoxPart(infoGroup, 2.4, 1.65, 0.05, 2.95, 2.25, infoD * 0.5 - 0.12, glassMat, trackGeo);
+  // 上部まぐさ＋屋根（軒先が深く立体的な切妻／片流れネイビー金属屋根）
+  addBoxPart(infoGroup, infoW + 0.15, 0.36, 0.3, 0, 3.22, infoD * 0.5 - 0.13, darkWoodMat, trackGeo);
+  addBoxPart(infoGroup, infoW + 2.2, 0.22, infoD * 0.62 + 1.2, 0, 3.9, -infoD * 0.24, navyRoofMat, trackGeo, -0.22);
+  addBoxPart(infoGroup, infoW + 2.2, 0.22, infoD * 0.62 + 1.4, 0, 3.9, infoD * 0.28, navyRoofMat, trackGeo, 0.22);
+  addBoxPart(infoGroup, infoW + 2.25, 0.18, 0.28, 0, 4.42, 0.04, ironMat, trackGeo);
+
+  // 内部棚・小物・暖かい天井照明・壁掛けマップポスター
+  addBoxPart(infoGroup, infoW - 1.4, 0.1, 0.45, 0, 1.75, -infoD * 0.5 + 0.55, darkWoodMat, trackGeo);
+  addBoxPart(infoGroup, infoW - 1.4, 0.1, 0.45, 0, 2.35, -infoD * 0.5 + 0.55, darkWoodMat, trackGeo);
+  addBoxPart(infoGroup, 1.2, 0.14, 0.42, 0, 3.16, 0.0, infoInteriorGlowMat, trackGeo);
+  const mapPoster = new THREE.Mesh(
+    trackGeo(makeAtlasPlane(2.4, 1.15, 0.5, 0.0, 1.0, 0.5)),
+    signMat,
+  );
+  mapPoster.position.set(0, 2.15, -infoD * 0.5 + 0.3);
+  infoGroup.add(mapPoster);
+
+  // 案内所正面看板（`しまの あんないじょ / たけしば ゆき きっぷ`）
+  const infoSignBoard = new THREE.Mesh(
+    trackGeo(makeAtlasPlane(4.4, 1.32, 0.0, 0.5, 0.5, 1.0)),
+    signMat,
+  );
+  infoSignBoard.position.set(0, 3.55, infoD * 0.5 + 0.72);
+  infoGroup.add(infoSignBoard);
+
+  // 外置き案内マップボード（桟橋から見えてすぐわかる）
+  const boardGroup = new THREE.Group();
+  boardGroup.position.set(-25.8, sampleIslandGroundY(-25.8, 32.8), 32.8);
+  boardGroup.rotation.y = 0.28;
+  addBoxPart(boardGroup, 0.12, 1.9, 0.12, -0.95, 0.95, 0, darkWoodMat, trackGeo);
+  addBoxPart(boardGroup, 0.12, 1.9, 0.12, 0.95, 0.95, 0, darkWoodMat, trackGeo);
+  addBoxPart(boardGroup, 2.15, 1.18, 0.1, 0, 1.5, 0, darkWoodMat, trackGeo);
+  const boardFace = new THREE.Mesh(
+    trackGeo(makeAtlasPlane(1.98, 1.0, 0.5, 0.0, 1.0, 0.5)),
+    signMat,
+  );
+  boardFace.position.set(0, 1.5, 0.06);
+  boardGroup.add(boardFace);
+  group.add(boardGroup);
+
+  collisionWorld.upsertCollider(
+    'island_info_center_obb',
+    infoCx,
+    infoCz,
+    infoW + 0.4,
+    infoD + 0.3,
+    0,
+    infoBaseY - 0.5,
+    infoBaseY + 4.8,
+  );
+
+  // =========================================================================
+  // 3. 北側高台：しおかぜ灯台＋石積み擁壁＋アプローチ階段＋展望デッキ＋回転サーチライト
+  // =========================================================================
+  const lhBaseY = 8.2;
+  const lhGroup = new THREE.Group();
+  lhGroup.name = 'ShiokazeLighthouse';
+  lhGroup.position.set(ISLAND_LIGHTHOUSE_POS.x, lhBaseY, ISLAND_LIGHTHOUSE_POS.z);
+  group.add(lhGroup);
+
+  // 八角形の石積み基礎＋玄関ステップ＋木製ドア
+  const plinthGeo = trackGeo(new THREE.CylinderGeometry(4.15, 4.75, 2.2, 8));
+  const plinthMesh = new THREE.Mesh(plinthGeo, stoneMat);
+  plinthMesh.position.y = 0.65;
+  plinthMesh.receiveShadow = true;
+  lhGroup.add(plinthMesh);
+
+  addBoxPart(lhGroup, 2.1, 0.45, 1.4, 0, 0.12, 4.5, stoneMat, trackGeo);
+  addBoxPart(lhGroup, 1.3, 2.1, 0.24, 0, 1.35, 3.85, darkWoodMat, trackGeo);
+  addBoxPart(lhGroup, 1.55, 0.16, 0.65, 0, 2.48, 4.15, navyRoofMat, trackGeo);
+
+  // テーパー漆喰円塔＋赤アクセント帯＋丸窓サッシ
+  const towerGeo = trackGeo(new THREE.CylinderGeometry(2.15, 3.15, 14.5, 20));
+  const towerMesh = new THREE.Mesh(towerGeo, plasterMat);
+  towerMesh.position.y = 8.6;
+  towerMesh.receiveShadow = true;
+  lhGroup.add(towerMesh);
+
+  const bandGeo = trackGeo(new THREE.CylinderGeometry(2.58, 2.8, 2.6, 20));
+  const bandMesh = new THREE.Mesh(bandGeo, redAccentMat);
+  bandMesh.position.y = 9.4;
+  lhGroup.add(bandMesh);
+
+  const topBandGeo = trackGeo(new THREE.CylinderGeometry(2.18, 2.3, 1.3, 20));
+  const topBandMesh = new THREE.Mesh(topBandGeo, redAccentMat);
+  topBandMesh.position.y = 14.8;
+  lhGroup.add(topBandMesh);
+
+  // 張り出しバルコニー＆鉄製手すり
+  const galleryGeo = trackGeo(new THREE.CylinderGeometry(3.25, 2.85, 0.52, 20));
+  const galleryMesh = new THREE.Mesh(galleryGeo, stoneMat);
+  galleryMesh.position.y = 15.85;
+  lhGroup.add(galleryMesh);
+
+  const railRingGeo = trackGeo(new THREE.TorusGeometry(3.05, 0.06, 6, 24));
+  const railRingTop = new THREE.Mesh(railRingGeo, ironMat);
+  railRingTop.rotation.x = Math.PI * 0.5;
+  railRingTop.position.y = 16.95;
+  lhGroup.add(railRingTop);
+  const railPostGeo = trackGeo(new THREE.CylinderGeometry(0.045, 0.045, 1.0, 6));
+  for (let i = 0; i < 12; i += 1) {
+    const a = (i / 12) * Math.PI * 2;
+    const p = new THREE.Mesh(railPostGeo, ironMat);
+    p.position.set(Math.cos(a) * 3.05, 16.5, Math.sin(a) * 3.05);
+    lhGroup.add(p);
+  }
+
+  // ガラス灯室＆フレネルレンズコア＆赤いドーム屋根＆避雷針
+  const lanternRoomGeo = trackGeo(new THREE.CylinderGeometry(1.72, 1.72, 2.55, 12));
+  const lanternRoom = new THREE.Mesh(lanternRoomGeo, glassMat);
+  lanternRoom.position.y = 17.35;
+  lhGroup.add(lanternRoom);
+
+  const fresnelCoreMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfff9db,
+      emissive: 0xffd166,
+      emissiveIntensity: 0.75,
+      roughness: 0.15,
+    }),
+  );
+  nightEmissives.push({ mat: fresnelCoreMat, day: 0.75, night: 3.5 });
+  const fresnelCore = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.7, 0.7, 1.45, 12)),
+    fresnelCoreMat,
+  );
+  fresnelCore.position.y = 17.35;
+  lhGroup.add(fresnelCore);
+
+  const domeGeo = trackGeo(new THREE.SphereGeometry(1.88, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55));
+  const domeMesh = new THREE.Mesh(domeGeo, redAccentMat);
+  domeMesh.position.y = 18.6;
+  lhGroup.add(domeMesh);
+
+  const finial = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.04, 0.1, 1.9, 8)),
+    brassMat,
+  );
+  finial.position.y = 21.1;
+  lhGroup.add(finial);
+
+  // 回転するサーチライト光束（夜間強調）
+  const beamPivot = new THREE.Group();
+  beamPivot.position.set(0, 17.35, 0);
+  lhGroup.add(beamPivot);
+  const beamGeo = trackGeo(new THREE.ConeGeometry(4.2, 46.0, 14, 1, true));
+  beamGeo.rotateX(Math.PI * 0.5);
+  beamGeo.translate(0, 0, 23.5);
+  const beamMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xfff2b2,
+      transparent: true,
+      opacity: 0.04,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const beamA = new THREE.Mesh(beamGeo, beamMat);
+  const beamB = new THREE.Mesh(beamGeo, beamMat);
+  beamB.rotation.y = Math.PI;
+  beamPivot.add(beamA, beamB);
+
+  collisionWorld.upsertCollider(
+    'island_lighthouse_obb',
+    ISLAND_LIGHTHOUSE_POS.x,
+    ISLAND_LIGHTHOUSE_POS.z,
+    8.6,
+    8.6,
+    0,
+    lhBaseY - 1.0,
+    lhBaseY + 18.0,
+  );
+
+  // 展望デッキ（灯台手前の木製バルコニー＋手すり＋看板）
+  const dkW = ISLAND_DECK_RECT.maxX - ISLAND_DECK_RECT.minX;
+  const dkD = ISLAND_DECK_RECT.maxZ - ISLAND_DECK_RECT.minZ;
+  const dkCx = (ISLAND_DECK_RECT.minX + ISLAND_DECK_RECT.maxX) * 0.5;
+  const dkCz = (ISLAND_DECK_RECT.minZ + ISLAND_DECK_RECT.maxZ) * 0.5;
+  addBoxPart(group, dkW, 0.28, dkD, dkCx, lhBaseY - 0.08, dkCz, woodMat, trackGeo);
+  addBoxPart(group, dkW + 0.4, 0.65, dkD + 0.4, dkCx, lhBaseY - 0.54, dkCz, stoneMat, trackGeo);
+  // 展望デッキ西・東・北脇の手すり（南スロープ入口開放）
+  addBoxPart(group, 0.14, 0.96, dkD, ISLAND_DECK_RECT.minX + 0.15, lhBaseY + 0.48, dkCz, darkWoodMat, trackGeo);
+  addBoxPart(group, 0.14, 0.96, dkD, ISLAND_DECK_RECT.maxX - 0.15, lhBaseY + 0.48, dkCz, darkWoodMat, trackGeo);
+  const lhSign = new THREE.Mesh(
+    trackGeo(makeAtlasPlane(2.6, 1.05, 0.5, 0.5, 1.0, 1.0)),
+    signMat,
+  );
+  lhSign.position.set(5.4, lhBaseY + 1.55, -28.0);
+  lhSign.rotation.y = -0.35;
+  group.add(lhSign);
+
+  // 南スロープの石段視覚ステップ（sampleIslandGroundY と完全一致・引っかかりゼロ）
+  const stairGeo = trackGeo(new THREE.BoxGeometry(5.6, 0.22, 0.85));
+  const stairCount = 16;
+  const stairInst = new THREE.InstancedMesh(stairGeo, stoneMat, stairCount);
+  stairInst.name = 'IslandLighthouseSteps';
+  stairInst.receiveShadow = true;
+  for (let i = 0; i < stairCount; i += 1) {
+    const t = i / (stairCount - 1);
+    const sz = -6.8 + t * (-26.8 - -6.8);
+    const sy = sampleIslandGroundY(0, sz);
+    dummy.position.set(0, sy - 0.07, sz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    stairInst.setMatrixAt(i, dummy.matrix);
+  }
+  stairInst.instanceMatrix.needsUpdate = true;
+  group.add(stairInst);
+
+  // スロープ左右の石積み擁壁エッジ（park_rocks_wall.glb 689k tris 不採用の高品質代替）
+  for (const side of [-1, 1] as const) {
+    for (let k = 0; k < 5; k += 1) {
+      const sz = -9.5 - k * 4.0;
+      const sy = sampleIslandGroundY(side * 4.6, sz);
+      addBoxPart(group, 1.2, 1.6, 3.8, side * 4.7, sy - 0.2, sz, stoneMat, trackGeo);
+    }
+  }
+
+  // =========================================================================
+  // 4. 東側「海賊の入り江」：石砦跡・木箱・樽・看板
+  // =========================================================================
+  const coveSign = new THREE.Mesh(
+    trackGeo(makeAtlasPlane(2.5, 1.0, 0.0, 0.0, 0.5, 0.5)),
+    signMat,
+  );
+  const coveSignY = sampleIslandGroundY(33.2, 5.2);
+  coveSign.position.set(33.2, coveSignY + 1.5, 5.2);
+  coveSign.rotation.y = -Math.PI * 0.42;
+  group.add(coveSign);
+  addBoxPart(group, 0.14, 1.6, 0.14, 33.2, coveSignY + 0.75, 5.2, darkWoodMat, trackGeo);
+
+  // 宝箱の石台座
+  const daisY = sampleIslandGroundY(44.5, 2.0);
+  addBoxPart(group, 3.0, 0.5, 3.0, 44.5, daisY - 0.08, 2.0, stoneMat, trackGeo);
+
+  // 木箱＆樽（海賊雰囲気づくり）
+  for (const [cx, cz, s] of [
+    [41.8, -1.6, 0.92],
+    [42.9, -2.0, 0.72],
+    [43.2, 5.2, 0.85],
+  ] as const) {
+    const cy = sampleIslandGroundY(cx, cz);
+    addBoxPart(group, s, s, s, cx, cy + s * 0.5, cz, darkWoodMat, trackGeo, 0, cx * 0.4, 0);
+  }
+  const barrelGeo = trackGeo(new THREE.CylinderGeometry(0.36, 0.34, 0.92, 10));
+  for (const [bx, bz] of [
+    [41.2, 5.1],
+    [42.1, 5.7],
+    [45.8, -1.4],
+  ] as const) {
+    const by = sampleIslandGroundY(bx, bz);
+    const bMesh = new THREE.Mesh(barrelGeo, woodMat);
+    bMesh.position.set(bx, by + 0.46, bz);
+    bMesh.receiveShadow = true;
+    group.add(bMesh);
+  }
+
+  // =========================================================================
+  // 5. ランタン街灯（InstancedMesh 2 DC + ハロー 1 DC）
+  // =========================================================================
+  const poleGeo = trackGeo(new THREE.CylinderGeometry(0.075, 0.11, 2.65, 8));
+  const lanternHeadGeo = trackGeo(new THREE.BoxGeometry(0.36, 0.44, 0.36));
+  const poleInst = new THREE.InstancedMesh(poleGeo, ironMat, ISLAND_LANTERNS.length);
+  const headInst = new THREE.InstancedMesh(lanternHeadGeo, lanternGlassMat, ISLAND_LANTERNS.length);
+  const haloTex = trackTex(createWarmHaloTexture());
+  const haloMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: haloTex,
+      transparent: true,
+      opacity: 0.08,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const haloGeo = trackGeo(new THREE.PlaneGeometry(2.6, 2.6));
+  haloGeo.rotateX(-Math.PI * 0.5);
+  const haloInst = new THREE.InstancedMesh(haloGeo, haloMat, ISLAND_LANTERNS.length);
+  poleInst.name = 'IslandLanternPoles';
+  headInst.name = 'IslandLanternHeads';
+  haloInst.name = 'IslandLanternHalos';
+
+  for (let i = 0; i < ISLAND_LANTERNS.length; i += 1) {
+    const l = ISLAND_LANTERNS[i];
+    const ly = sampleIslandGroundY(l.x, l.z);
+    dummy.position.set(l.x, ly + 1.32, l.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    poleInst.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(l.x, ly + 2.75, l.z);
+    dummy.updateMatrix();
+    headInst.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(l.x, ly + 0.08, l.z);
+    dummy.updateMatrix();
+    haloInst.setMatrixAt(i, dummy.matrix);
+  }
+  poleInst.instanceMatrix.needsUpdate = true;
+  headInst.instanceMatrix.needsUpdate = true;
+  haloInst.instanceMatrix.needsUpdate = true;
+  group.add(poleInst, headInst, haloInst);
+
+  // =========================================================================
+  // 6. 竹芝共有 リアルヤシ（26本）＋多層広葉樹（22本）＋海辺低木（36株）
+  // =========================================================================
+  const floraTex = createSharedPalmAndShrubTextures(maxAnisotropy);
+  for (const t of floraTex.allTextures) trackTex(t);
+
+  const palmSpecs = ISLAND_TREES.filter((t) => t.kind === 'palm');
+  const palmTrunkGeo = trackGeo(createRealisticPalmTrunkGeometry());
+  const palmCanopyGeo = trackGeo(createRealisticPalmCanopyGeometry());
+  const palmBarkMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: floraTex.palmBark.map,
+      normalMap: floraTex.palmBark.normalMap,
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.72,
+    }),
+  );
+  const palmFrondMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: floraTex.palmFrond.map,
+      normalMap: floraTex.palmFrond.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.74,
+      metalness: 0.0,
+      alphaTest: 0.4,
+      transparent: false,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+      envMapIntensity: 0.78,
+    }),
+  );
+  const palmTrunkInst = new THREE.InstancedMesh(palmTrunkGeo, palmBarkMat, palmSpecs.length);
+  const palmCanopyInst = new THREE.InstancedMesh(palmCanopyGeo, palmFrondMat, palmSpecs.length);
+  palmTrunkInst.name = 'IslandRealisticPalmTrunks';
+  palmCanopyInst.name = 'IslandRealisticPalmFronds';
+  palmTrunkInst.receiveShadow = true;
+  palmCanopyInst.receiveShadow = true;
+
+  for (let i = 0; i < palmSpecs.length; i += 1) {
+    const p = palmSpecs[i];
+    const py = sampleIslandGroundY(p.x, p.z);
+    dummy.position.set(p.x, py - 0.14, p.z);
+    dummy.rotation.set(0, p.yaw, 0);
+    dummy.scale.setScalar(p.scale);
+    dummy.updateMatrix();
+    palmTrunkInst.setMatrixAt(i, dummy.matrix);
+    palmCanopyInst.setMatrixAt(i, dummy.matrix);
+    collisionWorld.upsertCollider(
+      `island_palm_${i}`,
+      p.x,
+      p.z,
+      0.56,
+      0.56,
+      0,
+      py - 0.5,
+      py + 3.2,
+    );
+  }
+  palmTrunkInst.instanceMatrix.needsUpdate = true;
+  palmCanopyInst.instanceMatrix.needsUpdate = true;
+  group.add(palmTrunkInst, palmCanopyInst);
+
+  // 多層広葉樹（vegetationSystem.ts 共有）
+  const broadleafPlacements: VegetationTreePlacement[] = ISLAND_TREES.filter(
+    (t) => t.kind === 'broadleaf',
+  ).map((t, i) => ({
+    id: `island_broadleaf_${i}`,
+    x: t.x,
+    z: t.z,
+    baseY: sampleIslandGroundY(t.x, t.z) - 0.12,
+    scale: t.scale,
+    yaw: t.yaw,
+    hasPit: false,
+    species: i % 2 === 0 ? 'broadleaf' : 'zelkova',
+    tintHex: i % 3 === 0 ? 0xffffff : i % 3 === 1 ? 0xd9f99d : 0xbef264,
+  }));
+  buildRealisticInstancedTrees(
+    group,
+    broadleafPlacements,
+    maxAnisotropy,
+    trackGeo,
+    trackMat,
+    trackTex,
+    (id, cx, cz, w, d, rotY, minY, maxY) => {
+      collisionWorld.upsertCollider(id, cx, cz, w, d, rotY, minY, maxY);
+    },
+  );
+
+  // 海辺低木クラスタ（1 DC InstancedMesh）
+  const shrubGeo = trackGeo(createCoastalShrubClusterGeometry());
+  const shrubMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: floraTex.shrubFoliageMap,
+      roughness: 0.84,
+      metalness: 0.0,
+      alphaTest: 0.4,
+      transparent: false,
+      depthWrite: true,
+      side: THREE.DoubleSide,
+      envMapIntensity: 0.76,
+    }),
+  );
+  const shrubCount = 32;
+  const shrubInst = new THREE.InstancedMesh(shrubGeo, shrubMat, shrubCount);
+  shrubInst.name = 'IslandCoastalShrubs';
+  shrubInst.receiveShadow = true;
+  for (let i = 0; i < shrubCount; i += 1) {
+    const a = (i / shrubCount) * Math.PI * 2;
+    const r = 13.0 + ((i * 7) % 5) * 4.2;
+    const sx = Math.cos(a) * r;
+    const sz = Math.sin(a) * r - 2.0;
+    // ビーチ中心・灯台スロープを避ける
+    if (sz > 23.0 || (Math.abs(sx) < 6.5 && sz < -5.0 && sz > -49.0)) {
+      dummy.position.set(-28.0 + (i % 4) * 1.4, sampleIslandGroundY(-28.0 + (i % 4) * 1.4, 20.0), 20.0);
+    } else {
+      dummy.position.set(sx, sampleIslandGroundY(sx, sz) - 0.08, sz);
+    }
+    dummy.rotation.set(0, i * 1.1, 0);
+    dummy.scale.setScalar(1.0 + (i % 3) * 0.28);
+    dummy.updateMatrix();
+    shrubInst.setMatrixAt(i, dummy.matrix);
+  }
+  shrubInst.instanceMatrix.needsUpdate = true;
+  group.add(shrubInst);
+
+  // =========================================================================
+  // 7. 海岸線安全境界 OBB（海への落下・スタック完全防止、桟橋入口を開放）
+  // =========================================================================
+  const ringSegs = 40;
+  for (let i = 0; i < ringSegs; i += 1) {
+    const t0 = (i / ringSegs) * Math.PI * 2;
+    const t1 = ((i + 1) / ringSegs) * Math.PI * 2;
+    const r0 = getIslandShoreRadiusAtAngle(t0) - 0.8;
+    const r1 = getIslandShoreRadiusAtAngle(t1) - 0.8;
+    const x0 = Math.cos(t0) * r0;
+    const z0 = Math.sin(t0) * r0;
+    const x1 = Math.cos(t1) * r1;
+    const z1 = Math.sin(t1) * r1;
+    const mx = (x0 + x1) * 0.5;
+    const mz = (z0 + z1) * 0.5;
+    // 桟橋入口開口（X ∈ [-41.0, -27.0], Z > 25.0）
+    if (mx > -41.5 && mx < -26.5 && mz > 25.0) continue;
+    registerWallSegmentObb(
+      collisionWorld,
+      `island_shore_guard_${i}`,
+      x0,
+      z0,
+      x1,
+      z1,
+      1.6,
+      ISLAND_WATER_Y - 2.0,
+      14.0,
+    );
+  }
+
+  // ビーチ南端・西端にも穏やかな安全ガイド（海へ落ちないようにしつつ景色を邪魔しない低透過なし不可視 OBB）
+  // 接地影 AO デカール（案内所・灯台・ヤシ幹根元・木箱・樽：1 DC）
+  const aoGeo = trackGeo(new THREE.PlaneGeometry(1, 1));
+  aoGeo.rotateX(-Math.PI * 0.5);
+  const aoMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: texBundle.contactAoTex,
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false,
+    }),
+  );
+  const aoTotal = 2 + palmSpecs.length;
+  const aoInst = new THREE.InstancedMesh(aoGeo, aoMat, aoTotal);
+  aoInst.name = 'IslandContactAoDecals';
+  let aoIdx = 0;
+  // 案内所
+  dummy.position.set(infoCx, infoBaseY + 0.03, infoCz);
+  dummy.rotation.set(0, 0, 0);
+  dummy.scale.set(infoW + 3.0, 1, infoD + 3.0);
+  dummy.updateMatrix();
+  aoInst.setMatrixAt(aoIdx++, dummy.matrix);
+  // 灯台
+  dummy.position.set(ISLAND_LIGHTHOUSE_POS.x, lhBaseY + 0.04, ISLAND_LIGHTHOUSE_POS.z);
+  dummy.scale.set(11.5, 1, 11.5);
+  dummy.updateMatrix();
+  aoInst.setMatrixAt(aoIdx++, dummy.matrix);
+  // ヤシ根元
+  for (let i = 0; i < palmSpecs.length; i += 1) {
+    const p = palmSpecs[i];
+    dummy.position.set(p.x, sampleIslandGroundY(p.x, p.z) + 0.04, p.z);
+    dummy.scale.set(2.4 * p.scale, 1, 2.4 * p.scale);
+    dummy.updateMatrix();
+    aoInst.setMatrixAt(aoIdx++, dummy.matrix);
+  }
+  aoInst.instanceMatrix.needsUpdate = true;
+  group.add(aoInst);
+
+  // 未使用 import 警告防止用に mergeSimpleGeometries をローカル確認ではなく削除できないので使わない場合は後で消す。
+  // ここでは小さな桟橋サインベースで活用する代わりに不要ならクリーンに管理する。
+  const pierSignPost = mergeSimpleGeometries([
+    new THREE.BoxGeometry(0.14, 1.4, 0.14),
+    (() => {
+      const top = new THREE.BoxGeometry(0.95, 0.4, 0.12);
+      top.translate(0, 0.65, 0);
+      return top;
+    })(),
+  ]);
+  trackGeo(pierSignPost);
+  const pierSignMesh = new THREE.Mesh(pierSignPost, darkWoodMat);
+  pierSignMesh.position.set(-39.1, ISLAND_PIER_Y + 0.7, 36.4);
+  group.add(pierSignMesh);
+
+  let beamAngle = 0;
+
+  return {
+    group,
+    update: (dt: number) => {
+      beamAngle += Math.max(0, Math.min(0.05, dt)) * 0.62;
+      beamPivot.rotation.y = beamAngle;
+    },
+    setNightFactor: (factor: number) => {
+      const nf = Math.max(0, Math.min(1, factor));
+      for (let i = 0; i < nightEmissives.length; i += 1) {
+        const e = nightEmissives[i];
+        e.mat.emissiveIntensity = e.day + (e.night - e.day) * nf;
+      }
+      haloMat.opacity = 0.06 + nf * 0.52;
+      beamMat.opacity = 0.03 + nf * 0.24;
+      aoMat.opacity = 0.46 - nf * 0.18;
+    },
+    dispose: () => {
+      for (let i = 0; i < trackedGeos.length; i += 1) trackedGeos[i].dispose();
+      for (let i = 0; i < trackedMats.length; i += 1) trackedMats[i].dispose();
+      for (let i = 0; i < trackedTexs.length; i += 1) trackedTexs[i].dispose();
+      group.removeFromParent();
+    },
+  };
+}

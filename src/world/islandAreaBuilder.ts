@@ -1,0 +1,261 @@
+import * as THREE from 'three';
+import type { LoadedPedestrianTemplate } from '../pedestrians/pedestrianManager';
+import { CollisionWorld, type WorldBounds } from './collisionWorld';
+import type { SharedPbrTexturePack } from './sharedPbrTextures';
+import type { TakeshibaOceanAtmosphereInput } from './takeshibaOceanVisuals';
+import {
+  ISLAND_ARRIVAL_SPAWN_POSE,
+  ISLAND_BUILDING_COLLIDERS,
+  ISLAND_ROOT_NAME,
+  ISLAND_WORLD_BOUNDS,
+  sampleIslandGroundY,
+  type IslandBuildingRect,
+  type IslandPointPose,
+} from './islandAreaConfig';
+import {
+  createIslandGlbAssets,
+  type IslandGlbAssetsHandle,
+  type IslandVoyageDirection,
+} from './islandGlbAssets';
+import {
+  createIslandLife,
+  type IslandLifeHandle,
+  type IslandNpcCollisionOut,
+} from './islandLife';
+import {
+  buildIslandStructuresAndProps,
+  type IslandStructuresHandle,
+} from './islandStructuresAndProps';
+import {
+  buildIslandTerrainAndOcean,
+  type IslandTerrainAndOceanHandle,
+} from './islandTerrainAndOcean';
+import {
+  createIslandTextureBundle,
+  type IslandTextureBundle,
+} from './islandTextures';
+
+export {
+  ISLAND_ARRIVAL_SPAWN_POSE,
+  ISLAND_BUILDING_COLLIDERS,
+  ISLAND_ROOT_NAME,
+  ISLAND_WORLD_BOUNDS,
+  type IslandBuildingRect,
+  type IslandNpcCollisionOut,
+  type IslandVoyageDirection,
+};
+
+export interface IslandAreaHandle {
+  readonly root: THREE.Group;
+  readonly collisionWorld: CollisionWorld;
+  readonly isLoaded: () => boolean;
+  readonly isLoading: () => boolean;
+  readonly ensureLoaded: () => Promise<void>;
+  readonly setActive: (active: boolean) => void;
+  readonly setNightFactor: (factor: number) => void;
+  readonly syncOceanAtmosphere: (input: TakeshibaOceanAtmosphereInput) => void;
+  readonly updateArea: (
+    dt: number,
+    voyageDirection?: IslandVoyageDirection,
+    voyageProgress01?: number,
+    playerX?: number,
+    playerZ?: number,
+  ) => void;
+  readonly resolveNpcCollision: (
+    px: number,
+    py: number,
+    pz: number,
+    playerRadius: number,
+    out: IslandNpcCollisionOut,
+  ) => boolean;
+  readonly getShipPose: (outPos: THREE.Vector3) => number;
+  readonly computeVoyageCamera: (
+    mode: 'deck' | 'overview',
+    lookYawOffset: number,
+    lookPitchOffset: number,
+    overviewDist: number,
+    outPos: THREE.Vector3,
+    outLookAt: THREE.Vector3,
+  ) => boolean;
+  readonly attachCitizenTemplate: (
+    modelId: string,
+    template: LoadedPedestrianTemplate,
+  ) => void;
+  readonly getArrivalSpawnPose: () => IslandPointPose;
+  readonly dispose: () => void;
+}
+
+/**
+ * PHASE 6-ISLAND1a: しおかぜじま（潮風島）の完全隔離ワールドコントローラー。
+ * - 初回渡航時（ensureLoaded / setActive(true)）まで 3D メッシュ・テクスチャ・GLB を一切生成・ロードせず、
+ *   元の街／竹芝滞在中は描画・更新・衝突・VRAM を完全ゼロに保つ。
+ */
+export function createIslandAreaController(
+  scene: THREE.Scene,
+  maxAnisotropy: number,
+  options: {
+    sharedPbr?: SharedPbrTexturePack;
+  } = {},
+): IslandAreaHandle {
+  const root = new THREE.Group();
+  root.name = ISLAND_ROOT_NAME;
+  root.visible = false;
+  scene.add(root);
+
+  const bounds: WorldBounds = {
+    minX: ISLAND_WORLD_BOUNDS.minX,
+    maxX: ISLAND_WORLD_BOUNDS.maxX,
+    minZ: ISLAND_WORLD_BOUNDS.minZ,
+    maxZ: ISLAND_WORLD_BOUNDS.maxZ,
+  };
+
+  const collisionWorld = new CollisionWorld(80, bounds, false);
+  collisionWorld.addGroundHeightProvider((x, z) => sampleIslandGroundY(x, z));
+
+  let texBundle: IslandTextureBundle | null = null;
+  let terrainOcean: IslandTerrainAndOceanHandle | null = null;
+  let structures: IslandStructuresHandle | null = null;
+  let glbAssets: IslandGlbAssetsHandle | null = null;
+  let islandLife: IslandLifeHandle | null = null;
+
+  let loaded = false;
+  let disposed = false;
+  let currentNightFactor = 0;
+
+  const cachedCitizenTemplates = new Map<string, LoadedPedestrianTemplate>();
+
+  const ensureBuilt = (): void => {
+    if (disposed) return;
+    if (!texBundle) {
+      texBundle = createIslandTextureBundle(maxAnisotropy);
+    }
+    if (!terrainOcean) {
+      terrainOcean = buildIslandTerrainAndOcean(root, texBundle, options.sharedPbr);
+      terrainOcean.setNightFactor(currentNightFactor);
+    }
+    if (!structures) {
+      structures = buildIslandStructuresAndProps(
+        root,
+        collisionWorld,
+        maxAnisotropy,
+        texBundle,
+        options.sharedPbr,
+      );
+      structures.setNightFactor(currentNightFactor);
+    }
+    if (!glbAssets) {
+      glbAssets = createIslandGlbAssets(root, collisionWorld);
+    }
+    if (!islandLife) {
+      islandLife = createIslandLife(root);
+      cachedCitizenTemplates.forEach((tpl, modelId) => {
+        islandLife?.attachTemplate(modelId, tpl);
+      });
+    }
+    loaded = true;
+  };
+
+  const applyNightFactor = (factor: number): void => {
+    currentNightFactor = Math.max(0, Math.min(1, factor));
+    terrainOcean?.setNightFactor(currentNightFactor);
+    structures?.setNightFactor(currentNightFactor);
+  };
+
+  return {
+    root,
+    collisionWorld,
+    isLoaded: () => loaded,
+    isLoading: () => glbAssets?.isLoading() ?? false,
+    ensureLoaded: () => {
+      ensureBuilt();
+      return glbAssets ? glbAssets.ensureLoaded() : Promise.resolve();
+    },
+    setActive: (active: boolean) => {
+      if (active) {
+        ensureBuilt();
+        void glbAssets?.ensureLoaded();
+      }
+      root.visible = active;
+    },
+    setNightFactor: applyNightFactor,
+    syncOceanAtmosphere: (input: TakeshibaOceanAtmosphereInput) => {
+      terrainOcean?.syncAtmosphere(input);
+    },
+    updateArea: (
+      dt: number,
+      voyageDirection: IslandVoyageDirection = 'none',
+      voyageProgress01 = 0,
+      playerX?: number,
+      playerZ?: number,
+    ) => {
+      if (!root.visible || disposed) return;
+      terrainOcean?.update(dt);
+      const oceanTime = terrainOcean?.getElapsedSec() ?? 0;
+      structures?.update(dt);
+      glbAssets?.update(dt, oceanTime, voyageDirection, voyageProgress01);
+      islandLife?.update(dt, playerX, playerZ);
+    },
+    resolveNpcCollision: (
+      px: number,
+      py: number,
+      pz: number,
+      playerRadius: number,
+      out: IslandNpcCollisionOut,
+    ) => {
+      if (!root.visible || disposed || !islandLife) {
+        out.x = px;
+        out.z = pz;
+        out.collided = false;
+        return false;
+      }
+      return islandLife.resolveNpcCollision(px, py, pz, playerRadius, out);
+    },
+    getShipPose: (outPos: THREE.Vector3) => {
+      if (glbAssets) return glbAssets.getShipPose(outPos);
+      outPos.set(-34, -1.25, 62.5);
+      return Math.PI * 0.5;
+    },
+    computeVoyageCamera: (
+      mode: 'deck' | 'overview',
+      lookYawOffset: number,
+      lookPitchOffset: number,
+      overviewDist: number,
+      outPos: THREE.Vector3,
+      outLookAt: THREE.Vector3,
+    ) => {
+      if (!glbAssets) return false;
+      return glbAssets.computeVoyageCamera(
+        mode,
+        lookYawOffset,
+        lookPitchOffset,
+        overviewDist,
+        outPos,
+        outLookAt,
+      );
+    },
+    attachCitizenTemplate: (
+      modelId: string,
+      template: LoadedPedestrianTemplate,
+    ) => {
+      if (disposed) return;
+      cachedCitizenTemplates.set(modelId, template);
+      islandLife?.attachTemplate(modelId, template);
+    },
+    getArrivalSpawnPose: () => ISLAND_ARRIVAL_SPAWN_POSE,
+    dispose: () => {
+      disposed = true;
+      cachedCitizenTemplates.clear();
+      islandLife?.dispose();
+      islandLife = null;
+      glbAssets?.dispose();
+      glbAssets = null;
+      structures?.dispose();
+      structures = null;
+      terrainOcean?.dispose();
+      terrainOcean = null;
+      texBundle?.dispose();
+      texBundle = null;
+      root.removeFromParent();
+    },
+  };
+}

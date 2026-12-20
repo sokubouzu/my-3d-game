@@ -12,10 +12,23 @@ import {
   getTakeshibaCruiseCourseSpec,
   type BaysideCruiseCourseId,
 } from '../world/takeshibaBaysideConfig';
+import {
+  ISLAND_BOARDING_SPEC,
+  ISLAND_FERRY_FARE_YEN,
+  ISLAND_TICKET_DESK_SPEC,
+  ISLAND_VOYAGE_DURATION_SEC,
+} from '../world/islandAreaConfig';
 import { formatYen, type WalletSystem } from './wallet';
 
-export type BaysideCruisePromptKind = 'none' | 'ticket_booth' | 'ship_boarding';
+export type BaysideCruisePromptKind =
+  | 'none'
+  | 'ticket_booth'
+  | 'ship_boarding'
+  | 'island_ticket_desk'
+  | 'island_boarding';
 export type BaysideCruiseCameraMode = 'deck' | 'overview';
+export type BaysideCruiseModalContext = 'takeshiba_booth' | 'island_return';
+export type IslandVoyageDirectionState = 'none' | 'to_island' | 'to_takeshiba';
 export type BaysideCruiseEventWindow =
   | 'none'
   | 'dolphins'
@@ -38,6 +51,9 @@ export interface BaysideCruiseSaveInit {
   readonly cruiseTickets?: number;
   readonly cruiseWildlifeTickets?: number;
   readonly cruiseNightTickets?: number;
+  readonly cruiseIslandFerryTickets?: number;
+  readonly cruiseIslandReturnTickets?: number;
+  readonly hasVisitedIsland?: boolean;
   readonly cruiseSelectedCourse?: BaysideCruiseCourseId;
   readonly cruiseDolphinDiscoveries?: number;
   readonly cruiseWhaleDiscoveries?: number;
@@ -45,11 +61,16 @@ export interface BaysideCruiseSaveInit {
 }
 
 export interface BaysideCruiseStatusSnapshot {
-  /** 所持している遊覧船乗船チケット合計枚数 */
+  /** 所持している竹芝発の遊覧船・島航路チケット合計枚数 */
   tickets: number;
   /** コース別チケット所持数 */
   wildlifeTickets: number;
   nightTickets: number;
+  islandFerryTickets: number;
+  /** しおかぜじま → たけしば 帰り船チケット所持数 */
+  islandReturnTickets: number;
+  /** しおかぜじま訪問済みフラグ */
+  hasVisitedIsland: boolean;
   /** 券売所で選択中／次に出航予定のコースID */
   selectedCourseId: BaysideCruiseCourseId;
   /** 次に乗船するコースID */
@@ -60,8 +81,12 @@ export interface BaysideCruiseStatusSnapshot {
   nearbyKind: BaysideCruisePromptKind;
   /** 乗船券売所モーダル開閉状態 */
   ticketModalOpen: boolean;
-  /** 東京湾周遊クルーズ乗船中か */
+  /** 券売所モーダルの文脈（竹芝発 / 島からの帰還） */
+  ticketModalContext: BaysideCruiseModalContext;
+  /** 東京湾周遊クルーズ or 島往復航路 乗船中か */
   isCruising: boolean;
+  /** 島往復フェリーの航海方向 */
+  activeVoyageDirection: IslandVoyageDirectionState;
   /** 現在航行中のコースID */
   activeCourseId: BaysideCruiseCourseId | null;
   /** クルーズ進行率 (0..1) */
@@ -113,6 +138,7 @@ export interface BaysideCruiseBoardResult {
   readonly started: boolean;
   readonly reason?: 'no_ticket' | 'already_cruising';
   readonly courseId?: BaysideCruiseCourseId;
+  readonly voyageDirection?: IslandVoyageDirectionState;
   readonly shouldSwitchToNight?: boolean;
 }
 
@@ -136,12 +162,17 @@ export const INITIAL_BAYSIDE_CRUISE_STATUS: BaysideCruiseStatusSnapshot = {
   tickets: 0,
   wildlifeTickets: 0,
   nightTickets: 0,
+  islandFerryTickets: 0,
+  islandReturnTickets: 0,
+  hasVisitedIsland: false,
   selectedCourseId: 'wildlife',
   nextBoardingCourseId: 'wildlife',
   ticketFareYen: TAKESHIBA_CRUISE_TICKET_FARE_YEN,
   nearbyKind: 'none',
   ticketModalOpen: false,
+  ticketModalContext: 'takeshiba_booth',
   isCruising: false,
+  activeVoyageDirection: 'none',
   activeCourseId: null,
   progress01: 0,
   remainingSec: 0,
@@ -226,12 +257,58 @@ const NIGHT_FIREWORKS_ANNOUNCEMENTS: readonly CruiseAnnouncementBand[] = [
   },
 ];
 
+const TO_ISLAND_ANNOUNCEMENTS: readonly CruiseAnnouncementBand[] = [
+  {
+    start01: 0.0,
+    end01: 0.35,
+    main: '🏝️ しおかぜじま へ しゅっこう！',
+    sub: 'あおい うみを わたって あたらしい しまへ いこう！',
+  },
+  {
+    start01: 0.36,
+    end01: 0.72,
+    main: 'もうすぐ しまが みえてくるよ！',
+    sub: 'しおかぜ とうだい と しろい すなはま が めじるし！',
+  },
+  {
+    start01: 0.73,
+    end01: 1.0,
+    main: 'しおかぜじま の さんばし に とうちゃく！',
+    sub: 'まもなく じょうりく するよ！',
+  },
+];
+
+const TO_TAKESHIBA_ANNOUNCEMENTS: readonly CruiseAnnouncementBand[] = [
+  {
+    start01: 0.0,
+    end01: 0.4,
+    main: '🚢 たけしば へ しゅっこう！',
+    sub: 'しおかぜじま を あとに とうきょうわん へ もどるよ！',
+  },
+  {
+    start01: 0.41,
+    end01: 0.8,
+    main: 'たけしば の だいかんらんしゃ が みえてきた！',
+    sub: 'あと すこし で みなと に つくよ！',
+  },
+  {
+    start01: 0.81,
+    end01: 1.0,
+    main: 'たけしば ふなつきば に とうちゃく！',
+    sub: 'おつかれさま！ また いつでも しまへ いけるよ！',
+  },
+];
+
 const TICKET_BOOTH_RANGE_SQ =
   TAKESHIBA_CRUISE_TICKET_BOOTH_SPEC.interactRange *
   TAKESHIBA_CRUISE_TICKET_BOOTH_SPEC.interactRange;
 const BOARDING_RANGE_SQ =
   TAKESHIBA_CRUISE_BOARDING_SPEC.interactRange *
   TAKESHIBA_CRUISE_BOARDING_SPEC.interactRange;
+const ISLAND_DESK_RANGE_SQ =
+  ISLAND_TICKET_DESK_SPEC.interactRange * ISLAND_TICKET_DESK_SPEC.interactRange;
+const ISLAND_BOARDING_RANGE_SQ =
+  ISLAND_BOARDING_SPEC.interactRange * ISLAND_BOARDING_SPEC.interactRange;
 
 function clampNonNeg(n: number | undefined, max: number): number {
   if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) return 0;
@@ -239,21 +316,25 @@ function clampNonNeg(n: number | undefined, max: number): number {
 }
 
 /**
- * PHASE 6-BAYSIDE2 / 6-BAYSIDE-OCEAN1: 竹芝ベイサイド 東京湾遊覧船2大イベントクルーズ制御システム。
+ * PHASE 6-BAYSIDE2 / 6-BAYSIDE-OCEAN1 / 6-ISLAND1a:
+ * 竹芝ベイサイド 東京湾遊覧船＆しおかぜじま往復航路制御システム。
  * - Three.js へ依存しない純粋状態機械（循環参照ゼロ・毎フレーム新規確保ゼロ）。
- * - 「イルカ・クジラ ウォッチングびん」「とうきょうわん やけい＆はなび クルーズ」の2コース選択・
- *   発見しゃしん撮影・ボーナス精算・累計発見記録・旧セーブ後方互換を一元管理する。
  */
 export class TakeshibaCruiseSystem {
   private wildlifeTickets = 0;
   private nightTickets = 0;
+  private islandFerryTickets = 0;
+  private islandReturnTickets = 0;
+  private hasVisitedIsland = false;
   private selectedCourseId: BaysideCruiseCourseId = 'wildlife';
   private preferredBoardingCourseId: BaysideCruiseCourseId = 'wildlife';
 
   private nearbyKind: BaysideCruisePromptKind = 'none';
   private ticketModalOpen = false;
+  private ticketModalContext: BaysideCruiseModalContext = 'takeshiba_booth';
 
   private isCruising = false;
+  private activeVoyageDirection: IslandVoyageDirectionState = 'none';
   private activeCourseId: BaysideCruiseCourseId | null = null;
   private activeDurationSec = TAKESHIBA_CRUISE_DURATION_SEC;
   private elapsedCruiseSec = 0;
@@ -294,17 +375,23 @@ export class TakeshibaCruiseSystem {
     } else if (initial) {
       const hasSplit =
         initial.cruiseWildlifeTickets !== undefined ||
-        initial.cruiseNightTickets !== undefined;
+        initial.cruiseNightTickets !== undefined ||
+        initial.cruiseIslandFerryTickets !== undefined;
       if (hasSplit) {
         this.wildlifeTickets = clampNonNeg(
           initial.cruiseWildlifeTickets,
           TAKESHIBA_CRUISE_TICKET_MAX_STACK,
         );
-        const remain = Math.max(
+        const remain1 = Math.max(
           0,
           TAKESHIBA_CRUISE_TICKET_MAX_STACK - this.wildlifeTickets,
         );
-        this.nightTickets = clampNonNeg(initial.cruiseNightTickets, remain);
+        this.nightTickets = clampNonNeg(initial.cruiseNightTickets, remain1);
+        const remain2 = Math.max(0, remain1 - this.nightTickets);
+        this.islandFerryTickets = clampNonNeg(
+          initial.cruiseIslandFerryTickets,
+          remain2,
+        );
       } else {
         // 旧セーブ（cruiseTickets のみ保存）を 100% 後方互換で引き継ぐ
         this.wildlifeTickets = clampNonNeg(
@@ -312,9 +399,15 @@ export class TakeshibaCruiseSystem {
           TAKESHIBA_CRUISE_TICKET_MAX_STACK,
         );
       }
+      this.islandReturnTickets = clampNonNeg(
+        initial.cruiseIslandReturnTickets,
+        TAKESHIBA_CRUISE_TICKET_MAX_STACK,
+      );
+      this.hasVisitedIsland = initial.hasVisitedIsland === true;
       if (
         initial.cruiseSelectedCourse === 'wildlife' ||
-        initial.cruiseSelectedCourse === 'night_fireworks'
+        initial.cruiseSelectedCourse === 'night_fireworks' ||
+        initial.cruiseSelectedCourse === 'island_ferry'
       ) {
         this.selectedCourseId = initial.cruiseSelectedCourse;
         this.preferredBoardingCourseId = initial.cruiseSelectedCourse;
@@ -332,7 +425,7 @@ export class TakeshibaCruiseSystem {
   }
 
   public getTicketCount(): number {
-    return this.wildlifeTickets + this.nightTickets;
+    return this.wildlifeTickets + this.nightTickets + this.islandFerryTickets;
   }
 
   public getWildlifeTicketCount(): number {
@@ -343,9 +436,22 @@ export class TakeshibaCruiseSystem {
     return this.nightTickets;
   }
 
+  public getIslandFerryTicketCount(): number {
+    return this.islandFerryTickets;
+  }
+
+  public getIslandReturnTicketCount(): number {
+    return this.islandReturnTickets;
+  }
+
+  public markIslandVisited(): void {
+    this.hasVisitedIsland = true;
+  }
+
   public setTicketCount(count: number): void {
     this.wildlifeTickets = clampNonNeg(count, TAKESHIBA_CRUISE_TICKET_MAX_STACK);
     this.nightTickets = 0;
+    this.islandFerryTickets = 0;
   }
 
   public getSelectedCourseId(): BaysideCruiseCourseId {
@@ -360,6 +466,12 @@ export class TakeshibaCruiseSystem {
 
   public getNextBoardingCourseId(): BaysideCruiseCourseId {
     if (
+      this.preferredBoardingCourseId === 'island_ferry' &&
+      this.islandFerryTickets > 0
+    ) {
+      return 'island_ferry';
+    }
+    if (
       this.preferredBoardingCourseId === 'night_fireworks' &&
       this.nightTickets > 0
     ) {
@@ -371,6 +483,7 @@ export class TakeshibaCruiseSystem {
     ) {
       return 'wildlife';
     }
+    if (this.islandFerryTickets > 0) return 'island_ferry';
     if (this.nightTickets > 0) return 'night_fireworks';
     if (this.wildlifeTickets > 0) return 'wildlife';
     return this.selectedCourseId;
@@ -380,11 +493,22 @@ export class TakeshibaCruiseSystem {
     return this.activeCourseId;
   }
 
+  public getActiveVoyageDirection(): IslandVoyageDirectionState {
+    return this.activeVoyageDirection;
+  }
+
+  public getTicketModalContext(): BaysideCruiseModalContext {
+    return this.ticketModalContext;
+  }
+
   public exportSaveFields(): Required<BaysideCruiseSaveInit> {
     return {
       cruiseTickets: this.getTicketCount(),
       cruiseWildlifeTickets: this.wildlifeTickets,
       cruiseNightTickets: this.nightTickets,
+      cruiseIslandFerryTickets: this.islandFerryTickets,
+      cruiseIslandReturnTickets: this.islandReturnTickets,
+      hasVisitedIsland: this.hasVisitedIsland,
       cruiseSelectedCourse: this.selectedCourseId,
       cruiseDolphinDiscoveries: this.totalDolphinDiscoveries,
       cruiseWhaleDiscoveries: this.totalWhaleDiscoveries,
@@ -460,6 +584,15 @@ export class TakeshibaCruiseSystem {
 
   public openTicketModal(): boolean {
     if (this.isCruising || this.ticketModalOpen) return false;
+    this.ticketModalContext = 'takeshiba_booth';
+    this.ticketModalOpen = true;
+    this.resultBanner = null;
+    return true;
+  }
+
+  public openIslandTicketModal(): boolean {
+    if (this.isCruising || this.ticketModalOpen) return false;
+    this.ticketModalContext = 'island_return';
     this.ticketModalOpen = true;
     this.resultBanner = null;
     return true;
@@ -495,6 +628,90 @@ export class TakeshibaCruiseSystem {
     );
   }
 
+  public purchaseIslandReturnTicketDirect(
+    wallet: WalletSystem,
+  ): BaysideCruiseTicketPurchaseResult {
+    return this.purchaseIslandReturnInternal(wallet, 0);
+  }
+
+  public purchaseIslandReturnTicketWithPractice(
+    wallet: WalletSystem,
+    payload: PaymentPracticeCompletionPayload,
+  ): BaysideCruiseTicketPurchaseResult {
+    return this.purchaseIslandReturnInternal(
+      wallet,
+      Math.max(0, Math.floor(payload.bonusYen)),
+    );
+  }
+
+  private purchaseIslandReturnInternal(
+    wallet: WalletSystem,
+    bonusYen: number,
+  ): BaysideCruiseTicketPurchaseResult {
+    const fareYen = ISLAND_FERRY_FARE_YEN;
+    if (this.islandReturnTickets >= TAKESHIBA_CRUISE_TICKET_MAX_STACK) {
+      return {
+        ok: false,
+        reason: 'max_stack',
+        courseId: 'island_ferry',
+        fareYen,
+        bonusYen: 0,
+        newTicketCount: this.islandReturnTickets,
+      };
+    }
+    if (!wallet.spend(fareYen)) {
+      this.showToast(
+        'おかねが たりないよ！',
+        'あんないじょ の「むりょう きっぷ」で たけしば へ かえれるよ！',
+        'warn',
+        3400,
+      );
+      return {
+        ok: false,
+        reason: 'insufficient_funds',
+        courseId: 'island_ferry',
+        fareYen,
+        bonusYen: 0,
+        newTicketCount: this.islandReturnTickets,
+      };
+    }
+    if (bonusYen > 0) wallet.addBonus(bonusYen);
+    this.islandReturnTickets += 1;
+    this.ticketModalOpen = false;
+    this.showToast(
+      '🚢 たけしば ゆき ふねのきっぷ を かったよ！',
+      bonusYen > 0
+        ? `けいさん ボーナス +${formatYen(bonusYen)}！ さんばし の さき で のろう！`
+        : 'さんばし の さき で たけしば へ かえろう！',
+      'success',
+      3800,
+    );
+    return {
+      ok: true,
+      courseId: 'island_ferry',
+      fareYen,
+      bonusYen,
+      newTicketCount: this.islandReturnTickets,
+    };
+  }
+
+  /**
+   * ソフトロック防止：島で所持金不足（< ¥300）かつ帰還きっぷ 0 枚のとき無料帰還きっぷを 1 枚発行する。
+   */
+  public issueFreeIslandReturnTicket(wallet: WalletSystem): boolean {
+    if (this.islandReturnTickets > 0) return false;
+    if (wallet.getBalance() >= ISLAND_FERRY_FARE_YEN) return false;
+    this.islandReturnTickets = 1;
+    this.ticketModalOpen = false;
+    this.showToast(
+      '🆓 たけしば ゆき むりょう きっぷを もらったよ！',
+      'さんばし の さき で ふねに のって かえろう！',
+      'success',
+      3800,
+    );
+    return true;
+  }
+
   private purchaseTicketInternal(
     wallet: WalletSystem,
     bonusYen: number,
@@ -521,7 +738,7 @@ export class TakeshibaCruiseSystem {
     if (!wallet.spend(fareYen)) {
       this.showToast(
         'おかねが たりないよ！',
-        `${spec.shortTitleJa} クルーズは ${formatYen(fareYen)} だよ`,
+        `${spec.shortTitleJa} は ${formatYen(fareYen)} だよ`,
         'warn',
         3000,
       );
@@ -540,6 +757,8 @@ export class TakeshibaCruiseSystem {
     }
     if (courseId === 'night_fireworks') {
       this.nightTickets += 1;
+    } else if (courseId === 'island_ferry') {
+      this.islandFerryTickets += 1;
     } else {
       this.wildlifeTickets += 1;
     }
@@ -552,7 +771,9 @@ export class TakeshibaCruiseSystem {
         ? `けいさん ボーナス +${formatYen(bonusYen)}！ さんばし の さき から のろう！`
         : spec.autoSwitchToNight
           ? 'さんばし で のると じどうで よる の やけいクルーズ に なるよ！'
-          : 'さんばし の さき で かいぞくせん に のろう！',
+          : courseId === 'island_ferry'
+            ? 'さんばし の さき で しおかぜじま へ しゅっぱつ！'
+            : 'さんばし の さき で かいぞくせん に のろう！',
       'success',
       3800,
     );
@@ -582,23 +803,29 @@ export class TakeshibaCruiseSystem {
     const courseId = this.getNextBoardingCourseId();
     if (courseId === 'night_fireworks') {
       this.nightTickets = Math.max(0, this.nightTickets - 1);
+    } else if (courseId === 'island_ferry') {
+      this.islandFerryTickets = Math.max(0, this.islandFerryTickets - 1);
     } else {
       this.wildlifeTickets = Math.max(0, this.wildlifeTickets - 1);
     }
     const spec = getTakeshibaCruiseCourseSpec(courseId);
+    const voyageDir: IslandVoyageDirectionState =
+      courseId === 'island_ferry' ? 'to_island' : 'none';
 
     this.ticketModalOpen = false;
     this.nearbyKind = 'none';
     this.resultBanner = null;
     this.isCruising = true;
     this.activeCourseId = courseId;
-    this.activeDurationSec = spec.durationSec;
+    this.activeVoyageDirection = voyageDir;
+    this.activeDurationSec =
+      courseId === 'island_ferry' ? ISLAND_VOYAGE_DURATION_SEC : spec.durationSec;
     this.elapsedCruiseSec = 0;
     this.progress01 = 0;
-    this.cameraMode = 'deck';
+    this.cameraMode = voyageDir === 'none' ? 'deck' : 'overview';
     this.lookYawOffset = 0;
-    this.lookPitchOffset = 0.04;
-    this.overviewDist = 23.0;
+    this.lookPitchOffset = voyageDir === 'none' ? 0.04 : 0.02;
+    this.overviewDist = voyageDir === 'none' ? 23.0 : 28.0;
 
     this.activeEventWindow = 'none';
     this.foundDolphinsThisCruise = false;
@@ -610,8 +837,61 @@ export class TakeshibaCruiseSystem {
     return {
       started: true,
       courseId,
+      voyageDirection: voyageDir,
       shouldSwitchToNight: spec.autoSwitchToNight,
     };
+  }
+
+  public beginIslandReturnVoyage(): BaysideCruiseBoardResult {
+    if (this.isCruising) {
+      return { started: false, reason: 'already_cruising' };
+    }
+    if (this.islandReturnTickets <= 0) {
+      this.showToast(
+        '🚢 たけしば ゆき の きっぷ が ひつようだよ！',
+        'しまの あんないじょ で かえるよ（むりょう きゅうさい あり）',
+        'warn',
+        3400,
+      );
+      return { started: false, reason: 'no_ticket' };
+    }
+    this.islandReturnTickets = Math.max(0, this.islandReturnTickets - 1);
+    this.ticketModalOpen = false;
+    this.nearbyKind = 'none';
+    this.resultBanner = null;
+    this.isCruising = true;
+    this.activeCourseId = 'island_ferry';
+    this.activeVoyageDirection = 'to_takeshiba';
+    this.activeDurationSec = ISLAND_VOYAGE_DURATION_SEC;
+    this.elapsedCruiseSec = 0;
+    this.progress01 = 0;
+    this.cameraMode = 'overview';
+    this.lookYawOffset = 0;
+    this.lookPitchOffset = 0.02;
+    this.overviewDist = 28.0;
+    this.activeEventWindow = 'none';
+    this.photoFlashAlpha = 0;
+    this.syncEventWindowAndAnnouncement(0);
+    return {
+      started: true,
+      courseId: 'island_ferry',
+      voyageDirection: 'to_takeshiba',
+      shouldSwitchToNight: false,
+    };
+  }
+
+  public skipSeaVoyage(): IslandVoyageDirectionState {
+    if (!this.isCruising || this.activeVoyageDirection === 'none') return 'none';
+    const dir = this.activeVoyageDirection;
+    this.isCruising = false;
+    this.activeCourseId = null;
+    this.activeVoyageDirection = 'none';
+    this.elapsedCruiseSec = 0;
+    this.progress01 = 0;
+    this.announcementVisible = false;
+    this.announcementMain = '';
+    this.announcementSub = '';
+    return dir;
   }
 
   public captureCruisePhoto(): BaysideCruisePhotoResult {
@@ -738,7 +1018,7 @@ export class TakeshibaCruiseSystem {
       } else {
         highlights.push('🐳 クジラ：おきあいの ジャンプを ねらってみよう！');
       }
-    } else {
+    } else if (finishedCourse === 'night_fireworks') {
       const earnedViewBonus = completedNaturally || this.progress01 >= 0.7;
       if (earnedViewBonus) {
         rewardYen += TAKESHIBA_CRUISE_REWARD_NIGHT_VIEW_YEN;
@@ -762,6 +1042,7 @@ export class TakeshibaCruiseSystem {
 
     this.isCruising = false;
     this.activeCourseId = null;
+    this.activeVoyageDirection = 'none';
     this.elapsedCruiseSec = 0;
     this.progress01 = 0;
     this.activeEventWindow = 'none';
@@ -770,7 +1051,7 @@ export class TakeshibaCruiseSystem {
     this.announcementMain = '';
     this.announcementSub = '';
 
-    if (showArrivalSummary) {
+    if (showArrivalSummary && finishedCourse !== 'island_ferry') {
       this.resultBanner = {
         courseId: finishedCourse,
         courseIcon: spec.icon,
@@ -798,7 +1079,9 @@ export class TakeshibaCruiseSystem {
   public resetTransientState(clearTickets = false): void {
     this.nearbyKind = 'none';
     this.ticketModalOpen = false;
+    this.ticketModalContext = 'takeshiba_booth';
     this.isCruising = false;
+    this.activeVoyageDirection = 'none';
     this.activeCourseId = null;
     this.elapsedCruiseSec = 0;
     this.progress01 = 0;
@@ -821,6 +1104,9 @@ export class TakeshibaCruiseSystem {
     if (clearTickets) {
       this.wildlifeTickets = 0;
       this.nightTickets = 0;
+      this.islandFerryTickets = 0;
+      this.islandReturnTickets = 0;
+      this.hasVisitedIsland = false;
       this.selectedCourseId = 'wildlife';
       this.preferredBoardingCourseId = 'wildlife';
       this.totalDolphinDiscoveries = 0;
@@ -832,20 +1118,26 @@ export class TakeshibaCruiseSystem {
   private syncEventWindowAndAnnouncement(p: number): boolean {
     const course = this.activeCourseId ?? 'wildlife';
     let nextWindow: BaysideCruiseEventWindow = 'none';
-    if (course === 'wildlife') {
-      if (p >= 0.16 && p <= 0.45) {
-        nextWindow = 'dolphins';
-      } else if (p >= 0.49 && p <= 0.83) {
-        nextWindow = 'whale';
+    if (this.activeVoyageDirection === 'none') {
+      if (course === 'wildlife') {
+        if (p >= 0.16 && p <= 0.45) {
+          nextWindow = 'dolphins';
+        } else if (p >= 0.49 && p <= 0.83) {
+          nextWindow = 'whale';
+        }
+      } else if (course === 'night_fireworks' && p >= 0.36 && p <= 0.86) {
+        nextWindow = 'fireworks';
       }
-    } else if (p >= 0.36 && p <= 0.86) {
-      nextWindow = 'fireworks';
     }
 
     const bands =
-      course === 'night_fireworks'
-        ? NIGHT_FIREWORKS_ANNOUNCEMENTS
-        : WILDLIFE_ANNOUNCEMENTS;
+      this.activeVoyageDirection === 'to_island'
+        ? TO_ISLAND_ANNOUNCEMENTS
+        : this.activeVoyageDirection === 'to_takeshiba'
+          ? TO_TAKESHIBA_ANNOUNCEMENTS
+          : course === 'night_fireworks'
+            ? NIGHT_FIREWORKS_ANNOUNCEMENTS
+            : WILDLIFE_ANNOUNCEMENTS;
 
     let nextVisible = false;
     let nextMain = '';
@@ -874,7 +1166,7 @@ export class TakeshibaCruiseSystem {
   }
 
   /**
-   * 毎フレーム更新（ゼロアロケーション）。UI 再描画が必要な場合のみ true を返す。
+   * 毎フレーム更新（竹芝エリア用・ゼロアロケーション）。UI 再描画が必要な場合のみ true を返す。
    */
   public update(
     dt: number,
@@ -981,6 +1273,71 @@ export class TakeshibaCruiseSystem {
     return changed;
   }
 
+  /**
+   * 毎フレーム更新（しおかぜじま滞在中・往復航路中用・ゼロアロケーション）。
+   */
+  public updateForIsland(
+    dt: number,
+    nowMs: number,
+    canInteractOnFoot: boolean,
+    playerX: number,
+    playerZ: number,
+    callbacks: BaysideCruiseTickCallbacks,
+  ): boolean {
+    let changed = false;
+
+    if (this.toastMessage !== null && nowMs >= this.toastUntilMs) {
+      this.toastMessage = null;
+      this.toastSubText = null;
+      changed = true;
+    }
+
+    if (this.isCruising && this.activeVoyageDirection !== 'none') {
+      if (this.nearbyKind !== 'none') {
+        this.nearbyKind = 'none';
+        changed = true;
+      }
+      const safeDt = Math.min(0.05, Math.max(0, dt));
+      this.elapsedCruiseSec += safeDt;
+      this.progress01 = Math.min(
+        1,
+        this.elapsedCruiseSec / this.activeDurationSec,
+      );
+      if (this.syncEventWindowAndAnnouncement(this.progress01)) {
+        changed = true;
+      }
+      if (this.elapsedCruiseSec >= this.activeDurationSec) {
+        callbacks.onCruiseFinished();
+        return true;
+      }
+      return changed;
+    }
+
+    let nextNearby: BaysideCruisePromptKind = 'none';
+    if (canInteractOnFoot && !this.ticketModalOpen) {
+      const ddx = playerX - ISLAND_TICKET_DESK_SPEC.x;
+      const ddz = playerZ - ISLAND_TICKET_DESK_SPEC.z;
+      const deskDistSq = ddx * ddx + ddz * ddz;
+
+      const bdx = playerX - ISLAND_BOARDING_SPEC.interactX;
+      const bdz = playerZ - ISLAND_BOARDING_SPEC.interactZ;
+      const boardDistSq = bdx * bdx + bdz * bdz;
+
+      if (deskDistSq <= ISLAND_DESK_RANGE_SQ && deskDistSq <= boardDistSq) {
+        nextNearby = 'island_ticket_desk';
+      } else if (boardDistSq <= ISLAND_BOARDING_RANGE_SQ) {
+        nextNearby = 'island_boarding';
+      }
+    }
+
+    if (nextNearby !== this.nearbyKind) {
+      this.nearbyKind = nextNearby;
+      changed = true;
+    }
+
+    return changed;
+  }
+
   public getStatus(): BaysideCruiseStatusSnapshot {
     const remaining = this.isCruising
       ? Math.max(0, Math.ceil(this.activeDurationSec - this.elapsedCruiseSec))
@@ -1001,12 +1358,17 @@ export class TakeshibaCruiseSystem {
       tickets: this.getTicketCount(),
       wildlifeTickets: this.wildlifeTickets,
       nightTickets: this.nightTickets,
+      islandFerryTickets: this.islandFerryTickets,
+      islandReturnTickets: this.islandReturnTickets,
+      hasVisitedIsland: this.hasVisitedIsland,
       selectedCourseId: this.selectedCourseId,
       nextBoardingCourseId: this.getNextBoardingCourseId(),
       ticketFareYen: TAKESHIBA_CRUISE_TICKET_FARE_YEN,
       nearbyKind: this.nearbyKind,
       ticketModalOpen: this.ticketModalOpen,
+      ticketModalContext: this.ticketModalContext,
       isCruising: this.isCruising,
+      activeVoyageDirection: this.activeVoyageDirection,
       activeCourseId: this.activeCourseId,
       progress01: this.progress01,
       remainingSec: remaining,

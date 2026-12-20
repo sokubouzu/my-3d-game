@@ -1297,3 +1297,38 @@ export function createTakeshibaBaysideTextureBundle(
     allTextures,
   };
 }
+
+export interface SharedPalmAndShrubTextures {
+  readonly palmBark: TakeshibaPbrPair;
+  readonly palmFrond: TakeshibaPbrPair;
+  readonly shrubFoliageMap: THREE.CanvasTexture;
+  readonly allTextures: readonly THREE.Texture[];
+}
+
+/**
+ * PHASE 6-ISLAND1a: しおかぜじま等の海辺エリアと共用する軽量ヤシ・海辺低木 PBR テクスチャセットのみ生成する。
+ */
+export function createSharedPalmAndShrubTextures(
+  maxAnisotropy: number,
+): SharedPalmAndShrubTextures {
+  const aniso = Math.min(4, Math.max(1, maxAnisotropy));
+  const palmBark = buildPalmBarkPbr(aniso);
+  const palmFrond = buildPalmFrondPbr(aniso);
+  const shrubFoliageMap = buildShrubFoliageTexture(aniso);
+  palmBark.normalMap.flipY = true;
+  palmBark.normalMap.needsUpdate = true;
+  palmFrond.normalMap.flipY = true;
+  palmFrond.normalMap.needsUpdate = true;
+  return {
+    palmBark,
+    palmFrond,
+    shrubFoliageMap,
+    allTextures: [
+      palmBark.map,
+      palmBark.normalMap,
+      palmFrond.map,
+      palmFrond.normalMap,
+      shrubFoliageMap,
+    ],
+  };
+}

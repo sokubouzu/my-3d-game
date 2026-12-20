@@ -7964,12 +7964,12 @@ body,
 }
 
 .cruise-ticket-modal-card {
-  max-width: min(680px, calc(100vw - 28px));
+  max-width: min(860px, calc(100vw - 24px));
 }
 
 .cruise-course-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 12px;
 }
@@ -7995,6 +7995,10 @@ body,
 
 .cruise-course-card.is-night_fireworks {
   background: linear-gradient(150deg, rgba(49, 46, 129, 0.8), rgba(15, 23, 42, 0.92));
+}
+
+.cruise-course-card.is-island_ferry {
+  background: linear-gradient(150deg, rgba(13, 148, 136, 0.82), rgba(12, 74, 110, 0.9));
 }
 
 .cruise-course-card.is-selected {

@@ -672,6 +672,12 @@ export function App() {
   const handleReturnCruiseToPort = useCallback(() => {
     engineRef.current?.returnCruiseToPort();
   }, []);
+  const handleIssueFreeIslandReturnTicket = useCallback(() => {
+    engineRef.current?.issueFreeIslandReturnTicket();
+  }, []);
+  const handleSkipSeaVoyage = useCallback(() => {
+    engineRef.current?.skipSeaVoyage();
+  }, []);
 
   const arrestCinematic = status.arrestCinematic;
   const isCinematicActive = arrestCinematic.active;
@@ -1419,14 +1425,19 @@ export function App() {
           </span>
         </div>
 
-        {/* 6-TRAIN1b / 6-BAYSIDE2 / FIX-BAYSIDE-QUALITY1: エリア＆きっぷ・ゆうらんせんチケット所持 HUD（gameplay-top-hud 内フレックス配置で重なり完全解消） */}
+        {/* 6-TRAIN1b / 6-BAYSIDE2 / 6-ISLAND1a: エリア＆きっぷ・ゆうらんせん・しま航路チケット所持 HUD */}
         {(status.trainTransit.activeArea === 'takeshiba' ||
+          status.trainTransit.activeArea === 'island' ||
           status.trainTransit.toTakeshibaTickets > 0 ||
           status.trainTransit.toCityTickets > 0 ||
-          status.baysideCruise.tickets > 0) && (
+          status.baysideCruise.tickets > 0 ||
+          status.baysideCruise.islandReturnTickets > 0) && (
           <div className="train-area-badge" role="status" aria-live="polite">
             {status.trainTransit.activeArea === 'takeshiba' && (
               <span className="train-area-label">🌊 たけしば エリア</span>
+            )}
+            {status.trainTransit.activeArea === 'island' && (
+              <span className="train-area-label">🏝️ しおかぜじま</span>
             )}
             {status.trainTransit.toTakeshibaTickets > 0 && (
               <span className="train-area-ticket-pill">
@@ -1457,6 +1468,22 @@ export function App() {
                 🎆 やけい＆はなび券
                 {status.baysideCruise.nightTickets > 1
                   ? ` ×${status.baysideCruise.nightTickets}`
+                  : ''}
+              </span>
+            )}
+            {status.baysideCruise.islandFerryTickets > 0 && (
+              <span className="train-area-ticket-pill is-cruise">
+                🏝️ しおかぜじま券
+                {status.baysideCruise.islandFerryTickets > 1
+                  ? ` ×${status.baysideCruise.islandFerryTickets}`
+                  : ''}
+              </span>
+            )}
+            {status.baysideCruise.islandReturnTickets > 0 && (
+              <span className="train-area-ticket-pill is-return">
+                🚢 たけしば帰り券
+                {status.baysideCruise.islandReturnTickets > 1
+                  ? ` ×${status.baysideCruise.islandReturnTickets}`
                   : ''}
               </span>
             )}
@@ -2232,6 +2259,7 @@ export function App() {
           onSelectCourse={handleSelectCruiseCourse}
           onPurchaseDirect={handlePurchaseCruiseTicketDirect}
           onPurchaseWithPractice={handlePurchaseCruiseTicketWithPractice}
+          onIssueFreeIslandReturnTicket={handleIssueFreeIslandReturnTicket}
           onPlayPracticeSe={handlePlayPaymentPracticeSe}
           onClose={handleCloseCruiseTicketModal}
         />
@@ -2274,12 +2302,16 @@ export function App() {
           </div>
         </div>
       )}
-      {/* 6-BAYSIDE2 / 6-BAYSIDE-OCEAN1: 東京湾遊覧船クルーズ専用 HUD（コース表示・発見しゃしん・シャッターフラッシュ・視点切替） */}
+      {/* 6-BAYSIDE2 / 6-BAYSIDE-OCEAN1 / 6-ISLAND1a: 遊覧船＆しま往復航路 HUD */}
       {showGameplayHud && isBaysideCruising && (
         <div
           className="bayside-cruise-hud"
           role="region"
-          aria-label="とうきょうわん ゆうらんせん クルーズ"
+          aria-label={
+            status.baysideCruise.activeVoyageDirection !== 'none'
+              ? 'しおかぜじま こうろ'
+              : 'とうきょうわん ゆうらんせん クルーズ'
+          }
         >
           {status.baysideCruise.photoFlashAlpha > 0.01 && (
             <div
@@ -2307,49 +2339,51 @@ export function App() {
                 <div className="bayside-cruise-banner-main">
                   {status.baysideCruise.announcementMain}
                 </div>
-                <div className="bayside-cruise-discovery-row">
-                  {status.baysideCruise.activeCourseId === 'night_fireworks' ? (
-                    <span
-                      className={`bayside-cruise-disc-chip${
-                        status.baysideCruise.tookFireworksPhotoThisCruise
-                          ? ' is-found'
-                          : ''
-                      }`}
-                    >
-                      🎆 きねんしゃしん：
-                      {status.baysideCruise.tookFireworksPhotoThisCruise
-                        ? 'さつえいずみ！'
-                        : 'はなびで しゃしん！'}
-                    </span>
-                  ) : (
-                    <>
+                {status.baysideCruise.activeVoyageDirection === 'none' && (
+                  <div className="bayside-cruise-discovery-row">
+                    {status.baysideCruise.activeCourseId === 'night_fireworks' ? (
                       <span
                         className={`bayside-cruise-disc-chip${
-                          status.baysideCruise.foundDolphinsThisCruise
+                          status.baysideCruise.tookFireworksPhotoThisCruise
                             ? ' is-found'
                             : ''
                         }`}
                       >
-                        🐬 イルカ：
-                        {status.baysideCruise.foundDolphinsThisCruise
-                          ? 'はっけん！'
-                          : 'さがそう'}
+                        🎆 きねんしゃしん：
+                        {status.baysideCruise.tookFireworksPhotoThisCruise
+                          ? 'さつえいずみ！'
+                          : 'はなびで しゃしん！'}
                       </span>
-                      <span
-                        className={`bayside-cruise-disc-chip${
-                          status.baysideCruise.foundWhaleThisCruise
-                            ? ' is-found'
-                            : ''
-                        }`}
-                      >
-                        🐳 クジラ：
-                        {status.baysideCruise.foundWhaleThisCruise
-                          ? 'はっけん！'
-                          : 'さがそう'}
-                      </span>
-                    </>
-                  )}
-                </div>
+                    ) : (
+                      <>
+                        <span
+                          className={`bayside-cruise-disc-chip${
+                            status.baysideCruise.foundDolphinsThisCruise
+                              ? ' is-found'
+                              : ''
+                          }`}
+                        >
+                          🐬 イルカ：
+                          {status.baysideCruise.foundDolphinsThisCruise
+                            ? 'はっけん！'
+                            : 'さがそう'}
+                        </span>
+                        <span
+                          className={`bayside-cruise-disc-chip${
+                            status.baysideCruise.foundWhaleThisCruise
+                              ? ' is-found'
+                              : ''
+                          }`}
+                        >
+                          🐳 クジラ：
+                          {status.baysideCruise.foundWhaleThisCruise
+                            ? 'はっけん！'
+                            : 'さがそう'}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                )}
                 <div className="bayside-cruise-progress-track" aria-hidden="true">
                   <div
                     className="bayside-cruise-progress-fill"
@@ -2365,9 +2399,13 @@ export function App() {
             ) : (
               <div className="bayside-cruise-mini-progress" aria-hidden="true">
                 <span>
-                  {status.baysideCruise.activeCourseId === 'night_fireworks'
-                    ? '🎆 やけい＆はなび クルーズ'
-                    : '🐬 イルカ・クジラ ウォッチングびん'}
+                  {status.baysideCruise.activeVoyageDirection === 'to_island'
+                    ? '🏝️ しおかぜじま ゆき'
+                    : status.baysideCruise.activeVoyageDirection === 'to_takeshiba'
+                      ? '🚢 たけしば ゆき'
+                      : status.baysideCruise.activeCourseId === 'night_fireworks'
+                        ? '🎆 やけい＆はなび クルーズ'
+                        : '🐬 イルカ・クジラ ウォッチングびん'}
                   （のこり 約{status.baysideCruise.remainingSec}びょう）
                 </span>
                 <div className="bayside-cruise-progress-track">
@@ -2390,10 +2428,20 @@ export function App() {
             className="bayside-cruise-return-btn"
             onPointerDown={(e) => e.stopPropagation()}
             onTouchStart={(e) => e.stopPropagation()}
-            onClick={handleReturnCruiseToPort}
-            aria-label="みなとに もどる"
+            onClick={
+              status.baysideCruise.activeVoyageDirection !== 'none'
+                ? handleSkipSeaVoyage
+                : handleReturnCruiseToPort
+            }
+            aria-label={
+              status.baysideCruise.activeVoyageDirection !== 'none'
+                ? 'こうかいを スキップ'
+                : 'みなとに もどる'
+            }
           >
-            ⚓ みなとに もどる
+            {status.baysideCruise.activeVoyageDirection !== 'none'
+              ? 'スキップ ▶'
+              : '⚓ みなとに もどる'}
           </button>
 
           <div className="bayside-cruise-bottom-bar">
@@ -2580,7 +2628,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: FIX-OCEAN1-POLISH2
+        BUILD: PHASE 6-ISLAND1a
       </div>
     </div>
   );

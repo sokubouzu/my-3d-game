@@ -147,7 +147,7 @@ function makeAtlasPlane(
 /**
  * 曲線テーパーのリアルなヤシ幹ジオメトリ（環状節UV・根張り・上端クラウンシャフト付き）を生成する。
  */
-function createRealisticPalmTrunkGeometry(): THREE.BufferGeometry {
+export function createRealisticPalmTrunkGeometry(): THREE.BufferGeometry {
   const rings = 12;
   const radialSegs = 9;
   const positions: number[] = [];
@@ -257,7 +257,7 @@ function createArchedPalmFrondPiece(
 /**
  * 15枚の多段弓状ヤシ葉クラウン（下段垂れ葉7枚＋中段アーチ葉5枚＋上段若葉3枚）を統合する。
  */
-function createRealisticPalmCanopyGeometry(): THREE.BufferGeometry {
+export function createRealisticPalmCanopyGeometry(): THREE.BufferGeometry {
   const crownX = Math.sin(Math.PI * 0.72) * 0.42 + 0.24;
   const crownY = 5.52;
   const crownZ = 0.0;
@@ -292,7 +292,7 @@ function createRealisticPalmCanopyGeometry(): THREE.BufferGeometry {
 /**
  * プランター足元の立体交差アルファ低木クラスタ（3枚の微カーブ交差カード）を生成する。
  */
-function createCoastalShrubClusterGeometry(): THREE.BufferGeometry {
+export function createCoastalShrubClusterGeometry(): THREE.BufferGeometry {
   const cards: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 3; i += 1) {
     const p = new THREE.PlaneGeometry(0.92, 0.68, 2, 2);

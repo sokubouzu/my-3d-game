@@ -198,6 +198,7 @@ export {
   type BaysideCruiseCameraMode,
   type BaysideCruiseEventWindow,
   type BaysideCruiseFinishResult,
+  type BaysideCruiseModalContext,
   type BaysideCruisePhotoResult,
   type BaysideCruisePromptKind,
   type BaysideCruiseResultBanner,
@@ -205,6 +206,7 @@ export {
   type BaysideCruiseStatusSnapshot,
   type BaysideCruiseTickCallbacks,
   type BaysideCruiseTicketPurchaseResult,
+  type IslandVoyageDirectionState,
 } from './takeshibaCruiseSystem';
 
 
