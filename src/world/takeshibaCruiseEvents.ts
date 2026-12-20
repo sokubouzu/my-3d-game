@@ -49,15 +49,23 @@ const DOLPHIN_REST_PITCH_LEVEL_RAD = 0.3;
 
 const WHALE_TARGET_LENGTH_M = 20.0;
 
-const SPRAY_PARTICLES = 220;
-const RIPPLE_SLOTS = 16;
-const FIREWORK_PARTICLES = 480;
+const SPRAY_PARTICLES = 380;
+const WHALE_COLUMN_SLOTS = 8;
+const RIPPLE_SLOTS = 12;
+
+const FW_PARTICLE_SLOTS = 720;
+const FW_BUCKET_COUNT = 7;
+const FW_BUCKET_CAPACITY = 220;
+const FW_HALO_POOL_SIZE = 8;
 
 const _dummy = new THREE.Object3D();
 const _boxScratch = new THREE.Box3();
 const _sizeScratch = new THREE.Vector3();
 const _centerScratch = new THREE.Vector3();
 const _flashColorScratch = new THREE.Color();
+const _quatScratch = new THREE.Quaternion();
+const _velDirScratch = new THREE.Vector3();
+const _upVec = new THREE.Vector3(0, 1, 0);
 
 function resolvePublicAssetUrl(relativePath: string): string {
   const base =
@@ -394,10 +402,10 @@ function createFoamMistTexture(): THREE.CanvasTexture {
   if (ctx) {
     const h = size * 0.5;
     const base = ctx.createRadialGradient(h, h, 2, h, h, h - 2);
-    base.addColorStop(0.0, 'rgba(255, 255, 255, 0.96)');
-    base.addColorStop(0.35, 'rgba(242, 251, 255, 0.72)');
-    base.addColorStop(0.7, 'rgba(220, 244, 255, 0.24)');
-    base.addColorStop(1.0, 'rgba(210, 240, 255, 0.0)');
+    base.addColorStop(0.0, 'rgba(255, 255, 255, 0.98)');
+    base.addColorStop(0.36, 'rgba(246, 252, 255, 0.78)');
+    base.addColorStop(0.7, 'rgba(226, 246, 255, 0.28)');
+    base.addColorStop(1.0, 'rgba(215, 242, 255, 0.0)');
     ctx.fillStyle = base;
     ctx.fillRect(0, 0, size, size);
 
@@ -407,16 +415,16 @@ function createFoamMistTexture(): THREE.CanvasTexture {
       seed = (seed * 16807) % 2147483647;
       return (seed - 1) / 2147483646;
     };
-    for (let i = 0; i < 8; i += 1) {
-      const ang = (i / 8) * Math.PI * 2 + rand() * 0.5;
-      const dist = 12 + rand() * 22;
+    for (let i = 0; i < 9; i += 1) {
+      const ang = (i / 9) * Math.PI * 2 + rand() * 0.5;
+      const dist = 10 + rand() * 20;
       const cx = h + Math.cos(ang) * dist;
       const cy = h + Math.sin(ang) * dist;
       const r = 16 + rand() * 16;
       const puff = ctx.createRadialGradient(cx, cy, 1, cx, cy, r);
-      puff.addColorStop(0.0, 'rgba(255, 255, 255, 0.5)');
-      puff.addColorStop(0.6, 'rgba(232, 248, 255, 0.2)');
-      puff.addColorStop(1.0, 'rgba(220, 244, 255, 0.0)');
+      puff.addColorStop(0.0, 'rgba(255, 255, 255, 0.58)');
+      puff.addColorStop(0.6, 'rgba(238, 250, 255, 0.24)');
+      puff.addColorStop(1.0, 'rgba(226, 246, 255, 0.0)');
       ctx.fillStyle = puff;
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -431,6 +439,96 @@ function createFoamMistTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/**
+ * クジラ巨体着水・海面突破用の白い水柱テクスチャ（256x256）。
+ * 下端（v=0, canvas下）に濃密な白泡ベース、上端（v=1, canvas上）へ立ち上がる飛沫ストリークを描く。
+ */
+function createWaterColumnTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+
+    // 縦方向の柔らかい白霧本体
+    const bodyGrad = ctx.createLinearGradient(0, size, 0, 0);
+    bodyGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.96)');
+    bodyGrad.addColorStop(0.28, 'rgba(246, 252, 255, 0.86)');
+    bodyGrad.addColorStop(0.65, 'rgba(235, 248, 255, 0.52)');
+    bodyGrad.addColorStop(0.88, 'rgba(225, 245, 255, 0.16)');
+    bodyGrad.addColorStop(1.0, 'rgba(220, 242, 255, 0.0)');
+    ctx.fillStyle = bodyGrad;
+    ctx.fillRect(0, 0, size, size);
+
+    // 勢いよく噴き上がる白い水筋ストリーク群
+    let seed = 7331;
+    const rand = (): number => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let i = 0; i < 24; i += 1) {
+      const cx = size * (0.08 + rand() * 0.84);
+      const halfW = 8 + rand() * 18;
+      const topY = size * (0.04 + rand() * 0.34);
+      const streak = ctx.createLinearGradient(cx, size, cx, topY);
+      streak.addColorStop(0.0, 'rgba(255, 255, 255, 0.95)');
+      streak.addColorStop(0.55, 'rgba(248, 253, 255, 0.65)');
+      streak.addColorStop(1.0, 'rgba(232, 248, 255, 0.0)');
+      ctx.fillStyle = streak;
+      ctx.beginPath();
+      ctx.moveTo(cx - halfW, size);
+      ctx.quadraticCurveTo(cx - halfW * 0.4, (size + topY) * 0.5, cx, topY);
+      ctx.quadraticCurveTo(cx + halfW * 0.4, (size + topY) * 0.5, cx + halfW, size);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 根元の泡クラウドを強調
+    for (let i = 0; i < 12; i += 1) {
+      const cx = (i / 11) * size;
+      const cy = size - 18 - rand() * 34;
+      const r = 28 + rand() * 24;
+      const puff = ctx.createRadialGradient(cx, cy, 4, cx, cy, r);
+      puff.addColorStop(0.0, 'rgba(255, 255, 255, 0.92)');
+      puff.addColorStop(0.6, 'rgba(242, 250, 255, 0.42)');
+      puff.addColorStop(1.0, 'rgba(235, 248, 255, 0.0)');
+      ctx.fillStyle = puff;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 左右と下端の境界を滑らかにマスク
+    ctx.globalCompositeOperation = 'destination-in';
+    const horizMask = ctx.createLinearGradient(0, 0, size, 0);
+    horizMask.addColorStop(0.0, 'rgba(255,255,255,0.0)');
+    horizMask.addColorStop(0.16, 'rgba(255,255,255,0.95)');
+    horizMask.addColorStop(0.5, 'rgba(255,255,255,1.0)');
+    horizMask.addColorStop(0.84, 'rgba(255,255,255,0.95)');
+    horizMask.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+    ctx.fillStyle = horizMask;
+    ctx.fillRect(0, 0, size, size);
+
+    const botMask = ctx.createLinearGradient(0, size, 0, size * 0.88);
+    botMask.addColorStop(0.0, 'rgba(255,255,255,0.0)');
+    botMask.addColorStop(0.35, 'rgba(255,255,255,0.9)');
+    botMask.addColorStop(1.0, 'rgba(255,255,255,1.0)');
+    ctx.fillStyle = botMask;
+    ctx.fillRect(0, size * 0.88, size, size * 0.12);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
 function createFireworkGlowTexture(): THREE.CanvasTexture {
   const size = 128;
   const canvas = document.createElement('canvas');
@@ -441,9 +539,9 @@ function createFireworkGlowTexture(): THREE.CanvasTexture {
     const h = size * 0.5;
     const grad = ctx.createRadialGradient(h, h, 0, h, h, h - 1);
     grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
-    grad.addColorStop(0.24, 'rgba(255, 255, 255, 0.85)');
-    grad.addColorStop(0.52, 'rgba(255, 255, 255, 0.34)');
-    grad.addColorStop(0.8, 'rgba(255, 255, 255, 0.08)');
+    grad.addColorStop(0.22, 'rgba(255, 255, 255, 0.94)');
+    grad.addColorStop(0.46, 'rgba(255, 255, 255, 0.52)');
+    grad.addColorStop(0.74, 'rgba(255, 255, 255, 0.16)');
     grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
@@ -457,19 +555,22 @@ function createFireworkGlowTexture(): THREE.CanvasTexture {
 }
 
 function createRippleRingTexture(): THREE.CanvasTexture {
-  const size = 128;
+  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const h = size * 0.5;
-    const grad = ctx.createRadialGradient(h, h, h * 0.36, h, h, h - 2);
+    const grad = ctx.createRadialGradient(h, h, h * 0.24, h, h, h - 2);
     grad.addColorStop(0.0, 'rgba(255,255,255,0.0)');
-    grad.addColorStop(0.52, 'rgba(235,248,255,0.28)');
-    grad.addColorStop(0.72, 'rgba(255,255,255,0.92)');
-    grad.addColorStop(0.88, 'rgba(205,238,255,0.36)');
-    grad.addColorStop(1.0, 'rgba(205,238,255,0.0)');
+    grad.addColorStop(0.32, 'rgba(240,250,255,0.34)');
+    grad.addColorStop(0.44, 'rgba(255,255,255,0.88)');
+    grad.addColorStop(0.56, 'rgba(232,248,255,0.22)');
+    grad.addColorStop(0.72, 'rgba(242,251,255,0.44)');
+    grad.addColorStop(0.82, 'rgba(255,255,255,0.96)');
+    grad.addColorStop(0.92, 'rgba(220,244,255,0.34)');
+    grad.addColorStop(1.0, 'rgba(220,244,255,0.0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
   }
@@ -481,112 +582,31 @@ function createRippleRingTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-const BILLBOARD_VERTEX_SHADER = /* glsl */ `
-  attribute vec3 aCenter;
-  attribute vec4 aColor;
-  attribute vec2 aSize;
-  attribute vec3 aVel;
+/**
+ * どの水平・見上げ角度からも確実に立体視認できる 3 面直交クロスカード（XY / YZ / XZ）。
+ * カスタム GLSL ビルボードや Sprite 依存を排除し、iPad WebGL2 で 100% 安定描画する。
+ */
+function createCrossedCardGeometry(): THREE.BufferGeometry {
+  const pXY = new THREE.PlaneGeometry(1, 1);
+  const pYZ = new THREE.PlaneGeometry(1, 1);
+  pYZ.rotateY(Math.PI * 0.5);
+  const pXZ = new THREE.PlaneGeometry(1, 1);
+  pXZ.rotateX(Math.PI * 0.5);
+  return mergeSimpleGeometries([pXY, pYZ, pXZ], true);
+}
 
-  varying vec2 vUv;
-  varying vec4 vColor;
-
-  void main() {
-    vUv = uv;
-    vColor = aColor;
-    if (aColor.a <= 0.004 || aSize.x <= 0.001) {
-      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-      return;
-    }
-
-    vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
-    vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
-
-    vec3 axisX = camRight;
-    vec3 axisY = camUp;
-    if (aSize.y > aSize.x * 1.06) {
-      float velLen = length(aVel);
-      if (velLen > 0.05) {
-        vec2 screenVel = vec2(dot(aVel, camRight), dot(aVel, camUp));
-        float svLen = length(screenVel);
-        if (svLen > 0.05) {
-          vec2 dir = screenVel / svLen;
-          vec2 perp = vec2(-dir.y, dir.x);
-          axisY = normalize(camRight * dir.x + camUp * dir.y);
-          axisX = normalize(camRight * perp.x + camUp * perp.y);
-        }
-      }
-    }
-
-    vec3 worldPos = aCenter + axisX * (position.x * aSize.x) + axisY * (position.y * aSize.y);
-    gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
-  }
-`;
-
-const FIREWORK_FRAGMENT_SHADER = /* glsl */ `
-  uniform sampler2D uMap;
-  varying vec2 vUv;
-  varying vec4 vColor;
-
-  void main() {
-    vec4 tex = texture2D(uMap, vUv);
-    float a = tex.a * vColor.a;
-    if (a <= 0.004) discard;
-    float core = smoothstep(0.45, 0.96, tex.a);
-    vec3 col = mix(vColor.rgb * 1.18, vec3(1.0, 0.98, 0.92), core * 0.62);
-    gl_FragColor = vec4(col, a);
-  }
-`;
-
-const FOAM_FRAGMENT_SHADER = /* glsl */ `
-  uniform sampler2D uMap;
-  varying vec2 vUv;
-  varying vec4 vColor;
-
-  void main() {
-    vec4 tex = texture2D(uMap, vUv);
-    float a = tex.a * vColor.a;
-    if (a <= 0.004) discard;
-    gl_FragColor = vec4(vColor.rgb * tex.rgb, a);
-  }
-`;
-
-const RIPPLE_VERTEX_SHADER = /* glsl */ `
-  attribute vec3 aCenter;
-  attribute vec4 aColor;
-  attribute vec2 aSize;
-
-  varying vec2 vUv;
-  varying vec4 vColor;
-
-  void main() {
-    vUv = uv;
-    vColor = aColor;
-    if (aColor.a <= 0.004 || aSize.x <= 0.001) {
-      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-      return;
-    }
-    vec3 worldPos = vec3(
-      aCenter.x + position.x * aSize.x,
-      aCenter.y,
-      aCenter.z + position.y * aSize.y
-    );
-    gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
-  }
-`;
-
-function createBaseQuadGeometry(): THREE.InstancedBufferGeometry {
-  const geo = new THREE.InstancedBufferGeometry();
-  const positions = new Float32Array([
-    -0.5, -0.5, 0,
-    0.5, -0.5, 0,
-    0.5, 0.5, 0,
-    -0.5, 0.5, 0,
-  ]);
-  const uvs = new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]);
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex([0, 1, 2, 0, 2, 3]);
-  return geo;
+/**
+ * クジラ水柱用：底面が Y=0・頂点が Y=1 の円錐スカート＋2枚直交縦プルームカード統合ジオメトリ。
+ */
+function createWaterColumnGeometry(): THREE.BufferGeometry {
+  const cone = new THREE.CylinderGeometry(0.46, 0.22, 1.0, 14, 2, true);
+  cone.translate(0, 0.5, 0);
+  const cardA = new THREE.PlaneGeometry(1.0, 1.0);
+  cardA.translate(0, 0.5, 0);
+  const cardB = new THREE.PlaneGeometry(1.0, 1.0);
+  cardB.rotateY(Math.PI * 0.5);
+  cardB.translate(0, 0.5, 0);
+  return mergeSimpleGeometries([cone, cardA, cardB], true);
 }
 
 interface DolphinLaneSpec {
@@ -606,41 +626,123 @@ const DOLPHIN_LANES: readonly DolphinLaneSpec[] = [
   { sideOffsetM: -13.8, forwardOffsetM: 22.0, phaseOffset: 4.6, freq: 2.22, jumpHeightM: 2.2, scale: 0.93 },
 ];
 
+interface WhaleJumpSpec {
+  readonly uStart: number;
+  readonly uEnd: number;
+  readonly windupEnd: number;
+  readonly landStart: number;
+  readonly baseSubmergedY: number;
+  readonly peakHeightM: number;
+  readonly rollAmp: number;
+  readonly centerColHeightM: number;
+  readonly centerColWidthM: number;
+  readonly ringRadiusM: number;
+  readonly landingSprayCount: number;
+  readonly hasSpoutCall: boolean;
+}
+
+// 全3回ジャンプそれぞれに飛び出し・空中滴り・豪快着水（10〜16m水柱＋半径14〜22m波紋）を完全保証
+const WHALE_JUMPS: readonly WhaleJumpSpec[] = [
+  {
+    uStart: 0.0,
+    uEnd: 0.31,
+    windupEnd: 0.16,
+    landStart: 0.76,
+    baseSubmergedY: -4.2,
+    peakHeightM: 7.8,
+    rollAmp: 0.28,
+    centerColHeightM: 12.5,
+    centerColWidthM: 9.5,
+    ringRadiusM: 18.5,
+    landingSprayCount: 72,
+    hasSpoutCall: true,
+  },
+  {
+    uStart: 0.31,
+    uEnd: 0.68,
+    windupEnd: 0.16,
+    landStart: 0.78,
+    baseSubmergedY: -4.8,
+    peakHeightM: 11.6,
+    rollAmp: 0.48,
+    centerColHeightM: 15.8,
+    centerColWidthM: 12.5,
+    ringRadiusM: 22.0,
+    landingSprayCount: 96,
+    hasSpoutCall: false,
+  },
+  {
+    uStart: 0.68,
+    uEnd: 1.0,
+    windupEnd: 0.14,
+    landStart: 0.74,
+    baseSubmergedY: -4.4,
+    peakHeightM: 8.8,
+    rollAmp: -0.38,
+    centerColHeightM: 14.2,
+    centerColWidthM: 11.2,
+    ringRadiusM: 20.5,
+    landingSprayCount: 84,
+    hasSpoutCall: false,
+  },
+];
+
+// 7 色別共有 MeshBasicMaterial バケット（Points / instanceColor / ShaderMaterial 完全廃止）
+const FW_BUCKET_COLORS: readonly number[] = [
+  0xff2a55, // 0: Crimson Red
+  0xffd23f, // 1: Rich Gold
+  0x22f59e, // 2: Emerald Green
+  0x22e8ff, // 3: Electric Cyan
+  0xff4dff, // 4: Neon Magenta
+  0xff7a29, // 5: Bright Orange
+  0xfff9e6, // 6: Brilliant Warm White
+];
+
 type FireworkStyle = 'chrysanthemum' | 'willow' | 'double_ring';
 
 interface FireworkShellSchedule {
   readonly launchProgress01: number;
   readonly fwdDistM: number;
   readonly sideOffsetM: number;
-  readonly burstY: number;
-  readonly colorHexA: number;
-  readonly colorHexB: number;
+  /** 海面（TAKESHIBA_WATER_Y）からの破裂高度 (m) */
+  readonly burstHeightAboveWaterM: number;
+  readonly bucketA: number;
+  readonly bucketB: number;
+  /** 目標半径 (m) -> 直径 24..36m */
   readonly radius: number;
   readonly starCount: number;
   readonly style: FireworkStyle;
 }
 
-// 発射瞬間に船の進行方向正面（fwd 86..102m, side -20..+20m, 高度 30..44m）へロックして必ず視界内に収める
+// 発射瞬間に船の進行方向正面〜やや斜め上（距離 65..102m, 高度 24..44m）へロック。
+// 吊り橋・夜景ビルの手前〜真上に入り、デッキ／全体ビュー双方で視界上半分に大きく鮮やかに収まる。
 const FIREWORK_SCHEDULE: readonly FireworkShellSchedule[] = [
-  { launchProgress01: 0.37, fwdDistM: 90, sideOffsetM: -18, burstY: 30, colorHexA: 0xffd166, colorHexB: 0xfff3b0, radius: 17, starCount: 44, style: 'chrysanthemum' },
-  { launchProgress01: 0.425, fwdDistM: 96, sideOffsetM: 14, burstY: 34, colorHexA: 0xff5ca8, colorHexB: 0xffd6ec, radius: 19, starCount: 48, style: 'double_ring' },
-  { launchProgress01: 0.48, fwdDistM: 88, sideOffsetM: -6, burstY: 32, colorHexA: 0x22d3ee, colorHexB: 0xcffafe, radius: 18, starCount: 46, style: 'chrysanthemum' },
-  { launchProgress01: 0.535, fwdDistM: 98, sideOffsetM: 20, burstY: 38, colorHexA: 0xff7849, colorHexB: 0xffe066, radius: 20, starCount: 48, style: 'willow' },
-  { launchProgress01: 0.59, fwdDistM: 92, sideOffsetM: -20, burstY: 35, colorHexA: 0x34d399, colorHexB: 0xd9f99d, radius: 18, starCount: 46, style: 'chrysanthemum' },
-  { launchProgress01: 0.645, fwdDistM: 95, sideOffsetM: 8, burstY: 40, colorHexA: 0xc084fc, colorHexB: 0xf5d0fe, radius: 21, starCount: 50, style: 'double_ring' },
-  { launchProgress01: 0.7, fwdDistM: 90, sideOffsetM: -14, burstY: 36, colorHexA: 0xffd166, colorHexB: 0xff70a6, radius: 19, starCount: 48, style: 'willow' },
-  { launchProgress01: 0.755, fwdDistM: 94, sideOffsetM: 16, burstY: 42, colorHexA: 0xff3b5c, colorHexB: 0xffe66d, radius: 22, starCount: 52, style: 'chrysanthemum' },
-  // フィナーレ同時連続2発
-  { launchProgress01: 0.79, fwdDistM: 98, sideOffsetM: -16, burstY: 41, colorHexA: 0xff3b5c, colorHexB: 0xffd166, radius: 23, starCount: 54, style: 'double_ring' },
-  { launchProgress01: 0.805, fwdDistM: 98, sideOffsetM: 16, burstY: 43, colorHexA: 0x22d3ee, colorHexB: 0xfde047, radius: 24, starCount: 56, style: 'willow' },
+  { launchProgress01: 0.34, fwdDistM: 76, sideOffsetM: -12, burstHeightAboveWaterM: 25, bucketA: 1, bucketB: 6, radius: 13.0, starCount: 64, style: 'chrysanthemum' },
+  { launchProgress01: 0.375, fwdDistM: 84, sideOffsetM: 14, burstHeightAboveWaterM: 30, bucketA: 0, bucketB: 1, radius: 14.5, starCount: 72, style: 'double_ring' },
+  { launchProgress01: 0.41, fwdDistM: 72, sideOffsetM: 0, burstHeightAboveWaterM: 27, bucketA: 3, bucketB: 6, radius: 13.5, starCount: 66, style: 'chrysanthemum' },
+  { launchProgress01: 0.445, fwdDistM: 92, sideOffsetM: 18, burstHeightAboveWaterM: 36, bucketA: 4, bucketB: 6, radius: 15.0, starCount: 74, style: 'double_ring' },
+  { launchProgress01: 0.48, fwdDistM: 80, sideOffsetM: -16, burstHeightAboveWaterM: 31, bucketA: 2, bucketB: 1, radius: 14.0, starCount: 68, style: 'chrysanthemum' },
+  { launchProgress01: 0.515, fwdDistM: 88, sideOffsetM: 10, burstHeightAboveWaterM: 34, bucketA: 1, bucketB: 5, radius: 15.5, starCount: 64, style: 'willow' },
+  { launchProgress01: 0.55, fwdDistM: 78, sideOffsetM: -8, burstHeightAboveWaterM: 29, bucketA: 5, bucketB: 1, radius: 14.0, starCount: 68, style: 'chrysanthemum' },
+  { launchProgress01: 0.585, fwdDistM: 96, sideOffsetM: 20, burstHeightAboveWaterM: 39, bucketA: 3, bucketB: 4, radius: 16.0, starCount: 78, style: 'double_ring' },
+  { launchProgress01: 0.62, fwdDistM: 82, sideOffsetM: -14, burstHeightAboveWaterM: 33, bucketA: 0, bucketB: 6, radius: 14.5, starCount: 68, style: 'chrysanthemum' },
+  { launchProgress01: 0.655, fwdDistM: 90, sideOffsetM: 12, burstHeightAboveWaterM: 38, bucketA: 2, bucketB: 3, radius: 15.0, starCount: 76, style: 'double_ring' },
+  { launchProgress01: 0.69, fwdDistM: 86, sideOffsetM: -18, burstHeightAboveWaterM: 35, bucketA: 1, bucketB: 6, radius: 16.0, starCount: 66, style: 'willow' },
+  { launchProgress01: 0.725, fwdDistM: 74, sideOffsetM: 6, burstHeightAboveWaterM: 28, bucketA: 4, bucketB: 1, radius: 13.8, starCount: 68, style: 'chrysanthemum' },
+  { launchProgress01: 0.76, fwdDistM: 94, sideOffsetM: -12, burstHeightAboveWaterM: 40, bucketA: 0, bucketB: 5, radius: 16.5, starCount: 80, style: 'double_ring' },
+  // フィナーレ3連発（同時開花）
+  { launchProgress01: 0.79, fwdDistM: 98, sideOffsetM: -20, burstHeightAboveWaterM: 38, bucketA: 0, bucketB: 1, radius: 16.5, starCount: 76, style: 'double_ring' },
+  { launchProgress01: 0.805, fwdDistM: 100, sideOffsetM: 18, burstHeightAboveWaterM: 42, bucketA: 3, bucketB: 6, radius: 17.0, starCount: 76, style: 'chrysanthemum' },
+  { launchProgress01: 0.82, fwdDistM: 96, sideOffsetM: 0, burstHeightAboveWaterM: 44, bucketA: 1, bucketB: 6, radius: 17.5, starCount: 68, style: 'willow' },
 ];
 
 /**
- * PHASE 6-BAYSIDE-OCEAN1 / FIX-OCEAN1-POLISH:
- * 2大イベントクルーズ（本物GLBイルカ＆アニメ付きシロナガスクジラ／視界正面大迫力花火）専用3D演出システム。
- * - GLB（dolphin.glb / blue_whale.glb）は竹芝滞在時に遅延ロードし、読込中・失敗時はフォールバックで継続動作。
- * - 花火（1 DC ビルボード/ストリーク加算 Shader）・水しぶき＆潮吹き（1 DC 真アルファ白泡ビルボード）・
- *   波紋リング（1 DC 真アルファ白波リング）はいずれも castShadow = false / frustumCulled = false / 毎フレームGCゼロ。
+ * PHASE 6-BAYSIDE-OCEAN1 / FIX-OCEAN1-POLISH / FIX-OCEAN1-POLISH2:
+ * 2大イベントクルーズ（本物GLBイルカ＆アニメ付きシロナガスクジラ毎ジャンプ大水柱／
+ * iPad WebGL2 完全保証の視界正面大輪花火）専用3D演出システム。
+ * - カスタム GLSL / Points / instanceColor を全廃し、共有 MeshBasicMaterial の
+ *   InstancedMesh ＋ プール済み Sprite/Mesh（fog: false, toneMapped: false, depthWrite: false,
+ *   frustumCulled = false, castShadow = false）で 100% 堅牢描画。
  */
 export function createTakeshibaCruiseEvents(
   parent: THREE.Object3D,
@@ -725,8 +827,10 @@ export function createTakeshibaCruiseEvents(
   let whaleGlbLoaded = false;
 
   let whaleCall1Fired = false;
-  let whaleBreachSplashFired = false;
+  const whaleJumpTakeoffFired = new Uint8Array(WHALE_JUMPS.length);
+  const whaleJumpLandingFired = new Uint8Array(WHALE_JUMPS.length);
   let whaleSpoutAccum = 0;
+  let whaleDripAccum = 0;
 
   // GLB 遅延ロード
   let modelsLoadStarted = false;
@@ -815,13 +919,36 @@ export function createTakeshibaCruiseEvents(
   };
 
   // =========================================================================
-  // 3. 水しぶき・クジラ潮吹き（1 DC InstancedBufferGeometry 真アルファ白泡ビルボード）
+  // 3. 水しぶき・クジラ潮吹き・空中滴り（1 DC InstancedMesh 純白 MeshBasicMaterial）
   // =========================================================================
+  const crossedCardGeo = trackGeo(createCrossedCardGeometry());
   const sprayTex = trackTex(createFoamMistTexture());
-  const sprayCenterArr = new Float32Array(SPRAY_PARTICLES * 3);
-  const sprayColorArr = new Float32Array(SPRAY_PARTICLES * 4);
-  const spraySizeArr = new Float32Array(SPRAY_PARTICLES * 2);
-  const sprayVelDummyArr = new Float32Array(SPRAY_PARTICLES * 3);
+  const sprayMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xf8fdff,
+      map: sprayTex,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const sprayInst = new THREE.InstancedMesh<
+    THREE.BufferGeometry,
+    THREE.MeshBasicMaterial
+  >(crossedCardGeo, sprayMat, SPRAY_PARTICLES);
+  sprayInst.name = 'CruiseMarineSprayInst';
+  sprayInst.count = 0;
+  sprayInst.castShadow = false;
+  sprayInst.receiveShadow = false;
+  sprayInst.frustumCulled = false;
+  sprayInst.renderOrder = 14;
+  sprayInst.visible = false;
+  group.add(sprayInst);
+
+  const sprayX = new Float32Array(SPRAY_PARTICLES);
+  const sprayY = new Float32Array(SPRAY_PARTICLES);
+  const sprayZ = new Float32Array(SPRAY_PARTICLES);
   const sprayVx = new Float32Array(SPRAY_PARTICLES);
   const sprayVy = new Float32Array(SPRAY_PARTICLES);
   const sprayVz = new Float32Array(SPRAY_PARTICLES);
@@ -829,47 +956,12 @@ export function createTakeshibaCruiseEvents(
   const sprayLife = new Float32Array(SPRAY_PARTICLES);
   const sprayStartSize = new Float32Array(SPRAY_PARTICLES);
   const sprayEndSize = new Float32Array(SPRAY_PARTICLES);
-  const sprayBaseAlpha = new Float32Array(SPRAY_PARTICLES);
   const sprayGravity = new Float32Array(SPRAY_PARTICLES);
   for (let i = 0; i < SPRAY_PARTICLES; i += 1) {
     sprayAge[i] = 99;
     sprayLife[i] = 1;
-    sprayColorArr[i * 4 + 3] = 0;
   }
   let sprayCursor = 0;
-
-  const sprayGeo = trackGeo(createBaseQuadGeometry());
-  const sprayCenterAttr = new THREE.InstancedBufferAttribute(sprayCenterArr, 3);
-  sprayCenterAttr.setUsage(THREE.DynamicDrawUsage);
-  const sprayColorAttr = new THREE.InstancedBufferAttribute(sprayColorArr, 4);
-  sprayColorAttr.setUsage(THREE.DynamicDrawUsage);
-  const spraySizeAttr = new THREE.InstancedBufferAttribute(spraySizeArr, 2);
-  spraySizeAttr.setUsage(THREE.DynamicDrawUsage);
-  const sprayVelAttr = new THREE.InstancedBufferAttribute(sprayVelDummyArr, 3);
-  sprayGeo.setAttribute('aCenter', sprayCenterAttr);
-  sprayGeo.setAttribute('aColor', sprayColorAttr);
-  sprayGeo.setAttribute('aSize', spraySizeAttr);
-  sprayGeo.setAttribute('aVel', sprayVelAttr);
-  sprayGeo.instanceCount = SPRAY_PARTICLES;
-
-  const sprayMat = trackMat(
-    new THREE.ShaderMaterial({
-      uniforms: { uMap: { value: sprayTex } },
-      vertexShader: BILLBOARD_VERTEX_SHADER,
-      fragmentShader: FOAM_FRAGMENT_SHADER,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.NormalBlending,
-      side: THREE.DoubleSide,
-      fog: false,
-    }),
-  );
-  const sprayMesh = new THREE.Mesh(sprayGeo, sprayMat);
-  sprayMesh.name = 'CruiseMarineSprayBillboards';
-  sprayMesh.frustumCulled = false;
-  sprayMesh.renderOrder = 14;
-  sprayMesh.visible = false;
-  group.add(sprayMesh);
 
   const spawnSpray = (
     x: number,
@@ -881,14 +973,13 @@ export function createTakeshibaCruiseEvents(
     lifeSec: number,
     startSize: number,
     endSize: number,
-    baseAlpha = 0.88,
     gravity = 9.8,
   ): void => {
     const idx = sprayCursor;
     sprayCursor = (sprayCursor + 1) % SPRAY_PARTICLES;
-    sprayCenterArr[idx * 3] = x;
-    sprayCenterArr[idx * 3 + 1] = y;
-    sprayCenterArr[idx * 3 + 2] = z;
+    sprayX[idx] = x;
+    sprayY[idx] = y;
+    sprayZ[idx] = z;
     sprayVx[idx] = vx;
     sprayVy[idx] = vy;
     sprayVz[idx] = vz;
@@ -896,147 +987,351 @@ export function createTakeshibaCruiseEvents(
     sprayLife[idx] = lifeSec;
     sprayStartSize[idx] = startSize;
     sprayEndSize[idx] = endSize;
-    sprayBaseAlpha[idx] = baseAlpha;
     sprayGravity[idx] = gravity;
-    // 終生純白〜淡い水色のまま保ち、アルファのみ減衰させて黒茶濁りを完全根絶
-    sprayColorArr[idx * 4] = 0.96;
-    sprayColorArr[idx * 4 + 1] = 0.99;
-    sprayColorArr[idx * 4 + 2] = 1.0;
-    sprayColorArr[idx * 4 + 3] = baseAlpha;
-    spraySizeArr[idx * 2] = startSize;
-    spraySizeArr[idx * 2 + 1] = startSize;
   };
 
   // =========================================================================
-  // 4. 水面波紋リング（1 DC InstancedBufferGeometry 真アルファ白波リング）
+  // 3B. クジラ専用 10〜16m 豪快水柱プール（プール共有ジオメトリ・個別透明度減衰）
   // =========================================================================
+  const waterColumnGeo = trackGeo(createWaterColumnGeometry());
+  const waterColumnTex = trackTex(createWaterColumnTexture());
+
+  interface WaterColumnSlot {
+    readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+    readonly mat: THREE.MeshBasicMaterial;
+    x: number;
+    z: number;
+    yaw: number;
+    age: number;
+    life: number;
+    maxWidth: number;
+    maxHeight: number;
+    baseOpacity: number;
+  }
+  const waterColumns: WaterColumnSlot[] = [];
+  for (let i = 0; i < WHALE_COLUMN_SLOTS; i += 1) {
+    const mat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        map: waterColumnTex,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const mesh = new THREE.Mesh(waterColumnGeo, mat);
+    mesh.name = `CruiseWhaleWaterColumn_${i}`;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 15;
+    mesh.visible = false;
+    group.add(mesh);
+    waterColumns.push({
+      mesh,
+      mat,
+      x: 0,
+      z: 0,
+      yaw: 0,
+      age: 99,
+      life: 1,
+      maxWidth: 1,
+      maxHeight: 1,
+      baseOpacity: 0.92,
+    });
+  }
+  let waterColumnCursor = 0;
+
+  const spawnWaterColumn = (
+    x: number,
+    z: number,
+    maxWidth: number,
+    maxHeight: number,
+    lifeSec: number,
+    yaw = 0,
+    baseOpacity = 0.92,
+  ): void => {
+    const slot = waterColumns[waterColumnCursor];
+    waterColumnCursor = (waterColumnCursor + 1) % WHALE_COLUMN_SLOTS;
+    slot.x = x;
+    slot.z = z;
+    slot.yaw = yaw;
+    slot.age = 0;
+    slot.life = lifeSec;
+    slot.maxWidth = maxWidth;
+    slot.maxHeight = maxHeight;
+    slot.baseOpacity = baseOpacity;
+    slot.mesh.visible = true;
+    slot.mesh.position.set(x, TAKESHIBA_WATER_Y + 0.05, z);
+    slot.mesh.rotation.set(0, yaw, 0);
+    slot.mesh.scale.set(maxWidth * 0.55, 0.4, maxWidth * 0.55);
+    slot.mat.opacity = baseOpacity * 0.65;
+  };
+
+  // =========================================================================
+  // 4. 水面波紋リングプール（半径 14〜22m 拡大＋滑らかな真アルファ減衰）
+  // =========================================================================
+  const ripplePlaneGeo = trackGeo(new THREE.PlaneGeometry(1, 1));
+  ripplePlaneGeo.rotateX(-Math.PI * 0.5);
   const rippleTex = trackTex(createRippleRingTexture());
-  const rippleCenterArr = new Float32Array(RIPPLE_SLOTS * 3);
-  const rippleColorArr = new Float32Array(RIPPLE_SLOTS * 4);
-  const rippleSizeArr = new Float32Array(RIPPLE_SLOTS * 2);
-  const rippleX = new Float32Array(RIPPLE_SLOTS);
-  const rippleZ = new Float32Array(RIPPLE_SLOTS);
-  const rippleAge = new Float32Array(RIPPLE_SLOTS);
-  const rippleMaxScale = new Float32Array(RIPPLE_SLOTS);
-  const rippleLife = new Float32Array(RIPPLE_SLOTS);
+
+  interface RippleSlot {
+    readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+    readonly mat: THREE.MeshBasicMaterial;
+    x: number;
+    z: number;
+    age: number;
+    life: number;
+    maxDiam: number;
+    baseOpacity: number;
+  }
+  const ripples: RippleSlot[] = [];
   for (let i = 0; i < RIPPLE_SLOTS; i += 1) {
-    rippleAge[i] = 99;
-    rippleLife[i] = 1;
-    rippleMaxScale[i] = 1;
-    rippleColorArr[i * 4 + 3] = 0;
+    const mat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xf5fbff,
+        map: rippleTex,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const mesh = new THREE.Mesh(ripplePlaneGeo, mat);
+    mesh.name = `CruiseWaterRipple_${i}`;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 12;
+    mesh.visible = false;
+    group.add(mesh);
+    ripples.push({
+      mesh,
+      mat,
+      x: 0,
+      z: 0,
+      age: 99,
+      life: 1,
+      maxDiam: 1,
+      baseOpacity: 0.88,
+    });
   }
   let rippleCursor = 0;
-
-  const rippleGeo = trackGeo(createBaseQuadGeometry());
-  const rippleCenterAttr = new THREE.InstancedBufferAttribute(rippleCenterArr, 3);
-  rippleCenterAttr.setUsage(THREE.DynamicDrawUsage);
-  const rippleColorAttr = new THREE.InstancedBufferAttribute(rippleColorArr, 4);
-  rippleColorAttr.setUsage(THREE.DynamicDrawUsage);
-  const rippleSizeAttr = new THREE.InstancedBufferAttribute(rippleSizeArr, 2);
-  rippleSizeAttr.setUsage(THREE.DynamicDrawUsage);
-  rippleGeo.setAttribute('aCenter', rippleCenterAttr);
-  rippleGeo.setAttribute('aColor', rippleColorAttr);
-  rippleGeo.setAttribute('aSize', rippleSizeAttr);
-  rippleGeo.instanceCount = RIPPLE_SLOTS;
-
-  const rippleMat = trackMat(
-    new THREE.ShaderMaterial({
-      uniforms: { uMap: { value: rippleTex } },
-      vertexShader: RIPPLE_VERTEX_SHADER,
-      fragmentShader: FOAM_FRAGMENT_SHADER,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-      side: THREE.DoubleSide,
-      fog: false,
-    }),
-  );
-  const rippleMesh = new THREE.Mesh(rippleGeo, rippleMat);
-  rippleMesh.name = 'CruiseWaterRipplesMesh';
-  rippleMesh.frustumCulled = false;
-  rippleMesh.renderOrder = 12;
-  rippleMesh.visible = false;
-  group.add(rippleMesh);
 
   const spawnRipple = (
     x: number,
     z: number,
-    maxScale: number,
+    maxDiam: number,
     lifeSec: number,
+    baseOpacity = 0.88,
   ): void => {
-    const idx = rippleCursor;
+    const slot = ripples[rippleCursor];
     rippleCursor = (rippleCursor + 1) % RIPPLE_SLOTS;
-    rippleX[idx] = x;
-    rippleZ[idx] = z;
-    rippleAge[idx] = 0;
-    rippleMaxScale[idx] = maxScale;
-    rippleLife[idx] = lifeSec;
-    rippleColorArr[idx * 4] = 0.94;
-    rippleColorArr[idx * 4 + 1] = 0.98;
-    rippleColorArr[idx * 4 + 2] = 1.0;
-    rippleColorArr[idx * 4 + 3] = 0.86;
+    slot.x = x;
+    slot.z = z;
+    slot.age = 0;
+    slot.life = lifeSec;
+    slot.maxDiam = maxDiam;
+    slot.baseOpacity = baseOpacity;
+    slot.mesh.visible = true;
+    slot.mesh.position.set(x, TAKESHIBA_WATER_Y + 0.14, z);
+    slot.mesh.scale.set(2.0, 1.0, 2.0);
+    slot.mat.opacity = baseOpacity;
+  };
+
+  // クジラ着水（毎回）の 3 段階・最大迫力スプラッシュ統合ヘルパー
+  const triggerWhaleLandingSplash = (
+    wx: number,
+    wz: number,
+    waveY: number,
+    wSin: number,
+    wCos: number,
+    whaleYaw: number,
+    spec: WhaleJumpSpec,
+    audioHooks?: CruiseEventAudioHooks,
+  ): void => {
+    audioHooks?.onWhaleSplash?.();
+
+    // ① 高さ 10〜16m 級の 3 層白い水柱（中央メイン＋頭部側＋尾側）
+    spawnWaterColumn(
+      wx,
+      wz,
+      spec.centerColWidthM,
+      spec.centerColHeightM,
+      2.45,
+      whaleYaw,
+      0.94,
+    );
+    spawnWaterColumn(
+      wx + wSin * 5.6,
+      wz + wCos * 5.6,
+      spec.centerColWidthM * 0.74,
+      spec.centerColHeightM * 0.78,
+      2.15,
+      whaleYaw + 0.6,
+      0.86,
+    );
+    spawnWaterColumn(
+      wx - wSin * 5.6,
+      wz - wCos * 5.6,
+      spec.centerColWidthM * 0.7,
+      spec.centerColHeightM * 0.74,
+      2.05,
+      whaleYaw - 0.5,
+      0.84,
+    );
+
+    // ② 半径 14〜22m（直径 28〜44m）へ広がる 3 重の白い波紋リング
+    const maxDiam = spec.ringRadiusM * 2.0;
+    spawnRipple(wx, wz, maxDiam * 0.74, 3.1, 0.92);
+    spawnRipple(wx, wz, maxDiam * 0.88, 3.65, 0.84);
+    spawnRipple(wx + wSin * 1.4, wz + wCos * 1.4, maxDiam, 4.15, 0.76);
+
+    // ③ 四方へ豪快に吹き飛ぶ多数の純白飛沫パーティクル
+    const count = spec.landingSprayCount;
+    for (let s = 0; s < count; s += 1) {
+      const ang = (s / count) * Math.PI * 2 + (s % 3) * 0.14;
+      const bodyOffset = ((s % 9) - 4) * 1.85;
+      const rad = 2.0 + (s % 5) * 1.15;
+      const spd = 3.6 + ((s * 29) % 13) * 0.68;
+      spawnSpray(
+        wx + wSin * bodyOffset + Math.cos(ang) * rad,
+        waveY + 0.45 + (s % 4) * 0.45,
+        wz + wCos * bodyOffset + Math.sin(ang) * rad,
+        Math.cos(ang) * spd,
+        8.6 + ((s * 17) % 11) * 0.98,
+        Math.sin(ang) * spd,
+        1.55 + ((s * 13) % 7) * 0.16,
+        2.5 + (s % 3) * 0.55,
+        5.8 + (s % 4) * 0.72,
+        8.9,
+      );
+    }
   };
 
   // =========================================================================
-  // 5. 東京湾 打ち上げ花火（1 DC ビルボード＆ストリーク加算シェーダー）
+  // 5. 東京湾 打ち上げ花火（7色別 InstancedMesh ＋ 8基プール Sprite ブルーム）
+  //    - fog: false / toneMapped: false / depthWrite: false / frustumCulled = false
+  //    - Points / instanceColor / カスタム ShaderMaterial 不使用で iPad WebGL2 100% 保証
   // =========================================================================
   const fwTex = trackTex(createFireworkGlowTexture());
-  const fwCenterArr = new Float32Array(FIREWORK_PARTICLES * 3);
-  const fwColorArr = new Float32Array(FIREWORK_PARTICLES * 4);
-  const fwSizeArr = new Float32Array(FIREWORK_PARTICLES * 2);
-  const fwVelArr = new Float32Array(FIREWORK_PARTICLES * 3);
-  const fwBaseR = new Float32Array(FIREWORK_PARTICLES);
-  const fwBaseG = new Float32Array(FIREWORK_PARTICLES);
-  const fwBaseB = new Float32Array(FIREWORK_PARTICLES);
-  const fwAge = new Float32Array(FIREWORK_PARTICLES);
-  const fwLife = new Float32Array(FIREWORK_PARTICLES);
-  const fwBaseWidth = new Float32Array(FIREWORK_PARTICLES);
-  const fwBaseLength = new Float32Array(FIREWORK_PARTICLES);
-  const fwGravity = new Float32Array(FIREWORK_PARTICLES);
-  const fwDrag = new Float32Array(FIREWORK_PARTICLES);
-  const fwIsHalo = new Uint8Array(FIREWORK_PARTICLES);
-  for (let i = 0; i < FIREWORK_PARTICLES; i += 1) {
+  const fwBucketMeshes: Array<
+    THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
+  > = [];
+  for (let b = 0; b < FW_BUCKET_COUNT; b += 1) {
+    const mat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: FW_BUCKET_COLORS[b],
+        map: fwTex,
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const inst = new THREE.InstancedMesh<
+      THREE.BufferGeometry,
+      THREE.MeshBasicMaterial
+    >(crossedCardGeo, mat, FW_BUCKET_CAPACITY);
+    inst.name = `CruiseFireworkBucket_${b}`;
+    inst.count = 0;
+    inst.castShadow = false;
+    inst.receiveShadow = false;
+    inst.frustumCulled = false;
+    inst.renderOrder = 22;
+    inst.visible = false;
+    group.add(inst);
+    fwBucketMeshes.push(inst);
+  }
+  const fwBucketCounts = new Int32Array(FW_BUCKET_COUNT);
+
+  interface FireworkHaloSlot {
+    readonly sprite: THREE.Sprite;
+    readonly mat: THREE.SpriteMaterial;
+    age: number;
+    life: number;
+    startScale: number;
+    endScale: number;
+  }
+  const fwHalos: FireworkHaloSlot[] = [];
+  for (let i = 0; i < FW_HALO_POOL_SIZE; i += 1) {
+    const mat = trackMat(
+      new THREE.SpriteMaterial({
+        map: fwTex,
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false,
+      }),
+    );
+    const sprite = new THREE.Sprite(mat);
+    sprite.name = `CruiseFireworkHaloSprite_${i}`;
+    sprite.castShadow = false;
+    sprite.receiveShadow = false;
+    sprite.frustumCulled = false;
+    sprite.renderOrder = 21;
+    sprite.visible = false;
+    group.add(sprite);
+    fwHalos.push({
+      sprite,
+      mat,
+      age: 99,
+      life: 1,
+      startScale: 10,
+      endScale: 32,
+    });
+  }
+  let fwHaloCursor = 0;
+
+  const spawnFireworkHalo = (
+    x: number,
+    y: number,
+    z: number,
+    colorHex: number,
+    radius: number,
+  ): void => {
+    const slot = fwHalos[fwHaloCursor];
+    fwHaloCursor = (fwHaloCursor + 1) % FW_HALO_POOL_SIZE;
+    slot.age = 0;
+    slot.life = 0.65;
+    slot.startScale = radius * 0.9;
+    slot.endScale = radius * 2.25;
+    slot.mat.color.setHex(colorHex);
+    slot.mat.opacity = 0.92;
+    slot.sprite.position.set(x, y, z);
+    slot.sprite.scale.set(slot.startScale, slot.startScale, 1);
+    slot.sprite.visible = true;
+  };
+
+  const fwX = new Float32Array(FW_PARTICLE_SLOTS);
+  const fwY = new Float32Array(FW_PARTICLE_SLOTS);
+  const fwZ = new Float32Array(FW_PARTICLE_SLOTS);
+  const fwVx = new Float32Array(FW_PARTICLE_SLOTS);
+  const fwVy = new Float32Array(FW_PARTICLE_SLOTS);
+  const fwVz = new Float32Array(FW_PARTICLE_SLOTS);
+  const fwAge = new Float32Array(FW_PARTICLE_SLOTS);
+  const fwLife = new Float32Array(FW_PARTICLE_SLOTS);
+  const fwBaseWidth = new Float32Array(FW_PARTICLE_SLOTS);
+  const fwBaseLength = new Float32Array(FW_PARTICLE_SLOTS);
+  const fwGravity = new Float32Array(FW_PARTICLE_SLOTS);
+  const fwDragRate = new Float32Array(FW_PARTICLE_SLOTS);
+  const fwBucket = new Uint8Array(FW_PARTICLE_SLOTS);
+  const fwIsHead = new Uint8Array(FW_PARTICLE_SLOTS);
+  for (let i = 0; i < FW_PARTICLE_SLOTS; i += 1) {
     fwAge[i] = 99;
     fwLife[i] = 1;
-    fwColorArr[i * 4 + 3] = 0;
   }
   let fwCursor = 0;
-
-  const fwGeo = trackGeo(createBaseQuadGeometry());
-  const fwCenterAttr = new THREE.InstancedBufferAttribute(fwCenterArr, 3);
-  fwCenterAttr.setUsage(THREE.DynamicDrawUsage);
-  const fwColorAttr = new THREE.InstancedBufferAttribute(fwColorArr, 4);
-  fwColorAttr.setUsage(THREE.DynamicDrawUsage);
-  const fwSizeAttr = new THREE.InstancedBufferAttribute(fwSizeArr, 2);
-  fwSizeAttr.setUsage(THREE.DynamicDrawUsage);
-  const fwVelAttr = new THREE.InstancedBufferAttribute(fwVelArr, 3);
-  fwVelAttr.setUsage(THREE.DynamicDrawUsage);
-  fwGeo.setAttribute('aCenter', fwCenterAttr);
-  fwGeo.setAttribute('aColor', fwColorAttr);
-  fwGeo.setAttribute('aSize', fwSizeAttr);
-  fwGeo.setAttribute('aVel', fwVelAttr);
-  fwGeo.instanceCount = FIREWORK_PARTICLES;
-
-  const fwMat = trackMat(
-    new THREE.ShaderMaterial({
-      uniforms: { uMap: { value: fwTex } },
-      vertexShader: BILLBOARD_VERTEX_SHADER,
-      fragmentShader: FIREWORK_FRAGMENT_SHADER,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      fog: false,
-    }),
-  );
-  const fwMesh = new THREE.Mesh(fwGeo, fwMat);
-  fwMesh.name = 'CruiseFireworksBillboards';
-  fwMesh.frustumCulled = false;
-  fwMesh.renderOrder = 22;
-  fwMesh.visible = false;
-  group.add(fwMesh);
 
   const fwLight = new THREE.PointLight(0xffcc66, 0, 260, 1.2);
   fwLight.castShadow = false;
@@ -1061,7 +1356,7 @@ export function createTakeshibaCruiseEvents(
   }));
 
   let flashX = 0;
-  let flashY = 38;
+  let flashY = 34;
   let flashZ = -120;
   let flashIntensity = 0;
   const flashColor = new THREE.Color(0xffcc66);
@@ -1073,39 +1368,30 @@ export function createTakeshibaCruiseEvents(
     vx: number,
     vy: number,
     vz: number,
-    colorHex: number,
+    bucketIdx: number,
     lifeSec: number,
     width: number,
     length: number,
     gravity: number,
-    dragPer60: number,
-    isHalo = false,
+    dragRate: number,
+    isHead = false,
   ): void => {
     const idx = fwCursor;
-    fwCursor = (fwCursor + 1) % FIREWORK_PARTICLES;
-    fwCenterArr[idx * 3] = x;
-    fwCenterArr[idx * 3 + 1] = y;
-    fwCenterArr[idx * 3 + 2] = z;
-    fwVelArr[idx * 3] = vx;
-    fwVelArr[idx * 3 + 1] = vy;
-    fwVelArr[idx * 3 + 2] = vz;
+    fwCursor = (fwCursor + 1) % FW_PARTICLE_SLOTS;
+    fwX[idx] = x;
+    fwY[idx] = y;
+    fwZ[idx] = z;
+    fwVx[idx] = vx;
+    fwVy[idx] = vy;
+    fwVz[idx] = vz;
     fwAge[idx] = 0;
     fwLife[idx] = lifeSec;
     fwBaseWidth[idx] = width;
     fwBaseLength[idx] = length;
     fwGravity[idx] = gravity;
-    fwDrag[idx] = dragPer60;
-    fwIsHalo[idx] = isHalo ? 1 : 0;
-    _flashColorScratch.setHex(colorHex);
-    fwBaseR[idx] = _flashColorScratch.r;
-    fwBaseG[idx] = _flashColorScratch.g;
-    fwBaseB[idx] = _flashColorScratch.b;
-    fwColorArr[idx * 4] = _flashColorScratch.r;
-    fwColorArr[idx * 4 + 1] = _flashColorScratch.g;
-    fwColorArr[idx * 4 + 2] = _flashColorScratch.b;
-    fwColorArr[idx * 4 + 3] = isHalo ? 0.85 : 1.0;
-    fwSizeArr[idx * 2] = width;
-    fwSizeArr[idx * 2 + 1] = length;
+    fwDragRate[idx] = dragRate;
+    fwBucket[idx] = bucketIdx >= 0 && bucketIdx < FW_BUCKET_COUNT ? bucketIdx : 6;
+    fwIsHead[idx] = isHead ? 1 : 0;
   };
 
   const triggerFireworkBurst = (
@@ -1113,53 +1399,41 @@ export function createTakeshibaCruiseEvents(
     bx: number,
     bz: number,
   ): void => {
-    const by = spec.burstY;
+    const by = TAKESHIBA_WATER_Y + spec.burstHeightAboveWaterM;
+    const primaryHex = FW_BUCKET_COLORS[spec.bucketA];
 
-    // 破裂瞬間の大迫力ブルームフラッシュ（1枚の大径ビルボード）
-    spawnFireworkParticle(
-      bx,
-      by,
-      bz,
-      0,
-      0.5,
-      0,
-      spec.colorHexA,
-      0.46,
-      spec.radius * 1.15,
-      spec.radius * 1.15,
-      0,
-      0.99,
-      true,
-    );
+    // 中心の大輪ブルームフラッシュ（Sprite 1枚・最大 34〜39m 径）
+    spawnFireworkHalo(bx, by, bz, primaryHex, spec.radius);
 
     const count = spec.starCount;
     const goldenAngle = Math.PI * (3 - Math.sqrt(5));
     const isWillow = spec.style === 'willow';
     const isDoubleRing = spec.style === 'double_ring';
 
+    // 外殻の黄金角球状分布（菊型 / 冠菊型 / 二重芯）→ 実測直径 24〜36m
     for (let i = 0; i < count; i += 1) {
       const yNorm = 1 - (i / Math.max(1, count - 1)) * 2;
       const radAtY = Math.sqrt(Math.max(0, 1 - yNorm * yNorm));
       const theta = goldenAngle * i;
       const isInner = isDoubleRing ? i % 3 === 0 : i % 4 === 0;
 
-      const speedBase = isInner
-        ? 0.54
-        : 0.96 + ((i * 19) % 11) * 0.016;
-      const speed = speedBase * spec.radius * (isWillow ? 0.78 : 0.96);
+      const speedMul = isInner
+        ? 0.56
+        : 1.12 + ((i * 19) % 11) * 0.012;
+      const speed = speedMul * spec.radius * (isWillow ? 0.94 : 1.0);
       const vx = Math.cos(theta) * radAtY * speed;
-      const vy = yNorm * speed + (isWillow ? 1.8 : 2.6);
+      const vy = yNorm * speed + (isWillow ? 1.8 : 2.2);
       const vz = Math.sin(theta) * radAtY * speed;
 
       const life = isWillow
-        ? 2.85 + ((i * 7) % 5) * 0.16
+        ? 3.15 + ((i * 7) % 5) * 0.14
         : isInner
-          ? 1.95
-          : 2.35 + ((i * 7) % 5) * 0.14;
-      const w = isWillow ? 1.55 : isInner ? 1.95 : 2.15;
-      const len = isWillow ? 4.8 : isInner ? 2.6 : 4.2;
-      const grav = isWillow ? 3.8 : 4.6;
-      const drag = isWillow ? 0.955 : 0.968;
+          ? 2.1
+          : 2.55 + ((i * 7) % 5) * 0.12;
+      const w = isWillow ? 1.65 : isInner ? 1.6 : 1.85;
+      const len = isWillow ? 5.6 : isInner ? 2.8 : 4.5;
+      const grav = isWillow ? 3.8 : 2.85;
+      const dragRate = isWillow ? 1.08 : 1.02;
 
       spawnFireworkParticle(
         bx,
@@ -1168,12 +1442,36 @@ export function createTakeshibaCruiseEvents(
         vx,
         vy,
         vz,
-        isInner ? spec.colorHexB : spec.colorHexA,
+        isInner ? spec.bucketB : spec.bucketA,
         life,
         w,
         len,
         grav,
-        drag,
+        dragRate,
+        false,
+      );
+    }
+
+    // 菊型・冠菊型に追加する中心芯（めしべ）白金コア 16 粒
+    const coreCount = 16;
+    for (let i = 0; i < coreCount; i += 1) {
+      const yNorm = 1 - (i / (coreCount - 1)) * 2;
+      const radAtY = Math.sqrt(Math.max(0, 1 - yNorm * yNorm));
+      const theta = goldenAngle * (i + 7);
+      const speed = spec.radius * 0.42;
+      spawnFireworkParticle(
+        bx,
+        by,
+        bz,
+        Math.cos(theta) * radAtY * speed,
+        yNorm * speed + 1.0,
+        Math.sin(theta) * radAtY * speed,
+        6,
+        1.75,
+        1.5,
+        2.4,
+        2.2,
+        1.15,
         false,
       );
     }
@@ -1181,7 +1479,8 @@ export function createTakeshibaCruiseEvents(
     flashX = bx;
     flashY = by;
     flashZ = bz;
-    flashColor.setHex(spec.colorHexA);
+    _flashColorScratch.setHex(primaryHex);
+    flashColor.copy(_flashColorScratch);
     flashIntensity = 1.45;
     fwLight.position.set(bx, by, bz);
     fwLight.color.copy(flashColor);
@@ -1197,36 +1496,54 @@ export function createTakeshibaCruiseEvents(
     dolphinGlbPodGroup.visible = false;
     whaleFallbackMesh.visible = false;
     if (whaleGlbRoot) whaleGlbRoot.visible = false;
-    sprayMesh.visible = false;
-    rippleMesh.visible = false;
-    fwMesh.visible = false;
+
+    sprayInst.count = 0;
+    sprayInst.visible = false;
+    for (let i = 0; i < SPRAY_PARTICLES; i += 1) {
+      sprayAge[i] = 99;
+    }
+
+    for (let i = 0; i < WHALE_COLUMN_SLOTS; i += 1) {
+      waterColumns[i].age = 99;
+      waterColumns[i].mat.opacity = 0;
+      waterColumns[i].mesh.visible = false;
+    }
+
+    for (let i = 0; i < RIPPLE_SLOTS; i += 1) {
+      ripples[i].age = 99;
+      ripples[i].mat.opacity = 0;
+      ripples[i].mesh.visible = false;
+    }
+
+    for (let b = 0; b < FW_BUCKET_COUNT; b += 1) {
+      fwBucketMeshes[b].count = 0;
+      fwBucketMeshes[b].visible = false;
+    }
+    for (let i = 0; i < FW_HALO_POOL_SIZE; i += 1) {
+      fwHalos[i].age = 99;
+      fwHalos[i].mat.opacity = 0;
+      fwHalos[i].sprite.visible = false;
+    }
+    for (let i = 0; i < FW_PARTICLE_SLOTS; i += 1) {
+      fwAge[i] = 99;
+    }
+
     fwLight.visible = false;
     fwLight.intensity = 0;
     flashIntensity = 0;
+
     whaleCall1Fired = false;
-    whaleBreachSplashFired = false;
+    whaleJumpTakeoffFired.fill(0);
+    whaleJumpLandingFired.fill(0);
     whaleSpoutAccum = 0;
+    whaleDripAccum = 0;
     dolphinPrevAboveWater.fill(0);
+
     for (let i = 0; i < shells.length; i += 1) {
       shells[i].state = 'idle';
       shells[i].timer = 0;
       shells[i].trailAccum = 0;
     }
-    for (let i = 0; i < SPRAY_PARTICLES; i += 1) {
-      sprayAge[i] = 99;
-      sprayColorArr[i * 4 + 3] = 0;
-    }
-    for (let i = 0; i < RIPPLE_SLOTS; i += 1) {
-      rippleAge[i] = 99;
-      rippleColorArr[i * 4 + 3] = 0;
-    }
-    for (let i = 0; i < FIREWORK_PARTICLES; i += 1) {
-      fwAge[i] = 99;
-      fwColorArr[i * 4 + 3] = 0;
-    }
-    sprayColorAttr.needsUpdate = true;
-    rippleColorAttr.needsUpdate = true;
-    fwColorAttr.needsUpdate = true;
     lastCruiseActive = false;
   };
 
@@ -1332,11 +1649,10 @@ export function createTakeshibaCruiseEvents(
                 0.76 + ((s * 13) % 5) * 0.1,
                 0.95,
                 2.55,
-                0.86,
                 10.4,
               );
             }
-            spawnRipple(wx, wz, 6.8, 1.75);
+            spawnRipple(wx, wz, 7.2, 1.85, 0.82);
             if (nowAbove === 1 && i % 2 === 0) {
               audioHooks?.onDolphinSplash?.();
             }
@@ -1348,7 +1664,7 @@ export function createTakeshibaCruiseEvents(
         }
       }
 
-      // 2) 後半ハイライト：巨大シロナガスクジラ（船の正面〜斜め前 44..51m に常に美しく配置）
+      // 2) 後半ハイライト：巨大シロナガスクジラ（全3回ジャンプすべてに飛び出し・空中滴り・10〜16m水柱＆半径14〜22m波紋）
       const whaleActive = progress01 >= 0.49 && progress01 <= 0.83;
       if (whaleGlbLoaded && whaleGlbRoot) {
         whaleGlbRoot.visible = whaleActive;
@@ -1375,23 +1691,52 @@ export function createTakeshibaCruiseEvents(
         const waveY =
           TAKESHIBA_WATER_Y + sampleTakeshibaOceanWaveOffset(wx, wz, oceanTimeSec);
 
-        let offsetY = -5.2;
+        // 現在のジャンプ番号を特定（スキップフレームがあっても過去ジャンプの着水漏れを完全防止）
+        let jumpIdx = WHALE_JUMPS.length - 1;
+        for (let j = 0; j < WHALE_JUMPS.length; j += 1) {
+          if (u < WHALE_JUMPS[j].uEnd) {
+            jumpIdx = j;
+            break;
+          }
+        }
+        for (let prev = 0; prev < jumpIdx; prev += 1) {
+          if (whaleJumpLandingFired[prev] === 0) {
+            whaleJumpLandingFired[prev] = 1;
+            triggerWhaleLandingSplash(
+              wx,
+              wz,
+              waveY,
+              wSin,
+              wCos,
+              whaleYaw,
+              WHALE_JUMPS[prev],
+              audioHooks,
+            );
+          }
+        }
+
+        const jump = WHALE_JUMPS[jumpIdx];
+        const jt = Math.max(
+          0,
+          Math.min(1, (u - jump.uStart) / Math.max(0.001, jump.uEnd - jump.uStart)),
+        );
+
+        let offsetY = jump.baseSubmergedY;
         let pitch = 0;
         let roll = 0;
 
-        if (u < 0.28) {
-          // 第1幕：浮上＆豪快な白い潮吹き（0.00..0.28）
-          const t = u / 0.28;
-          const arch = Math.sin(t * Math.PI);
-          offsetY = -3.8 + arch * 5.4;
-          pitch = -Math.cos(t * Math.PI) * 0.22;
-          if (!whaleCall1Fired && t > 0.14) {
+        if (jt < jump.windupEnd) {
+          // 予備潜水＆潮吹き（初回はホエールソング再生）
+          const wt = jt / Math.max(0.001, jump.windupEnd);
+          offsetY = jump.baseSubmergedY + (jump.hasSpoutCall ? Math.sin(wt * Math.PI) * 3.8 : -Math.sin(wt * Math.PI) * 1.9);
+          pitch = jump.hasSpoutCall ? -Math.cos(wt * Math.PI) * 0.2 : -0.32 * Math.sin(wt * Math.PI);
+          if (jump.hasSpoutCall && !whaleCall1Fired && wt > 0.16) {
             whaleCall1Fired = true;
             audioHooks?.onWhaleCall?.();
           }
-          if (t > 0.18 && t < 0.78) {
+          if (wt > 0.12 && wt < 0.88) {
             whaleSpoutAccum += safeDt;
-            if (whaleSpoutAccum >= 0.04) {
+            if (whaleSpoutAccum >= 0.042) {
               whaleSpoutAccum = 0;
               const spoutX = wx + wSin * 5.6;
               const spoutZ = wz + wCos * 5.6;
@@ -1399,102 +1744,95 @@ export function createTakeshibaCruiseEvents(
                 const spread = (k - 1) * 1.15;
                 spawnSpray(
                   spoutX + wCos * spread * 0.35,
-                  waveY + Math.max(0.4, offsetY + 1.9),
+                  waveY + Math.max(0.5, offsetY + 1.9),
                   spoutZ - wSin * spread * 0.35,
                   wCos * spread * 1.2 + (Math.random() - 0.5) * 0.8,
                   10.8 + Math.random() * 3.2,
                   -wSin * spread * 1.2 + (Math.random() - 0.5) * 0.8,
                   1.35 + Math.random() * 0.35,
-                  1.9,
-                  5.2,
-                  0.92,
+                  2.0,
+                  5.4,
                   6.8,
                 );
               }
             }
           }
-        } else if (u < 0.68) {
-          // 第2幕：大迫力のブリーチング（海面から +11.5m 大跳躍 → 豪快着水！）
-          const t = (u - 0.28) / 0.4;
-          if (t < 0.14) {
-            offsetY = -4.2 - Math.sin((t / 0.14) * Math.PI) * 2.1;
-            pitch = -0.34;
-          } else if (t < 0.78) {
-            const jt = (t - 0.14) / 0.64;
-            const arc = Math.sin(jt * Math.PI);
-            offsetY = -4.8 + Math.pow(arc, 0.84) * 16.3;
-            pitch = -0.82 + jt * 1.62;
-            roll = Math.sin(jt * Math.PI) * 0.48;
-            if (jt < 0.26 && Math.random() < 0.72) {
+        } else if (jt < jump.landStart) {
+          // ブリーチング跳躍弧
+          const arcT = (jt - jump.windupEnd) / Math.max(0.001, jump.landStart - jump.windupEnd);
+          const arc = Math.sin(arcT * Math.PI);
+          offsetY = jump.baseSubmergedY + Math.pow(arc, 0.84) * (jump.peakHeightM - jump.baseSubmergedY);
+          pitch = -0.82 + arcT * 1.62;
+          roll = Math.sin(arcT * Math.PI) * jump.rollAmp;
+
+          // ① 飛び出し時（海面突破瞬間）：吹き上がる飛沫群＋水柱＋白波リング（全ジャンプ必須）
+          if (whaleJumpTakeoffFired[jumpIdx] === 0 && offsetY > -1.2 && arcT < 0.45) {
+            whaleJumpTakeoffFired[jumpIdx] = 1;
+            spawnWaterColumn(wx + wSin * 3.2, wz + wCos * 3.2, 6.2, 7.6, 1.35, whaleYaw, 0.86);
+            spawnWaterColumn(wx - wSin * 2.4, wz - wCos * 2.4, 5.0, 5.8, 1.15, whaleYaw + 0.8, 0.78);
+            spawnRipple(wx, wz, 22.0, 2.35, 0.82);
+            spawnRipple(wx + wSin * 2.4, wz + wCos * 2.4, 16.0, 1.9, 0.76);
+            for (let s = 0; s < 32; s += 1) {
+              const ang = (s / 32) * Math.PI * 2;
+              const bodyOff = ((s % 5) - 2) * 2.2;
+              const spd = 2.6 + ((s * 23) % 9) * 0.45;
               spawnSpray(
-                wx + (Math.random() - 0.5) * 4.5,
-                waveY + 0.5,
-                wz + (Math.random() - 0.5) * 4.5,
-                (Math.random() - 0.5) * 5.2,
-                6.2 + Math.random() * 4.6,
-                (Math.random() - 0.5) * 5.2,
-                1.1,
-                1.8,
-                4.6,
-                0.86,
+                wx + wSin * bodyOff + Math.cos(ang) * 2.0,
+                waveY + 0.35,
+                wz + wCos * bodyOff + Math.sin(ang) * 2.0,
+                Math.cos(ang) * spd,
+                6.8 + ((s * 17) % 9) * 0.78,
+                Math.sin(ang) * spd,
+                1.18 + ((s * 11) % 5) * 0.14,
+                1.9,
+                4.4,
                 9.2,
               );
             }
-          } else {
-            const st = (t - 0.78) / 0.22;
-            offsetY = -4.8 - st * 1.6;
-            pitch = 0.64 * (1 - st);
-            if (!whaleBreachSplashFired) {
-              whaleBreachSplashFired = true;
-              audioHooks?.onWhaleSplash?.();
-              for (let s = 0; s < 64; s += 1) {
-                const ang = (s / 64) * Math.PI * 2;
-                const rad = 2.6 + (s % 5) * 1.25;
-                const spd = 2.4 + ((s * 29) % 13) * 0.45;
+          }
+
+          // ② 空中〜降下中：巨体から海面へ滴り落ちる白い飛沫トレイル（全ジャンプ必須）
+          if (offsetY > 0.2) {
+            whaleDripAccum += safeDt;
+            if (whaleDripAccum >= 0.028) {
+              whaleDripAccum = 0;
+              for (let d = 0; d < 5; d += 1) {
+                const bodyAlong = -7.5 + (d / 4) * 15.0 + (Math.random() - 0.5) * 1.4;
+                const dropX = wx + wSin * bodyAlong + (Math.random() - 0.5) * 1.6;
+                const dropZ = wz + wCos * bodyAlong + (Math.random() - 0.5) * 1.6;
+                const dropY = waveY + Math.max(0.4, offsetY - 0.4 - Math.sin(pitch) * bodyAlong * 0.45);
                 spawnSpray(
-                  wx + Math.cos(ang) * rad,
-                  waveY + 0.45,
-                  wz + Math.sin(ang) * rad,
-                  Math.cos(ang) * spd,
-                  8.2 + ((s * 17) % 11) * 0.95,
-                  Math.sin(ang) * spd,
-                  1.4 + ((s * 13) % 6) * 0.2,
-                  2.1,
-                  5.6,
-                  0.92,
-                  8.8,
+                  dropX,
+                  dropY,
+                  dropZ,
+                  (Math.random() - 0.5) * 2.0,
+                  -1.4 + Math.random() * 1.8,
+                  (Math.random() - 0.5) * 2.0,
+                  0.85 + Math.random() * 0.45,
+                  0.85 + Math.random() * 0.5,
+                  1.9 + Math.random() * 0.9,
+                  10.5,
                 );
               }
-              spawnRipple(wx, wz, 28.0, 3.4);
-              spawnRipple(wx + 2.8, wz - 2.2, 20.0, 2.7);
             }
           }
         } else {
-          // 第3幕：再浮上・潮吹き → 巨大な尾びれを掲げて潜水
-          const t = (u - 0.68) / 0.32;
-          const dive = Math.sin(t * Math.PI);
-          offsetY = -4.6 + dive * 4.8 - t * 2.1;
-          pitch = t < 0.42 ? -0.18 : 0.72 * ((t - 0.42) / 0.58);
-          if (t > 0.1 && t < 0.45) {
-            whaleSpoutAccum += safeDt;
-            if (whaleSpoutAccum >= 0.05) {
-              whaleSpoutAccum = 0;
-              const spoutX = wx + wSin * 5.4;
-              const spoutZ = wz + wCos * 5.4;
-              spawnSpray(
-                spoutX,
-                waveY + Math.max(0.4, offsetY + 1.8),
-                spoutZ,
-                (Math.random() - 0.5) * 1.4,
-                9.8 + Math.random() * 2.8,
-                (Math.random() - 0.5) * 1.4,
-                1.28,
-                1.9,
-                5.0,
-                0.9,
-                6.8,
-              );
-            }
+          // ③ 着水時（全ジャンプ・最大迫力）：高さ 10〜16m 水柱＋半径 14〜22m 多重波紋＋大量飛沫＋重低音着水音
+          const st = (jt - jump.landStart) / Math.max(0.001, 1 - jump.landStart);
+          offsetY = jump.baseSubmergedY - st * 1.7;
+          pitch = 0.64 * (1 - st);
+          if (whaleJumpLandingFired[jumpIdx] === 0) {
+            whaleJumpLandingFired[jumpIdx] = 1;
+            triggerWhaleLandingSplash(
+              wx,
+              wz,
+              waveY,
+              wSin,
+              wCos,
+              whaleYaw,
+              jump,
+              audioHooks,
+            );
           }
         }
 
@@ -1512,10 +1850,10 @@ export function createTakeshibaCruiseEvents(
     }
 
     // -----------------------------------------------------------------------
-    // B. 夜景＆打ち上げ花火クルーズ演出（船正面基準 30..44m 高度・視界完全保証）
+    // B. 夜景＆打ち上げ花火クルーズ演出（船正面基準 距離 72..102m・高度 25..44m）
     // -----------------------------------------------------------------------
     if (courseId === 'night_fireworks') {
-      const riseDuration = 0.95;
+      const riseDuration = 0.88;
       for (let i = 0; i < shells.length; i += 1) {
         const sh = shells[i];
         const spec = FIREWORK_SCHEDULE[sh.scheduleIndex];
@@ -1523,7 +1861,6 @@ export function createTakeshibaCruiseEvents(
           sh.state = 'rising';
           sh.timer = 0;
           sh.trailAccum = 0;
-          // 打ち上げ瞬間に船の進行方向正面へ固定（どの進捗でも見上げず正面にド迫力展開）
           sh.launchX = shipPos.x + fwdX * spec.fwdDistM + rightX * spec.sideOffsetM;
           sh.launchZ = shipPos.z + fwdZ * spec.fwdDistM + rightZ * spec.sideOffsetM;
           audioHooks?.onFireworkLaunch?.();
@@ -1531,166 +1868,241 @@ export function createTakeshibaCruiseEvents(
           sh.timer += safeDt;
           const r01 = Math.min(1, sh.timer / riseDuration);
           const easeOut = 1 - (1 - r01) * (1 - r01);
-          const curY =
-            TAKESHIBA_WATER_Y +
-            1.5 +
-            (spec.burstY - (TAKESHIBA_WATER_Y + 1.5)) * easeOut;
+          const launchBaseY = TAKESHIBA_WATER_Y + 1.5;
+          const burstWorldY = TAKESHIBA_WATER_Y + spec.burstHeightAboveWaterM;
+          const curY = launchBaseY + (burstWorldY - launchBaseY) * easeOut;
 
           sh.trailAccum += safeDt;
-          if (sh.trailAccum >= 0.032) {
+          if (sh.trailAccum >= 0.025) {
             sh.trailAccum = 0;
-            // 輝く打ち上げ弾頭
+            // 輝く打ち上げ弾頭（白金・バケット6）
             spawnFireworkParticle(
               sh.launchX,
               curY,
               sh.launchZ,
-              (Math.random() - 0.5) * 0.6,
+              (Math.random() - 0.5) * 0.5,
               18.0,
-              (Math.random() - 0.5) * 0.6,
-              0xfff7d6,
-              0.16,
-              2.8,
-              5.4,
+              (Math.random() - 0.5) * 0.5,
+              6,
+              0.15,
+              2.6,
+              5.6,
               0,
-              0.99,
+              0.05,
+              true,
             );
-            // ヒューッと尾を引く黄金スパーク
+            // ヒューッと尾を引く黄金スパーク（金・バケット1）
             spawnFireworkParticle(
-              sh.launchX + (Math.random() - 0.5) * 0.45,
-              curY - 0.8,
-              sh.launchZ + (Math.random() - 0.5) * 0.45,
+              sh.launchX + (Math.random() - 0.5) * 0.5,
+              curY - 0.9,
+              sh.launchZ + (Math.random() - 0.5) * 0.5,
               (Math.random() - 0.5) * 1.4,
-              -3.5,
+              -3.2,
               (Math.random() - 0.5) * 1.4,
-              0xffd27d,
-              0.55,
+              1,
+              0.62,
               1.3,
-              3.4,
-              2.0,
-              0.96,
+              3.2,
+              2.2,
+              0.85,
+              false,
             );
           }
           if (sh.timer >= riseDuration) {
             sh.state = 'burst';
             triggerFireworkBurst(spec, sh.launchX, sh.launchZ);
-            audioHooks?.onFireworkBurst?.(spec.radius >= 22 ? 1.0 : 0.8);
+            audioHooks?.onFireworkBurst?.(spec.radius >= 16 ? 1.0 : 0.82);
           }
         }
       }
     }
 
     // -----------------------------------------------------------------------
-    // C. 水しぶき・波紋リング・花火ビルボード物理更新（毎フレームGCゼロ）
+    // C. 水しぶき・水柱・波紋リング・花火パーティクル物理更新（毎フレームGCゼロ）
     // -----------------------------------------------------------------------
-    let anySpray = false;
+    let activeSprayCount = 0;
     for (let i = 0; i < SPRAY_PARTICLES; i += 1) {
       if (sprayAge[i] >= sprayLife[i]) continue;
       sprayAge[i] += safeDt;
-      if (sprayAge[i] >= sprayLife[i]) {
-        sprayColorArr[i * 4 + 3] = 0;
-        continue;
-      }
-      anySpray = true;
+      if (sprayAge[i] >= sprayLife[i]) continue;
       const t = sprayAge[i] / sprayLife[i];
-      const life01 = 1 - t;
       sprayVy[i] -= sprayGravity[i] * safeDt;
-      sprayCenterArr[i * 3] += sprayVx[i] * safeDt;
-      sprayCenterArr[i * 3 + 1] += sprayVy[i] * safeDt;
-      sprayCenterArr[i * 3 + 2] += sprayVz[i] * safeDt;
-      const damp = Math.pow(0.985, safeDt * 60);
+      sprayX[i] += sprayVx[i] * safeDt;
+      sprayY[i] += sprayVy[i] * safeDt;
+      sprayZ[i] += sprayVz[i] * safeDt;
+      const damp = Math.exp(-0.9 * safeDt);
       sprayVx[i] *= damp;
       sprayVz[i] *= damp;
 
-      const sz =
-        sprayStartSize[i] +
-        (sprayEndSize[i] - sprayStartSize[i]) * Math.pow(t, 0.72);
-      spraySizeArr[i * 2] = sz;
-      spraySizeArr[i * 2 + 1] = sz;
-      sprayColorArr[i * 4 + 3] = sprayBaseAlpha[i] * life01 * life01;
+      // 膨らんでから終盤滑らかに縮小消滅（不透明白を維持しつつ濁りゼロ）
+      let sz: number;
+      if (t < 0.72) {
+        const gt = t / 0.72;
+        sz = sprayStartSize[i] + (sprayEndSize[i] - sprayStartSize[i]) * Math.pow(gt, 0.72);
+      } else {
+        const ft = (t - 0.72) / 0.28;
+        sz = sprayEndSize[i] * (1 - ft * ft);
+      }
+      if (sz > 0.04) {
+        _dummy.position.set(sprayX[i], sprayY[i], sprayZ[i]);
+        _dummy.quaternion.identity();
+        _dummy.scale.set(sz, sz, sz);
+        _dummy.updateMatrix();
+        sprayInst.setMatrixAt(activeSprayCount, _dummy.matrix);
+        activeSprayCount += 1;
+      }
     }
-    sprayMesh.visible = anySpray;
-    if (anySpray) {
-      sprayCenterAttr.needsUpdate = true;
-      sprayColorAttr.needsUpdate = true;
-      spraySizeAttr.needsUpdate = true;
+    sprayInst.count = activeSprayCount;
+    sprayInst.visible = activeSprayCount > 0;
+    if (activeSprayCount > 0) {
+      sprayInst.instanceMatrix.needsUpdate = true;
     }
 
-    let anyRipple = false;
-    for (let i = 0; i < RIPPLE_SLOTS; i += 1) {
-      if (rippleAge[i] >= rippleLife[i]) continue;
-      rippleAge[i] += safeDt;
-      if (rippleAge[i] >= rippleLife[i]) {
-        rippleColorArr[i * 4 + 3] = 0;
+    // クジラ専用 10〜16m 水柱プール更新（急速上昇 → 広がり → 滑らかな透明減衰）
+    for (let i = 0; i < WHALE_COLUMN_SLOTS; i += 1) {
+      const col = waterColumns[i];
+      if (col.age >= col.life) continue;
+      col.age += safeDt;
+      if (col.age >= col.life) {
+        col.mat.opacity = 0;
+        col.mesh.visible = false;
         continue;
       }
-      anyRipple = true;
-      const t = rippleAge[i] / rippleLife[i];
-      const easeOut = 1 - (1 - t) * (1 - t);
-      const diam = 1.6 + rippleMaxScale[i] * easeOut;
+      const t = col.age / col.life;
+      let hFactor: number;
+      let wFactor: number;
+      let op: number;
+      if (t < 0.14) {
+        const st = t / 0.14;
+        const ease = 1 - (1 - st) * (1 - st);
+        hFactor = 0.08 + 0.92 * ease;
+        wFactor = 0.55 + 0.35 * ease;
+        op = col.baseOpacity * (0.65 + 0.35 * ease);
+      } else if (t < 0.42) {
+        const st = (t - 0.14) / 0.28;
+        hFactor = 1.0 - 0.08 * st;
+        wFactor = 0.9 + 0.25 * st;
+        op = col.baseOpacity;
+      } else {
+        const st = (t - 0.42) / 0.58;
+        hFactor = 0.92 * (1 - st * 0.62);
+        wFactor = 1.15 + 0.28 * st;
+        op = col.baseOpacity * (1 - st) * (1 - st);
+      }
       const wy =
         TAKESHIBA_WATER_Y +
-        sampleTakeshibaOceanWaveOffset(rippleX[i], rippleZ[i], oceanTimeSec) +
-        0.14;
-      rippleCenterArr[i * 3] = rippleX[i];
-      rippleCenterArr[i * 3 + 1] = wy;
-      rippleCenterArr[i * 3 + 2] = rippleZ[i];
-      rippleSizeArr[i * 2] = diam;
-      rippleSizeArr[i * 2 + 1] = diam;
-      rippleColorArr[i * 4 + 3] = (1 - t) * (1 - t) * 0.86;
-    }
-    rippleMesh.visible = anyRipple;
-    if (anyRipple) {
-      rippleCenterAttr.needsUpdate = true;
-      rippleColorAttr.needsUpdate = true;
-      rippleSizeAttr.needsUpdate = true;
+        sampleTakeshibaOceanWaveOffset(col.x, col.z, oceanTimeSec) +
+        0.05;
+      col.mesh.position.set(col.x, wy, col.z);
+      col.mesh.scale.set(
+        col.maxWidth * wFactor,
+        col.maxHeight * hFactor,
+        col.maxWidth * wFactor,
+      );
+      col.mat.opacity = Math.max(0, Math.min(1, op));
     }
 
-    let anyFirework = false;
-    for (let i = 0; i < FIREWORK_PARTICLES; i += 1) {
-      if (fwAge[i] >= fwLife[i]) continue;
-      fwAge[i] += safeDt;
-      if (fwAge[i] >= fwLife[i]) {
-        fwColorArr[i * 4 + 3] = 0;
+    // 波紋リングプール更新（半径 14〜22m へ拡大しながら滑らかな透明減衰）
+    for (let i = 0; i < RIPPLE_SLOTS; i += 1) {
+      const rp = ripples[i];
+      if (rp.age >= rp.life) continue;
+      rp.age += safeDt;
+      if (rp.age >= rp.life) {
+        rp.mat.opacity = 0;
+        rp.mesh.visible = false;
         continue;
       }
-      anyFirework = true;
+      const t = rp.age / rp.life;
+      const easeOut = 1 - (1 - t) * (1 - t);
+      const diam = 2.0 + (rp.maxDiam - 2.0) * easeOut;
+      const wy =
+        TAKESHIBA_WATER_Y +
+        sampleTakeshibaOceanWaveOffset(rp.x, rp.z, oceanTimeSec) +
+        0.14;
+      rp.mesh.position.set(rp.x, wy, rp.z);
+      rp.mesh.scale.set(diam, 1.0, diam);
+      rp.mat.opacity = rp.baseOpacity * (1 - t) * (1 - t);
+    }
+
+    // 7 色別 InstancedMesh 花火パーティクル更新
+    fwBucketCounts.fill(0);
+    for (let i = 0; i < FW_PARTICLE_SLOTS; i += 1) {
+      if (fwAge[i] >= fwLife[i]) continue;
+      fwAge[i] += safeDt;
+      if (fwAge[i] >= fwLife[i]) continue;
       const t = fwAge[i] / fwLife[i];
       const life01 = 1 - t;
-      const baseIdx = i * 3;
-      fwVelArr[baseIdx + 1] -= fwGravity[i] * safeDt;
-      const drag = Math.pow(fwDrag[i], safeDt * 60);
-      fwVelArr[baseIdx] *= drag;
-      fwVelArr[baseIdx + 2] *= drag;
-      fwCenterArr[baseIdx] += fwVelArr[baseIdx] * safeDt;
-      fwCenterArr[baseIdx + 1] += fwVelArr[baseIdx + 1] * safeDt;
-      fwCenterArr[baseIdx + 2] += fwVelArr[baseIdx + 2] * safeDt;
+      fwVy[i] -= fwGravity[i] * safeDt;
+      const drag = Math.exp(-fwDragRate[i] * safeDt);
+      fwVx[i] *= drag;
+      fwVz[i] *= drag;
+      fwX[i] += fwVx[i] * safeDt;
+      fwY[i] += fwVy[i] * safeDt;
+      fwZ[i] += fwVz[i] * safeDt;
 
-      if (fwIsHalo[i] === 1) {
-        const sc = 0.65 + t * 0.9;
-        fwSizeArr[i * 2] = fwBaseWidth[i] * sc;
-        fwSizeArr[i * 2 + 1] = fwBaseLength[i] * sc;
-        fwColorArr[i * 4] = fwBaseR[i];
-        fwColorArr[i * 4 + 1] = fwBaseG[i];
-        fwColorArr[i * 4 + 2] = fwBaseB[i];
-        fwColorArr[i * 4 + 3] = life01 * life01 * 0.78;
+      const bucketIdx = fwBucket[i];
+      const slotIdx = fwBucketCounts[bucketIdx];
+      if (slotIdx >= FW_BUCKET_CAPACITY) continue;
+
+      let widthScale: number;
+      let lenScale: number;
+      if (fwIsHead[i] === 1) {
+        widthScale = fwBaseWidth[i] * (0.7 + 0.3 * life01);
+        lenScale = fwBaseLength[i] * (0.7 + 0.3 * life01);
       } else {
         const twinkle =
-          life01 < 0.45 ? 0.58 + 0.42 * Math.sin(oceanTimeSec * 28 + i * 3.7) : 1.0;
-        const sizeFade = 0.45 + 0.55 * life01;
-        fwSizeArr[i * 2] = fwBaseWidth[i] * sizeFade;
-        fwSizeArr[i * 2 + 1] = fwBaseLength[i] * (0.4 + 0.6 * life01);
-        fwColorArr[i * 4] = fwBaseR[i];
-        fwColorArr[i * 4 + 1] = fwBaseG[i];
-        fwColorArr[i * 4 + 2] = fwBaseB[i];
-        fwColorArr[i * 4 + 3] = Math.pow(life01, 0.68) * twinkle;
+          life01 < 0.45 ? 0.56 + 0.44 * Math.sin(oceanTimeSec * 28 + i * 3.7) : 1.0;
+        const fade = life01 < 0.35 ? (life01 / 0.35) : 1.0;
+        widthScale = fwBaseWidth[i] * (0.55 + 0.45 * life01) * fade * twinkle;
+        lenScale = fwBaseLength[i] * (0.45 + 0.55 * life01) * fade * twinkle;
+      }
+
+      if (widthScale <= 0.03) continue;
+
+      _dummy.position.set(fwX[i], fwY[i], fwZ[i]);
+      const speedSq =
+        fwVx[i] * fwVx[i] + fwVy[i] * fwVy[i] + fwVz[i] * fwVz[i];
+      if (speedSq > 0.04) {
+        const invLen = 1 / Math.sqrt(speedSq);
+        _velDirScratch.set(
+          fwVx[i] * invLen,
+          fwVy[i] * invLen,
+          fwVz[i] * invLen,
+        );
+        _quatScratch.setFromUnitVectors(_upVec, _velDirScratch);
+        _dummy.quaternion.copy(_quatScratch);
+      } else {
+        _dummy.quaternion.identity();
+      }
+      _dummy.scale.set(widthScale, lenScale, widthScale);
+      _dummy.updateMatrix();
+      fwBucketMeshes[bucketIdx].setMatrixAt(slotIdx, _dummy.matrix);
+      fwBucketCounts[bucketIdx] = slotIdx + 1;
+    }
+    for (let b = 0; b < FW_BUCKET_COUNT; b += 1) {
+      const cnt = fwBucketCounts[b];
+      fwBucketMeshes[b].count = cnt;
+      fwBucketMeshes[b].visible = cnt > 0;
+      if (cnt > 0) {
+        fwBucketMeshes[b].instanceMatrix.needsUpdate = true;
       }
     }
-    fwMesh.visible = anyFirework;
-    if (anyFirework) {
-      fwCenterAttr.needsUpdate = true;
-      fwColorAttr.needsUpdate = true;
-      fwSizeAttr.needsUpdate = true;
-      fwVelAttr.needsUpdate = true;
+
+    // 破裂中心 Sprite ブルームハロー更新
+    for (let i = 0; i < FW_HALO_POOL_SIZE; i += 1) {
+      const h = fwHalos[i];
+      if (h.age >= h.life) continue;
+      h.age += safeDt;
+      if (h.age >= h.life) {
+        h.mat.opacity = 0;
+        h.sprite.visible = false;
+        continue;
+      }
+      const t = h.age / h.life;
+      const easeOut = 1 - (1 - t) * (1 - t);
+      const sc = h.startScale + (h.endScale - h.startScale) * easeOut;
+      h.sprite.scale.set(sc, sc, 1);
+      h.mat.opacity = 0.92 * (1 - t) * (1 - t);
     }
 
     if (flashIntensity > 0.005) {
