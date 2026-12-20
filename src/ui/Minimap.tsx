@@ -16,6 +16,14 @@ import {
   TAKESHIBA_PIER_RECT,
   TAKESHIBA_STATION_PLAZA_RECT,
 } from '../world/takeshibaBaysideConfig';
+import {
+  ISLAND_BUILDING_COLLIDERS,
+  ISLAND_DOCKED_SHIP_POSE,
+  ISLAND_LIGHTHOUSE_POS,
+  ISLAND_OUTLINE_POLYGON,
+  ISLAND_PIER_RECT,
+  ISLAND_TRAIL_POLYLINES,
+} from '../world/islandAreaConfig';
 import type { WorldAreaId } from '../gameplay';
 import type { MapDestinationPin } from '../world/mapPoiRegistry';
 
@@ -319,7 +327,136 @@ export function Minimap({
         ctx.restore();
       };
 
-      if (snapshot.activeArea === 'takeshiba') {
+      if (snapshot.activeArea === 'island') {
+        // PHASE 6-ISLAND1a: しおかぜじま専用ミニマップ
+        ctx.fillStyle = '#0c4f73';
+        ctx.fillRect(0, 0, MINIMAP_SIZE_PX, MINIMAP_SIZE_PX);
+
+        // 浅瀬グロウ
+        ctx.save();
+        ctx.beginPath();
+        for (let i = 0; i < ISLAND_OUTLINE_POLYGON.length; i += 1) {
+          const p = ISLAND_OUTLINE_POLYGON[i];
+          const sx = toX(p.x * 1.12);
+          const sy = toY(p.z * 1.12);
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(20, 184, 166, 0.34)';
+        ctx.fill();
+
+        // 島本体（白砂）
+        ctx.beginPath();
+        for (let i = 0; i < ISLAND_OUTLINE_POLYGON.length; i += 1) {
+          const p = ISLAND_OUTLINE_POLYGON[i];
+          const sx = toX(p.x);
+          const sy = toY(p.z);
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.closePath();
+        ctx.fillStyle = '#e7dcc3';
+        ctx.fill();
+        ctx.strokeStyle = '#67e8f9';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        // 緑地・森
+        ctx.beginPath();
+        for (let i = 0; i < ISLAND_OUTLINE_POLYGON.length; i += 1) {
+          const p = ISLAND_OUTLINE_POLYGON[i];
+          const sx = toX(p.x * 0.78);
+          const sy = toY(p.z * 0.72 - 4);
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        }
+        ctx.closePath();
+        ctx.fillStyle = '#2d7a47';
+        ctx.fill();
+        ctx.restore();
+
+        // 散策路
+        ctx.save();
+        ctx.strokeStyle = '#d6c5a3';
+        ctx.lineWidth = Math.max(1.5, 1.8 * scale);
+        ctx.lineCap = 'round';
+        for (let p = 0; p < ISLAND_TRAIL_POLYLINES.length; p += 1) {
+          const line = ISLAND_TRAIL_POLYLINES[p];
+          ctx.beginPath();
+          for (let i = 0; i < line.length; i += 1) {
+            const pt = line[i];
+            if (i === 0) ctx.moveTo(toX(pt.x), toY(pt.z));
+            else ctx.lineTo(toX(pt.x), toY(pt.z));
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 桟橋＆停泊中の海賊船
+        ctx.fillStyle = '#9a6b44';
+        ctx.fillRect(
+          toX(ISLAND_PIER_RECT.minX),
+          toY(ISLAND_PIER_RECT.minZ),
+          (ISLAND_PIER_RECT.maxX - ISLAND_PIER_RECT.minX) * scale,
+          (ISLAND_PIER_RECT.maxZ - ISLAND_PIER_RECT.minZ) * scale,
+        );
+        ctx.save();
+        ctx.translate(toX(ISLAND_DOCKED_SHIP_POSE.x), toY(ISLAND_DOCKED_SHIP_POSE.z));
+        ctx.rotate(-ISLAND_DOCKED_SHIP_POSE.yaw);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(
+          (-ISLAND_DOCKED_SHIP_POSE.beam * 0.5) * scale,
+          (-ISLAND_DOCKED_SHIP_POSE.length * 0.5) * scale,
+          ISLAND_DOCKED_SHIP_POSE.beam * scale,
+          ISLAND_DOCKED_SHIP_POSE.length * scale,
+        );
+        ctx.restore();
+
+        // 施設
+        for (let i = 0; i < ISLAND_BUILDING_COLLIDERS.length; i += 1) {
+          const b = ISLAND_BUILDING_COLLIDERS[i];
+          ctx.fillStyle =
+            b.kind === 'lighthouse'
+              ? '#dc2626'
+              : b.kind === 'info_center'
+                ? '#0284c7'
+                : '#78350f';
+          ctx.fillRect(
+            toX(b.minX),
+            toY(b.minZ),
+            (b.maxX - b.minX) * scale,
+            (b.maxZ - b.minZ) * scale,
+          );
+        }
+
+        // ミニバッジ（船・灯・宝）
+        const islandBadges: ReadonlyArray<{ x: number; z: number; ch: string; bg: string }> = [
+          { x: -34, z: 48, ch: '船', bg: '#0d9488' },
+          { x: ISLAND_LIGHTHOUSE_POS.x, z: ISLAND_LIGHTHOUSE_POS.z, ch: '灯', bg: '#dc2626' },
+          { x: 44.5, z: 2.0, ch: '宝', bg: '#b45309' },
+        ];
+        for (let i = 0; i < islandBadges.length; i += 1) {
+          const mb = islandBadges[i];
+          const mx = toX(mb.x);
+          const my = toY(mb.z);
+          if (Math.hypot(mx - cx, my - cy) > MINIMAP_HALF_PX - 9) continue;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(mx, my, 5.6, 0, Math.PI * 2);
+          ctx.fillStyle = mb.bg;
+          ctx.fill();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.0;
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 7.5px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(mb.ch, mx, my + 0.5);
+          ctx.restore();
+        }
+      } else if (snapshot.activeArea === 'takeshiba') {
         // PHASE 6-BAYSIDE1: 竹芝ベイサイド専用ミニマップ（東京湾・ウッドデッキ・桟橋・遊覧船・観覧車・水族館・飲食店・お土産・竹芝駅）
         ctx.fillStyle = '#0c3b66';
         ctx.fillRect(0, 0, MINIMAP_SIZE_PX, MINIMAP_SIZE_PX);

@@ -11,8 +11,13 @@ import {
   TAKESHIBA_WORLD_BOUNDS,
   type TakeshibaFacilityKind,
 } from './takeshibaBaysideConfig';
+import {
+  ISLAND_BUILDING_COLLIDERS,
+  ISLAND_WORLD_BOUNDS,
+  type IslandFacilityKind,
+} from './islandAreaConfig';
 
-export type MapAreaId = 'city' | 'takeshiba';
+export type MapAreaId = 'city' | 'takeshiba' | 'island';
 
 export type MapPoiCategory =
   | 'home'
@@ -76,7 +81,8 @@ export interface MapStaticRect {
     | 'residential'
     | 'hero'
     | 'bg'
-    | TakeshibaFacilityKind;
+    | TakeshibaFacilityKind
+    | IslandFacilityKind;
 }
 
 export interface MapStationStaticRect {
@@ -109,8 +115,8 @@ export interface MapAreaDefinition {
   /** 最小・最大ズーム (px/m) */
   readonly minPxPerMeter: number;
   readonly maxPxPerMeter: number;
-  /** 駅舎フットプリント＆入口座標（GLB 未ロード時も表示可能） */
-  readonly stationRect: MapStationStaticRect;
+  /** 駅舎フットプリント＆入口座標（駅のない島エリアでは null） */
+  readonly stationRect: MapStationStaticRect | null;
   /** 鉄道路線（2D 線路表現） */
   readonly railSegments: readonly MapRailSegment[];
   /** 公園・緑地矩形 */
@@ -308,6 +314,29 @@ export const MAP_AREA_DEFINITIONS: Readonly<Record<MapAreaId, MapAreaDefinition>
     landBaseRect: TAKESHIBA_LAND_RECT,
     staticBuildings: TAKESHIBA_STATIC_BUILDINGS,
     stationPoiId: 'takeshiba_station',
+  },
+  island: {
+    id: 'island',
+    label: 'しおかぜじま',
+    subtitle: 'しろい すなはま・しおかぜ とうだい・かいぞく の いりえ',
+    bounds: {
+      minX: -76,
+      maxX: 98,
+      minZ: -68,
+      maxZ: 78,
+    },
+    playableBounds: ISLAND_WORLD_BOUNDS,
+    focusPxPerMeter: 3.1,
+    minPxPerMeter: 1.25,
+    maxPxPerMeter: 8.5,
+    stationRect: null,
+    railSegments: [],
+    parkRects: [],
+    plazaRects: [],
+    waterCutoutRects: [],
+    landBaseRect: null,
+    staticBuildings: ISLAND_BUILDING_COLLIDERS,
+    stationPoiId: 'island_pier',
   },
 };
 
@@ -543,6 +572,70 @@ export const MAP_POIS: readonly MapPoiEntry[] = [
     label: 'ベイサイド ウッドデッキ',
     shortNote: 'とうきょうわん と カモメ を ながめる うみべ の さんぽみち',
     priority: 2,
+  },
+
+  // =========================================================================
+  // しおかぜじま（island — PHASE 6-ISLAND1a 潮風島）
+  // =========================================================================
+  {
+    id: 'island_pier',
+    area: 'island',
+    x: -34.0,
+    z: 48.0,
+    category: 'waterfront',
+    label: 'しまの さんばし（ふなつきば）',
+    shortNote: 'たけしば からの ふね が つく きづくり の さんばし',
+    priority: 1,
+  },
+  {
+    id: 'island_info',
+    area: 'island',
+    x: -18.5,
+    z: 31.8,
+    category: 'shop',
+    label: 'しまの あんないじょ',
+    shortNote: 'たけしば ゆき の ふねのきっぷ が かえる ガラスの あんないじょ',
+    priority: 1,
+  },
+  {
+    id: 'island_beach',
+    area: 'island',
+    x: 4.0,
+    z: 33.5,
+    category: 'waterfront',
+    label: 'しろい すなはま ビーチ',
+    shortNote: 'パラソル と ビーチチェア が ならぶ なんごく リゾート',
+    priority: 1,
+  },
+  {
+    id: 'island_forest_path',
+    area: 'island',
+    x: -1.5,
+    z: 2.0,
+    category: 'park',
+    label: 'ヤシの もりの こみち',
+    shortNote: 'ヤシのき と こうようじゅ に かこまれた さんさくろ',
+    priority: 2,
+  },
+  {
+    id: 'island_lighthouse',
+    area: 'island',
+    x: 0.0,
+    z: -36.0,
+    category: 'landmark',
+    label: 'しおかぜ とうだい＆てんぼう台',
+    shortNote: 'たかだい から ふじさん と とうだい の ひかり が みえるよ',
+    priority: 1,
+  },
+  {
+    id: 'island_pirate_cove',
+    area: 'island',
+    x: 43.0,
+    z: 2.0,
+    category: 'landmark',
+    label: 'かいぞく の いりえ',
+    shortNote: 'おおきな いわ の おく に ひみつ の たからばこ と おきあいの サメ',
+    priority: 1,
   },
 ];
 

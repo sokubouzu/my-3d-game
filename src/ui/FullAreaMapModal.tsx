@@ -37,6 +37,15 @@ import {
   TAKESHIBA_PIER_RECT,
 } from '../world/takeshibaBaysideConfig';
 import {
+  ISLAND_BUILDING_COLLIDERS,
+  ISLAND_DOCKED_SHIP_POSE,
+  ISLAND_LIGHTHOUSE_POS,
+  ISLAND_OUTLINE_POLYGON,
+  ISLAND_PIER_RECT,
+  ISLAND_SHARK_ORBIT,
+  ISLAND_TRAIL_POLYLINES,
+} from '../world/islandAreaConfig';
+import {
   createEmptyMinimapSnapshot,
   type MinimapSnapshot,
 } from './Minimap';
@@ -806,7 +815,12 @@ function FullAreaMapModalContent({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       // 1. 背景
-      ctx.fillStyle = area === 'takeshiba' ? '#0a2540' : '#08101e';
+      ctx.fillStyle =
+        area === 'takeshiba'
+          ? '#0a2540'
+          : area === 'island'
+            ? '#0a4a6e'
+            : '#08101e';
       ctx.fillRect(0, 0, cw, ch);
 
       // さりげない背景グリッド（方向感と距離感を補助）
@@ -820,7 +834,7 @@ function FullAreaMapModalContent({
         gridStepMeters;
       const maxGridZ = v.centerZ + ch / (2 * scale);
       ctx.strokeStyle =
-        area === 'takeshiba'
+        area === 'takeshiba' || area === 'island'
           ? 'rgba(125, 211, 252, 0.08)'
           : 'rgba(148, 163, 184, 0.07)';
       ctx.lineWidth = 1;
@@ -837,7 +851,172 @@ function FullAreaMapModalContent({
       }
       ctx.stroke();
 
-      if (area === 'takeshiba') {
+      if (area === 'island') {
+        // =================================================================
+        // PHASE 6-ISLAND1a: しおかぜじま 2D 全体描画
+        // =================================================================
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.2)';
+        ctx.lineWidth = 1.2;
+        for (let wz = -60; wz <= 70; wz += 18) {
+          ctx.beginPath();
+          ctx.moveTo(toX(-74), toY(wz));
+          ctx.quadraticCurveTo(toX(10), toY(wz - 4), toX(94), toY(wz));
+          ctx.stroke();
+        }
+
+        // 浅瀬のターコイズグロウ
+        ctx.save();
+        ctx.beginPath();
+        for (let i = 0; i < ISLAND_OUTLINE_POLYGON.length; i += 1) {
+          const p = ISLAND_OUTLINE_POLYGON[i];
+          const rx = toX(p.x * 1.13);
+          const ry = toY(p.z * 1.13);
+          if (i === 0) ctx.moveTo(rx, ry);
+          else ctx.lineTo(rx, ry);
+        }
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(20, 184, 166, 0.34)';
+        ctx.fill();
+        ctx.restore();
+
+        // 島の陸地（白砂外縁）
+        ctx.save();
+        ctx.beginPath();
+        for (let i = 0; i < ISLAND_OUTLINE_POLYGON.length; i += 1) {
+          const p = ISLAND_OUTLINE_POLYGON[i];
+          if (i === 0) ctx.moveTo(toX(p.x), toY(p.z));
+          else ctx.lineTo(toX(p.x), toY(p.z));
+        }
+        ctx.closePath();
+        ctx.fillStyle = '#e7dcc3';
+        ctx.fill();
+        ctx.strokeStyle = '#67e8f9';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        // 中央の緑地＆ヤシの森
+        ctx.beginPath();
+        for (let i = 0; i < ISLAND_OUTLINE_POLYGON.length; i += 1) {
+          const p = ISLAND_OUTLINE_POLYGON[i];
+          const mx = toX(p.x * 0.78);
+          const my = toY(p.z * 0.72 - 4);
+          if (i === 0) ctx.moveTo(mx, my);
+          else ctx.lineTo(mx, my);
+        }
+        ctx.closePath();
+        ctx.fillStyle = '#2d7a47';
+        ctx.fill();
+        ctx.restore();
+
+        // 散策路ポリライン
+        ctx.save();
+        ctx.strokeStyle = '#d6c5a3';
+        ctx.lineWidth = Math.max(2.2, 2.2 * scale);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        for (let p = 0; p < ISLAND_TRAIL_POLYLINES.length; p += 1) {
+          const line = ISLAND_TRAIL_POLYLINES[p];
+          ctx.beginPath();
+          for (let i = 0; i < line.length; i += 1) {
+            const pt = line[i];
+            if (i === 0) ctx.moveTo(toX(pt.x), toY(pt.z));
+            else ctx.lineTo(toX(pt.x), toY(pt.z));
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        // 木製桟橋＆係留海賊船
+        ctx.fillStyle = '#9a6b44';
+        ctx.fillRect(
+          toX(ISLAND_PIER_RECT.minX),
+          toY(ISLAND_PIER_RECT.minZ),
+          (ISLAND_PIER_RECT.maxX - ISLAND_PIER_RECT.minX) * scale,
+          (ISLAND_PIER_RECT.maxZ - ISLAND_PIER_RECT.minZ) * scale,
+        );
+        ctx.strokeStyle = '#7dd3fc';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(
+          toX(ISLAND_PIER_RECT.minX),
+          toY(ISLAND_PIER_RECT.minZ),
+          (ISLAND_PIER_RECT.maxX - ISLAND_PIER_RECT.minX) * scale,
+          (ISLAND_PIER_RECT.maxZ - ISLAND_PIER_RECT.minZ) * scale,
+        );
+        ctx.save();
+        ctx.translate(toX(ISLAND_DOCKED_SHIP_POSE.x), toY(ISLAND_DOCKED_SHIP_POSE.z));
+        ctx.rotate(-ISLAND_DOCKED_SHIP_POSE.yaw);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(
+          (-ISLAND_DOCKED_SHIP_POSE.beam * 0.5) * scale,
+          (-ISLAND_DOCKED_SHIP_POSE.length * 0.5) * scale,
+          ISLAND_DOCKED_SHIP_POSE.beam * scale,
+          ISLAND_DOCKED_SHIP_POSE.length * scale,
+        );
+        ctx.restore();
+
+        // 施設シルエット
+        for (let i = 0; i < ISLAND_BUILDING_COLLIDERS.length; i += 1) {
+          const b = ISLAND_BUILDING_COLLIDERS[i];
+          ctx.fillStyle =
+            b.kind === 'lighthouse'
+              ? '#dc2626'
+              : b.kind === 'info_center'
+                ? '#0284c7'
+                : b.kind === 'cove'
+                  ? '#78350f'
+                  : '#92400e';
+          ctx.fillRect(
+            toX(b.minX),
+            toY(b.minZ),
+            (b.maxX - b.minX) * scale,
+            (b.maxZ - b.minZ) * scale,
+          );
+          ctx.strokeStyle = '#fef3c7';
+          ctx.lineWidth = 1.1;
+          ctx.strokeRect(
+            toX(b.minX),
+            toY(b.minZ),
+            (b.maxX - b.minX) * scale,
+            (b.maxZ - b.minZ) * scale,
+          );
+        }
+
+        // 灯台ハイライト
+        ctx.beginPath();
+        ctx.arc(
+          toX(ISLAND_LIGHTHOUSE_POS.x),
+          toY(ISLAND_LIGHTHOUSE_POS.z),
+          Math.max(4, 3.6 * scale),
+          0,
+          Math.PI * 2,
+        );
+        ctx.fillStyle = '#fef08a';
+        ctx.fill();
+
+        // サメ回遊ルート（点線楕円）
+        ctx.save();
+        ctx.setLineDash([4, 5]);
+        ctx.strokeStyle = 'rgba(248, 250, 252, 0.45)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.ellipse(
+          toX(ISLAND_SHARK_ORBIT.centerX),
+          toY(ISLAND_SHARK_ORBIT.centerZ),
+          ISLAND_SHARK_ORBIT.radiusX * scale,
+          ISLAND_SHARK_ORBIT.radiusZ * scale,
+          0,
+          0,
+          Math.PI * 2,
+        );
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.fillStyle = 'rgba(186, 230, 253, 0.9)';
+        ctx.font = 'bold 12px "Hiragino Sans", "Noto Sans JP", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('🌊 しおかぜ の うみ', toX(10), toY(64));
+        ctx.fillText('🦈 サメ', toX(ISLAND_SHARK_ORBIT.centerX), toY(ISLAND_SHARK_ORBIT.centerZ));
+      } else if (area === 'takeshiba') {
         // =================================================================
         // PHASE 6-BAYSIDE1: たけしばベイサイドエリア 2D 全体描画
         // =================================================================
@@ -1048,21 +1227,23 @@ function FullAreaMapModalContent({
 
         // 竹芝駅舎フットプリント
         const st = snapshot.takeshibaStationRect ?? def.stationRect;
-        ctx.fillStyle = 'rgba(14, 165, 233, 0.34)';
-        ctx.fillRect(
-          toX(st.minX),
-          toY(st.minZ),
-          (st.maxX - st.minX) * scale,
-          (st.maxZ - st.minZ) * scale,
-        );
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 1.6;
-        ctx.strokeRect(
-          toX(st.minX),
-          toY(st.minZ),
-          (st.maxX - st.minX) * scale,
-          (st.maxZ - st.minZ) * scale,
-        );
+        if (st) {
+          ctx.fillStyle = 'rgba(14, 165, 233, 0.34)';
+          ctx.fillRect(
+            toX(st.minX),
+            toY(st.minZ),
+            (st.maxX - st.minX) * scale,
+            (st.maxZ - st.minZ) * scale,
+          );
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 1.6;
+          ctx.strokeRect(
+            toX(st.minX),
+            toY(st.minZ),
+            (st.maxX - st.minX) * scale,
+            (st.maxZ - st.minZ) * scale,
+          );
+        }
       } else {
         // =================================================================
         // もとのまち（city）2D 全体描画
@@ -1307,21 +1488,23 @@ function FullAreaMapModalContent({
           drawRailLine(ctx, toX(rs.x1), toY(rs.z1), toX(rs.x2), toY(rs.z2), scale);
         }
         const citySt = snapshot.cityStationRect ?? def.stationRect;
-        ctx.fillStyle = 'rgba(14, 165, 233, 0.36)';
-        ctx.fillRect(
-          toX(citySt.minX),
-          toY(citySt.minZ),
-          (citySt.maxX - citySt.minX) * scale,
-          (citySt.maxZ - citySt.minZ) * scale,
-        );
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 1.6;
-        ctx.strokeRect(
-          toX(citySt.minX),
-          toY(citySt.minZ),
-          (citySt.maxX - citySt.minX) * scale,
-          (citySt.maxZ - citySt.minZ) * scale,
-        );
+        if (citySt) {
+          ctx.fillStyle = 'rgba(14, 165, 233, 0.36)';
+          ctx.fillRect(
+            toX(citySt.minX),
+            toY(citySt.minZ),
+            (citySt.maxX - citySt.minX) * scale,
+            (citySt.maxZ - citySt.minZ) * scale,
+          );
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 1.6;
+          ctx.strokeRect(
+            toX(citySt.minX),
+            toY(citySt.minZ),
+            (citySt.maxX - citySt.minX) * scale,
+            (citySt.maxZ - citySt.minZ) * scale,
+          );
+        }
 
         // エリア外周枠線
         ctx.strokeStyle = 'rgba(148, 163, 184, 0.36)';
@@ -1767,6 +1950,20 @@ function FullAreaMapModalContent({
                 <span className="full-map-here-badge">いまここ</span>
               )}
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewingArea === 'island'}
+              className={`full-map-area-tab${
+                viewingArea === 'island' ? ' is-active' : ''
+              }`}
+              onClick={() => handleSelectAreaTab('island')}
+            >
+              <span>🏝️ しおかぜじま</span>
+              {currentArea === 'island' && (
+                <span className="full-map-here-badge">いまここ</span>
+              )}
+            </button>
           </div>
 
           <button
@@ -1864,7 +2061,9 @@ function FullAreaMapModalContent({
                         </span>
                       ) : (
                         <span className="full-map-cross-area-note">
-                          🚃 べつの エリアだよ！ えき から でんしゃ に のろう！
+                          {selection.area === 'island'
+                            ? '⛵ たけしば の ふなつきば から ふねで いこう！'
+                            : '🚃 べつの エリアだよ！ えき や ふなつきば から いこう！'}
                         </span>
                       )}
                     </div>

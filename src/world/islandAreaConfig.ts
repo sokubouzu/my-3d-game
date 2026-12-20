@@ -1,0 +1,695 @@
+/**
+ * PHASE 6-ISLAND1a: しおかぜじま（潮風島）の単一ソース配置・地形・コライダー・航路・NPC 定数。
+ * - Three.js や他モジュールに一切依存しない純粋 TypeScript リーフモジュール（循環参照・TDZ 完全ゼロ）。
+ * - 3D 地形・桟橋・案内所・灯台・GLB 資産・当たり判定 OBB・NPC・ミニマップ・全体マップのすべてが
+ *   このファイルの座標定義を参照するため、見た目・接地・当たり判定・マップ表示が完全一致する。
+ */
+
+export const ISLAND_ROOT_NAME = 'ShiokazeIslandRoot';
+
+/**
+ * 数値で厳格担保する海面・波頂点・歩行面の安全クリアランス定数 (m)。
+ * - 海面基準 Y = -1.25m
+ * - 最大波頂点振幅（沖合）= +0.22m（最悪波頂点 Y = -1.03m、岸辺・桟橋近傍は 0.30x 減衰で <= -1.184m）
+ * - 木製桟橋上面 Y = 0.55m / 下面 Y = 0.27m（最悪波頂点とのクリアランス >= 1.30m）
+ * - 白砂ビーチ歩行限界 Y >= 0.20m（最悪波頂点とのクリアランス >= 1.23m）
+ */
+export const ISLAND_WATER_Y = -1.25;
+export const ISLAND_OCEAN_MAX_WAVE_AMPLITUDE_M = 0.22;
+export const ISLAND_PIER_Y = 0.55;
+export const ISLAND_PIER_UNDERSIDE_Y = ISLAND_PIER_Y - 0.28; // +0.27m
+export const ISLAND_MIN_WALKABLE_SAND_Y = 0.2;
+
+/** 往復航路運賃・ショート航海秒数 */
+export const ISLAND_FERRY_FARE_YEN = 300;
+export const ISLAND_VOYAGE_DURATION_SEC = 16.5;
+
+export interface IslandRect2D {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+export interface IslandPoint2D {
+  readonly x: number;
+  readonly z: number;
+}
+
+export interface IslandPointPose {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly yaw: number;
+}
+
+export const ISLAND_WORLD_BOUNDS: IslandRect2D = {
+  minX: -66.0,
+  maxX: 66.0,
+  minZ: -64.0,
+  maxZ: 62.0,
+};
+
+/** 島南西の木造桟橋（竹芝から着岸・乗船・帰還する拠点） */
+export const ISLAND_PIER_RECT: IslandRect2D = {
+  minX: -40.0,
+  maxX: -28.0,
+  minZ: 34.0,
+  maxZ: 56.0,
+};
+
+/** しまの案内所（南西：桟橋を上がった正面東寄り） */
+export const ISLAND_INFO_CENTER_RECT: IslandRect2D = {
+  minX: -23.0,
+  maxX: -14.0,
+  minZ: 24.5,
+  maxZ: 31.0,
+};
+
+/** 北側高台「しおかぜ灯台」中心座標 */
+export const ISLAND_LIGHTHOUSE_POS: IslandPoint2D = {
+  x: 0.0,
+  z: -43.0,
+};
+
+/** 北側高台 絶景展望デッキ（灯台の手前・南側） */
+export const ISLAND_DECK_RECT: IslandRect2D = {
+  minX: -7.5,
+  maxX: 7.5,
+  minZ: -35.5,
+  maxZ: -27.5,
+};
+
+/** 案内所窓口インタラクト（たけしば ゆき きっぷ購入＆無料帰還救済） */
+export const ISLAND_TICKET_DESK_SPEC = {
+  x: -18.5,
+  y: 1.15,
+  z: 32.3,
+  interactRange: 4.6,
+} as const;
+
+/** 桟橋先端の乗船口＆上陸安全スポーン地点 */
+export const ISLAND_BOARDING_SPEC = {
+  interactX: -34.0,
+  interactY: ISLAND_PIER_Y,
+  interactZ: 53.0,
+  interactRange: 5.5,
+  disembarkX: -34.0,
+  disembarkY: ISLAND_PIER_Y,
+  disembarkZ: 47.0,
+  disembarkYaw: Math.PI,
+} as const;
+
+export const ISLAND_ARRIVAL_SPAWN_POSE: IslandPointPose = {
+  x: ISLAND_BOARDING_SPEC.disembarkX,
+  y: ISLAND_BOARDING_SPEC.disembarkY,
+  z: ISLAND_BOARDING_SPEC.disembarkZ,
+  yaw: ISLAND_BOARDING_SPEC.disembarkYaw,
+};
+
+/** 桟橋横に着岸待機する海賊船（pirate_ship.glb）の停泊基準 */
+export const ISLAND_DOCKED_SHIP_POSE = {
+  x: -34.0,
+  z: 62.5,
+  yaw: Math.PI * 0.5,
+  length: 20.5,
+  beam: 6.6,
+} as const;
+
+/**
+ * 角度 theta（atan2(z, x)）における島の歩行可能海岸線半径 (m) を返す。
+ * 約 50m〜58m の有機的な島シルエット（南の穏やかな白砂ビーチ湾・東の海賊の入り江・北の灯台岬）。
+ */
+export function getIslandShoreRadiusAtAngle(theta: number): number {
+  const base = 51.0;
+  const northHeadland = 5.5 * Math.cos(theta + Math.PI * 0.5);
+  const organicLobe =
+    3.6 * Math.cos(theta * 2.0 - 0.35) +
+    2.4 * Math.sin(theta * 3.0 + 0.85) -
+    1.6 * Math.cos(theta * 5.0 + 0.4);
+  // 南のビーチ湾（theta ≈ +PI/2）を少し内側に穏やかに湾入させる
+  const southDiff = Math.atan2(
+    Math.sin(theta - Math.PI * 0.5),
+    Math.cos(theta - Math.PI * 0.5),
+  );
+  const southBay = -5.2 * Math.exp(-(southDiff * southDiff) / 0.28);
+  // 東側の海賊の入り江（theta ≈ 0.04）を軽く湾入させて巨岩・宝箱を映えさせる
+  const eastDiff = Math.atan2(Math.sin(theta - 0.06), Math.cos(theta - 0.06));
+  const eastCove = -3.8 * Math.exp(-(eastDiff * eastDiff) / 0.14);
+  // 南西の桟橋入江（theta ≈ 2.27 rad）をややフラットに引き込んで桟橋と自然接続
+  const swDiff = Math.atan2(Math.sin(theta - 2.3), Math.cos(theta - 2.3));
+  const swPierCut = -4.5 * Math.exp(-(swDiff * swDiff) / 0.12);
+
+  return Math.max(
+    41.5,
+    Math.min(58.5, base + northHeadland + organicLobe + southBay + eastCove + swPierCut),
+  );
+}
+
+/**
+ * 座標 (x, z) から島の歩行可能海岸線までの符号付き距離 (m)。
+ * 負 = 陸側、0 = 砂浜歩行境界線、正 = 海側。
+ */
+export function getIslandShoreSignedDist(x: number, z: number): number {
+  const r = Math.hypot(x, z);
+  const theta = Math.atan2(z, x);
+  return r - getIslandShoreRadiusAtAngle(theta);
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  if (edge0 === edge1) return x < edge0 ? 0 : 1;
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * しおかぜじま全体の解析的ハイトフィールド (m)。
+ * 3D 地形メッシュ・CollisionWorld 接地・OBB・NPC・GLB 配置のすべてがこの関数を単一ソースとして使用する。
+ */
+export function sampleIslandGroundY(x: number, z: number): number {
+  // 1) 南西の木造桟橋エリア（完全平坦 Y = 0.55m）
+  if (
+    x >= ISLAND_PIER_RECT.minX &&
+    x <= ISLAND_PIER_RECT.maxX &&
+    z >= ISLAND_PIER_RECT.minZ &&
+    z <= ISLAND_PIER_RECT.maxZ
+  ) {
+    return ISLAND_PIER_Y;
+  }
+
+  const shoreSigned = getIslandShoreSignedDist(x, z);
+
+  // 2) 基本の島の高さ（中心から海岸線へなだらかに低下、海岸線外は海底 -2.8m へ沈降）
+  let h = 1.65;
+
+  // 中央の森の穏やかな起伏
+  h +=
+    Math.sin(x * 0.085 + 0.4) * Math.cos(z * 0.078 - 0.2) * 0.42 +
+    Math.sin(x * 0.14 - z * 0.12) * 0.16;
+
+  // 南側白砂ビーチ（Z > 16）を海に向けて緩やかな砂浜スロープに整形
+  const beachFactor = smoothstep(14.0, 32.0, z) * (1 - smoothstep(28.0, 44.0, Math.abs(x - 6.0)));
+  h = h * (1 - beachFactor * 0.65) + 0.92 * (beachFactor * 0.65);
+
+  // しまの案内所テラス（平坦 Y = 1.15m で基礎・カウンター・NPC 接地を完全安定化）
+  const infoDistX = Math.max(0, Math.abs(x - -18.5) - 6.5);
+  const infoDistZ = Math.max(0, Math.abs(z - 28.0) - 6.2);
+  const infoDist = Math.hypot(infoDistX, infoDistZ);
+  const infoBlend = 1 - smoothstep(0.0, 4.5, infoDist);
+  h = h * (1 - infoBlend) + 1.15 * infoBlend;
+
+  // 東側「海賊の入り江」の平坦な砂利・岩床（Y ≈ 0.95m .. 1.25m）
+  const coveDist = Math.hypot((x - 39.5) * 0.85, z - 2.0);
+  const coveBlend = 1 - smoothstep(6.0, 14.5, coveDist);
+  h = h * (1 - coveBlend) + 1.05 * coveBlend;
+  // 宝箱の石台まわり
+  const chestDist = Math.hypot(x - 44.5, z - 2.0);
+  const chestBlend = 1 - smoothstep(2.0, 4.2, chestDist);
+  h = h * (1 - chestBlend) + 1.25 * chestBlend;
+
+  // 北側「しおかぜ灯台」高台プラトー（Y = 8.2m、広い円形岬）
+  const hillDist = Math.hypot(x - 0.0, (z + 39.0) * 1.05);
+  const hillPlateau = 1 - smoothstep(12.2, 23.5, hillDist);
+  h = Math.max(h, 1.4 + hillPlateau * 6.8);
+
+  // 展望デッキ＆灯台足元の完全平坦化（Y = 8.2m）
+  const topFlatX = Math.max(0, Math.abs(x) - 8.5);
+  const topFlatZ = Math.max(0, Math.abs(z + 37.5) - 9.5);
+  const topFlatDist = Math.hypot(topFlatX, topFlatZ);
+  const topFlatBlend = 1 - smoothstep(0.0, 4.5, topFlatDist);
+  h = h * (1 - topFlatBlend) + 8.2 * topFlatBlend;
+
+  // 灯台高台へ登る南側アプローチスロープ（X ∈ [-5.2, 5.2], Z ∈ [-28, -6]、勾配 <= 18°）
+  if (z >= -29.0 && z <= -4.0) {
+    const lateral = Math.abs(x);
+    const rampMask = 1 - smoothstep(3.6, 6.2, lateral);
+    if (rampMask > 0.001) {
+      const rampT = smoothstep(-5.5, -27.5, z);
+      const rampY = 1.65 + rampT * (8.2 - 1.65);
+      h = h * (1 - rampMask) + rampY * rampMask;
+    }
+  }
+
+  // 海岸線縁の滑らかな砂浜〜海底スロープ
+  if (shoreSigned > -9.5) {
+    const edgeT = smoothstep(-9.5, 0.0, shoreSigned);
+    // 歩行可能海岸線 (shoreSigned = 0) でも必ず >= ISLAND_MIN_WALKABLE_SAND_Y (0.20m) 以上を担保
+    const nearWaterH = 0.28 + 0.14 * (1 - smoothstep(-2.0, 0.0, shoreSigned));
+    // 高台岬の北岸は急峻な海食崖として残す
+    const cliffProtect = (1 - smoothstep(14.0, 26.0, hillDist)) * 0.6;
+    const blendedEdge = h * (1 - edgeT * (1 - cliffProtect)) + nearWaterH * (edgeT * (1 - cliffProtect));
+    h = blendedEdge;
+  }
+
+  if (shoreSigned > 0.0) {
+    const seaDropT = smoothstep(0.0, 12.0, shoreSigned);
+    const submergedH = Math.min(h, 0.28) * (1 - seaDropT) + -2.85 * seaDropT;
+    h = submergedH;
+  }
+
+  // 桟橋付け根ランプ（Z ∈ [28.5, 34.0], X ∈ [-40.0, -28.0]）：陸地から桟橋 Y = 0.55m へ段差なく接続
+  if (
+    x >= ISLAND_PIER_RECT.minX - 0.5 &&
+    x <= ISLAND_PIER_RECT.maxX + 0.5 &&
+    z >= 27.5 &&
+    z <= ISLAND_PIER_RECT.minZ + 0.5
+  ) {
+    const rampX =
+      1 -
+      smoothstep(
+        5.5,
+        6.6,
+        Math.abs(x - (ISLAND_PIER_RECT.minX + ISLAND_PIER_RECT.maxX) * 0.5),
+      );
+    const rampZ = smoothstep(27.5, ISLAND_PIER_RECT.minZ, z);
+    const mix = rampX * rampZ;
+    h = h * (1 - mix) + ISLAND_PIER_Y * mix;
+  }
+
+  return h;
+}
+
+/**
+ * CPU 側でシェーダーと同一のしおかぜじま波高 (m) をサンプリングする軽量関数（ゼロアロケーション）。
+ */
+export function sampleIslandOceanWaveOffset(
+  worldX: number,
+  worldZ: number,
+  timeSec: number,
+): number {
+  const shoreSigned = getIslandShoreSignedDist(worldX, worldZ);
+  const inPierZone =
+    worldX > ISLAND_PIER_RECT.minX - 5.0 &&
+    worldX < ISLAND_PIER_RECT.maxX + 5.0 &&
+    worldZ > ISLAND_PIER_RECT.minZ - 3.0 &&
+    worldZ < ISLAND_PIER_RECT.maxZ + 6.0;
+  const rawOffshore = inPierZone
+    ? Math.max(0, (worldZ - ISLAND_PIER_RECT.maxZ) / 22.0)
+    : Math.max(0, Math.min(1, shoreSigned / 24.0));
+  const ampScale = 0.25 + 0.75 * rawOffshore;
+
+  const w1 = Math.sin(worldX * 0.044 + worldZ * 0.029 + timeSec * 1.12) * 0.095;
+  const w2 = Math.sin(-worldX * 0.028 + worldZ * 0.058 + timeSec * 1.42) * 0.068;
+  const w3 = Math.cos(worldX * 0.088 - worldZ * 0.074 + timeSec * 1.95) * 0.036;
+  const w4 = Math.sin(worldX * 0.13 + worldZ * 0.105 - timeSec * 2.35) * 0.02;
+  const disp = (w1 + w2 + w3 + w4) * ampScale;
+  return Math.max(
+    -ISLAND_OCEAN_MAX_WAVE_AMPLITUDE_M,
+    Math.min(ISLAND_OCEAN_MAX_WAVE_AMPLITUDE_M, disp),
+  );
+}
+
+export type IslandFacilityKind =
+  | 'pier'
+  | 'info_center'
+  | 'lighthouse'
+  | 'deck'
+  | 'cove'
+  | 'beach';
+
+export interface IslandBuildingRect {
+  readonly id: string;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+  readonly maxY: number;
+  readonly kind: IslandFacilityKind;
+  readonly label: string;
+}
+
+/** 全体マップ・ミニマップ用の主要構造物フットプリント */
+export const ISLAND_BUILDING_COLLIDERS: readonly IslandBuildingRect[] = [
+  {
+    id: 'island_info_center',
+    minX: ISLAND_INFO_CENTER_RECT.minX,
+    maxX: ISLAND_INFO_CENTER_RECT.maxX,
+    minZ: ISLAND_INFO_CENTER_RECT.minZ,
+    maxZ: ISLAND_INFO_CENTER_RECT.maxZ,
+    maxY: 5.5,
+    kind: 'info_center',
+    label: 'しまの あんないじょ',
+  },
+  {
+    id: 'island_lighthouse_tower',
+    minX: -4.4,
+    maxX: 4.4,
+    minZ: -47.4,
+    maxZ: -38.6,
+    maxY: 28.0,
+    kind: 'lighthouse',
+    label: 'しおかぜ とうだい',
+  },
+  {
+    id: 'island_observation_deck',
+    minX: ISLAND_DECK_RECT.minX,
+    maxX: ISLAND_DECK_RECT.maxX,
+    minZ: ISLAND_DECK_RECT.minZ,
+    maxZ: ISLAND_DECK_RECT.maxZ,
+    maxY: 9.6,
+    kind: 'deck',
+    label: 'てんぼう デッキ',
+  },
+  {
+    id: 'island_pirate_cove_arch',
+    minX: 38.0,
+    maxX: 49.5,
+    minZ: -6.5,
+    maxZ: 10.5,
+    maxY: 7.5,
+    kind: 'cove',
+    label: 'かいぞく の いりえ',
+  },
+];
+
+/** 2D マップ用海岸線ポリゴン（28頂点、getIslandShoreRadiusAtAngle と完全同期） */
+export const ISLAND_OUTLINE_POLYGON: readonly IslandPoint2D[] = (() => {
+  const pts: IslandPoint2D[] = [];
+  const count = 28;
+  for (let i = 0; i < count; i += 1) {
+    const theta = (i / count) * Math.PI * 2;
+    const r = getIslandShoreRadiusAtAngle(theta);
+    pts.push({
+      x: Math.round(Math.cos(theta) * r * 10) / 10,
+      z: Math.round(Math.sin(theta) * r * 10) / 10,
+    });
+  }
+  return pts;
+})();
+
+/** 3D 散策路・2D マップで共用する小道ポリライン */
+export const ISLAND_TRAIL_POLYLINES: ReadonlyArray<readonly IslandPoint2D[]> = [
+  // 桟橋 → 案内所 → 白砂ビーチ
+  [
+    { x: -34.0, z: 33.0 },
+    { x: -27.5, z: 32.0 },
+    { x: -18.5, z: 33.2 },
+    { x: -8.0, z: 31.0 },
+    { x: 6.0, z: 27.5 },
+    { x: 20.0, z: 26.5 },
+  ],
+  // 案内所北 → 中央の森 → 灯台スロープ → 展望デッキ
+  [
+    { x: -18.5, z: 23.5 },
+    { x: -11.5, z: 12.0 },
+    { x: -3.0, z: 2.0 },
+    { x: 0.0, z: -7.0 },
+    { x: 0.0, z: -18.0 },
+    { x: 0.0, z: -28.0 },
+  ],
+  // 中央の森 → 東側 海賊の入り江
+  [
+    { x: -3.0, z: 2.0 },
+    { x: 10.0, z: 3.5 },
+    { x: 22.0, z: 2.5 },
+    { x: 34.0, z: 2.0 },
+    { x: 42.0, z: 2.0 },
+  ],
+];
+
+export interface IslandPropPlacement {
+  readonly x: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly scale: number;
+}
+
+/** 南側白砂ビーチ：beach_umbrella.glb（6基） */
+export const ISLAND_UMBRELLA_PLACEMENTS: readonly IslandPropPlacement[] = [
+  { x: -6.5, z: 35.5, yaw: 0.25, scale: 1.0 },
+  { x: 2.5, z: 36.8, yaw: 1.4, scale: 1.05 },
+  { x: 11.5, z: 35.8, yaw: -0.7, scale: 0.96 },
+  { x: 20.5, z: 33.0, yaw: 2.1, scale: 1.04 },
+  { x: -1.5, z: 28.0, yaw: 0.85, scale: 0.98 },
+  { x: 15.0, z: 26.8, yaw: -1.55, scale: 1.0 },
+];
+
+/** 南側白砂ビーチ：beach_chair.glb（8脚） */
+export const ISLAND_CHAIR_PLACEMENTS: readonly IslandPropPlacement[] = [
+  { x: -8.0, z: 36.2, yaw: 0.12, scale: 1.0 },
+  { x: -5.0, z: 36.0, yaw: -0.18, scale: 1.0 },
+  { x: 1.0, z: 37.5, yaw: 0.08, scale: 1.0 },
+  { x: 4.0, z: 37.4, yaw: -0.12, scale: 1.0 },
+  { x: 10.0, z: 36.5, yaw: 0.24, scale: 1.0 },
+  { x: 13.0, z: 36.4, yaw: -0.14, scale: 1.0 },
+  { x: 19.0, z: 33.8, yaw: 0.35, scale: 1.0 },
+  { x: 22.0, z: 33.4, yaw: 0.05, scale: 1.0 },
+];
+
+/** 南側白砂ビーチ：beach_ball.glb（4個） */
+export const ISLAND_BALL_PLACEMENTS: readonly IslandPropPlacement[] = [
+  { x: -2.5, z: 38.0, yaw: 0.4, scale: 1.0 },
+  { x: 7.4, z: 37.2, yaw: 1.9, scale: 0.92 },
+  { x: 16.5, z: 34.5, yaw: -0.8, scale: 1.08 },
+  { x: 8.5, z: 30.8, yaw: 2.5, scale: 0.95 },
+];
+
+export interface IslandRockPlacement {
+  readonly id: string;
+  readonly x: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly pitch?: number;
+  readonly roll?: number;
+  readonly targetWidth: number;
+  readonly embedDepth: number;
+  readonly yOffset?: number;
+  readonly addCollider: boolean;
+  readonly colliderScale?: number;
+}
+
+/**
+ * gray_big_rock.glb（海賊の入り江・洞窟アーチ・灯台崖・海岸磯場 計16基）。
+ * 不採用の beach_cave_-_rerun.glb（159k tris）と park_rocks_wall.glb（689k tris）を
+ * リアル PBR 巨岩の組み合わせで高品質に代替する。
+ */
+export const ISLAND_ROCK_PLACEMENTS: readonly IslandRockPlacement[] = [
+  // 海賊の入り江：北側・東側・南側を囲む巨岩の洞窟風アーチ＆壁
+  { id: 'cove_rock_n1', x: 41.0, z: -7.5, yaw: 0.4, targetWidth: 11.5, embedDepth: 1.6, addCollider: true, colliderScale: 0.62 },
+  { id: 'cove_rock_n2', x: 48.0, z: -4.0, yaw: 1.5, targetWidth: 10.0, embedDepth: 1.5, addCollider: true, colliderScale: 0.62 },
+  { id: 'cove_rock_e1', x: 50.5, z: 2.5, yaw: 2.3, targetWidth: 11.8, embedDepth: 1.6, addCollider: true, colliderScale: 0.6 },
+  { id: 'cove_rock_s1', x: 48.0, z: 9.0, yaw: -0.8, targetWidth: 10.4, embedDepth: 1.4, addCollider: true, colliderScale: 0.6 },
+  { id: 'cove_rock_s2', x: 40.5, z: 11.5, yaw: 0.9, targetWidth: 9.6, embedDepth: 1.4, addCollider: true, colliderScale: 0.62 },
+  // 入り江のアーチ天井岩（頭上を跨いで秘密の洞窟感を演出）
+  { id: 'cove_rock_arch_cap', x: 44.5, z: 2.0, yaw: 0.25, pitch: 0.08, roll: -0.1, targetWidth: 11.2, embedDepth: 0.0, yOffset: 4.5, addCollider: false },
+  // 入り江入口のアクセント巨岩
+  { id: 'cove_rock_gate_n', x: 34.5, z: -5.5, yaw: 1.9, targetWidth: 6.2, embedDepth: 1.1, addCollider: true, colliderScale: 0.58 },
+  { id: 'cove_rock_gate_s', x: 34.0, z: 8.8, yaw: -1.4, targetWidth: 5.8, embedDepth: 1.0, addCollider: true, colliderScale: 0.58 },
+
+  // 北側「しおかぜ灯台」高台の崖擁壁ロック
+  { id: 'cliff_rock_w1', x: -16.5, z: -36.0, yaw: 0.7, targetWidth: 11.5, embedDepth: 2.2, addCollider: true, colliderScale: 0.55 },
+  { id: 'cliff_rock_w2', x: -11.5, z: -48.5, yaw: 2.1, targetWidth: 11.0, embedDepth: 2.0, addCollider: true, colliderScale: 0.55 },
+  { id: 'cliff_rock_n1', x: 0.0, z: -55.0, yaw: -0.5, targetWidth: 12.8, embedDepth: 2.4, addCollider: true, colliderScale: 0.52 },
+  { id: 'cliff_rock_e1', x: 13.5, z: -47.0, yaw: 1.2, targetWidth: 11.5, embedDepth: 2.0, addCollider: true, colliderScale: 0.55 },
+  { id: 'cliff_rock_e2', x: 17.5, z: -35.0, yaw: -1.8, targetWidth: 10.6, embedDepth: 2.1, addCollider: true, colliderScale: 0.55 },
+
+  // 西岸・南東磯場の風景ロック
+  { id: 'shore_rock_w1', x: -46.5, z: 8.0, yaw: 0.4, targetWidth: 9.8, embedDepth: 1.7, addCollider: true, colliderScale: 0.58 },
+  { id: 'shore_rock_w2', x: -41.5, z: -18.5, yaw: 2.6, targetWidth: 10.5, embedDepth: 1.8, addCollider: true, colliderScale: 0.58 },
+  { id: 'shore_rock_se', x: 35.5, z: 27.5, yaw: -0.9, targetWidth: 8.8, embedDepth: 1.5, addCollider: true, colliderScale: 0.58 },
+];
+
+/** 海賊の宝箱（tresure_chest.glb — 東側入り江の奥にシンボリック配置） */
+export const ISLAND_TREASURE_CHEST_PLACEMENT = {
+  x: 44.5,
+  z: 2.0,
+  yaw: -Math.PI * 0.5,
+  targetWidth: 1.35,
+} as const;
+
+/** 沖合を回遊するホオジロザメ（great_white_shark.glb）の軌道 */
+export const ISLAND_SHARK_ORBIT = {
+  centerX: 69.0,
+  centerZ: 18.0,
+  radiusX: 20.0,
+  radiusZ: 31.0,
+  speedRadSec: 0.145,
+  targetLengthMeters: 5.0,
+  submergeOffsetY: -0.18,
+} as const;
+
+/** 遠景の富士山（既存 public/assets/buildings/mount_fuji_volcano_wide_area_model_-_japan.glb 共有） */
+export const ISLAND_MOUNT_FUJI_SPEC = {
+  x: -290.0,
+  z: -420.0,
+  y: ISLAND_WATER_Y - 1.5,
+  yaw: 0.45,
+  targetWidthMeters: 520.0,
+} as const;
+
+export interface IslandTreeSpec {
+  readonly x: number;
+  readonly z: number;
+  readonly kind: 'palm' | 'broadleaf';
+  readonly scale: number;
+  readonly yaw: number;
+}
+
+/** ヤシ（26本）＋多層広葉樹（22本）の自然配置（小道・建物・スロープ・ビーチ中心を開放） */
+export const ISLAND_TREES: readonly IslandTreeSpec[] = [
+  // 南西桟橋・案内所まわりヤシ
+  { x: -34.0, z: 22.0, kind: 'palm', scale: 1.04, yaw: 0.5 },
+  { x: -27.0, z: 18.0, kind: 'palm', scale: 0.96, yaw: 1.7 },
+  { x: -26.5, z: 38.0, kind: 'palm', scale: 1.08, yaw: 2.6 },
+  { x: -12.0, z: 21.0, kind: 'palm', scale: 1.02, yaw: 0.2 },
+  // ビーチ背後のヤシ並木
+  { x: -9.5, z: 24.5, kind: 'palm', scale: 1.1, yaw: -0.7 },
+  { x: 3.0, z: 22.0, kind: 'palm', scale: 0.98, yaw: 1.2 },
+  { x: 12.0, z: 20.5, kind: 'palm', scale: 1.12, yaw: 2.3 },
+  { x: 22.5, z: 21.5, kind: 'palm', scale: 1.04, yaw: -1.4 },
+  { x: 28.5, z: 25.0, kind: 'palm', scale: 0.96, yaw: 0.9 },
+  { x: -13.0, z: 35.5, kind: 'palm', scale: 1.0, yaw: 1.9 },
+  // 中央の森ヤシ
+  { x: -21.0, z: 8.5, kind: 'palm', scale: 1.14, yaw: 0.3 },
+  { x: -12.0, z: -2.0, kind: 'palm', scale: 1.05, yaw: 2.8 },
+  { x: 10.5, z: 11.5, kind: 'palm', scale: 1.08, yaw: -0.5 },
+  { x: 16.5, z: -5.5, kind: 'palm', scale: 1.02, yaw: 1.1 },
+  { x: 26.0, z: -9.5, kind: 'palm', scale: 1.12, yaw: 2.0 },
+  { x: 27.5, z: 14.0, kind: 'palm', scale: 0.95, yaw: -1.9 },
+  // 西岸・北西ヤシ
+  { x: -37.0, z: 6.0, kind: 'palm', scale: 1.1, yaw: 0.7 },
+  { x: -34.5, z: -6.0, kind: 'palm', scale: 1.0, yaw: -1.1 },
+  { x: -26.0, z: -15.0, kind: 'palm', scale: 1.08, yaw: 2.4 },
+  { x: -15.5, z: -19.5, kind: 'palm', scale: 0.96, yaw: 0.1 },
+  // 東・北東ヤシ
+  { x: 14.5, z: -20.0, kind: 'palm', scale: 1.04, yaw: 1.5 },
+  { x: 24.0, z: -21.5, kind: 'palm', scale: 1.08, yaw: -0.4 },
+  { x: 32.0, z: -18.0, kind: 'palm', scale: 0.98, yaw: 2.7 },
+  { x: -38.0, z: 19.0, kind: 'palm', scale: 1.0, yaw: 0.8 },
+  { x: 20.0, z: 13.0, kind: 'palm', scale: 0.94, yaw: -2.2 },
+  { x: -4.5, z: 16.5, kind: 'palm', scale: 1.06, yaw: 1.3 },
+
+  // 中央・外周の常緑広葉樹
+  { x: -28.0, z: 4.0, kind: 'broadleaf', scale: 1.08, yaw: 0.4 },
+  { x: -24.0, z: -4.5, kind: 'broadleaf', scale: 0.96, yaw: 1.8 },
+  { x: -17.5, z: -8.0, kind: 'broadleaf', scale: 1.12, yaw: 2.9 },
+  { x: -11.5, z: -13.0, kind: 'broadleaf', scale: 1.0, yaw: -0.8 },
+  { x: -10.5, z: 5.5, kind: 'broadleaf', scale: 0.94, yaw: 1.1 },
+  { x: -5.5, z: 10.5, kind: 'broadleaf', scale: 1.06, yaw: 2.2 },
+  { x: 7.5, z: -4.0, kind: 'broadleaf', scale: 1.1, yaw: -0.3 },
+  { x: 10.5, z: -12.5, kind: 'broadleaf', scale: 1.02, yaw: 1.6 },
+  { x: 18.5, z: -14.0, kind: 'broadleaf', scale: 1.08, yaw: 2.5 },
+  { x: 22.0, z: 10.5, kind: 'broadleaf', scale: 0.98, yaw: -1.6 },
+  { x: 15.5, z: 16.5, kind: 'broadleaf', scale: 1.04, yaw: 0.7 },
+  { x: 4.5, z: 14.0, kind: 'broadleaf', scale: 1.0, yaw: 2.0 },
+  { x: -28.0, z: -24.0, kind: 'broadleaf', scale: 1.14, yaw: -0.9 },
+  { x: -20.5, z: -29.0, kind: 'broadleaf', scale: 0.98, yaw: 1.4 },
+  { x: 20.0, z: -29.5, kind: 'broadleaf', scale: 1.06, yaw: 2.7 },
+  { x: 29.0, z: -25.0, kind: 'broadleaf', scale: 1.0, yaw: -0.2 },
+  { x: -33.5, z: 12.5, kind: 'broadleaf', scale: 1.04, yaw: 1.9 },
+  { x: -16.5, z: 16.0, kind: 'broadleaf', scale: 0.96, yaw: -1.3 },
+  { x: 29.5, z: -2.5, kind: 'broadleaf', scale: 1.05, yaw: 0.6 },
+  { x: 30.5, z: 8.5, kind: 'broadleaf', scale: 0.95, yaw: 2.4 },
+  { x: -10.0, z: -25.0, kind: 'broadleaf', scale: 1.02, yaw: -0.7 },
+  { x: 9.5, z: -25.5, kind: 'broadleaf', scale: 1.08, yaw: 1.0 },
+];
+
+/** ランタン街灯配置（桟橋・案内所・小道・灯台デッキ・海賊の入り江） */
+export const ISLAND_LANTERNS: readonly IslandPoint2D[] = [
+  { x: -39.0, z: 36.0 },
+  { x: -29.0, z: 36.0 },
+  { x: -39.0, z: 50.0 },
+  { x: -29.0, z: 50.0 },
+  { x: -24.0, z: 31.8 },
+  { x: -13.0, z: 31.8 },
+  { x: -8.5, z: 12.0 },
+  { x: -2.8, z: -2.0 },
+  { x: 3.8, z: -13.5 },
+  { x: -3.8, z: -22.5 },
+  { x: -6.8, z: -34.2 },
+  { x: 6.8, z: -34.2 },
+  { x: 18.0, z: 3.8 },
+  { x: 36.5, z: 0.2 },
+  { x: 42.2, z: 4.4 },
+];
+
+export interface IslandNpcSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly role: 'guide' | 'tourist';
+  readonly preferredModelId: 'claire' | 'ch09' | 'ch29' | 'ch01' | 'talking_phone' | 'ch42';
+  readonly targetHeightMeters: number;
+  readonly x: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly waypoints?: readonly IslandPoint2D[];
+  readonly speed?: number;
+}
+
+/** しおかぜじま初期 NPC 6 名（案内係員 1 名＋観光客 5 名） */
+export const ISLAND_NPCS: readonly IslandNpcSpec[] = [
+  {
+    id: 'island_guide_staff',
+    name: 'しまの あんないがかり',
+    role: 'guide',
+    preferredModelId: 'claire',
+    targetHeightMeters: 1.66,
+    x: -18.5,
+    z: 29.8,
+    yaw: 0.0,
+  },
+  {
+    id: 'island_tourist_beach_a',
+    name: 'うみあそび の おねえさん',
+    role: 'tourist',
+    preferredModelId: 'ch29',
+    targetHeightMeters: 1.64,
+    x: -3.8,
+    z: 34.5,
+    yaw: 0.6,
+    speed: 1.05,
+    waypoints: [
+      { x: -3.8, z: 34.5 },
+      { x: 6.5, z: 33.8 },
+      { x: 14.0, z: 31.2 },
+      { x: 5.5, z: 30.0 },
+    ],
+  },
+  {
+    id: 'island_tourist_beach_b',
+    name: 'しゃしん を とる おにいさん',
+    role: 'tourist',
+    preferredModelId: 'ch01',
+    targetHeightMeters: 1.74,
+    x: 18.2,
+    z: 36.2,
+    yaw: -0.9,
+  },
+  {
+    id: 'island_tourist_lighthouse',
+    name: 'けしき を みる おばあさん',
+    role: 'tourist',
+    preferredModelId: 'ch42',
+    targetHeightMeters: 1.58,
+    x: -2.8,
+    z: -31.0,
+    yaw: Math.PI * 0.85,
+  },
+  {
+    id: 'island_tourist_trail',
+    name: 'たんけんちゅう の おにいさん',
+    role: 'tourist',
+    preferredModelId: 'ch09',
+    targetHeightMeters: 1.76,
+    x: 12.0,
+    z: 3.0,
+    yaw: Math.PI * 0.5,
+    speed: 1.12,
+    waypoints: [
+      { x: 10.0, z: 3.2 },
+      { x: 25.0, z: 2.2 },
+      { x: 32.0, z: 2.0 },
+      { x: 22.0, z: 2.8 },
+    ],
+  },
+  {
+    id: 'island_tourist_pier',
+    name: 'ふね を まつ かんこうきゃく',
+    role: 'tourist',
+    preferredModelId: 'talking_phone',
+    targetHeightMeters: 1.54,
+    x: -30.5,
+    z: 42.5,
+    yaw: -Math.PI * 0.35,
+  },
+];

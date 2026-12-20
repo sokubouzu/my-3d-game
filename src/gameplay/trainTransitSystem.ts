@@ -6,7 +6,7 @@ import type {
 } from '../world/trainStationBuilder';
 import { formatYen, type WalletSystem } from './wallet';
 
-export type WorldAreaId = 'city' | 'takeshiba';
+export type WorldAreaId = 'city' | 'takeshiba' | 'island';
 export type TrainPromptKind =
   | 'none'
   | 'ticket_machine'
@@ -194,6 +194,12 @@ export class TrainTransitSystem {
 
   public getActiveArea(): WorldAreaId {
     return this.activeArea;
+  }
+
+  public setActiveArea(area: WorldAreaId): void {
+    this.activeArea = area;
+    this.nearbyKind = 'none';
+    this.ticketModalOpen = false;
   }
 
   public isInTransit(): boolean {
@@ -392,7 +398,7 @@ export class TrainTransitSystem {
     trainState: StationTrainState,
     ensureTargetLoaded?: () => Promise<void>,
   ): { started: boolean; reason?: 'no_ticket' | 'train_not_stopped' | 'busy' } {
-    if (this.transitPhase !== 'idle') {
+    if (this.transitPhase !== 'idle' || this.activeArea === 'island') {
       return { started: false, reason: 'busy' };
     }
     const isCity = this.activeArea === 'city';
@@ -683,20 +689,37 @@ export class TrainTransitSystem {
 
   public getStatus(): TrainTransitStatusSnapshot {
     const isCity = this.activeArea === 'city';
+    const isIsland = this.activeArea === 'island';
     return {
       activeArea: this.activeArea,
       activeAreaLabel: isCity
         ? 'もとのまち（中央シティ）'
-        : 'たけしば（竹芝エリア）',
-      currentStationName: isCity ? '中央駅（竹芝線）' : '竹芝駅',
-      destinationAreaLabel: isCity ? 'たけしば（竹芝）' : 'もとのまち（中央駅）',
-      currentTicketLabel: isCity ? 'たけしば いき' : 'もとのまち いき',
+        : isIsland
+          ? 'しおかぜじま（潮風島）'
+          : 'たけしば（竹芝エリア）',
+      currentStationName: isCity
+        ? '中央駅（竹芝線）'
+        : isIsland
+          ? 'しおかぜじま 桟橋'
+          : '竹芝駅',
+      destinationAreaLabel: isCity
+        ? 'たけしば（竹芝）'
+        : isIsland
+          ? 'たけしば（ふね）'
+          : 'もとのまち（中央駅）',
+      currentTicketLabel: isCity
+        ? 'たけしば いき'
+        : isIsland
+          ? 'たけしば ゆき ふね'
+          : 'もとのまち いき',
       ticketFareYen: TRAIN_TICKET_FARE_YEN,
       toTakeshibaTickets: this.toTakeshibaTickets,
       toCityTickets: this.toCityTickets,
       currentDirectionTickets: isCity
         ? this.toTakeshibaTickets
-        : this.toCityTickets,
+        : isIsland
+          ? 0
+          : this.toCityTickets,
       hasVisitedTakeshiba: this.hasVisitedTakeshiba,
       nearbyKind: this.nearbyKind,
       stationTrainState: this.stationTrainState,

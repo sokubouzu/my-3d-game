@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { WeatherLightingModifier } from './weather';
 
 export type TimeOfDayMode = 'morning' | 'day' | 'sunset' | 'night';
-export type AtmosphereAreaProfile = 'city' | 'takeshiba';
+export type AtmosphereAreaProfile = 'city' | 'takeshiba' | 'island';
 
 export interface TimeOfDayPreset {
   mode: TimeOfDayMode;
@@ -732,7 +732,8 @@ export class TimeOfDayController {
 
     // FIX-BAYSIDE-QUALITY1: 竹芝エリア・クルーズ中は東京湾の遠景吊り橋が白飛びして溶けないよう
     // 晴天〜朝の地平線・フォグ色を澄んだ湾岸ブルー寄りへ控えめに整える（元の街は一切変更しない）
-    const isTakeshibaBay = this.areaProfile === 'takeshiba';
+    const isTakeshibaBay =
+      this.areaProfile === 'takeshiba' || this.areaProfile === 'island';
     if (isTakeshibaBay) {
       const clearDayWeight =
         (1 - overcast) * (1 - fogAmt) * (1 - this.curNightFactor);
