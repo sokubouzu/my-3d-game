@@ -1,6 +1,17 @@
 import type { VehicleType } from '../vehicle/vehicleConfig';
 import type { TimeOfDayMode } from '../world/timeOfDay';
 import type { WeatherMode } from '../world/weather';
+import {
+  createDefaultIslandTreasureSave,
+  sanitizeIslandTreasureSave,
+  type IslandTreasureSaveRecord,
+} from '../gameplay/islandTreasureLogic';
+
+export {
+  createDefaultIslandTreasureSave,
+  sanitizeIslandTreasureSave,
+  type IslandTreasureSaveRecord,
+};
 
 export const GAME_SAVE_STORAGE_KEY = 'my3dgame.save.v1';
 export const GAME_SAVE_VERSION = 1 as const;
@@ -121,6 +132,8 @@ export interface GameSaveDataV1 {
   playerOutfitId?: PlayerOutfitId;
   /** PHASE 6-TRAIN1a: 後方互換の電車切符所持数＆竹芝訪問履歴 */
   trainTransit?: TrainTransitSaveRecord;
+  /** PHASE 6-ISLAND1b: 後方互換のしおかぜじま宝探し発見記録＆コンプリートボーナス受領状態 */
+  islandTreasure?: IslandTreasureSaveRecord;
 }
 
 const VALID_TIME_MODES = new Set<string>(['morning', 'day', 'sunset', 'night']);
@@ -667,6 +680,11 @@ export function sanitizeSaveData(
     };
   }
 
+  const islandTreasure =
+    obj.islandTreasure !== undefined
+      ? sanitizeIslandTreasureSave(obj.islandTreasure)
+      : undefined;
+
   return {
     version: GAME_SAVE_VERSION,
     updatedAtIso,
@@ -685,6 +703,7 @@ export function sanitizeSaveData(
     ...(paymentPracticeEnabled !== undefined ? { paymentPracticeEnabled } : {}),
     ...(playerOutfitId !== undefined ? { playerOutfitId } : {}),
     ...(trainTransit !== undefined ? { trainTransit } : {}),
+    ...(islandTreasure !== undefined ? { islandTreasure } : {}),
   };
 }
 

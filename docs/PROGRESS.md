@@ -1,13 +1,38 @@
 # 開発進捗記録（PROGRESS.md）
 
 ### 現在のステータス
-- **完了済み作業ID**: `0-C` 〜 `INFRA-QUALITY-GUARD` に加え、**`FIX-ISLAND1a-2`（しおかぜじまの残課題5点修正：深い海への進入防止・案内所の床めり込み＆正面見えない壁解消・灯台ドア＆石段の接地修正・サメの水面下リアル泳ぎ化・`BUILD: FIX-ISLAND1a-2` 更新）**
-- **次回作業ID**: 実機検証（iPad Air 第5世代 / M1）・次フェーズ（`PHASE 6-ISLAND1b` / `2`）
-- **関連コミットID**: `FIX-ISLAND1a-2`（本ブランチ `fix/island-1a-2` 参照）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
+- **完了済み作業ID**: `0-C` 〜 `FIX-ISLAND1a-2` に加え、**`PHASE 6-ISLAND1b`（しおかぜじまの遊び要素4本柱：本格たからさがし全8種・灯台そうがんきょう・ビーチチェア8脚＆木製ベンチ3基着座・位置連動の島専用環境音）**
+- **次回作業ID**: 実機検証（iPad Air 第5世代 / M1）・次フェーズ
+- **関連コミットID**: `PHASE 6-ISLAND1b`（本ブランチ `feat/island-1b` 参照）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
 
 ---
 
 ## 作業履歴
+
+### 作業ID: PHASE 6-ISLAND1b（しおかぜじまの遊び要素：たからさがし全8種・灯台そうがんきょう・ビーチチェア/ベンチ着座・島専用環境音）
+- **新規ファイル**:
+  - `src/gameplay/islandTreasureLogic.ts`（純粋TS・依存0：全8種カタログ・距離段階センサー・二重報酬＆コンプリートボーナス防止・NPCヒント＆祝福生成・位置連動環境音ミックス）
+  - `src/gameplay/islandBinocularsLogic.ts`（純粋TS・依存0：`1x`/`2x`/`4x` ズームFOV・パン係数・ピッチクランプ・方位表記・富士山/サメ/入り江/ビーチ/桟橋/竹芝海方向自動検出）
+  - `src/world/islandTreasureProps.ts`（`placementHelper.ts` `PlacementRegistry` 経由で立体PBR宝物7種＋既存 `tresure_chest.glb` オーラ演出・28粒きらめきパーティクルプール・灯台観光用双眼鏡・木製ベンチ3基を接地＆コライダー登録、`castShadow=false`）
+  - `src/ui/IslandTreasureBookModal.tsx`（ひらがな併記「たからずかん」モーダル）
+  - `src/ui/IslandBinocularsOverlay.tsx`（軽量SVG2眼マスク＋照準＋方位＋`1x`/`2x`/`4x`＋ドラッグ/十字ボタン/矢印キー＋ランドマーク自動表示）
+- **変更ファイル**:
+  - `src/world/islandAreaConfig.ts`、`src/world/islandGlbAssets.ts`、`src/world/islandAreaBuilder.ts`、`src/data/islandDialogues.ts`、`src/systems/saveSystem.ts`、`src/gameplay/homeGarageSystem.ts`、`src/gameplay/streetLife.ts`、`src/player/playerController.ts`、`src/audio/soundManager.ts`、`src/engine/scene.ts`、`src/ui/TouchControls.tsx`、`src/ui/DebugHud.tsx`、`src/App.tsx`、`src/index.css`、`docs/PROGRESS.md`
+- **実装要点（4本柱）**:
+  1. **本格「たからさがし」（全8種・5スポット分散）**:
+     - さんばし＆あんないじょ1種（ボトル ¥200）、しろすなビーチ2種（ほらがい/しんじゅ ¥200）、ヤシのもり2種（きんメダル/せきばん ¥200）、しおかぜとうだい1種（ガラスだま ¥200）、かいぞくのいりえ2種（コンパス ¥200・目玉「でんせつの かいぞくおうの たからばこ」¥500）。全8種初回コンプリートボーナス ¥1,000。
+     - 距離連動センサー（28〜16m青緑・16〜6m黄・6m以内金色＋きらめきパーティクル＆ソナー音・全発見後「ぜんぶ みつけたよ！」静穏化）、発見カード、たからずかん、NPCヒント連携（案内所選択肢＋観光客5名）、`saveSystem.ts` 後方互換（`islandTreasure?: IslandTreasureSaveRecord`）。
+  2. **しおかぜ灯台「観光用そうがんきょう」**:
+     - 展望デッキ南西角 `(-5.6, -29.2)` に `placementHelper.ts` 経由で接地＆円柱コライダー登録。ズーム `1x/2x/4x`・パン＆チルト（ドラッグ/十字ボタン/矢印キー）・富士山/ホオジロザメ/海賊の入り江/ビーチ/桟橋/竹芝海の自動ミニラベル・`もどる`/`Escape`/エリア移動で完全復帰。
+  3. **島のビーチチェア＆ベンチ着座（計11席）**:
+     - `beach_chair.glb` 8脚（実測 `1.02×0.76` コライダー修正・座面高さ補正 `-0.11m`・後傾 `-0.22 rad`・陸側安全起立）＋木製ベンチ3基（案内所前・灯台展望デッキ・ヤシのこみち）を着座対応。
+  4. **島専用の環境音強化（Web Audio プロシージャル）**:
+     - 波音・海風・ランダム間隔ウミネコ鳴き声を常設バス＋ゼロアロケーションで構築。砂浜/桟橋付近は波音強め、ヤシの森/灯台高台は海風・鳥強めに軽量ミックス。エリア切替・ミュート・`visibilitychange`・ポーズ・`dispose()` で即時停止・クリーンアップ。
+- **検証結果**:
+  - **`python3 scripts/quality_guard.py --changed`**: `Scanned src/ files: 150 | Target files: 18`、`value_cycles=0, target_type_cycles=0, preexisting_type_cycles=2`、**`Summary: 0 error(s), 0 warning(s)`**。
+  - **Node 単体テスト（`node --experimental-strip-types`）**: 全 8 スイート **`PASS`**（8宝物接地・障害物非干渉 / センサー段階 / 二重報酬＆ボーナス1回防止 / NPCヒント＆祝福 / `saveSystem` v1後方互換 / 環境音ミックス / 双眼鏡FOV・クランプ・方位・ランドマーク検出 / 11席起立安全座標）。
+- **ビルド表記**: `BUILD: PHASE 6-ISLAND1b`（`App.tsx` / `DebugHud.tsx`）
+- **検証ランク**: **状態B**（実装・Node 単体テスト全 8 件・自動品質監査 0 エラー / 0 警告完了。環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
 
 ### 作業ID: FIX-ISLAND1a-2（しおかぜじま 残課題5点修正：海進入防止・案内所床＆壁・灯台ドア＆石段・サメ水中回遊）
 - **変更ファイル**: `src/world/islandAreaConfig.ts`、`src/world/islandStructuresAndProps.ts`、`src/world/islandLife.ts`、`src/world/islandGlbAssets.ts`、`src/engine/scene.ts`、`src/ui/DebugHud.tsx`、`src/App.tsx`、`docs/PROGRESS.md`

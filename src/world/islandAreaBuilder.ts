@@ -35,6 +35,10 @@ import {
   createIslandTextureBundle,
   type IslandTextureBundle,
 } from './islandTextures';
+import {
+  buildIslandPlayProps,
+  type IslandPlayPropsHandle,
+} from './islandTreasureProps';
 
 export {
   ISLAND_ARRIVAL_SPAWN_POSE,
@@ -82,6 +86,11 @@ export interface IslandAreaHandle {
   ) => boolean;
   readonly endNpcDialogue: (npcId: string | null) => void;
   readonly getShipPose: (outPos: THREE.Vector3) => number;
+  readonly getSharkWorldPosition: (outPos: THREE.Vector3) => boolean;
+  readonly setDiscoveredTreasureIds: (ids: readonly string[]) => void;
+  readonly triggerTreasureDiscoveryEffect: (treasureId: string) => void;
+  readonly setTreasureSparkleTarget: (treasureId: string | null) => void;
+  readonly setBinocularsHeadAim: (yawRad: number, pitchRad: number) => void;
   readonly computeVoyageCamera: (
     mode: 'deck' | 'overview',
     lookYawOffset: number,
@@ -130,10 +139,12 @@ export function createIslandAreaController(
   let structures: IslandStructuresHandle | null = null;
   let glbAssets: IslandGlbAssetsHandle | null = null;
   let islandLife: IslandLifeHandle | null = null;
+  let playProps: IslandPlayPropsHandle | null = null;
 
   let loaded = false;
   let disposed = false;
   let currentNightFactor = 0;
+  let cachedDiscoveredTreasureIds: readonly string[] = [];
 
   const cachedCitizenTemplates = new Map<string, LoadedPedestrianTemplate>();
 
@@ -158,6 +169,15 @@ export function createIslandAreaController(
     }
     if (!glbAssets) {
       glbAssets = createIslandGlbAssets(root, collisionWorld);
+    }
+    if (!playProps) {
+      playProps = buildIslandPlayProps(
+        root,
+        collisionWorld,
+        texBundle,
+        options.sharedPbr,
+      );
+      playProps.setDiscoveredTreasureIds(cachedDiscoveredTreasureIds);
     }
     if (!islandLife) {
       islandLife = createIslandLife(root);
@@ -206,6 +226,7 @@ export function createIslandAreaController(
       const oceanTime = terrainOcean?.getElapsedSec() ?? 0;
       structures?.update(dt);
       glbAssets?.update(dt, oceanTime, voyageDirection, voyageProgress01);
+      playProps?.update(dt);
       islandLife?.update(dt, playerX, playerZ);
     },
     resolveNpcCollision: (
@@ -253,6 +274,23 @@ export function createIslandAreaController(
       outPos.set(-34, -1.25, 62.5);
       return Math.PI * 0.5;
     },
+    getSharkWorldPosition: (outPos: THREE.Vector3) => {
+      if (!glbAssets) return false;
+      return glbAssets.getSharkWorldPosition(outPos);
+    },
+    setDiscoveredTreasureIds: (ids: readonly string[]) => {
+      cachedDiscoveredTreasureIds = ids;
+      playProps?.setDiscoveredTreasureIds(ids);
+    },
+    triggerTreasureDiscoveryEffect: (treasureId: string) => {
+      playProps?.triggerTreasureDiscoveryEffect(treasureId);
+    },
+    setTreasureSparkleTarget: (treasureId: string | null) => {
+      playProps?.setTreasureSparkleTarget(treasureId);
+    },
+    setBinocularsHeadAim: (yawRad: number, pitchRad: number) => {
+      playProps?.setBinocularsHeadAim(yawRad, pitchRad);
+    },
     computeVoyageCamera: (
       mode: 'deck' | 'overview',
       lookYawOffset: number,
@@ -285,6 +323,8 @@ export function createIslandAreaController(
       cachedCitizenTemplates.clear();
       islandLife?.dispose();
       islandLife = null;
+      playProps?.dispose();
+      playProps = null;
       glbAssets?.dispose();
       glbAssets = null;
       structures?.dispose();

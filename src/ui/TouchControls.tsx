@@ -5,7 +5,10 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import type { ControlMode } from '../engine/scene';
+import type {
+  ControlMode,
+  IslandPlayStatusSnapshot,
+} from '../engine/scene';
 import { isTouchCapableDevice } from '../input/inputManager';
 import {
   formatYen,
@@ -77,6 +80,10 @@ export interface TouchControlsProps {
   /** 6-BAYSIDE2: 竹芝ベイサイド 東京湾遊覧船クルーズ近接・乗船状態 */
   baysideCruise: BaysideCruiseStatusSnapshot;
   onCruiseInteract: () => void;
+  /** 6-ISLAND1b: しおかぜじま 宝探し・双眼鏡近接状態 */
+  islandPlay: IslandPlayStatusSnapshot;
+  onInspectIslandTreasure: () => void;
+  onEnterIslandBinoculars: () => void;
   onHorn: () => void;
 }
 
@@ -150,6 +157,9 @@ export function TouchControls({
   onTrainInteract,
   baysideCruise,
   onCruiseInteract,
+  islandPlay,
+  onInspectIslandTreasure,
+  onEnterIslandBinoculars,
   onHorn,
 }: TouchControlsProps) {
   // タッチ対応端末フラグ（常に UI を保持し、マウス/キーボード入力で絶対に非表示にしない）
@@ -812,10 +822,10 @@ export function TouchControls({
         onLostPointerCapture={handleLookUp}
       />
 
-      {/* 徒歩モード UI（常時マウント・opacity:0 廃止・ベースリング＆ノブ固定表示・クルーズ中は非表示） */}
+      {/* 徒歩モード UI（常時マウント・opacity:0 廃止・ベースリング＆ノブ固定表示・クルーズ/双眼鏡中は非表示） */}
       <div
-        className={`touch-mode-panel ${isFootMode && !baysideCruise.isCruising ? 'is-mode-active' : 'is-mode-inactive'}`}
-        aria-hidden={!isFootMode || baysideCruise.isCruising}
+        className={`touch-mode-panel ${isFootMode && !baysideCruise.isCruising && !islandPlay.binocularsActive ? 'is-mode-active' : 'is-mode-inactive'}`}
+        aria-hidden={!isFootMode || baysideCruise.isCruising || islandPlay.binocularsActive}
       >
         {/* 徒歩: 画面左下 移動バーチャルスティック */}
         <div
@@ -868,13 +878,18 @@ export function TouchControls({
           !baysideCruise.ticketModalOpen &&
           !trainTransit.isInTransit &&
           !trainTransit.ticketModalOpen &&
+          !islandPlay.binocularsActive &&
+          !islandPlay.bookOpen &&
+          islandPlay.discoveryCard === null &&
           streetLife.promptKind !== 'none' && (
             <button
               type="button"
               className={`street-interact-btn is-kind-${streetLife.promptKind}${
                 canEnterVehicle ||
                 baysideCruise.nearbyKind !== 'none' ||
-                trainTransit.nearbyKind !== 'none'
+                trainTransit.nearbyKind !== 'none' ||
+                islandPlay.nearbyTreasureId !== null ||
+                islandPlay.nearbyBinoculars
                   ? ' is-stacked-above-enter'
                   : ''
               }`}
@@ -885,6 +900,72 @@ export function TouchControls({
               {streetLife.promptSubLabel && (
                 <span className="street-interact-sub">{streetLife.promptSubLabel}</span>
               )}
+            </button>
+          )}
+
+        {/* 6-ISLAND1b: しおかぜじま 宝物至近ボタン */}
+        {isFootMode &&
+          !playground.isPlaying &&
+          !npcDialogue.active &&
+          !baysideCruise.isCruising &&
+          !baysideCruise.ticketModalOpen &&
+          !trainTransit.isInTransit &&
+          !trainTransit.ticketModalOpen &&
+          !islandPlay.binocularsActive &&
+          !islandPlay.bookOpen &&
+          islandPlay.discoveryCard === null &&
+          islandPlay.nearbyTreasureId !== null && (
+            <button
+              type="button"
+              className="island-treasure-interact-btn"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onInspectIslandTreasure();
+              }}
+              aria-label={islandPlay.nearbyTreasureVerb || 'たからを しらべる'}
+            >
+              <span className="street-interact-main">
+                {islandPlay.nearbyTreasureVerb === 'たからばこを あける'
+                  ? '🏴‍☠️ たからばこを あける'
+                  : '💎 たからを しらべる'}
+              </span>
+              <span className="street-interact-sub">
+                {islandPlay.nearbyTreasureName
+                  ? `${islandPlay.nearbyTreasureName} (E/F)`
+                  : 'E / F'}
+              </span>
+            </button>
+          )}
+
+        {/* 6-ISLAND1b: しおかぜ灯台 双眼鏡ボタン */}
+        {isFootMode &&
+          !playground.isPlaying &&
+          !npcDialogue.active &&
+          !baysideCruise.isCruising &&
+          !baysideCruise.ticketModalOpen &&
+          !trainTransit.isInTransit &&
+          !trainTransit.ticketModalOpen &&
+          !islandPlay.binocularsActive &&
+          !islandPlay.bookOpen &&
+          islandPlay.discoveryCard === null &&
+          islandPlay.nearbyBinoculars && (
+            <button
+              type="button"
+              className={`island-binoculars-interact-btn${
+                islandPlay.nearbyTreasureId !== null ? ' is-stacked-1' : ''
+              }`}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onEnterIslandBinoculars();
+              }}
+              aria-label="そうがんきょうを のぞく"
+            >
+              <span className="street-interact-main">🔭 そうがんきょうを のぞく</span>
+              <span className="street-interact-sub">
+                ふじさん・サメ・いりえ を みる (E/F)
+              </span>
             </button>
           )}
 
@@ -941,6 +1022,9 @@ export function TouchControls({
           !baysideCruise.ticketModalOpen &&
           !trainTransit.isInTransit &&
           !trainTransit.ticketModalOpen &&
+          !islandPlay.binocularsActive &&
+          !islandPlay.bookOpen &&
+          islandPlay.discoveryCard === null &&
           npcDialogue.canTalk && (
             <button
               type="button"
@@ -955,7 +1039,9 @@ export function TouchControls({
                     ? 1
                     : 0) +
                   (baysideCruise.nearbyKind !== 'none' ? 1 : 0) +
-                  (trainTransit.nearbyKind !== 'none' ? 1 : 0) >=
+                  (trainTransit.nearbyKind !== 'none' ? 1 : 0) +
+                  (islandPlay.nearbyTreasureId !== null ? 1 : 0) +
+                  (islandPlay.nearbyBinoculars ? 1 : 0) >=
                 2
                   ? ' is-stacked-2'
                   : canEnterVehicle ||
@@ -963,6 +1049,8 @@ export function TouchControls({
                       playground.promptKind !== null ||
                       baysideCruise.nearbyKind !== 'none' ||
                       trainTransit.nearbyKind !== 'none' ||
+                      islandPlay.nearbyTreasureId !== null ||
+                      islandPlay.nearbyBinoculars ||
                       (homeGarage.promptKind !== 'none' &&
                         homeGarage.promptKind !== 'garage_store')
                     ? ' is-stacked-1'
@@ -1154,6 +1242,9 @@ export function TouchControls({
           !trainTransit.isInTransit &&
           !baysideCruise.ticketModalOpen &&
           !baysideCruise.isCruising &&
+          !islandPlay.binocularsActive &&
+          !islandPlay.bookOpen &&
+          islandPlay.discoveryCard === null &&
           baysideCruise.nearbyKind !== 'none' && (() => {
             const kind = baysideCruise.nearbyKind;
             const isBooth = kind === 'ticket_booth';

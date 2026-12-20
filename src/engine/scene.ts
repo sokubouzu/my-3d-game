@@ -81,9 +81,32 @@ import {
 } from '../world/islandAreaBuilder';
 import {
   ISLAND_ARRIVAL_SPAWN_POSE,
+  ISLAND_BINOCULARS_SPEC,
   clampIslandPlayerToSafeLand,
   type IslandShoreClampResult,
 } from '../world/islandAreaConfig';
+import {
+  BINOCULAR_DEFAULT_TPS_FOV_DEG,
+  clampBinocularPitch,
+  detectBinocularLandmark,
+  formatBinocularCompass,
+  getBinocularFovDeg,
+  getBinocularPanScale,
+  wrapBinocularYaw,
+  type BinocularDetectedLandmark,
+  type BinocularZoomLevel,
+} from '../gameplay/islandBinocularsLogic';
+import {
+  ISLAND_TREASURE_TOTAL_COUNT,
+  buildIslandTreasureNpcHint,
+  createDefaultIslandTreasureSave,
+  discoverIslandTreasure,
+  evaluateTreasureSensor,
+  findNearbyInspectableTreasure,
+  sanitizeIslandTreasureSave,
+  type IslandTreasureSaveRecord,
+  type TreasureSensorBand,
+} from '../gameplay/islandTreasureLogic';
 import { createTrainCabinViewController } from '../world/trainCabinView';
 import type { HomeSeatId } from '../world/playerHomeLifeConfig';
 import {
@@ -165,7 +188,7 @@ import {
   resolveTakeshibaAreaLabel,
 } from '../data/takeshibaDialogues';
 import {
-  ISLAND_DIALOGUES,
+  getIslandDialoguesForTreasureState,
   resolveIslandAreaLabel,
 } from '../data/islandDialogues';
 import {
@@ -309,6 +332,42 @@ export interface EngineStatus {
   trainTransit: TrainTransitStatusSnapshot;
   /** PHASE 6-BAYSIDE2: 竹芝ベイサイド 東京湾遊覧船クルーズ状態 */
   baysideCruise: BaysideCruiseStatusSnapshot;
+  /** PHASE 6-ISLAND1b: しおかぜじま 宝探し・センサー・図鑑・双眼鏡状態 */
+  islandPlay: IslandPlayStatusSnapshot;
+}
+
+export interface IslandDiscoveryCardSnapshot {
+  id: string;
+  icon: string;
+  name: string;
+  spotLabel: string;
+  description: string;
+  rewardYen: number;
+  completionBonusYen: number;
+  justCompletedAll: boolean;
+  isGrandPrize: boolean;
+}
+
+export interface IslandPlayStatusSnapshot {
+  discoveredIds: string[];
+  discoveredCount: number;
+  totalCount: number;
+  completionBonusClaimed: boolean;
+  sensorEnabled: boolean;
+  sensorBand: TreasureSensorBand;
+  sensorDistanceMeters: number | null;
+  sensorLabel: string;
+  nearbyTreasureId: string | null;
+  nearbyTreasureName: string;
+  nearbyTreasureVerb: string;
+  bookOpen: boolean;
+  discoveryCard: IslandDiscoveryCardSnapshot | null;
+  nearbyBinoculars: boolean;
+  binocularsActive: boolean;
+  binocularsZoom: BinocularZoomLevel;
+  binocularsHeadingDeg: number;
+  binocularsCardinal: string;
+  binocularsLandmark: BinocularDetectedLandmark | null;
 }
 
 export interface GameEngineHandle {
@@ -363,6 +422,16 @@ export interface GameEngineHandle {
   returnCruiseToPort: () => void;
   issueFreeIslandReturnTicket: () => void;
   skipSeaVoyage: () => void;
+  /** PHASE 6-ISLAND1b: しおかぜじま 宝探し・図鑑・灯台双眼鏡 API */
+  toggleIslandTreasureSensor: () => void;
+  openIslandTreasureBook: () => void;
+  closeIslandTreasureBook: () => void;
+  dismissIslandTreasureCard: () => void;
+  inspectNearbyIslandTreasure: () => void;
+  enterIslandBinoculars: () => void;
+  exitIslandBinoculars: () => void;
+  setIslandBinocularsZoom: (zoom: BinocularZoomLevel) => void;
+  panIslandBinoculars: (deltaYawRad: number, deltaPitchRad: number) => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
   setTouchSprint: (active: boolean) => void;
@@ -682,6 +751,59 @@ export function startGameEngine(
     ...trainTransitSystem.exportSaveRecord(),
     ...baysideCruiseSystem.exportSaveFields(),
   }));
+  // 6-ISLAND1b: しおかぜじま 宝探し・センサー・図鑑・灯台双眼鏡のランタイム状態＆後方互換セーブ連携
+  let islandTreasureState: IslandTreasureSaveRecord = homeGarageSystem.hasInitialSave()
+    ? sanitizeIslandTreasureSave(homeGarageSystem.getInitialSavedIslandTreasure())
+    : createDefaultIslandTreasureSave();
+  homeGarageSystem.setIslandTreasureProvider(() => ({
+    discoveredIds: [...islandTreasureState.discoveredIds],
+    completionBonusClaimed: islandTreasureState.completionBonusClaimed,
+  }));
+  let islandTreasureSensorEnabled = true;
+  let islandTreasureSensorBand: TreasureSensorBand = 'idle';
+  let islandTreasureSensorDist: number | null = null;
+  let islandTreasureSensorLabel = 'さがしてみよう';
+  let islandTreasureSonarTimerSec = 0;
+  let islandNearbyTreasureId: string | null = null;
+  let islandNearbyTreasureName = '';
+  let islandNearbyTreasureVerb = '';
+  let islandTreasureBookOpen = false;
+  let islandDiscoveryCard: IslandDiscoveryCardSnapshot | null = null;
+  let islandNearbyBinoculars = false;
+  let islandBinocularsActive = false;
+  let islandBinocularsZoom: BinocularZoomLevel = 1;
+  let islandBinocularsYaw: number = ISLAND_BINOCULARS_SPEC.initialLookYaw;
+  let islandBinocularsPitch: number = ISLAND_BINOCULARS_SPEC.initialLookPitch;
+  let islandBinocularsLandmark: BinocularDetectedLandmark | null = null;
+  const islandSharkPosScratch = new THREE.Vector3();
+  const islandBinoCamPosScratch = new THREE.Vector3();
+  const islandBinoLookScratch = new THREE.Vector3();
+  const buildIslandPlaySnapshot = (): IslandPlayStatusSnapshot => {
+    const compass = formatBinocularCompass(islandBinocularsYaw);
+    return {
+      discoveredIds: [...islandTreasureState.discoveredIds],
+      discoveredCount: islandTreasureState.discoveredIds.length,
+      totalCount: ISLAND_TREASURE_TOTAL_COUNT,
+      completionBonusClaimed: islandTreasureState.completionBonusClaimed,
+      sensorEnabled: islandTreasureSensorEnabled,
+      sensorBand: islandTreasureSensorBand,
+      sensorDistanceMeters: islandTreasureSensorDist,
+      sensorLabel: islandTreasureSensorLabel,
+      nearbyTreasureId: islandNearbyTreasureId,
+      nearbyTreasureName: islandNearbyTreasureName,
+      nearbyTreasureVerb: islandNearbyTreasureVerb,
+      bookOpen: islandTreasureBookOpen,
+      discoveryCard: islandDiscoveryCard ? { ...islandDiscoveryCard } : null,
+      nearbyBinoculars: islandNearbyBinoculars,
+      binocularsActive: islandBinocularsActive,
+      binocularsZoom: islandBinocularsZoom,
+      binocularsHeadingDeg: compass.headingDeg,
+      binocularsCardinal: compass.cardinalLabel,
+      binocularsLandmark: islandBinocularsLandmark
+        ? { ...islandBinocularsLandmark }
+        : null,
+    };
+  };
   // 5-LOOP1: 統合ミッション（配達・バス運行・タイムアタック報酬連携）＆アンロック／カスタムペイント／シティランク
   const savedProgression = homeGarageSystem.getInitialSavedProgression();
   if (savedProgression) {
@@ -1221,6 +1343,7 @@ export function startGameEngine(
       konbiniShop: konbiniShopSystem.getStatusSnapshot(),
       trainTransit: trainTransitSystem.getStatus(),
       baysideCruise: baysideCruiseSystem.getStatus(),
+      islandPlay: buildIslandPlaySnapshot(),
     });
   };
   emitStatusSafe = emitStatus;
@@ -1706,12 +1829,110 @@ export function startGameEngine(
     }
   };
 
+  const exitIslandBinocularsInternal = (playSe: boolean): boolean => {
+    if (!islandBinocularsActive) return false;
+    islandBinocularsActive = false;
+    islandBinocularsZoom = 1;
+    islandBinocularsLandmark = null;
+    camera.fov = BINOCULAR_DEFAULT_TPS_FOV_DEG;
+    camera.updateProjectionMatrix();
+    islandArea?.setBinocularsHeadAim(
+      ISLAND_BINOCULARS_SPEC.initialLookYaw,
+      ISLAND_BINOCULARS_SPEC.initialLookPitch,
+    );
+    if (playerController) {
+      playerController.setVisible(true);
+      playerController.getPosition(playerPos);
+      focusPos.copy(playerPos);
+      tpsCamera.alignBehind(playerController.getYaw());
+    }
+    inputManager.clearAllInputs();
+    if (playSe) {
+      soundManager.playBinocularsToggle(false);
+    }
+    return true;
+  };
+
+  const inspectNearbyIslandTreasureInternal = (): boolean => {
+    if (
+      activeWorldArea !== 'island' ||
+      !playerController ||
+      controlMode !== 'foot' ||
+      streetLifeSystem.isSittingOnBench() ||
+      baysideCruiseSystem.isCruiseActive() ||
+      islandBinocularsActive ||
+      islandTreasureBookOpen ||
+      islandDiscoveryCard !== null ||
+      npcDialogueSession.isActive()
+    ) {
+      return false;
+    }
+    playerController.getPosition(playerPos);
+    const nearby = findNearbyInspectableTreasure(
+      playerPos.x,
+      playerPos.z,
+      islandTreasureState.discoveredIds,
+    );
+    if (!nearby) return false;
+    const outcome = discoverIslandTreasure(islandTreasureState, nearby.id);
+    if (!outcome.newlyDiscovered || !outcome.treasure) return false;
+    islandTreasureState = outcome.nextState;
+    islandArea?.setDiscoveredTreasureIds(islandTreasureState.discoveredIds);
+    islandArea?.triggerTreasureDiscoveryEffect(outcome.treasure.id);
+    islandArea?.setTreasureSparkleTarget(null);
+    walletSystem.addBonus(outcome.totalRewardYen);
+    soundManager.playTreasureDiscoveryFanfare(
+      outcome.treasure.isGrandPrize,
+      outcome.justCompletedAll,
+    );
+    islandDiscoveryCard = {
+      id: outcome.treasure.id,
+      icon: outcome.treasure.icon,
+      name: outcome.treasure.name,
+      spotLabel: outcome.treasure.spotLabel,
+      description: outcome.treasure.shortDescription,
+      rewardYen: outcome.itemRewardYen,
+      completionBonusYen: outcome.completionBonusYen,
+      justCompletedAll: outcome.justCompletedAll,
+      isGrandPrize: outcome.treasure.isGrandPrize,
+    };
+    islandNearbyTreasureId = null;
+    islandNearbyTreasureName = '';
+    islandNearbyTreasureVerb = '';
+    homeGarageSystem.saveProgressionImmediate(
+      timeOfDayController?.getMode() ?? 'day',
+      weatherController?.getMode() ?? 'sunny',
+      coinSystem.getStatus().totalCollected,
+    );
+    refreshTitleSaveSummary();
+    inputManager.clearAllInputs();
+    return true;
+  };
+
+  const resetIslandPlayTransient = (): void => {
+    exitIslandBinocularsInternal(false);
+    islandTreasureBookOpen = false;
+    islandDiscoveryCard = null;
+    islandNearbyTreasureId = null;
+    islandNearbyTreasureName = '';
+    islandNearbyTreasureVerb = '';
+    islandNearbyBinoculars = false;
+    islandTreasureSonarTimerSec = 0;
+    islandArea?.setTreasureSparkleTarget(null);
+    soundManager.stopIslandAmbientAudio();
+  };
+
   const applyActiveAreaVisibility = (targetArea: WorldAreaId): void => {
     activeWorldArea = targetArea;
     if (streetLifeSystem.isSittingOnBench()) {
       streetLifeSystem.exitBench();
     }
     streetLifeSystem.clearPrompt();
+    if (targetArea !== 'island') {
+      resetIslandPlayTransient();
+    } else {
+      exitIslandBinocularsInternal(false);
+    }
     if (npcDialogueSession.isActive()) {
       npcDialogueSession.close();
       takeshibaArea?.endNpcDialogue(null);
@@ -1740,10 +1961,12 @@ export function startGameEngine(
       takeshibaArea?.endNpcDialogue(null);
       takeshibaArea?.setActive(false);
       islandArea?.setActive(true);
+      islandArea?.setDiscoveredTreasureIds(islandTreasureState.discoveredIds);
       islandArea?.setNightFactor(timeOfDayController?.getNightFactor() ?? 0);
     } else {
       baysideCruiseSystem.resetTransientState(false);
       soundManager.updateBayCruiseAudio(0, false);
+      soundManager.stopIslandAmbientAudio();
       takeshibaArea?.endNpcDialogue(null);
       takeshibaArea?.setActive(false);
       islandArea?.endNpcDialogue(null);
@@ -2043,6 +2266,7 @@ export function startGameEngine(
     if (kind === 'island_boarding') {
       const res = baysideCruiseSystem.beginIslandReturnVoyage();
       if (res.started) {
+        resetIslandPlayTransient();
         inputManager.clearAllInputs();
         playerController.setVisible(false);
         soundManager.updateFootsteps(0, false, 0, false);
@@ -2564,6 +2788,9 @@ export function startGameEngine(
       streetLifeSystem.isSittingOnBench() ||
       homeGarageSystem.isSittingOnHomeSeat() ||
       homeGarageSystem.isShowerActive() ||
+      islandBinocularsActive ||
+      islandTreasureBookOpen ||
+      islandDiscoveryCard !== null ||
       npcDialogueSession.isActive()
     ) {
       return false;
@@ -2643,7 +2870,10 @@ export function startGameEngine(
           totalClears: missionSnap.totalClears,
           nowMs: Date.now(),
         },
-        ISLAND_DIALOGUES,
+        getIslandDialoguesForTreasureState(
+          islandTreasureState.discoveredIds,
+          buildIslandTreasureNpcHint,
+        ),
       );
       npcDialogueOpenedAtMs = performance.now();
       inputManager.clearAllInputs();
@@ -2693,7 +2923,45 @@ export function startGameEngine(
     return true;
   };
 
-  /** 5-F2 / 6-BAYSIDE-LIFE1: 犬なで・自販機購入・ベンチ/テラス席着座＆起立のコンテキストアクション実行 */
+  /** PHASE 6-ISLAND1b: しおかぜ灯台の観光用双眼鏡ビューを開始 */
+  const enterIslandBinocularsInternal = (): boolean => {
+    if (
+      activeWorldArea !== 'island' ||
+      controlMode !== 'foot' ||
+      !playerController ||
+      streetLifeSystem.isSittingOnBench() ||
+      baysideCruiseSystem.isCruiseActive() ||
+      islandBinocularsActive ||
+      islandTreasureBookOpen ||
+      islandDiscoveryCard !== null ||
+      npcDialogueSession.isActive()
+    ) {
+      return false;
+    }
+    playerController.getPosition(playerPos);
+    const dist = Math.hypot(
+      playerPos.x - ISLAND_BINOCULARS_SPEC.x,
+      playerPos.z - ISLAND_BINOCULARS_SPEC.z,
+    );
+    if (dist > ISLAND_BINOCULARS_SPEC.interactRange + 0.6) {
+      return false;
+    }
+    islandBinocularsActive = true;
+    islandBinocularsZoom = 1;
+    islandBinocularsYaw = ISLAND_BINOCULARS_SPEC.initialLookYaw;
+    islandBinocularsPitch = ISLAND_BINOCULARS_SPEC.initialLookPitch;
+    islandBinocularsLandmark = null;
+    camera.fov = getBinocularFovDeg(1);
+    camera.updateProjectionMatrix();
+    playerController.setVisible(false);
+    islandArea?.setBinocularsHeadAim(islandBinocularsYaw, islandBinocularsPitch);
+    inputManager.clearAllInputs();
+    soundManager.updateFootsteps(0, false, 0, false);
+    soundManager.playBinocularsToggle(true);
+    return true;
+  };
+
+  /** 5-F2 / 6-BAYSIDE-LIFE1 / 6-ISLAND1b: 犬なで・自販機購入・ベンチ/テラス席/ビーチチェア着座＆起立のコンテキストアクション実行 */
   const handleStreetLifeAction = (): boolean => {
     if (!playerController || controlMode !== 'foot') return false;
     if (streetLifeSystem.isSittingOnBench()) {
@@ -2749,7 +3017,13 @@ export function startGameEngine(
         0,
         getActiveCollisionWorld().getGroundHeight(seat.benchX, seat.benchZ),
       );
-      playerController.enterBenchSit(seat.seatRootX, gy, seat.seatRootZ, seat.facingYaw);
+      playerController.enterBenchSit(
+        seat.seatRootX,
+        gy + (seat.seatOffsetY ?? 0),
+        seat.seatRootZ,
+        seat.facingYaw,
+        seat.reclinePitchRad ?? 0,
+      );
       playerController.getPosition(playerPos);
       tpsCamera.alignBehind(seat.facingYaw);
       soundManager.updateFootsteps(0, false, 0, false);
@@ -3473,6 +3747,8 @@ export function startGameEngine(
       trainTransitSystem.isTicketModalOpen() ||
       trainTransitSystem.isInTransit() ||
       baysideCruiseSystem.isTicketModalOpen() ||
+      islandTreasureBookOpen ||
+      islandDiscoveryCard !== null ||
       fullMapOpen;
     if (isHomeUiBlocking) {
       input.moveX = 0;
@@ -3499,7 +3775,7 @@ export function startGameEngine(
     if (isBaysideCruisingNow) {
       baysideCruiseSystem.applyLookDelta(input.lookDeltaX, input.lookDeltaY);
       baysideCruiseSystem.applyZoomDelta(input.zoomDelta);
-    } else {
+    } else if (!islandBinocularsActive) {
       tpsCamera.applyLookDelta(input.lookDeltaX, input.lookDeltaY);
       tpsCamera.applyZoomDelta(input.zoomDelta);
     }
@@ -3878,6 +4154,7 @@ export function startGameEngine(
             camera.position.copy(cruiseCamPosScratch);
             camera.lookAt(cruiseCamLookScratch);
           }
+          soundManager.stopIslandAmbientAudio();
           soundManager.updateBayCruiseAudio(
             dt,
             true,
@@ -3887,106 +4164,378 @@ export function startGameEngine(
           );
         }
       } else {
-        soundManager.updateBayCruiseAudio(
-          dt,
-          false,
-          true,
-          0,
-          timeOfDayController?.getNightFactor() ?? 0,
-        );
-        if (input.interactPressed && playerController) {
-          if (
-            baysideCruiseSystem.getNearbyKind() !== 'none' &&
-            executeCruiseInteractAction()
-          ) {
-            modeOrPromptChanged = true;
-          } else if (
-            nearbyIslandNpcScratch.found &&
-            startNpcDialogueWithNearby()
-          ) {
-            modeOrPromptChanged = true;
-          }
-        }
+        soundManager.updateBayCruiseAudio(0, false, false, 0, 0);
         const activeCw = getActiveCollisionWorld();
-        if (playerController) {
-          playerController.setSpeedMultiplier(
-            Math.max(
-              streetLifeSystem.getPlayerSpeedMultiplier(),
-              konbiniShopSystem.getPlayerSpeedMultiplier(),
-              homeGarageSystem.getPlayerSpeedMultiplier(),
-            ),
-          );
-          playerController.update(dt, input, tpsCamera.getYaw());
-          playerController.getPosition(playerPos);
-        }
-        if (islandShoreToastPending) {
-          islandShoreToastPending = false;
-          modeOrPromptChanged = true;
-        }
-        focusPos.copy(playerPos);
-        const groundY = activeCw.getGroundHeightAtY(
-          playerPos.x,
-          playerPos.z,
-          playerPos.y,
-        );
-        tpsCamera.update(dt, playerPos, groundY);
-        if (playerController) {
-          const landingSpeed = playerController.consumeLandingSpeed();
-          if (landingSpeed > 0) {
-            soundManager.playLanding(landingSpeed);
+        const nightFactorNow = timeOfDayController?.getNightFactor() ?? 0;
+
+        if (islandBinocularsActive) {
+          // PHASE 6-ISLAND1b: しおかぜ灯台 双眼鏡ライブビュー（ドラッグ＋キーボード/矢印パン・実時間サメ認識）
+          const panScale = getBinocularPanScale(islandBinocularsZoom);
+          const keyPanSpeed = 1.15 * panScale;
+          if (Math.hypot(input.moveX, input.moveY) > 0.05) {
+            islandBinocularsYaw = wrapBinocularYaw(
+              islandBinocularsYaw - input.moveX * keyPanSpeed * dt,
+            );
+            islandBinocularsPitch = clampBinocularPitch(
+              islandBinocularsPitch + input.moveY * keyPanSpeed * 0.72 * dt,
+            );
           }
-          soundManager.updateFootsteps(
+          if (
+            Math.abs(input.lookDeltaX) > 1e-4 ||
+            Math.abs(input.lookDeltaY) > 1e-4
+          ) {
+            islandBinocularsYaw = wrapBinocularYaw(
+              islandBinocularsYaw - input.lookDeltaX * 0.0045 * panScale,
+            );
+            islandBinocularsPitch = clampBinocularPitch(
+              islandBinocularsPitch - input.lookDeltaY * 0.0038 * panScale,
+            );
+          }
+          const binoDeckY = activeCw.getGroundHeight(
+            ISLAND_BINOCULARS_SPEC.x,
+            ISLAND_BINOCULARS_SPEC.z,
+          );
+          const binoEyeY =
+            binoDeckY +
+            ISLAND_BINOCULARS_SPEC.deckOffsetY +
+            ISLAND_BINOCULARS_SPEC.eyeHeightOffset;
+          islandBinoCamPosScratch.set(
+            ISLAND_BINOCULARS_SPEC.x,
+            binoEyeY,
+            ISLAND_BINOCULARS_SPEC.z,
+          );
+          const cosP = Math.cos(islandBinocularsPitch);
+          const fx = -Math.sin(islandBinocularsYaw) * cosP;
+          const fy = Math.sin(islandBinocularsPitch);
+          const fz = -Math.cos(islandBinocularsYaw) * cosP;
+          islandBinoLookScratch.set(
+            islandBinoCamPosScratch.x + fx * 60.0,
+            islandBinoCamPosScratch.y + fy * 60.0,
+            islandBinoCamPosScratch.z + fz * 60.0,
+          );
+          camera.position.copy(islandBinoCamPosScratch);
+          camera.lookAt(islandBinoLookScratch);
+          focusPos.copy(islandBinoCamPosScratch);
+
+          islandArea?.setBinocularsHeadAim(
+            islandBinocularsYaw,
+            islandBinocularsPitch,
+          );
+          islandArea?.updateArea(dt, 'none', 0, playerPos.x, playerPos.z);
+          islandArea?.setTreasureSparkleTarget(null);
+          soundManager.updateFootsteps(0, false, 0, false);
+          soundManager.updateIslandAmbientAudio(
             dt,
-            playerController.getIsGrounded(),
-            playerController.getHorizontalSpeed(),
-            playerController.getLocomotionState() === 'run',
-            false,
-            false,
+            true,
+            ISLAND_BINOCULARS_SPEC.x,
+            ISLAND_BINOCULARS_SPEC.z,
+            binoDeckY,
+            nightFactorNow,
           );
-        }
 
-        islandArea?.updateArea(dt, 'none', 0, playerPos.x, playerPos.z);
-
-        const canIslandFootInteract =
-          controlMode === 'foot' &&
-          playerController !== null &&
-          !isHomeUiBlocking;
-        if (canIslandFootInteract && islandArea) {
-          islandArea.findNearestTalkableNpc(
-            playerPos.x,
-            playerPos.z,
-            nearbyIslandNpcScratch,
+          const hasShark =
+            islandArea?.getSharkWorldPosition(islandSharkPosScratch) ?? false;
+          const nextLm = detectBinocularLandmark(
+            islandBinoCamPosScratch.x,
+            islandBinoCamPosScratch.y,
+            islandBinoCamPosScratch.z,
+            islandBinocularsYaw,
+            islandBinocularsPitch,
+            islandBinocularsZoom,
+            hasShark ? islandSharkPosScratch : null,
           );
+          const prevLmId = islandBinocularsLandmark?.id ?? null;
+          const nextLmId = nextLm?.id ?? null;
+          islandBinocularsLandmark = nextLm;
+          if (
+            prevLmId !== nextLmId ||
+            Math.abs(input.moveX) > 0.05 ||
+            Math.abs(input.moveY) > 0.05 ||
+            Math.abs(input.lookDeltaX) > 1e-4 ||
+            Math.abs(input.lookDeltaY) > 1e-4
+          ) {
+            modeOrPromptChanged = true;
+          }
+          if (islandNearbyTreasureId !== null || islandNearbyBinoculars) {
+            islandNearbyTreasureId = null;
+            islandNearbyTreasureName = '';
+            islandNearbyTreasureVerb = '';
+            islandNearbyBinoculars = false;
+            modeOrPromptChanged = true;
+          }
         } else {
-          nearbyIslandNpcScratch.found = false;
-          nearbyIslandNpcScratch.npcId = '';
-          nearbyIslandNpcScratch.distanceMeters = Infinity;
-        }
-        const curIslandTalkNpcId = nearbyIslandNpcScratch.found
-          ? nearbyIslandNpcScratch.npcId
-          : null;
-        if (curIslandTalkNpcId !== lastNearbyTalkNpcId) {
-          lastNearbyTalkNpcId = curIslandTalkNpcId;
-          modeOrPromptChanged = true;
-        }
-        if (
-          baysideCruiseSystem.updateForIsland(
-            dt,
-            now,
-            canIslandFootInteract,
+          let islandInputConsumed = false;
+
+          // PHASE 6-ISLAND1b: ビーチチェア 8 脚・木製ベンチ 3 基からの起立
+          if (controlMode === 'foot' && streetLifeSystem.isSittingOnBench()) {
+            if (
+              Math.hypot(input.moveX, input.moveY) > 0.16 ||
+              input.jumpPressed ||
+              input.interactPressed ||
+              input.streetInteractPressed
+            ) {
+              standUpFromBench();
+              islandInputConsumed = true;
+              modeOrPromptChanged = true;
+            }
+          }
+
+          // 専用「🪑 すわる / 🚶 たつ」ボタン
+          if (
+            !islandInputConsumed &&
+            input.streetInteractPressed &&
+            controlMode === 'foot' &&
+            !isHomeUiBlocking
+          ) {
+            if (handleStreetLifeAction()) {
+              modeOrPromptChanged = true;
+            }
+            islandInputConsumed = true;
+          }
+
+          // 統合 E/F インタラクト（船・案内所 > 宝物 > 双眼鏡 > 近い方の座席/NPC）
+          if (
+            !islandInputConsumed &&
+            input.interactPressed &&
+            playerController &&
+            !isHomeUiBlocking
+          ) {
+            if (
+              baysideCruiseSystem.getNearbyKind() !== 'none' &&
+              executeCruiseInteractAction()
+            ) {
+              modeOrPromptChanged = true;
+            } else if (
+              islandNearbyTreasureId !== null &&
+              inspectNearbyIslandTreasureInternal()
+            ) {
+              modeOrPromptChanged = true;
+            } else if (
+              islandNearbyBinoculars &&
+              enterIslandBinocularsInternal()
+            ) {
+              modeOrPromptChanged = true;
+            } else {
+              const hasSeatPrompt = streetLifeSystem.getPromptKind() === 'bench';
+              const hasTalkPrompt = nearbyIslandNpcScratch.found;
+              if (hasSeatPrompt && hasTalkPrompt) {
+                if (
+                  streetLifeSystem.getPromptDistanceMeters() <=
+                  nearbyIslandNpcScratch.distanceMeters
+                ) {
+                  if (handleStreetLifeAction()) modeOrPromptChanged = true;
+                } else if (startNpcDialogueWithNearby()) {
+                  modeOrPromptChanged = true;
+                }
+              } else if (hasSeatPrompt) {
+                if (handleStreetLifeAction()) modeOrPromptChanged = true;
+              } else if (hasTalkPrompt) {
+                if (startNpcDialogueWithNearby()) modeOrPromptChanged = true;
+              }
+            }
+          }
+
+          let groundY = activeCw.getGroundHeightAtY(
             playerPos.x,
             playerPos.z,
-            {
-              onCruiseFinished: () => {
-                finishIslandVoyage('takeshiba', true);
+            playerPos.y,
+          );
+          if (playerController && streetLifeSystem.isSittingOnBench()) {
+            playerController.updateBenchSit(dt);
+            playerController.getPosition(playerPos);
+            focusPos.copy(playerPos);
+            groundY = activeCw.getGroundHeightAtY(
+              playerPos.x,
+              playerPos.z,
+              playerPos.y,
+            );
+            const seat = streetLifeSystem.getActiveBench();
+            if (seat) {
+              const benchGy = activeCw.getGroundHeight(seat.benchX, seat.benchZ);
+              benchPosScratch.set(seat.benchX, benchGy, seat.benchZ);
+              tpsCamera.updateBenchScenic(
+                dt,
+                benchPosScratch,
+                seat.facingYaw,
+                benchGy,
+                streetLifeSystem.getBenchElapsedSec(),
+              );
+            }
+            soundManager.updateFootsteps(dt, false, 0, false);
+          } else {
+            if (playerController) {
+              playerController.setSpeedMultiplier(
+                Math.max(
+                  streetLifeSystem.getPlayerSpeedMultiplier(),
+                  konbiniShopSystem.getPlayerSpeedMultiplier(),
+                  homeGarageSystem.getPlayerSpeedMultiplier(),
+                ),
+              );
+              playerController.update(dt, input, tpsCamera.getYaw());
+              playerController.getPosition(playerPos);
+            }
+            if (islandShoreToastPending) {
+              islandShoreToastPending = false;
+              modeOrPromptChanged = true;
+            }
+            focusPos.copy(playerPos);
+            groundY = activeCw.getGroundHeightAtY(
+              playerPos.x,
+              playerPos.z,
+              playerPos.y,
+            );
+            tpsCamera.update(dt, playerPos, groundY);
+            if (playerController) {
+              const landingSpeed = playerController.consumeLandingSpeed();
+              if (landingSpeed > 0) {
+                soundManager.playLanding(landingSpeed);
+              }
+              soundManager.updateFootsteps(
+                dt,
+                playerController.getIsGrounded(),
+                playerController.getHorizontalSpeed(),
+                playerController.getLocomotionState() === 'run',
+                false,
+                false,
+              );
+            }
+          }
+
+          islandArea?.updateArea(dt, 'none', 0, playerPos.x, playerPos.z);
+          soundManager.updateIslandAmbientAudio(
+            dt,
+            true,
+            playerPos.x,
+            playerPos.z,
+            groundY,
+            nightFactorNow,
+          );
+
+          const isIslandSitting = streetLifeSystem.isSittingOnBench();
+          const canIslandFootInteract =
+            controlMode === 'foot' &&
+            playerController !== null &&
+            !isHomeUiBlocking &&
+            !isIslandSitting;
+
+          // ビーチチェア・ベンチ着座プロンプト更新
+          const islandSeatTick = streetLifeSystem.updateIsland(
+            dt,
+            controlMode === 'foot' && playerController !== null && !isHomeUiBlocking,
+            playerPos.x,
+            playerPos.z,
+          );
+          if (islandSeatTick.stateChanged) {
+            modeOrPromptChanged = true;
+          }
+
+          // たからセンサー＆近接きらめきパーティクル＆ソナー音
+          const sensor = evaluateTreasureSensor(
+            playerPos.x,
+            playerPos.z,
+            islandTreasureState.discoveredIds,
+            islandTreasureSensorEnabled,
+          );
+          islandArea?.setTreasureSparkleTarget(
+            sensor.showSparkle ? sensor.nearestId : null,
+          );
+          const nextSensorDist =
+            sensor.nearestDistanceMeters !== null
+              ? Math.round(sensor.nearestDistanceMeters)
+              : null;
+          if (
+            islandTreasureSensorBand !== sensor.band ||
+            islandTreasureSensorLabel !== sensor.statusLabel ||
+            islandTreasureSensorDist !== nextSensorDist
+          ) {
+            islandTreasureSensorBand = sensor.band;
+            islandTreasureSensorLabel = sensor.statusLabel;
+            islandTreasureSensorDist = nextSensorDist;
+            modeOrPromptChanged = true;
+          }
+          if (
+            canIslandFootInteract &&
+            sensor.sonarIntervalSec > 0 &&
+            (sensor.band === 'far' ||
+              sensor.band === 'close' ||
+              sensor.band === 'very_close')
+          ) {
+            islandTreasureSonarTimerSec -= dt;
+            if (islandTreasureSonarTimerSec <= 0) {
+              islandTreasureSonarTimerSec = sensor.sonarIntervalSec;
+              soundManager.playTreasureSonarPing(sensor.band);
+            }
+          } else {
+            islandTreasureSonarTimerSec = 0.25;
+          }
+
+          // 至近宝物・灯台双眼鏡プロンプト
+          const nearbyTreasure = canIslandFootInteract
+            ? findNearbyInspectableTreasure(
+                playerPos.x,
+                playerPos.z,
+                islandTreasureState.discoveredIds,
+              )
+            : null;
+          const nextTreasureId = nearbyTreasure ? nearbyTreasure.id : null;
+          if (nextTreasureId !== islandNearbyTreasureId) {
+            islandNearbyTreasureId = nextTreasureId;
+            islandNearbyTreasureName = nearbyTreasure ? nearbyTreasure.name : '';
+            islandNearbyTreasureVerb = nearbyTreasure
+              ? nearbyTreasure.inspectVerb
+              : '';
+            modeOrPromptChanged = true;
+          }
+
+          const nextNearbyBino =
+            canIslandFootInteract &&
+            Math.hypot(
+              playerPos.x - ISLAND_BINOCULARS_SPEC.x,
+              playerPos.z - ISLAND_BINOCULARS_SPEC.z,
+            ) <= ISLAND_BINOCULARS_SPEC.interactRange;
+          if (nextNearbyBino !== islandNearbyBinoculars) {
+            islandNearbyBinoculars = nextNearbyBino;
+            modeOrPromptChanged = true;
+          }
+
+          if (canIslandFootInteract && islandArea) {
+            islandArea.findNearestTalkableNpc(
+              playerPos.x,
+              playerPos.z,
+              nearbyIslandNpcScratch,
+            );
+          } else {
+            nearbyIslandNpcScratch.found = false;
+            nearbyIslandNpcScratch.npcId = '';
+            nearbyIslandNpcScratch.distanceMeters = Infinity;
+          }
+          const curIslandTalkNpcId = nearbyIslandNpcScratch.found
+            ? nearbyIslandNpcScratch.npcId
+            : null;
+          if (curIslandTalkNpcId !== lastNearbyTalkNpcId) {
+            lastNearbyTalkNpcId = curIslandTalkNpcId;
+            modeOrPromptChanged = true;
+          }
+          if (
+            baysideCruiseSystem.updateForIsland(
+              dt,
+              now,
+              canIslandFootInteract,
+              playerPos.x,
+              playerPos.z,
+              {
+                onCruiseFinished: () => {
+                  finishIslandVoyage('takeshiba', true);
+                },
               },
-            },
-          )
-        ) {
-          modeOrPromptChanged = true;
+            )
+          ) {
+            modeOrPromptChanged = true;
+          }
         }
       }
     } else {
+    soundManager.stopIslandAmbientAudio();
     soundManager.updateBayCruiseAudio(0, false, false, 0, 0);
     // 5-F3c-2: 降車後のブランコ・スプリング木馬は常に自然な減衰振動で静止状態へ戻す
     playgroundPlaySystem.updatePassiveDamping(dt);
@@ -5600,6 +6149,13 @@ export function startGameEngine(
       konbiniShopSystem.resetToInitial();
       trainTransitSystem.resetToInitial(true);
       baysideCruiseSystem.resetTransientState(true);
+      islandTreasureState = createDefaultIslandTreasureSave();
+      islandTreasureSensorEnabled = true;
+      islandTreasureSensorBand = 'idle';
+      islandTreasureSensorDist = null;
+      islandTreasureSensorLabel = 'さがしてみよう';
+      resetIslandPlayTransient();
+      islandArea?.setDiscoveredTreasureIds([]);
       resetTrainStationsAndCabin();
       if (activeWorldArea !== 'city') {
         applyActiveAreaVisibility('city');
@@ -5693,6 +6249,7 @@ export function startGameEngine(
       bankSystem.closeModal();
       konbiniShopSystem.closeModal();
       trainTransitSystem.closeTicketModal();
+      resetIslandPlayTransient();
       appScreenMode = transitionAppScreenMode(appScreenMode, 'open_pause');
       inputManager.clearAllInputs();
       soundManager.setMenuAudioMode('paused');
@@ -5710,6 +6267,7 @@ export function startGameEngine(
     returnToTitle: () => {
       if (arrestCinematic?.isActive()) return;
       closeNpcDialogueInternal(false);
+      resetIslandPlayTransient();
       cancelHomeShower();
       if (homeGarageSystem.isSittingOnHomeSeat()) {
         standUpFromHomeSeat();
@@ -6129,6 +6687,77 @@ export function startGameEngine(
       if (dir !== 'none') {
         finishIslandVoyage(dir === 'to_island' ? 'island' : 'takeshiba', true);
       }
+    },
+    toggleIslandTreasureSensor: () => {
+      islandTreasureSensorEnabled = !islandTreasureSensorEnabled;
+      if (!islandTreasureSensorEnabled) {
+        islandArea?.setTreasureSparkleTarget(null);
+      }
+      soundManager.playAtmBeep('tap');
+      emitStatus();
+    },
+    openIslandTreasureBook: () => {
+      if (
+        activeWorldArea !== 'island' ||
+        baysideCruiseSystem.isCruiseActive() ||
+        islandBinocularsActive
+      ) {
+        return;
+      }
+      closeNpcDialogueInternal(false);
+      islandTreasureBookOpen = true;
+      inputManager.clearAllInputs();
+      soundManager.playDialogueUiSe('open');
+      emitStatus();
+    },
+    closeIslandTreasureBook: () => {
+      if (!islandTreasureBookOpen) return;
+      islandTreasureBookOpen = false;
+      inputManager.clearAllInputs();
+      soundManager.playDialogueUiSe('close');
+      emitStatus();
+    },
+    dismissIslandTreasureCard: () => {
+      if (!islandDiscoveryCard) return;
+      islandDiscoveryCard = null;
+      inputManager.clearAllInputs();
+      soundManager.playDialogueUiSe('close');
+      emitStatus();
+    },
+    inspectNearbyIslandTreasure: () => {
+      if (inspectNearbyIslandTreasureInternal()) {
+        emitStatus();
+      }
+    },
+    enterIslandBinoculars: () => {
+      if (enterIslandBinocularsInternal()) {
+        emitStatus();
+      }
+    },
+    exitIslandBinoculars: () => {
+      if (exitIslandBinocularsInternal(true)) {
+        emitStatus();
+      }
+    },
+    setIslandBinocularsZoom: (zoom: BinocularZoomLevel) => {
+      if (!islandBinocularsActive) return;
+      if (islandBinocularsZoom === zoom) return;
+      islandBinocularsZoom = zoom;
+      camera.fov = getBinocularFovDeg(zoom);
+      camera.updateProjectionMatrix();
+      soundManager.playBinocularsZoom(zoom);
+      emitStatus();
+    },
+    panIslandBinoculars: (deltaYawRad: number, deltaPitchRad: number) => {
+      if (!islandBinocularsActive) return;
+      const scale = getBinocularPanScale(islandBinocularsZoom);
+      islandBinocularsYaw = wrapBinocularYaw(
+        islandBinocularsYaw + deltaYawRad * scale,
+      );
+      islandBinocularsPitch = clampBinocularPitch(
+        islandBinocularsPitch + deltaPitchRad * scale,
+      );
+      emitStatus();
     },
     triggerNpcTalk: () => {
       if (startNpcDialogueWithNearby()) {

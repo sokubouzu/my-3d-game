@@ -396,14 +396,25 @@ export class PlayerController {
     this.speedMultiplier = Math.max(0.5, Math.min(1.6, mult));
   }
 
-  /** PHASE 5-F2 / FIX-BENCH-HEAD: 公園・駅前広場のベンチへ着座する（Mixamo Sitting クリップを着座後半からスムーズ再生） */
-  public enterBenchSit(x: number, y: number, z: number, yaw: number): void {
+  /** PHASE 5-F2 / FIX-BENCH-HEAD / 6-ISLAND1b: 公園ベンチ・ビーチチェア等へ着座する（Mixamo Sitting クリップを着座後半からスムーズ再生） */
+  public enterBenchSit(
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    reclinePitchRad = 0,
+  ): void {
     this.bicyclePose.reset();
     this.playgroundPose.reset();
     this.yaw = normalizeAngle(yaw);
     this.player.root.position.set(x, y, z);
-    this.player.root.rotation.order = 'XYZ';
-    this.player.root.rotation.set(0, this.yaw, 0);
+    if (Math.abs(reclinePitchRad) > 1e-4) {
+      this.player.root.rotation.order = 'YXZ';
+      this.player.root.rotation.set(reclinePitchRad, this.yaw, 0);
+    } else {
+      this.player.root.rotation.order = 'XYZ';
+      this.player.root.rotation.set(0, this.yaw, 0);
+    }
     this.player.root.visible = true;
     this.velocity.set(0, 0, 0);
     this.verticalVelocity = 0;

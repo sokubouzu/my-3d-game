@@ -33,6 +33,7 @@ export interface IslandGlbAssetsHandle {
     voyageProgress01: number,
   ) => void;
   readonly getShipPose: (outPos: THREE.Vector3) => number;
+  readonly getSharkWorldPosition: (outPos: THREE.Vector3) => boolean;
   readonly computeVoyageCamera: (
     mode: 'deck' | 'overview',
     lookYawOffset: number,
@@ -463,7 +464,7 @@ export function createIslandGlbAssets(
   for (let i = 0; i < ISLAND_CHAIR_PLACEMENTS.length; i += 1) {
     const p = ISLAND_CHAIR_PLACEMENTS[i];
     const gy = sampleIslandGroundY(p.x, p.z);
-    collisionWorld.upsertCollider(`island_chair_${i}`, p.x, p.z, 0.85, 1.55, p.yaw, gy - 0.3, gy + 1.0);
+    collisionWorld.upsertCollider(`island_chair_${i}`, p.x, p.z, 1.02, 0.76, p.yaw, gy - 0.3, gy + 1.0);
   }
   {
     const daisY = sampleIslandGroundY(
@@ -540,7 +541,7 @@ export function createIslandGlbAssets(
           inst.rotation.y = p.yaw;
           inst.scale.setScalar(p.scale);
           group.add(inst);
-          collisionWorld.upsertCollider(`island_chair_${i}`, p.x, p.z, 0.85, 1.55, p.yaw, gy - 0.3, gy + 1.0);
+          collisionWorld.upsertCollider(`island_chair_${i}`, p.x, p.z, 1.02, 0.76, p.yaw, gy - 0.3, gy + 1.0);
         }
       }
 
@@ -819,6 +820,15 @@ export function createIslandGlbAssets(
     getShipPose: (outPos: THREE.Vector3) => {
       outPos.set(curShipX, curShipY, curShipZ);
       return curShipYaw;
+    },
+    getSharkWorldPosition: (outPos: THREE.Vector3) => {
+      if (!sharkRoot) return false;
+      outPos.set(
+        sharkRoot.position.x,
+        sharkRoot.position.y + sharkNormalizedHeight * 0.72,
+        sharkRoot.position.z,
+      );
+      return true;
     },
     computeVoyageCamera: (
       mode: 'deck' | 'overview',

@@ -370,3 +370,97 @@ export function resolveIslandAreaLabel(x: number, z: number): string {
   }
   return 'やしの こみち';
 }
+
+const ISLAND_TOURIST_ROLES: readonly string[] = [
+  'island_tourist_beach_a',
+  'island_tourist_beach_b',
+  'island_tourist_lighthouse',
+  'island_tourist_trail',
+  'island_tourist_pier',
+];
+
+/**
+ * PHASE 6-ISLAND1b: 未発見の宝物状況に応じた NPC ヒント台詞（全8種発見後は祝福コメント）を
+ * 既存カタログへ自然に合流させた会話リストを返す。
+ */
+export function getIslandDialoguesForTreasureState(
+  discoveredIds: readonly string[],
+  hintBuilder: (
+    npcRole: string,
+    discovered: readonly string[],
+  ) => { isAllComplete: boolean; targetSpotLabel: string | null; hintText: string },
+): readonly DialogueEntry[] {
+  const guideHint = hintBuilder('island_guide', discoveredIds);
+  const dynamicEntries: DialogueEntry[] = [];
+
+  // 案内所係員には「たからの ヒント を きく」選択肢付きのウェルカム会話を優先挿入
+  dynamicEntries.push({
+    id: `isl_guide_welcome_treasure_${discoveredIds.length}`,
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 98,
+    condition: { roles: ['island_guide'] },
+    pages: [
+      {
+        text: 'しおかぜじま へ ようこそ！ たからさがし や とうだい の そうがんきょう も たのしいよ。なに が きになるかな？',
+        choices: [
+          {
+            id: 'isl_guide_treasure_hint_choice',
+            label: guideHint.isAllComplete
+              ? '👑 ぜんぶ みつけたよ！'
+              : '💎 たから の ヒント を きく',
+            nextPages: [
+              {
+                text: guideHint.hintText,
+              },
+            ],
+          },
+          {
+            id: 'isl_guide_spots',
+            label: '🏝️ おすすめ の ばしょ は？',
+            nextPages: [
+              {
+                text: 'きた の たかだい の「しおかぜ とうだい」にある そうがんきょう からは ふじさん や サメ が みえるよ！',
+              },
+              {
+                text: 'ひがし の「かいぞくの いりえ」には いわ の もん の おく に でんせつの たからばこ が あるんだって！',
+              },
+            ],
+          },
+          {
+            id: 'isl_guide_return',
+            label: '🚢 かえり の ふね に のりたい',
+            nextPages: [
+              {
+                text: 'すぐ まえ の まどぐち で「たけしば ゆき きっぷ」が かえるよ！ おかね が たりない とき でも むりょう きっぷ を わたす から あんしん してね。',
+              },
+              {
+                text: 'きっぷ を もったら、さんばし の さき に とまっている おおきな かいぞくせん へ むかってね！',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+  for (let i = 0; i < ISLAND_TOURIST_ROLES.length; i += 1) {
+    const role = ISLAND_TOURIST_ROLES[i];
+    const hint = hintBuilder(role, discoveredIds);
+    dynamicEntries.push({
+      id: `isl_treasure_hint_${role}_${discoveredIds.length}`,
+      npcKind: 'citizen',
+      category: 'area',
+      priority: 94,
+      condition: { roles: [role] },
+      pages: [
+        {
+          text: hint.hintText,
+        },
+      ],
+    });
+  }
+
+  return [...dynamicEntries, ...ISLAND_DIALOGUES];
+}
+

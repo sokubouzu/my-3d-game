@@ -3,6 +3,7 @@ import {
   startGameEngine,
   type EngineStatus,
   type GameEngineHandle,
+  type IslandPlayStatusSnapshot,
 } from './engine/scene';
 import {
   COIN_PLACEMENTS,
@@ -14,6 +15,8 @@ import {
   formatTimeAttackMs,
   formatYen,
 } from './gameplay';
+import type { BinocularZoomLevel } from './gameplay/islandBinocularsLogic';
+import { ISLAND_TREASURE_TOTAL_COUNT } from './gameplay/islandTreasureLogic';
 import { WANTED_LEVEL_LABELS } from './police';
 import { AtmModal } from './ui/AtmModal';
 import { CruiseTicketModal } from './ui/CruiseTicketModal';
@@ -22,6 +25,8 @@ import { DialogueModal } from './ui/DialogueModal';
 import { FullAreaMapModal } from './ui/FullAreaMapModal';
 import { HomeGarageModal } from './ui/HomeGarageModal';
 import { HowToPlayModal } from './ui/HowToPlayModal';
+import { IslandBinocularsOverlay } from './ui/IslandBinocularsOverlay';
+import { IslandTreasureBookModal } from './ui/IslandTreasureBookModal';
 import { KonbiniShopModal } from './ui/KonbiniShopModal';
 import type {
   PaymentPracticeCompletionPayload,
@@ -55,6 +60,28 @@ import {
 import { TIME_OF_DAY_LABELS, type TimeOfDayMode } from './world/timeOfDay';
 import { WEATHER_LABELS } from './world/weather';
 import type { BaysideCruiseCourseId } from './world/takeshibaBaysideConfig';
+
+const INITIAL_ISLAND_PLAY_STATUS: IslandPlayStatusSnapshot = {
+  discoveredIds: [],
+  discoveredCount: 0,
+  totalCount: ISLAND_TREASURE_TOTAL_COUNT,
+  completionBonusClaimed: false,
+  sensorEnabled: true,
+  sensorBand: 'idle',
+  sensorDistanceMeters: null,
+  sensorLabel: 'さがしてみよう',
+  nearbyTreasureId: null,
+  nearbyTreasureName: '',
+  nearbyTreasureVerb: '',
+  bookOpen: false,
+  discoveryCard: null,
+  nearbyBinoculars: false,
+  binocularsActive: false,
+  binocularsZoom: 1,
+  binocularsHeadingDeg: 0,
+  binocularsCardinal: 'きた',
+  binocularsLandmark: null,
+};
 
 function createInitialStatus(): EngineStatus {
   return {
@@ -274,6 +301,7 @@ function createInitialStatus(): EngineStatus {
   konbiniShop: INITIAL_KONBINI_SHOP_STATUS,
   trainTransit: INITIAL_TRAIN_TRANSIT_STATUS,
   baysideCruise: INITIAL_BAYSIDE_CRUISE_STATUS,
+  islandPlay: INITIAL_ISLAND_PLAY_STATUS,
   };
 }
 
@@ -678,6 +706,39 @@ export function App() {
   const handleSkipSeaVoyage = useCallback(() => {
     engineRef.current?.skipSeaVoyage();
   }, []);
+  const handleToggleIslandSensor = useCallback(() => {
+    engineRef.current?.toggleIslandTreasureSensor();
+  }, []);
+  const handleOpenIslandBook = useCallback(() => {
+    engineRef.current?.openIslandTreasureBook();
+  }, []);
+  const handleCloseIslandBook = useCallback(() => {
+    engineRef.current?.closeIslandTreasureBook();
+  }, []);
+  const handleDismissIslandCard = useCallback(() => {
+    engineRef.current?.dismissIslandTreasureCard();
+  }, []);
+  const handleInspectIslandTreasure = useCallback(() => {
+    engineRef.current?.inspectNearbyIslandTreasure();
+  }, []);
+  const handleEnterIslandBinoculars = useCallback(() => {
+    engineRef.current?.enterIslandBinoculars();
+  }, []);
+  const handleExitIslandBinoculars = useCallback(() => {
+    engineRef.current?.exitIslandBinoculars();
+  }, []);
+  const handleSetIslandBinocularsZoom = useCallback(
+    (zoom: BinocularZoomLevel) => {
+      engineRef.current?.setIslandBinocularsZoom(zoom);
+    },
+    [],
+  );
+  const handlePanIslandBinoculars = useCallback(
+    (deltaYawRad: number, deltaPitchRad: number) => {
+      engineRef.current?.panIslandBinoculars(deltaYawRad, deltaPitchRad);
+    },
+    [],
+  );
 
   const arrestCinematic = status.arrestCinematic;
   const isCinematicActive = arrestCinematic.active;
@@ -692,12 +753,18 @@ export function App() {
   const isTrainCabinView = status.trainTransit.isCabinViewActive;
   const cruiseTicketModalOpen = status.baysideCruise.ticketModalOpen;
   const isBaysideCruising = status.baysideCruise.isCruising;
+  const islandBinocularsActive = status.islandPlay.binocularsActive;
+  const islandBookOpen = status.islandPlay.bookOpen;
+  const islandDiscoveryCardOpen = status.islandPlay.discoveryCard !== null;
   const isTitleScreen = status.appScreenMode === 'title';
   const isPausedScreen = status.appScreenMode === 'paused';
   const isPlayingScreen = status.appScreenMode === 'playing';
   const showGameplayHud = isPlayingScreen && !isCinematicActive;
   const showNormalHud =
-    showGameplayHud && !isTrainCabinView && !isBaysideCruising;
+    showGameplayHud &&
+    !isTrainCabinView &&
+    !isBaysideCruising &&
+    !islandBinocularsActive;
 
   const canOpenFullMap =
     isPlayingScreen &&
@@ -705,6 +772,9 @@ export function App() {
     !isTrainInTransit &&
     !isTrainCabinView &&
     !isBaysideCruising &&
+    !islandBinocularsActive &&
+    !islandBookOpen &&
+    !islandDiscoveryCardOpen &&
     !homeModalOpen &&
     !missionModalOpen &&
     !dialogueOpen &&
@@ -803,6 +873,18 @@ export function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'Escape' || e.repeat) return;
       e.preventDefault();
+      if (islandBinocularsActive) {
+        engineRef.current?.exitIslandBinoculars();
+        return;
+      }
+      if (islandDiscoveryCardOpen) {
+        engineRef.current?.dismissIslandTreasureCard();
+        return;
+      }
+      if (islandBookOpen) {
+        engineRef.current?.closeIslandTreasureBook();
+        return;
+      }
       if (fullMapOpen) {
         setFullMapOpen(false);
         return;
@@ -845,6 +927,9 @@ export function App() {
     isPlayingScreen,
     isCinematicActive,
     isTrainInTransit,
+    islandBinocularsActive,
+    islandDiscoveryCardOpen,
+    islandBookOpen,
     fullMapOpen,
     cruiseTicketModalOpen,
     trainTicketModalOpen,
@@ -1016,7 +1101,7 @@ export function App() {
           aria-hidden="true"
         />
       )}
-      {showGameplayHud && !isTrainCabinView && (
+      {showGameplayHud && !isTrainCabinView && !islandBinocularsActive && (
         <TouchControls
           controlMode={status.controlMode}
           canEnterVehicle={status.canEnterVehicle}
@@ -1059,12 +1144,57 @@ export function App() {
           onTrainInteract={handleTrainInteract}
           baysideCruise={status.baysideCruise}
           onCruiseInteract={handleCruiseInteract}
+          islandPlay={status.islandPlay}
+          onInspectIslandTreasure={handleInspectIslandTreasure}
+          onEnterIslandBinoculars={handleEnterIslandBinoculars}
           onHorn={handleHorn}
         />
       )}
       {showNormalHud && (
         <>
       <DebugHud status={status} />
+      {/* PHASE 6-ISLAND1b: しおかぜじま専用 たからセンサー＆たからずかん コンパクト HUD */}
+      {status.trainTransit.activeArea === 'island' && (
+        <div
+          className="island-treasure-hud"
+          aria-label="たからさがし HUD"
+        >
+          <button
+            type="button"
+            className={`island-sensor-btn is-band-${status.islandPlay.sensorBand}`}
+            onClick={handleToggleIslandSensor}
+            aria-pressed={status.islandPlay.sensorEnabled}
+            aria-label={`たからセンサー ${status.islandPlay.sensorEnabled ? 'ON' : 'OFF'} ${status.islandPlay.sensorLabel}`}
+          >
+            <span className="island-sensor-led" aria-hidden="true" />
+            <span className="island-sensor-text">
+              <span className="island-sensor-title">
+                📡 センサー {status.islandPlay.sensorEnabled ? 'ON' : 'OFF'}
+              </span>
+              <span className="island-sensor-state">
+                {status.islandPlay.sensorLabel}
+                {status.islandPlay.sensorDistanceMeters !== null &&
+                status.islandPlay.sensorBand !== 'complete' &&
+                status.islandPlay.sensorBand !== 'off'
+                  ? `（約${status.islandPlay.sensorDistanceMeters}m）`
+                  : ''}
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="island-book-btn"
+            onClick={handleOpenIslandBook}
+            aria-label={`たからずかん ${status.islandPlay.discoveredCount} / ${status.islandPlay.totalCount}`}
+          >
+            <span aria-hidden="true">📖</span>
+            <span>
+              ずかん {status.islandPlay.discoveredCount}/
+              {status.islandPlay.totalCount}
+            </span>
+          </button>
+        </div>
+      )}
       {/* 6-TRAIN1a: 切符購入・乗車案内トースト */}
       {status.trainTransit.toastMessage && (
         <div
@@ -1363,10 +1493,12 @@ export function App() {
         </div>
       )}
 
-      {/* 5-F2: ベンチ休憩＆街眺めモード中の下部ヒントバナー */}
+      {/* 5-F2 / 6-ISLAND1b: ベンチ・ビーチチェア休憩＆眺めモード中の下部ヒントバナー */}
       {streetLife.isSittingOnBench && (
         <div className="bench-rest-banner" role="status" aria-live="polite">
-          🪑 {streetLife.activeBenchLabel ?? 'ベンチ'}で休憩中 — 街眺めモード（移動またはボタンで立つ）
+          {status.trainTransit.activeArea === 'island'
+            ? `🏖️ ${streetLife.activeBenchLabel ?? 'ビーチチェア'} で ひとやすみ中 — うみながめモード（うごく か ボタン で たつ）`
+            : `🪑 ${streetLife.activeBenchLabel ?? 'ベンチ'}で休憩中 — 街眺めモード（移動またはボタンで立つ）`}
         </div>
       )}
 
@@ -2627,8 +2759,95 @@ export function App() {
           onClose={handleCloseFullMap}
         />
       )}
+      {/* PHASE 6-ISLAND1b: 宝物発見＆コンプリートお祝いカード */}
+      {showNormalHud && status.islandPlay.discoveryCard && (
+        <div
+          className="island-discovery-card-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="たからを みつけたよ"
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) {
+              handleDismissIslandCard();
+            }
+          }}
+        >
+          <div
+            className={`island-discovery-card${
+              status.islandPlay.discoveryCard.isGrandPrize ? ' is-grand' : ''
+            }${
+              status.islandPlay.discoveryCard.justCompletedAll
+                ? ' is-complete'
+                : ''
+            }`}
+          >
+            <div className="island-discovery-badge">
+              {status.islandPlay.discoveryCard.justCompletedAll
+                ? '👑 ぜんぶ コンプリート！'
+                : '✨ たからを みつけたよ！'}
+            </div>
+            <div className="island-discovery-icon" aria-hidden="true">
+              {status.islandPlay.discoveryCard.icon}
+            </div>
+            <div className="island-discovery-spot">
+              {status.islandPlay.discoveryCard.spotLabel}
+            </div>
+            <h2 className="island-discovery-name">
+              {status.islandPlay.discoveryCard.name}
+            </h2>
+            <p className="island-discovery-desc">
+              {status.islandPlay.discoveryCard.description}
+            </p>
+            <div className="island-discovery-rewards">
+              <span className="island-discovery-reward-pill">
+                🪙 +¥
+                {status.islandPlay.discoveryCard.rewardYen.toLocaleString(
+                  'en-US',
+                )}
+              </span>
+              {status.islandPlay.discoveryCard.completionBonusYen > 0 && (
+                <span className="island-discovery-reward-pill is-bonus">
+                  🎉 コンプリート +¥
+                  {status.islandPlay.discoveryCard.completionBonusYen.toLocaleString(
+                    'en-US',
+                  )}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              className="island-discovery-close-btn"
+              onClick={handleDismissIslandCard}
+            >
+              やったね！（とじる）
+            </button>
+          </div>
+        </div>
+      )}
+      {/* PHASE 6-ISLAND1b: しおかぜじま「たからずかん」モーダル */}
+      {showNormalHud && (
+        <IslandTreasureBookModal
+          open={status.islandPlay.bookOpen}
+          discoveredIds={status.islandPlay.discoveredIds}
+          completionBonusClaimed={status.islandPlay.completionBonusClaimed}
+          onClose={handleCloseIslandBook}
+        />
+      )}
+      {/* PHASE 6-ISLAND1b: しおかぜ灯台「観光用そうがんきょう」オーバーレイ */}
+      {showGameplayHud && status.islandPlay.binocularsActive && (
+        <IslandBinocularsOverlay
+          active={status.islandPlay.binocularsActive}
+          zoom={status.islandPlay.binocularsZoom}
+          headingDeg={status.islandPlay.binocularsHeadingDeg}
+          cardinal={status.islandPlay.binocularsCardinal}
+          landmark={status.islandPlay.binocularsLandmark}
+          onSetZoom={handleSetIslandBinocularsZoom}
+          onPan={handlePanIslandBinoculars}
+          onExit={handleExitIslandBinoculars}
+        />
+      )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: FIX-ISLAND1a-2
+        BUILD: PHASE 6-ISLAND1b
       </div>
     </div>
   );

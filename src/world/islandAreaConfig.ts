@@ -1036,3 +1036,155 @@ export const ISLAND_NPCS: readonly IslandNpcSpec[] = [
     yaw: -Math.PI * 0.35,
   },
 ];
+
+/**
+ * PHASE 6-ISLAND1b: しおかぜ灯台 展望デッキ「観光用そうがんきょう」の単一ソース配置。
+ * - デッキ南西角に接地し、海・白砂ビーチ・桟橋・富士山・海賊の入り江・沖合サメを見渡せる。
+ */
+export const ISLAND_BINOCULARS_SPEC = {
+  x: -5.6,
+  z: -29.2,
+  deckOffsetY: 0.06,
+  eyeHeightOffset: 1.44,
+  yaw: 0.42,
+  interactRange: 2.5,
+  initialLookYaw: 2.65,
+  initialLookPitch: -0.06,
+} as const;
+
+export interface IslandBenchPlacement {
+  readonly id: string;
+  readonly label: string;
+  readonly x: number;
+  readonly z: number;
+  readonly yaw: number;
+  readonly deckOffsetY: number;
+}
+
+/** PHASE 6-ISLAND1b: 島内木製ベンチ 3 基（乾いた陸地・障害物非干渉を確認済み） */
+export const ISLAND_BENCH_PLACEMENTS: readonly IslandBenchPlacement[] = [
+  {
+    id: 'island_bench_pier_plaza',
+    label: 'あんないじょ まえ ベンチ',
+    x: -11.6,
+    z: 29.6,
+    yaw: 0.15,
+    deckOffsetY: 0,
+  },
+  {
+    id: 'island_bench_lighthouse_deck',
+    label: 'とうだい てんぼう ベンチ',
+    x: 4.4,
+    z: -31.8,
+    yaw: 0.0,
+    deckOffsetY: 0.06,
+  },
+  {
+    id: 'island_bench_forest_trail',
+    label: 'やしの こみち ベンチ',
+    x: -8.0,
+    z: 15.2,
+    yaw: 0.45,
+    deckOffsetY: 0,
+  },
+];
+
+/** PHASE 6-ISLAND1b: 島内着座可能シート（ビーチチェア8脚＋木製ベンチ3基＝計11席） */
+export interface IslandSeatSpec {
+  readonly id: string;
+  readonly kind: 'beach_chair' | 'bench';
+  readonly label: string;
+  readonly x: number;
+  readonly z: number;
+  readonly facingYaw: number;
+  readonly seatRootX: number;
+  readonly seatRootZ: number;
+  readonly seatOffsetY: number;
+  readonly reclinePitchRad: number;
+  readonly standX: number;
+  readonly standZ: number;
+  readonly deckOffsetY: number;
+}
+
+let cachedIslandSeats: readonly IslandSeatSpec[] | null = null;
+
+/**
+ * しおかぜじま全 11 席（ビーチチェア 8 脚＋木製ベンチ 3 基）の単一ソース定義を遅延生成する。
+ * - beach_chair.glb は正規化後、背もたれがローカル -X・座面最低点が X∈[0.05,0.25] (Y≈0.27m)・前方が +X のため、
+ *   inst.rotation.y = p.yaw 時は facingYaw = p.yaw + PI/2。
+ * - 起立先はパラソル・隣接チェア・海を回避した陸側安全オフセット（right * 1.22m）を採用。
+ */
+export function getIslandSeats(): readonly IslandSeatSpec[] {
+  if (cachedIslandSeats) return cachedIslandSeats;
+  const seats: IslandSeatSpec[] = [];
+  const clampScratch: IslandShoreClampResult = { x: 0, z: 0, clamped: false };
+
+  for (let i = 0; i < ISLAND_CHAIR_PLACEMENTS.length; i += 1) {
+    const ch = ISLAND_CHAIR_PLACEMENTS[i];
+    const facingYaw = ch.yaw + Math.PI * 0.5;
+    const fwdX = Math.sin(facingYaw);
+    const fwdZ = Math.cos(facingYaw);
+    const rightX = Math.cos(facingYaw);
+    const rightZ = -Math.sin(facingYaw);
+    let standX = ch.x + rightX * 1.22;
+    let standZ = ch.z + rightZ * 1.22;
+    if (clampIslandPlayerToSafeLand(standX, standZ, clampScratch)) {
+      standX = clampScratch.x;
+      standZ = clampScratch.z;
+    }
+    seats.push({
+      id: `island_chair_${i}`,
+      kind: 'beach_chair',
+      label: 'ビーチチェア',
+      x: ch.x,
+      z: ch.z,
+      facingYaw,
+      seatRootX: ch.x + fwdX * 0.46,
+      seatRootZ: ch.z + fwdZ * 0.46,
+      seatOffsetY: -0.11,
+      reclinePitchRad: -0.22,
+      standX,
+      standZ,
+      deckOffsetY: 0,
+    });
+  }
+
+  for (let i = 0; i < ISLAND_BENCH_PLACEMENTS.length; i += 1) {
+    const bn = ISLAND_BENCH_PLACEMENTS[i];
+    const fwdX = Math.sin(bn.yaw);
+    const fwdZ = Math.cos(bn.yaw);
+    let standX = bn.x + fwdX * 1.05;
+    let standZ = bn.z + fwdZ * 1.05;
+    if (clampIslandPlayerToSafeLand(standX, standZ, clampScratch)) {
+      standX = clampScratch.x;
+      standZ = clampScratch.z;
+    }
+    seats.push({
+      id: bn.id,
+      kind: 'bench',
+      label: bn.label,
+      x: bn.x,
+      z: bn.z,
+      facingYaw: bn.yaw,
+      seatRootX: bn.x + fwdX * 0.4,
+      seatRootZ: bn.z + fwdZ * 0.4,
+      seatOffsetY: bn.deckOffsetY,
+      reclinePitchRad: 0,
+      standX,
+      standZ,
+      deckOffsetY: bn.deckOffsetY,
+    });
+  }
+
+  cachedIslandSeats = seats;
+  return cachedIslandSeats;
+}
+
+export function findIslandSeatById(seatId: string): IslandSeatSpec | null {
+  const seats = getIslandSeats();
+  for (let i = 0; i < seats.length; i += 1) {
+    if (seats[i].id === seatId) return seats[i];
+  }
+  return null;
+}
+
