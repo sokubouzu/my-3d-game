@@ -12,9 +12,11 @@ import {
   ISLAND_TREASURE_CHEST_PLACEMENT,
   ISLAND_UMBRELLA_PLACEMENTS,
   ISLAND_WATER_Y,
+  computeIslandSharkPoseY,
   resolveIslandRockTransform,
   sampleIslandGroundY,
   sampleIslandOceanWaveOffset,
+  type IslandSharkPoseYOut,
 } from './islandAreaConfig';
 
 export type IslandVoyageDirection = 'none' | 'to_island' | 'to_takeshiba';
@@ -48,6 +50,13 @@ const _center = new THREE.Vector3();
 const _localCam = new THREE.Vector3();
 const _worldCamDir = new THREE.Vector3();
 const _shipCenter = new THREE.Vector3();
+const _sharkPoseScratch: IslandSharkPoseYOut = {
+  rootY: ISLAND_WATER_Y,
+  bellyBottomY: ISLAND_WATER_Y,
+  dorsalTipY: ISLAND_WATER_Y,
+  waterlineLocalY: 0,
+  divePitchRad: 0,
+};
 
 function resolvePublicAssetUrl(relativePath: string): string {
   const base =
@@ -183,7 +192,9 @@ function normalizeShipModel(raw: THREE.Object3D, targetLengthM: number): THREE.G
 
 function createFallbackShipMesh(): THREE.Group {
   const g = new THREE.Group();
+  // quality-guard-ignore: pirate_ship.glb ロード完了前の数フレームのみ表示される一時フォールバック船
   const hullMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.78 });
+  // quality-guard-ignore: pirate_ship.glb ロード完了前の数フレームのみ表示される一時フォールバック船
   const sailMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.8, side: THREE.DoubleSide });
   const hull = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.2, 16.0), hullMat);
   hull.position.y = 0.7;
@@ -193,6 +204,107 @@ function createFallbackShipMesh(): THREE.Group {
   sail.position.set(0, 6.2, 0.8);
   g.add(hull, mast, sail);
   return g;
+}
+
+/**
+ * サメの背びれ周辺から後方へ広がる純白の V 字航跡テクスチャ（128×256・暗濁りゼロ）。
+ */
+function createSharkVWakeTexture(): THREE.CanvasTexture {
+  const w = 128;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+    const drawArm = (side: -1 | 1) => {
+      for (let step = 0; step < 36; step += 1) {
+        const t = step / 35;
+        const y = h * (0.14 + t * 0.82);
+        const spreadX = w * 0.5 + side * (4 + t * 49);
+        const radius = 3.2 + t * 14.5;
+        const alpha = (1 - t * 0.92) * 0.62 * (t < 0.08 ? t / 0.08 : 1);
+        const grad = ctx.createRadialGradient(spreadX, y, 0.4, spreadX, y, radius);
+        grad.addColorStop(0.0, `rgba(255, 255, 255, ${alpha.toFixed(3)})`);
+        grad.addColorStop(0.45, `rgba(235, 250, 255, ${(alpha * 0.52).toFixed(3)})`);
+        grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(spreadX, y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    };
+    drawArm(-1);
+    drawArm(1);
+    // 背びれ直後の細い中央泡筋
+    const centerGrad = ctx.createLinearGradient(w * 0.5, h * 0.14, w * 0.5, h * 0.82);
+    centerGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.48)');
+    centerGrad.addColorStop(0.55, 'rgba(240, 252, 255, 0.18)');
+    centerGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+    ctx.fillStyle = centerGrad;
+    ctx.fillRect(w * 0.5 - 5, h * 0.14, 10, h * 0.68);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * 背びれ・尾びれが水面を切る箇所に追従する純白の泡リングテクスチャ（64×64）。
+ */
+function createSharkFoamRingTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    const g = ctx.createRadialGradient(32, 32, 5, 32, 32, 30);
+    g.addColorStop(0.0, 'rgba(255, 255, 255, 0.12)');
+    g.addColorStop(0.45, 'rgba(255, 255, 255, 0.92)');
+    g.addColorStop(0.7, 'rgba(235, 250, 255, 0.42)');
+    g.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * 水面下に沈んで透けるサメ胴体シルエット（64×128）。
+ */
+function createSharkSubmergedShadowTexture(): THREE.CanvasTexture {
+  const w = 64;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+    ctx.save();
+    ctx.translate(w * 0.5, h * 0.48);
+    ctx.scale(0.55, 1.0);
+    const g = ctx.createRadialGradient(0, 0, 4, 0, 0, 52);
+    g.addColorStop(0.0, 'rgba(3, 32, 52, 0.42)');
+    g.addColorStop(0.6, 'rgba(4, 46, 68, 0.22)');
+    g.addColorStop(1.0, 'rgba(4, 46, 68, 0.0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, 52, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 function disposeObjectTree(root: THREE.Object3D): void {
@@ -251,20 +363,74 @@ export function createIslandGlbAssets(
   let loadPromise: Promise<void> | null = null;
 
   let sharkRoot: THREE.Group | null = null;
+  let sharkBodyPivot: THREE.Group | null = null;
   let sharkMixer: THREE.AnimationMixer | null = null;
+  let sharkNormalizedHeight = 1.66;
   let sharkAngle = 0.25;
-  const sharkWakeGeo = new THREE.RingGeometry(0.9, 1.55, 18);
-  sharkWakeGeo.rotateX(-Math.PI * 0.5);
-  const sharkWakeMat = new THREE.MeshBasicMaterial({
-    color: 0xe0f2fe,
+
+  const sharkVWakeTex = createSharkVWakeTexture();
+  const sharkFoamTex = createSharkFoamRingTexture();
+  const sharkShadowTex = createSharkSubmergedShadowTexture();
+
+  const sharkShadowGeo = new THREE.PlaneGeometry(2.1, 5.2);
+  sharkShadowGeo.rotateX(-Math.PI * 0.5);
+  const sharkShadowMat = new THREE.MeshBasicMaterial({
+    map: sharkShadowTex,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.72,
     depthWrite: false,
-    side: THREE.DoubleSide,
   });
-  const sharkWake = new THREE.Mesh(sharkWakeGeo, sharkWakeMat);
-  sharkWake.visible = false;
-  group.add(sharkWake);
+  const sharkShadowMesh = new THREE.Mesh(sharkShadowGeo, sharkShadowMat);
+  sharkShadowMesh.position.set(0, 0.015, 0.0);
+
+  const sharkVWakeGeo = new THREE.PlaneGeometry(4.4, 7.8);
+  sharkVWakeGeo.rotateX(-Math.PI * 0.5);
+  const sharkVWakeMat = new THREE.MeshBasicMaterial({
+    map: sharkVWakeTex,
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+  });
+  const sharkVWakeMesh = new THREE.Mesh(sharkVWakeGeo, sharkVWakeMat);
+  // canvas上側(V字先端)を +Z(背びれ側) へ向け、広がる尾側を -Z(後方) へ伸ばす
+  sharkVWakeMesh.rotation.y = Math.PI;
+  sharkVWakeMesh.position.set(0, 0.045, -2.5);
+
+  const sharkFoamGeo = new THREE.PlaneGeometry(1.0, 1.0);
+  sharkFoamGeo.rotateX(-Math.PI * 0.5);
+  const sharkDorsalFoamMat = new THREE.MeshBasicMaterial({
+    map: sharkFoamTex,
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.68,
+    depthWrite: false,
+  });
+  const sharkDorsalFoamMesh = new THREE.Mesh(sharkFoamGeo, sharkDorsalFoamMat);
+  sharkDorsalFoamMesh.position.set(0, 0.055, 0.25);
+  sharkDorsalFoamMesh.scale.set(1.75, 1, 1.95);
+
+  const sharkTailFoamMat = new THREE.MeshBasicMaterial({
+    map: sharkFoamTex,
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.56,
+    depthWrite: false,
+  });
+  const sharkTailFoamMesh = new THREE.Mesh(sharkFoamGeo, sharkTailFoamMat);
+  sharkTailFoamMesh.position.set(0, 0.05, -2.25);
+  sharkTailFoamMesh.scale.set(1.45, 1, 1.55);
+
+  const sharkWakeGroup = new THREE.Group();
+  sharkWakeGroup.name = 'IslandSharkWakeGroup';
+  sharkWakeGroup.add(
+    sharkShadowMesh,
+    sharkVWakeMesh,
+    sharkDorsalFoamMesh,
+    sharkTailFoamMesh,
+  );
+  sharkWakeGroup.visible = false;
+  group.add(sharkWakeGroup);
 
   let curShipX: number = ISLAND_DOCKED_SHIP_POSE.x;
   let curShipY: number = ISLAND_WATER_Y;
@@ -450,7 +616,7 @@ export function createIslandGlbAssets(
         registerIslandRockColliders();
       }
 
-      // 6) ホオジロザメ（raw 長軸が +Y のため +PI/2 X回転ガード付きで水平化＋Swim アニメ再生）
+      // 6) ホオジロザメ（raw 長軸が +Y のため +PI/2 X回転ガード付きで水平化＋実測喫水＋Swim アニメ再生）
       if (sharkG) {
         sanitizeIslandGlbMaterials(sharkG.scene);
         const cloned = SkeletonUtils.clone(sharkG.scene);
@@ -469,15 +635,29 @@ export function createIslandGlbAssets(
           needsPitchFix ? Math.PI * 0.5 : 0,
           0,
         );
-        sharkRoot = normalized;
-        sharkWake.visible = true;
-        group.add(normalized);
+        normalized.updateMatrixWorld(true);
+        _box.setFromObject(normalized);
+        _box.getSize(_size);
+        sharkNormalizedHeight = Math.max(0.6, _size.y);
+
+        sharkBodyPivot = new THREE.Group();
+        sharkBodyPivot.name = 'IslandSharkBodyPivot';
+        sharkBodyPivot.add(normalized);
+
+        sharkRoot = new THREE.Group();
+        sharkRoot.name = 'IslandSharkRoot';
+        sharkRoot.add(sharkBodyPivot);
+
+        sharkWakeGroup.visible = true;
+        group.add(sharkRoot);
 
         if (sharkG.animations.length > 0) {
           const swimClip =
             sharkG.animations.find((a) => /swim/i.test(a.name)) ?? sharkG.animations[0];
           sharkMixer = new THREE.AnimationMixer(cloned);
-          sharkMixer.clipAction(swimClip).play();
+          const action = sharkMixer.clipAction(swimClip);
+          action.timeScale = 1.15;
+          action.play();
         }
       }
 
@@ -554,7 +734,7 @@ export function createIslandGlbAssets(
     ) => {
       const safeDt = Math.max(0, Math.min(0.05, dt));
 
-      // サメの回遊＆泳ぎアニメーション
+      // サメの回遊＆水面下喫水＋泳ぎアニメーション＋白い V 字航跡
       if (sharkRoot) {
         sharkAngle += ISLAND_SHARK_ORBIT.speedRadSec * safeDt;
         const sx =
@@ -563,19 +743,42 @@ export function createIslandGlbAssets(
           ISLAND_SHARK_ORBIT.centerZ + Math.sin(sharkAngle) * ISLAND_SHARK_ORBIT.radiusZ;
         const tx = -Math.sin(sharkAngle) * ISLAND_SHARK_ORBIT.radiusX;
         const tz = Math.cos(sharkAngle) * ISLAND_SHARK_ORBIT.radiusZ;
+        const headingYaw = Math.atan2(tx, tz);
         const wave = sampleIslandOceanWaveOffset(sx, sz, oceanTimeSec);
-        sharkRoot.position.set(
-          sx,
-          ISLAND_WATER_Y + wave + ISLAND_SHARK_ORBIT.submergeOffsetY,
-          sz,
+        const waterSurfaceY = ISLAND_WATER_Y + wave;
+
+        computeIslandSharkPoseY(
+          waterSurfaceY,
+          sharkNormalizedHeight,
+          oceanTimeSec,
+          _sharkPoseScratch,
         );
-        sharkRoot.rotation.y = Math.atan2(tx, tz);
+        sharkRoot.position.set(sx, _sharkPoseScratch.rootY, sz);
+        sharkRoot.rotation.y = headingYaw;
+
+        if (sharkBodyPivot) {
+          const swayPhase = oceanTimeSec * ISLAND_SHARK_ORBIT.swaySpeedRadSec;
+          sharkBodyPivot.rotation.set(
+            _sharkPoseScratch.divePitchRad,
+            Math.sin(swayPhase) * ISLAND_SHARK_ORBIT.swayYawAmplitudeRad,
+            ISLAND_SHARK_ORBIT.bankRollBiasRad +
+              Math.sin(swayPhase - 0.65) * ISLAND_SHARK_ORBIT.swayRollAmplitudeRad,
+          );
+        }
         sharkMixer?.update(safeDt);
 
-        sharkWake.position.set(sx, ISLAND_WATER_Y + wave + 0.06, sz);
-        const wPulse = 0.92 + 0.16 * Math.sin(oceanTimeSec * 2.8);
-        sharkWake.scale.set(wPulse, 1, wPulse * 1.45);
-        sharkWake.rotation.y = Math.atan2(tx, tz);
+        sharkWakeGroup.position.set(sx, waterSurfaceY, sz);
+        sharkWakeGroup.rotation.y = headingYaw;
+
+        const wakePulse = Math.sin(oceanTimeSec * ISLAND_SHARK_ORBIT.swaySpeedRadSec);
+        sharkVWakeMesh.scale.set(0.95 + 0.08 * wakePulse, 1, 0.96 + 0.06 * wakePulse);
+        sharkVWakeMat.opacity = 0.7 + 0.12 * wakePulse;
+        const dorsalPulse = 0.92 + 0.12 * wakePulse;
+        sharkDorsalFoamMesh.scale.set(1.75 * dorsalPulse, 1, 1.95 * dorsalPulse);
+        sharkDorsalFoamMat.opacity = 0.6 + 0.14 * wakePulse;
+        const tailPulse = 0.9 + 0.18 * Math.sin(oceanTimeSec * ISLAND_SHARK_ORBIT.swaySpeedRadSec + 1.2);
+        sharkTailFoamMesh.scale.set(1.45 * tailPulse, 1, 1.55 * tailPulse);
+        sharkTailFoamMat.opacity = 0.48 + 0.16 * Math.abs(wakePulse);
       }
 
       // 海賊船の着岸待機 / 往復航路アニメ
@@ -652,8 +855,16 @@ export function createIslandGlbAssets(
     dispose: () => {
       disposed = true;
       sharkMixer?.stopAllAction();
-      sharkWakeGeo.dispose();
-      sharkWakeMat.dispose();
+      sharkShadowGeo.dispose();
+      sharkShadowMat.dispose();
+      sharkVWakeGeo.dispose();
+      sharkVWakeMat.dispose();
+      sharkFoamGeo.dispose();
+      sharkDorsalFoamMat.dispose();
+      sharkTailFoamMat.dispose();
+      sharkVWakeTex.dispose();
+      sharkFoamTex.dispose();
+      sharkShadowTex.dispose();
       disposeObjectTree(group);
       group.removeFromParent();
     },

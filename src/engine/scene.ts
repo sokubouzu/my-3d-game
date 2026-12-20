@@ -79,7 +79,11 @@ import {
   type IslandNpcCollisionOut,
   type IslandTalkableNpcOut,
 } from '../world/islandAreaBuilder';
-import { ISLAND_ARRIVAL_SPAWN_POSE } from '../world/islandAreaConfig';
+import {
+  ISLAND_ARRIVAL_SPAWN_POSE,
+  clampIslandPlayerToSafeLand,
+  type IslandShoreClampResult,
+} from '../world/islandAreaConfig';
 import { createTrainCabinViewController } from '../world/trainCabinView';
 import type { HomeSeatId } from '../world/playerHomeLifeConfig';
 import {
@@ -1649,6 +1653,13 @@ export function startGameEngine(
     z: 0,
     collided: false,
   };
+  const islandShoreClampScratch: IslandShoreClampResult = {
+    x: 0,
+    z: 0,
+    clamped: false,
+  };
+  let lastIslandShoreToastMs = -1e9;
+  let islandShoreToastPending = false;
 
   const inputManager = new InputManager(canvas);
 
@@ -3152,10 +3163,13 @@ export function startGameEngine(
               };
             }
           } else if (activeWorldArea === 'island' && islandArea) {
+            let curX = staticRes.x;
+            let curZ = staticRes.z;
+            let didCollide = staticRes.collided;
             const npcHit = islandArea.resolveNpcCollision(
-              staticRes.x,
+              curX,
               y,
-              staticRes.z,
+              curZ,
               radius,
               islandNpcColScratch,
             );
@@ -3167,9 +3181,43 @@ export function startGameEngine(
                 radius,
                 playerHeight,
               );
+              curX = clampedRes.x;
+              curZ = clampedRes.z;
+              didCollide = true;
+            }
+            if (clampIslandPlayerToSafeLand(curX, curZ, islandShoreClampScratch)) {
+              const safeObb = cw.resolveHorizontalCollision(
+                islandShoreClampScratch.x,
+                y,
+                islandShoreClampScratch.z,
+                radius,
+                playerHeight,
+              );
+              curX = safeObb.x;
+              curZ = safeObb.z;
+              if (clampIslandPlayerToSafeLand(curX, curZ, islandShoreClampScratch)) {
+                curX = islandShoreClampScratch.x;
+                curZ = islandShoreClampScratch.z;
+              }
+              didCollide = true;
+              const nowMs =
+                typeof performance !== 'undefined' ? performance.now() : Date.now();
+              if (nowMs - lastIslandShoreToastMs >= 3200) {
+                lastIslandShoreToastMs = nowMs;
+                baysideCruiseSystem.showToast(
+                  '🌊 ここから さきは ふかい うみ だよ！',
+                  'なみうちぎわ や さんばし を あるいてね',
+                  'warn',
+                  2400,
+                  nowMs,
+                );
+                islandShoreToastPending = true;
+              }
+            }
+            if (didCollide) {
               return {
-                x: clampedRes.x,
-                z: clampedRes.z,
+                x: curX,
+                z: curZ,
                 collided: true,
               };
             }
@@ -3870,6 +3918,10 @@ export function startGameEngine(
           );
           playerController.update(dt, input, tpsCamera.getYaw());
           playerController.getPosition(playerPos);
+        }
+        if (islandShoreToastPending) {
+          islandShoreToastPending = false;
+          modeOrPromptChanged = true;
         }
         focusPos.copy(playerPos);
         const groundY = activeCw.getGroundHeightAtY(

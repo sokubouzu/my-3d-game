@@ -14,12 +14,15 @@ import {
 } from './vegetationSystem';
 import {
   ISLAND_DECK_RECT,
+  ISLAND_INFO_CENTER_LAYOUT,
   ISLAND_INFO_CENTER_RECT,
   ISLAND_LANTERNS,
+  ISLAND_LIGHTHOUSE_LAYOUT,
   ISLAND_LIGHTHOUSE_POS,
   ISLAND_MAP_BOARD_POS,
   ISLAND_PIER_RECT,
   ISLAND_PIER_Y,
+  ISLAND_SHORE_CLAMP_MARGIN_M,
   ISLAND_TREES,
   ISLAND_WATER_Y,
   getIslandShoreRadiusAtAngle,
@@ -212,6 +215,8 @@ export function buildIslandStructuresAndProps(
     applySharedMetalPbr(
       new THREE.MeshStandardMaterial({
         color: 0x1e3a5f,
+        normalMap: sharedPbr?.galvanizedMetalNormalMap ?? null,
+        roughnessMap: sharedPbr?.galvanizedMetalRoughnessMap ?? null,
         roughness: 0.48,
         metalness: 0.35,
         envMapIntensity: 0.85,
@@ -223,6 +228,8 @@ export function buildIslandStructuresAndProps(
     applySharedMetalPbr(
       new THREE.MeshStandardMaterial({
         color: 0x2a313a,
+        normalMap: sharedPbr?.galvanizedMetalNormalMap ?? null,
+        roughnessMap: sharedPbr?.galvanizedMetalRoughnessMap ?? null,
         roughness: 0.46,
         metalness: 0.65,
         envMapIntensity: 0.86,
@@ -234,6 +241,8 @@ export function buildIslandStructuresAndProps(
     applySharedMetalPbr(
       new THREE.MeshStandardMaterial({
         color: 0xc29542,
+        normalMap: sharedPbr?.galvanizedMetalNormalMap ?? null,
+        roughnessMap: sharedPbr?.galvanizedMetalRoughnessMap ?? null,
         roughness: 0.34,
         metalness: 0.78,
         envMapIntensity: 0.9,
@@ -264,6 +273,8 @@ export function buildIslandStructuresAndProps(
   const lifebuoyWhiteMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
+      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
+      normalScale: new THREE.Vector2(0.35, 0.35),
       roughness: 0.48,
       metalness: 0.0,
     }),
@@ -427,6 +438,27 @@ export function buildIslandStructuresAndProps(
     skipEndPost: true,
     trimEnd: 0.1,
   });
+  // FIX-ISLAND1a-2: 桟橋付け根スロープ脇の海転落隙間封鎖（東側は Z<31.2 の乾いた広場へ完全開放）
+  buildPierRail('island_pier_ramp_rail_w', ISLAND_PIER_RECT.minX + 0.25, 25.6, ISLAND_PIER_RECT.minX + 0.25, 34.4, {
+    skipEndPost: true,
+    trimEnd: 0.08,
+  });
+  buildPierRail('island_pier_ramp_rail_e', ISLAND_PIER_RECT.maxX - 0.25, 31.2, ISLAND_PIER_RECT.maxX - 0.25, 34.4, {
+    skipEndPost: true,
+    trimEnd: 0.08,
+  });
+  // 桟橋先端の乗船開口部は見た目を保ったまま水際落下防止 OBB で封鎖（乗船範囲 5.5m には非干渉）
+  registerWallSegmentObb(
+    collisionWorld,
+    'island_pier_tip_water_guard',
+    -36.7,
+    55.85,
+    -31.3,
+    55.85,
+    0.45,
+    ISLAND_WATER_Y - 1.5,
+    ISLAND_PIER_Y + 1.6,
+  );
 
   // 係船柱（ボラード）＋コライダー
   const bollardGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 0.62, 10));
@@ -469,35 +501,61 @@ export function buildIslandStructuresAndProps(
   }
 
   // =========================================================================
-  // 2. 南西：しまの案内所（開放ガラス窓口＋カウンター＋内部棚＋地図ポスター）
+  // 2. 南西：しまの案内所（開放ガラス窓口＋カウンター＋木製デッキ＋正面段差＋歩行面同期）
   // =========================================================================
   const infoCx = (ISLAND_INFO_CENTER_RECT.minX + ISLAND_INFO_CENTER_RECT.maxX) * 0.5;
   const infoCz = (ISLAND_INFO_CENTER_RECT.minZ + ISLAND_INFO_CENTER_RECT.maxZ) * 0.5;
   const infoW = ISLAND_INFO_CENTER_RECT.maxX - ISLAND_INFO_CENTER_RECT.minX;
   const infoD = ISLAND_INFO_CENTER_RECT.maxZ - ISLAND_INFO_CENTER_RECT.minZ;
-  const infoBaseY = 1.15;
+  const infoBaseY = ISLAND_INFO_CENTER_LAYOUT.baseY;
+  const infoDeckW = ISLAND_INFO_CENTER_LAYOUT.deckMaxX - ISLAND_INFO_CENTER_LAYOUT.deckMinX;
+  const infoDeckD = ISLAND_INFO_CENTER_LAYOUT.deckMaxZ - ISLAND_INFO_CENTER_LAYOUT.deckMinZ;
+  const infoDeckCz = (ISLAND_INFO_CENTER_LAYOUT.deckMinZ + ISLAND_INFO_CENTER_LAYOUT.deckMaxZ) * 0.5;
+  const infoDeckLocalZ = infoDeckCz - infoCz;
+  const infoDeckTopLocalY = ISLAND_INFO_CENTER_LAYOUT.deckTopY - infoBaseY; // 0.27m
+  const infoStepW = ISLAND_INFO_CENTER_LAYOUT.stepMaxX - ISLAND_INFO_CENTER_LAYOUT.stepMinX;
+  const infoStepD = ISLAND_INFO_CENTER_LAYOUT.stepMaxZ - ISLAND_INFO_CENTER_LAYOUT.stepMinZ;
+  const infoStepCz = (ISLAND_INFO_CENTER_LAYOUT.stepMinZ + ISLAND_INFO_CENTER_LAYOUT.stepMaxZ) * 0.5;
+  const infoStepTopLocalY = ISLAND_INFO_CENTER_LAYOUT.frontStepTopY - infoBaseY; // 0.135m
 
   const infoGroup = new THREE.Group();
   infoGroup.name = 'IslandInfoCenter';
   infoGroup.position.set(infoCx, infoBaseY, infoCz);
   group.add(infoGroup);
 
-  // 石積み基礎＋木製テラス床
-  addBoxPart(infoGroup, infoW + 1.4, 0.45, infoD + 1.8, 0, 0.05, 0.25, stoneMat, trackGeo);
-  addBoxPart(infoGroup, infoW + 1.1, 0.12, infoD + 1.5, 0, 0.3, 0.25, woodMat, trackGeo);
-  // 背面・側面壁（南側 Z=+infoD/2 は開放ガラス窓口・角の同一平面重なりを回避）
-  addBoxPart(infoGroup, infoW, 3.0, 0.28, 0, 1.85, -infoD * 0.5 + 0.14, plasterMat, trackGeo);
-  addBoxPart(infoGroup, 0.28, 3.0, infoD - 0.58, -infoW * 0.5 + 0.14, 1.85, 0.01, woodMat, trackGeo);
-  addBoxPart(infoGroup, 0.28, 3.0, infoD - 0.58, infoW * 0.5 - 0.14, 1.85, 0.01, woodMat, trackGeo);
-  // 南面：腰壁＋受付カウンター天板＋両端柱＋ガラス枠（開放窓口で NPC 案内係が見える）
-  addBoxPart(infoGroup, infoW, 1.02, 0.26, 0, 0.86, infoD * 0.5 - 0.13, woodMat, trackGeo);
-  addBoxPart(infoGroup, infoW - 0.2, 0.08, 0.68, 0, 1.4, infoD * 0.5 - 0.1, darkWoodMat, trackGeo);
+  // 石積み基礎（地中0.55m埋め込み・天端 Y=1.30m）＋木製テラス床（上面 Y=1.42m）＋正面低段差（上面 Y=1.285m）
+  addBoxPart(infoGroup, infoW + 1.4, 0.7, infoDeckD + 0.3, 0, -0.2, infoDeckLocalZ, stoneMat, trackGeo);
+  addBoxPart(infoGroup, infoDeckW, 0.12, infoDeckD, 0, infoDeckTopLocalY - 0.06, infoDeckLocalZ, woodMat, trackGeo);
+  // 正面ステップはデッキ前面 Z=32.75 と非同一平面になるよう 2cm 離した Z=32.77 始点で描画
+  const stepBoxMinZ = ISLAND_INFO_CENTER_LAYOUT.stepMinZ + 0.02;
+  const stepBoxD = ISLAND_INFO_CENTER_LAYOUT.stepMaxZ - stepBoxMinZ;
+  const stepBoxLocalZ = (stepBoxMinZ + ISLAND_INFO_CENTER_LAYOUT.stepMaxZ) * 0.5 - infoCz;
+  const stepBoxBottomLocalY = -0.2;
+  const stepBoxH = infoStepTopLocalY - stepBoxBottomLocalY;
+  addBoxPart(
+    infoGroup,
+    infoStepW,
+    stepBoxH,
+    stepBoxD,
+    0,
+    stepBoxBottomLocalY + stepBoxH * 0.5,
+    stepBoxLocalZ,
+    woodMat,
+    trackGeo,
+  );
+  // 背面・側面壁（デッキ上面 local y=0.27 に厳密接地・南側 Z=+infoD/2 は開放ガラス窓口）
+  addBoxPart(infoGroup, infoW, 2.95, 0.28, 0, infoDeckTopLocalY + 1.475, -infoD * 0.5 + 0.14, plasterMat, trackGeo);
+  addBoxPart(infoGroup, 0.28, 2.95, infoD - 0.58, -infoW * 0.5 + 0.14, infoDeckTopLocalY + 1.475, 0.01, woodMat, trackGeo);
+  addBoxPart(infoGroup, 0.28, 2.95, infoD - 0.58, infoW * 0.5 - 0.14, infoDeckTopLocalY + 1.475, 0.01, woodMat, trackGeo);
+  // 南面：腰壁＋受付カウンター天板（上面 Y=2.42m = デッキ面+1.00m）＋両端柱＋ガラス枠
+  addBoxPart(infoGroup, infoW, 0.92, 0.26, 0, infoDeckTopLocalY + 0.46, infoD * 0.5 - 0.13, woodMat, trackGeo);
+  addBoxPart(infoGroup, infoW - 0.2, 0.08, 0.68, 0, infoDeckTopLocalY + 0.96, infoD * 0.5 - 0.1, darkWoodMat, trackGeo);
   for (const px of [-infoW * 0.5 + 0.18, -1.65, 1.65, infoW * 0.5 - 0.18]) {
-    addBoxPart(infoGroup, 0.22, 2.05, 0.22, px, 2.38, infoD * 0.5 - 0.12, darkWoodMat, trackGeo);
+    addBoxPart(infoGroup, 0.22, 1.77, 0.22, px, infoDeckTopLocalY + 1.885, infoD * 0.5 - 0.12, darkWoodMat, trackGeo);
   }
   // 左右のサッシ付きガラス窓（中央 3.1m は開放受付窓）
-  addBoxPart(infoGroup, 2.4, 1.65, 0.05, -2.95, 2.25, infoD * 0.5 - 0.12, glassMat, trackGeo);
-  addBoxPart(infoGroup, 2.4, 1.65, 0.05, 2.95, 2.25, infoD * 0.5 - 0.12, glassMat, trackGeo);
+  addBoxPart(infoGroup, 2.4, 1.72, 0.05, -2.95, infoDeckTopLocalY + 1.885, infoD * 0.5 - 0.12, glassMat, trackGeo);
+  addBoxPart(infoGroup, 2.4, 1.72, 0.05, 2.95, infoDeckTopLocalY + 1.885, infoD * 0.5 - 0.12, glassMat, trackGeo);
   // 上部まぐさ＋屋根（軒先が深く立体的な切妻／片流れネイビー金属屋根）
   addBoxPart(infoGroup, infoW + 0.15, 0.36, 0.3, 0, 3.22, infoD * 0.5 - 0.13, darkWoodMat, trackGeo);
   addBoxPart(infoGroup, infoW + 2.2, 0.22, infoD * 0.62 + 1.2, 0, 3.9, -infoD * 0.24, navyRoofMat, trackGeo, -0.22);
@@ -550,12 +608,42 @@ export function buildIslandStructuresAndProps(
     mapBoardY + 2.2,
   );
 
+  // 正面木製デッキ＆正面段差の歩行可能サーフェス登録（足めり込み完全ゼロ）
+  collisionWorld.upsertWalkableSurface(
+    'island_info_deck_walkable',
+    infoCx,
+    infoDeckCz,
+    infoDeckW,
+    infoDeckD,
+    0,
+    'none',
+    ISLAND_INFO_CENTER_LAYOUT.deckTopY,
+    ISLAND_INFO_CENTER_LAYOUT.deckTopY,
+    false,
+  );
+  collisionWorld.upsertWalkableSurface(
+    'island_info_step_walkable',
+    infoCx,
+    infoStepCz,
+    infoStepW,
+    infoStepD,
+    0,
+    'none',
+    ISLAND_INFO_CENTER_LAYOUT.frontStepTopY,
+    ISLAND_INFO_CENTER_LAYOUT.frontStepTopY,
+    false,
+  );
+
+  // 本体／カウンター背面コライダー（正面デッキ Z ∈ [31.08, 32.75] 上の見えない壁を完全解消）
+  const infoColW = ISLAND_INFO_CENTER_LAYOUT.colliderMaxX - ISLAND_INFO_CENTER_LAYOUT.colliderMinX;
+  const infoColD = ISLAND_INFO_CENTER_LAYOUT.colliderMaxZ - ISLAND_INFO_CENTER_LAYOUT.colliderMinZ;
+  const infoColCz = (ISLAND_INFO_CENTER_LAYOUT.colliderMinZ + ISLAND_INFO_CENTER_LAYOUT.colliderMaxZ) * 0.5;
   collisionWorld.upsertCollider(
     'island_info_center_obb',
     infoCx,
-    infoCz,
-    infoW + 0.4,
-    infoD + 0.3,
+    infoColCz,
+    infoColW,
+    infoColD,
     0,
     infoBaseY - 0.5,
     infoBaseY + 4.8,
@@ -564,22 +652,71 @@ export function buildIslandStructuresAndProps(
   // =========================================================================
   // 3. 北側高台：しおかぜ灯台＋石積み擁壁＋アプローチ階段＋展望デッキ＋回転サーチライト
   // =========================================================================
-  const lhBaseY = 8.2;
+  const lhBaseY = ISLAND_LIGHTHOUSE_LAYOUT.baseY;
   const lhGroup = new THREE.Group();
   lhGroup.name = 'ShiokazeLighthouse';
   lhGroup.position.set(ISLAND_LIGHTHOUSE_POS.x, lhBaseY, ISLAND_LIGHTHOUSE_POS.z);
   group.add(lhGroup);
 
-  // 八角形の石積み基礎＋玄関ステップ＋木製ドア
-  const plinthGeo = trackGeo(new THREE.CylinderGeometry(4.15, 4.75, 2.2, 8));
+  // 八角形の石積み基礎（PI/8 回転で正面 +Z に平坦面を配置・local Y∈[-0.60, +1.50]）
+  const plinthGeo = trackGeo(
+    new THREE.CylinderGeometry(4.15, 4.65, ISLAND_LIGHTHOUSE_LAYOUT.plinthHeight, 8),
+  );
   const plinthMesh = new THREE.Mesh(plinthGeo, stoneMat);
-  plinthMesh.position.y = 0.65;
+  plinthMesh.position.y = ISLAND_LIGHTHOUSE_LAYOUT.plinthTopLocalY - ISLAND_LIGHTHOUSE_LAYOUT.plinthHeight * 0.5;
+  plinthMesh.rotation.y = Math.PI / 8;
   plinthMesh.receiveShadow = true;
   lhGroup.add(plinthMesh);
 
-  addBoxPart(lhGroup, 2.1, 0.45, 1.4, 0, 0.12, 4.5, stoneMat, trackGeo);
-  addBoxPart(lhGroup, 1.3, 2.1, 0.24, 0, 1.35, 3.85, darkWoodMat, trackGeo);
-  addBoxPart(lhGroup, 1.55, 0.16, 0.65, 0, 2.48, 4.15, navyRoofMat, trackGeo);
+  // 入口石積みポーチ本体（垂直正面 local Z=+4.30・円塔内部まで貫入させて浮き/基礎食い込み根絶）
+  const vestW = ISLAND_LIGHTHOUSE_LAYOUT.vestibuleWidth;
+  const vestFrontZ = ISLAND_LIGHTHOUSE_LAYOUT.vestibuleFrontLocalZ;
+  const vestD = 2.1;
+  addBoxPart(lhGroup, vestW, 3.35, vestD, 0, 1.375, vestFrontZ - vestD * 0.5, stoneMat, trackGeo);
+  addBoxPart(lhGroup, vestW + 0.18, 0.16, 1.35, 0, 3.13, 3.72, stoneMat, trackGeo);
+
+  // 3段石段（底面から積層・幅とYとZを非同一平面化し Zファイティング/隙間ゼロ・歩行面完全同期）
+  const stepBottomLocalY = -0.35;
+  for (let i = 0; i < ISLAND_LIGHTHOUSE_LAYOUT.steps.length; i += 1) {
+    const st = ISLAND_LIGHTHOUSE_LAYOUT.steps[i];
+    const visualMinZ = vestFrontZ + 0.02;
+    const visualMaxZ = st.localZMax;
+    const visualD = visualMaxZ - visualMinZ;
+    const baseY = i === 0 ? stepBottomLocalY : ISLAND_LIGHTHOUSE_LAYOUT.steps[i - 1].topLocalY - 0.02;
+    const visualH = st.topLocalY - baseY;
+    addBoxPart(
+      lhGroup,
+      st.width,
+      visualH,
+      visualD,
+      0,
+      baseY + visualH * 0.5,
+      (visualMinZ + visualMaxZ) * 0.5,
+      stoneMat,
+      trackGeo,
+    );
+    collisionWorld.upsertWalkableSurface(
+      st.id,
+      ISLAND_LIGHTHOUSE_POS.x,
+      ISLAND_LIGHTHOUSE_POS.z + (st.localZMin + st.localZMax) * 0.5,
+      st.width,
+      st.localZMax - st.localZMin,
+      0,
+      'none',
+      lhBaseY + st.topLocalY,
+      lhBaseY + st.topLocalY,
+      false,
+    );
+  }
+
+  // ドア枠・扉・真鍮ハンドル・庇（3段目天端 local Y=0.54 に隙間ゼロ接地）
+  const doorBaseY = ISLAND_LIGHTHOUSE_LAYOUT.doorThresholdLocalY;
+  addBoxPart(lhGroup, 0.12, 2.18, 0.14, -0.68, doorBaseY + 1.09, vestFrontZ + 0.05, darkWoodMat, trackGeo);
+  addBoxPart(lhGroup, 0.12, 2.18, 0.14, 0.68, doorBaseY + 1.09, vestFrontZ + 0.05, darkWoodMat, trackGeo);
+  addBoxPart(lhGroup, 1.48, 0.14, 0.16, 0, doorBaseY + 2.25, vestFrontZ + 0.06, darkWoodMat, trackGeo);
+  addBoxPart(lhGroup, 1.24, 2.14, 0.08, 0, doorBaseY + 1.07, vestFrontZ + 0.03, woodMat, trackGeo);
+  addBoxPart(lhGroup, 0.08, 0.08, 0.1, 0.44, doorBaseY + 1.02, vestFrontZ + 0.11, brassMat, trackGeo);
+  addBoxPart(lhGroup, 1.88, 0.14, 0.68, 0, doorBaseY + 2.39, vestFrontZ + 0.32, navyRoofMat, trackGeo);
 
   // テーパー漆喰円塔＋赤アクセント帯＋丸窓サッシ
   const towerGeo = trackGeo(new THREE.CylinderGeometry(2.15, 3.15, 14.5, 20));
@@ -676,12 +813,23 @@ export function buildIslandStructuresAndProps(
   collisionWorld.upsertCollider(
     'island_lighthouse_obb',
     ISLAND_LIGHTHOUSE_POS.x,
-    ISLAND_LIGHTHOUSE_POS.z,
-    9.0,
-    9.0,
+    ISLAND_LIGHTHOUSE_POS.z - 0.1,
+    8.4,
+    8.4,
     0,
     lhBaseY - 2.0,
     lhBaseY + 18.0,
+  );
+  // 玄関ポーチ背面コライダー（正面石段 1〜3 段 Z∈[-38.70, -37.15] は完全に歩行可能）
+  collisionWorld.upsertCollider(
+    'island_lighthouse_vestibule_obb',
+    ISLAND_LIGHTHOUSE_POS.x,
+    ISLAND_LIGHTHOUSE_POS.z + 3.45,
+    vestW + 0.04,
+    1.7,
+    0,
+    lhBaseY - 0.5,
+    lhBaseY + 4.0,
   );
 
   // 展望デッキ（灯台手前の木製バルコニー＋手すり＋看板＋石積み擁壁全辺コライダー）
@@ -1089,22 +1237,29 @@ export function buildIslandStructuresAndProps(
   group.add(shrubInst);
 
   // =========================================================================
-  // 7. 海岸線安全境界 OBB（海への落下・スタック完全防止、桟橋入口を開放）
+  // 7. 海岸線安全境界 OBB（48分割・ISLAND_SHORE_CLAMP_MARGIN_M 同期・桟橋脇隙間完全封鎖）
   // =========================================================================
-  const ringSegs = 40;
+  const ringSegs = 48;
+  const shoreRingCenterOffset = -ISLAND_SHORE_CLAMP_MARGIN_M + 0.5; // 内面 = shoreR - 0.35m
+  let pierWestJoinPt: { x: number; z: number } | null = null;
+  let pierEastJoinPt: { x: number; z: number } | null = null;
   for (let i = 0; i < ringSegs; i += 1) {
     const t0 = (i / ringSegs) * Math.PI * 2;
     const t1 = ((i + 1) / ringSegs) * Math.PI * 2;
-    const r0 = getIslandShoreRadiusAtAngle(t0) - 0.8;
-    const r1 = getIslandShoreRadiusAtAngle(t1) - 0.8;
+    const r0 = getIslandShoreRadiusAtAngle(t0) + shoreRingCenterOffset;
+    const r1 = getIslandShoreRadiusAtAngle(t1) + shoreRingCenterOffset;
     const x0 = Math.cos(t0) * r0;
     const z0 = Math.sin(t0) * r0;
     const x1 = Math.cos(t1) * r1;
     const z1 = Math.sin(t1) * r1;
     const mx = (x0 + x1) * 0.5;
     const mz = (z0 + z1) * 0.5;
-    // 桟橋入口開口（X ∈ [-41.0, -27.0], Z > 25.0）
-    if (mx > -41.5 && mx < -26.5 && mz > 25.0) continue;
+    // 桟橋入口開口（東側の陸上連絡路を塞がないよう mx < -27.0 をスキップ）
+    if (mx > -40.2 && mx < -27.0 && mz > 24.5) {
+      if (i === 17) pierEastJoinPt = { x: x0, z: z0 };
+      if (i === 19) pierWestJoinPt = { x: x1, z: z1 };
+      continue;
+    }
     registerWallSegmentObb(
       collisionWorld,
       `island_shore_guard_${i}`,
@@ -1112,7 +1267,34 @@ export function buildIslandStructuresAndProps(
       z0,
       x1,
       z1,
-      1.6,
+      1.0,
+      ISLAND_WATER_Y - 2.0,
+      14.0,
+    );
+  }
+  // 桟橋付け根レール ↔ 海岸線リング端点の接続 OBB（隙間ゼロ封鎖）
+  if (pierWestJoinPt) {
+    registerWallSegmentObb(
+      collisionWorld,
+      'island_pier_shore_join_w',
+      ISLAND_PIER_RECT.minX + 0.25,
+      25.6,
+      pierWestJoinPt.x,
+      pierWestJoinPt.z,
+      1.0,
+      ISLAND_WATER_Y - 2.0,
+      14.0,
+    );
+  }
+  if (pierEastJoinPt) {
+    registerWallSegmentObb(
+      collisionWorld,
+      'island_pier_shore_join_e',
+      ISLAND_PIER_RECT.maxX - 0.25,
+      31.2,
+      pierEastJoinPt.x,
+      pierEastJoinPt.z,
+      1.0,
       ISLAND_WATER_Y - 2.0,
       14.0,
     );
