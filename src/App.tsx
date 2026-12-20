@@ -2580,7 +2580,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-BAYSIDE-OCEAN1
+        BUILD: FIX-OCEAN1-POLISH
       </div>
     </div>
   );

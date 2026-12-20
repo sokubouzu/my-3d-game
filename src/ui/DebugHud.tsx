@@ -34,7 +34,7 @@ export function DebugHud({ status }: DebugHudProps) {
 
       {expanded && (
         <div className="hud-details">
-          <div className="hud-title">my-3d-game (PHASE 6-BAYSIDE-OCEAN1)</div>
+          <div className="hud-title">my-3d-game (FIX-OCEAN1-POLISH)</div>
           <div>
             API: {status.isWebGL2 ? 'WebGL2' : 'WebGL1'} | DPR:{' '}
             {status.dpr.toFixed(2)} | Area: {status.trainTransit.activeAreaLabel} |

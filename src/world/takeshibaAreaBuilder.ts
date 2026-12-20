@@ -242,8 +242,9 @@ export function createTakeshibaAreaController(
     if (!cruiseEvents) {
       cruiseEvents = createTakeshibaCruiseEvents(root);
     }
-    // PHASE 6-BAYSIDE2: 竹芝初回進入時にのみ船 GLB を遅延ロード（元の街起動負荷・VRAM 0）
+    // PHASE 6-BAYSIDE2 / FIX-OCEAN1-POLISH: 竹芝初回進入時にのみ船・イルカ・クジラ GLB を遅延ロード（元の街起動負荷・VRAM 0）
     cruiseBoats.ensureModelsLoaded();
+    cruiseEvents.ensureModelsLoaded();
     loaded = true;
   };
 
