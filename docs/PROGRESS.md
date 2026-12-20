@@ -1,13 +1,34 @@
 # 開発進捗記録（PROGRESS.md）
 
 ### 現在のステータス
-- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND1a` に加え、**`FIX-ISLAND1a`（しおかぜじまの浮き岩／浮遊アーチ岩廃止・全岩9点接地埋め込み、岩／木箱／樽／擁壁／看板／街灯の全コライダー登録、桟橋Zファイティング解消、1024×512観光マップ看板刷新、竹芝会話回帰点検＆島NPC6名会話接続、`BUILD: FIX-ISLAND1a` 更新）**
+- **完了済み作業ID**: `0-C` 〜 `FIX-ISLAND1a` に加え、**`INFRA-QUALITY-GUARD`（当たり判定漏れ・地面浮き・ベタ塗り・中空GLB事故を構造的に抑止する共通配置ヘルパー `placementMath.ts`/`placementHelper.ts`、自動品質監査CLI `scripts/quality_guard.py`、`AGENTS.md` 恒久ガード導入、`BUILD: INFRA-QUALITY-GUARD` 更新）**
 - **次回作業ID**: 実機検証（iPad Air 第5世代 / M1）・次フェーズ（`PHASE 6-ISLAND1b` / `2`）
-- **関連コミットID**: `FIX-ISLAND1a`（本ブランチ `fix/island-1a-polish` 参照）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
+- **関連コミットID**: `INFRA-QUALITY-GUARD`（本ブランチ `chore/quality-guard` 参照）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
 
 ---
 
 ## 作業履歴
+
+### 作業ID: INFRA-QUALITY-GUARD（共通配置ヘルパー・自動品質監査スクリプト・AGENTS.md 恒久ルール導入）
+- **新規ファイル**: `src/world/placementMath.ts`、`src/world/placementHelper.ts`、`scripts/quality_guard.py`、`AGENTS.md`
+- **変更ファイル**: `src/App.tsx`、`src/ui/DebugHud.tsx`、`docs/PROGRESS.md`
+- **実装要点**:
+  1. **共通配置ヘルパー**:
+     - `src/world/placementMath.ts`（純粋 TypeScript・依存 0）：9 点フットプリント最小地面高さ `sampleFootprintMinGroundY`、傾斜差連動埋め込み＆任意海面波頂点クリアランス検証 `computeGroundedPlacementY`。
+     - `src/world/placementHelper.ts`（`three` / `CollisionWorld` は `type`-only import・循環参照 0）：`collider` 引数を必須 discriminated union（`box` / `cylinder`［外接正方形 OBB 変換］ / 非空理由必須 `none`）とした `placeGroundedObject`、および一括有効/無効/破棄管理 `PlacementRegistry`。
+  2. **自動品質監査スクリプト（`scripts/quality_guard.py`, Python 3 標準ライブラリのみ）**:
+     - コード監査モード（`--changed` / `--files` / `--all`）：`src/` 全体 Tarjan SCC（破損 import・値レベル循環参照・対象ファイル接触型循環）、TS 静的検査（未使用 import・`SharedPbrTexturePack` 不正プロパティ・`BASE_URL` なし `'/assets/'` 直書き）、ベタ塗り単色 `MeshStandardMaterial` ガード、ワールド配置ファイルの当たり判定漏れガード。
+     - GLB 非破壊検査モード（`--glb`）：実バイト数・三角形数・Draco 必須・`KHR_materials_transmission`・アニメ一覧・埋め込み PNG/JPEG/WebP 実解像度・ワールド変換後 BBox & `minY` 原点ズレ・底面空洞リスク `OPEN_BOTTOM_RISK`。
+  3. **恒久開発ガード（`AGENTS.md`）**：Git/PR 運用、`npm` コマンド禁止、3D 配置・GLB 導入の鉄則、push 前必須ゲート、保護対象（`BASE_URL`・`saveSystem.ts`・`index.html` エラーバナー・M1 iPad Air 最適化基準）を明文化。
+  4. **既存挙動の完全保護**：既存の 3D 配置・ゲームロジック・`index.html`・`src/systems/saveSystem.ts` は無変更。ビルド表記のみ `INFRA-QUALITY-GUARD` へ更新。
+- **検証結果**:
+  - **Node 単体テスト（`node --experimental-strip-types`）**: `[PASS]`（`placementMath.ts` 平坦・斜面・回転 9 点サンプリング／埋め込み上限／海面クリアランス安全・境界・危険判定、`placementHelper.ts` `box`/`cylinder`/`none`/空理由・空 ID 例外/`setAllCollidersEnabled`/`dispose`）。
+  - **`python3 scripts/quality_guard.py --changed`**: `Scanned src/ files: 145 | Target files: 4`、破損相対 import `0`、`value_cycles=0`、`target_type_cycles=0`（既存他ドメイン型循環 `2` 件を INFO 表示）、`SharedPbrTexturePack valid props loaded: 12`、`0 error(s), 0 warning(s)`（B/C/D のネガティブ自己テストも全件検出 PASS）。
+  - **`python3 scripts/quality_guard.py --glb`**:
+    - `gray_big_rock.glb`: `4,435,900 B (4.23 MB)`, `34,969 tris`, 画像 3 枚 `1024x1024`, `[WARN] ORIGIN_MINY_OFFSET (minY=-10.094)`, `ratio_vs_bbox=6.51%` → **`[WARN] OPEN_BOTTOM_RISK`**。
+    - `beach_chair.glb`: `257,264 B (0.25 MB)`, `728 tris`, 画像 `256x128`/`512x256`, `[WARN] ORIGIN_MINY_OFFSET (minY=0.080)`, `ratio_vs_bbox=13.86%` → `OK`。
+    - `tresure_chest.glb`: `2,382,244 B (2.27 MB)`, `16,110 tris`, 画像 3 枚 `1024x1024`, `[INFO] KHR_materials_pbrSpecularGlossiness`, `ratio_vs_bbox=66.19%` → `OK`。
+- **検証ランク**: **状態B**（実装・Node 単体テスト・自動品質監査・GLB 実証検査完了。環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
 
 ### 作業ID: FIX-ISLAND1a（しおかぜじま 浮き岩・全コライダー・桟橋チラつき・観光マップ看板・NPC会話接続修正）
 - **新規ファイル**: `src/data/islandDialogues.ts`
