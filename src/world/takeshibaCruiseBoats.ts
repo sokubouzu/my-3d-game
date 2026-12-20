@@ -1311,7 +1311,7 @@ export function createTakeshibaCruiseBoats(
       ),
       _worldShipCenter.z + Math.cos(orbitYaw) * horizDist,
     );
-    let lookAtY = _worldShipCenter.y + 3.0;
+    let lookAtY = _worldShipCenter.y + 3.9;
     if (clampedLookPitch < -0.14) {
       const extraUpRad = Math.min(0.72, (-0.14 - clampedLookPitch) * 1.38);
       lookAtY += Math.tan(extraUpRad) * clampedDist;

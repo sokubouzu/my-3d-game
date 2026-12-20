@@ -290,8 +290,78 @@ function createHighDetailBayWaterNormalTexture(anisotropy: number): THREE.DataTe
   return tex;
 }
 
-function createFallbackSkylineWindowTexture(): THREE.CanvasTexture {
-  const size = 256;
+function createSeededRand(initialSeed: number): () => number {
+  let seed = initialSeed;
+  return () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+}
+
+function finalizeSkylineTexture(canvas: HTMLCanvasElement, anisotropy: number): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(4, Math.max(1, anisotropy));
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * 昼間でも精細な高層ビルらしさを表現する 512x512 ガラスカーテンウォール＆マリオン共通テクスチャ。
+ */
+function createDayCurtainWallTexture(anisotropy: number): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#334458';
+    ctx.fillRect(0, 0, size, size);
+
+    const cols = 20;
+    const rows = 40;
+    const cw = size / cols;
+    const rh = size / rows;
+    const rand = createSeededRand(14831);
+
+    for (let r = 0; r < rows; r += 1) {
+      const y = r * rh;
+      // スパンドレル（階間アルミパネル帯）
+      ctx.fillStyle = r % 16 === 0 ? '#1f2b38' : '#263445';
+      ctx.fillRect(0, y, size, Math.max(2, rh * 0.34));
+
+      for (let c = 0; c < cols; c += 1) {
+        const x = c * cw;
+        const skyRef = 0.78 + rand() * 0.36;
+        const cr = Math.min(130, Math.round(62 * skyRef));
+        const cg = Math.min(156, Math.round(84 * skyRef));
+        const cb = Math.min(188, Math.round(112 * skyRef));
+        ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
+        ctx.fillRect(x + 1.5, y + rh * 0.34, cw - 3, rh * 0.62);
+      }
+    }
+    // 縦マリオン細線
+    ctx.fillStyle = '#1e2a38';
+    for (let c = 0; c <= cols; c += 1) {
+      ctx.fillRect(c * cw - 0.8, 0, 1.6, size);
+    }
+  }
+  return finalizeSkylineTexture(canvas, anisotropy);
+}
+
+/**
+ * 4種高精細 512x512 夜景ファサード emissiveMap 生成。
+ * - 左下(0..16, size-16..size) & 左上(0..16, 0..16) の屋根参照コーナーは必ず純黒 #000000 を維持し、
+ *   屋上面が黄色く発光する不具合を構造的に根絶する。
+ */
+function createSkylineNightEmissiveTexture(
+  variant: 'office_cool' | 'tawaman_warm' | 'hotel_mixed' | 'waterfront_low',
+  anisotropy: number,
+): THREE.CanvasTexture {
+  const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -299,30 +369,217 @@ function createFallbackSkylineWindowTexture(): THREE.CanvasTexture {
   if (ctx) {
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, size, size);
-    const cols = 12;
-    const rows = 24;
-    const cw = size / cols;
-    const rh = size / rows;
-    let seed = 48271;
-    const nextRand = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    };
-    const palette = ['#fff3c4', '#fde68a', '#bae6fd', '#e0f2fe', '#fed7aa'];
-    for (let r = 0; r < rows; r += 1) {
-      for (let c = 0; c < cols; c += 1) {
-        if (nextRand() < 0.44) continue;
-        ctx.fillStyle = palette[Math.floor(nextRand() * palette.length)];
-        ctx.fillRect(c * cw + 3, r * rh + 2, cw - 6, rh - 4);
+
+    if (variant === 'office_cool') {
+      const rand = createSeededRand(21943);
+      const cols = 24;
+      const rows = 48;
+      const cw = size / cols;
+      const rh = size / rows;
+      const palette = ['#dceeff', '#f0f7ff', '#b8e4ff', '#d4e8fb', '#ffeec9'];
+
+      for (let r = 1; r < rows - 2; r += 1) {
+        // 避難階・機械階（消灯の濃い横ライン）
+        if (r === 16 || r === 32) continue;
+        // 深夜オフィスらしい連続フロア点灯帯
+        const floorActivity = rand();
+        const litProb =
+          floorActivity > 0.72 ? 0.88 : floorActivity > 0.34 ? 0.48 : 0.08;
+        const floorTone = palette[Math.floor(rand() * (rand() < 0.82 ? 4 : 5))];
+        for (let c = 1; c < cols; c += 1) {
+          if (rand() > litProb) continue;
+          const blind = 0.45 + rand() * 0.55;
+          ctx.globalAlpha = blind;
+          ctx.fillStyle = floorTone;
+          const winH = rh * 0.56;
+          ctx.fillRect(c * cw + 2, r * rh + rh * 0.24, cw - 4, winH);
+        }
       }
+      // 1〜2F ロビーの明るい吹き抜け
+      ctx.globalAlpha = 0.95;
+      ctx.fillStyle = '#fff0cc';
+      for (let c = 1; c < cols - 1; c += 1) {
+        ctx.fillRect(c * cw + 2, (rows - 2) * rh + 2, cw - 4, rh * 1.45);
+      }
+      // 屋上冠パラペット LED ライン
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = '#c8e8ff';
+      ctx.fillRect(18, 4, size - 24, 5);
+      ctx.globalAlpha = 1.0;
+    } else if (variant === 'tawaman_warm') {
+      const rand = createSeededRand(38117);
+      const cols = 16;
+      const rows = 52;
+      const cw = size / cols;
+      const rh = size / rows;
+      const warmPalette = ['#ffe3a6', '#ffd07e', '#fff3d8', '#ffd89c'];
+
+      for (let r = 1; r < rows - 2; r += 1) {
+        if (r === 24) continue; // 共用スカイラウンジ下段の陰影
+        for (let c = 1; c < cols; c += 1) {
+          // タワマンは約38%が自然に点灯＋まれにテレビの青白い光
+          if (rand() > 0.38) continue;
+          const isTv = rand() < 0.09;
+          ctx.globalAlpha = 0.52 + rand() * 0.48;
+          ctx.fillStyle = isTv
+            ? '#cbe4ff'
+            : warmPalette[Math.floor(rand() * warmPalette.length)];
+          ctx.fillRect(c * cw + 4, r * rh + 2, cw - 8, rh * 0.56);
+        }
+      }
+      // 1F エントランス暖色ロビー
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = '#ffe5ad';
+      for (let c = 1; c < cols - 1; c += 2) {
+        ctx.fillRect(c * cw + 3, (rows - 2) * rh + 1, cw * 1.4, rh * 1.3);
+      }
+      // 控えめな屋上冠リム
+      ctx.globalAlpha = 0.72;
+      ctx.fillStyle = '#ffe0a8';
+      ctx.fillRect(20, 5, size - 28, 4);
+      ctx.globalAlpha = 1.0;
+    } else if (variant === 'hotel_mixed') {
+      const rand = createSeededRand(54907);
+      const cols = 20;
+      const rows = 34;
+      const cw = size / cols;
+      const rh = size / rows;
+      const hotelPalette = ['#ffe0a0', '#ffc97a', '#fff4d9', '#ffd796'];
+
+      // 最上階スカイラウンジ（連続パノラマ窓）
+      ctx.globalAlpha = 0.94;
+      ctx.fillStyle = '#fff1cf';
+      for (let c = 1; c < cols - 1; c += 1) {
+        ctx.fillRect(c * cw + 2, rh * 1.1, cw - 4, rh * 0.72);
+      }
+      // 客室階（シャンパン／電球色）
+      for (let r = 3; r < rows - 4; r += 1) {
+        for (let c = 1; c < cols; c += 1) {
+          if (rand() > 0.48) continue;
+          ctx.globalAlpha = 0.42 + rand() * 0.56;
+          ctx.fillStyle = hotelPalette[Math.floor(rand() * hotelPalette.length)];
+          ctx.fillRect(c * cw + 2.5, r * rh + rh * 0.25, cw - 5, rh * 0.54);
+        }
+      }
+      // 低層ポディウム 3 層の商業リテール発光
+      for (let r = rows - 4; r < rows - 1; r += 1) {
+        ctx.globalAlpha = r === rows - 2 ? 0.95 : 0.76;
+        ctx.fillStyle = r === rows - 2 ? '#fff2cf' : '#ffdda1';
+        for (let c = 1; c < cols - 1; c += 1) {
+          ctx.fillRect(c * cw + 2, r * rh + 3, cw - 4, rh * 0.68);
+        }
+      }
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = '#ffdf9a';
+      ctx.fillRect(18, 4, size - 24, 4);
+      ctx.globalAlpha = 1.0;
+    } else {
+      // waterfront_low（中層ベイサイドオフィス・倉庫・プロムナード商業）
+      const rand = createSeededRand(71293);
+      const cols = 18;
+      const rows = 18;
+      const cw = size / cols;
+      const rh = size / rows;
+      for (let r = 1; r < rows - 2; r += 1) {
+        const isLitFloor = rand() > 0.28;
+        if (!isLitFloor) continue;
+        const cool = rand() < 0.64;
+        ctx.fillStyle = cool ? '#d8ecff' : '#ffe3ad';
+        for (let c = 1; c < cols; c += 1) {
+          if (rand() > 0.68) continue;
+          ctx.globalAlpha = 0.45 + rand() * 0.5;
+          ctx.fillRect(c * cw + 2, r * rh + rh * 0.28, cw - 4, rh * 0.46);
+        }
+      }
+      // 1F ウォーターフロント・カフェ／ショップ帯
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = '#ffe6b0';
+      for (let c = 1; c < cols - 1; c += 1) {
+        if (rand() < 0.14) continue;
+        ctx.fillRect(c * cw + 2, (rows - 2) * rh + 4, cw - 4, rh * 1.15);
+      }
+      ctx.globalAlpha = 1.0;
     }
+
+    // 屋根・底面 UV (0.01, 0.01) が絶対に発光しないよう四隅のセーフゾーンを純黒で上書き
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, 16, 16);
+    ctx.fillRect(0, size - 16, 16, 16);
+  }
+  return finalizeSkylineTexture(canvas, anisotropy);
+}
+
+/**
+ * ゆっくり点滅する赤い航空障害灯用 64x64 グローテクスチャ。
+ */
+function createAviationBeaconGlowTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const h = size * 0.5;
+    const grad = ctx.createRadialGradient(h, h, 0, h, h, h - 1);
+    grad.addColorStop(0.0, 'rgba(255, 240, 235, 1.0)');
+    grad.addColorStop(0.22, 'rgba(255, 70, 58, 0.96)');
+    grad.addColorStop(0.52, 'rgba(255, 28, 28, 0.48)');
+    grad.addColorStop(0.82, 'rgba(220, 0, 0, 0.12)');
+    grad.addColorStop(1.0, 'rgba(200, 0, 0, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
   }
   const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   return tex;
+}
+
+/**
+ * 側面のみファサード UV [vMin..vMax] を割り当て、天面・底面を純黒コーナー (0.01, 0.01) に逃がす建築ボックス部品。
+ */
+function createArchitecturalBoxPart(
+  w: number,
+  h: number,
+  d: number,
+  cx: number,
+  cy: number,
+  cz: number,
+  vMin: number,
+  vMax: number,
+  uScale: number,
+): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(w, h, d);
+  const norm = g.attributes.normal;
+  const uv = g.attributes.uv;
+  if (norm && uv) {
+    for (let i = 0; i < norm.count; i += 1) {
+      if (Math.abs(norm.getY(i)) > 0.5) {
+        uv.setXY(i, 0.01, 0.01);
+      } else {
+        const u = uv.getX(i);
+        const v = uv.getY(i);
+        uv.setXY(i, 0.05 + u * uScale * 0.9, vMin + v * (vMax - vMin));
+      }
+    }
+    uv.needsUpdate = true;
+  }
+  g.translate(cx, cy, cz);
+  return g;
+}
+
+/**
+ * 3面直交クロスカード（航空障害灯グロー用）。
+ */
+function createBeaconCrossedCardGeometry(size: number): THREE.BufferGeometry {
+  const pXY = new THREE.PlaneGeometry(size, size);
+  const pYZ = new THREE.PlaneGeometry(size, size);
+  pYZ.rotateY(Math.PI * 0.5);
+  const pXZ = new THREE.PlaneGeometry(size, size);
+  pXZ.rotateX(Math.PI * 0.5);
+  return mergeSimpleGeometries([pXY, pYZ, pXZ], true);
 }
 
 function makeBoxGeo(
@@ -385,11 +642,11 @@ const _sunsetSunColor = new THREE.Color(0xff9b48);
 const _nightMoonColor = new THREE.Color(0x9dc2f5);
 
 const _unlitBlack = new THREE.Color(0x000000);
-const _windowLitColor = new THREE.Color(0xffe7b8);
-const _towerWarmGlow = new THREE.Color(0xff5a26);
-const _towerDeckGlow = new THREE.Color(0xfff1c9);
-const _beaconRedGlow = new THREE.Color(0xff2b2b);
-const _shoreWarmGlow = new THREE.Color(0xffd482);
+const _windowLitColor = new THREE.Color(0xffffff);
+const _towerWarmGlow = new THREE.Color(0xff6622);
+const _towerDeckGlow = new THREE.Color(0xffd9a6);
+const _towerGlassGlow = new THREE.Color(0xfff3cf);
+const _shoreWarmGlow = new THREE.Color(0xffe0a8);
 
 /**
  * PHASE 6-BAYSIDE-OCEAN1: 竹芝エリアのリアル波海面シェーダー（1 DC）＆
@@ -467,156 +724,300 @@ export function buildTakeshibaOceanVisuals(
   group.add(oceanMesh);
 
   // =========================================================================
-  // 2. 対岸の東京ベイサイド高層ビル群＆東京タワー風ランドマーク（計 5 DC）
+  // 2. 対岸の東京ベイサイド 3層摩天楼スカイライン＆精細東京タワー＆点滅航空障害灯
+  //    - 4 建築タイプ × 共有 512px 昼カーテンウォール + 4種 512px 夜景 emissiveMap（4 DC）
+  //    - 対岸護岸 + 72 多色ウォーターフロント光粒（2 DC）
+  //    - 東京タワー（赤白トラス + 展望台ガラス照明、3 DC）
+  //    - ゆっくり点滅する赤い航空障害灯（2 位相、fog:false、夜間のみ 2 DC）
   // =========================================================================
   const skylineGroup = new THREE.Group();
   skylineGroup.name = 'TakeshibaOppositeShoreSkyline';
   group.add(skylineGroup);
 
-  const windowEmissiveMap =
-    sharedPbr?.buildingWindowEmissiveMap ??
-    trackTex(createFallbackSkylineWindowTexture());
+  const dayCurtainMap = trackTex(createDayCurtainWallTexture(aniso));
+  const facadeVariants = [
+    'office_cool',
+    'tawaman_warm',
+    'hotel_mixed',
+    'waterfront_low',
+  ] as const;
+  type SkylineVariantKey = (typeof facadeVariants)[number];
 
-  const skylineBuildingMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x38495e,
-      emissive: 0x000000,
-      emissiveMap: windowEmissiveMap,
-      emissiveIntensity: 0,
-      roughness: 0.62,
-      metalness: 0.24,
-      envMapIntensity: 0.55,
-    }),
-  );
+  const skylineMats: THREE.MeshStandardMaterial[] = [];
+  const skylineVariantGeos: THREE.BufferGeometry[] = [];
 
-  // 決定論的高層ビル配置（吊り橋の向こう Z ∈ [-346, -280]、X ∈ [-275, +305]）
+  for (let v = 0; v < facadeVariants.length; v += 1) {
+    const key: SkylineVariantKey = facadeVariants[v];
+    const emissiveTex = trackTex(createSkylineNightEmissiveTexture(key, aniso));
+    const mat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: key === 'office_cool' ? 0x6f87a0 : key === 'tawaman_warm' ? 0x867e7a : 0x768292,
+        map: dayCurtainMap,
+        emissive: 0x000000,
+        emissiveMap: emissiveTex,
+        emissiveIntensity: 0,
+        roughness: key === 'office_cool' ? 0.44 : 0.62,
+        metalness: key === 'office_cool' ? 0.34 : 0.2,
+        envMapIntensity: 0.62,
+      }),
+    );
+    skylineMats.push(mat);
+
+    const parts: THREE.BufferGeometry[] = [];
+    if (key === 'office_cool') {
+      // オフィス超高層：メインシャフト＋セットバック上段＋ペントハウス＋スリムアンテナ
+      parts.push(
+        createArchitecturalBoxPart(1.0, 0.78, 1.0, 0, 0.39, 0, 0.02, 0.78, 1.0),
+        createArchitecturalBoxPart(0.78, 0.16, 0.78, 0, 0.86, 0, 0.78, 0.99, 0.78),
+        createArchitecturalBoxPart(0.48, 0.06, 0.48, 0, 0.97, 0, 0.0, 0.02, 0.1),
+        makeCylGeo(0.018, 0.032, 0.16, 6, 0, 1.08, 0),
+      );
+    } else if (key === 'tawaman_warm') {
+      // タワーマンション：スリム高層＋クラウン段差＋ヘリパッドパラペット
+      parts.push(
+        createArchitecturalBoxPart(1.0, 0.88, 0.92, 0, 0.44, 0, 0.02, 0.88, 1.0),
+        createArchitecturalBoxPart(0.84, 0.08, 0.78, 0, 0.92, 0, 0.88, 0.99, 0.84),
+        createArchitecturalBoxPart(0.64, 0.04, 0.62, 0, 0.98, 0, 0.0, 0.02, 0.1),
+      );
+    } else if (key === 'hotel_mixed') {
+      // 複合ホテル：広い低層商業ポディウム＋上層ホテルタワー＋最上階スカイラウンジ
+      parts.push(
+        createArchitecturalBoxPart(1.16, 0.24, 1.08, 0, 0.12, 0, 0.01, 0.26, 1.0),
+        createArchitecturalBoxPart(0.86, 0.68, 0.82, 0, 0.58, 0, 0.26, 0.9, 0.86),
+        createArchitecturalBoxPart(0.78, 0.08, 0.74, 0, 0.96, 0, 0.9, 0.995, 0.78),
+      );
+    } else {
+      // ウォーターフロント中層：オフィス/商業ブロック＋屋上パラペット＋機械室
+      parts.push(
+        createArchitecturalBoxPart(1.0, 0.86, 1.0, 0, 0.43, 0, 0.02, 0.96, 1.0),
+        createArchitecturalBoxPart(1.04, 0.06, 1.04, 0, 0.89, 0, 0.0, 0.02, 0.1),
+        createArchitecturalBoxPart(0.42, 0.08, 0.42, 0.12, 0.96, -0.08, 0.0, 0.02, 0.1),
+      );
+    }
+    skylineVariantGeos.push(trackGeo(mergeSimpleGeometries(parts, true)));
+  }
+
   interface SkylineTowerDef {
     readonly x: number;
     readonly z: number;
     readonly w: number;
     readonly h: number;
     readonly d: number;
+    readonly rotY: number;
     readonly shade: number;
     readonly hasBeacon: boolean;
+    readonly beaconAtCorners: boolean;
   }
 
-  const towers: SkylineTowerDef[] = [];
-  let rng = 918273;
-  const rand = (): number => {
-    rng = (rng * 16807) % 2147483647;
-    return (rng - 1) / 2147483646;
+  const buckets: SkylineTowerDef[][] = [[], [], [], []];
+  const rand = createSeededRand(918273);
+
+  const pushTower = (variantIdx: number, def: SkylineTowerDef): void => {
+    buckets[variantIdx].push(def);
   };
 
-  for (let i = 0; i < 46; i += 1) {
-    const t = i / 45;
-    const x = -270 + t * 570 + (rand() - 0.5) * 14;
-    // 東京タワー周辺（X ≈ -96）は少しスペースを空けてシルエットを引き立てる
-    if (Math.abs(x + 96) < 16) continue;
-    const clusterPeak =
-      Math.exp(-Math.pow((x - 35) / 105, 2)) * 0.72 +
-      Math.exp(-Math.pow((x + 175) / 75, 2)) * 0.55 +
-      Math.exp(-Math.pow((x - 195) / 80, 2)) * 0.5;
-    const h = 30 + clusterPeak * 68 + rand() * 34;
-    const w = 12 + rand() * 14;
-    const d = 12 + rand() * 12;
-    const z = -282 - rand() * 58;
-    const shade = 0.76 + rand() * 0.34;
-    towers.push({
+  // レイヤー1：前列ウォーターフロント中層帯（Z ∈ [-278, -296], h = 16..40m）
+  for (let i = 0; i < 28; i += 1) {
+    const t = i / 27;
+    const x = -285 + t * 600 + (rand() - 0.5) * 14;
+    // 東京タワー周辺（X ≈ -96）の視界コリドーを確保
+    if (Math.abs(x + 96) < 20) continue;
+    const h = 16 + rand() * 24;
+    const w = 13 + rand() * 14;
+    const d = 11 + rand() * 10;
+    const z = -278 - rand() * 18;
+    const rotY = (rand() - 0.5) * 0.14;
+    const variantIdx = rand() < 0.65 ? 3 : 2;
+    pushTower(variantIdx, {
       x,
       z,
       w,
       h,
       d,
-      shade,
-      hasBeacon: h > 64,
+      rotY,
+      shade: 0.8 + rand() * 0.28,
+      hasBeacon: false,
+      beaconAtCorners: false,
     });
   }
 
-  const towerBoxGeo = trackGeo(new THREE.BoxGeometry(1, 1, 1));
-  const skylineInst = new THREE.InstancedMesh<
-    THREE.BufferGeometry,
-    THREE.MeshStandardMaterial
-  >(towerBoxGeo, skylineBuildingMat, towers.length);
-  skylineInst.name = 'TakeshibaSkylineTowersInst';
-  skylineInst.castShadow = false;
-  skylineInst.receiveShadow = false;
+  // レイヤー2：中列メトロポリタン高層帯（Z ∈ [-300, -338], h = 42..92m）
+  for (let i = 0; i < 32; i += 1) {
+    const t = i / 31;
+    const x = -295 + t * 620 + (rand() - 0.5) * 16;
+    if (Math.abs(x + 96) < 19) continue;
+    const clusterPeak =
+      Math.exp(-Math.pow((x - 32) / 96, 2)) * 0.72 +
+      Math.exp(-Math.pow((x + 178) / 76, 2)) * 0.55 +
+      Math.exp(-Math.pow((x - 196) / 86, 2)) * 0.6;
+    const h = 42 + clusterPeak * 34 + rand() * 22;
+    const w = 14 + rand() * 13;
+    const d = 13 + rand() * 12;
+    const z = -300 - rand() * 38;
+    const rotY = (rand() - 0.5) * 0.18;
+    const r = rand();
+    const variantIdx = r < 0.36 ? 0 : r < 0.68 ? 1 : 2;
+    pushTower(variantIdx, {
+      x,
+      z,
+      w,
+      h,
+      d,
+      rotY,
+      shade: 0.76 + rand() * 0.32,
+      hasBeacon: h > 64,
+      beaconAtCorners: variantIdx === 1 && h > 72,
+    });
+  }
+
+  // レイヤー3：後列超高層ランドマーク帯（Z ∈ [-342, -396], h = 84..142m）
+  for (let i = 0; i < 24; i += 1) {
+    const t = i / 23;
+    const x = -300 + t * 630 + (rand() - 0.5) * 18;
+    if (Math.abs(x + 96) < 22) continue;
+    const clusterPeak =
+      Math.exp(-Math.pow((x - 24) / 110, 2)) * 0.8 +
+      Math.exp(-Math.pow((x + 185) / 82, 2)) * 0.62 +
+      Math.exp(-Math.pow((x - 210) / 90, 2)) * 0.68;
+    const h = 84 + clusterPeak * 36 + rand() * 24;
+    const w = 16 + rand() * 14;
+    const d = 14 + rand() * 13;
+    const z = -342 - rand() * 54;
+    const rotY = (rand() - 0.5) * 0.2;
+    const variantIdx = rand() < 0.56 ? 0 : 1;
+    pushTower(variantIdx, {
+      x,
+      z,
+      w,
+      h,
+      d,
+      rotY,
+      shade: 0.74 + rand() * 0.34,
+      hasBeacon: true,
+      beaconAtCorners: variantIdx === 1,
+    });
+  }
 
   const dummy = new THREE.Object3D();
   const instColor = new THREE.Color();
-  const beaconCoords: Array<{ x: number; y: number; z: number }> = [];
+  const beaconCoordsA: Array<{ x: number; y: number; z: number }> = [];
+  const beaconCoordsB: Array<{ x: number; y: number; z: number }> = [];
 
-  for (let i = 0; i < towers.length; i += 1) {
-    const tw = towers[i];
-    dummy.position.set(tw.x, TAKESHIBA_WATER_Y + tw.h * 0.5, tw.z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(tw.w, tw.h, tw.d);
-    dummy.updateMatrix();
-    skylineInst.setMatrixAt(i, dummy.matrix);
-    instColor.setRGB(tw.shade * 0.88, tw.shade * 0.94, tw.shade);
-    skylineInst.setColorAt(i, instColor);
-    if (tw.hasBeacon) {
-      beaconCoords.push({
-        x: tw.x,
-        y: TAKESHIBA_WATER_Y + tw.h + 1.1,
-        z: tw.z,
-      });
+  for (let v = 0; v < facadeVariants.length; v += 1) {
+    const list = buckets[v];
+    if (list.length === 0) continue;
+    const inst = new THREE.InstancedMesh<
+      THREE.BufferGeometry,
+      THREE.MeshStandardMaterial
+    >(skylineVariantGeos[v], skylineMats[v], list.length);
+    inst.name = `TakeshibaSkyline_${facadeVariants[v]}_Inst`;
+    inst.castShadow = false;
+    inst.receiveShadow = false;
+
+    for (let i = 0; i < list.length; i += 1) {
+      const tw = list[i];
+      dummy.position.set(tw.x, TAKESHIBA_WATER_Y + 2.0, tw.z);
+      dummy.rotation.set(0, tw.rotY, 0);
+      dummy.scale.set(tw.w, tw.h, tw.d);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+      instColor.setRGB(tw.shade * 0.92, tw.shade * 0.96, tw.shade);
+      inst.setColorAt(i, instColor);
+
+      if (tw.hasBeacon) {
+        const targetArr = (v + i) % 2 === 0 ? beaconCoordsA : beaconCoordsB;
+        if (v === 0) {
+          // オフィスタワーはアンテナ先端に赤色航空障害灯
+          targetArr.push({
+            x: tw.x,
+            y: TAKESHIBA_WATER_Y + 2.0 + tw.h * 1.165,
+            z: tw.z,
+          });
+        } else if (tw.beaconAtCorners) {
+          const hw = tw.w * 0.42;
+          const hd = tw.d * 0.38;
+          const cosR = Math.cos(tw.rotY);
+          const sinR = Math.sin(tw.rotY);
+          targetArr.push({
+            x: tw.x + hw * cosR - hd * sinR,
+            y: TAKESHIBA_WATER_Y + 2.0 + tw.h * 0.99,
+            z: tw.z - hw * sinR + hd * cosR,
+          });
+          targetArr.push({
+            x: tw.x - hw * cosR - hd * sinR,
+            y: TAKESHIBA_WATER_Y + 2.0 + tw.h * 0.99,
+            z: tw.z + hw * sinR + hd * cosR,
+          });
+        } else {
+          targetArr.push({
+            x: tw.x,
+            y: TAKESHIBA_WATER_Y + 2.0 + tw.h * 1.01,
+            z: tw.z,
+          });
+        }
+      }
     }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    skylineGroup.add(inst);
   }
-  skylineInst.instanceMatrix.needsUpdate = true;
-  if (skylineInst.instanceColor) skylineInst.instanceColor.needsUpdate = true;
-  skylineGroup.add(skylineInst);
 
   // 対岸の護岸土台（ビル群の足元を締める低層ライン・1 DC）
   const farShoreBaseMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x2a3542,
-      roughness: 0.9,
-      metalness: 0.05,
+      color: 0x26313d,
+      roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
+      roughness: 0.88,
+      metalness: 0.06,
       envMapIntensity: 0.45,
     }),
   );
   const farShoreMesh = new THREE.Mesh(
-    trackGeo(makeBoxGeo(660, 4.4, 78, 12, TAKESHIBA_WATER_Y + 1.8, -314)),
+    trackGeo(makeBoxGeo(680, 4.4, 146, 12, TAKESHIBA_WATER_Y + 1.8, -342)),
     farShoreBaseMat,
   );
   farShoreMesh.name = 'TakeshibaFarShoreLine';
   farShoreMesh.castShadow = false;
   skylineGroup.add(farShoreMesh);
 
-  // 夜間のみ点灯する対岸ウォーターフロントの光の粒（1 DC InstancedMesh）
+  // 夜間のみ点灯する対岸ウォーターフロントの多色な光の粒（72 基・1 DC InstancedMesh）
   const shoreLightMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xffe4aa,
+      color: 0xffffff,
       emissive: 0x000000,
       emissiveIntensity: 0,
       roughness: 0.25,
       metalness: 0.05,
     }),
   );
-  const shoreLightCount = 52;
+  const shoreLightCount = 72;
   const shoreLightInst = new THREE.InstancedMesh<
     THREE.BufferGeometry,
     THREE.MeshStandardMaterial
   >(
-    trackGeo(new THREE.BoxGeometry(2.6, 0.9, 0.8)),
+    trackGeo(new THREE.BoxGeometry(2.4, 0.85, 0.8)),
     shoreLightMat,
     shoreLightCount,
   );
   shoreLightInst.name = 'TakeshibaFarShoreLightsInst';
   shoreLightInst.castShadow = false;
   shoreLightInst.visible = false;
+  const shoreLightPalette = [0xffcf78, 0xfff0c9, 0x9ed8ff, 0xffe0a6];
   for (let i = 0; i < shoreLightCount; i += 1) {
-    const lx = -268 + (i / (shoreLightCount - 1)) * 560;
-    dummy.position.set(lx, TAKESHIBA_WATER_Y + 4.4, -274.5);
+    const lx = -282 + (i / (shoreLightCount - 1)) * 588;
+    dummy.position.set(lx, TAKESHIBA_WATER_Y + 4.35, -269.5);
     dummy.rotation.set(0, 0, 0);
-    dummy.scale.setScalar(1);
+    dummy.scale.set(0.75 + (i % 3) * 0.25, 1.0, 1.0);
     dummy.updateMatrix();
     shoreLightInst.setMatrixAt(i, dummy.matrix);
+    instColor.setHex(shoreLightPalette[i % shoreLightPalette.length]);
+    shoreLightInst.setColorAt(i, instColor);
   }
   shoreLightInst.instanceMatrix.needsUpdate = true;
+  if (shoreLightInst.instanceColor) shoreLightInst.instanceColor.needsUpdate = true;
   skylineGroup.add(shoreLightInst);
 
-  // 東京タワー風ランドマーク（赤白の象徴的シルエット＋夜間オレンジライトアップ・2 DC）
+  // 東京タワー風ランドマーク（曲線エッフェル調トラス＋赤白塗り分け＋展望台ガラス照明・3 DC）
   const towerX = -96;
   const towerZ = -296;
   const towerBaseY = TAKESHIBA_WATER_Y + 2.0;
@@ -626,8 +1027,8 @@ export function buildTakeshibaOceanVisuals(
       color: 0xd94326,
       emissive: 0x000000,
       emissiveIntensity: 0,
-      roughness: 0.45,
-      metalness: 0.35,
+      roughness: 0.44,
+      metalness: 0.36,
       envMapIntensity: 0.72,
     }),
   );
@@ -641,11 +1042,49 @@ export function buildTakeshibaOceanVisuals(
       envMapIntensity: 0.72,
     }),
   );
+  const towerDeckGlassMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x3b4d63,
+      emissive: 0x000000,
+      emissiveIntensity: 0,
+      roughness: 0.18,
+      metalness: 0.45,
+      envMapIntensity: 0.9,
+    }),
+  );
 
   const towerRedParts: THREE.BufferGeometry[] = [];
   const towerWhiteParts: THREE.BufferGeometry[] = [];
+  const towerGlassParts: THREE.BufferGeometry[] = [];
 
-  // 4本脚の下部トラス（赤→白→赤の段構成）
+  const appendTowerLegSegment = (
+    target: THREE.BufferGeometry[],
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    rTop: number,
+    rBot: number,
+  ): void => {
+    const start = new THREE.Vector3(ax, ay, az);
+    const end = new THREE.Vector3(bx, by, bz);
+    const dir = new THREE.Vector3().subVectors(end, start);
+    const len = dir.length();
+    if (len < 0.01) return;
+    const center = new THREE.Vector3().addVectors(start, end).multiplyScalar(0.5);
+    const cyl = new THREE.CylinderGeometry(rTop, rBot, len, 6);
+    const q = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0),
+      dir.normalize(),
+    );
+    cyl.applyQuaternion(q);
+    cyl.translate(center.x, center.y, center.z);
+    target.push(cyl);
+  };
+
+  // 4本脚の2段カーブテーパー（±13.5m -> ±6.6m at Y=28m -> ±4.4m at Y=52m）
   const legCorners: ReadonlyArray<readonly [number, number]> = [
     [-1, -1],
     [1, -1],
@@ -654,45 +1093,62 @@ export function buildTakeshibaOceanVisuals(
   ];
   for (let i = 0; i < legCorners.length; i += 1) {
     const [sx, sz] = legCorners[i];
-    const start = new THREE.Vector3(sx * 12.5, 0, sz * 12.5);
-    const mid = new THREE.Vector3(sx * 4.4, 52, sz * 4.4);
-    const dir = new THREE.Vector3().subVectors(mid, start);
-    const len = dir.length();
-    const center = new THREE.Vector3().addVectors(start, mid).multiplyScalar(0.5);
-    const cyl = new THREE.CylinderGeometry(1.15, 2.25, len, 6);
-    const q = new THREE.Quaternion().setFromUnitVectors(
-      new THREE.Vector3(0, 1, 0),
-      dir.clone().normalize(),
+    appendTowerLegSegment(
+      towerRedParts,
+      sx * 13.5, 0, sz * 13.5,
+      sx * 6.6, 28, sz * 6.6,
+      1.35, 2.25,
     );
-    cyl.applyQuaternion(q);
-    cyl.translate(center.x, center.y, center.z);
-    towerRedParts.push(cyl);
+    appendTowerLegSegment(
+      towerRedParts,
+      sx * 6.6, 28, sz * 6.6,
+      sx * 4.4, 52, sz * 4.4,
+      0.95, 1.35,
+    );
   }
-  // 下部アーチクロス梁
+  // アーチ状クロス梁＋X字ブレース
   towerRedParts.push(
-    makeBoxGeo(16.0, 2.4, 2.2, 0, 19, 8.6),
-    makeBoxGeo(16.0, 2.4, 2.2, 0, 19, -8.6),
-    makeBoxGeo(2.2, 2.4, 16.0, 8.6, 19, 0),
-    makeBoxGeo(2.2, 2.4, 16.0, -8.6, 19, 0),
+    makeBoxGeo(17.5, 2.0, 1.9, 0, 16, 9.2),
+    makeBoxGeo(17.5, 2.0, 1.9, 0, 16, -9.2),
+    makeBoxGeo(1.9, 2.0, 17.5, 9.2, 16, 0),
+    makeBoxGeo(1.9, 2.0, 17.5, -9.2, 16, 0),
+    makeBoxGeo(12.2, 1.4, 1.4, 0, 32, 6.2),
+    makeBoxGeo(12.2, 1.4, 1.4, 0, 32, -6.2),
+    makeBoxGeo(1.4, 1.4, 12.2, 6.2, 32, 0),
+    makeBoxGeo(1.4, 1.4, 12.2, -6.2, 32, 0),
   );
-  // 白帯中段トラス
-  towerWhiteParts.push(makeCylGeo(3.6, 5.4, 24, 4, 0, 64, 0, 0, Math.PI * 0.25, 0));
-  // 赤帯上段トラス
-  towerRedParts.push(makeCylGeo(2.3, 3.6, 22, 4, 0, 87, 0, 0, Math.PI * 0.25, 0));
-  // 白帯アンテナ下部
-  towerWhiteParts.push(makeCylGeo(1.1, 2.0, 16, 6, 0, 106, 0));
-  // 赤先端スピア
-  towerRedParts.push(makeCylGeo(0.28, 0.95, 18, 6, 0, 123, 0));
-  // メインデッキ＆トップデッキ（展望台）
+  for (const side of [-1, 1]) {
+    appendTowerLegSegment(towerRedParts, -6.4, 28, side * 6.4, 4.4, 50, side * 4.4, 0.34, 0.34);
+    appendTowerLegSegment(towerRedParts, 6.4, 28, side * 6.4, -4.4, 50, side * 4.4, 0.34, 0.34);
+    appendTowerLegSegment(towerRedParts, side * 6.4, 28, -6.4, side * 4.4, 50, 4.4, 0.34, 0.34);
+    appendTowerLegSegment(towerRedParts, side * 6.4, 28, 6.4, side * 4.4, 50, -4.4, 0.34, 0.34);
+  }
+
+  // 赤白インターナショナルオレンジ＆ホワイト交互タワー胴体（Y = 52..138m）
+  towerWhiteParts.push(makeCylGeo(3.6, 5.2, 22, 4, 0, 65, 0, 0, Math.PI * 0.25, 0));
+  towerRedParts.push(makeCylGeo(2.3, 3.6, 20, 4, 0, 86, 0, 0, Math.PI * 0.25, 0));
+  towerWhiteParts.push(makeCylGeo(1.15, 2.0, 16, 6, 0, 109, 0));
+  towerRedParts.push(makeCylGeo(0.24, 0.95, 21, 6, 0, 127.5, 0));
+
+  // 2段展望台フレーム（メインデッキ Y=51 / トップデッキ Y=98）
   towerWhiteParts.push(
-    makeBoxGeo(11.8, 4.8, 11.8, 0, 52, 0),
-    makeBoxGeo(7.2, 3.8, 7.2, 0, 96, 0),
+    makeBoxGeo(12.6, 1.3, 12.6, 0, 48.8, 0),
+    makeBoxGeo(12.4, 1.2, 12.4, 0, 53.6, 0),
+    makeBoxGeo(7.6, 1.0, 7.6, 0, 96.2, 0),
+    makeBoxGeo(7.2, 1.0, 7.2, 0, 100.0, 0),
+  );
+  // 展望台ガラス照明帯＋最上部クラウンライトリング
+  towerGlassParts.push(
+    makeBoxGeo(11.6, 3.6, 11.6, 0, 51.2, 0),
+    makeBoxGeo(6.8, 2.9, 6.8, 0, 98.1, 0),
+    makeCylGeo(2.9, 3.1, 0.9, 12, 0, 101.0, 0),
   );
 
   const towerRedMesh = new THREE.Mesh(
     trackGeo(mergeSimpleGeometries(towerRedParts, true)),
     towerRedMat,
   );
+  towerRedMesh.name = 'TakeshibaTokyoTowerRed';
   towerRedMesh.position.set(towerX, towerBaseY, towerZ);
   towerRedMesh.castShadow = false;
   skylineGroup.add(towerRedMesh);
@@ -701,43 +1157,75 @@ export function buildTakeshibaOceanVisuals(
     trackGeo(mergeSimpleGeometries(towerWhiteParts, true)),
     towerWhiteMat,
   );
+  towerWhiteMesh.name = 'TakeshibaTokyoTowerWhite';
   towerWhiteMesh.position.set(towerX, towerBaseY, towerZ);
   towerWhiteMesh.castShadow = false;
   skylineGroup.add(towerWhiteMesh);
 
-  // 東京タワー先端の航空障害灯もビーコン InstancedMesh へ統合（1 DC）
-  beaconCoords.push({ x: towerX, y: towerBaseY + 132.5, z: towerZ });
+  const towerDeckGlassMesh = new THREE.Mesh(
+    trackGeo(mergeSimpleGeometries(towerGlassParts, true)),
+    towerDeckGlassMat,
+  );
+  towerDeckGlassMesh.name = 'TakeshibaTokyoTowerDeckGlass';
+  towerDeckGlassMesh.position.set(towerX, towerBaseY, towerZ);
+  towerDeckGlassMesh.castShadow = false;
+  skylineGroup.add(towerDeckGlassMesh);
 
-  const beaconMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xef4444,
-      emissive: 0x000000,
-      emissiveIntensity: 0,
-      roughness: 0.2,
-      metalness: 0.1,
-    }),
+  // 東京タワー先端＆上段デッキ隅の赤色航空障害灯
+  beaconCoordsA.push({ x: towerX, y: towerBaseY + 138.5, z: towerZ });
+  beaconCoordsB.push(
+    { x: towerX + 3.7, y: towerBaseY + 100.8, z: towerZ + 3.7 },
+    { x: towerX - 3.7, y: towerBaseY + 100.8, z: towerZ + 3.7 },
   );
-  const beaconInst = new THREE.InstancedMesh<
-    THREE.BufferGeometry,
-    THREE.MeshStandardMaterial
-  >(
-    trackGeo(new THREE.SphereGeometry(0.95, 6, 5)),
-    beaconMat,
-    Math.max(1, beaconCoords.length),
-  );
-  beaconInst.name = 'TakeshibaSkylineBeaconsInst';
-  beaconInst.castShadow = false;
-  beaconInst.visible = false;
-  for (let i = 0; i < beaconCoords.length; i += 1) {
-    const bc = beaconCoords[i];
-    dummy.position.set(bc.x, bc.y, bc.z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.setScalar(1);
-    dummy.updateMatrix();
-    beaconInst.setMatrixAt(i, dummy.matrix);
-  }
-  beaconInst.instanceMatrix.needsUpdate = true;
-  skylineGroup.add(beaconInst);
+
+  // ゆっくり点滅する赤い航空障害灯（2位相・fog:false・toneMapped:false・depthWrite:false・夜間のみ2 DC）
+  const beaconGlowTex = trackTex(createAviationBeaconGlowTexture());
+  const beaconCardGeo = trackGeo(createBeaconCrossedCardGeometry(3.8));
+
+  const createBeaconInst = (
+    name: string,
+    coords: ReadonlyArray<{ x: number; y: number; z: number }>,
+  ): {
+    inst: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+    mat: THREE.MeshBasicMaterial;
+  } => {
+    const mat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xff2828,
+        map: beaconGlowTex,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const inst = new THREE.InstancedMesh<
+      THREE.BufferGeometry,
+      THREE.MeshBasicMaterial
+    >(beaconCardGeo, mat, Math.max(1, coords.length));
+    inst.name = name;
+    inst.castShadow = false;
+    inst.receiveShadow = false;
+    inst.frustumCulled = false;
+    inst.visible = false;
+    for (let i = 0; i < coords.length; i += 1) {
+      const bc = coords[i];
+      dummy.position.set(bc.x, bc.y, bc.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(i === coords.length - 1 && name.endsWith('_A') ? 1.45 : 1.0);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    skylineGroup.add(inst);
+    return { inst, mat };
+  };
+
+  const beaconA = createBeaconInst('TakeshibaSkylineBeacons_A', beaconCoordsA);
+  const beaconB = createBeaconInst('TakeshibaSkylineBeacons_B', beaconCoordsB);
 
   // =========================================================================
   // 3. 時間帯・天候・花火フラッシュ同期＆フレーム更新
@@ -782,45 +1270,52 @@ export function buildTakeshibaOceanVisuals(
 
     applyOceanPalette();
 
-    // 対岸ビル窓明かり＆東京タワー夜間ライトアップ
+    // 対岸 4 タイプ高層ビルの精細な窓明かり（emissive は白乗算でテクスチャ本来の色温度を再現）
     if (nightLit > 0.01) {
-      skylineBuildingMat.color.setRGB(
-        0.22 - nightLit * 0.12,
-        0.28 - nightLit * 0.15,
-        0.37 - nightLit * 0.18,
-      );
-      skylineBuildingMat.emissive.copy(_windowLitColor);
-      skylineBuildingMat.emissiveIntensity = nightLit * 1.45;
+      for (let v = 0; v < skylineMats.length; v += 1) {
+        const mat = skylineMats[v];
+        const shade = 0.28 - nightLit * 0.16;
+        mat.color.setRGB(shade * 0.86, shade * 0.94, shade * 1.12);
+        mat.emissive.copy(_windowLitColor);
+        mat.emissiveIntensity = nightLit * (v === 0 ? 1.55 : v === 2 ? 1.48 : 1.4);
+      }
 
       towerRedMat.emissive.copy(_towerWarmGlow);
-      towerRedMat.emissiveIntensity = nightLit * 1.65;
+      towerRedMat.emissiveIntensity = nightLit * 1.45;
       towerWhiteMat.emissive.copy(_towerDeckGlow);
-      towerWhiteMat.emissiveIntensity = nightLit * 1.35;
+      towerWhiteMat.emissiveIntensity = nightLit * 1.05;
+      towerDeckGlassMat.emissive.copy(_towerGlassGlow);
+      towerDeckGlassMat.emissiveIntensity = nightLit * 1.9;
 
       shoreLightInst.visible = true;
       shoreLightMat.emissive.copy(_shoreWarmGlow);
-      shoreLightMat.emissiveIntensity = nightLit * 1.8;
+      shoreLightMat.emissiveIntensity = nightLit * 1.7;
 
-      beaconInst.visible = true;
-      beaconMat.emissive.copy(_beaconRedGlow);
-      beaconMat.emissiveIntensity = 0.8 + nightLit * 1.9;
+      beaconA.inst.visible = true;
+      beaconB.inst.visible = true;
     } else {
-      skylineBuildingMat.color.setRGB(0.24, 0.31, 0.4);
-      skylineBuildingMat.emissive.copy(_unlitBlack);
-      skylineBuildingMat.emissiveIntensity = 0;
+      for (let v = 0; v < skylineMats.length; v += 1) {
+        const mat = skylineMats[v];
+        if (v === 0) mat.color.setHex(0x6f87a0);
+        else if (v === 1) mat.color.setHex(0x867e7a);
+        else mat.color.setHex(0x768292);
+        mat.emissive.copy(_unlitBlack);
+        mat.emissiveIntensity = 0;
+      }
 
       towerRedMat.emissive.copy(_unlitBlack);
       towerRedMat.emissiveIntensity = 0;
       towerWhiteMat.emissive.copy(_unlitBlack);
       towerWhiteMat.emissiveIntensity = 0;
+      towerDeckGlassMat.emissive.copy(_unlitBlack);
+      towerDeckGlassMat.emissiveIntensity = 0;
 
       shoreLightInst.visible = false;
       shoreLightMat.emissive.copy(_unlitBlack);
       shoreLightMat.emissiveIntensity = 0;
 
-      beaconInst.visible = false;
-      beaconMat.emissive.copy(_unlitBlack);
-      beaconMat.emissiveIntensity = 0;
+      beaconA.inst.visible = false;
+      beaconB.inst.visible = false;
     }
   };
 
@@ -851,9 +1346,14 @@ export function buildTakeshibaOceanVisuals(
     elapsedSec += safeDt;
     oceanUniforms.uTime.value = elapsedSec;
 
-    if (beaconInst.visible) {
-      const pulse = 0.6 + 0.4 * Math.sin(elapsedSec * 3.1);
-      beaconMat.emissiveIntensity = (0.75 + currentNightFactor * 1.95) * pulse;
+    // ゆっくり点滅する赤い航空障害灯（約 0.55Hz、A/B 交互位相）
+    if (beaconA.inst.visible) {
+      const waveA = 0.5 + 0.5 * Math.sin(elapsedSec * 3.45);
+      const waveB = 0.5 + 0.5 * Math.sin(elapsedSec * 3.45 + Math.PI);
+      const pulseA = Math.pow(waveA, 1.6);
+      const pulseB = Math.pow(waveB, 1.6);
+      beaconA.mat.opacity = 0.14 + 0.86 * pulseA;
+      beaconB.mat.opacity = 0.14 + 0.86 * pulseB;
     }
   };
 
