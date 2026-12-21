@@ -1,13 +1,40 @@
 # 開発進捗記録（PROGRESS.md）
 
 ### 現在のステータス
-- **完了済み作業ID**: `0-C` 〜 `FIX-ISLAND1a-2` に加え、**`PHASE 6-ISLAND1b`（しおかぜじまの遊び要素4本柱：本格たからさがし全8種・灯台そうがんきょう・ビーチチェア8脚＆木製ベンチ3基着座・位置連動の島専用環境音）**
+- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND1b` に加え、**`PHASE 6-ISLAND2a`（しおかぜじま 水上バイク＆3コース海上リングチャレンジ＆双眼鏡映り込み修正）**
 - **次回作業ID**: 実機検証（iPad Air 第5世代 / M1）・次フェーズ
-- **関連コミットID**: `PHASE 6-ISLAND1b`（本ブランチ `feat/island-1b` 参照）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
+- **関連コミットID**: `PHASE 6-ISLAND2a`（本ブランチ `feat/island-2a` 参照）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
 
 ---
 
 ## 作業履歴
+
+### 作業ID: PHASE 6-ISLAND2a（しおかぜじま 水上バイク＆3コース海上リングチャレンジ＆双眼鏡映り込み修正）
+- **追加アセット（無加工配置・非破壊 glTF 検査 PASS）**:
+  - `public/assets/island/watercraft.glb`（`watercraft_lite.glb` 配置）：`2,499,744 bytes (2.38 MB)`, `40,089 tris`, Draco なし, `transmission` なし, 埋め込みテクスチャ最大 `1024x1024`, World BBox `(1.243, 1.102, 3.300)`, 底面カバレッジ `OK`（`0 error(s), 0 warning(s)`）。
+- **新規ファイル**:
+  - `src/gameplay/islandWatercraftLogic.ts`（純粋TS・DOM/Three.js依存0：水上慣性・ドリフト旋回・ターボブースト・波連動ピッチ/ロール・浅瀬/桟橋/船/外周境界押し戻し・サメ接近警告＆接触・障害ブイ接触・フリーライド＆3コース定義・ランク/初回Sボーナス・後方互換セーブ正規化）
+  - `src/world/islandWatercraftVisuals.ts`（`placementHelper.ts` 経由の桟橋東側フローティングドック＆ひらがな案内看板、`import.meta.env.BASE_URL` 遅延ロード `watercraft.glb`、V字航跡＋96粒ゼロアロケーション白水しぶき、現在目標リング/次リング予告/3Dガイド矢印、赤白障害ブイ14基＆外周ブイ16基 `InstancedMesh`、`castShadow=false`）
+  - `src/ui/IslandWatercraftHud.tsx`（タイム・コンボ・現在/合計リング・速度・ブーストゲージ・ドリフト/サメ警告・桟橋帰還ボタン）
+  - `src/ui/IslandWatercraftModal.tsx`（4モードコース選択モーダル＆ランク/タイム/最大コンボ/初回Sボーナス表示リザルト画面）
+- **変更ファイル**:
+  - `src/gameplay/islandBinocularsLogic.ts`、`src/world/islandTreasureProps.ts`、`src/world/islandAreaBuilder.ts`、`src/systems/saveSystem.ts`、`src/gameplay/homeGarageSystem.ts`、`src/audio/soundManager.ts`、`src/engine/scene.ts`、`src/ui/TouchControls.tsx`、`src/ui/DebugHud.tsx`、`src/App.tsx`、`src/index.css`、`docs/PROGRESS.md`
+- **実装要点**:
+  1. **双眼鏡の鏡筒映り込み・視界遮り修正（REFDB63002.jpg）**: 覗き込み中 `setBinocularsVisible(false)` で双眼鏡 3D モデルを非表示化し、`computeBinocularCameraPosition` で前方 `+0.58m`・上方 `+0.18m` へ微調整。解除時に `visible = true` 復元。
+  2. **桟橋の水上バイク係留ドック＆乗降システム**: 桟橋東側海面（`X=-25.5, Z=46.0`）に木製フロートドック＋4係留杭＋案内看板を `placementHelper.ts` で接地＆コライダー登録。`すいじょうバイクに のる` でシート跨がり姿勢（`Driving`）へ搭乗、いつでも `さんばしへ もどる`（またはドック近接 E/F）で乾いた桟橋上（`(-30.8, 0.55, 46.0)`）へ安全復帰。
+  3. **本格水上操縦物理・演出・サウンド**: 水上慣性＆ドラッグ、旋回バンク＆加速船首ピッチ、高速ドリフト旋回（ブーストゲージ回復）、ターボブースト（最高速 UP・FOV 55°→67°・白水しぶき強化）、浅瀬/桟橋/海賊船/外周ブイ押し戻し、ホオジロザメ警告＆接触弾き、V字航跡＋96粒スプレー、Web Audio 速度/ブースト連動ジェットエンジン音・波切り音・コンボ音階上昇リング音・衝突音・完走ファンファーレ。
+  4. **3コース海上リングチャレンジ＆フリーライド＆後方互換セーブ**:
+     - `フリーライド`（時間無制限）
+     - `かんたん（ビーチ・スプリント）`：9リング・S基準 `21.0s`（初回S `+¥500`）
+     - `ふつう（しま 1しゅう）`：15リング・S基準 `34.0s`（初回S `+¥800`）
+     - `むずかしい（エキスパート・スラローム）`：17リング＋赤白障害ブイ14基・S基準 `36.0s`（初回S `+¥1,200`）
+     - `src/systems/saveSystem.ts` へ `islandWatercraft?: { bestTimesMs; bestRanks; firstSBonusClaimed }` を後方互換追加。
+- **検証結果**:
+  - **`python3 scripts/quality_guard.py --changed`**: `Scanned src/ files: 154 | Target files: 14`、`value_cycles=0, target_type_cycles=0`、**`Summary: 0 error(s), 0 warning(s)`**。
+  - **`python3 scripts/quality_guard.py --glb public/assets/island/watercraft.glb`**: **`0 error(s), 0 warning(s)`**。
+  - **Node 単体テスト（`node --experimental-strip-types`）**: 全 6 スイート **`PASS`**（双眼鏡前方/上方カメラ、3コース全リング＆障害ブイ海深/外周/非重複クリアランス、加速/水上慣性/ドリフトゲージ回復/ターボ最高速/バンク物理、境界/障害ブイ/サメ警告＆接触、リング通過/コンボ/ブースト回復/ランク＆初回Sボーナス1回限定、`saveSystem.ts` 旧セーブ後方互換＆破損値正規化）。
+- **ビルド表記**: `BUILD: PHASE 6-ISLAND2a`（`App.tsx` / `DebugHud.tsx`）
+- **検証ランク**: **状態B**（実装・GLB検査・Node単体テスト全6件・自動品質監査 0 エラー / 0 警告完了。環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
 
 ### 作業ID: PHASE 6-ISLAND1b（しおかぜじまの遊び要素：たからさがし全8種・灯台そうがんきょう・ビーチチェア/ベンチ着座・島専用環境音）
 - **新規ファイル**:

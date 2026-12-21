@@ -39,6 +39,11 @@ import {
   buildIslandPlayProps,
   type IslandPlayPropsHandle,
 } from './islandTreasureProps';
+import {
+  buildIslandWatercraftVisuals,
+  type IslandWatercraftVisualsHandle,
+} from './islandWatercraftVisuals';
+import type { WatercraftSimState } from '../gameplay/islandWatercraftLogic';
 
 export {
   ISLAND_ARRIVAL_SPAWN_POSE,
@@ -91,6 +96,12 @@ export interface IslandAreaHandle {
   readonly triggerTreasureDiscoveryEffect: (treasureId: string) => void;
   readonly setTreasureSparkleTarget: (treasureId: string | null) => void;
   readonly setBinocularsHeadAim: (yawRad: number, pitchRad: number) => void;
+  readonly setBinocularsVisible: (visible: boolean) => void;
+  readonly getOceanElapsedSec: () => number;
+  readonly getWatercraftRiderAnchor: () => THREE.Group | null;
+  readonly syncWatercraftVisuals: (dt: number, sim: WatercraftSimState) => void;
+  readonly triggerWatercraftRingFlash: () => void;
+  readonly triggerWatercraftSplash: (intensity?: number) => void;
   readonly computeVoyageCamera: (
     mode: 'deck' | 'overview',
     lookYawOffset: number,
@@ -140,11 +151,13 @@ export function createIslandAreaController(
   let glbAssets: IslandGlbAssetsHandle | null = null;
   let islandLife: IslandLifeHandle | null = null;
   let playProps: IslandPlayPropsHandle | null = null;
+  let watercraftVisuals: IslandWatercraftVisualsHandle | null = null;
 
   let loaded = false;
   let disposed = false;
   let currentNightFactor = 0;
   let cachedDiscoveredTreasureIds: readonly string[] = [];
+  let cachedBinocularsVisible = true;
 
   const cachedCitizenTemplates = new Map<string, LoadedPedestrianTemplate>();
 
@@ -178,6 +191,17 @@ export function createIslandAreaController(
         options.sharedPbr,
       );
       playProps.setDiscoveredTreasureIds(cachedDiscoveredTreasureIds);
+      playProps.setBinocularsVisible(cachedBinocularsVisible);
+    }
+    if (!watercraftVisuals) {
+      watercraftVisuals = buildIslandWatercraftVisuals(
+        root,
+        collisionWorld,
+        maxAnisotropy,
+        texBundle,
+        options.sharedPbr,
+      );
+      watercraftVisuals.setNightFactor(currentNightFactor);
     }
     if (!islandLife) {
       islandLife = createIslandLife(root);
@@ -192,6 +216,7 @@ export function createIslandAreaController(
     currentNightFactor = Math.max(0, Math.min(1, factor));
     terrainOcean?.setNightFactor(currentNightFactor);
     structures?.setNightFactor(currentNightFactor);
+    watercraftVisuals?.setNightFactor(currentNightFactor);
   };
 
   return {
@@ -201,12 +226,15 @@ export function createIslandAreaController(
     isLoading: () => glbAssets?.isLoading() ?? false,
     ensureLoaded: () => {
       ensureBuilt();
-      return glbAssets ? glbAssets.ensureLoaded() : Promise.resolve();
+      const p1 = glbAssets ? glbAssets.ensureLoaded() : Promise.resolve();
+      const p2 = watercraftVisuals ? watercraftVisuals.ensureLoaded() : Promise.resolve();
+      return Promise.all([p1, p2]).then(() => undefined);
     },
     setActive: (active: boolean) => {
       if (active) {
         ensureBuilt();
         void glbAssets?.ensureLoaded();
+        void watercraftVisuals?.ensureLoaded();
       }
       root.visible = active;
     },
@@ -291,6 +319,25 @@ export function createIslandAreaController(
     setBinocularsHeadAim: (yawRad: number, pitchRad: number) => {
       playProps?.setBinocularsHeadAim(yawRad, pitchRad);
     },
+    setBinocularsVisible: (visible: boolean) => {
+      cachedBinocularsVisible = visible;
+      playProps?.setBinocularsVisible(visible);
+    },
+    getOceanElapsedSec: () => terrainOcean?.getElapsedSec() ?? 0,
+    getWatercraftRiderAnchor: () => {
+      ensureBuilt();
+      return watercraftVisuals?.getRiderAnchor() ?? null;
+    },
+    syncWatercraftVisuals: (dt: number, sim: WatercraftSimState) => {
+      if (!root.visible || disposed || !watercraftVisuals) return;
+      watercraftVisuals.syncState(dt, terrainOcean?.getElapsedSec() ?? 0, sim);
+    },
+    triggerWatercraftRingFlash: () => {
+      watercraftVisuals?.triggerRingPassFlash();
+    },
+    triggerWatercraftSplash: (intensity?: number) => {
+      watercraftVisuals?.triggerSplashBurst(intensity);
+    },
     computeVoyageCamera: (
       mode: 'deck' | 'overview',
       lookYawOffset: number,
@@ -323,6 +370,8 @@ export function createIslandAreaController(
       cachedCitizenTemplates.clear();
       islandLife?.dispose();
       islandLife = null;
+      watercraftVisuals?.dispose();
+      watercraftVisuals = null;
       playProps?.dispose();
       playProps = null;
       glbAssets?.dispose();

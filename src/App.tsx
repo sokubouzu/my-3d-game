@@ -17,6 +17,7 @@ import {
 } from './gameplay';
 import type { BinocularZoomLevel } from './gameplay/islandBinocularsLogic';
 import { ISLAND_TREASURE_TOTAL_COUNT } from './gameplay/islandTreasureLogic';
+import type { WatercraftModeId } from './gameplay/islandWatercraftLogic';
 import { WANTED_LEVEL_LABELS } from './police';
 import { AtmModal } from './ui/AtmModal';
 import { CruiseTicketModal } from './ui/CruiseTicketModal';
@@ -27,6 +28,8 @@ import { HomeGarageModal } from './ui/HomeGarageModal';
 import { HowToPlayModal } from './ui/HowToPlayModal';
 import { IslandBinocularsOverlay } from './ui/IslandBinocularsOverlay';
 import { IslandTreasureBookModal } from './ui/IslandTreasureBookModal';
+import { IslandWatercraftHud } from './ui/IslandWatercraftHud';
+import { IslandWatercraftModal } from './ui/IslandWatercraftModal';
 import { KonbiniShopModal } from './ui/KonbiniShopModal';
 import type {
   PaymentPracticeCompletionPayload,
@@ -81,6 +84,31 @@ const INITIAL_ISLAND_PLAY_STATUS: IslandPlayStatusSnapshot = {
   binocularsHeadingDeg: 0,
   binocularsCardinal: 'きた',
   binocularsLandmark: null,
+  watercraft: {
+    nearbyDock: false,
+    menuOpen: false,
+    riding: false,
+    mode: 'free_ride',
+    courseTitle: 'フリーライド',
+    isChallenge: false,
+    elapsedMs: 0,
+    currentRingIndex: 0,
+    totalRings: 0,
+    combo: 0,
+    maxCombo: 0,
+    speedKmh: 0,
+    boostGauge: 60,
+    isBoosting: false,
+    isDrifting: false,
+    sharkWarningLevel: 0,
+    nearDockReturn: false,
+    result: null,
+    records: {
+      bestTimesMs: {},
+      bestRanks: {},
+      firstSBonusClaimed: {},
+    },
+  },
 };
 
 function createInitialStatus(): EngineStatus {
@@ -739,6 +767,21 @@ export function App() {
     },
     [],
   );
+  const handleOpenIslandWatercraftMenu = useCallback(() => {
+    engineRef.current?.openIslandWatercraftMenu();
+  }, []);
+  const handleCloseIslandWatercraftMenu = useCallback(() => {
+    engineRef.current?.closeIslandWatercraftMenu();
+  }, []);
+  const handleStartIslandWatercraftMode = useCallback(
+    (mode: WatercraftModeId) => {
+      engineRef.current?.startIslandWatercraftMode(mode);
+    },
+    [],
+  );
+  const handleReturnIslandWatercraftToPier = useCallback(() => {
+    engineRef.current?.returnIslandWatercraftToPier();
+  }, []);
 
   const arrestCinematic = status.arrestCinematic;
   const isCinematicActive = arrestCinematic.active;
@@ -756,6 +799,8 @@ export function App() {
   const islandBinocularsActive = status.islandPlay.binocularsActive;
   const islandBookOpen = status.islandPlay.bookOpen;
   const islandDiscoveryCardOpen = status.islandPlay.discoveryCard !== null;
+  const islandWatercraftMenuOpen = status.islandPlay.watercraft.menuOpen;
+  const islandWatercraftResultOpen = status.islandPlay.watercraft.result !== null;
   const isTitleScreen = status.appScreenMode === 'title';
   const isPausedScreen = status.appScreenMode === 'paused';
   const isPlayingScreen = status.appScreenMode === 'playing';
@@ -775,6 +820,8 @@ export function App() {
     !islandBinocularsActive &&
     !islandBookOpen &&
     !islandDiscoveryCardOpen &&
+    !islandWatercraftMenuOpen &&
+    !islandWatercraftResultOpen &&
     !homeModalOpen &&
     !missionModalOpen &&
     !dialogueOpen &&
@@ -1147,14 +1194,16 @@ export function App() {
           islandPlay={status.islandPlay}
           onInspectIslandTreasure={handleInspectIslandTreasure}
           onEnterIslandBinoculars={handleEnterIslandBinoculars}
+          onOpenIslandWatercraftMenu={handleOpenIslandWatercraftMenu}
           onHorn={handleHorn}
         />
       )}
       {showNormalHud && (
         <>
       <DebugHud status={status} />
-      {/* PHASE 6-ISLAND1b: しおかぜじま専用 たからセンサー＆たからずかん コンパクト HUD */}
-      {status.trainTransit.activeArea === 'island' && (
+      {/* PHASE 6-ISLAND1b: しおかぜじま専用 たからセンサー＆たからずかん コンパクト HUD（水上バイク搭乗時は非表示） */}
+      {status.trainTransit.activeArea === 'island' &&
+        !status.islandPlay.watercraft.riding && (
         <div
           className="island-treasure-hud"
           aria-label="たからさがし HUD"
@@ -2846,8 +2895,41 @@ export function App() {
           onExit={handleExitIslandBinoculars}
         />
       )}
+      {/* PHASE 6-ISLAND2a: しおかぜじま 水上バイク専用 HUD ＆ コース選択／リザルトモーダル */}
+      {showNormalHud && status.islandPlay.watercraft.riding && (
+        <IslandWatercraftHud
+          riding={status.islandPlay.watercraft.riding}
+          mode={status.islandPlay.watercraft.mode}
+          courseTitle={status.islandPlay.watercraft.courseTitle}
+          isChallenge={status.islandPlay.watercraft.isChallenge}
+          elapsedMs={status.islandPlay.watercraft.elapsedMs}
+          currentRingIndex={status.islandPlay.watercraft.currentRingIndex}
+          totalRings={status.islandPlay.watercraft.totalRings}
+          combo={status.islandPlay.watercraft.combo}
+          speedKmh={status.islandPlay.watercraft.speedKmh}
+          boostGauge={status.islandPlay.watercraft.boostGauge}
+          isBoosting={status.islandPlay.watercraft.isBoosting}
+          isDrifting={status.islandPlay.watercraft.isDrifting}
+          sharkWarningLevel={status.islandPlay.watercraft.sharkWarningLevel}
+          nearDockReturn={status.islandPlay.watercraft.nearDockReturn}
+          onOpenMenu={handleOpenIslandWatercraftMenu}
+          onReturnToPier={handleReturnIslandWatercraftToPier}
+        />
+      )}
+      {showNormalHud && (
+        <IslandWatercraftModal
+          menuOpen={status.islandPlay.watercraft.menuOpen}
+          result={status.islandPlay.watercraft.result}
+          records={status.islandPlay.watercraft.records}
+          isRiding={status.islandPlay.watercraft.riding}
+          onSelectMode={handleStartIslandWatercraftMode}
+          onCloseMenu={handleCloseIslandWatercraftMenu}
+          onOpenMenuFromResult={handleOpenIslandWatercraftMenu}
+          onReturnToPier={handleReturnIslandWatercraftToPier}
+        />
+      )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-ISLAND1b
+        BUILD: PHASE 6-ISLAND2a
       </div>
     </div>
   );

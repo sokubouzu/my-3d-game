@@ -21,6 +21,7 @@ export interface IslandPlayPropsHandle {
   readonly triggerTreasureDiscoveryEffect: (treasureId: string) => void;
   readonly setTreasureSparkleTarget: (treasureId: string | null) => void;
   readonly setBinocularsHeadAim: (yawRad: number, pitchRad: number) => void;
+  readonly setBinocularsVisible: (visible: boolean) => void;
   readonly dispose: () => void;
 }
 
@@ -1056,6 +1057,9 @@ export function buildIslandPlayProps(
     setBinocularsHeadAim: (yawRad: number, pitchRad: number) => {
       binoYawPivot.rotation.y = yawRad;
       binoPitchPivot.rotation.x = pitchRad;
+    },
+    setBinocularsVisible: (visible: boolean) => {
+      binoRoot.visible = visible;
     },
     dispose: () => {
       placementRegistry.dispose();
