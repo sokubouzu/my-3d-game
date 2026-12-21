@@ -10,9 +10,12 @@ import {
   ISLAND_DOCKED_SHIP_POSE,
   ISLAND_PIER_RECT,
   ISLAND_PIER_Y,
+  ISLAND_SHARK_ORBIT,
   ISLAND_WATER_Y,
+  computeIslandSharkPoseY,
   getIslandShoreSignedDist,
   sampleIslandOceanWaveOffset,
+  type IslandSharkPoseYOut,
 } from '../world/islandAreaConfig';
 
 export type WatercraftModeId = 'free_ride' | 'easy' | 'normal' | 'hard';
@@ -100,8 +103,20 @@ export const ISLAND_WATERCRAFT_DOCK_SPEC = {
 export const WATERCRAFT_MIN_SHORE_SIGNED_DIST_M = 8.2;
 export const WATERCRAFT_OUTER_BOUNDARY_RADIUS_M = 172.0;
 export const WATERCRAFT_HULL_RADIUS_M = 1.35;
-export const WATERCRAFT_SHARK_WARN_DIST_M = 25.0;
-export const WATERCRAFT_SHARK_HIT_DIST_M = 4.6;
+export const WATERCRAFT_SHARK_WARN_DIST_M = 28.0;
+export const WATERCRAFT_SHARK_DANGER_DIST_M = 16.0;
+export const WATERCRAFT_SHARK_DIRECT_HIT_DIST_M = 4.2;
+export const WATERCRAFT_SHARK_HIT_DIST_M = WATERCRAFT_SHARK_DIRECT_HIT_DIST_M;
+export const WATERCRAFT_SHARK_ESCAPE_SAFE_DIST_M = 22.0;
+export const WATERCRAFT_SHARK_ESCAPE_SPEED_KMH = 38.0;
+export const WATERCRAFT_SHARK_DWELL_TRIGGER_SEC = 1.65;
+export const WATERCRAFT_SHARK_ESCAPE_COOLDOWN_SEC = 6.0;
+export const WATERCRAFT_SHARK_ESCAPE_BOOST_REWARD = 25.0;
+export const WATERCRAFT_SHARK_BREACH_DURATION_SEC = 1.4;
+export const WATERCRAFT_SHARK_SPAWN_GRACE_SEC = 2.2;
+export const WATERCRAFT_SHARK_CHASE_MAX_SPEED_MS = 14.2;
+export const WATERCRAFT_SHARK_MAX_LEASH_DIST_M = 52.0;
+export const WATERCRAFT_SHARK_INITIAL_ORBIT_ANGLE = 0.4;
 export const WATERCRAFT_SHARK_HIT_COOLDOWN_SEC = 2.4;
 export const WATERCRAFT_BUOY_HIT_COOLDOWN_SEC = 1.15;
 
@@ -503,6 +518,290 @@ export interface WatercraftControlInput {
   readonly boost: boolean;
 }
 
+export type WatercraftSharkThreatStage = 'none' | 'warn' | 'danger' | 'attack';
+export type WatercraftSharkAttackPhase = 'none' | 'breaching' | 'gameover';
+export type WatercraftSharkAttackReason = 'direct_hit' | 'lingered';
+
+export interface WatercraftSharkGameOverInfo {
+  readonly mode: WatercraftModeId;
+  readonly isChallenge: boolean;
+  readonly courseTitle: string;
+  readonly reason: WatercraftSharkAttackReason;
+  readonly passedRings: number;
+  readonly totalRings: number;
+}
+
+export type IslandSharkAiMode = 'patrol' | 'stalk' | 'breach';
+
+export interface IslandSharkAiState {
+  mode: IslandSharkAiMode;
+  orbitAngle: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitchRad: number;
+  rollRad: number;
+  dorsalAlert01: number;
+  breachElapsedSec: number;
+  breachDurationSec: number;
+  breachStartX: number;
+  breachStartZ: number;
+  breachTargetX: number;
+  breachTargetZ: number;
+  breachEndX: number;
+  breachEndZ: number;
+  breachImpactTriggered: boolean;
+}
+
+export interface IslandSharkAiCraftTarget {
+  readonly active: boolean;
+  readonly x: number;
+  readonly z: number;
+  readonly vx: number;
+  readonly vz: number;
+  readonly allowStalk: boolean;
+}
+
+export interface IslandSharkAiStepResult {
+  breachImpactNow: boolean;
+  breachCompletedNow: boolean;
+  isAirborne: boolean;
+}
+
+const _sharkPoseScratch: IslandSharkPoseYOut = {
+  rootY: ISLAND_WATER_Y,
+  bellyBottomY: ISLAND_WATER_Y,
+  dorsalTipY: ISLAND_WATER_Y,
+  waterlineLocalY: 0,
+  divePitchRad: 0,
+};
+
+function lerpAngle(current: number, target: number, alpha: number): number {
+  let diff = target - current;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return normalizeAngle(current + diff * Math.max(0, Math.min(1, alpha)));
+}
+
+export function createIslandSharkAiState(): IslandSharkAiState {
+  const angle = WATERCRAFT_SHARK_INITIAL_ORBIT_ANGLE;
+  const x = ISLAND_SHARK_ORBIT.centerX + Math.cos(angle) * ISLAND_SHARK_ORBIT.radiusX;
+  const z = ISLAND_SHARK_ORBIT.centerZ + Math.sin(angle) * ISLAND_SHARK_ORBIT.radiusZ;
+  const tx = -Math.sin(angle) * ISLAND_SHARK_ORBIT.radiusX;
+  const tz = Math.cos(angle) * ISLAND_SHARK_ORBIT.radiusZ;
+  return {
+    mode: 'patrol',
+    orbitAngle: angle,
+    x,
+    y: ISLAND_WATER_Y - 1.1,
+    z,
+    yaw: Math.atan2(tx, tz),
+    pitchRad: 0,
+    rollRad: ISLAND_SHARK_ORBIT.bankRollBiasRad,
+    dorsalAlert01: 0,
+    breachElapsedSec: 0,
+    breachDurationSec: WATERCRAFT_SHARK_BREACH_DURATION_SEC,
+    breachStartX: x,
+    breachStartZ: z,
+    breachTargetX: x,
+    breachTargetZ: z,
+    breachEndX: x,
+    breachEndZ: z,
+    breachImpactTriggered: false,
+  };
+}
+
+export function resetIslandSharkAi(state: IslandSharkAiState): void {
+  const angle = WATERCRAFT_SHARK_INITIAL_ORBIT_ANGLE;
+  const x = ISLAND_SHARK_ORBIT.centerX + Math.cos(angle) * ISLAND_SHARK_ORBIT.radiusX;
+  const z = ISLAND_SHARK_ORBIT.centerZ + Math.sin(angle) * ISLAND_SHARK_ORBIT.radiusZ;
+  const tx = -Math.sin(angle) * ISLAND_SHARK_ORBIT.radiusX;
+  const tz = Math.cos(angle) * ISLAND_SHARK_ORBIT.radiusZ;
+  state.mode = 'patrol';
+  state.orbitAngle = angle;
+  state.x = x;
+  state.y = ISLAND_WATER_Y - 1.1;
+  state.z = z;
+  state.yaw = Math.atan2(tx, tz);
+  state.pitchRad = 0;
+  state.rollRad = ISLAND_SHARK_ORBIT.bankRollBiasRad;
+  state.dorsalAlert01 = 0;
+  state.breachElapsedSec = 0;
+  state.breachDurationSec = WATERCRAFT_SHARK_BREACH_DURATION_SEC;
+  state.breachStartX = x;
+  state.breachStartZ = z;
+  state.breachTargetX = x;
+  state.breachTargetZ = z;
+  state.breachEndX = x;
+  state.breachEndZ = z;
+  state.breachImpactTriggered = false;
+}
+
+export function startIslandSharkBreach(
+  state: IslandSharkAiState,
+  targetX: number,
+  targetZ: number,
+): void {
+  const dx = targetX - state.x;
+  const dz = targetZ - state.z;
+  const dist = Math.hypot(dx, dz);
+  const dirX = dist > 1e-4 ? dx / dist : Math.sin(state.yaw);
+  const dirZ = dist > 1e-4 ? dz / dist : Math.cos(state.yaw);
+  // 遠すぎる場合は後方 9.5m から、近すぎる場合は後方 5.5m から跳躍して水上バイクの上を越える放物線にする
+  const startBackDist = dist > 9.5 ? 9.5 : dist < 4.5 ? 5.5 : dist;
+  state.mode = 'breach';
+  state.breachElapsedSec = 0;
+  state.breachDurationSec = WATERCRAFT_SHARK_BREACH_DURATION_SEC;
+  state.breachStartX = targetX - dirX * startBackDist;
+  state.breachStartZ = targetZ - dirZ * startBackDist;
+  state.breachTargetX = targetX;
+  state.breachTargetZ = targetZ;
+  state.breachEndX = targetX + dirX * 4.5;
+  state.breachEndZ = targetZ + dirZ * 4.5;
+  state.breachImpactTriggered = false;
+  state.x = state.breachStartX;
+  state.z = state.breachStartZ;
+  state.yaw = Math.atan2(dirX, dirZ);
+  state.dorsalAlert01 = 1;
+}
+
+export function stepIslandSharkAi(
+  state: IslandSharkAiState,
+  dt: number,
+  oceanTimeSec: number,
+  sharkNormalizedHeight: number,
+  craftTarget: IslandSharkAiCraftTarget | null,
+  out: IslandSharkAiStepResult,
+): IslandSharkAiStepResult {
+  out.breachImpactNow = false;
+  out.breachCompletedNow = false;
+  out.isAirborne = false;
+
+  const safeDt = Math.max(0, Math.min(0.05, dt));
+
+  if (state.mode === 'breach') {
+    state.breachElapsedSec = Math.min(
+      state.breachDurationSec,
+      state.breachElapsedSec + safeDt,
+    );
+    const u = Math.max(
+      0,
+      Math.min(1, state.breachElapsedSec / Math.max(0.1, state.breachDurationSec)),
+    );
+    const invU = 1 - u;
+    // u=0.5 で breachTarget を通過する 2 次ベジェ風（制御点を調整して target を滑らかに通る軌道）
+    const ctrlX = 2 * state.breachTargetX - 0.5 * (state.breachStartX + state.breachEndX);
+    const ctrlZ = 2 * state.breachTargetZ - 0.5 * (state.breachStartZ + state.breachEndZ);
+    state.x = invU * invU * state.breachStartX + 2 * invU * u * ctrlX + u * u * state.breachEndX;
+    state.z = invU * invU * state.breachStartZ + 2 * invU * u * ctrlZ + u * u * state.breachEndZ;
+
+    const waterY = ISLAND_WATER_Y + sampleIslandOceanWaveOffset(state.x, state.z, oceanTimeSec);
+    // 海面下 -1.85m から +3.8m の大跳躍放物線
+    state.y = waterY - 1.85 + Math.sin(u * Math.PI) * 5.65;
+    // モデル規約: 負ピッチが頭上げ（上昇時は頭を向け、落下時は頭を下へ）
+    state.pitchRad = -Math.cos(u * Math.PI) * 0.86;
+    state.rollRad = Math.sin(u * Math.PI * 1.35) * 0.52;
+    state.dorsalAlert01 = 1;
+    out.isAirborne = state.y > waterY + 0.35;
+
+    if (!state.breachImpactTriggered && u >= 0.48) {
+      state.breachImpactTriggered = true;
+      out.breachImpactNow = true;
+    }
+    if (u >= 1) {
+      out.breachCompletedNow = true;
+    }
+    return out;
+  }
+
+  // 通常周回座標の進行
+  state.orbitAngle += ISLAND_SHARK_ORBIT.speedRadSec * safeDt;
+  const orbitX =
+    ISLAND_SHARK_ORBIT.centerX + Math.cos(state.orbitAngle) * ISLAND_SHARK_ORBIT.radiusX;
+  const orbitZ =
+    ISLAND_SHARK_ORBIT.centerZ + Math.sin(state.orbitAngle) * ISLAND_SHARK_ORBIT.radiusZ;
+  const tx = -Math.sin(state.orbitAngle) * ISLAND_SHARK_ORBIT.radiusX;
+  const tz = Math.cos(state.orbitAngle) * ISLAND_SHARK_ORBIT.radiusZ;
+  const orbitYaw = Math.atan2(tx, tz);
+
+  let allowStalk = false;
+  if (craftTarget && craftTarget.active && craftTarget.allowStalk) {
+    const distToCraft = Math.hypot(craftTarget.x - state.x, craftTarget.z - state.z);
+    const distCraftFromOrbit = Math.hypot(
+      craftTarget.x - ISLAND_SHARK_ORBIT.centerX,
+      craftTarget.z - ISLAND_SHARK_ORBIT.centerZ,
+    );
+    const craftShoreSigned = getIslandShoreSignedDist(craftTarget.x, craftTarget.z);
+    if (
+      distToCraft <= WATERCRAFT_SHARK_WARN_DIST_M &&
+      distCraftFromOrbit <= WATERCRAFT_SHARK_MAX_LEASH_DIST_M &&
+      craftShoreSigned >= WATERCRAFT_MIN_SHORE_SIGNED_DIST_M + 2.0
+    ) {
+      allowStalk = true;
+    }
+  }
+
+  if (allowStalk && craftTarget) {
+    state.mode = 'stalk';
+    const interceptX = craftTarget.x + craftTarget.vx * 0.35;
+    const interceptZ = craftTarget.z + craftTarget.vz * 0.35;
+    const dx = interceptX - state.x;
+    const dz = interceptZ - state.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 0.25 && safeDt > 0) {
+      const moveDist = Math.min(dist, WATERCRAFT_SHARK_CHASE_MAX_SPEED_MS * safeDt);
+      const dirX = dx / dist;
+      const dirZ = dz / dist;
+      state.x += dirX * moveDist;
+      state.z += dirZ * moveDist;
+      state.yaw = lerpAngle(state.yaw, Math.atan2(dirX, dirZ), safeDt * 4.2);
+    }
+    // 浅瀬・桟橋側への乗り上げを確実に防止（海岸線から +10.5m 以上を維持）
+    const sharkShore = getIslandShoreSignedDist(state.x, state.z);
+    if (sharkShore < 10.5) {
+      const r = Math.hypot(state.x, state.z);
+      if (r > 1e-4) {
+        const push = 10.5 - sharkShore;
+        state.x += (state.x / r) * push;
+        state.z += (state.z / r) * push;
+      }
+    }
+    state.dorsalAlert01 = Math.min(1, state.dorsalAlert01 + safeDt * 2.2);
+  } else {
+    state.mode = 'patrol';
+    const dx = orbitX - state.x;
+    const dz = orbitZ - state.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 0.8 && safeDt > 0) {
+      const moveDist = Math.min(dist, 9.5 * safeDt);
+      const dirX = dx / dist;
+      const dirZ = dz / dist;
+      state.x += dirX * moveDist;
+      state.z += dirZ * moveDist;
+      state.yaw = lerpAngle(state.yaw, Math.atan2(dirX, dirZ), safeDt * 3.0);
+    } else {
+      state.x = orbitX;
+      state.z = orbitZ;
+      state.yaw = lerpAngle(state.yaw, orbitYaw, safeDt > 0 ? safeDt * 5.0 : 1);
+    }
+    state.dorsalAlert01 = Math.max(0, state.dorsalAlert01 - safeDt * 1.4);
+  }
+
+  const waterSurfaceY = ISLAND_WATER_Y + sampleIslandOceanWaveOffset(state.x, state.z, oceanTimeSec);
+  computeIslandSharkPoseY(
+    waterSurfaceY,
+    sharkNormalizedHeight,
+    oceanTimeSec,
+    _sharkPoseScratch,
+  );
+  // 警戒・追跡時は背びれを少し高く立てて迫力と視認性を上げる
+  state.y = _sharkPoseScratch.rootY + state.dorsalAlert01 * 0.16;
+  state.pitchRad = _sharkPoseScratch.divePitchRad;
+  state.rollRad = ISLAND_SHARK_ORBIT.bankRollBiasRad;
+  return out;
+}
+
 export interface WatercraftSimState {
   mode: WatercraftModeId;
   active: boolean;
@@ -516,6 +815,7 @@ export interface WatercraftSimState {
   yawRate: number;
   pitchRad: number;
   rollRad: number;
+  throttle: number;
   forwardSpeed: number;
   speedKmh: number;
   boostGauge: number; // 0..100
@@ -528,8 +828,16 @@ export interface WatercraftSimState {
   totalRings: number;
   combo: number;
   maxCombo: number;
-  /** 衝突・スリル状態 */
+  /** 衝突・スリル・サメ脅威状態 */
   sharkWarningLevel: number; // 0..1
+  sharkThreatStage: WatercraftSharkThreatStage;
+  sharkAttackGauge: number; // 0..1
+  sharkDangerEntered: boolean;
+  sharkEscapeCooldownSec: number;
+  sharkGraceSec: number;
+  sharkAttackPhase: WatercraftSharkAttackPhase;
+  sharkAttackReason: WatercraftSharkAttackReason | null;
+  sharkAttackTimerSec: number;
   sharkDistanceMeters: number;
   sharkHitCooldownSec: number;
   buoyHitCooldownSec: number;
@@ -544,6 +852,10 @@ export interface WatercraftStepEvents {
   courseFinished: boolean;
   buoyHit: boolean;
   sharkHit: boolean;
+  sharkBreachStarted: boolean;
+  sharkBreachReason: WatercraftSharkAttackReason | null;
+  sharkEscaped: boolean;
+  sharkGameOverReady: boolean;
   boundaryHit: boolean;
   outerBoundaryHit: boolean;
   boostStarted: boolean;
@@ -563,6 +875,7 @@ export function createWatercraftSimState(): WatercraftSimState {
     yawRate: 0,
     pitchRad: 0,
     rollRad: 0,
+    throttle: 0,
     forwardSpeed: 0,
     speedKmh: 0,
     boostGauge: 60,
@@ -575,6 +888,14 @@ export function createWatercraftSimState(): WatercraftSimState {
     combo: 0,
     maxCombo: 0,
     sharkWarningLevel: 0,
+    sharkThreatStage: 'none',
+    sharkAttackGauge: 0,
+    sharkDangerEntered: false,
+    sharkEscapeCooldownSec: 0,
+    sharkGraceSec: 0,
+    sharkAttackPhase: 'none',
+    sharkAttackReason: null,
+    sharkAttackTimerSec: 0,
     sharkDistanceMeters: 999,
     sharkHitCooldownSec: 0,
     buoyHitCooldownSec: 0,
@@ -601,6 +922,7 @@ export function resetWatercraftForMode(
   state.yawRate = 0;
   state.pitchRad = 0;
   state.rollRad = 0;
+  state.throttle = 0;
   state.forwardSpeed = 0;
   state.speedKmh = 0;
   state.boostGauge = mode === 'free_ride' ? 65 : 50;
@@ -613,6 +935,14 @@ export function resetWatercraftForMode(
   state.combo = 0;
   state.maxCombo = 0;
   state.sharkWarningLevel = 0;
+  state.sharkThreatStage = 'none';
+  state.sharkAttackGauge = 0;
+  state.sharkDangerEntered = false;
+  state.sharkEscapeCooldownSec = 0;
+  state.sharkGraceSec = WATERCRAFT_SHARK_SPAWN_GRACE_SEC;
+  state.sharkAttackPhase = 'none';
+  state.sharkAttackReason = null;
+  state.sharkAttackTimerSec = 0;
   state.sharkDistanceMeters = 999;
   state.sharkHitCooldownSec = 0;
   state.buoyHitCooldownSec = 0;
@@ -687,6 +1017,10 @@ export function stepWatercraftSimulation(
   eventsOut.courseFinished = false;
   eventsOut.buoyHit = false;
   eventsOut.sharkHit = false;
+  eventsOut.sharkBreachStarted = false;
+  eventsOut.sharkBreachReason = null;
+  eventsOut.sharkEscaped = false;
+  eventsOut.sharkGameOverReady = false;
   eventsOut.boundaryHit = false;
   eventsOut.outerBoundaryHit = false;
   eventsOut.boostStarted = false;
@@ -710,6 +1044,44 @@ export function stepWatercraftSimulation(
   if (state.cameraShakeSec > 0) {
     state.cameraShakeSec = Math.max(0, state.cameraShakeSec - safeDt);
   }
+  if (state.sharkGraceSec > 0) {
+    state.sharkGraceSec = Math.max(0, state.sharkGraceSec - safeDt);
+  }
+  if (state.sharkEscapeCooldownSec > 0) {
+    state.sharkEscapeCooldownSec = Math.max(0, state.sharkEscapeCooldownSec - safeDt);
+  }
+
+  // サメ飛びかかり演出中・ゲームオーバー中は操作ロック＆チャレンジタイマー即停止
+  if (state.sharkAttackPhase !== 'none') {
+    state.throttle = 0;
+    state.isBoosting = false;
+    state.isDrifting = false;
+    state.driftIntensity = 0;
+    const damp = Math.exp(-3.4 * safeDt);
+    state.vx *= damp;
+    state.vz *= damp;
+    state.x += state.vx * safeDt;
+    state.z += state.vz * safeDt;
+    const fwdX = Math.sin(state.yaw);
+    const fwdZ = Math.cos(state.yaw);
+    state.forwardSpeed = state.vx * fwdX + state.vz * fwdZ;
+    state.speedKmh = Math.round(Math.hypot(state.vx, state.vz) * 3.6);
+    const waveY = sampleIslandOceanWaveOffset(state.x, state.z, oceanTimeSec);
+    state.y = ISLAND_WATER_Y + waveY - 0.14;
+    const rockFactor = state.sharkAttackPhase === 'breaching' ? 1.0 : 0.35;
+    state.pitchRad = Math.sin(oceanTimeSec * 9.5) * 0.14 * rockFactor;
+    state.rollRad = Math.cos(oceanTimeSec * 7.8) * 0.24 * rockFactor;
+    if (state.sharkAttackPhase === 'breaching') {
+      state.sharkAttackTimerSec += safeDt;
+      if (state.sharkAttackTimerSec >= WATERCRAFT_SHARK_BREACH_DURATION_SEC) {
+        state.sharkAttackPhase = 'gameover';
+        eventsOut.sharkGameOverReady = true;
+      }
+    }
+    return eventsOut;
+  }
+
+  state.throttle = throttle;
 
   const course = WATERCRAFT_COURSES[state.mode];
 
@@ -902,35 +1274,103 @@ export function stepWatercraftSimulation(
     }
   }
 
-  // 8) ホオジロザメ接近警告＆接触スリル演出（接触時は大減速＆弾き＆コンボリセット）
-  if (sharkPos) {
+  // 8) ホオジロザメ 3段階脅威（警戒 28m → 危険 16m 低速滞在飛びかかり / 直撃 4.2m → 振り切り回避 22m 外）
+  if (sharkPos && !state.finished && state.sharkGraceSec <= 0) {
     const sdx = state.x - sharkPos.x;
     const sdz = state.z - sharkPos.z;
     const sDist = Math.hypot(sdx, sdz);
+    const totalSpeedKmhNow = Math.hypot(state.vx, state.vz) * 3.6;
     state.sharkDistanceMeters = sDist;
-    if (sDist < WATERCRAFT_SHARK_WARN_DIST_M) {
-      state.sharkWarningLevel = Math.max(
-        0,
-        Math.min(1, 1 - (sDist - WATERCRAFT_SHARK_HIT_DIST_M) / (WATERCRAFT_SHARK_WARN_DIST_M - WATERCRAFT_SHARK_HIT_DIST_M)),
-      );
-    } else {
-      state.sharkWarningLevel = 0;
-    }
-    if (sDist < WATERCRAFT_SHARK_HIT_DIST_M && state.sharkHitCooldownSec <= 0) {
-      const nx = sDist > 1e-4 ? sdx / sDist : newFwdX;
-      const nz = sDist > 1e-4 ? sdz / sDist : newFwdZ;
-      state.x = sharkPos.x + nx * (WATERCRAFT_SHARK_HIT_DIST_M + 0.8);
-      state.z = sharkPos.z + nz * (WATERCRAFT_SHARK_HIT_DIST_M + 0.8);
-      state.vx = state.vx * 0.25 + nx * 11.5;
-      state.vz = state.vz * 0.25 + nz * 11.5;
+
+    if (sDist <= WATERCRAFT_SHARK_DIRECT_HIT_DIST_M) {
+      state.sharkThreatStage = 'attack';
+      state.sharkWarningLevel = 1;
+      state.sharkAttackGauge = 1;
+      state.sharkAttackPhase = 'breaching';
+      state.sharkAttackReason = 'direct_hit';
+      state.sharkAttackTimerSec = 0;
+      state.sharkDangerEntered = false;
       state.combo = 0;
       state.isBoosting = false;
-      state.sharkHitCooldownSec = WATERCRAFT_SHARK_HIT_COOLDOWN_SEC;
-      state.cameraShakeSec = Math.max(state.cameraShakeSec, 0.52);
+      state.cameraShakeSec = Math.max(state.cameraShakeSec, 0.85);
       eventsOut.sharkHit = true;
+      eventsOut.sharkBreachStarted = true;
+      eventsOut.sharkBreachReason = 'direct_hit';
+    } else if (sDist <= WATERCRAFT_SHARK_DANGER_DIST_M) {
+      state.sharkThreatStage = 'danger';
+      state.sharkDangerEntered = true;
+      const dangerNorm =
+        1 -
+        (sDist - WATERCRAFT_SHARK_DIRECT_HIT_DIST_M) /
+          (WATERCRAFT_SHARK_DANGER_DIST_M - WATERCRAFT_SHARK_DIRECT_HIT_DIST_M);
+      state.sharkWarningLevel = Math.max(0.55, Math.min(1, 0.55 + 0.45 * dangerNorm));
+
+      if (totalSpeedKmhNow < WATERCRAFT_SHARK_ESCAPE_SPEED_KMH && !state.isBoosting) {
+        state.sharkAttackGauge = Math.min(
+          1,
+          state.sharkAttackGauge + safeDt / WATERCRAFT_SHARK_DWELL_TRIGGER_SEC,
+        );
+        if (state.sharkAttackGauge >= 1) {
+          state.sharkThreatStage = 'attack';
+          state.sharkWarningLevel = 1;
+          state.sharkAttackPhase = 'breaching';
+          state.sharkAttackReason = 'lingered';
+          state.sharkAttackTimerSec = 0;
+          state.sharkDangerEntered = false;
+          state.combo = 0;
+          state.isBoosting = false;
+          state.cameraShakeSec = Math.max(state.cameraShakeSec, 0.85);
+          eventsOut.sharkHit = true;
+          eventsOut.sharkBreachStarted = true;
+          eventsOut.sharkBreachReason = 'lingered';
+        }
+      } else {
+        state.sharkAttackGauge = Math.max(0, state.sharkAttackGauge - safeDt * 0.45);
+      }
+    } else if (sDist <= WATERCRAFT_SHARK_WARN_DIST_M) {
+      state.sharkThreatStage = 'warn';
+      const warnNorm =
+        (WATERCRAFT_SHARK_WARN_DIST_M - sDist) /
+        (WATERCRAFT_SHARK_WARN_DIST_M - WATERCRAFT_SHARK_DANGER_DIST_M);
+      state.sharkWarningLevel = Math.max(0.08, Math.min(0.55, warnNorm * 0.55));
+      state.sharkAttackGauge = Math.max(0, state.sharkAttackGauge - safeDt * 0.65);
+
+      if (
+        state.sharkDangerEntered &&
+        sDist >= WATERCRAFT_SHARK_ESCAPE_SAFE_DIST_M &&
+        (totalSpeedKmhNow >= WATERCRAFT_SHARK_ESCAPE_SPEED_KMH || state.isBoosting)
+      ) {
+        state.sharkDangerEntered = false;
+        if (state.sharkEscapeCooldownSec <= 0) {
+          state.sharkEscapeCooldownSec = WATERCRAFT_SHARK_ESCAPE_COOLDOWN_SEC;
+          state.boostGauge = Math.min(
+            100,
+            state.boostGauge + WATERCRAFT_SHARK_ESCAPE_BOOST_REWARD,
+          );
+          eventsOut.sharkEscaped = true;
+        }
+      }
+    } else {
+      if (state.sharkDangerEntered && sDist >= WATERCRAFT_SHARK_ESCAPE_SAFE_DIST_M) {
+        state.sharkDangerEntered = false;
+        if (state.sharkEscapeCooldownSec <= 0) {
+          state.sharkEscapeCooldownSec = WATERCRAFT_SHARK_ESCAPE_COOLDOWN_SEC;
+          state.boostGauge = Math.min(
+            100,
+            state.boostGauge + WATERCRAFT_SHARK_ESCAPE_BOOST_REWARD,
+          );
+          eventsOut.sharkEscaped = true;
+        }
+      }
+      state.sharkThreatStage = 'none';
+      state.sharkWarningLevel = 0;
+      state.sharkAttackGauge = Math.max(0, state.sharkAttackGauge - safeDt * 0.9);
     }
   } else {
+    state.sharkThreatStage = 'none';
     state.sharkWarningLevel = 0;
+    state.sharkAttackGauge = 0;
+    state.sharkDangerEntered = false;
     state.sharkDistanceMeters = 999;
   }
 

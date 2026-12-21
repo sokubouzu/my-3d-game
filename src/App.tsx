@@ -101,6 +101,10 @@ const INITIAL_ISLAND_PLAY_STATUS: IslandPlayStatusSnapshot = {
     isBoosting: false,
     isDrifting: false,
     sharkWarningLevel: 0,
+    sharkThreatStage: 'none',
+    sharkAttackGauge: 0,
+    sharkAttackPhase: 'none',
+    sharkGameOver: null,
     nearDockReturn: false,
     result: null,
     records: {
@@ -801,6 +805,9 @@ export function App() {
   const islandDiscoveryCardOpen = status.islandPlay.discoveryCard !== null;
   const islandWatercraftMenuOpen = status.islandPlay.watercraft.menuOpen;
   const islandWatercraftResultOpen = status.islandPlay.watercraft.result !== null;
+  const islandWatercraftSharkOver =
+    status.islandPlay.watercraft.sharkAttackPhase !== 'none' ||
+    status.islandPlay.watercraft.sharkGameOver !== null;
   const isTitleScreen = status.appScreenMode === 'title';
   const isPausedScreen = status.appScreenMode === 'paused';
   const isPlayingScreen = status.appScreenMode === 'playing';
@@ -822,6 +829,7 @@ export function App() {
     !islandDiscoveryCardOpen &&
     !islandWatercraftMenuOpen &&
     !islandWatercraftResultOpen &&
+    !islandWatercraftSharkOver &&
     !homeModalOpen &&
     !missionModalOpen &&
     !dialogueOpen &&
@@ -1277,9 +1285,11 @@ export function App() {
                 ? 'drink'
                 : 'info'
           }${
-            hasTopAlertBanner || status.trainTransit.toastMessage !== null
-              ? ' is-stacked'
-              : ''
+            status.islandPlay.watercraft.riding
+              ? ' is-watercraft-toast'
+              : hasTopAlertBanner || status.trainTransit.toastMessage !== null
+                ? ' is-stacked'
+                : ''
           }`}
           role="status"
           aria-live="polite"
@@ -1565,7 +1575,8 @@ export function App() {
         </div>
       )}
 
-      {/* 4-B / 5-F2: 画面上部中央のゲームプレイ HUD（コイン累計・景観スポット・ドリンクバフ・タイムアタック・車体復帰） */}
+      {/* 4-B / 5-F2 / FIX-ISLAND2a-POLISH: 画面上部中央の通常探索 HUD（水上バイク搭乗時は専用バーとの重なり防止のため一時非表示） */}
+      {!status.islandPlay.watercraft.riding && (
       <div className="gameplay-top-hud">
         <div
           className={`coin-hud-pill${coinJustCollected ? ' is-pop' : ''}`}
@@ -1794,6 +1805,7 @@ export function App() {
           )
         )}
       </div>
+      )}
 
       {/* 4-B: タイムアタック ゴール／自己ベスト更新お祝いバナー */}
       {ta.mode === 'finished' && ta.lastClearTimeMs !== null && (
@@ -2911,6 +2923,9 @@ export function App() {
           isBoosting={status.islandPlay.watercraft.isBoosting}
           isDrifting={status.islandPlay.watercraft.isDrifting}
           sharkWarningLevel={status.islandPlay.watercraft.sharkWarningLevel}
+          sharkThreatStage={status.islandPlay.watercraft.sharkThreatStage}
+          sharkAttackGauge={status.islandPlay.watercraft.sharkAttackGauge}
+          sharkAttackPhase={status.islandPlay.watercraft.sharkAttackPhase}
           nearDockReturn={status.islandPlay.watercraft.nearDockReturn}
           onOpenMenu={handleOpenIslandWatercraftMenu}
           onReturnToPier={handleReturnIslandWatercraftToPier}
@@ -2920,6 +2935,7 @@ export function App() {
         <IslandWatercraftModal
           menuOpen={status.islandPlay.watercraft.menuOpen}
           result={status.islandPlay.watercraft.result}
+          sharkGameOver={status.islandPlay.watercraft.sharkGameOver}
           records={status.islandPlay.watercraft.records}
           isRiding={status.islandPlay.watercraft.riding}
           onSelectMode={handleStartIslandWatercraftMode}
@@ -2929,7 +2945,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-ISLAND2a
+        BUILD: PHASE 6-ISLAND2a-2
       </div>
     </div>
   );

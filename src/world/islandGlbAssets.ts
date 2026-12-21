@@ -12,12 +12,19 @@ import {
   ISLAND_TREASURE_CHEST_PLACEMENT,
   ISLAND_UMBRELLA_PLACEMENTS,
   ISLAND_WATER_Y,
-  computeIslandSharkPoseY,
   resolveIslandRockTransform,
   sampleIslandGroundY,
   sampleIslandOceanWaveOffset,
-  type IslandSharkPoseYOut,
 } from './islandAreaConfig';
+import {
+  createIslandSharkAiState,
+  resetIslandSharkAi,
+  startIslandSharkBreach,
+  stepIslandSharkAi,
+  type IslandSharkAiCraftTarget,
+  type IslandSharkAiState,
+  type IslandSharkAiStepResult,
+} from '../gameplay/islandWatercraftLogic';
 
 export type IslandVoyageDirection = 'none' | 'to_island' | 'to_takeshiba';
 
@@ -34,6 +41,17 @@ export interface IslandGlbAssetsHandle {
   ) => void;
   readonly getShipPose: (outPos: THREE.Vector3) => number;
   readonly getSharkWorldPosition: (outPos: THREE.Vector3) => boolean;
+  readonly setSharkWatercraftContext: (
+    active: boolean,
+    x: number,
+    z: number,
+    vx: number,
+    vz: number,
+    allowStalk: boolean,
+  ) => void;
+  readonly triggerSharkBreach: (targetX: number, targetZ: number) => void;
+  readonly resetSharkPatrol: () => void;
+  readonly consumeSharkBreachImpact: (outPos: THREE.Vector3) => boolean;
   readonly computeVoyageCamera: (
     mode: 'deck' | 'overview',
     lookYawOffset: number,
@@ -51,12 +69,10 @@ const _center = new THREE.Vector3();
 const _localCam = new THREE.Vector3();
 const _worldCamDir = new THREE.Vector3();
 const _shipCenter = new THREE.Vector3();
-const _sharkPoseScratch: IslandSharkPoseYOut = {
-  rootY: ISLAND_WATER_Y,
-  bellyBottomY: ISLAND_WATER_Y,
-  dorsalTipY: ISLAND_WATER_Y,
-  waterlineLocalY: 0,
-  divePitchRad: 0,
+const _sharkAiStepScratch: IslandSharkAiStepResult = {
+  breachImpactNow: false,
+  breachCompletedNow: false,
+  isAirborne: false,
 };
 
 function resolvePublicAssetUrl(relativePath: string): string {
@@ -366,8 +382,27 @@ export function createIslandGlbAssets(
   let sharkRoot: THREE.Group | null = null;
   let sharkBodyPivot: THREE.Group | null = null;
   let sharkMixer: THREE.AnimationMixer | null = null;
+  let sharkSwimAction: THREE.AnimationAction | null = null;
   let sharkNormalizedHeight = 1.66;
-  let sharkAngle = 0.25;
+  const sharkAiState: IslandSharkAiState = createIslandSharkAiState();
+  const sharkWatercraftCtx: {
+    active: boolean;
+    x: number;
+    z: number;
+    vx: number;
+    vz: number;
+    allowStalk: boolean;
+  } = {
+    active: false,
+    x: 0,
+    z: 0,
+    vx: 0,
+    vz: 0,
+    allowStalk: false,
+  };
+  let pendingBreachImpact = false;
+  let pendingBreachImpactX = 0;
+  let pendingBreachImpactZ = 0;
 
   const sharkVWakeTex = createSharkVWakeTexture();
   const sharkFoamTex = createSharkFoamRingTexture();
@@ -659,6 +694,7 @@ export function createIslandGlbAssets(
           const action = sharkMixer.clipAction(swimClip);
           action.timeScale = 1.15;
           action.play();
+          sharkSwimAction = action;
         }
       }
 
@@ -735,51 +771,87 @@ export function createIslandGlbAssets(
     ) => {
       const safeDt = Math.max(0, Math.min(0.05, dt));
 
-      // サメの回遊＆水面下喫水＋泳ぎアニメーション＋白い V 字航跡
+      // サメの回遊・追跡・飛びかかり（breach）＆水面下喫水＋泳ぎアニメ＋白い V 字航跡
       if (sharkRoot) {
-        sharkAngle += ISLAND_SHARK_ORBIT.speedRadSec * safeDt;
-        const sx =
-          ISLAND_SHARK_ORBIT.centerX + Math.cos(sharkAngle) * ISLAND_SHARK_ORBIT.radiusX;
-        const sz =
-          ISLAND_SHARK_ORBIT.centerZ + Math.sin(sharkAngle) * ISLAND_SHARK_ORBIT.radiusZ;
-        const tx = -Math.sin(sharkAngle) * ISLAND_SHARK_ORBIT.radiusX;
-        const tz = Math.cos(sharkAngle) * ISLAND_SHARK_ORBIT.radiusZ;
-        const headingYaw = Math.atan2(tx, tz);
-        const wave = sampleIslandOceanWaveOffset(sx, sz, oceanTimeSec);
+        const craftTarget: IslandSharkAiCraftTarget | null = sharkWatercraftCtx.active
+          ? sharkWatercraftCtx
+          : null;
+        stepIslandSharkAi(
+          sharkAiState,
+          safeDt,
+          oceanTimeSec,
+          sharkNormalizedHeight,
+          craftTarget,
+          _sharkAiStepScratch,
+        );
+
+        if (_sharkAiStepScratch.breachImpactNow) {
+          pendingBreachImpact = true;
+          pendingBreachImpactX = sharkAiState.x;
+          pendingBreachImpactZ = sharkAiState.z;
+        }
+
+        const wave = sampleIslandOceanWaveOffset(sharkAiState.x, sharkAiState.z, oceanTimeSec);
         const waterSurfaceY = ISLAND_WATER_Y + wave;
 
-        computeIslandSharkPoseY(
-          waterSurfaceY,
-          sharkNormalizedHeight,
-          oceanTimeSec,
-          _sharkPoseScratch,
-        );
-        sharkRoot.position.set(sx, _sharkPoseScratch.rootY, sz);
-        sharkRoot.rotation.y = headingYaw;
+        sharkRoot.position.set(sharkAiState.x, sharkAiState.y, sharkAiState.z);
+        sharkRoot.rotation.y = sharkAiState.yaw;
 
         if (sharkBodyPivot) {
-          const swayPhase = oceanTimeSec * ISLAND_SHARK_ORBIT.swaySpeedRadSec;
-          sharkBodyPivot.rotation.set(
-            _sharkPoseScratch.divePitchRad,
-            Math.sin(swayPhase) * ISLAND_SHARK_ORBIT.swayYawAmplitudeRad,
-            ISLAND_SHARK_ORBIT.bankRollBiasRad +
-              Math.sin(swayPhase - 0.65) * ISLAND_SHARK_ORBIT.swayRollAmplitudeRad,
-          );
+          if (sharkAiState.mode === 'breach') {
+            sharkBodyPivot.rotation.set(
+              sharkAiState.pitchRad,
+              0,
+              sharkAiState.rollRad,
+            );
+          } else {
+            const swayPhase = oceanTimeSec * ISLAND_SHARK_ORBIT.swaySpeedRadSec;
+            const alertAmp = 1.0 + sharkAiState.dorsalAlert01 * 0.55;
+            sharkBodyPivot.rotation.set(
+              sharkAiState.pitchRad,
+              Math.sin(swayPhase) * ISLAND_SHARK_ORBIT.swayYawAmplitudeRad * alertAmp,
+              sharkAiState.rollRad +
+                Math.sin(swayPhase - 0.65) * ISLAND_SHARK_ORBIT.swayRollAmplitudeRad * alertAmp,
+            );
+          }
+        }
+
+        if (sharkSwimAction) {
+          sharkSwimAction.timeScale =
+            sharkAiState.mode === 'breach'
+              ? 2.4
+              : sharkAiState.mode === 'stalk'
+                ? 1.15 + sharkAiState.dorsalAlert01 * 0.75
+                : 1.15;
         }
         sharkMixer?.update(safeDt);
 
-        sharkWakeGroup.position.set(sx, waterSurfaceY, sz);
-        sharkWakeGroup.rotation.y = headingYaw;
+        if (_sharkAiStepScratch.isAirborne) {
+          sharkWakeGroup.visible = false;
+        } else {
+          sharkWakeGroup.visible = true;
+          sharkWakeGroup.position.set(sharkAiState.x, waterSurfaceY, sharkAiState.z);
+          sharkWakeGroup.rotation.y = sharkAiState.yaw;
 
-        const wakePulse = Math.sin(oceanTimeSec * ISLAND_SHARK_ORBIT.swaySpeedRadSec);
-        sharkVWakeMesh.scale.set(0.95 + 0.08 * wakePulse, 1, 0.96 + 0.06 * wakePulse);
-        sharkVWakeMat.opacity = 0.7 + 0.12 * wakePulse;
-        const dorsalPulse = 0.92 + 0.12 * wakePulse;
-        sharkDorsalFoamMesh.scale.set(1.75 * dorsalPulse, 1, 1.95 * dorsalPulse);
-        sharkDorsalFoamMat.opacity = 0.6 + 0.14 * wakePulse;
-        const tailPulse = 0.9 + 0.18 * Math.sin(oceanTimeSec * ISLAND_SHARK_ORBIT.swaySpeedRadSec + 1.2);
-        sharkTailFoamMesh.scale.set(1.45 * tailPulse, 1, 1.55 * tailPulse);
-        sharkTailFoamMat.opacity = 0.48 + 0.16 * Math.abs(wakePulse);
+          const wakePulse = Math.sin(oceanTimeSec * ISLAND_SHARK_ORBIT.swaySpeedRadSec);
+          const stalkBoost = 1.0 + sharkAiState.dorsalAlert01 * 0.25;
+          sharkVWakeMesh.scale.set(
+            (0.95 + 0.08 * wakePulse) * stalkBoost,
+            1,
+            (0.96 + 0.06 * wakePulse) * stalkBoost,
+          );
+          sharkVWakeMat.opacity = Math.min(0.92, (0.7 + 0.12 * wakePulse) * stalkBoost);
+          const dorsalPulse = (0.92 + 0.12 * wakePulse) * stalkBoost;
+          sharkDorsalFoamMesh.scale.set(1.75 * dorsalPulse, 1, 1.95 * dorsalPulse);
+          sharkDorsalFoamMat.opacity = Math.min(0.92, (0.6 + 0.14 * wakePulse) * stalkBoost);
+          const tailPulse =
+            0.9 + 0.18 * Math.sin(oceanTimeSec * ISLAND_SHARK_ORBIT.swaySpeedRadSec + 1.2);
+          sharkTailFoamMesh.scale.set(1.45 * tailPulse, 1, 1.55 * tailPulse);
+          sharkTailFoamMat.opacity = Math.min(
+            0.85,
+            (0.48 + 0.16 * Math.abs(wakePulse)) * stalkBoost,
+          );
+        }
       }
 
       // 海賊船の着岸待機 / 往復航路アニメ
@@ -828,6 +900,51 @@ export function createIslandGlbAssets(
         sharkRoot.position.y + sharkNormalizedHeight * 0.72,
         sharkRoot.position.z,
       );
+      return true;
+    },
+    setSharkWatercraftContext: (
+      active: boolean,
+      x: number,
+      z: number,
+      vx: number,
+      vz: number,
+      allowStalk: boolean,
+    ) => {
+      sharkWatercraftCtx.active = active;
+      sharkWatercraftCtx.x = x;
+      sharkWatercraftCtx.z = z;
+      sharkWatercraftCtx.vx = vx;
+      sharkWatercraftCtx.vz = vz;
+      sharkWatercraftCtx.allowStalk = allowStalk;
+    },
+    triggerSharkBreach: (targetX: number, targetZ: number) => {
+      pendingBreachImpact = false;
+      startIslandSharkBreach(sharkAiState, targetX, targetZ);
+      if (sharkRoot) {
+        sharkRoot.position.set(sharkAiState.x, sharkAiState.y, sharkAiState.z);
+        sharkRoot.rotation.y = sharkAiState.yaw;
+      }
+    },
+    resetSharkPatrol: () => {
+      pendingBreachImpact = false;
+      resetIslandSharkAi(sharkAiState);
+      sharkWatercraftCtx.active = false;
+      sharkWatercraftCtx.allowStalk = false;
+      if (sharkRoot) {
+        sharkRoot.position.set(sharkAiState.x, sharkAiState.y, sharkAiState.z);
+        sharkRoot.rotation.y = sharkAiState.yaw;
+      }
+      if (sharkBodyPivot) {
+        sharkBodyPivot.rotation.set(0, 0, sharkAiState.rollRad);
+      }
+      if (sharkSwimAction) {
+        sharkSwimAction.timeScale = 1.15;
+      }
+    },
+    consumeSharkBreachImpact: (outPos: THREE.Vector3) => {
+      if (!pendingBreachImpact) return false;
+      pendingBreachImpact = false;
+      outPos.set(pendingBreachImpactX, ISLAND_WATER_Y, pendingBreachImpactZ);
       return true;
     },
     computeVoyageCamera: (

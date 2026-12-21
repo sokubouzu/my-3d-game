@@ -2264,6 +2264,161 @@ export class SoundManager {
     }
   }
 
+  /** FIX-ISLAND2a-POLISH: ホオジロザメ接近時の緊迫低音パルス警告音 */
+  public playWatercraftSharkWarningPulse(urgency01: number): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const u = Math.max(0, Math.min(1, urgency01));
+    const peak = 0.09 + u * 0.1;
+
+    const osc = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(54 + u * 10, now);
+    osc.frequency.exponentialRampToValueAtTime(44, now + 0.22);
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(220 + u * 140, now);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(peak, now + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.26);
+
+    const sub = ctx.createOscillator();
+    const sg = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(36, now);
+    sub.frequency.exponentialRampToValueAtTime(30, now + 0.22);
+    sg.gain.setValueAtTime(0.0001, now);
+    sg.gain.linearRampToValueAtTime(peak * 0.85, now + 0.03);
+    sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+    sub.connect(sg);
+    sg.connect(this.masterGain);
+    sub.start(now);
+    sub.stop(now + 0.26);
+  }
+
+  /** FIX-ISLAND2a-POLISH: ホオジロザメ飛びかかり（大水柱＋咬みつき衝撃音） */
+  public playWatercraftSharkBreachAttack(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    // 1) 水柱爆発＆急潜航サブベース
+    const sub = ctx.createOscillator();
+    const sg = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(135, now);
+    sub.frequency.exponentialRampToValueAtTime(34, now + 0.46);
+    sg.gain.setValueAtTime(0.0001, now);
+    sg.gain.linearRampToValueAtTime(0.32, now + 0.02);
+    sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
+    sub.connect(sg);
+    sg.connect(this.masterGain);
+    sub.start(now);
+    sub.stop(now + 0.54);
+
+    if (this.pinkNoiseBuffer) {
+      const splash = ctx.createBufferSource();
+      splash.buffer = this.pinkNoiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(420, now);
+      bp.frequency.exponentialRampToValueAtTime(1250, now + 0.18);
+      bp.frequency.exponentialRampToValueAtTime(320, now + 0.85);
+      bp.Q.value = 0.72;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.0001, now);
+      ng.gain.linearRampToValueAtTime(0.3, now + 0.04);
+      ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.92);
+      splash.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.masterGain);
+      splash.start(now, 0.12);
+      splash.stop(now + 0.95);
+    }
+
+    // 2) 跳躍頂点〜着水付近での重い衝撃・咬みつき音 (+0.36s)
+    const hitAt = now + 0.36;
+    const bite = ctx.createOscillator();
+    const bg = ctx.createGain();
+    bite.type = 'sawtooth';
+    bite.frequency.setValueAtTime(175, hitAt);
+    bite.frequency.exponentialRampToValueAtTime(42, hitAt + 0.24);
+    const blp = ctx.createBiquadFilter();
+    blp.type = 'lowpass';
+    blp.frequency.setValueAtTime(640, hitAt);
+    bg.gain.setValueAtTime(0.0001, hitAt);
+    bg.gain.linearRampToValueAtTime(0.26, hitAt + 0.015);
+    bg.gain.exponentialRampToValueAtTime(0.0001, hitAt + 0.28);
+    bite.connect(blp);
+    blp.connect(bg);
+    bg.connect(this.masterGain);
+    bite.start(hitAt);
+    bite.stop(hitAt + 0.3);
+
+    if (this.pinkNoiseBuffer) {
+      const crunch = ctx.createBufferSource();
+      crunch.buffer = this.pinkNoiseBuffer;
+      const cbp = ctx.createBiquadFilter();
+      cbp.type = 'bandpass';
+      cbp.frequency.setValueAtTime(980, hitAt);
+      cbp.Q.value = 1.1;
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.0001, hitAt);
+      cg.gain.linearRampToValueAtTime(0.24, hitAt + 0.012);
+      cg.gain.exponentialRampToValueAtTime(0.0001, hitAt + 0.24);
+      crunch.connect(cbp);
+      cbp.connect(cg);
+      cg.connect(this.masterGain);
+      crunch.start(hitAt, 0.35);
+      crunch.stop(hitAt + 0.26);
+    }
+  }
+
+  /** FIX-ISLAND2a-POLISH: サメの危険ゾーンを振り切ったときの爽快 SE */
+  public playWatercraftSharkEscape(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    this.scheduleTone(ctx, 'sine', 587.33, now, 0.16, 0.18);
+    this.scheduleTone(ctx, 'triangle', 587.33 * 1.5, now + 0.01, 0.14, 0.08);
+    this.scheduleTone(ctx, 'sine', 880.0, now + 0.11, 0.26, 0.2);
+    this.scheduleTone(ctx, 'triangle', 880.0 * 1.5, now + 0.12, 0.22, 0.09);
+  }
+
   /** PHASE 6-BAYSIDE-OCEAN1: イルカの水面ジャンプ＆しぶき＋軽やかな鳴き声 */
   public playDolphinSplash(): void {
     if (

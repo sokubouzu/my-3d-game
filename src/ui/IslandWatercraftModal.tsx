@@ -6,11 +6,13 @@ import {
   type IslandWatercraftSaveRecord,
   type WatercraftFinishOutcome,
   type WatercraftModeId,
+  type WatercraftSharkGameOverInfo,
 } from '../gameplay/islandWatercraftLogic';
 
 export interface IslandWatercraftModalProps {
   menuOpen: boolean;
   result: WatercraftFinishOutcome | null;
+  sharkGameOver: WatercraftSharkGameOverInfo | null;
   records: IslandWatercraftSaveRecord;
   isRiding: boolean;
   onSelectMode: (mode: WatercraftModeId) => void;
@@ -20,11 +22,13 @@ export interface IslandWatercraftModalProps {
 }
 
 /**
- * PHASE 6-ISLAND2a: しおかぜじま 水上バイク コース選択モーダル ＆ 海上リングチャレンジ リザルト画面。
+ * PHASE 6-ISLAND2a / FIX-ISLAND2a-POLISH: しおかぜじま 水上バイク コース選択モーダル・
+ * 海上リングチャレンジ リザルト画面・ホオジロザメ襲撃ゲームオーバー画面。
  */
 export function IslandWatercraftModal({
   menuOpen,
   result,
+  sharkGameOver,
   records,
   isRiding,
   onSelectMode,
@@ -33,7 +37,8 @@ export function IslandWatercraftModal({
   onReturnToPier,
 }: IslandWatercraftModalProps) {
   const showResult = result !== null && !menuOpen;
-  const isOpen = menuOpen || showResult;
+  const showSharkGameOver = sharkGameOver !== null && !menuOpen && !showResult;
+  const isOpen = menuOpen || showResult || showSharkGameOver;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -42,16 +47,102 @@ export function IslandWatercraftModal({
         e.preventDefault();
         if (menuOpen) {
           onCloseMenu();
-        } else if (showResult) {
+        } else if (showResult || showSharkGameOver) {
           onReturnToPier();
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, menuOpen, showResult, onCloseMenu, onReturnToPier]);
+  }, [isOpen, menuOpen, showResult, showSharkGameOver, onCloseMenu, onReturnToPier]);
 
   if (!isOpen) return null;
+
+  if (showSharkGameOver && sharkGameOver) {
+    const reasonText =
+      sharkGameOver.reason === 'lingered'
+        ? 'きけんゾーンで ゆっくりしすぎたよ！ つぎは ターボブーストで いっきに ふりきろう！'
+        : 'ホオジロザメの しょうめんに ぶつかってしまったよ！ おおきく よけて にげよう！';
+    return (
+      <div
+        className="island-wc-modal-backdrop is-shark-gameover"
+        role="dialog"
+        aria-modal="true"
+        aria-label="ホオジロザメに おそわれた！"
+      >
+        <div className="island-wc-modal-card is-result is-shark-gameover">
+          <div className="island-wc-gameover-badge">🦈 GAME OVER</div>
+          <h2 className="island-wc-gameover-title">ホオジロザメに おそわれた！</h2>
+          <p className="island-wc-gameover-desc">
+            {reasonText}
+            <br />
+            <span className="island-wc-gameover-safe">
+              🪙 おかねは へらないよ！ あんしんして もう1かい あそぼう！
+            </span>
+          </p>
+
+          {sharkGameOver.isChallenge && (
+            <div className="island-wc-gameover-progress">
+              <span>{sharkGameOver.courseTitle}</span>
+              <span>
+                つうかリング：<strong>{sharkGameOver.passedRings}</strong> /{' '}
+                {sharkGameOver.totalRings}（みクリア）
+              </span>
+            </div>
+          )}
+
+          <div
+            className={`island-wc-result-actions${
+              sharkGameOver.isChallenge ? '' : ' is-two-col'
+            }`}
+          >
+            {sharkGameOver.isChallenge ? (
+              <>
+                <button
+                  type="button"
+                  className="island-wc-action-btn is-primary"
+                  onClick={() => onSelectMode(sharkGameOver.mode)}
+                >
+                  🔄 もう1かい チャレンジ
+                </button>
+                <button
+                  type="button"
+                  className="island-wc-action-btn is-secondary"
+                  onClick={onOpenMenuFromResult}
+                >
+                  🗺️ コースを えらぶ
+                </button>
+                <button
+                  type="button"
+                  className="island-wc-action-btn is-pier is-span-full"
+                  onClick={onReturnToPier}
+                >
+                  ⚓ さんばしへ もどる
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="island-wc-action-btn is-primary"
+                  onClick={() => onSelectMode('free_ride')}
+                >
+                  🌊 もう1かい うみへ でる
+                </button>
+                <button
+                  type="button"
+                  className="island-wc-action-btn is-pier"
+                  onClick={onReturnToPier}
+                >
+                  ⚓ さんばしへ もどる
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (showResult && result) {
     const course = WATERCRAFT_COURSES[result.courseId];
