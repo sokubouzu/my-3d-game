@@ -7749,8 +7749,10 @@ export function startGameEngine(
             out.targetGate.active = true;
             out.targetGate.x = curRing.x;
             out.targetGate.z = curRing.z;
-            out.targetGate.isFinish =
-              islandWatercraftSim.currentRingIndex === activeCourse.rings.length - 1;
+            out.targetGate.kind =
+              islandWatercraftSim.currentRingIndex === activeCourse.rings.length - 1
+                ? 'goal'
+                : 'checkpoint';
           } else {
             out.targetGate.active = false;
           }

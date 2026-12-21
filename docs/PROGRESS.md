@@ -35,6 +35,7 @@
   - **Node 単体テスト（`node --experimental-strip-types`）**: 全 6 スイート **`PASS`**（双眼鏡前方/上方カメラ、3コース全リング＆障害ブイ海深/外周/非重複クリアランス、加速/水上慣性/ドリフトゲージ回復/ターボ最高速/バンク物理、境界/障害ブイ/サメ警告＆接触、リング通過/コンボ/ブースト回復/ランク＆初回Sボーナス1回限定、`saveSystem.ts` 旧セーブ後方互換＆破損値正規化）。
 - **ビルド表記**: `BUILD: PHASE 6-ISLAND2a`（`App.tsx` / `DebugHud.tsx`）
 - **検証ランク**: **状態B**（実装・GLB検査・Node単体テスト全6件・自動品質監査 0 エラー / 0 警告完了。環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
+- **CI 型修正（`FIX-ISLAND2a-TS`）**: `src/engine/scene.ts:7752` の `TS2339`（`MinimapGateTarget` に存在しない `isFinish` 参照）を既存プロパティ `out.targetGate.kind`（`'goal' | 'checkpoint'`）へ統一修正し、`caf0d23` 変更 14 TS/TSX ファイルの横展開点検（追加型エラー 0 件）および `python3 scripts/quality_guard.py --changed`（0 error / 0 warning）を完了（ビルド表記 `PHASE 6-ISLAND2a` 維持）。
 
 ### 作業ID: PHASE 6-ISLAND1b（しおかぜじまの遊び要素：たからさがし全8種・灯台そうがんきょう・ビーチチェア/ベンチ着座・島専用環境音）
 - **新規ファイル**:
