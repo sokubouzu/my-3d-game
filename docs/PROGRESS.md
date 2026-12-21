@@ -1,13 +1,32 @@
 # 開発進捗記録（PROGRESS.md）
 
 ### 現在のステータス
-- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND2a`、`FIX-ISLAND2a-POLISH`、`FIX-ISLAND2a-SPRAY` に加え、**`PHASE 6-ISLAND2a-4`（①開発・実機テスト用エリアワープ＆URL直行、②水上バイクの海上ジャンプ台＆爽快ジャンプアクション）**
-- **次回作業ID**: 実機検証（iPad Air 第5世代 / M1）・次フェーズ（うみづり）
-- **関連コミットID**: `PHASE 6-ISLAND2a-4`（本ブランチ `feat/island-2a-jump-and-warp` 参照）、`FIX-ISLAND2a-SPRAY`（`4cbdba6` / PR #33）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
+- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND2a-4` に加え、**`PHASE 6-ISLAND2b`（しおかぜじま本格うみづりシステム：竿レンタル＆購入・本格5フェーズファイト・魚14種＆珍品5種・BBQ料理＆バフ・売却＆将来水族館水槽向け納品記録・魚図鑑）**
+- **次回作業ID**: 実機検証（iPad Air 第5世代 / M1）・次フェーズ（竹芝水族館水槽連携など）
+- **関連コミットID**: `PHASE 6-ISLAND2b`（本ブランチ `feat/island-2b-fishing` 参照）、`PHASE 6-ISLAND2a-4`（`feat/island-2a-jump-and-warp`）、`FIX-ISLAND2a-SPRAY`（`4cbdba6` / PR #33）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
 
 ---
 
 ## 作業履歴
+
+### 作業ID: PHASE 6-ISLAND2b（しおかぜじま本格うみづりシステム）
+- **新規ファイル**:
+  - `src/gameplay/islandFishingLogic.ts`（純粋TS・DOM/Three.js依存0：3スポット座標・竿5定義［無料救済たけざお＋レンタル＋購入マイ竿3種］・エサ/ルアー3種・魚14種＋珍品5種カタログ・ナブラ状態機械・5フェーズ釣り物理＆サメ通過スリル・クーラーボックス［最大20］・買取・竹芝水族館納品［初回+30%ボーナス二重防止］・BBQ料理3段階バフ・後方互換セーブ正規化）
+  - `src/world/islandFishingVisuals.ts`（`PlacementRegistry` 9点接地＋明示コライダー経由で「しおかぜ つりぐや」「うみべBBQキッチン」「3スポット看板ポール」配置、共有PBR＋手続き型Canvas PBR、ナブラ波紋＆跳ねる小魚＆旋回鳥 `InstancedMesh`、装備グレード連動しなる6セグメント3D竿・回転リール・3D釣り糸・ウキ・16粒水しぶき・遅延キャッシュ3Dお披露目モデル19種、`castShadow=false`・`THREE.Points`/カスタム`ShaderMaterial` ゼロ）
+  - `src/ui/IslandFishingHud.tsx`（iPadタッチ＆キーボード両対応5フェーズHUD・ナブラ/サメ警戒・3Dお披露目カード・失敗リトライ）
+  - `src/ui/IslandFishingModal.tsx`（4タブ統合モーダル：`さお・エサ` / `うる・すいぞくかん` / `うみべBBQ` / `さかなずかん`）
+- **変更ファイル**:
+  - `src/systems/saveSystem.ts`、`src/gameplay/homeGarageSystem.ts`、`src/world/islandAreaConfig.ts`、`src/data/islandDialogues.ts`、`src/world/mapPoiRegistry.ts`、`src/gameplay/debugWarpLogic.ts`、`src/world/islandGlbAssets.ts`、`src/world/islandAreaBuilder.ts`、`src/audio/soundManager.ts`、`src/engine/scene.ts`、`src/ui/TouchControls.tsx`、`src/ui/DebugHud.tsx`、`src/App.tsx`、`src/index.css`、`docs/PROGRESS.md`
+- **アセット・外部テクスチャ方針**:
+  - `https://api.polyhaven.com/types` は VM 環境のアウトバウンド制限により到達不可（`polyhaven_http=000`）。ルールに従いエラー停止や回避を行わず、即座に既存 `SharedPbrTexturePack` ＋ `IslandTextureBundle` ＋ 手続き型オフスクリーン Canvas PBR テクスチャ（コルク目・カーボン織り・ストライプ日よけ・炭火グロー・看板・魚14種の鱗＋模様ノーマルペア・珍品5種質感）へフォールバック。
+- **検証内容**:
+  - **`python3 scripts/quality_guard.py --changed`**: 0 error(s), 0 warning(s)（循環参照0・未使用インポート0・ベタ塗り0・当たり判定漏れ0）。
+  - **Node `--experimental-strip-types` 単体テスト**: 全9スイート PASS（下記完了報告参照）。
+- **残課題**:
+  - 将来フェーズでの「竹芝水族館」建物内部3D実装時に、`saveSystem.ts` の `islandFishing.aquariumDonated` 記録を参照して巨大水槽へ泳がせる連携。
+  - 環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施。
+- **ビルド表記**: `BUILD: PHASE 6-ISLAND2b`（`App.tsx` / `DebugHud.tsx`）
+- **検証ランク**: **状態B**
 
 ### 作業ID: PHASE 6-ISLAND2a-4（エリアワープ＆URL直行 ＋ 水上バイク海上ジャンプ台＆爽快ジャンプアクション）
 - **新規ファイル**:

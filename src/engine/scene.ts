@@ -83,7 +83,10 @@ import {
   ISLAND_ARRIVAL_SPAWN_POSE,
   ISLAND_BINOCULARS_SPEC,
   ISLAND_LIGHTHOUSE_LAYOUT,
+  ISLAND_WATER_Y,
   clampIslandPlayerToSafeLand,
+  sampleIslandGroundY,
+  sampleIslandOceanWaveOffset,
   type IslandShoreClampResult,
 } from '../world/islandAreaConfig';
 import {
@@ -136,6 +139,46 @@ import {
   type WatercraftSimState,
   type WatercraftStepEvents,
 } from '../gameplay/islandWatercraftLogic';
+import {
+  ISLAND_BBQ_GRILL_SPEC,
+  ISLAND_FISHING_SHOP_SPEC,
+  ISLAND_FISHING_SPOTS,
+  beginFishingAtSpot,
+  buyFishingBait,
+  buyFishingRod,
+  claimFreeTrialIsomi,
+  cloneFishingSave,
+  cookCoolerFish,
+  createDefaultIslandFishingSave,
+  createFishingSimState,
+  createNaburaState,
+  donateFishToAquarium,
+  evaluateCatchNovelty,
+  findFishingBaitDef,
+  findFishingSpotDef,
+  recordAndStoreCatch,
+  rentFishingRod,
+  resetFishingToAim,
+  resolveActiveFishingRodId,
+  sanitizeIslandFishingSave,
+  sellAllCoolerItems,
+  sellCoolerItem,
+  stepFishingSession,
+  stepNaburaState,
+  type FishingBaitId,
+  type FishingCatchRevealInfo,
+  type FishingFailReason,
+  type FishingFoodBuffState,
+  type FishingModalTab,
+  type FishingNearbyKind,
+  type FishingPhase,
+  type FishingRodId,
+  type FishingSimState,
+  type FishingSpotId,
+  type FishingStepEvents,
+  type IslandFishingSaveRecord,
+  type NaburaState,
+} from '../gameplay/islandFishingLogic';
 import { createTrainCabinViewController } from '../world/trainCabinView';
 import type { HomeSeatId } from '../world/playerHomeLifeConfig';
 import {
@@ -410,6 +453,37 @@ export interface IslandWatercraftStatusSnapshot {
   records: IslandWatercraftSaveRecord;
 }
 
+export interface IslandFishingStatusSnapshot {
+  nearbyKind: FishingNearbyKind;
+  nearbySpotId: FishingSpotId | null;
+  nearbySpotLabel: string;
+  active: boolean;
+  spotId: FishingSpotId;
+  spotLabel: string;
+  phase: FishingPhase;
+  aimYawOffset: number;
+  castPower01: number;
+  naburaActive: boolean;
+  naburaSpotId: FishingSpotId;
+  naburaSpotLabel: string;
+  naburaDirectHit: boolean;
+  biteTimerRatio: number;
+  fishDistanceM: number;
+  fishMaxDistanceM: number;
+  lineTension: number;
+  isThrashing: boolean;
+  sharkThrillActive: boolean;
+  catchReveal: FishingCatchRevealInfo | null;
+  failReason: FishingFailReason;
+  metalJigLost: boolean;
+  modalTab: FishingModalTab;
+  equippedRodId: FishingRodId | null;
+  sessionRentalRodId: 'rental_family' | 'trial_bamboo' | null;
+  equippedBaitId: FishingBaitId;
+  save: IslandFishingSaveRecord;
+  foodBuff: FishingFoodBuffState | null;
+}
+
 export interface IslandPlayStatusSnapshot {
   discoveredIds: string[];
   discoveredCount: number;
@@ -431,6 +505,7 @@ export interface IslandPlayStatusSnapshot {
   binocularsCardinal: string;
   binocularsLandmark: BinocularDetectedLandmark | null;
   watercraft: IslandWatercraftStatusSnapshot;
+  fishing: IslandFishingStatusSnapshot;
 }
 
 export interface GameEngineHandle {
@@ -500,6 +575,27 @@ export interface GameEngineHandle {
   closeIslandWatercraftMenu: () => void;
   startIslandWatercraftMode: (mode: WatercraftModeId) => void;
   returnIslandWatercraftToPier: () => void;
+  /** PHASE 6-ISLAND2b: しおかぜじま 本格うみづりシステム API */
+  openIslandFishingModal: (tab: Exclude<FishingModalTab, 'none'>) => void;
+  closeIslandFishingModal: () => void;
+  startIslandFishingAtNearbySpot: () => void;
+  exitIslandFishing: () => void;
+  setIslandFishingAimInput: (dir: -1 | 0 | 1) => void;
+  setIslandFishingActionHeld: (held: boolean) => void;
+  triggerIslandFishingActionTap: () => void;
+  fishingRentRod: () => void;
+  fishingBuyRod: (rodId: FishingRodId) => void;
+  fishingEquipRod: (rodId: FishingRodId) => void;
+  fishingBuyBait: (baitId: FishingBaitId) => void;
+  fishingEquipBait: (baitId: FishingBaitId) => void;
+  fishingClaimFreeBait: () => void;
+  fishingKeepCatch: () => void;
+  fishingReleaseCatch: () => void;
+  fishingCastAgain: () => void;
+  fishingSellCoolerItem: (uid: string) => void;
+  fishingSellAllCooler: () => void;
+  fishingDonateToAquarium: (uid: string) => void;
+  fishingCookCoolerFish: (uid: string) => void;
   /** PHASE 6-ISLAND2a-4: 開発・実機確認用エリアワープ API（所持金・セーブ非破壊） */
   debugWarpToTarget: (targetId: DebugWarpTargetId) => void;
   setTouchMove: (x: number, y: number) => void;
@@ -897,6 +993,47 @@ export function startGameEngine(
   const islandSharkImpactScratch = new THREE.Vector3();
   const islandBinoCamPosScratch = new THREE.Vector3();
   const islandBinoLookScratch = new THREE.Vector3();
+  // PHASE 6-ISLAND2b: しおかぜじま 本格うみづり状態
+  let islandFishingSave: IslandFishingSaveRecord = homeGarageSystem.hasInitialSave()
+    ? sanitizeIslandFishingSave(homeGarageSystem.getInitialSavedIslandFishing())
+    : createDefaultIslandFishingSave();
+  homeGarageSystem.setIslandFishingProvider(() =>
+    cloneFishingSave(islandFishingSave),
+  );
+  let islandFishingSessionRentalRodId: 'rental_family' | 'trial_bamboo' | null =
+    null;
+  let islandFishingModalTab: FishingModalTab = 'none';
+  let islandFishingNearbyKind: FishingNearbyKind = 'none';
+  let islandFishingNearbySpotId: FishingSpotId | null = null;
+  let islandFishingNearbySpotLabel = '';
+  const islandFishingNabura: NaburaState = createNaburaState('beach');
+  const islandFishingSim: FishingSimState = createFishingSimState();
+  const islandFishingEventsScratch: FishingStepEvents = {
+    castStartedNow: false,
+    castSplashNow: false,
+    naburaHitNow: false,
+    nibbleNow: false,
+    biteStartedNow: false,
+    hookSuccessNow: false,
+    thrashStartedNow: false,
+    reelTickNow: false,
+    dragWarnNow: false,
+    sharkPassTriggeredNow: false,
+    caughtNow: false,
+    escapedNow: false,
+    lineSnappedNow: false,
+  };
+  let islandFishingTouchAimDir: -1 | 0 | 1 = 0;
+  let islandFishingTouchActionHeld = false;
+  let islandFishingPrevActionHeld = false;
+  let islandFishingActionTapQueued = false;
+  let islandFishingFoodBuff: FishingFoodBuffState | null = null;
+  let islandFishingHudEmitAccumSec = 0;
+  let islandFishingRevealHandled = false;
+  const islandFishingCamPosScratch = new THREE.Vector3();
+  const islandFishingCamLookScratch = new THREE.Vector3();
+  const islandFishingPlayerPosScratch = new THREE.Vector3();
+
   const buildIslandPlaySnapshot = (): IslandPlayStatusSnapshot => {
     const compass = formatBinocularCompass(islandBinocularsYaw);
     const activeCourse = WATERCRAFT_COURSES[islandWatercraftSim.mode];
@@ -904,6 +1041,12 @@ export function startGameEngine(
       activeCourse.isChallenge &&
         !islandWatercraftSim.finished &&
         activeCourse.rings[islandWatercraftSim.currentRingIndex]?.isAerial,
+    );
+    const activeFishingSpot = findFishingSpotDef(islandFishingSim.spotId);
+    const naburaSpot = findFishingSpotDef(islandFishingNabura.spotId);
+    const effectiveRodId = resolveActiveFishingRodId(
+      islandFishingSave,
+      islandFishingSessionRentalRodId,
     );
     return {
       discoveredIds: [...islandTreasureState.discoveredIds],
@@ -964,6 +1107,48 @@ export function startGameEngine(
           bestRanks: { ...islandWatercraftSave.bestRanks },
           firstSBonusClaimed: { ...islandWatercraftSave.firstSBonusClaimed },
         },
+      },
+      fishing: {
+        nearbyKind: islandFishingNearbyKind,
+        nearbySpotId: islandFishingNearbySpotId,
+        nearbySpotLabel: islandFishingNearbySpotLabel,
+        active: islandFishingSim.active,
+        spotId: islandFishingSim.spotId,
+        spotLabel: activeFishingSpot.hiraganaLabel,
+        phase: islandFishingSim.phase,
+        aimYawOffset: islandFishingSim.aimYawOffset,
+        castPower01: islandFishingSim.castPower01,
+        naburaActive: islandFishingNabura.active,
+        naburaSpotId: islandFishingNabura.spotId,
+        naburaSpotLabel: naburaSpot.hiraganaLabel,
+        naburaDirectHit: islandFishingSim.naburaDirectHit,
+        biteTimerRatio:
+          islandFishingSim.biteWindowSec > 0
+            ? Math.max(
+                0,
+                Math.min(
+                  1,
+                  islandFishingSim.biteRemainingSec /
+                    islandFishingSim.biteWindowSec,
+                ),
+              )
+            : 0,
+        fishDistanceM: Math.round(islandFishingSim.fishDistanceM * 10) / 10,
+        fishMaxDistanceM: Math.round(islandFishingSim.fishMaxDistanceM * 10) / 10,
+        lineTension: Math.round(islandFishingSim.lineTension),
+        isThrashing: islandFishingSim.isThrashing,
+        sharkThrillActive: islandFishingSim.sharkThrillActive,
+        catchReveal: islandFishingSim.revealInfo
+          ? { ...islandFishingSim.revealInfo }
+          : null,
+        failReason: islandFishingSim.failReason,
+        metalJigLost: islandFishingSim.metalJigLost,
+        modalTab: islandFishingModalTab,
+        equippedRodId: effectiveRodId,
+        sessionRentalRodId: islandFishingSessionRentalRodId,
+        equippedBaitId: islandFishingSave.equippedBaitId,
+        save: cloneFishingSave(islandFishingSave),
+        foodBuff: islandFishingFoodBuff ? { ...islandFishingFoodBuff } : null,
       },
     };
   };
@@ -2255,9 +2440,162 @@ export function startGameEngine(
     return true;
   };
 
+  const saveIslandFishingImmediate = (): void => {
+    homeGarageSystem.saveProgressionImmediate(
+      timeOfDayController?.getMode() ?? 'day',
+      weatherController?.getMode() ?? 'sunny',
+      coinSystem.getStatus().totalCollected,
+    );
+    refreshTitleSaveSummary();
+  };
+
+  const exitIslandFishingInternal = (showToast: boolean): void => {
+    if (!islandFishingSim.active && islandFishingModalTab === 'none') return;
+    const wasActive = islandFishingSim.active;
+    islandFishingSim.active = false;
+    islandFishingSim.pendingCatch = null;
+    islandFishingSim.revealInfo = null;
+    islandFishingSim.sharkThrillActive = false;
+    islandFishingTouchAimDir = 0;
+    islandFishingTouchActionHeld = false;
+    islandFishingPrevActionHeld = false;
+    islandFishingActionTapQueued = false;
+    islandFishingRevealHandled = false;
+    islandArea?.hideFishingCatchReveal();
+    if (wasActive && playerController) {
+      playerController.getPosition(islandFishingPlayerPosScratch);
+      tpsCamera.snapToTarget(
+        islandFishingPlayerPosScratch,
+        playerController.getYaw(),
+        islandFishingPlayerPosScratch.y,
+      );
+      camera.fov = BINOCULAR_DEFAULT_TPS_FOV_DEG;
+      camera.updateProjectionMatrix();
+      inputManager.clearAllInputs();
+    }
+    if (wasActive && showToast) {
+      baysideCruiseSystem.showToast(
+        '🎣 つりを やめたよ',
+        'また いつでも つりスポット で どうぞ！',
+        'info',
+        2000,
+      );
+    }
+  };
+
+  const openIslandFishingModalInternal = (
+    tab: Exclude<FishingModalTab, 'none'>,
+  ): boolean => {
+    if (
+      activeWorldArea !== 'island' ||
+      baysideCruiseSystem.isCruiseActive() ||
+      islandBinocularsActive ||
+      islandWatercraftSim.active
+    ) {
+      return false;
+    }
+    if (islandFishingSim.active) {
+      exitIslandFishingInternal(false);
+    }
+    islandFishingModalTab = tab;
+    islandTreasureBookOpen = false;
+    islandDiscoveryCard = null;
+    islandWatercraftMenuOpen = false;
+    closeNpcDialogueInternal(false);
+    inputManager.clearAllInputs();
+    return true;
+  };
+
+  const startIslandFishingAtSpotInternal = (spotId: FishingSpotId): boolean => {
+    if (
+      activeWorldArea !== 'island' ||
+      !playerController ||
+      controlMode !== 'foot' ||
+      baysideCruiseSystem.isCruiseActive() ||
+      islandBinocularsActive ||
+      islandWatercraftSim.active ||
+      islandWatercraftMenuOpen ||
+      islandTreasureBookOpen ||
+      islandDiscoveryCard !== null ||
+      npcDialogueSession.isActive()
+    ) {
+      return false;
+    }
+    const rodId = resolveActiveFishingRodId(
+      islandFishingSave,
+      islandFishingSessionRentalRodId,
+    );
+    if (!rodId) {
+      islandFishingModalTab = 'shop';
+      baysideCruiseSystem.showToast(
+        '🎣 さお を かりる か かってね！',
+        'おためし たけざお は むりょう で かりられるよ',
+        'warn',
+        3200,
+      );
+      return true;
+    }
+    const baitId = islandFishingSave.equippedBaitId;
+    if (islandFishingSave.baits[baitId] <= 0) {
+      // 他に残っているエサがあれば自動切替
+      if (islandFishingSave.baits.isomi > 0) {
+        islandFishingSave.equippedBaitId = 'isomi';
+      } else if (islandFishingSave.baits.okiami > 0) {
+        islandFishingSave.equippedBaitId = 'okiami';
+      } else if (islandFishingSave.baits.metal_jig > 0) {
+        islandFishingSave.equippedBaitId = 'metal_jig';
+      } else {
+        islandFishingModalTab = 'shop';
+        baysideCruiseSystem.showToast(
+          '🪱 エサ が ないよ！',
+          'つりぐや で イソメ・オキアミ・ジグ を かってね',
+          'warn',
+          3200,
+        );
+        return true;
+      }
+    }
+
+    if (streetLifeSystem.isSittingOnBench()) {
+      streetLifeSystem.exitBench();
+    }
+    islandFishingModalTab = 'none';
+    const spot = findFishingSpotDef(spotId);
+    const activeCw = getActiveCollisionWorld();
+    const gy = activeCw.getGroundHeight(spot.standX, spot.standZ);
+    playerController.teleportTo(spot.standX, gy, spot.standZ, spot.facingYaw);
+    playerController.getPosition(playerPos);
+    islandArea?.hideFishingCatchReveal();
+    islandFishingRevealHandled = false;
+    islandFishingTouchAimDir = 0;
+    islandFishingTouchActionHeld = false;
+    islandFishingPrevActionHeld = false;
+    islandFishingActionTapQueued = false;
+    beginFishingAtSpot(
+      islandFishingSim,
+      spotId,
+      rodId,
+      islandFishingSave.equippedBaitId,
+    );
+    inputManager.clearAllInputs();
+    soundManager.updateFootsteps(0, false, 0, false);
+    baysideCruiseSystem.showToast(
+      `🎣 ${spot.hiraganaLabel} で つりスタート！`,
+      'ながおし で パワー を きめて なげよう！',
+      'info',
+      2600,
+    );
+    return true;
+  };
+
   const resetIslandPlayTransient = (): void => {
     exitIslandBinocularsInternal(false);
     returnIslandWatercraftToPierInternal(false, false);
+    exitIslandFishingInternal(false);
+    islandFishingModalTab = 'none';
+    islandFishingNearbyKind = 'none';
+    islandFishingNearbySpotId = null;
+    islandFishingNearbySpotLabel = '';
     islandTreasureBookOpen = false;
     islandDiscoveryCard = null;
     islandNearbyTreasureId = null;
@@ -3203,6 +3541,11 @@ export function startGameEngine(
       wy = ISLAND_ARRIVAL_SPAWN_POSE.y;
       wz = ISLAND_ARRIVAL_SPAWN_POSE.z;
       wyaw = ISLAND_ARRIVAL_SPAWN_POSE.yaw;
+    } else if (spec.id === 'island_fishing') {
+      wx = -31.2;
+      wy = sampleIslandGroundY(-31.2, 27.6);
+      wz = 27.6;
+      wyaw = Math.PI;
     } else if (spec.id === 'island_watercraft') {
       wx = ISLAND_WATERCRAFT_DOCK_SPEC.returnPierX;
       wy = ISLAND_WATERCRAFT_DOCK_SPEC.returnPierY;
@@ -4238,6 +4581,14 @@ export function startGameEngine(
       modeOrPromptChanged = true;
     }
 
+    if (islandFishingFoodBuff) {
+      islandFishingFoodBuff.remainingSec -= dt;
+      if (islandFishingFoodBuff.remainingSec <= 0) {
+        islandFishingFoodBuff = null;
+        modeOrPromptChanged = true;
+      }
+    }
+
     const isHomeUiBlocking =
       homeGarageSystem.isModalOpen() ||
       homeGarageSystem.isRestFadeActive() ||
@@ -4255,6 +4606,7 @@ export function startGameEngine(
       islandWatercraftResult !== null ||
       islandWatercraftSharkGameOver !== null ||
       islandWatercraftSim.sharkAttackPhase !== 'none' ||
+      islandFishingModalTab !== 'none' ||
       fullMapOpen;
     if (isHomeUiBlocking) {
       input.moveX = 0;
@@ -4473,6 +4825,7 @@ export function startGameEngine(
                 streetLifeSystem.getPlayerSpeedMultiplier(),
                 konbiniShopSystem.getPlayerSpeedMultiplier(),
                 homeGarageSystem.getPlayerSpeedMultiplier(),
+                islandFishingFoodBuff?.dashSpeedMultiplier ?? 1.0,
               ),
             );
             playerController.update(dt, input, tpsCamera.getYaw());
@@ -4673,6 +5026,15 @@ export function startGameEngine(
         soundManager.updateBayCruiseAudio(0, false, false, 0, 0);
         const activeCw = getActiveCollisionWorld();
         const nightFactorNow = timeOfDayController?.getNightFactor() ?? 0;
+        const prevNaburaActive = islandFishingNabura.active;
+        const prevNaburaSpot = islandFishingNabura.spotId;
+        stepNaburaState(islandFishingNabura, dt);
+        if (
+          prevNaburaActive !== islandFishingNabura.active ||
+          prevNaburaSpot !== islandFishingNabura.spotId
+        ) {
+          modeOrPromptChanged = true;
+        }
 
         if (islandBinocularsActive) {
           // PHASE 6-ISLAND1b: しおかぜ灯台 双眼鏡ライブビュー（ドラッグ＋キーボード/矢印パン・実時間サメ認識）
@@ -4730,6 +5092,14 @@ export function startGameEngine(
           islandArea?.setSharkWatercraftContext(false, 0, 0, 0, 0, false);
           islandArea?.updateArea(dt, 'none', 0, playerPos.x, playerPos.z);
           islandArea?.syncWatercraftVisuals(dt, islandWatercraftSim, camera.quaternion);
+          islandArea?.syncFishingVisuals(
+            dt,
+            islandFishingSim,
+            islandFishingNabura,
+            playerPos,
+            playerController?.getYaw() ?? 0,
+            camera.quaternion,
+          );
           islandArea?.setTreasureSparkleTarget(null);
           soundManager.updateFootsteps(0, false, 0, false);
           soundManager.stopWatercraftAudio();
@@ -5107,9 +5477,31 @@ export function startGameEngine(
               );
             }
 
+            if (
+              islandFishingFoodBuff &&
+              islandFishingFoodBuff.watercraftBoostRegenMultiplier > 1.0 &&
+              !islandWatercraftSim.isBoosting
+            ) {
+              islandWatercraftSim.boostGauge = Math.min(
+                100,
+                islandWatercraftSim.boostGauge +
+                  4.0 *
+                    (islandFishingFoodBuff.watercraftBoostRegenMultiplier - 1.0) *
+                    dt,
+              );
+            }
+
             islandArea?.syncWatercraftVisuals(
               dt,
               islandWatercraftSim,
+              camera.quaternion,
+            );
+            islandArea?.syncFishingVisuals(
+              dt,
+              islandFishingSim,
+              islandFishingNabura,
+              playerPos,
+              0,
               camera.quaternion,
             );
             soundManager.updateFootsteps(0, false, 0, false);
@@ -5128,6 +5520,221 @@ export function startGameEngine(
               islandWatercraftHudEmitAccumSec = 0;
               modeOrPromptChanged = true;
             }
+          }
+        } else if (islandFishingSim.active) {
+          // PHASE 6-ISLAND2b: 本格うみづり 5フェーズループ＆専用フィッシングカメラ
+          soundManager.stopWatercraftAudio();
+          soundManager.updateFootsteps(0, false, 0, false);
+          islandArea?.setSharkWatercraftContext(false, 0, 0, 0, 0, false);
+          const spot = findFishingSpotDef(islandFishingSim.spotId);
+          if (playerController) {
+            playerController.getPosition(playerPos);
+            focusPos.copy(playerPos);
+          }
+
+          const keyAimDir: -1 | 0 | 1 =
+            input.moveX < -0.25 ? -1 : input.moveX > 0.25 ? 1 : 0;
+          const aimDir: -1 | 0 | 1 =
+            islandFishingTouchAimDir !== 0 ? islandFishingTouchAimDir : keyAimDir;
+          const keyActionHeld =
+            input.vehicleHandbrake || input.vehicleThrottle > 0.25;
+          const actionHeld = islandFishingTouchActionHeld || keyActionHeld;
+          const actionPressed =
+            islandFishingActionTapQueued ||
+            input.jumpPressed ||
+            (actionHeld && !islandFishingPrevActionHeld);
+          const actionReleased = !actionHeld && islandFishingPrevActionHeld;
+          islandFishingActionTapQueued = false;
+          islandFishingPrevActionHeld = actionHeld;
+
+          const oceanTimeNow = islandArea?.getOceanElapsedSec() ?? 0;
+          stepFishingSession(
+            islandFishingSim,
+            { aimDir, actionHeld, actionPressed, actionReleased },
+            dt,
+            {
+              timeOfDay: timeOfDayController?.getMode() ?? 'day',
+              weather: weatherController?.getMode() ?? 'sunny',
+              nabura: islandFishingNabura,
+              luckBuffActive: Boolean(islandFishingFoodBuff?.luckBonusActive),
+              getOceanWaveOffset: (x, z) =>
+                sampleIslandOceanWaveOffset(x, z, oceanTimeNow),
+            },
+            Math.random,
+            islandFishingEventsScratch,
+          );
+
+          const fev = islandFishingEventsScratch;
+          if (fev.castStartedNow) {
+            soundManager.playFishingCastWhoosh();
+            if (!findFishingBaitDef(islandFishingSim.baitId).isLure) {
+              islandFishingSave.baits[islandFishingSim.baitId] = Math.max(
+                0,
+                islandFishingSave.baits[islandFishingSim.baitId] - 1,
+              );
+              saveIslandFishingImmediate();
+            }
+            modeOrPromptChanged = true;
+          }
+          if (fev.castSplashNow) {
+            soundManager.playFishingSplash(1.0);
+            islandArea?.triggerFishingWaterSplash(
+              islandFishingSim.bobberX,
+              islandFishingSim.bobberZ,
+              1.0,
+            );
+            modeOrPromptChanged = true;
+          }
+          if (fev.naburaHitNow) {
+            baysideCruiseSystem.showToast(
+              '🌊 ナブラ ちょくげき！！',
+              'おおもの＆レアざかな 大チャンス！',
+              'success',
+              2600,
+            );
+          }
+          if (fev.nibbleNow) {
+            soundManager.playFishingNibblePlop();
+            islandArea?.triggerFishingWaterSplash(
+              islandFishingSim.bobberX,
+              islandFishingSim.bobberZ,
+              0.45,
+            );
+            modeOrPromptChanged = true;
+          }
+          if (fev.biteStartedNow) {
+            soundManager.playFishingBiteHit();
+            islandArea?.triggerFishingWaterSplash(
+              islandFishingSim.bobberX,
+              islandFishingSim.bobberZ,
+              1.3,
+            );
+            modeOrPromptChanged = true;
+          }
+          if (fev.hookSuccessNow) {
+            soundManager.playFishingSplash(1.1);
+            modeOrPromptChanged = true;
+          }
+          if (fev.reelTickNow) {
+            soundManager.playFishingReelTick(islandFishingSim.lineTension / 100);
+          }
+          if (fev.dragWarnNow) {
+            soundManager.playFishingDragWarn(islandFishingSim.lineTension / 100);
+          }
+          if (fev.sharkPassTriggeredNow) {
+            const sfx = Math.sin(spot.facingYaw);
+            const sfz = Math.cos(spot.facingYaw);
+            islandArea?.triggerSharkFishingPass(
+              spot.standX + sfx * 18.0,
+              spot.standZ + sfz * 18.0,
+              Math.cos(spot.facingYaw),
+              -Math.sin(spot.facingYaw),
+            );
+            soundManager.playWatercraftSharkWarningPulse(0.9);
+            baysideCruiseSystem.showToast(
+              '🦈 ホオジロザメ の せびれ が よこぎった！',
+              'いそいで まきあげろ！',
+              'warn',
+              3200,
+            );
+            modeOrPromptChanged = true;
+          }
+          if (
+            fev.caughtNow &&
+            islandFishingSim.pendingCatch &&
+            !islandFishingRevealHandled
+          ) {
+            islandFishingRevealHandled = true;
+            const novelty = evaluateCatchNovelty(
+              islandFishingSave,
+              islandFishingSim.pendingCatch,
+            );
+            islandFishingSim.revealInfo = {
+              ...islandFishingSim.pendingCatch,
+              isNewSpecies: novelty.isNewSpecies,
+              isNewRecord: novelty.isNewRecord,
+              savedInCooler: false,
+              coolerFull: islandFishingSave.cooler.length >= 20,
+            };
+            islandArea?.showFishingCatchReveal(
+              islandFishingSim.pendingCatch.speciesId,
+              islandFishingSim.pendingCatch.sizeCm,
+            );
+            soundManager.playFishingCatchFanfare(
+              islandFishingSim.pendingCatch.rarity,
+            );
+            modeOrPromptChanged = true;
+          }
+          if (fev.escapedNow || fev.lineSnappedNow) {
+            soundManager.playFishingSnapFail();
+            if (fev.lineSnappedNow && islandFishingSim.metalJigLost) {
+              islandFishingSave.baits.metal_jig = 0;
+              saveIslandFishingImmediate();
+            }
+            modeOrPromptChanged = true;
+          }
+
+          // 専用フィッシングカメラ（通常は肩越し、お披露目は正面3/4）
+          const cfx = Math.sin(spot.facingYaw);
+          const cfz = Math.cos(spot.facingYaw);
+          const crx = Math.cos(spot.facingYaw);
+          const crz = -Math.sin(spot.facingYaw);
+          if (islandFishingSim.phase === 'caught_reveal') {
+            islandFishingCamPosScratch.set(
+              playerPos.x + cfx * 3.1 + crx * 1.1,
+              playerPos.y + 1.65,
+              playerPos.z + cfz * 3.1 + crz * 1.1,
+            );
+            islandFishingCamLookScratch.set(
+              playerPos.x + cfx * 1.35,
+              playerPos.y + 1.4,
+              playerPos.z + cfz * 1.35,
+            );
+          } else {
+            islandFishingCamPosScratch.set(
+              playerPos.x - cfx * 3.4 + crx * 1.45,
+              playerPos.y + 2.35,
+              playerPos.z - cfz * 3.4 + crz * 1.45,
+            );
+            islandFishingCamLookScratch.set(
+              islandFishingSim.phase === 'aim'
+                ? islandFishingSim.castTargetX
+                : islandFishingSim.bobberX,
+              ISLAND_WATER_Y + 0.35,
+              islandFishingSim.phase === 'aim'
+                ? islandFishingSim.castTargetZ
+                : islandFishingSim.bobberZ,
+            );
+          }
+          camera.position.lerp(
+            islandFishingCamPosScratch,
+            Math.min(1, dt * 6.5),
+          );
+          camera.lookAt(islandFishingCamLookScratch);
+
+          islandArea?.updateArea(dt, 'none', 0, playerPos.x, playerPos.z);
+          islandArea?.syncWatercraftVisuals(dt, islandWatercraftSim, camera.quaternion);
+          islandArea?.syncFishingVisuals(
+            dt,
+            islandFishingSim,
+            islandFishingNabura,
+            playerPos,
+            spot.facingYaw,
+            camera.quaternion,
+          );
+          soundManager.updateIslandAmbientAudio(
+            dt,
+            true,
+            playerPos.x,
+            playerPos.z,
+            playerPos.y,
+            nightFactorNow,
+          );
+
+          islandFishingHudEmitAccumSec += dt;
+          if (islandFishingHudEmitAccumSec >= 0.066) {
+            islandFishingHudEmitAccumSec = 0;
+            modeOrPromptChanged = true;
           }
         } else {
           soundManager.stopWatercraftAudio();
@@ -5171,6 +5778,22 @@ export function startGameEngine(
             if (
               islandNearbyWatercraftDock &&
               openIslandWatercraftMenuInternal()
+            ) {
+              modeOrPromptChanged = true;
+            } else if (
+              islandFishingNearbyKind === 'shop' &&
+              openIslandFishingModalInternal('shop')
+            ) {
+              modeOrPromptChanged = true;
+            } else if (
+              islandFishingNearbyKind === 'bbq' &&
+              openIslandFishingModalInternal('bbq')
+            ) {
+              modeOrPromptChanged = true;
+            } else if (
+              islandFishingNearbyKind === 'spot' &&
+              islandFishingNearbySpotId !== null &&
+              startIslandFishingAtSpotInternal(islandFishingNearbySpotId)
             ) {
               modeOrPromptChanged = true;
             } else if (
@@ -5242,6 +5865,7 @@ export function startGameEngine(
                   streetLifeSystem.getPlayerSpeedMultiplier(),
                   konbiniShopSystem.getPlayerSpeedMultiplier(),
                   homeGarageSystem.getPlayerSpeedMultiplier(),
+                  islandFishingFoodBuff?.dashSpeedMultiplier ?? 1.0,
                 ),
               );
               playerController.update(dt, input, tpsCamera.getYaw());
@@ -5276,6 +5900,14 @@ export function startGameEngine(
 
           islandArea?.updateArea(dt, 'none', 0, playerPos.x, playerPos.z);
           islandArea?.syncWatercraftVisuals(dt, islandWatercraftSim, camera.quaternion);
+          islandArea?.syncFishingVisuals(
+            dt,
+            islandFishingSim,
+            islandFishingNabura,
+            playerPos,
+            playerController?.getYaw() ?? 0,
+            camera.quaternion,
+          );
           soundManager.updateIslandAmbientAudio(
             dt,
             true,
@@ -5380,6 +6012,51 @@ export function startGameEngine(
             ) <= ISLAND_WATERCRAFT_DOCK_SPEC.interactRange;
           if (nextNearbyWatercraft !== islandNearbyWatercraftDock) {
             islandNearbyWatercraftDock = nextNearbyWatercraft;
+            modeOrPromptChanged = true;
+          }
+
+          // PHASE 6-ISLAND2b: つりぐや・うみべBBQ・3釣りスポット近接判定
+          let nextFishKind: FishingNearbyKind = 'none';
+          let nextFishSpotId: FishingSpotId | null = null;
+          let nextFishSpotLabel = '';
+          if (canIslandFootInteract) {
+            const dShop = Math.hypot(
+              playerPos.x - ISLAND_FISHING_SHOP_SPEC.interactX,
+              playerPos.z - ISLAND_FISHING_SHOP_SPEC.interactZ,
+            );
+            const dBbq = Math.hypot(
+              playerPos.x - ISLAND_BBQ_GRILL_SPEC.interactX,
+              playerPos.z - ISLAND_BBQ_GRILL_SPEC.interactZ,
+            );
+            if (dShop <= ISLAND_FISHING_SHOP_SPEC.interactRange && dShop <= dBbq) {
+              nextFishKind = 'shop';
+              nextFishSpotLabel = 'しおかぜ つりぐや';
+            } else if (dBbq <= ISLAND_BBQ_GRILL_SPEC.interactRange) {
+              nextFishKind = 'bbq';
+              nextFishSpotLabel = 'うみべ BBQ キッチン';
+            } else {
+              for (let i = 0; i < ISLAND_FISHING_SPOTS.length; i += 1) {
+                const sp = ISLAND_FISHING_SPOTS[i];
+                const ds = Math.hypot(
+                  playerPos.x - sp.standX,
+                  playerPos.z - sp.standZ,
+                );
+                if (ds <= sp.interactRange) {
+                  nextFishKind = 'spot';
+                  nextFishSpotId = sp.id;
+                  nextFishSpotLabel = sp.hiraganaLabel;
+                  break;
+                }
+              }
+            }
+          }
+          if (
+            nextFishKind !== islandFishingNearbyKind ||
+            nextFishSpotId !== islandFishingNearbySpotId
+          ) {
+            islandFishingNearbyKind = nextFishKind;
+            islandFishingNearbySpotId = nextFishSpotId;
+            islandFishingNearbySpotLabel = nextFishSpotLabel;
             modeOrPromptChanged = true;
           }
 
@@ -5883,6 +6560,7 @@ export function startGameEngine(
             streetLifeSystem.getPlayerSpeedMultiplier(),
             konbiniShopSystem.getPlayerSpeedMultiplier(),
             homeGarageSystem.getPlayerSpeedMultiplier(),
+            islandFishingFoodBuff?.dashSpeedMultiplier ?? 1.0,
           ),
         );
         if (!streetInputConsumed) {
@@ -7682,6 +8360,299 @@ export function startGameEngine(
         emitStatus();
       }
     },
+    openIslandFishingModal: (tab: Exclude<FishingModalTab, 'none'>) => {
+      if (openIslandFishingModalInternal(tab)) {
+        emitStatus();
+      }
+    },
+    closeIslandFishingModal: () => {
+      if (islandFishingModalTab !== 'none') {
+        islandFishingModalTab = 'none';
+        inputManager.clearAllInputs();
+        emitStatus();
+      }
+    },
+    startIslandFishingAtNearbySpot: () => {
+      const spotId: FishingSpotId = islandFishingNearbySpotId ?? 'pier';
+      if (startIslandFishingAtSpotInternal(spotId)) {
+        emitStatus();
+      }
+    },
+    exitIslandFishing: () => {
+      exitIslandFishingInternal(true);
+      emitStatus();
+    },
+    setIslandFishingAimInput: (dir: -1 | 0 | 1) => {
+      islandFishingTouchAimDir = dir;
+    },
+    setIslandFishingActionHeld: (held: boolean) => {
+      islandFishingTouchActionHeld = held;
+    },
+    triggerIslandFishingActionTap: () => {
+      islandFishingActionTapQueued = true;
+    },
+    fishingRentRod: () => {
+      const res = rentFishingRod(walletSystem.getBalance());
+      if (res.costYen > 0) {
+        walletSystem.spend(res.costYen);
+      }
+      islandFishingSessionRentalRodId = res.rodId;
+      saveIslandFishingImmediate();
+      baysideCruiseSystem.showToast(
+        res.isFreeRescue ? '🎍 おためし たけざお！' : '🎣 レンタル 完了！',
+        res.message,
+        res.isFreeRescue ? 'info' : 'success',
+        2800,
+      );
+      emitStatus();
+    },
+    fishingBuyRod: (rodId: FishingRodId) => {
+      const res = buyFishingRod(
+        islandFishingSave,
+        rodId,
+        walletSystem.getBalance(),
+      );
+      if (res.ok) {
+        walletSystem.spend(res.costYen);
+        islandFishingSave = res.nextSave;
+        saveIslandFishingImmediate();
+        soundManager.playFishingCatchFanfare(3);
+      }
+      baysideCruiseSystem.showToast(
+        res.ok ? '✨ マイざお ゲット！' : '⚠ かえなかったよ',
+        res.message,
+        res.ok ? 'success' : 'warn',
+        2800,
+      );
+      emitStatus();
+    },
+    fishingEquipRod: (rodId: FishingRodId) => {
+      if (
+        rodId === 'rental_family' ||
+        rodId === 'trial_bamboo'
+      ) {
+        if (islandFishingSessionRentalRodId === rodId) {
+          islandFishingSave.equippedRodId = null;
+          saveIslandFishingImmediate();
+          emitStatus();
+        }
+        return;
+      }
+      if (islandFishingSave.ownedRodIds.includes(rodId)) {
+        islandFishingSave = cloneFishingSave(islandFishingSave);
+        islandFishingSave.equippedRodId = rodId;
+        saveIslandFishingImmediate();
+        emitStatus();
+      }
+    },
+    fishingBuyBait: (baitId: FishingBaitId) => {
+      const res = buyFishingBait(
+        islandFishingSave,
+        baitId,
+        walletSystem.getBalance(),
+      );
+      if (res.ok) {
+        walletSystem.spend(res.costYen);
+        islandFishingSave = res.nextSave;
+        saveIslandFishingImmediate();
+      }
+      baysideCruiseSystem.showToast(
+        res.ok ? '🪱 エサ・ルアー かったよ！' : '⚠ かえなかったよ',
+        res.message,
+        res.ok ? 'success' : 'warn',
+        2400,
+      );
+      emitStatus();
+    },
+    fishingEquipBait: (baitId: FishingBaitId) => {
+      if (islandFishingSave.baits[baitId] > 0) {
+        islandFishingSave = cloneFishingSave(islandFishingSave);
+        islandFishingSave.equippedBaitId = baitId;
+        saveIslandFishingImmediate();
+        emitStatus();
+      }
+    },
+    fishingClaimFreeBait: () => {
+      const res = claimFreeTrialIsomi(
+        islandFishingSave,
+        walletSystem.getBalance(),
+      );
+      if (res.ok) {
+        islandFishingSave = res.nextSave;
+        saveIslandFishingImmediate();
+      }
+      baysideCruiseSystem.showToast(
+        res.ok ? '🪱 おためし イソメ！' : '⚠ もらえなかったよ',
+        res.message,
+        res.ok ? 'success' : 'warn',
+        2600,
+      );
+      emitStatus();
+    },
+    fishingKeepCatch: () => {
+      const pending = islandFishingSim.pendingCatch;
+      if (!pending) return;
+      const stored = recordAndStoreCatch(islandFishingSave, pending, true);
+      islandFishingSave = stored.nextSave;
+      saveIslandFishingImmediate();
+      baysideCruiseSystem.showToast(
+        stored.revealInfo.savedInCooler
+          ? `🧊 ${pending.name} を クーラーに いれたよ！`
+          : '⚠ クーラーが いっぱい！（ずかん のみ きろく）',
+        stored.revealInfo.savedInCooler
+          ? 'つりぐや で うる / すいぞくかん / BBQ が できるよ'
+          : 'つりぐや や BBQ で へらしてね',
+        stored.revealInfo.savedInCooler ? 'success' : 'warn',
+        2800,
+      );
+      islandArea?.hideFishingCatchReveal();
+      islandFishingRevealHandled = false;
+      const nextRod = resolveActiveFishingRodId(
+        islandFishingSave,
+        islandFishingSessionRentalRodId,
+      );
+      if (!nextRod || islandFishingSave.baits[islandFishingSave.equippedBaitId] <= 0) {
+        exitIslandFishingInternal(false);
+        islandFishingModalTab = 'shop';
+      } else {
+        beginFishingAtSpot(
+          islandFishingSim,
+          islandFishingSim.spotId,
+          nextRod,
+          islandFishingSave.equippedBaitId,
+        );
+      }
+      emitStatus();
+    },
+    fishingReleaseCatch: () => {
+      const pending = islandFishingSim.pendingCatch;
+      if (pending) {
+        const stored = recordAndStoreCatch(islandFishingSave, pending, false);
+        islandFishingSave = stored.nextSave;
+        saveIslandFishingImmediate();
+        baysideCruiseSystem.showToast(
+          `🌊 ${pending.name} を うみに かえしたよ`,
+          'ずかん に きろく したよ！',
+          'info',
+          2200,
+        );
+      }
+      islandArea?.hideFishingCatchReveal();
+      islandFishingRevealHandled = false;
+      const nextRod = resolveActiveFishingRodId(
+        islandFishingSave,
+        islandFishingSessionRentalRodId,
+      );
+      if (!nextRod || islandFishingSave.baits[islandFishingSave.equippedBaitId] <= 0) {
+        exitIslandFishingInternal(false);
+        islandFishingModalTab = 'shop';
+      } else {
+        beginFishingAtSpot(
+          islandFishingSim,
+          islandFishingSim.spotId,
+          nextRod,
+          islandFishingSave.equippedBaitId,
+        );
+      }
+      emitStatus();
+    },
+    fishingCastAgain: () => {
+      islandArea?.hideFishingCatchReveal();
+      islandFishingRevealHandled = false;
+      const nextRod = resolveActiveFishingRodId(
+        islandFishingSave,
+        islandFishingSessionRentalRodId,
+      );
+      if (!nextRod) {
+        exitIslandFishingInternal(false);
+        islandFishingModalTab = 'shop';
+        emitStatus();
+        return;
+      }
+      if (islandFishingSave.baits[islandFishingSave.equippedBaitId] <= 0) {
+        if (islandFishingSave.baits.isomi > 0) islandFishingSave.equippedBaitId = 'isomi';
+        else if (islandFishingSave.baits.okiami > 0) islandFishingSave.equippedBaitId = 'okiami';
+        else if (islandFishingSave.baits.metal_jig > 0) islandFishingSave.equippedBaitId = 'metal_jig';
+        else {
+          exitIslandFishingInternal(false);
+          islandFishingModalTab = 'shop';
+          emitStatus();
+          return;
+        }
+      }
+      resetFishingToAim(islandFishingSim);
+      islandFishingSim.rodId = nextRod;
+      islandFishingSim.baitId = islandFishingSave.equippedBaitId;
+      emitStatus();
+    },
+    fishingSellCoolerItem: (uid: string) => {
+      const res = sellCoolerItem(islandFishingSave, uid);
+      if (res.ok) {
+        islandFishingSave = res.nextSave;
+        walletSystem.addBonus(res.earnedYen);
+        saveIslandFishingImmediate();
+      }
+      baysideCruiseSystem.showToast(
+        res.ok ? `💰 +¥${res.earnedYen.toLocaleString('en-US')}` : '⚠ うれなかったよ',
+        res.message,
+        res.ok ? 'success' : 'warn',
+        2400,
+      );
+      emitStatus();
+    },
+    fishingSellAllCooler: () => {
+      const res = sellAllCoolerItems(islandFishingSave);
+      if (res.ok) {
+        islandFishingSave = res.nextSave;
+        walletSystem.addBonus(res.earnedYen);
+        saveIslandFishingImmediate();
+        soundManager.playFishingCatchFanfare(2);
+      }
+      baysideCruiseSystem.showToast(
+        res.ok ? `💰 まとめうり +¥${res.earnedYen.toLocaleString('en-US')}` : 'クーラー からっぽ',
+        res.message,
+        res.ok ? 'success' : 'warn',
+        2800,
+      );
+      emitStatus();
+    },
+    fishingDonateToAquarium: (uid: string) => {
+      const res = donateFishToAquarium(islandFishingSave, uid);
+      if (res.ok) {
+        islandFishingSave = res.nextSave;
+        walletSystem.addBonus(res.totalEarnedYen);
+        saveIslandFishingImmediate();
+        soundManager.playFishingCatchFanfare(res.isFirstTimeSpecies ? 4 : 2);
+      }
+      baysideCruiseSystem.showToast(
+        res.ok
+          ? res.isFirstTimeSpecies
+            ? `🐠 すいぞくかん とうろく！ (${res.donatedSpeciesCount}/14)`
+            : '🐠 すいぞくかん へ おくったよ！'
+          : '⚠ おくれないよ',
+        res.message,
+        res.ok ? 'success' : 'warn',
+        3200,
+      );
+      emitStatus();
+    },
+    fishingCookCoolerFish: (uid: string) => {
+      const res = cookCoolerFish(islandFishingSave, uid);
+      if (res.ok && res.buff) {
+        islandFishingSave = res.nextSave;
+        islandFishingFoodBuff = { ...res.buff };
+        islandArea?.triggerBbqCookSteam();
+        soundManager.playBbqSizzle();
+        saveIslandFishingImmediate();
+      }
+      baysideCruiseSystem.showToast(
+        res.ok ? `🔥 ${res.dishName}` : '⚠ やけないよ',
+        res.message,
+        res.ok ? 'success' : 'warn',
+        3400,
+      );
+      emitStatus();
+    },
     debugWarpToTarget: (targetId: DebugWarpTargetId) => {
       if (appScreenMode !== 'playing') return;
       performDebugWarpInternal(targetId, true);
@@ -7830,6 +8801,10 @@ export function startGameEngine(
       konbiniShopSystem.resetToInitial();
       trainTransitSystem.resetToInitial(true);
       baysideCruiseSystem.resetTransientState(true);
+      islandFishingSave = createDefaultIslandFishingSave();
+      islandFishingSessionRentalRodId = null;
+      islandFishingFoodBuff = null;
+      exitIslandFishingInternal(false);
       resetTrainStationsAndCabin();
       if (activeWorldArea !== 'city') {
         applyActiveAreaVisibility('city');

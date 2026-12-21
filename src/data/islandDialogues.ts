@@ -287,6 +287,75 @@ export const ISLAND_DIALOGUES: readonly DialogueEntry[] = [
       },
     ],
   },
+  // =========================================================================
+  // 8. つりぐや の てんちょう（PHASE 6-ISLAND2b: 本格うみづりヒント）
+  // =========================================================================
+  {
+    id: 'isl_fishing_master_welcome',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 95,
+    condition: { roles: ['island_fishing_master'] },
+    pages: [
+      {
+        text: 'いらっしゃい！ しおかぜ つりぐや へ ようこそ！ レンタルざお や ほんかく マイざお、エサ・ルアー を そろえてるぞ。',
+        choices: [
+          {
+            id: 'isl_fish_tip_spot',
+            label: '🎣 おすすめ の スポット は？',
+            nextPages: [
+              {
+                text: 'はじめてなら「もくぞう さんばし」！ アジ・サバ・キス が よく つれるぞ。',
+              },
+              {
+                text: 'えんとうなら「しらさな ビーチ」、でんせつの クロマグロ や クエ を ねらうなら「かいぞくの いりえ いわば」だ！',
+              },
+            ],
+          },
+          {
+            id: 'isl_fish_tip_nabura',
+            label: '🌊 ナブラ って なに？',
+            nextPages: [
+              {
+                text: 'うみ が しろく ばしゃばしゃ はねて、ウミネコ が まわる ばしょ が「ナブラ」だ！',
+              },
+              {
+                text: 'そこに メタルジグ を なげこめば「ナブラ ちょくげき！」で ブリ・シイラ・クロマグロ の 大チャンス だぞ！',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'isl_fishing_master_night',
+    npcKind: 'citizen',
+    category: 'time',
+    priority: 96,
+    condition: { roles: ['island_fishing_master'], timeOfDay: ['sunset', 'night'] },
+    pages: [
+      {
+        text: 'ゆうがた〜よる は ギンピカ の「タチウオ」や「アオリイカ」、あめ の よる には いわば の「クエ」も ねらいめ だぞ！',
+      },
+      {
+        text: 'つった さかな は となりの「うみべBBQキッチン」で やいて たべると、パワーアップ するから ためしてね！',
+      },
+    ],
+  },
+  {
+    id: 'isl_fishing_master_aquarium',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 88,
+    condition: { roles: ['island_fishing_master'] },
+    pages: [
+      {
+        text: 'つった さかな は「たけしば すいぞくかん」へ おくる こと も できるぞ！ はじめて の しゅるい は +30% ボーナス つき だ！',
+      },
+    ],
+  },
+
   {
     id: 'isl_tour_time_sunset',
     npcKind: 'citizen',

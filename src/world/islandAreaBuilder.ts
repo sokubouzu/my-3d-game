@@ -43,7 +43,12 @@ import {
   buildIslandWatercraftVisuals,
   type IslandWatercraftVisualsHandle,
 } from './islandWatercraftVisuals';
+import {
+  buildIslandFishingVisuals,
+  type IslandFishingVisualsHandle,
+} from './islandFishingVisuals';
 import type { WatercraftSimState } from '../gameplay/islandWatercraftLogic';
+import type { FishingSimState, NaburaState } from '../gameplay/islandFishingLogic';
 
 export {
   ISLAND_ARRIVAL_SPAWN_POSE,
@@ -101,6 +106,12 @@ export interface IslandAreaHandle {
     allowStalk: boolean,
   ) => void;
   readonly triggerSharkBreach: (targetX: number, targetZ: number) => void;
+  readonly triggerSharkFishingPass: (
+    focusX: number,
+    focusZ: number,
+    dirX: number,
+    dirZ: number,
+  ) => void;
   readonly resetSharkPatrol: () => void;
   readonly consumeSharkBreachImpact: (outPos: THREE.Vector3) => boolean;
   readonly setDiscoveredTreasureIds: (ids: readonly string[]) => void;
@@ -128,6 +139,22 @@ export interface IslandAreaHandle {
     intensity?: number,
   ) => void;
   readonly clearWatercraftSpray: () => void;
+  readonly syncFishingVisuals: (
+    dt: number,
+    sim: FishingSimState,
+    nabura: NaburaState,
+    playerPos: THREE.Vector3,
+    playerYaw: number,
+    cameraQuat?: THREE.Quaternion,
+  ) => void;
+  readonly triggerFishingWaterSplash: (
+    wx: number,
+    wz: number,
+    intensity?: number,
+  ) => void;
+  readonly triggerBbqCookSteam: () => void;
+  readonly showFishingCatchReveal: (speciesId: string, sizeCm: number) => void;
+  readonly hideFishingCatchReveal: () => void;
   readonly computeVoyageCamera: (
     mode: 'deck' | 'overview',
     lookYawOffset: number,
@@ -178,6 +205,7 @@ export function createIslandAreaController(
   let islandLife: IslandLifeHandle | null = null;
   let playProps: IslandPlayPropsHandle | null = null;
   let watercraftVisuals: IslandWatercraftVisualsHandle | null = null;
+  let fishingVisuals: IslandFishingVisualsHandle | null = null;
 
   let loaded = false;
   let disposed = false;
@@ -229,6 +257,16 @@ export function createIslandAreaController(
       );
       watercraftVisuals.setNightFactor(currentNightFactor);
     }
+    if (!fishingVisuals) {
+      fishingVisuals = buildIslandFishingVisuals(
+        root,
+        collisionWorld,
+        maxAnisotropy,
+        texBundle,
+        options.sharedPbr,
+      );
+      fishingVisuals.setNightFactor(currentNightFactor);
+    }
     if (!islandLife) {
       islandLife = createIslandLife(root);
       cachedCitizenTemplates.forEach((tpl, modelId) => {
@@ -243,6 +281,7 @@ export function createIslandAreaController(
     terrainOcean?.setNightFactor(currentNightFactor);
     structures?.setNightFactor(currentNightFactor);
     watercraftVisuals?.setNightFactor(currentNightFactor);
+    fishingVisuals?.setNightFactor(currentNightFactor);
   };
 
   return {
@@ -345,6 +384,14 @@ export function createIslandAreaController(
     triggerSharkBreach: (targetX: number, targetZ: number) => {
       glbAssets?.triggerSharkBreach(targetX, targetZ);
     },
+    triggerSharkFishingPass: (
+      focusX: number,
+      focusZ: number,
+      dirX: number,
+      dirZ: number,
+    ) => {
+      glbAssets?.triggerSharkFishingPass(focusX, focusZ, dirX, dirZ);
+    },
     resetSharkPatrol: () => {
       glbAssets?.resetSharkPatrol();
     },
@@ -410,6 +457,41 @@ export function createIslandAreaController(
     clearWatercraftSpray: () => {
       watercraftVisuals?.clearSpray();
     },
+    syncFishingVisuals: (
+      dt: number,
+      sim: FishingSimState,
+      nabura: NaburaState,
+      playerPos: THREE.Vector3,
+      playerYaw: number,
+      cameraQuat?: THREE.Quaternion,
+    ) => {
+      if (!root.visible || disposed || !fishingVisuals) return;
+      fishingVisuals.syncFishingVisuals(
+        dt,
+        terrainOcean?.getElapsedSec() ?? 0,
+        sim,
+        nabura,
+        playerPos,
+        playerYaw,
+        cameraQuat,
+      );
+    },
+    triggerFishingWaterSplash: (
+      wx: number,
+      wz: number,
+      intensity?: number,
+    ) => {
+      fishingVisuals?.triggerWaterSplash(wx, wz, intensity);
+    },
+    triggerBbqCookSteam: () => {
+      fishingVisuals?.triggerBbqCookSteam();
+    },
+    showFishingCatchReveal: (speciesId: string, sizeCm: number) => {
+      fishingVisuals?.showCatchReveal(speciesId, sizeCm);
+    },
+    hideFishingCatchReveal: () => {
+      fishingVisuals?.hideCatchReveal();
+    },
     computeVoyageCamera: (
       mode: 'deck' | 'overview',
       lookYawOffset: number,
@@ -442,6 +524,8 @@ export function createIslandAreaController(
       cachedCitizenTemplates.clear();
       islandLife?.dispose();
       islandLife = null;
+      fishingVisuals?.dispose();
+      fishingVisuals = null;
       watercraftVisuals?.dispose();
       watercraftVisuals = null;
       playProps?.dispose();

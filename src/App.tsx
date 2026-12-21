@@ -19,6 +19,14 @@ import type { BinocularZoomLevel } from './gameplay/islandBinocularsLogic';
 import type { DebugWarpTargetId } from './gameplay/debugWarpLogic';
 import { ISLAND_TREASURE_TOTAL_COUNT } from './gameplay/islandTreasureLogic';
 import type { WatercraftModeId } from './gameplay/islandWatercraftLogic';
+import {
+  FISH_SPECIES_COUNT,
+  countDiscoveredSpecies,
+  createDefaultIslandFishingSave,
+  type FishingBaitId,
+  type FishingModalTab,
+  type FishingRodId,
+} from './gameplay/islandFishingLogic';
 import { WANTED_LEVEL_LABELS } from './police';
 import { AtmModal } from './ui/AtmModal';
 import { CruiseTicketModal } from './ui/CruiseTicketModal';
@@ -28,6 +36,8 @@ import { FullAreaMapModal } from './ui/FullAreaMapModal';
 import { HomeGarageModal } from './ui/HomeGarageModal';
 import { HowToPlayModal } from './ui/HowToPlayModal';
 import { IslandBinocularsOverlay } from './ui/IslandBinocularsOverlay';
+import { IslandFishingHud } from './ui/IslandFishingHud';
+import { IslandFishingModal } from './ui/IslandFishingModal';
 import { IslandTreasureBookModal } from './ui/IslandTreasureBookModal';
 import { IslandWatercraftHud } from './ui/IslandWatercraftHud';
 import { IslandWatercraftModal } from './ui/IslandWatercraftModal';
@@ -120,6 +130,36 @@ const INITIAL_ISLAND_PLAY_STATUS: IslandPlayStatusSnapshot = {
       bestRanks: {},
       firstSBonusClaimed: {},
     },
+  },
+  fishing: {
+    nearbyKind: 'none',
+    nearbySpotId: null,
+    nearbySpotLabel: '',
+    active: false,
+    spotId: 'pier',
+    spotLabel: 'もくぞう さんばし',
+    phase: 'aim',
+    aimYawOffset: 0,
+    castPower01: 0,
+    naburaActive: false,
+    naburaSpotId: 'beach',
+    naburaSpotLabel: 'しらさな ビーチ',
+    naburaDirectHit: false,
+    biteTimerRatio: 0,
+    fishDistanceM: 0,
+    fishMaxDistanceM: 0,
+    lineTension: 0,
+    isThrashing: false,
+    sharkThrillActive: false,
+    catchReveal: null,
+    failReason: 'none',
+    metalJigLost: false,
+    modalTab: 'none',
+    equippedRodId: null,
+    sessionRentalRodId: null,
+    equippedBaitId: 'isomi',
+    save: createDefaultIslandFishingSave(),
+    foodBuff: null,
   },
 };
 
@@ -794,6 +834,69 @@ export function App() {
   const handleReturnIslandWatercraftToPier = useCallback(() => {
     engineRef.current?.returnIslandWatercraftToPier();
   }, []);
+  const handleOpenIslandFishingModal = useCallback(
+    (tab: Exclude<FishingModalTab, 'none'>) => {
+      engineRef.current?.openIslandFishingModal(tab);
+    },
+    [],
+  );
+  const handleCloseIslandFishingModal = useCallback(() => {
+    engineRef.current?.closeIslandFishingModal();
+  }, []);
+  const handleStartIslandFishing = useCallback(() => {
+    engineRef.current?.startIslandFishingAtNearbySpot();
+  }, []);
+  const handleExitIslandFishing = useCallback(() => {
+    engineRef.current?.exitIslandFishing();
+  }, []);
+  const handleFishingAimChange = useCallback((dir: -1 | 0 | 1) => {
+    engineRef.current?.setIslandFishingAimInput(dir);
+  }, []);
+  const handleFishingActionHeld = useCallback((held: boolean) => {
+    engineRef.current?.setIslandFishingActionHeld(held);
+  }, []);
+  const handleFishingActionTap = useCallback(() => {
+    engineRef.current?.triggerIslandFishingActionTap();
+  }, []);
+  const handleFishingRentRod = useCallback(() => {
+    engineRef.current?.fishingRentRod();
+  }, []);
+  const handleFishingBuyRod = useCallback((rodId: FishingRodId) => {
+    engineRef.current?.fishingBuyRod(rodId);
+  }, []);
+  const handleFishingEquipRod = useCallback((rodId: FishingRodId) => {
+    engineRef.current?.fishingEquipRod(rodId);
+  }, []);
+  const handleFishingBuyBait = useCallback((baitId: FishingBaitId) => {
+    engineRef.current?.fishingBuyBait(baitId);
+  }, []);
+  const handleFishingEquipBait = useCallback((baitId: FishingBaitId) => {
+    engineRef.current?.fishingEquipBait(baitId);
+  }, []);
+  const handleFishingClaimFreeBait = useCallback(() => {
+    engineRef.current?.fishingClaimFreeBait();
+  }, []);
+  const handleFishingKeepCatch = useCallback(() => {
+    engineRef.current?.fishingKeepCatch();
+  }, []);
+  const handleFishingReleaseCatch = useCallback(() => {
+    engineRef.current?.fishingReleaseCatch();
+  }, []);
+  const handleFishingCastAgain = useCallback(() => {
+    engineRef.current?.fishingCastAgain();
+  }, []);
+  const handleFishingSellItem = useCallback((uid: string) => {
+    engineRef.current?.fishingSellCoolerItem(uid);
+  }, []);
+  const handleFishingSellAll = useCallback(() => {
+    engineRef.current?.fishingSellAllCooler();
+  }, []);
+  const handleFishingDonateAquarium = useCallback((uid: string) => {
+    engineRef.current?.fishingDonateToAquarium(uid);
+  }, []);
+  const handleFishingCookFish = useCallback((uid: string) => {
+    engineRef.current?.fishingCookCoolerFish(uid);
+  }, []);
   const handleDebugWarp = useCallback((targetId: DebugWarpTargetId) => {
     setFullMapOpen(false);
     setActiveSubModal('none');
@@ -821,6 +924,8 @@ export function App() {
   const islandWatercraftSharkOver =
     status.islandPlay.watercraft.sharkAttackPhase !== 'none' ||
     status.islandPlay.watercraft.sharkGameOver !== null;
+  const islandFishingActive = status.islandPlay.fishing.active;
+  const islandFishingModalOpen = status.islandPlay.fishing.modalTab !== 'none';
   const isTitleScreen = status.appScreenMode === 'title';
   const isPausedScreen = status.appScreenMode === 'paused';
   const isPlayingScreen = status.appScreenMode === 'playing';
@@ -843,6 +948,8 @@ export function App() {
     !islandWatercraftMenuOpen &&
     !islandWatercraftResultOpen &&
     !islandWatercraftSharkOver &&
+    !islandFishingActive &&
+    !islandFishingModalOpen &&
     !homeModalOpen &&
     !missionModalOpen &&
     !dialogueOpen &&
@@ -945,6 +1052,14 @@ export function App() {
         engineRef.current?.exitIslandBinoculars();
         return;
       }
+      if (islandFishingModalOpen) {
+        engineRef.current?.closeIslandFishingModal();
+        return;
+      }
+      if (islandFishingActive) {
+        engineRef.current?.exitIslandFishing();
+        return;
+      }
       if (islandDiscoveryCardOpen) {
         engineRef.current?.dismissIslandTreasureCard();
         return;
@@ -996,6 +1111,8 @@ export function App() {
     isCinematicActive,
     isTrainInTransit,
     islandBinocularsActive,
+    islandFishingModalOpen,
+    islandFishingActive,
     islandDiscoveryCardOpen,
     islandBookOpen,
     fullMapOpen,
@@ -1216,6 +1333,8 @@ export function App() {
           onInspectIslandTreasure={handleInspectIslandTreasure}
           onEnterIslandBinoculars={handleEnterIslandBinoculars}
           onOpenIslandWatercraftMenu={handleOpenIslandWatercraftMenu}
+          onOpenIslandFishingModal={handleOpenIslandFishingModal}
+          onStartIslandFishing={handleStartIslandFishing}
           onHorn={handleHorn}
         />
       )}
@@ -1224,9 +1343,10 @@ export function App() {
       )}
       {showNormalHud && (
         <>
-      {/* PHASE 6-ISLAND1b: しおかぜじま専用 たからセンサー＆たからずかん コンパクト HUD（水上バイク搭乗時は非表示） */}
+      {/* PHASE 6-ISLAND1b / 6-ISLAND2b: しおかぜじま専用 たからセンサー＆図鑑 コンパクト HUD（水上バイク搭乗・釣り中は非表示） */}
       {status.trainTransit.activeArea === 'island' &&
-        !status.islandPlay.watercraft.riding && (
+        !status.islandPlay.watercraft.riding &&
+        !islandFishingActive && (
         <div
           className="island-treasure-hud"
           aria-label="たからさがし HUD"
@@ -1263,6 +1383,19 @@ export function App() {
             <span>
               ずかん {status.islandPlay.discoveredCount}/
               {status.islandPlay.totalCount}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="island-book-btn is-fish-dex"
+            onClick={() => handleOpenIslandFishingModal('dex')}
+            aria-label={`さかなずかん ${countDiscoveredSpecies(status.islandPlay.fishing.save, 'fish')} / ${FISH_SPECIES_COUNT}`}
+          >
+            <span aria-hidden="true">🐟</span>
+            <span>
+              さかなずかん{' '}
+              {countDiscoveredSpecies(status.islandPlay.fishing.save, 'fish')}/
+              {FISH_SPECIES_COUNT}
             </span>
           </button>
         </div>
@@ -1590,8 +1723,8 @@ export function App() {
         </div>
       )}
 
-      {/* 4-B / 5-F2 / FIX-ISLAND2a-POLISH: 画面上部中央の通常探索 HUD（水上バイク搭乗時は専用バーとの重なり防止のため一時非表示） */}
-      {!status.islandPlay.watercraft.riding && (
+      {/* 4-B / 5-F2 / FIX-ISLAND2a-POLISH / 6-ISLAND2b: 画面上部中央の通常探索 HUD（水上バイク搭乗・釣り中は一時非表示） */}
+      {!status.islandPlay.watercraft.riding && !islandFishingActive && (
       <div className="gameplay-top-hud">
         <div
           className={`coin-hud-pill${coinJustCollected ? ' is-pop' : ''}`}
@@ -1740,6 +1873,24 @@ export function App() {
             />
           </div>
         )}
+
+        {status.islandPlay.fishing.foodBuff &&
+          status.islandPlay.fishing.foodBuff.remainingSec > 0 && (
+            <div
+              className="island-food-buff-pill"
+              aria-label={`${status.islandPlay.fishing.foodBuff.label} のこり ${Math.ceil(status.islandPlay.fishing.foodBuff.remainingSec)} びょう`}
+            >
+              <span aria-hidden="true">🔥</span>
+              <span>
+                {status.islandPlay.fishing.foodBuff.kind === 'fishing_luck'
+                  ? 'たいりょうパワー'
+                  : status.islandPlay.fishing.foodBuff.kind === 'sea_power'
+                    ? 'うみのちから'
+                    : 'すいすいパワー'}{' '}
+                {Math.ceil(status.islandPlay.fishing.foodBuff.remainingSec)}s
+              </span>
+            </div>
+          )}
 
         {/* 5-KONBINI3a: 未精算商品が1点以上ある間だけ表示するコンパクトな買い物カゴミニHUD */}
         {konbiniShop.basketTotalCount > 0 && (
@@ -2966,8 +3117,40 @@ export function App() {
           onReturnToPier={handleReturnIslandWatercraftToPier}
         />
       )}
+      {/* PHASE 6-ISLAND2b: しおかぜじま 本格うみづり HUD ＆ 統合モーダル */}
+      {showNormalHud && islandFishingActive && (
+        <IslandFishingHud
+          fishing={status.islandPlay.fishing}
+          onAimChange={handleFishingAimChange}
+          onActionHeldChange={handleFishingActionHeld}
+          onActionTap={handleFishingActionTap}
+          onKeepCatch={handleFishingKeepCatch}
+          onReleaseCatch={handleFishingReleaseCatch}
+          onCastAgain={handleFishingCastAgain}
+          onOpenShop={() => handleOpenIslandFishingModal('shop')}
+          onExit={handleExitIslandFishing}
+        />
+      )}
+      {showNormalHud && islandFishingModalOpen && (
+        <IslandFishingModal
+          fishing={status.islandPlay.fishing}
+          walletBalance={status.wallet.balance}
+          onChangeTab={handleOpenIslandFishingModal}
+          onClose={handleCloseIslandFishingModal}
+          onRentRod={handleFishingRentRod}
+          onBuyRod={handleFishingBuyRod}
+          onEquipRod={handleFishingEquipRod}
+          onBuyBait={handleFishingBuyBait}
+          onEquipBait={handleFishingEquipBait}
+          onClaimFreeBait={handleFishingClaimFreeBait}
+          onSellItem={handleFishingSellItem}
+          onSellAll={handleFishingSellAll}
+          onDonateAquarium={handleFishingDonateAquarium}
+          onCookFish={handleFishingCookFish}
+        />
+      )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-ISLAND2a-4
+        BUILD: PHASE 6-ISLAND2b
       </div>
     </div>
   );

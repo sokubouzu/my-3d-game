@@ -169,6 +169,8 @@ export class SoundManager {
   private lastHomeSeatTimeMs = -1000;
   private lastHomeShowerTimeMs = -2000;
   private lastOutfitChangeTimeMs = -1000;
+  private lastFishingReelTickMs = -1000;
+  private lastFishingDragWarnMs = -1000;
 
   // 8. 5-F2: 時間帯連動の鳥・夕暮れカラス・夜の虫の声環境音スケジューラ＆街歩きSEクールダウン
   private lastWildlifeTimeMode: TimeOfDayMode | null = null;
@@ -2430,6 +2432,254 @@ export class SoundManager {
     sg.connect(this.masterGain);
     sub.start(now);
     sub.stop(now + 0.26);
+  }
+
+  /** PHASE 6-ISLAND2b: 釣りキャスト時の風切り音 */
+  public playFishingCastWhoosh(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      !this.whiteNoiseBuffer ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.whiteNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(520, now);
+    bp.frequency.exponentialRampToValueAtTime(2200, now + 0.14);
+    bp.frequency.exponentialRampToValueAtTime(420, now + 0.34);
+    bp.Q.value = 1.6;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.18, now + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.38);
+  }
+
+  /** PHASE 6-ISLAND2b: ウキ着水・水しぶき音 */
+  public playFishingSplash(intensity = 1.0): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      !this.pinkNoiseBuffer ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const k = Math.max(0.35, Math.min(1.6, intensity));
+    const src = ctx.createBufferSource();
+    src.buffer = this.pinkNoiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(980, now);
+    bp.frequency.exponentialRampToValueAtTime(340, now + 0.24);
+    bp.Q.value = 1.1;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.16 * k, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.3);
+    this.scheduleTone(ctx, 'sine', 290, now, 0.09, 0.08 * k);
+  }
+
+  /** PHASE 6-ISLAND2b: 前アタリ（チョン、チョン…）の小さなウキ音 */
+  public playFishingNibblePlop(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.085);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.14, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.12);
+  }
+
+  /** PHASE 6-ISLAND2b: 本アタリ「HIT!! いまだ！」合図＋水しぶき */
+  public playFishingBiteHit(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    this.playFishingSplash(1.25);
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    this.scheduleTone(ctx, 'triangle', 740, now, 0.11, 0.18);
+    this.scheduleTone(ctx, 'triangle', 1108.73, now + 0.075, 0.18, 0.2);
+  }
+
+  /** PHASE 6-ISLAND2b: リール巻き上げカリカリ音（クールダウン約85ms） */
+  public playFishingReelTick(tension01: number): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const nowMs = performance.now();
+    if (nowMs - this.lastFishingReelTickMs < 85) return;
+    this.lastFishingReelTickMs = nowMs;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const pitch = 1480 + Math.max(0, Math.min(1, tension01)) * 620;
+    this.scheduleTone(ctx, 'square', pitch, now, 0.024, 0.045);
+  }
+
+  /** PHASE 6-ISLAND2b: 暴れ中の鋭いドラグ警告音（ジィィィ！） */
+  public playFishingDragWarn(tension01: number): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const nowMs = performance.now();
+    if (nowMs - this.lastFishingDragWarnMs < 240) return;
+    this.lastFishingDragWarnMs = nowMs;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const t = Math.max(0, Math.min(1, tension01));
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(620 + t * 540, now);
+    osc.frequency.linearRampToValueAtTime(520 + t * 480, now + 0.16);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.08 + t * 0.06, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.17);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.19);
+  }
+
+  /** PHASE 6-ISLAND2b: 釣り上げファンファーレ（レア度連動） */
+  public playFishingCatchFanfare(rarity: number): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const notes =
+      rarity >= 5
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.51]
+        : rarity >= 3
+          ? [523.25, 659.25, 783.99, 1046.5]
+          : [440, 554.37, 659.25];
+    for (let i = 0; i < notes.length; i += 1) {
+      this.scheduleTone(ctx, 'sine', notes[i], now + i * 0.085, 0.34, 0.18);
+      this.scheduleTone(ctx, 'triangle', notes[i] * 0.5, now + i * 0.085, 0.28, 0.08);
+    }
+  }
+
+  /** PHASE 6-ISLAND2b: 糸切れ・バラシ音 */
+  public playFishingSnapFail(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    this.scheduleTone(ctx, 'sawtooth', 420, now, 0.09, 0.14);
+    this.scheduleTone(ctx, 'triangle', 260, now + 0.08, 0.22, 0.14);
+    this.scheduleTone(ctx, 'sine', 180, now + 0.16, 0.26, 0.12);
+  }
+
+  /** PHASE 6-ISLAND2b: うみべBBQ調理「ジューッ！」焼き音 */
+  public playBbqSizzle(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      !this.whiteNoiseBuffer ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.whiteNoiseBuffer;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(2400, now);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.11, now + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.06, now + 0.55);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.85);
+    src.connect(hp);
+    hp.connect(g);
+    g.connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.88);
+    this.scheduleTone(ctx, 'sine', 659.25, now + 0.45, 0.18, 0.12);
+    this.scheduleTone(ctx, 'sine', 880, now + 0.58, 0.28, 0.14);
   }
 
   /** FIX-ISLAND2a-POLISH: ホオジロザメ飛びかかり（大水柱＋咬みつき衝撃音） */

@@ -85,6 +85,8 @@ export interface TouchControlsProps {
   onInspectIslandTreasure: () => void;
   onEnterIslandBinoculars: () => void;
   onOpenIslandWatercraftMenu: () => void;
+  onOpenIslandFishingModal: (tab: 'shop' | 'sell' | 'bbq' | 'dex') => void;
+  onStartIslandFishing: () => void;
   onHorn: () => void;
 }
 
@@ -162,6 +164,8 @@ export function TouchControls({
   onInspectIslandTreasure,
   onEnterIslandBinoculars,
   onOpenIslandWatercraftMenu,
+  onOpenIslandFishingModal,
+  onStartIslandFishing,
   onHorn,
 }: TouchControlsProps) {
   // タッチ対応端末フラグ（常に UI を保持し、マウス/キーボード入力で絶対に非表示にしない）
@@ -256,6 +260,7 @@ export function TouchControls({
   ]);
 
   const isWatercraftRiding = islandPlay.watercraft.riding;
+  const isFishingActive = islandPlay.fishing.active;
   const isWatercraftControlsActive =
     isWatercraftRiding && islandPlay.watercraft.sharkAttackPhase === 'none';
   const isDriveControlsActive = controlMode === 'vehicle' || isWatercraftControlsActive;
@@ -831,8 +836,8 @@ export function TouchControls({
 
       {/* 徒歩モード UI（常時マウント・opacity:0 廃止・ベースリング＆ノブ固定表示・クルーズ/双眼鏡/水上バイク中は非表示） */}
       <div
-        className={`touch-mode-panel ${isFootMode && !baysideCruise.isCruising && !islandPlay.binocularsActive && !isWatercraftRiding ? 'is-mode-active' : 'is-mode-inactive'}`}
-        aria-hidden={!isFootMode || baysideCruise.isCruising || islandPlay.binocularsActive || isWatercraftRiding}
+        className={`touch-mode-panel ${isFootMode && !baysideCruise.isCruising && !islandPlay.binocularsActive && !isWatercraftRiding && !isFishingActive ? 'is-mode-active' : 'is-mode-inactive'}`}
+        aria-hidden={!isFootMode || baysideCruise.isCruising || islandPlay.binocularsActive || isWatercraftRiding || isFishingActive}
       >
         {/* 徒歩: 画面左下 移動バーチャルスティック */}
         <div
@@ -1003,6 +1008,57 @@ export function TouchControls({
               <span className="street-interact-main">🚤 すいじょうバイクに のる</span>
               <span className="street-interact-sub">
                 フリーライド ＆ 3コース チャレンジ (E/F)
+              </span>
+            </button>
+          )}
+
+        {/* 6-ISLAND2b: つりぐや・うみべBBQ・3釣りスポット 近接ボタン */}
+        {isFootMode &&
+          !playground.isPlaying &&
+          !npcDialogue.active &&
+          !baysideCruise.isCruising &&
+          !baysideCruise.ticketModalOpen &&
+          !trainTransit.isInTransit &&
+          !trainTransit.ticketModalOpen &&
+          !islandPlay.binocularsActive &&
+          !islandPlay.bookOpen &&
+          islandPlay.discoveryCard === null &&
+          !islandPlay.watercraft.menuOpen &&
+          !isWatercraftRiding &&
+          !isFishingActive &&
+          islandPlay.fishing.modalTab === 'none' &&
+          islandPlay.fishing.nearbyKind !== 'none' && (
+            <button
+              type="button"
+              className={`island-fishing-interact-btn is-kind-${islandPlay.fishing.nearbyKind}${
+                islandPlay.watercraft.nearbyDock ? ' is-stacked-1' : ''
+              }`}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                if (islandPlay.fishing.nearbyKind === 'shop') {
+                  onOpenIslandFishingModal('shop');
+                } else if (islandPlay.fishing.nearbyKind === 'bbq') {
+                  onOpenIslandFishingModal('bbq');
+                } else {
+                  onStartIslandFishing();
+                }
+              }}
+              aria-label={islandPlay.fishing.nearbySpotLabel || 'うみづり'}
+            >
+              <span className="street-interact-main">
+                {islandPlay.fishing.nearbyKind === 'shop'
+                  ? '🎣 しおかぜ つりぐや'
+                  : islandPlay.fishing.nearbyKind === 'bbq'
+                    ? '🔥 うみべ BBQ キッチン'
+                    : '🎣 つりを はじめる！'}
+              </span>
+              <span className="street-interact-sub">
+                {islandPlay.fishing.nearbyKind === 'shop'
+                  ? 'レンタル・こうにゅう・かいとり・すいぞくかん (E/F)'
+                  : islandPlay.fishing.nearbyKind === 'bbq'
+                    ? 'つった さかな を やいて バフ ゲット！ (E/F)'
+                    : `${islandPlay.fishing.nearbySpotLabel} (E/F)`}
               </span>
             </button>
           )}

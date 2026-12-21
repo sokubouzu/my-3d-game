@@ -50,6 +50,12 @@ export interface IslandGlbAssetsHandle {
     allowStalk: boolean,
   ) => void;
   readonly triggerSharkBreach: (targetX: number, targetZ: number) => void;
+  readonly triggerSharkFishingPass: (
+    focusX: number,
+    focusZ: number,
+    dirX: number,
+    dirZ: number,
+  ) => void;
   readonly resetSharkPatrol: () => void;
   readonly consumeSharkBreachImpact: (outPos: THREE.Vector3) => boolean;
   readonly computeVoyageCamera: (
@@ -403,6 +409,13 @@ export function createIslandGlbAssets(
   let pendingBreachImpact = false;
   let pendingBreachImpactX = 0;
   let pendingBreachImpactZ = 0;
+  let fishingSharkPassActive = false;
+  let fishingSharkPassTimerSec = 0;
+  let fishingSharkPassDurationSec = 5.5;
+  let fishingSharkStartX = 0;
+  let fishingSharkStartZ = 0;
+  let fishingSharkEndX = 0;
+  let fishingSharkEndZ = 0;
 
   const sharkVWakeTex = createSharkVWakeTexture();
   const sharkFoamTex = createSharkFoamRingTexture();
@@ -773,22 +786,49 @@ export function createIslandGlbAssets(
 
       // サメの回遊・追跡・飛びかかり（breach）＆水面下喫水＋泳ぎアニメ＋白い V 字航跡
       if (sharkRoot) {
-        const craftTarget: IslandSharkAiCraftTarget | null = sharkWatercraftCtx.active
-          ? sharkWatercraftCtx
-          : null;
-        stepIslandSharkAi(
-          sharkAiState,
-          safeDt,
-          oceanTimeSec,
-          sharkNormalizedHeight,
-          craftTarget,
-          _sharkAiStepScratch,
-        );
+        if (fishingSharkPassActive && !sharkWatercraftCtx.active) {
+          fishingSharkPassTimerSec += safeDt;
+          const pt = Math.min(1, fishingSharkPassTimerSec / fishingSharkPassDurationSec);
+          const sx = fishingSharkStartX + (fishingSharkEndX - fishingSharkStartX) * pt;
+          const sz = fishingSharkStartZ + (fishingSharkEndZ - fishingSharkStartZ) * pt;
+          const wave = sampleIslandOceanWaveOffset(sx, sz, oceanTimeSec);
+          const waterSurfaceY = ISLAND_WATER_Y + wave;
+          const passYaw = Math.atan2(
+            fishingSharkEndX - fishingSharkStartX,
+            fishingSharkEndZ - fishingSharkStartZ,
+          );
+          const submerge = sharkNormalizedHeight * ISLAND_SHARK_ORBIT.submergeHeightRatio;
+          sharkAiState.x = sx;
+          sharkAiState.z = sz;
+          sharkAiState.y = waterSurfaceY - submerge + 0.08;
+          sharkAiState.yaw = passYaw;
+          sharkAiState.pitchRad = Math.sin(oceanTimeSec * 1.8) * 0.04;
+          sharkAiState.rollRad = 0.05;
+          sharkAiState.dorsalAlert01 = 0.85;
+          _sharkAiStepScratch.breachImpactNow = false;
+          _sharkAiStepScratch.breachCompletedNow = false;
+          _sharkAiStepScratch.isAirborne = false;
+          if (pt >= 1) {
+            fishingSharkPassActive = false;
+          }
+        } else {
+          const craftTarget: IslandSharkAiCraftTarget | null = sharkWatercraftCtx.active
+            ? sharkWatercraftCtx
+            : null;
+          stepIslandSharkAi(
+            sharkAiState,
+            safeDt,
+            oceanTimeSec,
+            sharkNormalizedHeight,
+            craftTarget,
+            _sharkAiStepScratch,
+          );
 
-        if (_sharkAiStepScratch.breachImpactNow) {
-          pendingBreachImpact = true;
-          pendingBreachImpactX = sharkAiState.x;
-          pendingBreachImpactZ = sharkAiState.z;
+          if (_sharkAiStepScratch.breachImpactNow) {
+            pendingBreachImpact = true;
+            pendingBreachImpactX = sharkAiState.x;
+            pendingBreachImpactZ = sharkAiState.z;
+          }
         }
 
         const wave = sampleIslandOceanWaveOffset(sharkAiState.x, sharkAiState.z, oceanTimeSec);
@@ -918,6 +958,7 @@ export function createIslandGlbAssets(
       sharkWatercraftCtx.allowStalk = allowStalk;
     },
     triggerSharkBreach: (targetX: number, targetZ: number) => {
+      fishingSharkPassActive = false;
       pendingBreachImpact = false;
       startIslandSharkBreach(sharkAiState, targetX, targetZ);
       if (sharkRoot) {
@@ -925,7 +966,25 @@ export function createIslandGlbAssets(
         sharkRoot.rotation.y = sharkAiState.yaw;
       }
     },
+    triggerSharkFishingPass: (
+      focusX: number,
+      focusZ: number,
+      dirX: number,
+      dirZ: number,
+    ) => {
+      const len = Math.hypot(dirX, dirZ) || 1;
+      const nx = dirX / len;
+      const nz = dirZ / len;
+      fishingSharkStartX = focusX - nx * 16.0;
+      fishingSharkStartZ = focusZ - nz * 16.0;
+      fishingSharkEndX = focusX + nx * 16.0;
+      fishingSharkEndZ = focusZ + nz * 16.0;
+      fishingSharkPassTimerSec = 0;
+      fishingSharkPassDurationSec = 5.5;
+      fishingSharkPassActive = true;
+    },
     resetSharkPatrol: () => {
+      fishingSharkPassActive = false;
       pendingBreachImpact = false;
       resetIslandSharkAi(sharkAiState);
       sharkWatercraftCtx.active = false;
