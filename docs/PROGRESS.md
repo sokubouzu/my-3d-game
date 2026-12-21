@@ -1,13 +1,34 @@
 # 開発進捗記録（PROGRESS.md）
 
 ### 現在のステータス
-- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND2a`、`FIX-ISLAND2a-POLISH` に加え、**`FIX-ISLAND2a-SPRAY`（水上バイクの水しぶき・V字航跡が iPad 実機で完全非表示になる不具合の原因特定と根治）**
+- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND2a`、`FIX-ISLAND2a-POLISH`、`FIX-ISLAND2a-SPRAY` に加え、**`PHASE 6-ISLAND2a-4`（①開発・実機テスト用エリアワープ＆URL直行、②水上バイクの海上ジャンプ台＆爽快ジャンプアクション）**
 - **次回作業ID**: 実機検証（iPad Air 第5世代 / M1）・次フェーズ（うみづり）
-- **関連コミットID**: `FIX-ISLAND2a-SPRAY`（本ブランチ `fix/island-2a-spray` 参照）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
+- **関連コミットID**: `PHASE 6-ISLAND2a-4`（本ブランチ `feat/island-2a-jump-and-warp` 参照）、`FIX-ISLAND2a-SPRAY`（`4cbdba6` / PR #33）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
 
 ---
 
 ## 作業履歴
+
+### 作業ID: PHASE 6-ISLAND2a-4（エリアワープ＆URL直行 ＋ 水上バイク海上ジャンプ台＆爽快ジャンプアクション）
+- **新規ファイル**:
+  - `src/gameplay/debugWarpLogic.ts`（純粋TS・DOM/Three.js依存0：ワープ先5地点カタログ、`findDebugWarpTargetSpec`、`parseDebugWarpFromQuery`）
+- **変更ファイル**:
+  - `src/gameplay/islandWatercraftLogic.ts`、`src/world/islandWatercraftVisuals.ts`、`src/world/islandAreaBuilder.ts`、`src/audio/soundManager.ts`、`src/engine/scene.ts`、`src/ui/DebugHud.tsx`、`src/ui/IslandWatercraftHud.tsx`、`src/App.tsx`、`src/index.css`、`docs/PROGRESS.md`
+- **実装要点**:
+  1. **開発・実機テスト用「エリアワープ」＆「URL直行」**:
+     - 左上折りたたみ `60 FPS ▼` パネル内（`DebugHud.tsx`）にコンパクトな **「エリアワープ」** セクション（`もとのまち` / `たけしば` / `しま・さんばし` / `しま・バイクまえ` / `しま・とうだい`）を追加。`showGameplayHud` 配下・`z-index: 64` とし、水上バイク・双眼鏡・着座・クルーズ・電車乗車・各種モーダル中から押しても確実に全状態解除＆安全復帰（運賃・所持金・セーブ非破壊）。
+     - `window.location.search` の `?area=city` / `?area=takeshiba` / `?area=island`（＋任意 `&spot=pier|watercraft|lighthouse`）に対応し、タイトル画面の「つづきから」「はじめから」開始直後に該当エリア＆安全地点へ直接配置（パラメータ無し時は既存挙動 100% 維持、`saveSystem.ts` / `index.html` エラーバナー保護）。
+  2. **水上バイクの「海上ジャンプ台」＆ 爽快ジャンプアクション**:
+     - 共有 PBR マテリアル＆`256x512` 黄色×黒 進行方向シェブロン `CanvasTexture`（`+3cm` 分離で Z ファイティング防止）・両側オレンジ×白浮きフロート・金属トラス・先端ビーコン＆フラッグのフローティングランプ（`8.0m × 4.6m × 1.9m`、`castShadow = false`、波連動ボビング）を構築。
+     - **配置**：常設フリーライド 3 基（ビーチ沖 `ramp_free_beach` / 灯台沖 `ramp_free_lighthouse` / 入り江沖 `ramp_free_cove`）＋ `ふつう` コース 2 基＆空中リング 2 基（R4 `3.4m` / R8 `3.5m`）＋ `むずかしい` コース 2 基＆空中リング 2 基（R13 `3.4m` / ゴール R16 `3.6m`）。`かんたん` は初心者向けに既存構成を維持。
+     - **物理・演出・SE・HUD**：正面進入でスロープ上昇→速度＆ブーストに応じた放物線離陸（通常高速 `3.44m`、フルブースト `5.66m`）→低速小ホップ・側面/背面押し戻し・空中抵抗低減＆姿勢調整・航跡/噴流控えめ化・`jumpY > 1.8m` でのサメ飛び越え回避→着水スプリング（`landingDip`）・既存 `160` 粒ビルボードプール再利用の着水スプラッシュバースト（追加 DC 0・新シェーダー 0）・離陸風切り音/着水2層スプラッシュ音・空中カメラ引き/FOV演出。
+     - **エアタイム評価＆ブースト回復**：`0.65s〜` `JUMP! (+15%)` / `1.15s〜` `BIG JUMP! (+25%)` / `1.65s〜` または空中リング通過 `SUPER AIR!! (+35%)`。サメ飛びかかり・下船・リトライ時は `resetWatercraftJumpState` で完全ゼロ化。
+- **検証結果**:
+  - **`python3 scripts/quality_guard.py --changed`**: `Scanned src/ files: 155 | Target files: 9`、`value_cycles=0, target_type_cycles=0`、**`Summary: 0 error(s), 0 warning(s)`**。
+  - **Node v22.23.5 `--experimental-strip-types` 単体テスト**: **`ALL 9 TEST SUITES PASSED!`**（URL解析 / 全ランプ＆空中リング海深・外周・AABB・ブイ・間隔クリアランス / 通常ジャンプ `3.44m`・`JUMP! +15%` / フルブースト `5.66m`・`SUPER AIR!! +35%` / 低速 `19km/h`・`2.02m`・ボーナス無し / 側面・背面押し戻し / サメ飛び越え回避 vs 水面被弾 / 全4空中リング高度判定＆`SUPER AIR!! +35%` / 閾値＆`resetWatercraftJumpState`）。
+  - `THREE.Points` / `ShaderMaterial` / `castShadow = true` の混入ゼロを確認。
+- **ビルド表記**: `BUILD: PHASE 6-ISLAND2a-4`（`App.tsx` / `DebugHud.tsx`）
+- **検証ランク**: **状態B**（実装・Node 単体テスト全 9 件・自動品質監査 0 エラー / 0 警告完了。環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
 
 ### 作業ID: FIX-ISLAND2a-SPRAY（水上バイク水しぶき・V字航跡の iPad 実機非表示バグ根治）
 - **変更ファイル**:

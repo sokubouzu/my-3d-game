@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { getGltfLoader } from '../engine/loaders';
 import {
+  ISLAND_FREERIDE_JUMP_RAMPS,
   ISLAND_WATERCRAFT_DOCK_SPEC,
   WATERCRAFT_COURSES,
   WATERCRAFT_OUTER_BOUNDARY_RADIUS_M,
+  type WatercraftJumpRampDef,
   type WatercraftSimState,
 } from '../gameplay/islandWatercraftLogic';
 import type { CollisionWorld } from './collisionWorld';
@@ -31,6 +33,7 @@ export interface IslandWatercraftVisualsHandle {
   ) => void;
   readonly triggerRingPassFlash: () => void;
   readonly triggerSplashBurst: (intensity?: number) => void;
+  readonly triggerLandingSplashBurst: (wx: number, wz: number, intensity?: number) => void;
   readonly triggerWaterColumnBurst: (wx: number, wz: number, intensity?: number) => void;
   readonly clearSpray: () => void;
   readonly dispose: () => void;
@@ -375,6 +378,92 @@ function createRingEnergyTexture(): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(4, 1);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * PHASE 6-ISLAND2a-4: 海上ジャンプ台の滑り止めデッキ＋黄色×黒 進行方向シェブロン (256x512 共有 CanvasTexture)。
+ * UV の上端 (v=1 / y=0) が飛び出し先端 (+Z) になるよう描画する。
+ */
+function createJumpRampChevronTexture(aniso: number): THREE.CanvasTexture {
+  const w = 256;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // 滑り止めチャコールデッキベース
+    ctx.fillStyle = '#1f2937';
+    ctx.fillRect(0, 0, w, h);
+
+    // 細かな木目・滑り止めスリット
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+    for (let y = 0; y < h; y += 16) {
+      ctx.fillRect(0, y, w, 2);
+    }
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+    for (let y = 8; y < h; y += 16) {
+      ctx.fillRect(0, y, w, 2);
+    }
+
+    // 左右ハザードストライプ（黄×黒）
+    const bandW = 24;
+    for (let y = -w; y < h + w; y += 36) {
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(bandW, y - 14);
+      ctx.lineTo(bandW, y + 6);
+      ctx.lineTo(0, y + 20);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(w - bandW, y - 14);
+      ctx.lineTo(w, y);
+      ctx.lineTo(w, y + 20);
+      ctx.lineTo(w - bandW, y + 6);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 進行方向（上向き＝飛び出し先端側）の黄色シェブロン 4 本
+    const chevYs = [92, 200, 308, 416];
+    for (let i = 0; i < chevYs.length; i += 1) {
+      const cy = chevYs[i];
+      // 黒の縁取りでコントラスト強化
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 42;
+      ctx.lineCap = 'butt';
+      ctx.lineJoin = 'miter';
+      ctx.beginPath();
+      ctx.moveTo(46, cy + 44);
+      ctx.lineTo(w * 0.5, cy - 28);
+      ctx.lineTo(w - 46, cy + 44);
+      ctx.stroke();
+
+      ctx.strokeStyle = i === 0 ? '#fef08a' : '#facc15';
+      ctx.lineWidth = 28;
+      ctx.beginPath();
+      ctx.moveTo(46, cy + 44);
+      ctx.lineTo(w * 0.5, cy - 28);
+      ctx.lineTo(w - 46, cy + 44);
+      ctx.stroke();
+    }
+
+    // 飛び出し先端（上端）の警戒バー
+    ctx.fillStyle = '#f97316';
+    ctx.fillRect(0, 0, w, 16);
+    ctx.fillStyle = '#fef08a';
+    for (let x = 0; x < w; x += 32) {
+      ctx.fillRect(x, 0, 16, 16);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = aniso;
   tex.needsUpdate = true;
   return tex;
 }
@@ -1020,6 +1109,36 @@ export function buildIslandWatercraftVisuals(
     }
   };
 
+  /**
+   * PHASE 6-ISLAND2a-4: 着水スプラッシュバースト（既存 160 粒ビルボードプール再利用・追加 DC 0・新シェーダー 0）。
+   */
+  const emitLandingSplashBurst = (wx: number, wz: number, intensity = 1.2): void => {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) return;
+    const k = Math.max(0.6, Math.min(2.0, intensity));
+    const count = Math.min(48, Math.round(28 * k));
+    const baseY = ISLAND_WATER_Y + 0.22;
+    for (let i = 0; i < count; i += 1) {
+      const ang = (i / count) * Math.PI * 2 + (nextSprayRand() - 0.5) * 0.28;
+      const isTallPlume = i % 3 === 0;
+      const radial = (3.0 + nextSprayRand() * 5.2) * (0.78 + 0.28 * k);
+      const upVel = (isTallPlume ? 5.2 + nextSprayRand() * 3.6 : 3.8 + nextSprayRand() * 2.8) * (0.8 + 0.22 * k);
+      spawnSprayParticle(
+        wx + Math.cos(ang) * (0.65 + nextSprayRand() * 1.15),
+        baseY + nextSprayRand() * 0.25,
+        wz + Math.sin(ang) * (0.65 + nextSprayRand() * 1.15),
+        Math.cos(ang) * radial,
+        upVel,
+        Math.sin(ang) * radial,
+        0.52 + nextSprayRand() * 0.42,
+        0.65 + nextSprayRand() * 0.45,
+        1.45 + nextSprayRand() * 0.65,
+        12.4,
+        1.15,
+        (nextSprayRand() - 0.5) * 4.4,
+      );
+    }
+  };
+
   // =========================================================================
   // 5. 海上リング（現在目標：明るいシアン/ゴールド＋次リング予告＋3Dガイド矢印）
   // =========================================================================
@@ -1213,6 +1332,239 @@ export function buildIslandWatercraftVisuals(
   outerBuoyInst.instanceMatrix.needsUpdate = true;
   group.add(outerBuoyInst);
 
+  // =========================================================================
+  // 8. PHASE 6-ISLAND2a-4: 海上フローティングジャンプ台（常設3基＋ふつう2基＋むずかしい2基）
+  // =========================================================================
+  const rampChevronTex = trackTex(createJumpRampChevronTexture(maxAnisotropy));
+  const rampChevronMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: rampChevronTex,
+      roughnessMap: sharedPbr?.groundSurfaceRoughnessMap ?? null,
+      roughness: 0.72,
+      metalness: 0.08,
+      envMapIntensity: 0.82,
+    }),
+  );
+  const rampBeaconMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.85,
+      roughness: 0.24,
+      metalness: 0.1,
+    }),
+  );
+  const rampFlagMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: orangeWhiteTex,
+      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
+      roughness: 0.55,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    }),
+  );
+
+  interface RampVisualEntry {
+    readonly def: WatercraftJumpRampDef;
+    readonly root: THREE.Group;
+    readonly floatPivot: THREE.Group;
+  }
+
+  const rampFloatGeoCache = new Map<string, THREE.BufferGeometry>();
+  const getSharedRampGeo = (key: string, make: () => THREE.BufferGeometry): THREE.BufferGeometry => {
+    const existing = rampFloatGeoCache.get(key);
+    if (existing) return existing;
+    const g = trackGeo(make());
+    rampFloatGeoCache.set(key, g);
+    return g;
+  };
+
+  const buildFloatingJumpRamp = (def: WatercraftJumpRampDef): RampVisualEntry => {
+    const rampRoot = new THREE.Group();
+    rampRoot.name = `JumpRamp_${def.id}`;
+    rampRoot.position.set(def.x, ISLAND_WATER_Y, def.z);
+    rampRoot.rotation.set(0, def.yaw, 0);
+
+    const floatPivot = new THREE.Group();
+    floatPivot.name = `JumpRampFloat_${def.id}`;
+    rampRoot.add(floatPivot);
+
+    const halfW = def.width * 0.5;
+    const halfL = def.length * 0.5;
+    const startY = -0.05;
+    const rise = def.height - startY;
+    const slopeLen = Math.hypot(def.length, rise);
+    const slopeAngle = Math.atan2(rise, def.length);
+    const midY = (startY + def.height) * 0.5;
+    const slabThick = 0.24;
+    const normalY = Math.cos(slopeAngle);
+    const normalZ = -Math.sin(slopeAngle);
+
+    // 傾斜木製スロープ本体（下から浮体トラスまで一体支持）
+    const deckGeo = getSharedRampGeo(
+      `deck_${def.width}_${slopeLen.toFixed(2)}`,
+      () => new THREE.BoxGeometry(def.width, slabThick, slopeLen),
+    );
+    const deckOffset = -slabThick * 0.5;
+    addMesh(
+      floatPivot,
+      deckGeo,
+      woodMat,
+      0,
+      midY + normalY * deckOffset,
+      normalZ * deckOffset,
+      -slopeAngle,
+    );
+
+    // スロープ上面の黄×黒 進行方向シェブロンシート（+3cm 分離で Z ファイティング完全防止）
+    const chevGeo = getSharedRampGeo(
+      `chev_${def.width}_${slopeLen.toFixed(2)}`,
+      () => {
+        const g = new THREE.PlaneGeometry(def.width - 0.36, slopeLen - 0.16);
+        g.rotateX(-Math.PI * 0.5);
+        g.rotateY(Math.PI);
+        return g;
+      },
+    );
+    const chevOffset = 0.03;
+    addMesh(
+      floatPivot,
+      chevGeo,
+      rampChevronMat,
+      0,
+      midY + normalY * chevOffset,
+      normalZ * chevOffset,
+      -slopeAngle,
+    );
+
+    // 傾斜サイド縁ビーム（左右2本）
+    const railGeo = getSharedRampGeo(
+      `rail_${slopeLen.toFixed(2)}`,
+      () => new THREE.BoxGeometry(0.18, 0.36, slopeLen + 0.08),
+    );
+    for (const side of [-1, 1] as const) {
+      addMesh(
+        floatPivot,
+        railGeo,
+        darkWoodMat,
+        side * (halfW - 0.06),
+        midY + normalY * -0.02,
+        normalZ * -0.02,
+        -slopeAngle,
+      );
+    }
+
+    // 両サイドの大型オレンジ×白 海用浮きフロート（ポンツーン＋先端円錐ノーズ）
+    const pontoonGeo = getSharedRampGeo(
+      `pontoon_${def.length}`,
+      () => {
+        const g = new THREE.CylinderGeometry(0.46, 0.46, def.length + 0.5, 12);
+        g.rotateX(Math.PI * 0.5);
+        return g;
+      },
+    );
+    const noseGeo = getSharedRampGeo(
+      'pontoon_nose',
+      () => {
+        const g = new THREE.ConeGeometry(0.46, 0.72, 12);
+        g.rotateX(Math.PI * 0.5);
+        return g;
+      },
+    );
+    const rearCapGeo = getSharedRampGeo(
+      'pontoon_rear',
+      () => {
+        const g = new THREE.ConeGeometry(0.46, 0.72, 12);
+        g.rotateX(-Math.PI * 0.5);
+        return g;
+      },
+    );
+    const strutGeo = getSharedRampGeo(
+      `strut_${def.height}`,
+      () => new THREE.CylinderGeometry(0.075, 0.085, def.height + 0.12, 8),
+    );
+    const midStrutGeo = getSharedRampGeo(
+      `mid_strut_${def.height}`,
+      () => new THREE.CylinderGeometry(0.065, 0.075, def.height * 0.55, 8),
+    );
+    const beaconPoleGeo = getSharedRampGeo(
+      'beacon_pole',
+      () => new THREE.CylinderGeometry(0.055, 0.065, 1.35, 8),
+    );
+    const beaconBallGeo = getSharedRampGeo(
+      'beacon_ball',
+      () => new THREE.SphereGeometry(0.18, 10, 8),
+    );
+    const flagGeo = getSharedRampGeo(
+      'ramp_flag',
+      () => new THREE.PlaneGeometry(0.68, 0.36),
+    );
+
+    for (const side of [-1, 1] as const) {
+      const fx = side * (halfW + 0.46);
+      addMesh(floatPivot, pontoonGeo, outerBuoyMat, fx, 0.08, 0);
+      addMesh(floatPivot, noseGeo, outerBuoyMat, fx, 0.08, halfL + 0.61);
+      addMesh(floatPivot, rearCapGeo, outerBuoyMat, fx, 0.08, -(halfL + 0.61));
+
+      // 金属トラス支柱（先端＋中間）
+      addMesh(
+        floatPivot,
+        strutGeo,
+        metalMat,
+        side * (halfW + 0.06),
+        def.height * 0.5,
+        halfL - 0.36,
+      );
+      addMesh(
+        floatPivot,
+        midStrutGeo,
+        metalMat,
+        side * (halfW + 0.06),
+        def.height * 0.25,
+        0,
+      );
+
+      // 飛び出し先端ガイドポール＋夜間発光ビーコン＋フラッグ
+      const poleX = side * (halfW + 0.08);
+      const poleZ = halfL - 0.16;
+      addMesh(floatPivot, beaconPoleGeo, metalMat, poleX, def.height + 0.66, poleZ);
+      addMesh(floatPivot, beaconBallGeo, rampBeaconMat, poleX, def.height + 1.38, poleZ);
+      addMesh(
+        floatPivot,
+        flagGeo,
+        rampFlagMat,
+        poleX,
+        def.height + 1.06,
+        poleZ + 0.36,
+        0,
+        Math.PI * 0.5,
+      );
+    }
+
+    // 先端下部の横クロスバー（剛性フレーム）
+    const crossGeo = getSharedRampGeo(
+      `cross_${def.width}`,
+      () => new THREE.BoxGeometry(def.width + 0.96, 0.14, 0.14),
+    );
+    addMesh(floatPivot, crossGeo, metalMat, 0, def.height * 0.48, halfL - 0.36);
+
+    group.add(rampRoot);
+    return { def, root: rampRoot, floatPivot };
+  };
+
+  const freerideRampEntries = ISLAND_FREERIDE_JUMP_RAMPS.map(buildFloatingJumpRamp);
+  const normalRampEntries = WATERCRAFT_COURSES.normal.jumpRamps.map((d) => {
+    const entry = buildFloatingJumpRamp(d);
+    entry.root.visible = false;
+    return entry;
+  });
+  const hardRampEntries = WATERCRAFT_COURSES.hard.jumpRamps.map((d) => {
+    const entry = buildFloatingJumpRamp(d);
+    entry.root.visible = false;
+    return entry;
+  });
+
   let ringFlashSec = 0;
 
   return {
@@ -1223,6 +1575,7 @@ export function buildIslandWatercraftVisuals(
       const nf = Math.max(0, Math.min(1, factor));
       dockBeaconMat.emissiveIntensity = 0.45 + nf * 1.65;
       obstacleBuoyCapMat.emissiveIntensity = 0.55 + nf * 1.4;
+      rampBeaconMat.emissiveIntensity = 0.65 + nf * 1.85;
       const r = 0.97 - nf * 0.34;
       const g = 0.99 - nf * 0.21;
       const b = 1.0 - nf * 0.12;
@@ -1234,6 +1587,9 @@ export function buildIslandWatercraftVisuals(
     },
     triggerSplashBurst: (intensity = 1.0) => {
       sprayBurstPending = Math.max(sprayBurstPending, Math.min(2.0, intensity));
+    },
+    triggerLandingSplashBurst: (wx: number, wz: number, intensity = 1.2) => {
+      emitLandingSplashBurst(wx, wz, intensity);
     },
     triggerWaterColumnBurst: (wx: number, wz: number, intensity = 2.0) => {
       emitWaterColumn(wx, wz, intensity);
@@ -1301,9 +1657,16 @@ export function buildIslandWatercraftVisuals(
       // 第1層: 実海面波高へ全頂点追従する V 字航跡（+0.10m クリアランス・polygonOffset・1 DC）
       const speedAbs = Math.hypot(sim.vx, sim.vz);
       const speedNorm = Math.min(1, speedAbs / 24.0);
+      const airWakeFade = sim.isAirborne
+        ? Math.max(0, 1 - sim.jumpY * 0.72)
+        : sim.isOnRamp
+          ? 0.25
+          : 1.0;
       if (
         sim.active &&
         speedAbs > 1.2 &&
+        airWakeFade > 0.05 &&
+        (!sim.isAirborne || sim.jumpY <= 1.35) &&
         Number.isFinite(sim.x) &&
         Number.isFinite(sim.z)
       ) {
@@ -1326,10 +1689,11 @@ export function buildIslandWatercraftVisuals(
           wakePosAttr.setY(vi, ISLAND_WATER_Y + waveY + 0.1);
         }
         wakePosAttr.needsUpdate = true;
-        wakeMat.opacity = Math.min(
-          0.92,
-          (0.36 + speedNorm * 0.52) * (sim.isBoosting ? 1.15 : 1.0),
-        );
+        wakeMat.opacity =
+          Math.min(
+            0.92,
+            (0.36 + speedNorm * 0.52) * (sim.isBoosting ? 1.15 : 1.0),
+          ) * airWakeFade;
       } else {
         wakeMesh.visible = false;
         wakeMat.opacity = 0;
@@ -1341,7 +1705,7 @@ export function buildIslandWatercraftVisuals(
         (sim.active ? sampleIslandOceanWaveOffset(sim.x, sim.z, oceanTimeSec) : 0);
 
       let waveCrestHit = false;
-      if (sim.active && sim.sharkAttackPhase === 'none') {
+      if (sim.active && sim.sharkAttackPhase === 'none' && !sim.isAirborne && !sim.isOnRamp) {
         const waveLocal = seaSurfaceAtCraft - ISLAND_WATER_Y;
         if (hasPrevWaveY && speedAbs > 7.5 && waveLocal - prevWaveY > 0.014) {
           waveCrestHit = true;
@@ -1357,13 +1721,15 @@ export function buildIslandWatercraftVisuals(
         sim.sharkAttackPhase === 'none' &&
         (speedAbs > 1.8 || sim.throttle > 0.12)
       ) {
-        // 第2層: 後方ジェット噴流（ルースターテール）
+        // 第2層: 後方ジェット噴流（ルースターテール：滞空時は控えめにして浮遊感を強調）
         const throttleFactor = Math.max(sim.throttle, sim.isBoosting ? 1.0 : 0.0);
+        const jetAirScale = sim.isAirborne ? 0.2 : sim.isOnRamp ? 0.45 : 1.0;
         const jetRate =
-          24 +
-          speedNorm * 56 +
-          throttleFactor * 28 +
-          (sim.isBoosting ? 54 : 0);
+          (24 +
+            speedNorm * 56 +
+            throttleFactor * 28 +
+            (sim.isBoosting ? 54 : 0)) *
+          jetAirScale;
         jetEmitAccum += jetRate * safeDt;
         const jetCount = Math.min(10, Math.floor(jetEmitAccum));
         jetEmitAccum -= jetCount;
@@ -1402,15 +1768,17 @@ export function buildIslandWatercraftVisuals(
           );
         }
 
-        // 第3層: 左右バウ・スプレー（旋回・バンク・ドリフト・波越え・ブーストで派手に外側＋上へ）
+        // 第3層: 左右バウ・スプレー（滞空中はゼロ、ランプ上はごく控えめ）
         const bankAbs = Math.abs(sim.rollRad);
         const turnBoost = bankAbs > 0.08 ? Math.min(1, bankAbs / 0.32) : 0;
+        const bowAirScale = sim.isAirborne ? 0.0 : sim.isOnRamp ? 0.12 : 1.0;
         const bowRate =
-          (speedAbs > 3.0 ? 14 + speedNorm * 34 : 0) +
-          turnBoost * 40 +
-          sim.driftIntensity * 46 +
-          (sim.isBoosting ? 30 : 0) +
-          (waveCrestHit ? 50 : 0);
+          ((speedAbs > 3.0 ? 14 + speedNorm * 34 : 0) +
+            turnBoost * 40 +
+            sim.driftIntensity * 46 +
+            (sim.isBoosting ? 30 : 0) +
+            (waveCrestHit ? 50 : 0)) *
+          bowAirScale;
         bowEmitAccum += bowRate * safeDt;
         const bowCount = Math.min(10, Math.floor(bowEmitAccum));
         bowEmitAccum -= bowCount;
@@ -1590,17 +1958,25 @@ export function buildIslandWatercraftVisuals(
           currentRingGroup.visible = true;
           const rWave = sampleIslandOceanWaveOffset(curRing.x, curRing.z, oceanTimeSec);
           const pulse = 1.0 + Math.sin(oceanTimeSec * 4.5) * 0.045 + ringFlashSec * 0.4;
-          currentRingGroup.position.set(
-            curRing.x,
-            ISLAND_WATER_Y + rWave + curRing.radius * 0.72,
-            curRing.z,
-          );
+          const ringCenterY = curRing.isAerial
+            ? ISLAND_WATER_Y + rWave + curRing.heightAboveWater
+            : ISLAND_WATER_Y + rWave + curRing.radius * 0.72;
+          const ringScale = curRing.isAerial
+            ? curRing.radius * 0.76 * pulse
+            : curRing.radius * pulse;
+          currentRingGroup.position.set(curRing.x, ringCenterY, curRing.z);
           currentRingGroup.rotation.set(0, curRing.facingYaw, 0);
-          currentRingGroup.scale.setScalar(curRing.radius * pulse);
+          currentRingGroup.scale.setScalar(ringScale);
           ringTex.offset.x = (oceanTimeSec * 0.65) % 1;
-          currentRingMainMat.color.setHex(ringFlashSec > 0.02 ? 0xfef08a : 0x38f8ff);
+          currentRingMainMat.color.setHex(
+            ringFlashSec > 0.02
+              ? 0xfef08a
+              : curRing.isAerial
+                ? 0xffb703
+                : 0x38f8ff,
+          );
 
-          // 3D ガイド矢印を水上バイク上空に浮かべて目標リング方向へ誘導
+          // 3D ガイド矢印を水上バイク上空に浮かべて目標リング方向へ誘導（空中リング時は上向き傾斜）
           guideArrowGroup.visible = true;
           const targetYaw = Math.atan2(curRing.x - sim.x, curRing.z - sim.z);
           guideArrowGroup.position.set(
@@ -1608,7 +1984,7 @@ export function buildIslandWatercraftVisuals(
             sim.y + 2.48 + Math.sin(oceanTimeSec * 5.2) * 0.14,
             sim.z,
           );
-          guideArrowGroup.rotation.set(0, targetYaw, 0);
+          guideArrowGroup.rotation.set(curRing.isAerial ? -0.28 : 0, targetYaw, 0);
         } else {
           currentRingGroup.visible = false;
           guideArrowGroup.visible = false;
@@ -1618,13 +1994,15 @@ export function buildIslandWatercraftVisuals(
         if (nextRing) {
           nextRingGroup.visible = true;
           const nWave = sampleIslandOceanWaveOffset(nextRing.x, nextRing.z, oceanTimeSec);
-          nextRingGroup.position.set(
-            nextRing.x,
-            ISLAND_WATER_Y + nWave + nextRing.radius * 0.72,
-            nextRing.z,
-          );
+          const nextCenterY = nextRing.isAerial
+            ? ISLAND_WATER_Y + nWave + nextRing.heightAboveWater
+            : ISLAND_WATER_Y + nWave + nextRing.radius * 0.72;
+          const nextScale = nextRing.isAerial
+            ? nextRing.radius * 0.74
+            : nextRing.radius * 0.94;
+          nextRingGroup.position.set(nextRing.x, nextCenterY, nextRing.z);
           nextRingGroup.rotation.set(0, nextRing.facingYaw, 0);
-          nextRingGroup.scale.setScalar(nextRing.radius * 0.94);
+          nextRingGroup.scale.setScalar(nextScale);
         } else {
           nextRingGroup.visible = false;
         }
@@ -1661,6 +2039,46 @@ export function buildIslandWatercraftVisuals(
         }
         obstacleBuoyInst.instanceMatrix.needsUpdate = true;
         obstacleBuoyCapInst.instanceMatrix.needsUpdate = true;
+      }
+
+      // PHASE 6-ISLAND2a-4: 海上フローティングジャンプ台の表示切替＆緩やかな波揺れ
+      const showNormalRamps = sim.active && sim.mode === 'normal';
+      const showHardRamps = sim.active && sim.mode === 'hard';
+      for (let i = 0; i < freerideRampEntries.length; i += 1) {
+        const entry = freerideRampEntries[i];
+        const rw = sampleIslandOceanWaveOffset(entry.def.x, entry.def.z, oceanTimeSec);
+        entry.floatPivot.position.y = rw * 0.55;
+        entry.floatPivot.rotation.set(
+          Math.sin(oceanTimeSec * 1.05 + i * 1.4) * 0.012,
+          0,
+          Math.cos(oceanTimeSec * 0.88 + i * 1.1) * 0.014,
+        );
+      }
+      for (let i = 0; i < normalRampEntries.length; i += 1) {
+        const entry = normalRampEntries[i];
+        entry.root.visible = showNormalRamps;
+        if (showNormalRamps) {
+          const rw = sampleIslandOceanWaveOffset(entry.def.x, entry.def.z, oceanTimeSec);
+          entry.floatPivot.position.y = rw * 0.55;
+          entry.floatPivot.rotation.set(
+            Math.sin(oceanTimeSec * 1.1 + i * 1.8) * 0.012,
+            0,
+            Math.cos(oceanTimeSec * 0.92 + i * 1.5) * 0.014,
+          );
+        }
+      }
+      for (let i = 0; i < hardRampEntries.length; i += 1) {
+        const entry = hardRampEntries[i];
+        entry.root.visible = showHardRamps;
+        if (showHardRamps) {
+          const rw = sampleIslandOceanWaveOffset(entry.def.x, entry.def.z, oceanTimeSec);
+          entry.floatPivot.position.y = rw * 0.55;
+          entry.floatPivot.rotation.set(
+            Math.sin(oceanTimeSec * 1.12 + i * 2.0) * 0.012,
+            0,
+            Math.cos(oceanTimeSec * 0.95 + i * 1.6) * 0.014,
+          );
+        }
       }
     },
     dispose: () => {

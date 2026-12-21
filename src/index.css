@@ -35,7 +35,7 @@ body,
   position: absolute;
   top: calc(env(safe-area-inset-top, 0px) + 12px);
   left: calc(env(safe-area-inset-left, 0px) + 12px);
-  z-index: 30;
+  z-index: 64;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -92,6 +92,54 @@ body,
   font-weight: 700;
   margin-bottom: 4px;
   color: #7dd3fc;
+}
+
+.hud-warp-section {
+  pointer-events: auto;
+  margin: 6px 0 8px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  background: rgba(30, 41, 59, 0.82);
+}
+
+.hud-warp-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #bae6fd;
+  margin-bottom: 5px;
+}
+
+.hud-warp-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-width: 340px;
+}
+
+.hud-warp-btn {
+  appearance: none;
+  border: 1px solid rgba(148, 163, 184, 0.42);
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.86);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 9px;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.hud-warp-btn:hover,
+.hud-warp-btn:active {
+  background: rgba(14, 165, 233, 0.32);
+  border-color: #38bdf8;
+}
+
+.hud-warp-btn.is-active {
+  border-color: #38bdf8;
+  background: rgba(2, 132, 199, 0.42);
+  color: #e0f2fe;
 }
 
 .hud-hint {
@@ -9129,6 +9177,73 @@ body,
   background: rgba(15, 23, 42, 0.9);
   border: 1.5px solid #fde047;
   color: #fef08a;
+}
+
+.island-wc-alert-pill.is-air {
+  background: rgba(2, 132, 199, 0.92);
+  border: 1.5px solid #bae6fd;
+  color: #f0f9ff;
+}
+
+.island-wc-alert-pill.is-aerial-ring {
+  background: rgba(180, 83, 9, 0.92);
+  border: 1.5px solid #fde047;
+  color: #fef9c3;
+}
+
+.island-wc-air-popup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 7px 20px;
+  border-radius: 16px;
+  text-align: center;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  animation: island-wc-air-pop 280ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+
+.island-wc-air-popup.is-tier-jump {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.96), rgba(34, 211, 238, 0.96));
+  border: 2px solid #e0f2fe;
+  color: #082f49;
+}
+
+.island-wc-air-popup.is-tier-big_jump {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.98), rgba(250, 204, 21, 0.98));
+  border: 2px solid #fef9c3;
+  color: #451a03;
+}
+
+.island-wc-air-popup.is-tier-super_air {
+  background: linear-gradient(135deg, rgba(236, 72, 153, 0.98), rgba(249, 115, 22, 0.98), rgba(250, 204, 21, 0.98));
+  border: 2px solid #ffffff;
+  color: #ffffff;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+.island-wc-air-popup-label {
+  font-size: 20px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  line-height: 1.1;
+}
+
+.island-wc-air-popup-sub {
+  font-size: 12px;
+  font-weight: 900;
+  opacity: 0.95;
+}
+
+@keyframes island-wc-air-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.72) translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
 }
 
 .island-wc-speed-cluster {

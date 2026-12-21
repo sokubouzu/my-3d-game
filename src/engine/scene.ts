@@ -82,9 +82,15 @@ import {
 import {
   ISLAND_ARRIVAL_SPAWN_POSE,
   ISLAND_BINOCULARS_SPEC,
+  ISLAND_LIGHTHOUSE_LAYOUT,
   clampIslandPlayerToSafeLand,
   type IslandShoreClampResult,
 } from '../world/islandAreaConfig';
+import {
+  findDebugWarpTargetSpec,
+  parseDebugWarpFromQuery,
+  type DebugWarpTargetId,
+} from '../gameplay/debugWarpLogic';
 import {
   BINOCULAR_DEFAULT_TPS_FOV_DEG,
   clampBinocularPitch,
@@ -116,9 +122,11 @@ import {
   finalizeWatercraftChallengeRun,
   isWatercraftChallengeCourseId,
   resetWatercraftForMode,
+  resetWatercraftJumpState,
   sanitizeIslandWatercraftSave,
   stepWatercraftSimulation,
   type IslandWatercraftSaveRecord,
+  type WatercraftAirBonusTier,
   type WatercraftControlInput,
   type WatercraftFinishOutcome,
   type WatercraftModeId,
@@ -391,6 +399,13 @@ export interface IslandWatercraftStatusSnapshot {
   sharkAttackPhase: WatercraftSharkAttackPhase;
   sharkGameOver: WatercraftSharkGameOverInfo | null;
   nearDockReturn: boolean;
+  isAirborne: boolean;
+  jumpHeightMeters: number;
+  airBonusTier: WatercraftAirBonusTier;
+  airBonusLabel: string;
+  airBonusBoostGain: number;
+  airBonusAirTimeSec: number;
+  nextRingIsAerial: boolean;
   result: WatercraftFinishOutcome | null;
   records: IslandWatercraftSaveRecord;
 }
@@ -485,6 +500,8 @@ export interface GameEngineHandle {
   closeIslandWatercraftMenu: () => void;
   startIslandWatercraftMode: (mode: WatercraftModeId) => void;
   returnIslandWatercraftToPier: () => void;
+  /** PHASE 6-ISLAND2a-4: 開発・実機確認用エリアワープ API（所持金・セーブ非破壊） */
+  debugWarpToTarget: (targetId: DebugWarpTargetId) => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
   setTouchSprint: (active: boolean) => void;
@@ -851,7 +868,21 @@ export function startGameEngine(
     boundaryHit: false,
     outerBoundaryHit: false,
     boostStarted: false,
+    jumpTakeoff: false,
+    jumpTakeoffBoosted: false,
+    jumpLanded: false,
+    jumpLandImpactIntensity: 0,
+    airBonusTier: 'none',
+    airBonusLabel: '',
+    airBonusBoostGain: 0,
+    aerialRingPassed: false,
+    rampSideHit: false,
   };
+  let pendingUrlWarpTarget: DebugWarpTargetId | null =
+    typeof window !== 'undefined'
+      ? parseDebugWarpFromQuery(window.location.search)
+      : null;
+  let pendingWarpAfterPlayerLoad: DebugWarpTargetId | null = null;
   let islandNearbyWatercraftDock = false;
   let islandWatercraftMenuOpen = false;
   let islandWatercraftResult: WatercraftFinishOutcome | null = null;
@@ -869,6 +900,11 @@ export function startGameEngine(
   const buildIslandPlaySnapshot = (): IslandPlayStatusSnapshot => {
     const compass = formatBinocularCompass(islandBinocularsYaw);
     const activeCourse = WATERCRAFT_COURSES[islandWatercraftSim.mode];
+    const nextRingIsAerial = Boolean(
+      activeCourse.isChallenge &&
+        !islandWatercraftSim.finished &&
+        activeCourse.rings[islandWatercraftSim.currentRingIndex]?.isAerial,
+    );
     return {
       discoveredIds: [...islandTreasureState.discoveredIds],
       discoveredCount: islandTreasureState.discoveredIds.length,
@@ -915,6 +951,13 @@ export function startGameEngine(
           ? { ...islandWatercraftSharkGameOver }
           : null,
         nearDockReturn: islandWatercraftSim.nearDockReturn,
+        isAirborne: islandWatercraftSim.isAirborne,
+        jumpHeightMeters: islandWatercraftSim.jumpY,
+        airBonusTier: islandWatercraftSim.lastAirBonusTier,
+        airBonusLabel: islandWatercraftSim.lastAirBonusLabel,
+        airBonusBoostGain: islandWatercraftSim.lastAirBonusBoostGain,
+        airBonusAirTimeSec: islandWatercraftSim.lastAirBonusAirTimeSec,
+        nextRingIsAerial,
         result: islandWatercraftResult ? { ...islandWatercraftResult } : null,
         records: {
           bestTimesMs: { ...islandWatercraftSave.bestTimesMs },
@@ -2003,6 +2046,7 @@ export function startGameEngine(
     islandWatercraftSim.sharkAttackReason = null;
     islandWatercraftSim.sharkAttackTimerSec = 0;
     islandWatercraftSim.nearDockReturn = false;
+    resetWatercraftJumpState(islandWatercraftSim);
     islandWatercraftMenuOpen = false;
     islandWatercraftResult = null;
     islandWatercraftSharkGameOver = null;
@@ -3073,6 +3117,149 @@ export function startGameEngine(
     return false;
   };
 
+  /**
+   * PHASE 6-ISLAND2a-4: 開発・実機テスト用の安全なエリアワープ＆URL直行処理。
+   * - 運賃消費・所持金変更・セーブ破壊は一切行わない。
+   * - 水上バイク搭乗中・双眼鏡・着座・クルーズ・電車乗車・各種モーダル中から押しても確実に解除して安全復帰する。
+   */
+  const performDebugWarpInternal = (
+    targetId: DebugWarpTargetId,
+    showToast: boolean,
+  ): void => {
+    if (arrestCinematic?.isActive()) return;
+    const spec = findDebugWarpTargetSpec(targetId);
+
+    // 進行中のトランジェント状態・モーダル・乗り物・着座・音声をすべて安全に解除
+    resetIslandPlayTransient();
+    baysideCruiseSystem.resetTransientState(false);
+    soundManager.updateBayCruiseAudio(0, false);
+    takeshibaArea?.resetCruiseBoatsToDock();
+    trainTransitSystem.resetToInitial(false);
+    trainCabinView.endRide();
+    soundManager.updateTrainCabinAudio(0, false);
+    cityTrainStation.resetStationState();
+    takeshibaArea?.resetStationState();
+
+    closeNpcDialogueInternal(false);
+    missionLoopSystem.closeModal();
+    homeGarageSystem.closeModal();
+    playerHome.setClosetModalOpen(false);
+    applyPlayerOutfitVisual(homeGarageSystem.getSelectedOutfitId());
+    bankSystem.closeModal();
+    bankSystem.setCanUseAtm(false);
+    konbiniShopSystem.clearTransientSessionState();
+    japaneseLandmarks.resetKonbiniNorthState(konbiniNorthScratch);
+
+    if (playgroundPlaySystem.isPlaying()) {
+      playgroundPlaySystem.forceExit(playerController, collisionWorld);
+    }
+    if (streetLifeSystem.isSittingOnBench()) {
+      standUpFromBench();
+    }
+    cancelHomeShower();
+    if (homeGarageSystem.isSittingOnHomeSeat()) {
+      homeGarageSystem.exitHomeSeat();
+    }
+
+    if (controlMode === 'vehicle' && activeVehicle) {
+      const wasTwoWheeled = isTwoWheeledVehicle(activeVehicle.getType());
+      activeVehicle.setOccupied(false);
+      activeVehicle.stopImmediately();
+      activeVehicle = null;
+      if (playerController) {
+        if (wasTwoWheeled) {
+          playerController.exitBikeRide(scene, 0, 0, 0, 0);
+        } else {
+          playerController.setVisible(true);
+        }
+      }
+      controlMode = 'foot';
+      canEnterVehicle = false;
+      canExitVehicle = false;
+      nearbyVehicle = null;
+    }
+
+    // エリア固有音・進行中音を即時サイレント化
+    soundManager.updateFountainAudio(999);
+    soundManager.updateHomeWaterAudio(0, 0);
+    soundManager.updatePoliceSiren(0.016, false, 999, 0, 0, 0);
+    soundManager.updateFootsteps(0, false, 0, false);
+    soundManager.stopIslandAmbientAudio();
+    soundManager.stopWatercraftAudio();
+
+    // ワープ先の安全座標を決定
+    let wx = PLAYER_HOME_METRICS.homeFrontSpawnPose.x;
+    let wy = PLAYER_HOME_METRICS.homeFrontSpawnPose.y;
+    let wz = PLAYER_HOME_METRICS.homeFrontSpawnPose.z;
+    let wyaw = 0;
+
+    if (spec.id === 'takeshiba') {
+      wx = TAKESHIBA_CRUISE_BOARDING_SPEC.disembarkX;
+      wy = TAKESHIBA_CRUISE_BOARDING_SPEC.disembarkY;
+      wz = TAKESHIBA_CRUISE_BOARDING_SPEC.disembarkZ;
+      wyaw = TAKESHIBA_CRUISE_BOARDING_SPEC.disembarkYaw;
+    } else if (spec.id === 'island_pier') {
+      wx = ISLAND_ARRIVAL_SPAWN_POSE.x;
+      wy = ISLAND_ARRIVAL_SPAWN_POSE.y;
+      wz = ISLAND_ARRIVAL_SPAWN_POSE.z;
+      wyaw = ISLAND_ARRIVAL_SPAWN_POSE.yaw;
+    } else if (spec.id === 'island_watercraft') {
+      wx = ISLAND_WATERCRAFT_DOCK_SPEC.returnPierX;
+      wy = ISLAND_WATERCRAFT_DOCK_SPEC.returnPierY;
+      wz = ISLAND_WATERCRAFT_DOCK_SPEC.returnPierZ;
+      wyaw = Math.PI * 0.5;
+    } else if (spec.id === 'island_lighthouse') {
+      wx = -3.8;
+      wy = ISLAND_LIGHTHOUSE_LAYOUT.baseY + ISLAND_BINOCULARS_SPEC.deckOffsetY;
+      wz = -29.6;
+      wyaw = -Math.PI * 0.35;
+    }
+
+    applyActiveAreaVisibility(spec.area);
+    trainTransitSystem.setActiveArea(spec.area);
+    camera.fov = BINOCULAR_DEFAULT_TPS_FOV_DEG;
+    camera.updateProjectionMatrix();
+    tpsCamera.setIndoorConstraint(false);
+    if (spec.area !== 'city') {
+      playerHeadlightSpot.intensity = 0;
+    }
+
+    if (playerController) {
+      playerController.teleportTo(wx, wy, wz, wyaw);
+      playerController.setVisible(true);
+      playerController.getPosition(playerPos);
+      focusPos.copy(playerPos);
+      tpsCamera.snapToTarget(playerPos, wyaw, wy);
+      pendingWarpAfterPlayerLoad = null;
+    } else {
+      pendingWarpAfterPlayerLoad = targetId;
+      playerPos.set(wx, wy, wz);
+      focusPos.copy(playerPos);
+      tpsCamera.snapToTarget(playerPos, wyaw, wy);
+    }
+
+    syncLightingAndTone();
+    inputManager.clearAllInputs();
+    if (showToast) {
+      if (spec.area === 'city') {
+        homeGarageSystem.showToast(
+          `🧭 ${spec.label} へ ワープしました`,
+          spec.shortDesc,
+          'save',
+          2200,
+        );
+      } else {
+        baysideCruiseSystem.showToast(
+          `🧭 ${spec.label} へ ワープしました`,
+          spec.shortDesc,
+          'info',
+          2200,
+        );
+      }
+    }
+    emitStatus();
+  };
+
   /** PHASE 5-NPC3a / 6-BAYSIDE-LIFE1 / FIX-ISLAND1a: 近接している最寄りNPC（元の街／竹芝／しおかぜじま）との状況連動会話を開始する */
   const startNpcDialogueWithNearby = (): boolean => {
     if (
@@ -3808,7 +3995,13 @@ export function startGameEngine(
           return staticRes;
         },
       });
-      // PHASE 5-HOME1 / 5-HOME2: セーブ復帰設定に応じて自宅玄関前または2F主寝室ベッド脇からシームレス再開
+      // PHASE 5-HOME1 / 5-HOME2 / 6-ISLAND2a-4: URL直行ワープ優先、通常時はセーブ復帰設定に応じて再開
+      if (pendingWarpAfterPlayerLoad !== null) {
+        const warpTarget = pendingWarpAfterPlayerLoad;
+        pendingWarpAfterPlayerLoad = null;
+        performDebugWarpInternal(warpTarget, false);
+        return;
+      }
       if (homeGarageSystem.hasInitialSave()) {
         const pref = homeGarageSystem.getInitialSpawnPreference();
         if (pref === 'home_front') {
@@ -4629,6 +4822,35 @@ export function startGameEngine(
             islandArea?.triggerWatercraftSplash(0.95);
             modeOrPromptChanged = true;
           }
+          if (ev.jumpTakeoff) {
+            soundManager.playWatercraftJumpTakeoff(ev.jumpTakeoffBoosted);
+            islandArea?.triggerWatercraftSplash(ev.jumpTakeoffBoosted ? 1.15 : 0.8);
+            modeOrPromptChanged = true;
+          }
+          if (ev.jumpLanded) {
+            soundManager.playWatercraftJumpLand(ev.jumpLandImpactIntensity);
+            islandArea?.triggerWatercraftLandingSplash(
+              islandWatercraftSim.x,
+              islandWatercraftSim.z,
+              ev.jumpLandImpactIntensity,
+            );
+            modeOrPromptChanged = true;
+          }
+          if (ev.airBonusTier !== 'none') {
+            soundManager.playWatercraftRingPass(
+              ev.airBonusTier === 'super_air'
+                ? 8
+                : ev.airBonusTier === 'big_jump'
+                  ? 5
+                  : 2,
+            );
+            modeOrPromptChanged = true;
+          }
+          if (ev.rampSideHit && islandWatercraftSim.boundaryToastCooldownSec <= 0) {
+            islandWatercraftSim.boundaryToastCooldownSec = 0.9;
+            soundManager.playWatercraftHazardHit(false);
+            islandArea?.triggerWatercraftSplash(0.6);
+          }
           if (ev.ringPassed) {
             soundManager.playWatercraftRingPass(ev.ringCombo);
             islandArea?.triggerWatercraftRingFlash();
@@ -4813,8 +5035,18 @@ export function startGameEngine(
               }
               const camYaw = islandWatercraftSim.yaw + islandWatercraftCamYawOffset;
               const speedNorm = Math.min(1, Math.abs(islandWatercraftSim.forwardSpeed) / 26.0);
-              const camDist = 6.7 + speedNorm * 1.15 + (islandWatercraftSim.isBoosting ? 0.55 : 0);
-              const camHeight = 2.55 + speedNorm * 0.25;
+              const airCamExtraDist = islandWatercraftSim.isAirborne
+                ? Math.min(2.2, islandWatercraftSim.jumpY * 0.42)
+                : 0;
+              const airCamExtraHeight = islandWatercraftSim.isAirborne
+                ? Math.min(1.1, islandWatercraftSim.jumpY * 0.16)
+                : 0;
+              const camDist =
+                6.7 +
+                speedNorm * 1.15 +
+                (islandWatercraftSim.isBoosting ? 0.55 : 0) +
+                airCamExtraDist;
+              const camHeight = 2.55 + speedNorm * 0.25 + airCamExtraHeight;
 
               islandWatercraftCamPosScratch.set(
                 islandWatercraftSim.x - Math.sin(camYaw) * camDist + shakeX,
@@ -4835,9 +5067,11 @@ export function startGameEngine(
               );
               camera.lookAt(islandWatercraftCamLookScratch);
 
-              const targetFov = islandWatercraftSim.isBoosting
-                ? 67.0
-                : BINOCULAR_DEFAULT_TPS_FOV_DEG + speedNorm * 4.5;
+              const targetFov =
+                (islandWatercraftSim.isBoosting
+                  ? 67.0
+                  : BINOCULAR_DEFAULT_TPS_FOV_DEG + speedNorm * 4.5) +
+                (islandWatercraftSim.isAirborne ? 4.5 : 0);
               if (Math.abs(islandWatercraftCamFov - targetFov) > 0.05) {
                 islandWatercraftCamFov +=
                   (targetFov - islandWatercraftCamFov) * Math.min(1, dt * 6.5);
@@ -4869,6 +5103,7 @@ export function startGameEngine(
                 craftInput.throttle,
                 islandWatercraftSim.isBoosting,
                 islandWatercraftSim.driftIntensity,
+                islandWatercraftSim.isAirborne,
               );
             }
 
@@ -6785,10 +7020,16 @@ export function startGameEngine(
       appScreenMode = transitionAppScreenMode(appScreenMode, 'continue_game');
       hasActiveSession = true;
       inputManager.clearAllInputs();
-      tpsCamera.beginTransitionFromTitle(0.85);
       soundManager.setMenuAudioMode('playing');
-      syncLightingAndTone();
       lastFrameTime = performance.now();
+      if (pendingUrlWarpTarget !== null) {
+        const urlTarget = pendingUrlWarpTarget;
+        pendingUrlWarpTarget = null;
+        performDebugWarpInternal(urlTarget, true);
+        return;
+      }
+      tpsCamera.beginTransitionFromTitle(0.85);
+      syncLightingAndTone();
       emitStatus();
     },
     startNewGame: () => {
@@ -6884,9 +7125,15 @@ export function startGameEngine(
       appScreenMode = transitionAppScreenMode(appScreenMode, 'new_game');
       hasActiveSession = true;
       inputManager.clearAllInputs();
-      tpsCamera.beginTransitionFromTitle(0.85);
       soundManager.setMenuAudioMode('playing');
       lastFrameTime = performance.now();
+      if (pendingUrlWarpTarget !== null) {
+        const urlTarget = pendingUrlWarpTarget;
+        pendingUrlWarpTarget = null;
+        performDebugWarpInternal(urlTarget, true);
+        return;
+      }
+      tpsCamera.beginTransitionFromTitle(0.85);
       emitStatus();
     },
     openPauseMenu: () => {
@@ -7434,6 +7681,10 @@ export function startGameEngine(
       if (returnIslandWatercraftToPierInternal(true, true)) {
         emitStatus();
       }
+    },
+    debugWarpToTarget: (targetId: DebugWarpTargetId) => {
+      if (appScreenMode !== 'playing') return;
+      performDebugWarpInternal(targetId, true);
     },
     triggerNpcTalk: () => {
       if (startNpcDialogueWithNearby()) {
