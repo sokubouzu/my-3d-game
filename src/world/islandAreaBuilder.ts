@@ -92,6 +92,17 @@ export interface IslandAreaHandle {
   readonly endNpcDialogue: (npcId: string | null) => void;
   readonly getShipPose: (outPos: THREE.Vector3) => number;
   readonly getSharkWorldPosition: (outPos: THREE.Vector3) => boolean;
+  readonly setSharkWatercraftContext: (
+    active: boolean,
+    x: number,
+    z: number,
+    vx: number,
+    vz: number,
+    allowStalk: boolean,
+  ) => void;
+  readonly triggerSharkBreach: (targetX: number, targetZ: number) => void;
+  readonly resetSharkPatrol: () => void;
+  readonly consumeSharkBreachImpact: (outPos: THREE.Vector3) => boolean;
   readonly setDiscoveredTreasureIds: (ids: readonly string[]) => void;
   readonly triggerTreasureDiscoveryEffect: (treasureId: string) => void;
   readonly setTreasureSparkleTarget: (treasureId: string | null) => void;
@@ -102,6 +113,12 @@ export interface IslandAreaHandle {
   readonly syncWatercraftVisuals: (dt: number, sim: WatercraftSimState) => void;
   readonly triggerWatercraftRingFlash: () => void;
   readonly triggerWatercraftSplash: (intensity?: number) => void;
+  readonly triggerWatercraftWaterColumn: (
+    wx: number,
+    wz: number,
+    intensity?: number,
+  ) => void;
+  readonly clearWatercraftSpray: () => void;
   readonly computeVoyageCamera: (
     mode: 'deck' | 'overview',
     lookYawOffset: number,
@@ -306,6 +323,26 @@ export function createIslandAreaController(
       if (!glbAssets) return false;
       return glbAssets.getSharkWorldPosition(outPos);
     },
+    setSharkWatercraftContext: (
+      active: boolean,
+      x: number,
+      z: number,
+      vx: number,
+      vz: number,
+      allowStalk: boolean,
+    ) => {
+      glbAssets?.setSharkWatercraftContext(active, x, z, vx, vz, allowStalk);
+    },
+    triggerSharkBreach: (targetX: number, targetZ: number) => {
+      glbAssets?.triggerSharkBreach(targetX, targetZ);
+    },
+    resetSharkPatrol: () => {
+      glbAssets?.resetSharkPatrol();
+    },
+    consumeSharkBreachImpact: (outPos: THREE.Vector3) => {
+      if (!glbAssets) return false;
+      return glbAssets.consumeSharkBreachImpact(outPos);
+    },
     setDiscoveredTreasureIds: (ids: readonly string[]) => {
       cachedDiscoveredTreasureIds = ids;
       playProps?.setDiscoveredTreasureIds(ids);
@@ -337,6 +374,16 @@ export function createIslandAreaController(
     },
     triggerWatercraftSplash: (intensity?: number) => {
       watercraftVisuals?.triggerSplashBurst(intensity);
+    },
+    triggerWatercraftWaterColumn: (
+      wx: number,
+      wz: number,
+      intensity?: number,
+    ) => {
+      watercraftVisuals?.triggerWaterColumnBurst(wx, wz, intensity);
+    },
+    clearWatercraftSpray: () => {
+      watercraftVisuals?.clearSpray();
     },
     computeVoyageCamera: (
       mode: 'deck' | 'overview',

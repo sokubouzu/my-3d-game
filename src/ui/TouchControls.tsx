@@ -256,12 +256,14 @@ export function TouchControls({
   ]);
 
   const isWatercraftRiding = islandPlay.watercraft.riding;
-  const isDriveControlsActive = controlMode === 'vehicle' || isWatercraftRiding;
+  const isWatercraftControlsActive =
+    isWatercraftRiding && islandPlay.watercraft.sharkAttackPhase === 'none';
+  const isDriveControlsActive = controlMode === 'vehicle' || isWatercraftControlsActive;
 
   // モード切替時に押しっぱなしポインタ状態だけを安全にリセット（UI のマウント・表示は維持）
   useEffect(() => {
     resetAllActivePointers();
-  }, [controlMode, isWatercraftRiding, resetAllActivePointers]);
+  }, [controlMode, isWatercraftControlsActive, resetAllActivePointers]);
 
   // 5-F3c-2: 遊具プレイ終了時にアクションボタン押下状態を確実に解除
   useEffect(() => {
@@ -1460,7 +1462,7 @@ export function TouchControls({
 
         {/* 運転: 画面右下 降車ボタン + ガレージ保管 + 走行モード + デジタルスピードメーター＆耐久度 + ブレーキ/バック + アクセルペダル */}
         <div className="drive-right-controls">
-          {isWatercraftRiding && (
+          {isWatercraftControlsActive && (
             <button
               type="button"
               className={`watercraft-boost-btn${sprintPressed || islandPlay.watercraft.isBoosting ? ' is-pressed' : ''}${

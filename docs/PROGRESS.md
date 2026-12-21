@@ -1,13 +1,33 @@
 # 開発進捗記録（PROGRESS.md）
 
 ### 現在のステータス
-- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND1b` に加え、**`PHASE 6-ISLAND2a`（しおかぜじま 水上バイク＆3コース海上リングチャレンジ＆双眼鏡映り込み修正）**
-- **次回作業ID**: 実機検証（iPad Air 第5世代 / M1）・次フェーズ
-- **関連コミットID**: `PHASE 6-ISLAND2a`（本ブランチ `feat/island-2a` 参照）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
+- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND2a` に加え、**`FIX-ISLAND2a-POLISH`（水上バイクの水しぶき3層リアル化・ホオジロザメ3段階脅威＆飛びかかりゲームオーバー演出・搭乗中上部HUD重なり解消）**
+- **次回作業ID**: 実機検証（iPad Air 第5世代 / M1）・次フェーズ（うみづり）
+- **関連コミットID**: `FIX-ISLAND2a-POLISH`（本ブランチ `fix/island-2a-polish` 参照）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
 
 ---
 
 ## 作業履歴
+
+### 作業ID: FIX-ISLAND2a-POLISH（水上バイク水しぶきリアル化・ホオジロザメ飛びかかりゲームオーバー演出・搭乗中上部HUD重なり解消）
+- **変更ファイル**:
+  - `src/gameplay/islandWatercraftLogic.ts`、`src/world/islandWatercraftVisuals.ts`、`src/world/islandGlbAssets.ts`、`src/world/islandAreaBuilder.ts`、`src/audio/soundManager.ts`、`src/engine/scene.ts`、`src/ui/IslandWatercraftHud.tsx`、`src/ui/IslandWatercraftModal.tsx`、`src/ui/TouchControls.tsx`、`src/ui/DebugHud.tsx`、`src/App.tsx`、`src/index.css`、`docs/PROGRESS.md`
+- **実装要点**:
+  1. **水しぶきの3層リアル化（`160` 粒固定プール・GC ゼロ・1 DC）**:
+     - 初期化時 1 回のみ `128x128` 不規則飛沫テクスチャ（泡クラウド11房＋外周飛沫18粒＋高輝度ミスト5点、`createWaterSpraySplashTexture`）を生成して全パーティクルで共有。
+     - ①**海面 V 字航跡**：泡筋＋粒散らしの自然な波エッジに改修（最大透明度 `0.74` 抑制）。
+     - ②**後方ジェット噴流（ルースターテール）**：スロットル・速度・ブースト連動で船尾ノズルから斜め後ろ上向きへ高圧噴射し、重力放物線・抵抗・回転・サイズ拡大・フェード・海面着水即時消滅を適用。
+     - ③**左右バウ・スプレー**：喫水左右チャインから外側上向きへ跳ね上げ、旋回バンク側・ドリフト・波越え・ブースト時に強調。非アクティブ時は更新・描画を停止（`clearSpray()`）。
+     - 飛びかかり時の**大水柱バースト**（`triggerWaterColumnBurst`）も同じ `160` 粒プールで 0 DC 追加描画。
+  2. **ホオジロザメ 3段階脅威・追跡AI・飛びかかりゲームオーバー演出**:
+     - 純粋ロジック（`islandWatercraftLogic.ts`）に `stepIslandSharkAi` / `startIslandSharkBreach` / `resetIslandSharkAi` と 3段階判定を実装：警戒圏 `28m`（赤い脈動ビネット＋緊迫低音パルス＋一時追跡・最高速 `14.2m/s ≈ 51km/h`・浅瀬 `+10.5m` 維持）、危険圏 `16m`（逃走基準 `38km/h` 未満かつ非ブーストで `1.65s` 滞在すると限界到達で飛びかかり発動）、直撃圏 `4.2m`（即飛びかかり発動）、振り切り回避（危険圏侵入後に `22m` 外へ抜けると「サメを ふりきった！」＋ブースト `+25%` 回復、`6.0s` クールダウン）。
+     - 約 `1.4s` の飛びかかり演出（操作ロック・チャレンジタイマー停止・放物線跳躍 `-1.85m → +3.8m`＋ピッチ＆ひねり・大水柱・衝撃＆咬みつき音・カメラシェイク＆フォーカス）後に専用ゲームオーバーオーバーレイを表示。
+     - チャレンジ中は「もう1かい チャレンジ／コースを えらぶ／さんばしへ もどる」、フリーライド中は「もう1かい うみへ でる／さんばしへ もどる」で即安全復帰（所持金ペナルティなし、再スタート時はサメ初期位置リセット＋無敵猶予 `2.2s`）。
+  3. **水上バイク搭乗中の上部 HUD 重なり解消**:
+     - 搭乗中は通常探索用 `.gameplay-top-hud`（コイン・再配置・景観・エリア/チケット・バフ・TA）を一時非表示化し、下船時に完全復元。
+     - `.island-wc-hud-top` を `.gameplay-top-hud` と同じ安全水平レーン（`left: 178px; right: 318px`）へ整理し、トーストは `.is-watercraft-toast`（`top: 156px`）で分離。
+- **ビルド表記**: `BUILD: PHASE 6-ISLAND2a-2`（`App.tsx` / `DebugHud.tsx`）
+- **検証ランク**: **状態B**（実装・Node 単体テスト・自動品質監査 0 エラー / 0 警告完了。環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
 
 ### 作業ID: PHASE 6-ISLAND2a（しおかぜじま 水上バイク＆3コース海上リングチャレンジ＆双眼鏡映り込み修正）
 - **追加アセット（無加工配置・非破壊 glTF 検査 PASS）**:
