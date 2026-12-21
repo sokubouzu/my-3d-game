@@ -11,6 +11,11 @@ import {
   sanitizeIslandWatercraftSave,
   type IslandWatercraftSaveRecord,
 } from '../gameplay/islandWatercraftLogic';
+import {
+  createDefaultIslandFishingSave,
+  sanitizeIslandFishingSave,
+  type IslandFishingSaveRecord,
+} from '../gameplay/islandFishingLogic';
 
 export {
   createDefaultIslandTreasureSave,
@@ -19,6 +24,9 @@ export {
   createDefaultIslandWatercraftSave,
   sanitizeIslandWatercraftSave,
   type IslandWatercraftSaveRecord,
+  createDefaultIslandFishingSave,
+  sanitizeIslandFishingSave,
+  type IslandFishingSaveRecord,
 };
 
 export const GAME_SAVE_STORAGE_KEY = 'my3dgame.save.v1';
@@ -144,6 +152,8 @@ export interface GameSaveDataV1 {
   islandTreasure?: IslandTreasureSaveRecord;
   /** PHASE 6-ISLAND2a: 後方互換のしおかぜじま水上バイク3コース自己ベスト・ランク・初回Sボーナス記録 */
   islandWatercraft?: IslandWatercraftSaveRecord;
+  /** PHASE 6-ISLAND2b: 後方互換のしおかぜじま本格うみづり・図鑑・水族館納品記録 */
+  islandFishing?: IslandFishingSaveRecord;
 }
 
 const VALID_TIME_MODES = new Set<string>(['morning', 'day', 'sunset', 'night']);
@@ -698,6 +708,10 @@ export function sanitizeSaveData(
     obj.islandWatercraft !== undefined
       ? sanitizeIslandWatercraftSave(obj.islandWatercraft)
       : undefined;
+  const islandFishing =
+    obj.islandFishing !== undefined
+      ? sanitizeIslandFishingSave(obj.islandFishing)
+      : undefined;
 
   return {
     version: GAME_SAVE_VERSION,
@@ -719,6 +733,7 @@ export function sanitizeSaveData(
     ...(trainTransit !== undefined ? { trainTransit } : {}),
     ...(islandTreasure !== undefined ? { islandTreasure } : {}),
     ...(islandWatercraft !== undefined ? { islandWatercraft } : {}),
+    ...(islandFishing !== undefined ? { islandFishing } : {}),
   };
 }
 

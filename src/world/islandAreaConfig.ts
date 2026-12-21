@@ -923,6 +923,7 @@ export const ISLAND_LANTERNS: readonly IslandPoint2D[] = [
 
 export type IslandNpcDialogueRole =
   | 'island_guide'
+  | 'island_fishing_master'
   | 'island_tourist_beach_a'
   | 'island_tourist_beach_b'
   | 'island_tourist_lighthouse'
@@ -1034,6 +1035,18 @@ export const ISLAND_NPCS: readonly IslandNpcSpec[] = [
     x: -30.5,
     z: 42.5,
     yaw: -Math.PI * 0.35,
+  },
+  {
+    id: 'island_fishing_master',
+    name: 'つりぐや の てんちょう',
+    speakerSubtitle: 'しおかぜ つりぐや',
+    dialogueRole: 'island_fishing_master',
+    role: 'guide',
+    preferredModelId: 'ch09',
+    targetHeightMeters: 1.72,
+    x: -31.2,
+    z: 23.6,
+    yaw: 0.0,
   },
 ];
 

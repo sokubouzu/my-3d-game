@@ -8,12 +8,13 @@ export type DebugWarpTargetId =
   | 'city'
   | 'takeshiba'
   | 'island_pier'
+  | 'island_fishing'
   | 'island_watercraft'
   | 'island_lighthouse';
 
 export type DebugWarpAreaId = 'city' | 'takeshiba' | 'island';
 
-export type DebugWarpIslandSpot = 'pier' | 'watercraft' | 'lighthouse';
+export type DebugWarpIslandSpot = 'pier' | 'fishing' | 'watercraft' | 'lighthouse';
 
 export interface DebugWarpTargetSpec {
   readonly id: DebugWarpTargetId;
@@ -42,6 +43,13 @@ export const DEBUG_WARP_TARGETS: readonly DebugWarpTargetSpec[] = [
     shortDesc: 'しおかぜじま桟橋・案内所前',
     area: 'island',
     spot: 'pier',
+  },
+  {
+    id: 'island_fishing',
+    label: 'しま・つりぐや',
+    shortDesc: 'しおかぜ つりぐや・うみべBBQ前',
+    area: 'island',
+    spot: 'fishing',
   },
   {
     id: 'island_watercraft',
@@ -88,6 +96,7 @@ export function parseDebugWarpFromQuery(search: string): DebugWarpTargetId | nul
   if (area === 'takeshiba') return 'takeshiba';
   if (area === 'island') {
     const spot = (params.get('spot') ?? '').trim().toLowerCase();
+    if (spot === 'fishing') return 'island_fishing';
     if (spot === 'watercraft') return 'island_watercraft';
     if (spot === 'lighthouse') return 'island_lighthouse';
     return 'island_pier';
