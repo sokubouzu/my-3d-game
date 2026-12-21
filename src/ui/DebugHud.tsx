@@ -1,16 +1,21 @@
 import { useState } from 'react';
 import type { EngineStatus } from '../engine/scene';
 import { formatTimeAttackMs } from '../gameplay';
+import {
+  DEBUG_WARP_TARGETS,
+  type DebugWarpTargetId,
+} from '../gameplay/debugWarpLogic';
 import { WEATHER_LABELS } from '../world/weather';
 
 export interface DebugHudProps {
   status: EngineStatus;
+  onDebugWarp?: (targetId: DebugWarpTargetId) => void;
 }
 
 /**
  * 画面左上: 開閉可能な軽量 FPS・状態表示 HUD。
  */
-export function DebugHud({ status }: DebugHudProps) {
+export function DebugHud({ status, onDebugWarp }: DebugHudProps) {
   const [expanded, setExpanded] = useState(false);
 
   const stateLabel =
@@ -34,7 +39,37 @@ export function DebugHud({ status }: DebugHudProps) {
 
       {expanded && (
         <div className="hud-details">
-          <div className="hud-title">my-3d-game (PHASE 6-ISLAND2a-3)</div>
+          <div className="hud-title">my-3d-game (PHASE 6-ISLAND2a-4)</div>
+          {onDebugWarp && (
+            <div className="hud-warp-section" aria-label="エリアワープ">
+              <div className="hud-warp-title">
+                🧭 エリアワープ（開発・実機テスト用）
+              </div>
+              <div className="hud-warp-grid">
+                {DEBUG_WARP_TARGETS.map((target) => {
+                  const isCurrentArea =
+                    status.trainTransit.activeArea === target.area;
+                  return (
+                    <button
+                      key={target.id}
+                      type="button"
+                      className={`hud-warp-btn${
+                        isCurrentArea ? ' is-active' : ''
+                      }`}
+                      title={target.shortDesc}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => {
+                        setExpanded(false);
+                        onDebugWarp(target.id);
+                      }}
+                    >
+                      {target.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <div>
             API: {status.isWebGL2 ? 'WebGL2' : 'WebGL1'} | DPR:{' '}
             {status.dpr.toFixed(2)} | Area: {status.trainTransit.activeAreaLabel} |

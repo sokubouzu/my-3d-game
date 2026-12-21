@@ -16,6 +16,7 @@ import {
   formatYen,
 } from './gameplay';
 import type { BinocularZoomLevel } from './gameplay/islandBinocularsLogic';
+import type { DebugWarpTargetId } from './gameplay/debugWarpLogic';
 import { ISLAND_TREASURE_TOTAL_COUNT } from './gameplay/islandTreasureLogic';
 import type { WatercraftModeId } from './gameplay/islandWatercraftLogic';
 import { WANTED_LEVEL_LABELS } from './police';
@@ -106,6 +107,13 @@ const INITIAL_ISLAND_PLAY_STATUS: IslandPlayStatusSnapshot = {
     sharkAttackPhase: 'none',
     sharkGameOver: null,
     nearDockReturn: false,
+    isAirborne: false,
+    jumpHeightMeters: 0,
+    airBonusTier: 'none',
+    airBonusLabel: '',
+    airBonusBoostGain: 0,
+    airBonusAirTimeSec: 0,
+    nextRingIsAerial: false,
     result: null,
     records: {
       bestTimesMs: {},
@@ -786,6 +794,11 @@ export function App() {
   const handleReturnIslandWatercraftToPier = useCallback(() => {
     engineRef.current?.returnIslandWatercraftToPier();
   }, []);
+  const handleDebugWarp = useCallback((targetId: DebugWarpTargetId) => {
+    setFullMapOpen(false);
+    setActiveSubModal('none');
+    engineRef.current?.debugWarpToTarget(targetId);
+  }, []);
 
   const arrestCinematic = status.arrestCinematic;
   const isCinematicActive = arrestCinematic.active;
@@ -1206,9 +1219,11 @@ export function App() {
           onHorn={handleHorn}
         />
       )}
+      {showGameplayHud && (
+        <DebugHud status={status} onDebugWarp={handleDebugWarp} />
+      )}
       {showNormalHud && (
         <>
-      <DebugHud status={status} />
       {/* PHASE 6-ISLAND1b: しおかぜじま専用 たからセンサー＆たからずかん コンパクト HUD（水上バイク搭乗時は非表示） */}
       {status.trainTransit.activeArea === 'island' &&
         !status.islandPlay.watercraft.riding && (
@@ -2927,6 +2942,13 @@ export function App() {
           sharkAttackGauge={status.islandPlay.watercraft.sharkAttackGauge}
           sharkAttackPhase={status.islandPlay.watercraft.sharkAttackPhase}
           nearDockReturn={status.islandPlay.watercraft.nearDockReturn}
+          isAirborne={status.islandPlay.watercraft.isAirborne}
+          jumpHeightMeters={status.islandPlay.watercraft.jumpHeightMeters}
+          airBonusTier={status.islandPlay.watercraft.airBonusTier}
+          airBonusLabel={status.islandPlay.watercraft.airBonusLabel}
+          airBonusBoostGain={status.islandPlay.watercraft.airBonusBoostGain}
+          airBonusAirTimeSec={status.islandPlay.watercraft.airBonusAirTimeSec}
+          nextRingIsAerial={status.islandPlay.watercraft.nextRingIsAerial}
           onOpenMenu={handleOpenIslandWatercraftMenu}
           onReturnToPier={handleReturnIslandWatercraftToPier}
         />
@@ -2945,7 +2967,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-ISLAND2a-3
+        BUILD: PHASE 6-ISLAND2a-4
       </div>
     </div>
   );

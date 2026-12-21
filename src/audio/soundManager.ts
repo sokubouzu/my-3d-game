@@ -2096,6 +2096,7 @@ export class SoundManager {
     throttle01: number,
     isBoosting: boolean,
     driftIntensity: number,
+    isAirborne = false,
   ): void {
     if (
       !this.ctx ||
@@ -2115,8 +2116,9 @@ export class SoundManager {
     const thr = Math.max(0, Math.min(1, throttle01));
     const drift = Math.max(0, Math.min(1, driftIntensity));
 
+    const airPitchMul = isAirborne ? 1.14 : 1.0;
     const baseFreq =
-      58 + spdNorm * 138 + thr * 28 + (isBoosting ? 46 : 0);
+      (58 + spdNorm * 138 + thr * 28 + (isBoosting ? 46 : 0)) * airPitchMul;
     const engGain =
       0.045 + spdNorm * 0.095 + thr * 0.035 + (isBoosting ? 0.04 : 0);
     const engFilterFreq =
@@ -2127,12 +2129,130 @@ export class SoundManager {
     this.watercraftEngFilter?.frequency.setTargetAtTime(engFilterFreq, now, 0.07);
     this.watercraftEngGain?.gain.setTargetAtTime(engGain, now, 0.08);
 
-    const sprayGain =
-      Math.min(0.24, 0.004 + spdNorm * 0.13 + drift * 0.065 + (isBoosting ? 0.05 : 0));
+    const sprayBase = Math.min(
+      0.24,
+      0.004 + spdNorm * 0.13 + drift * 0.065 + (isBoosting ? 0.05 : 0),
+    );
+    const sprayGain = isAirborne ? sprayBase * 0.16 : sprayBase;
     const sprayFreq =
       420 + spdNorm * 820 + drift * 280 + (isBoosting ? 240 : 0);
     this.watercraftSprayFilter?.frequency.setTargetAtTime(sprayFreq, now, 0.08);
     this.watercraftSprayGain?.gain.setTargetAtTime(sprayGain, now, 0.09);
+  }
+
+  /** PHASE 6-ISLAND2a-4: 水上バイク ジャンプ離陸の風切り音＆上昇音 */
+  public playWatercraftJumpTakeoff(boosted: boolean): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(boosted ? 280 : 220, now);
+    osc.frequency.exponentialRampToValueAtTime(boosted ? 680 : 540, now + 0.24);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(boosted ? 0.13 : 0.095, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.3);
+
+    if (this.pinkNoiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.pinkNoiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(460, now);
+      bp.frequency.exponentialRampToValueAtTime(1850, now + 0.24);
+      bp.Q.setValueAtTime(1.1, now);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.0001, now);
+      ng.gain.linearRampToValueAtTime(boosted ? 0.16 : 0.11, now + 0.03);
+      ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(this.masterGain);
+      src.start(now, Math.random() * 0.3);
+      src.stop(now + 0.3);
+    }
+  }
+
+  /** PHASE 6-ISLAND2a-4: 水上バイク 着水時の迫力スプラッシュ＆船体衝撃音 */
+  public playWatercraftJumpLand(intensity: number): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const k = Math.max(0.5, Math.min(2.0, intensity));
+
+    // 船体インパクト低音
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(135, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.24);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(Math.min(0.28, 0.13 * k), now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.3);
+
+    if (this.pinkNoiseBuffer) {
+      // 主スプラッシュ（ドボーン）
+      const bodySrc = ctx.createBufferSource();
+      bodySrc.buffer = this.pinkNoiseBuffer;
+      const bodyBp = ctx.createBiquadFilter();
+      bodyBp.type = 'bandpass';
+      bodyBp.frequency.setValueAtTime(560, now);
+      bodyBp.frequency.exponentialRampToValueAtTime(240, now + 0.44);
+      bodyBp.Q.setValueAtTime(0.75, now);
+      const bodyGain = ctx.createGain();
+      bodyGain.gain.setValueAtTime(0.0001, now);
+      bodyGain.gain.linearRampToValueAtTime(Math.min(0.28, 0.14 * k), now + 0.02);
+      bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.54);
+      bodySrc.connect(bodyBp);
+      bodyBp.connect(bodyGain);
+      bodyGain.connect(this.masterGain);
+      bodySrc.start(now, Math.random() * 0.4);
+      bodySrc.stop(now + 0.56);
+
+      // 飛沫ハイミスト（バシャーン！）
+      const mistSrc = ctx.createBufferSource();
+      mistSrc.buffer = this.pinkNoiseBuffer;
+      const mistHp = ctx.createBiquadFilter();
+      mistHp.type = 'highpass';
+      mistHp.frequency.setValueAtTime(1450, now);
+      const mistGain = ctx.createGain();
+      mistGain.gain.setValueAtTime(0.0001, now);
+      mistGain.gain.linearRampToValueAtTime(Math.min(0.18, 0.08 * k), now + 0.025);
+      mistGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.46);
+      mistSrc.connect(mistHp);
+      mistHp.connect(mistGain);
+      mistGain.connect(this.masterGain);
+      mistSrc.start(now, Math.random() * 0.4);
+      mistSrc.stop(now + 0.48);
+    }
   }
 
   /** PHASE 6-ISLAND2a: 海上リング通過音（コンボに応じて明るい音階が上昇） */

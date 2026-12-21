@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import {
   formatWatercraftTimeMs,
+  type WatercraftAirBonusTier,
   type WatercraftModeId,
   type WatercraftSharkAttackPhase,
   type WatercraftSharkThreatStage,
@@ -24,13 +25,21 @@ export interface IslandWatercraftHudProps {
   sharkAttackGauge: number;
   sharkAttackPhase: WatercraftSharkAttackPhase;
   nearDockReturn: boolean;
+  isAirborne: boolean;
+  jumpHeightMeters: number;
+  airBonusTier: WatercraftAirBonusTier;
+  airBonusLabel: string;
+  airBonusBoostGain: number;
+  airBonusAirTimeSec: number;
+  nextRingIsAerial: boolean;
   onOpenMenu: () => void;
   onReturnToPier: () => void;
 }
 
 /**
- * PHASE 6-ISLAND2a / FIX-ISLAND2a-POLISH: 水上バイク乗車中の専用レーシング HUD。
- * - タイム・現在/合計リング・コンボ・速度・ターボブーストゲージ・ドリフト・サメ3段階脅威警告＆赤い脈動ビネット・桟橋帰還ボタンを表示。
+ * PHASE 6-ISLAND2a / FIX-ISLAND2a-POLISH / PHASE 6-ISLAND2a-4: 水上バイク乗車中の専用レーシング HUD。
+ * - タイム・現在/合計リング・コンボ・速度・ターボブーストゲージ・ドリフト・サメ3段階脅威警告・
+ *   空中高度＆エアタイム評価ポップアップ・空中リング誘導ヒント・桟橋帰還ボタンを表示。
  */
 export function IslandWatercraftHud({
   riding,
@@ -49,6 +58,13 @@ export function IslandWatercraftHud({
   sharkAttackGauge,
   sharkAttackPhase,
   nearDockReturn,
+  isAirborne,
+  jumpHeightMeters,
+  airBonusTier,
+  airBonusLabel,
+  airBonusBoostGain,
+  airBonusAirTimeSec,
+  nextRingIsAerial,
   onOpenMenu,
   onReturnToPier,
 }: IslandWatercraftHudProps) {
@@ -133,7 +149,7 @@ export function IslandWatercraftHud({
         </div>
       )}
 
-      {/* 動的アラート：ホオジロザメ3段階脅威警告 / ドリフト回復 / ブースト / ドック帰還ガイド */}
+      {/* 動的アラート：ホオジロザメ3段階脅威警告 / エアボーナス / 滞空高度 / 空中リング予告 / ドリフト / ブースト */}
       <div className="island-wc-hud-alerts">
         {(sharkThreatStage === 'attack' || isBreaching) && (
           <div className="island-wc-alert-pill is-shark is-critical">
@@ -163,6 +179,29 @@ export function IslandWatercraftHud({
             ⚠ ホオジロザメ ちかい！スピードを あげて にげろ！
           </div>
         )}
+        {!isBreaching && !isGameOver && airBonusTier !== 'none' && (
+          <div className={`island-wc-air-popup is-tier-${airBonusTier}`}>
+            <span className="island-wc-air-popup-label">{airBonusLabel}</span>
+            <span className="island-wc-air-popup-sub">
+              ⚡ +{airBonusBoostGain}% BOOST ({airBonusAirTimeSec.toFixed(2)}s)
+            </span>
+          </div>
+        )}
+        {!isBreaching && !isGameOver && isAirborne && jumpHeightMeters >= 0.7 && (
+          <div className="island-wc-alert-pill is-air">
+            ✈️ AIR {jumpHeightMeters.toFixed(1)}m
+          </div>
+        )}
+        {!isBreaching &&
+          !isGameOver &&
+          isChallenge &&
+          nextRingIsAerial &&
+          !isAirborne &&
+          sharkThreatStage === 'none' && (
+            <div className="island-wc-alert-pill is-aerial-ring">
+              🚀 ジャンプだいで くうちゅうリングを くぐろう！
+            </div>
+          )}
         {!isBreaching && !isGameOver && isDrifting && (
           <div className="island-wc-alert-pill is-drift">
             💨 DRIFT! ブースト かいふく中！

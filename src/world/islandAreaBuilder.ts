@@ -117,6 +117,11 @@ export interface IslandAreaHandle {
   ) => void;
   readonly triggerWatercraftRingFlash: () => void;
   readonly triggerWatercraftSplash: (intensity?: number) => void;
+  readonly triggerWatercraftLandingSplash: (
+    wx: number,
+    wz: number,
+    intensity?: number,
+  ) => void;
   readonly triggerWatercraftWaterColumn: (
     wx: number,
     wz: number,
@@ -387,6 +392,13 @@ export function createIslandAreaController(
     },
     triggerWatercraftSplash: (intensity?: number) => {
       watercraftVisuals?.triggerSplashBurst(intensity);
+    },
+    triggerWatercraftLandingSplash: (
+      wx: number,
+      wz: number,
+      intensity?: number,
+    ) => {
+      watercraftVisuals?.triggerLandingSplashBurst(wx, wz, intensity);
     },
     triggerWatercraftWaterColumn: (
       wx: number,

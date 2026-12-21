@@ -36,6 +36,30 @@ export interface WatercraftRingDef {
   readonly facingYaw: number;
   /** 通過判定半径 (m) */
   readonly radius: number;
+  /** 空中リングかどうか */
+  readonly isAerial: boolean;
+  /** 海面基準のリング中心高さ (m)。水面リングは 0 */
+  readonly heightAboveWater: number;
+}
+
+export interface WatercraftJumpRampDef {
+  readonly id: string;
+  readonly label: string;
+  readonly x: number;
+  readonly z: number;
+  /** 進入方向 yaw (rad, atan2(dx, dz)) — +Z が飛び出し先端 */
+  readonly yaw: number;
+  readonly length: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export type WatercraftAirBonusTier = 'none' | 'jump' | 'big_jump' | 'super_air';
+
+export interface WatercraftAirBonusEval {
+  readonly tier: WatercraftAirBonusTier;
+  readonly label: string;
+  readonly boostGain: number;
 }
 
 export interface WatercraftBuoyDef {
@@ -56,6 +80,7 @@ export interface WatercraftCourseDef {
   readonly startZ: number;
   readonly startYaw: number;
   readonly rings: readonly WatercraftRingDef[];
+  readonly jumpRamps: readonly WatercraftJumpRampDef[];
   readonly obstacleBuoys: readonly WatercraftBuoyDef[];
   /** S/A/B ランク基準タイム (ms)。フリーライドは 0 */
   readonly sRankMs: number;
@@ -120,6 +145,34 @@ export const WATERCRAFT_SHARK_INITIAL_ORBIT_ANGLE = 0.4;
 export const WATERCRAFT_SHARK_HIT_COOLDOWN_SEC = 2.4;
 export const WATERCRAFT_BUOY_HIT_COOLDOWN_SEC = 1.15;
 
+/** PHASE 6-ISLAND2a-4: 海上フローティングジャンプ台＆ジャンプ物理定数 */
+export const WATERCRAFT_RAMP_DEFAULT_LENGTH_M = 8.0;
+export const WATERCRAFT_RAMP_DEFAULT_WIDTH_M = 4.6;
+export const WATERCRAFT_RAMP_DEFAULT_HEIGHT_M = 1.9;
+export const WATERCRAFT_JUMP_MIN_LAUNCH_SPEED_KMH = 25.0;
+export const WATERCRAFT_JUMP_GRAVITY = 18.8;
+export const WATERCRAFT_JUMP_BOOST_GRAVITY = 13.6;
+export const WATERCRAFT_SHARK_LEAP_SAFE_HEIGHT_M = 1.8;
+export const WATERCRAFT_AIR_BONUS_JUMP_SEC = 0.65;
+export const WATERCRAFT_AIR_BONUS_BIG_SEC = 1.15;
+export const WATERCRAFT_AIR_BONUS_SUPER_SEC = 1.65;
+
+export function evaluateWatercraftAirBonus(
+  airTimeSec: number,
+  passedAerialRing: boolean,
+): WatercraftAirBonusEval {
+  if (passedAerialRing || airTimeSec >= WATERCRAFT_AIR_BONUS_SUPER_SEC) {
+    return { tier: 'super_air', label: 'SUPER AIR!!', boostGain: 35 };
+  }
+  if (airTimeSec >= WATERCRAFT_AIR_BONUS_BIG_SEC) {
+    return { tier: 'big_jump', label: 'BIG JUMP!', boostGain: 25 };
+  }
+  if (airTimeSec >= WATERCRAFT_AIR_BONUS_JUMP_SEC) {
+    return { tier: 'jump', label: 'JUMP!', boostGain: 15 };
+  }
+  return { tier: 'none', label: '', boostGain: 0 };
+}
+
 /** 桟橋＋フローティングドックの水上バイク衝突除外 AABB */
 export const WATERCRAFT_PIER_DOCK_OBSTACLE = {
   minX: ISLAND_PIER_RECT.minX - 1.4,
@@ -136,11 +189,17 @@ export const WATERCRAFT_SHIP_OBSTACLE = {
   maxZ: ISLAND_DOCKED_SHIP_POSE.z + ISLAND_DOCKED_SHIP_POSE.beam * 0.5 + 1.0,
 } as const;
 
+interface RingAerialOverride {
+  readonly heightAboveWater: number;
+  readonly radius?: number;
+}
+
 function buildRingsFromPoints(
   points: ReadonlyArray<readonly [number, number]>,
   radius: number,
   startX: number,
   startZ: number,
+  aerialOverrides?: Readonly<Record<number, RingAerialOverride>>,
 ): readonly WatercraftRingDef[] {
   const rings: WatercraftRingDef[] = [];
   for (let i = 0; i < points.length; i += 1) {
@@ -152,10 +211,79 @@ function buildRingsFromPoints(
     const dx = nextX - prevX;
     const dz = nextZ - prevZ;
     const facingYaw = Math.hypot(dx, dz) > 1e-4 ? Math.atan2(dx, dz) : 0;
-    rings.push({ index: i, x, z, facingYaw, radius });
+    const aerial = aerialOverrides ? aerialOverrides[i] : undefined;
+    rings.push({
+      index: i,
+      x,
+      z,
+      facingYaw,
+      radius: aerial?.radius ?? radius,
+      isAerial: aerial !== undefined,
+      heightAboveWater: aerial?.heightAboveWater ?? 0,
+    });
   }
   return rings;
 }
+
+function createCourseRampBeforeRing(
+  id: string,
+  label: string,
+  prevX: number,
+  prevZ: number,
+  ringX: number,
+  ringZ: number,
+  distBeforeRing = 12.5,
+): WatercraftJumpRampDef {
+  const dx = ringX - prevX;
+  const dz = ringZ - prevZ;
+  const dist = Math.hypot(dx, dz);
+  const dirX = dist > 1e-4 ? dx / dist : 0;
+  const dirZ = dist > 1e-4 ? dz / dist : 1;
+  return {
+    id,
+    label,
+    x: ringX - dirX * distBeforeRing,
+    z: ringZ - dirZ * distBeforeRing,
+    yaw: Math.atan2(dirX, dirZ),
+    length: WATERCRAFT_RAMP_DEFAULT_LENGTH_M,
+    width: WATERCRAFT_RAMP_DEFAULT_WIDTH_M,
+    height: WATERCRAFT_RAMP_DEFAULT_HEIGHT_M,
+  };
+}
+
+/** 常設フリーライド用 海上ジャンプ台 3 基（島外周の見通し良好な安全海域） */
+export const ISLAND_FREERIDE_JUMP_RAMPS: readonly WatercraftJumpRampDef[] = [
+  {
+    id: 'ramp_free_beach',
+    label: 'ビーチおき ちょくせんジャンプ',
+    x: 24.0,
+    z: 92.0,
+    yaw: Math.PI * 0.5,
+    length: WATERCRAFT_RAMP_DEFAULT_LENGTH_M,
+    width: WATERCRAFT_RAMP_DEFAULT_WIDTH_M,
+    height: WATERCRAFT_RAMP_DEFAULT_HEIGHT_M,
+  },
+  {
+    id: 'ramp_free_lighthouse',
+    label: 'とうだいおき けしきばえジャンプ',
+    x: 2.0,
+    z: -116.0,
+    yaw: -Math.PI * 0.5,
+    length: WATERCRAFT_RAMP_DEFAULT_LENGTH_M,
+    width: WATERCRAFT_RAMP_DEFAULT_WIDTH_M,
+    height: WATERCRAFT_RAMP_DEFAULT_HEIGHT_M,
+  },
+  {
+    id: 'ramp_free_cove',
+    label: 'いりえおき スリルジャンプ',
+    x: 70.0,
+    z: 24.0,
+    yaw: Math.PI,
+    length: WATERCRAFT_RAMP_DEFAULT_LENGTH_M,
+    width: WATERCRAFT_RAMP_DEFAULT_WIDTH_M,
+    height: WATERCRAFT_RAMP_DEFAULT_HEIGHT_M,
+  },
+];
 
 const EASY_START = { x: -19.0, z: 50.0, yaw: 1.16 } as const;
 const EASY_RING_POINTS: ReadonlyArray<readonly [number, number]> = [
@@ -188,6 +316,28 @@ const NORMAL_RING_POINTS: ReadonlyArray<readonly [number, number]> = [
   [-72.0, 76.0],
   [-24.0, 82.0],
 ];
+const NORMAL_AERIAL_OVERRIDES: Readonly<Record<number, RingAerialOverride>> = {
+  4: { heightAboveWater: 3.4, radius: 4.4 },
+  8: { heightAboveWater: 3.5, radius: 4.4 },
+};
+const NORMAL_JUMP_RAMPS: readonly WatercraftJumpRampDef[] = [
+  createCourseRampBeforeRing(
+    'normal_ramp_east',
+    'ひがしおき ジャンプ',
+    NORMAL_RING_POINTS[3][0],
+    NORMAL_RING_POINTS[3][1],
+    NORMAL_RING_POINTS[4][0],
+    NORMAL_RING_POINTS[4][1],
+  ),
+  createCourseRampBeforeRing(
+    'normal_ramp_north',
+    'きたおき ジャンプ',
+    NORMAL_RING_POINTS[7][0],
+    NORMAL_RING_POINTS[7][1],
+    NORMAL_RING_POINTS[8][0],
+    NORMAL_RING_POINTS[8][1],
+  ),
+];
 
 const HARD_START = { x: -19.0, z: 50.0, yaw: 1.18 } as const;
 const HARD_RING_POINTS: ReadonlyArray<readonly [number, number]> = [
@@ -208,6 +358,28 @@ const HARD_RING_POINTS: ReadonlyArray<readonly [number, number]> = [
   [-94.0, 28.0],
   [-74.0, 66.0],
   [-24.0, 80.0],
+];
+const HARD_AERIAL_OVERRIDES: Readonly<Record<number, RingAerialOverride>> = {
+  13: { heightAboveWater: 3.4, radius: 4.4 },
+  16: { heightAboveWater: 3.6, radius: 4.5 },
+};
+const HARD_JUMP_RAMPS: readonly WatercraftJumpRampDef[] = [
+  createCourseRampBeforeRing(
+    'hard_ramp_west',
+    'にしおき ジャンプ',
+    HARD_RING_POINTS[12][0],
+    HARD_RING_POINTS[12][1],
+    HARD_RING_POINTS[13][0],
+    HARD_RING_POINTS[13][1],
+  ),
+  createCourseRampBeforeRing(
+    'hard_ramp_finish',
+    'ゴールまえ ビッグジャンプ',
+    HARD_RING_POINTS[15][0],
+    HARD_RING_POINTS[15][1],
+    HARD_RING_POINTS[16][0],
+    HARD_RING_POINTS[16][1],
+  ),
 ];
 
 /** むずかしい（エキスパート・スラローム）専用：大型赤白フロート障害ブイ 14 基 */
@@ -235,12 +407,13 @@ export const WATERCRAFT_COURSES: Readonly<Record<WatercraftModeId, WatercraftCou
     subtitle: 'じかん せいげん なし！ しまの うみを じゆうに かけめぐろう',
     difficultyLabel: 'じゆう ラン',
     description:
-      'ドリフトや ターボブーストの れんしゅうにも ピッタリ！ いつでも さんばしへ もどれるよ。',
+      'ドリフト・ターボブースト・かいじょうジャンプ台の れんしゅうにも ピッタリ！ いつでも さんばしへ もどれるよ。',
     isChallenge: false,
     startX: -19.0,
     startZ: 49.5,
     startYaw: 1.15,
     rings: [],
+    jumpRamps: [],
     obstacleBuoys: [],
     sRankMs: 0,
     aRankMs: 0,
@@ -260,6 +433,7 @@ export const WATERCRAFT_COURSES: Readonly<Record<WatercraftModeId, WatercraftCou
     startZ: EASY_START.z,
     startYaw: EASY_START.yaw,
     rings: buildRingsFromPoints(EASY_RING_POINTS, 5.4, EASY_START.x, EASY_START.z),
+    jumpRamps: [],
     obstacleBuoys: [],
     // 総距離 ~345m: ドリフト＋ブースト活用で S=21.0s, A=27.0s, B=35.0s
     sRankMs: 21000,
@@ -271,15 +445,22 @@ export const WATERCRAFT_COURSES: Readonly<Record<WatercraftModeId, WatercraftCou
   normal: {
     id: 'normal',
     title: 'ふつう（しま 1しゅう）',
-    subtitle: 'ビーチ・いりえ・とうだい下を めぐる ほんかく 15リング',
+    subtitle: 'ジャンプだい 2き ＆ くうちゅうリングを めぐる 15リング',
     difficultyLabel: '★★☆ ふつう',
     description:
-      'しおかぜじまを ぐるっと 1しゅう！ かいぞくのいりえ おきの サメにも きをつけて！',
+      'しおかぜじまを ぐるっと 1しゅう！ ジャンプだいで くうちゅうリングを とびこえよう！',
     isChallenge: true,
     startX: NORMAL_START.x,
     startZ: NORMAL_START.z,
     startYaw: NORMAL_START.yaw,
-    rings: buildRingsFromPoints(NORMAL_RING_POINTS, 5.0, NORMAL_START.x, NORMAL_START.z),
+    rings: buildRingsFromPoints(
+      NORMAL_RING_POINTS,
+      5.0,
+      NORMAL_START.x,
+      NORMAL_START.z,
+      NORMAL_AERIAL_OVERRIDES,
+    ),
+    jumpRamps: NORMAL_JUMP_RAMPS,
     obstacleBuoys: [],
     // 総距離 ~615m: S=34.0s, A=42.0s, B=52.0s
     sRankMs: 34000,
@@ -291,15 +472,22 @@ export const WATERCRAFT_COURSES: Readonly<Record<WatercraftModeId, WatercraftCou
   hard: {
     id: 'hard',
     title: 'むずかしい（エキスパート・スラローム）',
-    subtitle: 'いわば＆あかしろ しょうがいブイを ぬける 17リング',
+    subtitle: 'ブイ＆ジャンプだい 2き ＆ ゴールビッグジャンプ 17リング',
     difficultyLabel: '★★★ むずかしい',
     description:
-      '14この しょうがいブイを ドリフトで かわして れんぞくコンボ！ ぶつかると げんそく＆コンボリセット！',
+      '14この しょうがいブイを かわして ジャンプだいで くうちゅうリングへ！',
     isChallenge: true,
     startX: HARD_START.x,
     startZ: HARD_START.z,
     startYaw: HARD_START.yaw,
-    rings: buildRingsFromPoints(HARD_RING_POINTS, 4.6, HARD_START.x, HARD_START.z),
+    rings: buildRingsFromPoints(
+      HARD_RING_POINTS,
+      4.6,
+      HARD_START.x,
+      HARD_START.z,
+      HARD_AERIAL_OVERRIDES,
+    ),
+    jumpRamps: HARD_JUMP_RAMPS,
     obstacleBuoys: HARD_OBSTACLE_BUOYS,
     // 総距離 ~616m + 狭路スラローム旋回: S=36.0s, A=45.0s, B=56.0s
     sRankMs: 36000,
@@ -309,6 +497,19 @@ export const WATERCRAFT_COURSES: Readonly<Record<WatercraftModeId, WatercraftCou
     firstSBonusYen: 1200,
   },
 };
+
+const ACTIVE_RAMPS_BY_MODE: Readonly<Record<WatercraftModeId, readonly WatercraftJumpRampDef[]>> = {
+  free_ride: ISLAND_FREERIDE_JUMP_RAMPS,
+  easy: ISLAND_FREERIDE_JUMP_RAMPS,
+  normal: [...ISLAND_FREERIDE_JUMP_RAMPS, ...NORMAL_JUMP_RAMPS],
+  hard: [...ISLAND_FREERIDE_JUMP_RAMPS, ...HARD_JUMP_RAMPS],
+};
+
+export function getActiveWatercraftJumpRamps(
+  mode: WatercraftModeId,
+): readonly WatercraftJumpRampDef[] {
+  return ACTIVE_RAMPS_BY_MODE[mode];
+}
 
 export const WATERCRAFT_MODE_ORDER: readonly WatercraftModeId[] = [
   'free_ride',
@@ -844,6 +1045,23 @@ export interface WatercraftSimState {
   boundaryToastCooldownSec: number;
   cameraShakeSec: number;
   nearDockReturn: boolean;
+  /** PHASE 6-ISLAND2a-4: 海上ジャンプ台・滞空・着水スプリング・エアタイムボーナス状態 */
+  jumpY: number;
+  jumpVy: number;
+  isOnRamp: boolean;
+  isAirborne: boolean;
+  activeRampId: string | null;
+  airTimeSec: number;
+  maxJumpHeight: number;
+  boostedLaunch: boolean;
+  passedAerialRingInAir: boolean;
+  landingDip: number;
+  landingDipVel: number;
+  lastAirBonusTier: WatercraftAirBonusTier;
+  lastAirBonusLabel: string;
+  lastAirBonusBoostGain: number;
+  lastAirBonusAirTimeSec: number;
+  airBonusPopupTimerSec: number;
 }
 
 export interface WatercraftStepEvents {
@@ -859,6 +1077,34 @@ export interface WatercraftStepEvents {
   boundaryHit: boolean;
   outerBoundaryHit: boolean;
   boostStarted: boolean;
+  jumpTakeoff: boolean;
+  jumpTakeoffBoosted: boolean;
+  jumpLanded: boolean;
+  jumpLandImpactIntensity: number;
+  airBonusTier: WatercraftAirBonusTier;
+  airBonusLabel: string;
+  airBonusBoostGain: number;
+  aerialRingPassed: boolean;
+  rampSideHit: boolean;
+}
+
+export function resetWatercraftJumpState(state: WatercraftSimState): void {
+  state.jumpY = 0;
+  state.jumpVy = 0;
+  state.isOnRamp = false;
+  state.isAirborne = false;
+  state.activeRampId = null;
+  state.airTimeSec = 0;
+  state.maxJumpHeight = 0;
+  state.boostedLaunch = false;
+  state.passedAerialRingInAir = false;
+  state.landingDip = 0;
+  state.landingDipVel = 0;
+  state.lastAirBonusTier = 'none';
+  state.lastAirBonusLabel = '';
+  state.lastAirBonusBoostGain = 0;
+  state.lastAirBonusAirTimeSec = 0;
+  state.airBonusPopupTimerSec = 0;
 }
 
 export function createWatercraftSimState(): WatercraftSimState {
@@ -902,6 +1148,22 @@ export function createWatercraftSimState(): WatercraftSimState {
     boundaryToastCooldownSec: 0,
     cameraShakeSec: 0,
     nearDockReturn: false,
+    jumpY: 0,
+    jumpVy: 0,
+    isOnRamp: false,
+    isAirborne: false,
+    activeRampId: null,
+    airTimeSec: 0,
+    maxJumpHeight: 0,
+    boostedLaunch: false,
+    passedAerialRingInAir: false,
+    landingDip: 0,
+    landingDipVel: 0,
+    lastAirBonusTier: 'none',
+    lastAirBonusLabel: '',
+    lastAirBonusBoostGain: 0,
+    lastAirBonusAirTimeSec: 0,
+    airBonusPopupTimerSec: 0,
   };
 }
 
@@ -949,6 +1211,7 @@ export function resetWatercraftForMode(
   state.boundaryToastCooldownSec = 0;
   state.cameraShakeSec = 0;
   state.nearDockReturn = false;
+  resetWatercraftJumpState(state);
 }
 
 function normalizeAngle(rad: number): number {
@@ -1024,6 +1287,15 @@ export function stepWatercraftSimulation(
   eventsOut.boundaryHit = false;
   eventsOut.outerBoundaryHit = false;
   eventsOut.boostStarted = false;
+  eventsOut.jumpTakeoff = false;
+  eventsOut.jumpTakeoffBoosted = false;
+  eventsOut.jumpLanded = false;
+  eventsOut.jumpLandImpactIntensity = 0;
+  eventsOut.airBonusTier = 'none';
+  eventsOut.airBonusLabel = '';
+  eventsOut.airBonusBoostGain = 0;
+  eventsOut.aerialRingPassed = false;
+  eventsOut.rampSideHit = false;
 
   if (!state.active) return eventsOut;
 
@@ -1050,9 +1322,19 @@ export function stepWatercraftSimulation(
   if (state.sharkEscapeCooldownSec > 0) {
     state.sharkEscapeCooldownSec = Math.max(0, state.sharkEscapeCooldownSec - safeDt);
   }
+  if (state.airBonusPopupTimerSec > 0) {
+    state.airBonusPopupTimerSec = Math.max(0, state.airBonusPopupTimerSec - safeDt);
+    if (state.airBonusPopupTimerSec <= 0) {
+      state.lastAirBonusTier = 'none';
+      state.lastAirBonusLabel = '';
+      state.lastAirBonusBoostGain = 0;
+      state.lastAirBonusAirTimeSec = 0;
+    }
+  }
 
-  // サメ飛びかかり演出中・ゲームオーバー中は操作ロック＆チャレンジタイマー即停止
+  // サメ飛びかかり演出中・ゲームオーバー中は操作ロック＆ジャンプ状態完全リセット＆タイマー即停止
   if (state.sharkAttackPhase !== 'none') {
+    resetWatercraftJumpState(state);
     state.throttle = 0;
     state.isBoosting = false;
     state.isDrifting = false;
@@ -1114,9 +1396,11 @@ export function stepWatercraftSimulation(
   let vFwd = state.vx * fwdX + state.vz * fwdZ;
   let vLat = state.vx * leftX + state.vz * leftZ;
 
-  // 3) ドリフト判定（高速旋回またはドリフト補助押下時）
+  // 3) ドリフト判定（空中・ランプ上は無効）
   const wantsDrift =
     !state.finished &&
+    !state.isAirborne &&
+    !state.isOnRamp &&
     Math.abs(steer) > 0.45 &&
     vFwd > 9.0 &&
     (Math.abs(steer) > 0.65 || input.driftAssist || brake > 0.25);
@@ -1129,16 +1413,18 @@ export function stepWatercraftSimulation(
     state.boostGauge = Math.min(100, state.boostGauge + 19.0 * state.driftIntensity * safeDt);
   }
 
-  // 4) ステアリング＆ヨー角速度（低速でもジェット推進で軽快に曲がり、ドリフト中は切れ味UP）
+  // 4) ステアリング＆ヨー角速度（空中は控えめな姿勢調整）
   const speedSteerFactor = 0.42 + 0.58 * Math.min(1, Math.abs(vFwd) / 8.5);
   const reverseSign = vFwd < -0.6 ? -1 : 1;
-  const maxTurnRate = (2.15 + state.driftIntensity * 0.68) * speedSteerFactor;
+  const maxTurnRate = state.isAirborne
+    ? 0.8
+    : (2.15 + state.driftIntensity * 0.68) * speedSteerFactor;
   const targetYawRate = -steer * maxTurnRate * reverseSign;
-  const yawResponsiveness = state.isDrifting ? 6.5 : 8.5;
+  const yawResponsiveness = state.isAirborne ? 4.5 : state.isDrifting ? 6.5 : 8.5;
   state.yawRate += (targetYawRate - state.yawRate) * Math.min(1, safeDt * yawResponsiveness);
   state.yaw = normalizeAngle(state.yaw + state.yawRate * safeDt);
 
-  // 5) 推進・ブレーキ・水上慣性ドラッグ・横滑りグリップ
+  // 5) 推進・ブレーキ・水上/空中ドラッグ・横滑りグリップ
   const effectiveThrottle = state.finished ? 0 : state.isBoosting ? Math.max(throttle, 0.95) : throttle;
   const maxFwdSpeed = state.isBoosting ? 33.5 : 24.5;
   const thrustAccel = state.isBoosting ? 34.0 : 22.0;
@@ -1146,10 +1432,16 @@ export function stepWatercraftSimulation(
   if (effectiveThrottle > 0.01) {
     const headroom = Math.max(0, 1 - Math.max(0, vFwd) / maxFwdSpeed);
     const minFactor = state.isBoosting ? 0.38 : 0.35;
-    vFwd += effectiveThrottle * thrustAccel * (minFactor + (1 - minFactor) * headroom) * safeDt;
+    const airThrustScale = state.isAirborne ? 0.1 : 1.0;
+    vFwd +=
+      effectiveThrottle *
+      thrustAccel *
+      airThrustScale *
+      (minFactor + (1 - minFactor) * headroom) *
+      safeDt;
   }
 
-  if (brake > 0.01 && !state.finished) {
+  if (brake > 0.01 && !state.finished && !state.isAirborne) {
     if (vFwd > 0.5) {
       vFwd = Math.max(0, vFwd - brake * 21.0 * safeDt);
     } else {
@@ -1157,18 +1449,21 @@ export function stepWatercraftSimulation(
     }
   }
 
-  // 水面ドラッグ（2次抵抗＋線形抵抗で自然な水上グライド感と適正最高速を両立）
-  const linDrag = effectiveThrottle > 0.05 ? 0.14 : 0.56;
-  const quadDrag = 0.0075;
+  // 水面／空中ドラッグ（空中では抵抗を減らし勢いよく放物線飛行）
+  const linDrag = state.isAirborne ? 0.045 : effectiveThrottle > 0.05 ? 0.14 : 0.56;
+  const quadDrag = state.isAirborne ? 0.0012 : 0.0075;
   const dragDecel = (linDrag * vFwd + quadDrag * vFwd * Math.abs(vFwd)) * safeDt;
   vFwd -= dragDecel;
-  if (vFwd > maxFwdSpeed * 1.06) {
+  if (!state.isAirborne && vFwd > maxFwdSpeed * 1.06) {
     vFwd += (maxFwdSpeed - vFwd) * Math.min(1, safeDt * 3.5);
   }
 
-  // ドリフト時は横グリップを緩めてリアを気持ちよくスライド
-  const latGrip = 4.2 - state.driftIntensity * 2.55;
-  // 旋回時にわずかな遠心スライドを誘発してドリフトのキレを出す
+  // ドリフト時は横グリップを緩め、空中はほぼ慣性維持、ランプ上は安定直進
+  const latGrip = state.isAirborne
+    ? 0.35
+    : state.isOnRamp
+      ? 6.2
+      : 4.2 - state.driftIntensity * 2.55;
   if (state.isDrifting) {
     vLat += steer * Math.max(0, vFwd) * 0.16 * state.driftIntensity * safeDt;
   }
@@ -1185,6 +1480,222 @@ export function stepWatercraftSimulation(
 
   state.x += state.vx * safeDt;
   state.z += state.vz * safeDt;
+
+  // 5.5) 海上フローティングジャンプ台：進入・スロープ上昇・離陸・側面/背面安全押し戻し
+  const activeRamps = getActiveWatercraftJumpRamps(state.mode);
+  let activeRampPitchTarget = 0;
+  let onRampMatched = false;
+
+  for (let i = 0; i < activeRamps.length; i += 1) {
+    const ramp = activeRamps[i];
+    if (state.isAirborne && state.jumpY > ramp.height + 0.4) {
+      continue;
+    }
+    const rfx = Math.sin(ramp.yaw);
+    const rfz = Math.cos(ramp.yaw);
+    const rlx = Math.cos(ramp.yaw);
+    const rlz = -Math.sin(ramp.yaw);
+    const dx = state.x - ramp.x;
+    const dz = state.z - ramp.z;
+    const localX = dx * rlx + dz * rlz;
+    const localZ = dx * rfx + dz * rfz;
+    const halfW = ramp.width * 0.5;
+    const halfL = ramp.length * 0.5;
+
+    if (state.isOnRamp && state.activeRampId === ramp.id) {
+      onRampMatched = true;
+      if (localZ >= halfL) {
+        // 先端から離陸！進入速度＆ブースト状態に応じた放物線初速を算出
+        const vAlong = state.vx * rfx + state.vz * rfz;
+        state.isOnRamp = false;
+        state.activeRampId = null;
+        if (vAlong > 3.0) {
+          const minLaunchMs = WATERCRAFT_JUMP_MIN_LAUNCH_SPEED_KMH / 3.6;
+          state.isAirborne = true;
+          state.jumpY = ramp.height;
+          state.airTimeSec = 0;
+          state.maxJumpHeight = ramp.height;
+          state.passedAerialRingInAir = false;
+          if (vAlong < minLaunchMs) {
+            state.jumpVy = Math.max(1.8, vAlong * 0.42);
+            state.boostedLaunch = false;
+          } else if (state.isBoosting) {
+            const boostExcess = Math.min(1, Math.max(0, (vAlong - 24.0) / 9.5));
+            state.jumpVy = 8.4 + boostExcess * 1.9;
+            state.boostedLaunch = true;
+            state.vx += rfx * 1.2;
+            state.vz += rfz * 1.2;
+          } else {
+            const launchNorm = Math.min(
+              1,
+              Math.max(0, (vAlong - minLaunchMs) / (24.5 - minLaunchMs)),
+            );
+            state.jumpVy = 4.2 + launchNorm * 3.7;
+            state.boostedLaunch = false;
+            state.vx += rfx * 0.6;
+            state.vz += rfz * 0.6;
+          }
+          eventsOut.jumpTakeoff = true;
+          eventsOut.jumpTakeoffBoosted = state.boostedLaunch;
+        } else {
+          // ごく低速での先端落下
+          state.isAirborne = true;
+          state.jumpY = ramp.height;
+          state.jumpVy = 0.8;
+          state.boostedLaunch = false;
+          state.airTimeSec = 0;
+          state.maxJumpHeight = ramp.height;
+          state.passedAerialRingInAir = false;
+        }
+      } else if (Math.abs(localX) > halfW + 0.35) {
+        // 横方向へ外れた場合は自然落下
+        state.isOnRamp = false;
+        state.activeRampId = null;
+        state.isAirborne = true;
+        state.jumpVy = 0;
+        state.boostedLaunch = false;
+        state.airTimeSec = 0;
+        state.maxJumpHeight = state.jumpY;
+        state.passedAerialRingInAir = false;
+      } else if (localZ < -halfL) {
+        // 進入側へ引き返した場合
+        state.isOnRamp = false;
+        state.activeRampId = null;
+        state.jumpY = 0;
+        state.jumpVy = 0;
+      } else {
+        // スロープ傾斜に沿って滑らかに上昇
+        const t = Math.max(0, Math.min(1, (localZ + halfL) / ramp.length));
+        state.jumpY = Math.max(0, -0.05 + t * (ramp.height + 0.05));
+        state.jumpVy = 0;
+        activeRampPitchTarget = -Math.atan2(ramp.height + 0.05, ramp.length) - 0.04;
+      }
+      break;
+    }
+
+    if (!state.isAirborne && !state.isOnRamp) {
+      const exW = halfW + WATERCRAFT_HULL_RADIUS_M;
+      const exL = halfL + WATERCRAFT_HULL_RADIUS_M;
+      if (Math.abs(localX) <= exW && Math.abs(localZ) <= exL) {
+        const headingDot = newFwdX * rfx + newFwdZ * rfz;
+        const speedAlong = state.vx * rfx + state.vz * rfz;
+        const isFrontEntry =
+          localZ <= -halfL + 2.4 &&
+          Math.abs(localX) <= halfW - 0.12 &&
+          headingDot > 0.42 &&
+          speedAlong > 0.8;
+        if (isFrontEntry) {
+          state.isOnRamp = true;
+          state.activeRampId = ramp.id;
+          onRampMatched = true;
+          const t = Math.max(0, Math.min(1, (localZ + halfL) / ramp.length));
+          state.jumpY = Math.max(0, -0.05 + t * (ramp.height + 0.05));
+          state.jumpVy = 0;
+          activeRampPitchTarget = -Math.atan2(ramp.height + 0.05, ramp.length) - 0.04;
+          break;
+        }
+        // 側面・背面衝突：乗り上げさせず安全に外側へ押し戻す
+        const dLeft = Math.abs(localX - exW);
+        const dRight = Math.abs(localX + exW);
+        const dRear = Math.abs(localZ - exL);
+        let pushLocalX = localX;
+        let pushLocalZ = localZ;
+        let normalLocalX = 0;
+        let normalLocalZ = 0;
+        if (dRear <= dLeft && dRear <= dRight) {
+          pushLocalZ = exL + 0.06;
+          normalLocalZ = 1;
+        } else if (dLeft <= dRight) {
+          pushLocalX = exW + 0.06;
+          normalLocalX = 1;
+        } else {
+          pushLocalX = -exW - 0.06;
+          normalLocalX = -1;
+        }
+        state.x = ramp.x + rlx * pushLocalX + rfx * pushLocalZ;
+        state.z = ramp.z + rlz * pushLocalX + rfz * pushLocalZ;
+        const nwx = rlx * normalLocalX + rfx * normalLocalZ;
+        const nwz = rlz * normalLocalX + rfz * normalLocalZ;
+        state.vx = state.vx * 0.58 + nwx * 3.8;
+        state.vz = state.vz * 0.58 + nwz * 3.8;
+        state.cameraShakeSec = Math.max(state.cameraShakeSec, 0.16);
+        eventsOut.rampSideHit = true;
+      }
+    }
+  }
+  if (state.isOnRamp && !onRampMatched) {
+    state.isOnRamp = false;
+    state.activeRampId = null;
+    state.jumpY = 0;
+    state.jumpVy = 0;
+  }
+
+  // 5.6) 滞空放物線積分＆着水スプリング＆エアタイムボーナス判定
+  if (state.isAirborne) {
+    const gravity = state.boostedLaunch
+      ? WATERCRAFT_JUMP_BOOST_GRAVITY
+      : WATERCRAFT_JUMP_GRAVITY;
+    state.airTimeSec += safeDt;
+    state.jumpVy -= gravity * safeDt;
+    state.jumpY += state.jumpVy * safeDt;
+    if (state.jumpY > state.maxJumpHeight) {
+      state.maxJumpHeight = state.jumpY;
+    }
+    if (state.jumpY <= 0) {
+      const impactVy = Math.abs(state.jumpVy);
+      const finalAirTime = state.airTimeSec;
+      const passedAerial = state.passedAerialRingInAir;
+      const impactIntensity = Math.max(
+        0.65,
+        Math.min(2.0, 0.55 + impactVy / 9.5 + (passedAerial ? 0.35 : 0)),
+      );
+      state.landingDipVel = -Math.min(4.6, 1.4 + impactVy * 0.24);
+      // 着水時は気持ちよく加速を続けられるよう速度を 96% 維持
+      state.vx *= 0.96;
+      state.vz *= 0.96;
+      state.cameraShakeSec = Math.max(
+        state.cameraShakeSec,
+        Math.min(0.42, 0.14 + impactIntensity * 0.14),
+      );
+
+      const bonus = evaluateWatercraftAirBonus(finalAirTime, passedAerial);
+      if (bonus.tier !== 'none') {
+        state.boostGauge = Math.min(100, state.boostGauge + bonus.boostGain);
+        state.lastAirBonusTier = bonus.tier;
+        state.lastAirBonusLabel = bonus.label;
+        state.lastAirBonusBoostGain = bonus.boostGain;
+        state.lastAirBonusAirTimeSec = finalAirTime;
+        state.airBonusPopupTimerSec = 2.2;
+        eventsOut.airBonusTier = bonus.tier;
+        eventsOut.airBonusLabel = bonus.label;
+        eventsOut.airBonusBoostGain = bonus.boostGain;
+      }
+
+      eventsOut.jumpLanded = true;
+      eventsOut.jumpLandImpactIntensity = impactIntensity;
+      state.jumpY = 0;
+      state.jumpVy = 0;
+      state.isAirborne = false;
+      state.boostedLaunch = false;
+      state.airTimeSec = 0;
+      state.maxJumpHeight = 0;
+      state.passedAerialRingInAir = false;
+    }
+  }
+
+  // 着水スプリング沈み込み減衰更新
+  if (Math.abs(state.landingDip) > 1e-4 || Math.abs(state.landingDipVel) > 1e-4) {
+    const springAccel = -58.0 * state.landingDip - 9.5 * state.landingDipVel;
+    state.landingDipVel += springAccel * safeDt;
+    state.landingDip = Math.max(
+      -0.62,
+      Math.min(0.24, state.landingDip + state.landingDipVel * safeDt),
+    );
+    if (Math.abs(state.landingDip) < 0.002 && Math.abs(state.landingDipVel) < 0.01) {
+      state.landingDip = 0;
+      state.landingDipVel = 0;
+    }
+  }
 
   // 6) 境界衝突＆押し戻し（浅瀬/海岸線・桟橋/ドック・海賊船・外周ブイ境界）
   const shoreSigned = getIslandShoreSignedDist(state.x, state.z);
@@ -1248,8 +1759,8 @@ export function stepWatercraftSimulation(
     eventsOut.outerBoundaryHit = true;
   }
 
-  // 7) むずかしいコース障害ブイ衝突（大減速＆弾き＆コンボリセット）
-  if (course.obstacleBuoys.length > 0 && !state.finished) {
+  // 7) むずかしいコース障害ブイ衝突（大減速＆弾き＆コンボリセット、十分高空なら飛び越え可）
+  if (course.obstacleBuoys.length > 0 && !state.finished && state.jumpY < 2.2) {
     for (let i = 0; i < course.obstacleBuoys.length; i += 1) {
       const b = course.obstacleBuoys[i];
       const dx = state.x - b.x;
@@ -1274,15 +1785,30 @@ export function stepWatercraftSimulation(
     }
   }
 
-  // 8) ホオジロザメ 3段階脅威（警戒 28m → 危険 16m 低速滞在飛びかかり / 直撃 4.2m → 振り切り回避 22m 外）
+  // 8) ホオジロザメ 3段階脅威（jumpY > 1.8m の大ジャンプ中は直撃・滞在攻撃を完全回避して飛び越え可能！）
   if (sharkPos && !state.finished && state.sharkGraceSec <= 0) {
     const sdx = state.x - sharkPos.x;
     const sdz = state.z - sharkPos.z;
     const sDist = Math.hypot(sdx, sdz);
     const totalSpeedKmhNow = Math.hypot(state.vx, state.vz) * 3.6;
+    const leapingOverShark = state.jumpY > WATERCRAFT_SHARK_LEAP_SAFE_HEIGHT_M;
     state.sharkDistanceMeters = sDist;
 
-    if (sDist <= WATERCRAFT_SHARK_DIRECT_HIT_DIST_M) {
+    if (leapingOverShark) {
+      state.sharkAttackGauge = Math.max(0, state.sharkAttackGauge - safeDt * 0.85);
+      if (sDist <= WATERCRAFT_SHARK_WARN_DIST_M) {
+        state.sharkThreatStage = 'warn';
+        const warnNorm = Math.max(
+          0,
+          (WATERCRAFT_SHARK_WARN_DIST_M - sDist) /
+            (WATERCRAFT_SHARK_WARN_DIST_M - WATERCRAFT_SHARK_DANGER_DIST_M),
+        );
+        state.sharkWarningLevel = Math.max(0.08, Math.min(0.45, warnNorm * 0.45));
+      } else {
+        state.sharkThreatStage = 'none';
+        state.sharkWarningLevel = 0;
+      }
+    } else if (sDist <= WATERCRAFT_SHARK_DIRECT_HIT_DIST_M) {
       state.sharkThreatStage = 'attack';
       state.sharkWarningLevel = 1;
       state.sharkAttackGauge = 1;
@@ -1292,6 +1818,7 @@ export function stepWatercraftSimulation(
       state.sharkDangerEntered = false;
       state.combo = 0;
       state.isBoosting = false;
+      resetWatercraftJumpState(state);
       state.cameraShakeSec = Math.max(state.cameraShakeSec, 0.85);
       eventsOut.sharkHit = true;
       eventsOut.sharkBreachStarted = true;
@@ -1319,6 +1846,7 @@ export function stepWatercraftSimulation(
           state.sharkDangerEntered = false;
           state.combo = 0;
           state.isBoosting = false;
+          resetWatercraftJumpState(state);
           state.cameraShakeSec = Math.max(state.cameraShakeSec, 0.85);
           eventsOut.sharkHit = true;
           eventsOut.sharkBreachStarted = true;
@@ -1374,7 +1902,7 @@ export function stepWatercraftSimulation(
     state.sharkDistanceMeters = 999;
   }
 
-  // 9) 波高サンプリング＆船体バンク（ロール）＆加速ピッチ（船首上げ＋波うねり）
+  // 9) 波高サンプリング＆船体バンク（ロール）＆加速/ランプ/空中ピッチ
   const waveCenter = sampleIslandOceanWaveOffset(state.x, state.z, oceanTimeSec);
   const waveBow = sampleIslandOceanWaveOffset(
     state.x + newFwdX * 1.55,
@@ -1393,23 +1921,41 @@ export function stepWatercraftSimulation(
   state.forwardSpeed = currentFwd;
   state.speedKmh = Math.round(totalSpeed * 3.6);
 
-  // 速度が上がるとプレーニングして船体がわずかに浮き上がり、波に乗る
+  // 速度が上がるとプレーニングして船体がわずかに浮き上がり、ジャンプ高度と着水沈み込みを合成
   const planingLift = Math.min(0.14, Math.max(0, currentFwd) * 0.005);
-  state.y = ISLAND_WATER_Y + waveCenter - 0.14 + planingLift;
+  state.y =
+    ISLAND_WATER_Y +
+    waveCenter -
+    0.14 +
+    planingLift +
+    state.jumpY +
+    state.landingDip;
 
-  const accelBowLift =
-    -(effectiveThrottle * 0.095 + (state.isBoosting ? 0.075 : 0)) *
-    Math.min(1, Math.max(0.2, Math.abs(currentFwd) / 14.0));
-  const brakeNoseDip = brake * 0.055 * Math.min(1, Math.max(0, currentFwd) / 12.0);
-  const targetPitch = Math.max(
-    -0.24,
-    Math.min(0.16, waveSlopePitch + accelBowLift + brakeNoseDip),
-  );
-  state.pitchRad += (targetPitch - state.pitchRad) * Math.min(1, safeDt * 7.5);
+  let targetPitch: number;
+  if (state.isOnRamp) {
+    targetPitch = activeRampPitchTarget;
+  } else if (state.isAirborne) {
+    // 離陸上向き → 頂点水平 → 降下わずかに前下がり
+    targetPitch = Math.max(-0.36, Math.min(0.24, -state.jumpVy * 0.034));
+  } else {
+    const accelBowLift =
+      -(effectiveThrottle * 0.095 + (state.isBoosting ? 0.075 : 0)) *
+      Math.min(1, Math.max(0.2, Math.abs(currentFwd) / 14.0));
+    const brakeNoseDip = brake * 0.055 * Math.min(1, Math.max(0, currentFwd) / 12.0);
+    targetPitch = Math.max(
+      -0.24,
+      Math.min(0.18, waveSlopePitch + accelBowLift + brakeNoseDip + state.landingDip * 0.22),
+    );
+  }
+  state.pitchRad += (targetPitch - state.pitchRad) * Math.min(1, safeDt * 8.5);
 
-  // 右旋回 (steer > 0) で右傾き (rollRad > 0)、ドリフト中は深めの爽快バンク
+  // 右旋回 (steer > 0) で右傾き (rollRad > 0)、空中は控えめな姿勢ロール
   const bankScale = Math.min(1, totalSpeed / 11.0);
-  const targetRoll = steer * (0.28 + state.driftIntensity * 0.18) * bankScale;
+  const targetRoll = state.isAirborne
+    ? steer * 0.24
+    : state.isOnRamp
+      ? steer * 0.08
+      : steer * (0.28 + state.driftIntensity * 0.18) * bankScale;
   state.rollRad += (targetRoll - state.rollRad) * Math.min(1, safeDt * 8.5);
 
   // 10) ドック帰還近接判定
@@ -1419,13 +1965,18 @@ export function stepWatercraftSimulation(
   );
   state.nearDockReturn = dockDist <= ISLAND_WATERCRAFT_DOCK_SPEC.dockReturnRange;
 
-  // 11) 海上リングチャレンジ進行＆リング通過判定
+  // 11) 海上リングチャレンジ進行＆リング通過判定（空中リングは高度条件あり）
   if (course.isChallenge && !state.finished) {
     state.elapsedMs += safeDt * 1000;
     const targetRing = course.rings[state.currentRingIndex];
     if (targetRing) {
       const rDist = Math.hypot(state.x - targetRing.x, state.z - targetRing.z);
-      if (rDist <= targetRing.radius + 0.85) {
+      const passed = targetRing.isAerial
+        ? rDist <= targetRing.radius + 1.2 &&
+          state.jumpY >= 1.35 &&
+          Math.abs(state.jumpY + 0.55 - targetRing.heightAboveWater) <= 3.15
+        : rDist <= targetRing.radius + 0.85;
+      if (passed) {
         state.currentRingIndex += 1;
         state.combo += 1;
         if (state.combo > state.maxCombo) {
@@ -1435,6 +1986,10 @@ export function stepWatercraftSimulation(
         state.boostGauge = Math.min(100, state.boostGauge + 22.0);
         eventsOut.ringPassed = true;
         eventsOut.ringCombo = state.combo;
+        if (targetRing.isAerial) {
+          state.passedAerialRingInAir = true;
+          eventsOut.aerialRingPassed = true;
+        }
 
         if (state.currentRingIndex >= course.rings.length) {
           state.finished = true;
