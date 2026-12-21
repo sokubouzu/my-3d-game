@@ -27,6 +27,7 @@ export interface IslandWatercraftVisualsHandle {
     dt: number,
     oceanTimeSec: number,
     sim: WatercraftSimState,
+    cameraQuat?: THREE.Quaternion,
   ) => void;
   readonly triggerRingPassFlash: () => void;
   readonly triggerSplashBurst: (intensity?: number) => void;
@@ -43,6 +44,13 @@ const _box = new THREE.Box3();
 const _size = new THREE.Vector3();
 const _center = new THREE.Vector3();
 const _dummy = new THREE.Object3D();
+const _zAxis = new THREE.Vector3(0, 0, 1);
+const _upAxis = new THREE.Vector3(0, 1, 0);
+const _spinQuat = new THREE.Quaternion();
+const _billboardBaseQuat = new THREE.Quaternion();
+const _fallbackCamPos = new THREE.Vector3();
+const _fallbackTarget = new THREE.Vector3();
+const _fallbackLookMat = new THREE.Matrix4();
 
 function resolvePublicAssetUrl(relativePath: string): string {
   const base =
@@ -157,32 +165,32 @@ function createWatercraftVWakeTexture(): THREE.CanvasTexture {
     };
 
     const drawArm = (side: -1 | 1) => {
-      for (let s = 0; s < 58; s += 1) {
-        const t = s / 57;
-        const y = h * (0.04 + t * 0.91) + (nextRand() - 0.5) * 4.5;
+      for (let s = 0; s < 60; s += 1) {
+        const t = s / 59;
+        const y = h * (0.03 + t * 0.92) + (nextRand() - 0.5) * 4.5;
         const jitterX = (nextRand() - 0.5) * (2.5 + t * 9.0);
-        const cx = w * 0.5 + side * (5 + t * 51) + jitterX;
-        const rad = 2.6 + t * 11.5 * (0.62 + nextRand() * 0.58);
-        const fadeIn = t < 0.08 ? t / 0.08 : 1;
-        const brokenRibbon = 0.55 + 0.45 * Math.sin(t * 24.0 + side * 1.1);
-        const alpha = (1 - t * 0.9) * 0.56 * fadeIn * brokenRibbon;
-        const g = ctx.createRadialGradient(cx, y, 0.4, cx, y, rad);
+        const cx = w * 0.5 + side * (5 + t * 50) + jitterX;
+        const rad = 3.6 + t * 13.5 * (0.72 + nextRand() * 0.46);
+        const fadeIn = t < 0.06 ? t / 0.06 : 1;
+        const brokenRibbon = 0.72 + 0.28 * Math.sin(t * 22.0 + side * 1.1);
+        const alpha = (1 - t * 0.84) * 0.86 * fadeIn * brokenRibbon;
+        const g = ctx.createRadialGradient(cx, y, 0.5, cx, y, rad);
         g.addColorStop(0.0, `rgba(255, 255, 255, ${alpha.toFixed(3)})`);
-        g.addColorStop(0.5, `rgba(218, 245, 255, ${(alpha * 0.48).toFixed(3)})`);
-        g.addColorStop(1.0, 'rgba(218, 245, 255, 0.0)');
+        g.addColorStop(0.5, `rgba(222, 246, 255, ${(alpha * 0.56).toFixed(3)})`);
+        g.addColorStop(1.0, 'rgba(222, 246, 255, 0.0)');
         ctx.fillStyle = g;
         ctx.beginPath();
         ctx.arc(cx, y, rad, 0, Math.PI * 2);
         ctx.fill();
       }
       // 泡の粒散らし
-      for (let b = 0; b < 32; b += 1) {
-        const t = nextRand() * 0.88;
-        const y = h * (0.08 + t * 0.86);
-        const cx = w * 0.5 + side * (4 + t * 49) + (nextRand() - 0.5) * (8 + t * 14);
-        const rad = 1.2 + nextRand() * 3.4;
-        const alpha = (1 - t * 0.85) * 0.42;
-        ctx.fillStyle = `rgba(244, 252, 255, ${alpha.toFixed(3)})`;
+      for (let b = 0; b < 44; b += 1) {
+        const t = nextRand() * 0.9;
+        const y = h * (0.06 + t * 0.88);
+        const cx = w * 0.5 + side * (4 + t * 50) + (nextRand() - 0.5) * (8 + t * 14);
+        const rad = 1.5 + nextRand() * 4.0;
+        const alpha = (1 - t * 0.82) * 0.68;
+        ctx.fillStyle = `rgba(248, 253, 255, ${alpha.toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(cx, y, rad, 0, Math.PI * 2);
         ctx.fill();
@@ -191,17 +199,35 @@ function createWatercraftVWakeTexture(): THREE.CanvasTexture {
     drawArm(-1);
     drawArm(1);
 
-    // ジェットノズル直後の中央泡筋（べったり板に見えない細身＋粒状フェード）
-    for (let s = 0; s < 36; s += 1) {
-      const t = s / 35;
-      const y = h * (0.03 + t * 0.82);
-      const cx = w * 0.5 + (nextRand() - 0.5) * (3 + t * 7);
-      const rx = 4.0 + t * 8.0 * (0.65 + nextRand() * 0.5);
-      const alpha = (1 - t * 0.92) * 0.52;
+    // 2本の V 字アーム間に広がる薄い泡のウェイクウォッシュ
+    for (let s = 0; s < 26; s += 1) {
+      const t = (s + 0.35) / 26;
+      const y = h * (0.08 + t * 0.82);
+      const halfSpread = 4 + t * 38;
+      const cx = w * 0.5 + (nextRand() - 0.5) * halfSpread * 1.3;
+      const rad = 7.0 + t * 14.0 * (0.75 + nextRand() * 0.45);
+      const alpha = (1 - t * 0.88) * 0.3;
+      const g = ctx.createRadialGradient(cx, y, 0.8, cx, y, rad);
+      g.addColorStop(0.0, `rgba(236, 250, 255, ${alpha.toFixed(3)})`);
+      g.addColorStop(0.6, `rgba(216, 244, 255, ${(alpha * 0.42).toFixed(3)})`);
+      g.addColorStop(1.0, 'rgba(216, 244, 255, 0.0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, y, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // ジェットノズル直後の中央泡筋（べったり板に見えない粒状オーバーラップ）
+    for (let s = 0; s < 44; s += 1) {
+      const t = s / 43;
+      const y = h * (0.02 + t * 0.86);
+      const cx = w * 0.5 + (nextRand() - 0.5) * (3 + t * 8);
+      const rx = 4.8 + t * 9.5 * (0.72 + nextRand() * 0.42);
+      const alpha = (1 - t * 0.88) * 0.84;
       const g = ctx.createRadialGradient(cx, y, 0.5, cx, y, rx);
       g.addColorStop(0.0, `rgba(255, 255, 255, ${alpha.toFixed(3)})`);
-      g.addColorStop(0.55, `rgba(224, 248, 255, ${(alpha * 0.42).toFixed(3)})`);
-      g.addColorStop(1.0, 'rgba(224, 248, 255, 0.0)');
+      g.addColorStop(0.55, `rgba(228, 249, 255, ${(alpha * 0.54).toFixed(3)})`);
+      g.addColorStop(1.0, 'rgba(228, 249, 255, 0.0)');
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(cx, y, rx, 0, Math.PI * 2);
@@ -210,6 +236,9 @@ function createWatercraftVWakeTexture(): THREE.CanvasTexture {
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
   return tex;
 }
@@ -233,20 +262,21 @@ function createWaterSpraySplashTexture(): THREE.CanvasTexture {
       return seed / 4294967296;
     };
 
-    // 1) 中央の不規則に重なる泡クラウド（11房、端から十分な余白を確保）
-    for (let i = 0; i < 11; i += 1) {
-      const ang = (i / 11) * Math.PI * 2 + (nextRand() - 0.5) * 0.65;
-      const dist = 4 + nextRand() * 20;
+    // 1) 中央の不規則に重なる泡クラウド（12房、四辺から最低 6px の余白を確保）
+    for (let i = 0; i < 12; i += 1) {
+      const ang = (i / 12) * Math.PI * 2 + (nextRand() - 0.5) * 0.65;
+      const dist = 4 + nextRand() * 19;
       const cx = half + Math.cos(ang) * dist;
       const cy = half + Math.sin(ang) * dist;
-      const r = 11 + nextRand() * 16;
-      const maxR = Math.min(r, cx - 5, size - 5 - cx, cy - 5, size - 5 - cy);
+      const r = 12 + nextRand() * 17;
+      const maxR = Math.min(r, cx - 6, size - 6 - cx, cy - 6, size - 6 - cy);
       if (maxR <= 2) continue;
-      const alpha = 0.24 + nextRand() * 0.24;
+      const alpha = 0.5 + nextRand() * 0.28;
+      const coreAlpha = Math.min(1, alpha * 1.25);
       const g = ctx.createRadialGradient(cx, cy, maxR * 0.08, cx, cy, maxR);
-      g.addColorStop(0.0, `rgba(255, 255, 255, ${(alpha * 1.18).toFixed(3)})`);
-      g.addColorStop(0.45, `rgba(232, 248, 255, ${(alpha * 0.72).toFixed(3)})`);
-      g.addColorStop(0.82, `rgba(196, 232, 250, ${(alpha * 0.18).toFixed(3)})`);
+      g.addColorStop(0.0, `rgba(255, 255, 255, ${coreAlpha.toFixed(3)})`);
+      g.addColorStop(0.45, `rgba(232, 248, 255, ${(alpha * 0.82).toFixed(3)})`);
+      g.addColorStop(0.82, `rgba(196, 232, 250, ${(alpha * 0.24).toFixed(3)})`);
       g.addColorStop(1.0, 'rgba(196, 232, 250, 0.0)');
       ctx.fillStyle = g;
       ctx.beginPath();
@@ -254,19 +284,19 @@ function createWaterSpraySplashTexture(): THREE.CanvasTexture {
       ctx.fill();
     }
 
-    // 2) 外周に散るギザギザな飛沫スプラッシュ粒（18粒）
-    for (let i = 0; i < 18; i += 1) {
+    // 2) 外周に散るギザギザな飛沫スプラッシュ粒（22粒、端から最低 6px 余白）
+    for (let i = 0; i < 22; i += 1) {
       const ang = nextRand() * Math.PI * 2;
-      const dist = 20 + nextRand() * 31;
+      const dist = 18 + nextRand() * 32;
       const cx = half + Math.cos(ang) * dist;
       const cy = half + Math.sin(ang) * dist;
-      const r = 2.4 + nextRand() * 5.6;
-      const maxR = Math.min(r, cx - 4, size - 4 - cx, cy - 4, size - 4 - cy);
+      const r = 2.6 + nextRand() * 5.8;
+      const maxR = Math.min(r, cx - 6, size - 6 - cx, cy - 6, size - 6 - cy);
       if (maxR <= 1.2) continue;
-      const alpha = 0.42 + nextRand() * 0.45;
+      const alpha = 0.62 + nextRand() * 0.34;
       const g = ctx.createRadialGradient(cx, cy, 0.4, cx, cy, maxR);
-      g.addColorStop(0.0, `rgba(255, 255, 255, ${alpha.toFixed(3)})`);
-      g.addColorStop(0.55, `rgba(220, 245, 255, ${(alpha * 0.52).toFixed(3)})`);
+      g.addColorStop(0.0, `rgba(255, 255, 255, ${Math.min(1, alpha).toFixed(3)})`);
+      g.addColorStop(0.55, `rgba(220, 245, 255, ${(alpha * 0.58).toFixed(3)})`);
       g.addColorStop(1.0, 'rgba(220, 245, 255, 0.0)');
       ctx.fillStyle = g;
       ctx.beginPath();
@@ -274,14 +304,14 @@ function createWaterSpraySplashTexture(): THREE.CanvasTexture {
       ctx.fill();
     }
 
-    // 3) コア部の高輝度ミストハイライト
-    for (let i = 0; i < 5; i += 1) {
+    // 3) コア部の高輝度ミストハイライト（6房）
+    for (let i = 0; i < 6; i += 1) {
       const cx = half + (nextRand() - 0.5) * 18;
       const cy = half + (nextRand() - 0.5) * 18;
-      const r = 6 + nextRand() * 8;
+      const r = 7 + nextRand() * 8;
       const g = ctx.createRadialGradient(cx, cy, 0.5, cx, cy, r);
-      g.addColorStop(0.0, 'rgba(255, 255, 255, 0.52)');
-      g.addColorStop(0.6, 'rgba(240, 252, 255, 0.22)');
+      g.addColorStop(0.0, 'rgba(255, 255, 255, 0.78)');
+      g.addColorStop(0.6, 'rgba(240, 252, 255, 0.34)');
       g.addColorStop(1.0, 'rgba(240, 252, 255, 0.0)');
       ctx.fillStyle = g;
       ctx.beginPath();
@@ -291,48 +321,12 @@ function createWaterSpraySplashTexture(): THREE.CanvasTexture {
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
   return tex;
 }
-
-const WATER_SPRAY_VERT = /* glsl */ `
-  attribute float aSize;
-  attribute float aAlpha;
-  attribute float aAngle;
-  varying float vAlpha;
-  varying vec2 vRot;
-  uniform float uPixelRatio;
-
-  void main() {
-    vAlpha = aAlpha;
-    vRot = vec2(cos(aAngle), sin(aAngle));
-    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPosition;
-    float dist = max(0.8, -mvPosition.z);
-    gl_PointSize = clamp(aSize * uPixelRatio * (270.0 / dist), 0.0, 148.0);
-  }
-`;
-
-const WATER_SPRAY_FRAG = /* glsl */ `
-  uniform sampler2D uMap;
-  uniform vec3 uTint;
-  varying float vAlpha;
-  varying vec2 vRot;
-
-  void main() {
-    if (vAlpha <= 0.005) discard;
-    vec2 centered = gl_PointCoord - 0.5;
-    vec2 uv = vec2(
-      centered.x * vRot.x - centered.y * vRot.y,
-      centered.x * vRot.y + centered.y * vRot.x
-    ) + 0.5;
-    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
-    vec4 tex = texture2D(uMap, uv);
-    float alpha = tex.a * vAlpha;
-    if (alpha <= 0.005) discard;
-    gl_FragColor = vec4(uTint * tex.rgb, alpha);
-  }
-`;
 
 function createBuoyStripeTexture(
   stripeColorA: string,
@@ -848,87 +842,87 @@ export function buildIslandWatercraftVisuals(
   };
 
   // =========================================================================
-  // 4. 速度・ブースト連動 V 字航跡（ウェイク）＆後方/ドリフト白水しぶき（Points 1 DC）
+  // 4. 速度・ブースト連動 V 字航跡（波面追従ウェイク 1 DC）＆
+  //    3層カメラ向きビルボード水しぶき（InstancedMesh 1 DC・カスタムシェーダー不使用）
   // =========================================================================
   const wakeTex = trackTex(createWatercraftVWakeTexture());
-  const wakeGeo = trackGeo(new THREE.PlaneGeometry(5.6, 14.0));
+  const wakeGeo = trackGeo(new THREE.PlaneGeometry(6.4, 15.0, 2, 8));
+  // V字先端(v=1)を z=0（船尾直後）、広がる尾側(v=0)を z=-15.0（後方）、法線を +Y に焼き込む
   wakeGeo.rotateX(-Math.PI * 0.5);
+  wakeGeo.rotateY(Math.PI);
+  wakeGeo.translate(0, 0, -7.5);
+  const wakePosAttr = wakeGeo.attributes.position as THREE.BufferAttribute;
+  wakePosAttr.setUsage(THREE.DynamicDrawUsage);
+
   const wakeMat = trackMat(
     new THREE.MeshBasicMaterial({
       map: wakeTex,
-      color: 0xffffff,
+      color: 0xf8fdff,
       transparent: true,
       opacity: 0.0,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+      side: THREE.DoubleSide,
     }),
   );
   const wakeMesh = new THREE.Mesh(wakeGeo, wakeMat);
   wakeMesh.name = 'WatercraftVWake';
-  wakeMesh.rotation.y = Math.PI;
-  wakeMesh.position.set(0, 0.18, -7.2);
+  wakeMesh.frustumCulled = false;
+  wakeMesh.renderOrder = 10;
+  wakeMesh.castShadow = false;
+  wakeMesh.receiveShadow = false;
   wakeMesh.visible = false;
-  craftRoot.add(wakeMesh);
+  // 船体の喫水沈み込みに影響されないよう group 直下へ配置し、各頂点 Y を実海面+0.10m へ追従
+  group.add(wakeMesh);
 
   // 160粒ゼロアロケーション 3層水しぶきプール（ジェット噴流＋左右バウスプレー＋サメ水柱、1 DC）
   const sprayTex = trackTex(createWaterSpraySplashTexture());
+  const sprayBillboardGeo = trackGeo(new THREE.PlaneGeometry(1, 1));
+  const sprayMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: sprayTex,
+      color: 0xf8fdff,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const sprayInst = new THREE.InstancedMesh(
+    sprayBillboardGeo,
+    sprayMat,
+    SPRAY_PARTICLE_COUNT,
+  );
+  sprayInst.name = 'WatercraftSprayBillboards';
+  sprayInst.count = 0;
+  sprayInst.castShadow = false;
+  sprayInst.receiveShadow = false;
+  sprayInst.frustumCulled = false;
+  sprayInst.renderOrder = 14;
+  sprayInst.visible = false;
+  sprayInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  group.add(sprayInst);
+
   const sprayPos = new Float32Array(SPRAY_PARTICLE_COUNT * 3);
   const sprayVel = new Float32Array(SPRAY_PARTICLE_COUNT * 3);
-  const spraySizeAttrArr = new Float32Array(SPRAY_PARTICLE_COUNT);
-  const sprayAlphaAttrArr = new Float32Array(SPRAY_PARTICLE_COUNT);
-  const sprayAngleAttrArr = new Float32Array(SPRAY_PARTICLE_COUNT);
   const sprayLife = new Float32Array(SPRAY_PARTICLE_COUNT);
   const sprayMaxLife = new Float32Array(SPRAY_PARTICLE_COUNT);
   const sprayStartSize = new Float32Array(SPRAY_PARTICLE_COUNT);
   const sprayEndSize = new Float32Array(SPRAY_PARTICLE_COUNT);
+  const sprayAngle = new Float32Array(SPRAY_PARTICLE_COUNT);
   const spraySpin = new Float32Array(SPRAY_PARTICLE_COUNT);
-  const sprayPeakAlpha = new Float32Array(SPRAY_PARTICLE_COUNT);
   const sprayGravity = new Float32Array(SPRAY_PARTICLE_COUNT);
   const sprayDrag = new Float32Array(SPRAY_PARTICLE_COUNT);
 
   for (let i = 0; i < SPRAY_PARTICLE_COUNT; i += 1) {
     sprayPos[i * 3 + 1] = -999;
-    spraySizeAttrArr[i] = 0;
-    sprayAlphaAttrArr[i] = 0;
-    sprayAngleAttrArr[i] = 0;
     sprayLife[i] = 0;
     sprayMaxLife[i] = 0.6;
   }
 
-  const sprayGeo = trackGeo(new THREE.BufferGeometry());
-  const sprayPosAttr = new THREE.BufferAttribute(sprayPos, 3);
-  const spraySizeAttr = new THREE.BufferAttribute(spraySizeAttrArr, 1);
-  const sprayAlphaAttr = new THREE.BufferAttribute(sprayAlphaAttrArr, 1);
-  const sprayAngleAttr = new THREE.BufferAttribute(sprayAngleAttrArr, 1);
-  sprayGeo.setAttribute('position', sprayPosAttr);
-  sprayGeo.setAttribute('aSize', spraySizeAttr);
-  sprayGeo.setAttribute('aAlpha', sprayAlphaAttr);
-  sprayGeo.setAttribute('aAngle', sprayAngleAttr);
-
-  const sprayTintColor = new THREE.Color(0xf6fcff);
-  const sprayMat = trackMat(
-    new THREE.ShaderMaterial({
-      vertexShader: WATER_SPRAY_VERT,
-      fragmentShader: WATER_SPRAY_FRAG,
-      uniforms: {
-        uMap: { value: sprayTex },
-        uPixelRatio: {
-          value: Math.min(
-            1.5,
-            typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
-          ),
-        },
-        uTint: { value: sprayTintColor },
-      },
-      transparent: true,
-      depthWrite: false,
-    }),
-  );
-  const sprayPoints = new THREE.Points(sprayGeo, sprayMat);
-  sprayPoints.name = 'WatercraftSprayParticles';
-  sprayPoints.frustumCulled = false;
-  sprayPoints.visible = false;
-  group.add(sprayPoints);
-
+  let hasLiveSpray = false;
   let sprayCursor = 0;
   let jetEmitAccum = 0;
   let bowEmitAccum = 0;
@@ -951,11 +945,20 @@ export function buildIslandWatercraftVisuals(
     lifeSec: number,
     startSize: number,
     endSize: number,
-    peakAlpha: number,
     gravity: number,
     drag: number,
     spinRadSec: number,
   ): void => {
+    if (
+      !Number.isFinite(wx) ||
+      !Number.isFinite(wy) ||
+      !Number.isFinite(wz) ||
+      !Number.isFinite(vx) ||
+      !Number.isFinite(vy) ||
+      !Number.isFinite(vz)
+    ) {
+      return;
+    }
     const idx = sprayCursor;
     sprayCursor = (sprayCursor + 1) % SPRAY_PARTICLE_COUNT;
     const o = idx * 3;
@@ -969,36 +972,33 @@ export function buildIslandWatercraftVisuals(
     sprayMaxLife[idx] = lifeSec;
     sprayStartSize[idx] = startSize;
     sprayEndSize[idx] = endSize;
-    sprayPeakAlpha[idx] = peakAlpha;
     sprayGravity[idx] = gravity;
     sprayDrag[idx] = drag;
     spraySpin[idx] = spinRadSec;
-    sprayAngleAttrArr[idx] = nextSprayRand() * Math.PI * 2;
-    spraySizeAttrArr[idx] = startSize;
-    sprayAlphaAttrArr[idx] = peakAlpha;
+    sprayAngle[idx] = nextSprayRand() * Math.PI * 2;
+    hasLiveSpray = true;
   };
 
   const clearAllSpray = (): void => {
     for (let i = 0; i < SPRAY_PARTICLE_COUNT; i += 1) {
       sprayLife[i] = 0;
-      sprayAlphaAttrArr[i] = 0;
-      spraySizeAttrArr[i] = 0;
       sprayPos[i * 3 + 1] = -999;
     }
     jetEmitAccum = 0;
     bowEmitAccum = 0;
     sprayBurstPending = 0;
     hasPrevWaveY = false;
-    sprayPoints.visible = false;
-    sprayPosAttr.needsUpdate = true;
-    spraySizeAttr.needsUpdate = true;
-    sprayAlphaAttr.needsUpdate = true;
-    sprayAngleAttr.needsUpdate = true;
+    hasLiveSpray = false;
+    sprayInst.count = 0;
+    sprayInst.visible = false;
+    wakeMesh.visible = false;
+    wakeMat.opacity = 0;
   };
 
   const emitWaterColumn = (wx: number, wz: number, intensity = 2.0): void => {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz)) return;
     const count = Math.min(44, Math.round(22 * Math.max(0.6, intensity)));
-    const baseY = ISLAND_WATER_Y + 0.15;
+    const baseY = ISLAND_WATER_Y + 0.25;
     for (let k = 0; k < count; k += 1) {
       const ang = (k / count) * Math.PI * 2 + (nextSprayRand() - 0.5) * 0.35;
       const radial = 1.8 + nextSprayRand() * 4.4;
@@ -1008,18 +1008,16 @@ export function buildIslandWatercraftVisuals(
         baseY + nextSprayRand() * 0.35,
         wz + Math.sin(ang) * (0.4 + nextSprayRand() * 1.15),
         Math.cos(ang) * radial,
-        (4.5 + nextSprayRand() * 6.0) * tallFactor,
+        (5.0 + nextSprayRand() * 6.2) * tallFactor,
         Math.sin(ang) * radial,
-        0.55 + nextSprayRand() * 0.5,
-        0.95 + nextSprayRand() * 0.55,
-        2.4 + nextSprayRand() * 1.0,
-        0.84 + nextSprayRand() * 0.14,
-        12.2,
+        0.58 + nextSprayRand() * 0.48,
+        0.85 + nextSprayRand() * 0.5,
+        1.9 + nextSprayRand() * 0.9,
+        12.0,
         1.1,
         (nextSprayRand() - 0.5) * 3.4,
       );
     }
-    sprayPoints.visible = true;
   };
 
   // =========================================================================
@@ -1225,11 +1223,11 @@ export function buildIslandWatercraftVisuals(
       const nf = Math.max(0, Math.min(1, factor));
       dockBeaconMat.emissiveIntensity = 0.45 + nf * 1.65;
       obstacleBuoyCapMat.emissiveIntensity = 0.55 + nf * 1.4;
-      sprayTintColor.setRGB(
-        0.965 - nf * 0.35,
-        0.988 - nf * 0.215,
-        1.0 - nf * 0.13,
-      );
+      const r = 0.97 - nf * 0.34;
+      const g = 0.99 - nf * 0.21;
+      const b = 1.0 - nf * 0.12;
+      sprayMat.color.setRGB(r, g, b);
+      wakeMat.color.setRGB(r, g, b);
     },
     triggerRingPassFlash: () => {
       ringFlashSec = 0.32;
@@ -1243,7 +1241,12 @@ export function buildIslandWatercraftVisuals(
     clearSpray: () => {
       clearAllSpray();
     },
-    syncState: (dt: number, oceanTimeSec: number, sim: WatercraftSimState) => {
+    syncState: (
+      dt: number,
+      oceanTimeSec: number,
+      sim: WatercraftSimState,
+      cameraQuat?: THREE.Quaternion,
+    ) => {
       const safeDt = Math.max(0, Math.min(0.05, dt));
 
       // フローティングドックの穏やかな波揺れ
@@ -1290,31 +1293,49 @@ export function buildIslandWatercraftVisuals(
       // 外周ブイ表示切替
       outerBuoyInst.visible = sim.active;
 
-      // 第1層: 海面 V 字航跡（泡筋＋自然なエッジ・透明度上限抑制）
-      const speedAbs = Math.hypot(sim.vx, sim.vz);
-      const speedNorm = Math.min(1, speedAbs / 24.0);
-      if (sim.active && speedAbs > 1.6) {
-        wakeMesh.visible = true;
-        const boostScale = sim.isBoosting ? 1.32 : 1.0;
-        const driftWiden = 1.0 + sim.driftIntensity * 0.45;
-        wakeMesh.scale.set(
-          (0.62 + speedNorm * 0.62) * driftWiden,
-          1,
-          (0.46 + speedNorm * 0.84) * boostScale,
-        );
-        wakeMat.opacity = Math.min(
-          0.74,
-          (0.14 + speedNorm * 0.46) * (sim.isBoosting ? 1.18 : 1.0),
-        );
-      } else {
-        wakeMesh.visible = false;
-      }
-
-      // 第2層・第3層: 後方ジェット噴流（ルースターテール）＋左右バウ・スプレー（波切り跳ね上げ）
       const fwdX = Math.sin(sim.yaw);
       const fwdZ = Math.cos(sim.yaw);
       const leftX = Math.cos(sim.yaw);
       const leftZ = -Math.sin(sim.yaw);
+
+      // 第1層: 実海面波高へ全頂点追従する V 字航跡（+0.10m クリアランス・polygonOffset・1 DC）
+      const speedAbs = Math.hypot(sim.vx, sim.vz);
+      const speedNorm = Math.min(1, speedAbs / 24.0);
+      if (
+        sim.active &&
+        speedAbs > 1.2 &&
+        Number.isFinite(sim.x) &&
+        Number.isFinite(sim.z)
+      ) {
+        wakeMesh.visible = true;
+        const boostScale = sim.isBoosting ? 1.32 : 1.0;
+        const driftWiden = 1.0 + sim.driftIntensity * 0.48;
+        const scaleX = (0.74 + speedNorm * 0.66) * driftWiden;
+        const scaleZ = (0.55 + speedNorm * 0.85) * boostScale;
+        const anchorX = sim.x - fwdX * 0.55;
+        const anchorZ = sim.z - fwdZ * 0.55;
+        wakeMesh.position.set(anchorX, 0, anchorZ);
+        wakeMesh.rotation.set(0, sim.yaw, 0);
+        wakeMesh.scale.set(scaleX, 1, scaleZ);
+        for (let vi = 0; vi < wakePosAttr.count; vi += 1) {
+          const sx = wakePosAttr.getX(vi) * scaleX;
+          const sz = wakePosAttr.getZ(vi) * scaleZ;
+          const wx = anchorX + leftX * sx + fwdX * sz;
+          const wz = anchorZ + leftZ * sx + fwdZ * sz;
+          const waveY = sampleIslandOceanWaveOffset(wx, wz, oceanTimeSec);
+          wakePosAttr.setY(vi, ISLAND_WATER_Y + waveY + 0.1);
+        }
+        wakePosAttr.needsUpdate = true;
+        wakeMat.opacity = Math.min(
+          0.92,
+          (0.36 + speedNorm * 0.52) * (sim.isBoosting ? 1.15 : 1.0),
+        );
+      } else {
+        wakeMesh.visible = false;
+        wakeMat.opacity = 0;
+      }
+
+      // 第2層・第3層: 後方ジェット噴流（ルースターテール）＋左右バウ・スプレー（波切り跳ね上げ）
       const seaSurfaceAtCraft =
         ISLAND_WATER_Y +
         (sim.active ? sampleIslandOceanWaveOffset(sim.x, sim.z, oceanTimeSec) : 0);
@@ -1334,37 +1355,37 @@ export function buildIslandWatercraftVisuals(
       if (
         sim.active &&
         sim.sharkAttackPhase === 'none' &&
-        (speedAbs > 2.4 || sim.throttle > 0.15)
+        (speedAbs > 1.8 || sim.throttle > 0.12)
       ) {
         // 第2層: 後方ジェット噴流（ルースターテール）
         const throttleFactor = Math.max(sim.throttle, sim.isBoosting ? 1.0 : 0.0);
         const jetRate =
-          18 +
-          speedNorm * 44 +
-          throttleFactor * 26 +
-          (sim.isBoosting ? 48 : 0);
+          24 +
+          speedNorm * 56 +
+          throttleFactor * 28 +
+          (sim.isBoosting ? 54 : 0);
         jetEmitAccum += jetRate * safeDt;
-        const jetCount = Math.min(8, Math.floor(jetEmitAccum));
+        const jetCount = Math.min(10, Math.floor(jetEmitAccum));
         jetEmitAccum -= jetCount;
 
-        const sternX = sim.x - fwdX * 1.62;
-        const sternZ = sim.z - fwdZ * 1.62;
-        const sternY = sim.y + 0.24;
+        const sternX = sim.x - fwdX * 1.65;
+        const sternZ = sim.z - fwdZ * 1.65;
+        const sternY = Math.max(seaSurfaceAtCraft + 0.2, sim.y + 0.34);
         for (let k = 0; k < jetCount; k += 1) {
           const rA = nextSprayRand() - 0.5;
           const rB = nextSprayRand();
           const jetBack = -(
-            3.8 +
-            speedNorm * 6.5 +
-            throttleFactor * 2.4 +
-            (sim.isBoosting ? 4.8 : 0)
+            4.0 +
+            speedNorm * 6.8 +
+            throttleFactor * 2.5 +
+            (sim.isBoosting ? 5.0 : 0)
           );
           const upVel =
-            2.6 +
-            rB * 2.2 +
-            throttleFactor * 1.6 +
-            (sim.isBoosting ? 2.2 : 0);
-          const spread = rA * (1.5 + sim.driftIntensity * 2.2);
+            2.9 +
+            rB * 2.4 +
+            throttleFactor * 1.8 +
+            (sim.isBoosting ? 2.4 : 0);
+          const spread = rA * (1.6 + sim.driftIntensity * 2.4);
           spawnSprayParticle(
             sternX + leftX * (rA * 0.42),
             sternY + rB * 0.12,
@@ -1372,11 +1393,10 @@ export function buildIslandWatercraftVisuals(
             fwdX * jetBack + leftX * spread,
             upVel,
             fwdZ * jetBack + leftZ * spread,
-            0.38 + rB * 0.34,
-            0.52 + rB * 0.3,
-            1.35 + rB * 0.7,
-            0.66 + (sim.isBoosting ? 0.18 : 0) + rB * 0.12,
-            12.8,
+            0.42 + rB * 0.38,
+            0.38 + rB * 0.24,
+            (0.86 + rB * 0.4) * (sim.isBoosting ? 1.16 : 1.0),
+            11.8,
             1.35,
             (nextSprayRand() - 0.5) * 4.5,
           );
@@ -1386,15 +1406,16 @@ export function buildIslandWatercraftVisuals(
         const bankAbs = Math.abs(sim.rollRad);
         const turnBoost = bankAbs > 0.08 ? Math.min(1, bankAbs / 0.32) : 0;
         const bowRate =
-          (speedAbs > 4.2 ? 10 + speedNorm * 28 : 0) +
-          turnBoost * 36 +
-          sim.driftIntensity * 42 +
-          (sim.isBoosting ? 28 : 0) +
-          (waveCrestHit ? 48 : 0);
+          (speedAbs > 3.0 ? 14 + speedNorm * 34 : 0) +
+          turnBoost * 40 +
+          sim.driftIntensity * 46 +
+          (sim.isBoosting ? 30 : 0) +
+          (waveCrestHit ? 50 : 0);
         bowEmitAccum += bowRate * safeDt;
-        const bowCount = Math.min(8, Math.floor(bowEmitAccum));
+        const bowCount = Math.min(10, Math.floor(bowEmitAccum));
         bowEmitAccum -= bowCount;
 
+        const bowBaseY = Math.max(seaSurfaceAtCraft + 0.18, sim.y + 0.28);
         for (let k = 0; k < bowCount; k += 1) {
           // バンク側（右傾き rollRad > 0 なら右 = -left、左傾きなら左 = +left）を強調
           let side: -1 | 1;
@@ -1405,34 +1426,34 @@ export function buildIslandWatercraftVisuals(
             side = k % 2 === 0 ? -1 : 1;
           }
           const isBankedSide =
-            bankAbs > 0.08 && ((sim.rollRad > 0 && side === -1) || (sim.rollRad < 0 && side === 1));
-          const chineOffsetFwd = 0.25 + nextSprayRand() * 0.8;
+            bankAbs > 0.08 &&
+            ((sim.rollRad > 0 && side === -1) || (sim.rollRad < 0 && side === 1));
+          const chineOffsetFwd = 0.2 + nextSprayRand() * 0.85;
           const rB = nextSprayRand();
           const outSpeed =
-            2.4 +
-            speedNorm * 3.0 +
-            (isBankedSide ? 2.4 + sim.driftIntensity * 2.8 : 0.8) +
-            (sim.isBoosting ? 1.4 : 0) +
+            2.6 +
+            speedNorm * 3.4 +
+            (isBankedSide ? 2.6 + sim.driftIntensity * 3.0 : 0.9) +
+            (sim.isBoosting ? 1.5 : 0) +
             (waveCrestHit ? 1.8 : 0);
           const upVel =
-            1.7 +
-            rB * 1.9 +
-            (isBankedSide ? 1.4 + sim.driftIntensity * 1.4 : 0.3) +
+            2.0 +
+            rB * 2.1 +
+            (isBankedSide ? 1.6 + sim.driftIntensity * 1.5 : 0.4) +
             (waveCrestHit ? 1.5 : 0);
-          const fwdCarry = speedAbs * 0.26 - 1.4;
+          const fwdCarry = speedAbs * 0.24 - 1.2;
           spawnSprayParticle(
-            sim.x + fwdX * chineOffsetFwd + leftX * (side * 0.68),
-            sim.y + 0.18 + rB * 0.1,
-            sim.z + fwdZ * chineOffsetFwd + leftZ * (side * 0.68),
+            sim.x + fwdX * chineOffsetFwd + leftX * (side * 0.72),
+            bowBaseY + rB * 0.1,
+            sim.z + fwdZ * chineOffsetFwd + leftZ * (side * 0.72),
             leftX * (side * outSpeed) + fwdX * fwdCarry,
             upVel,
             leftZ * (side * outSpeed) + fwdZ * fwdCarry,
-            0.34 + rB * 0.32,
-            0.45 + rB * 0.33,
-            1.45 + rB * 0.8,
-            0.58 + (isBankedSide ? 0.2 : 0) + rB * 0.14,
-            11.4,
-            1.5,
+            0.38 + rB * 0.36,
+            0.35 + rB * 0.22,
+            0.82 + rB * 0.38,
+            10.8,
+            1.45,
             (nextSprayRand() - 0.5) * 5.2,
           );
         }
@@ -1440,21 +1461,21 @@ export function buildIslandWatercraftVisuals(
 
       if (sprayBurstPending > 0.05) {
         const burstCount = Math.min(28, Math.round(14 * sprayBurstPending));
+        const burstBaseY = Math.max(seaSurfaceAtCraft + 0.22, sim.y + 0.32);
         for (let k = 0; k < burstCount; k += 1) {
           const ang = (k / burstCount) * Math.PI * 2 + (nextSprayRand() - 0.5) * 0.25;
           const spd = 2.8 + nextSprayRand() * 3.8 * sprayBurstPending;
           spawnSprayParticle(
             sim.x + Math.cos(ang) * 0.85,
-            sim.y + 0.26,
+            burstBaseY,
             sim.z + Math.sin(ang) * 0.85,
             Math.cos(ang) * spd,
-            3.0 + nextSprayRand() * 3.2 * Math.min(1.5, sprayBurstPending),
+            3.2 + nextSprayRand() * 3.2 * Math.min(1.5, sprayBurstPending),
             Math.sin(ang) * spd,
-            0.42 + nextSprayRand() * 0.3,
-            0.58 + nextSprayRand() * 0.34,
-            1.65 + nextSprayRand() * 0.85,
-            0.78 + nextSprayRand() * 0.16,
-            11.8,
+            0.45 + nextSprayRand() * 0.32,
+            0.46 + nextSprayRand() * 0.28,
+            1.05 + nextSprayRand() * 0.52,
+            11.4,
             1.25,
             (nextSprayRand() - 0.5) * 4.2,
           );
@@ -1462,59 +1483,97 @@ export function buildIslandWatercraftVisuals(
         sprayBurstPending = 0;
       }
 
-      let activeSprayCount = 0;
-      const seaKillY = ISLAND_WATER_Y - 0.12;
-      for (let i = 0; i < SPRAY_PARTICLE_COUNT; i += 1) {
-        const life = sprayLife[i];
-        if (life <= 0) continue;
-        const nextLife = life - safeDt;
-        const o = i * 3;
-        if (nextLife <= 0) {
-          sprayLife[i] = 0;
-          sprayAlphaAttrArr[i] = 0;
-          spraySizeAttrArr[i] = 0;
-          sprayPos[o + 1] = -999;
-          continue;
+      if (!hasLiveSpray) {
+        if (sprayInst.visible || sprayInst.count !== 0) {
+          sprayInst.count = 0;
+          sprayInst.visible = false;
         }
-        const dragMul = Math.exp(-sprayDrag[i] * safeDt);
-        sprayVel[o] *= dragMul;
-        sprayVel[o + 2] *= dragMul;
-        sprayVel[o + 1] -= sprayGravity[i] * safeDt;
-        sprayPos[o] += sprayVel[o] * safeDt;
-        sprayPos[o + 1] += sprayVel[o + 1] * safeDt;
-        sprayPos[o + 2] += sprayVel[o + 2] * safeDt;
-
-        // 海面着水で即時消滅
-        if (sprayPos[o + 1] <= seaKillY && sprayVel[o + 1] < 0) {
-          sprayLife[i] = 0;
-          sprayAlphaAttrArr[i] = 0;
-          spraySizeAttrArr[i] = 0;
-          sprayPos[o + 1] = -999;
-          continue;
+      } else {
+        if (cameraQuat) {
+          _billboardBaseQuat.copy(cameraQuat);
+        } else {
+          _fallbackCamPos.set(
+            sim.x - fwdX * 7.0,
+            sim.y + 2.6,
+            sim.z - fwdZ * 7.0,
+          );
+          _fallbackTarget.set(sim.x, sim.y + 1.0, sim.z);
+          _fallbackLookMat.lookAt(_fallbackCamPos, _fallbackTarget, _upAxis);
+          _billboardBaseQuat.setFromRotationMatrix(_fallbackLookMat);
         }
 
-        sprayLife[i] = nextLife;
-        const progress = 1 - nextLife / Math.max(0.05, sprayMaxLife[i]);
-        const fadeIn = progress < 0.12 ? progress / 0.12 : 1;
-        const fadeOut = (1 - progress) * (1 - progress * 0.45);
-        sprayAlphaAttrArr[i] = sprayPeakAlpha[i] * fadeIn * fadeOut;
-        spraySizeAttrArr[i] =
-          sprayStartSize[i] + (sprayEndSize[i] - sprayStartSize[i]) * progress;
-        sprayAngleAttrArr[i] += spraySpin[i] * safeDt;
-        activeSprayCount += 1;
-      }
+        let activeSprayCount = 0;
+        const seaKillY = ISLAND_WATER_Y - 0.26;
+        for (let i = 0; i < SPRAY_PARTICLE_COUNT; i += 1) {
+          const life = sprayLife[i];
+          if (life <= 0) continue;
+          const nextLife = life - safeDt;
+          const o = i * 3;
+          if (nextLife <= 0) {
+            sprayLife[i] = 0;
+            sprayPos[o + 1] = -999;
+            continue;
+          }
+          const dragMul = Math.exp(-sprayDrag[i] * safeDt);
+          const vx = sprayVel[o] * dragMul;
+          const vy = sprayVel[o + 1] - sprayGravity[i] * safeDt;
+          const vz = sprayVel[o + 2] * dragMul;
+          const px = sprayPos[o] + vx * safeDt;
+          const py = sprayPos[o + 1] + vy * safeDt;
+          const pz = sprayPos[o + 2] + vz * safeDt;
 
-      if (activeSprayCount > 0) {
-        sprayPoints.visible = true;
-        sprayPosAttr.needsUpdate = true;
-        spraySizeAttr.needsUpdate = true;
-        sprayAlphaAttr.needsUpdate = true;
-        sprayAngleAttr.needsUpdate = true;
-      } else if (sprayPoints.visible) {
-        sprayPoints.visible = false;
-        sprayPosAttr.needsUpdate = true;
-        spraySizeAttr.needsUpdate = true;
-        sprayAlphaAttr.needsUpdate = true;
+          // 海面着水（波谷より十分下）または非有限値で即時消滅
+          if (
+            !Number.isFinite(px) ||
+            !Number.isFinite(py) ||
+            !Number.isFinite(pz) ||
+            (py <= seaKillY && vy < 0)
+          ) {
+            sprayLife[i] = 0;
+            sprayPos[o + 1] = -999;
+            continue;
+          }
+
+          sprayVel[o] = vx;
+          sprayVel[o + 1] = vy;
+          sprayVel[o + 2] = vz;
+          sprayPos[o] = px;
+          sprayPos[o + 1] = py;
+          sprayPos[o + 2] = pz;
+          sprayLife[i] = nextLife;
+
+          const progress = 1 - nextLife / Math.max(0.05, sprayMaxLife[i]);
+          let size: number;
+          if (progress < 0.14) {
+            size = sprayStartSize[i] * (0.45 + 0.55 * (progress / 0.14));
+          } else if (progress < 0.72) {
+            const gt = (progress - 0.14) / 0.58;
+            size = sprayStartSize[i] + (sprayEndSize[i] - sprayStartSize[i]) * gt;
+          } else {
+            const ft = (progress - 0.72) / 0.28;
+            size = sprayEndSize[i] * (1 - ft * ft);
+          }
+
+          const nextAngle = sprayAngle[i] + spraySpin[i] * safeDt;
+          sprayAngle[i] = nextAngle;
+
+          if (size > 0.04) {
+            _dummy.position.set(px, py, pz);
+            _spinQuat.setFromAxisAngle(_zAxis, nextAngle);
+            _dummy.quaternion.copy(_billboardBaseQuat).multiply(_spinQuat);
+            _dummy.scale.set(size, size, 1);
+            _dummy.updateMatrix();
+            sprayInst.setMatrixAt(activeSprayCount, _dummy.matrix);
+            activeSprayCount += 1;
+          }
+        }
+
+        hasLiveSpray = activeSprayCount > 0;
+        sprayInst.count = activeSprayCount;
+        sprayInst.visible = activeSprayCount > 0;
+        if (activeSprayCount > 0) {
+          sprayInst.instanceMatrix.needsUpdate = true;
+        }
       }
 
       // 海上リング＆ガイド矢印更新

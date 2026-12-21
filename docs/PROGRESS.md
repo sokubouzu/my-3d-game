@@ -1,13 +1,38 @@
 # 開発進捗記録（PROGRESS.md）
 
 ### 現在のステータス
-- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND2a` に加え、**`FIX-ISLAND2a-POLISH`（水上バイクの水しぶき3層リアル化・ホオジロザメ3段階脅威＆飛びかかりゲームオーバー演出・搭乗中上部HUD重なり解消）**
+- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND2a`、`FIX-ISLAND2a-POLISH` に加え、**`FIX-ISLAND2a-SPRAY`（水上バイクの水しぶき・V字航跡が iPad 実機で完全非表示になる不具合の原因特定と根治）**
 - **次回作業ID**: 実機検証（iPad Air 第5世代 / M1）・次フェーズ（うみづり）
-- **関連コミットID**: `FIX-ISLAND2a-POLISH`（本ブランチ `fix/island-2a-polish` 参照）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
+- **関連コミットID**: `FIX-ISLAND2a-SPRAY`（本ブランチ `fix/island-2a-spray` 参照）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
 
 ---
 
 ## 作業履歴
+
+### 作業ID: FIX-ISLAND2a-SPRAY（水上バイク水しぶき・V字航跡の iPad 実機非表示バグ根治）
+- **変更ファイル**:
+  - `src/world/islandWatercraftVisuals.ts`、`src/world/islandAreaBuilder.ts`、`src/engine/scene.ts`、`src/ui/DebugHud.tsx`、`src/App.tsx`、`docs/PROGRESS.md`
+- **原因特定（直前コミット `6823dee`）**:
+  1. **水しぶきが完全ゼロになった真因**: `src/world/islandWatercraftVisuals.ts`（旧 L298–335, L897–930）が `PointsMaterial` からカスタム `ShaderMaterial`（`WATER_SPRAY_VERT` / `WATER_SPRAY_FRAG`＋動的 `BufferAttribute` 3 本 `aSize`/`aAlpha`/`aAngle`＋`gl_PointSize` / `gl_PointCoord`）へ変更されたことで、iPad Air WebKit (WebGL2 / ANGLE Metal) のシェーダー互換問題により全粒が無描画になった（`FIX-OCEAN1-POLISH2` の花火と同様のパターン）。加えて `createWaterSpraySplashTexture` のアルファ・コントラスト低下（泡クラウド `0.24〜0.48`、コア `0.52`）、`sprayMat` が `gl_FragColor` に sRGB 色空間変換を含まない点、`seaKillY = ISLAND_WATER_Y - 0.12` が波谷（`-1.47m`）より高く早期消滅しやすい点も重なっていた。
+  2. **V字航跡が消えた・見えにくくなった真因**: `wakeMesh`（旧 L854–870, L1296–1308）が `craftRoot` 子要素の平坦 1×1 平面（`Y = sim.y + 0.18`：喫水 `-0.14m` により実質海面 `+0.04m`）かつ `polygonOffset: false`・`renderOrder: 0`・`frustumCulled: true` であったため、波面頂点変位（最大 `±0.22m`）および海面深度バッファに飲まれやすくなっていた。さらに `6823dee` で `wakeTex` のアーム・中央泡筋のアルファが大幅低下（中央 `0.92 → 0.52`、アーム `0.78 → 0.56 * brokenRibbon`）、`wakeMat.opacity` 上限も `0.92 → 0.74` へ下げられていた。
+  3. **カメラ追従順**: `scene.ts` 旧 L4748 で `syncWatercraftVisuals` がカメラ更新（`camera.lookAt`）より前に呼ばれていた。
+- **修正内容**:
+  1. **カメラ向きビルボード `InstancedMesh` 水しぶき（`160` 粒固定プール・1 DC・ゼロアロケーション）**:
+     - `WATER_SPRAY_VERT` / `WATER_SPRAY_FRAG` および `THREE.Points` を完全撤去し、共有 `PlaneGeometry(1, 1)` × 標準 `MeshBasicMaterial`（共有 `128x128` 不規則飛沫 `CanvasTexture`、`generateMipmaps: false`・`LinearFilter`・`transparent: true`・`depthWrite: false`・`side: DoubleSide`・`opacity: 0.92`）の `THREE.InstancedMesh`（`frustumCulled = false`, `renderOrder = 14`）へ刷新。
+     - `syncState` / `syncWatercraftVisuals` に任意の `cameraQuat?: THREE.Quaternion` を追加し、`scene.ts` では `camera.lookAt(...)` 直後に呼び出して 0 フレーム遅延でカメラ向き＋粒ごとスピン＋サイズ拡大→縮小フェードアウトを実現。`NaN` ガード、`seaKillY = ISLAND_WATER_Y - 0.26`、非アクティブ時即スキップ＆`clearSpray()` 維持。
+     - 飛沫テクスチャのアルファ・コントラストと粒子スケール（巡航 `0.35〜1.33m` クラス、サメ水柱最大 `2.8m` クラス）および発生レート（後方ルースターテール・左右バウスプレー）を強化。
+  2. **実海面波高追従 V 字航跡（1 DC・`polygonOffset`・`renderOrder = 10`）**:
+     - `wakeGeo` を `PlaneGeometry(6.4, 15.0, 2, 8)`（V 先端をローカル `z=0`、尾側を `z=-15.0` に焼き込み）へ変更して `group` 直下へ配置し、走行中は全 27 頂点の `Y` を毎フレーム `ISLAND_WATER_Y + sampleIslandOceanWaveOffset(wx, wz, oceanTimeSec) + 0.10` へ追従（`frustumCulled = false`, `polygonOffset: true`, `polygonOffsetFactor: -4`, `polygonOffsetUnits: -4`, `renderOrder = 10`）。
+     - `wakeTex`（`LinearFilter`・ミップマップ無効）のアーム・中央泡筋・粒散らし・薄ウォッシュを強化し、`wakeMat.opacity` 上限を `0.92`（中高速で `0.69〜0.92`）へ回復。
+- **検証結果**:
+  - **`python3 scripts/quality_guard.py --changed`**: `Summary: 0 error(s), 0 warning(s)`（`value_cycles=0, target_type_cycles=0`）。
+  - **Node v22.23.5 `--experimental-strip-types` 走行シミュレーション検証**: 全項目 `PASS`
+    - `StraightCruise`（`55km/h`）: `sprayCount=65`, `wakeOpacity=0.689`, `wakeClearance=0.100m`, `Y=[-0.93, 0.85]m`, `scale=[0.14, 1.24]m`, `behind=62/65`
+    - `DriftBoost`（`100km/h`）: `sprayCount=157`, `wakeOpacity=0.920`, `wakeClearance=0.100m`, `Y=[-0.85, 2.21]m`, `scale=[0.16, 1.33]m`, `behind=151/157`
+    - `WaterColumn`: `sprayCount=160`, `wakeOpacity=0.920`, `wakeClearance=0.100m`, `Y=[-0.94, 1.79]m`, `scale=[0.22, 1.08]m`, `behind=133/160`
+    - `THREE.Points=0`, `ShaderMaterial=0`, `frustumCulled=false`, `polygonOffset=true`, 夜間色調連動・`clearSpray()`/非アクティブ時完全停止を確認。
+- **ビルド表記**: `BUILD: PHASE 6-ISLAND2a-3`（`App.tsx` / `DebugHud.tsx`）
+- **検証ランク**: **状態B**（実装・Node 単体シミュレーション検証・自動品質監査 0 エラー / 0 警告完了。環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
 
 ### 作業ID: FIX-ISLAND2a-POLISH（水上バイク水しぶきリアル化・ホオジロザメ飛びかかりゲームオーバー演出・搭乗中上部HUD重なり解消）
 - **変更ファイル**:
