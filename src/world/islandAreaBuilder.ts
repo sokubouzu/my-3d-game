@@ -110,7 +110,11 @@ export interface IslandAreaHandle {
   readonly setBinocularsVisible: (visible: boolean) => void;
   readonly getOceanElapsedSec: () => number;
   readonly getWatercraftRiderAnchor: () => THREE.Group | null;
-  readonly syncWatercraftVisuals: (dt: number, sim: WatercraftSimState) => void;
+  readonly syncWatercraftVisuals: (
+    dt: number,
+    sim: WatercraftSimState,
+    cameraQuat?: THREE.Quaternion,
+  ) => void;
   readonly triggerWatercraftRingFlash: () => void;
   readonly triggerWatercraftSplash: (intensity?: number) => void;
   readonly triggerWatercraftWaterColumn: (
@@ -365,9 +369,18 @@ export function createIslandAreaController(
       ensureBuilt();
       return watercraftVisuals?.getRiderAnchor() ?? null;
     },
-    syncWatercraftVisuals: (dt: number, sim: WatercraftSimState) => {
+    syncWatercraftVisuals: (
+      dt: number,
+      sim: WatercraftSimState,
+      cameraQuat?: THREE.Quaternion,
+    ) => {
       if (!root.visible || disposed || !watercraftVisuals) return;
-      watercraftVisuals.syncState(dt, terrainOcean?.getElapsedSec() ?? 0, sim);
+      watercraftVisuals.syncState(
+        dt,
+        terrainOcean?.getElapsedSec() ?? 0,
+        sim,
+        cameraQuat,
+      );
     },
     triggerWatercraftRingFlash: () => {
       watercraftVisuals?.triggerRingPassFlash();

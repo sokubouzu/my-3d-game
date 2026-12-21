@@ -2945,7 +2945,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-ISLAND2a-2
+        BUILD: PHASE 6-ISLAND2a-3
       </div>
     </div>
   );

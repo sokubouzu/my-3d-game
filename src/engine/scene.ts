@@ -2040,7 +2040,7 @@ export function startGameEngine(
           );
         }
       }
-      islandArea?.syncWatercraftVisuals(0, islandWatercraftSim);
+      islandArea?.syncWatercraftVisuals(0, islandWatercraftSim, camera.quaternion);
       inputManager.clearAllInputs();
       if (playSe) {
         soundManager.playDialogueUiSe('close');
@@ -2123,7 +2123,6 @@ export function startGameEngine(
       );
       playerController.updateRidingAnimation(0);
     }
-    islandArea.syncWatercraftVisuals(0, islandWatercraftSim);
     islandArea.triggerWatercraftSplash(0.85);
     camera.fov = BINOCULAR_DEFAULT_TPS_FOV_DEG;
     camera.updateProjectionMatrix();
@@ -2137,6 +2136,7 @@ export function startGameEngine(
       islandWatercraftSim.y + 1.25,
       islandWatercraftSim.z + Math.cos(islandWatercraftSim.yaw) * 6.0,
     );
+    islandArea.syncWatercraftVisuals(0, islandWatercraftSim, camera.quaternion);
     inputManager.clearAllInputs();
     soundManager.updateFootsteps(0, false, 0, false);
     soundManager.playWatercraftBoostIgnite();
@@ -4536,7 +4536,7 @@ export function startGameEngine(
           );
           islandArea?.setSharkWatercraftContext(false, 0, 0, 0, 0, false);
           islandArea?.updateArea(dt, 'none', 0, playerPos.x, playerPos.z);
-          islandArea?.syncWatercraftVisuals(dt, islandWatercraftSim);
+          islandArea?.syncWatercraftVisuals(dt, islandWatercraftSim, camera.quaternion);
           islandArea?.setTreasureSparkleTarget(null);
           soundManager.updateFootsteps(0, false, 0, false);
           soundManager.stopWatercraftAudio();
@@ -4745,7 +4745,6 @@ export function startGameEngine(
             returnIslandWatercraftToPierInternal(true, true);
             modeOrPromptChanged = true;
           } else {
-            islandArea?.syncWatercraftVisuals(dt, islandWatercraftSim);
             playerController?.updateRidingAnimation(dt);
             focusPos.set(
               islandWatercraftSim.x,
@@ -4873,6 +4872,11 @@ export function startGameEngine(
               );
             }
 
+            islandArea?.syncWatercraftVisuals(
+              dt,
+              islandWatercraftSim,
+              camera.quaternion,
+            );
             soundManager.updateFootsteps(0, false, 0, false);
             soundManager.updateIslandAmbientAudio(
               dt,
@@ -5036,7 +5040,7 @@ export function startGameEngine(
           }
 
           islandArea?.updateArea(dt, 'none', 0, playerPos.x, playerPos.z);
-          islandArea?.syncWatercraftVisuals(dt, islandWatercraftSim);
+          islandArea?.syncWatercraftVisuals(dt, islandWatercraftSim, camera.quaternion);
           soundManager.updateIslandAmbientAudio(
             dt,
             true,
