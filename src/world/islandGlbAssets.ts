@@ -48,6 +48,8 @@ export interface IslandGlbAssetsHandle {
     vx: number,
     vz: number,
     allowStalk: boolean,
+    alertLevel?: number,
+    surgeTimerSec?: number,
   ) => void;
   readonly triggerSharkBreach: (targetX: number, targetZ: number) => void;
   readonly triggerSharkFishingPass: (
@@ -398,6 +400,8 @@ export function createIslandGlbAssets(
     vx: number;
     vz: number;
     allowStalk: boolean;
+    alertLevel: number;
+    surgeTimerSec: number;
   } = {
     active: false,
     x: 0,
@@ -405,6 +409,8 @@ export function createIslandGlbAssets(
     vx: 0,
     vz: 0,
     allowStalk: false,
+    alertLevel: 0,
+    surgeTimerSec: 0,
   };
   let pendingBreachImpact = false;
   let pendingBreachImpactX = 0;
@@ -949,6 +955,8 @@ export function createIslandGlbAssets(
       vx: number,
       vz: number,
       allowStalk: boolean,
+      alertLevel = 0,
+      surgeTimerSec = 0,
     ) => {
       sharkWatercraftCtx.active = active;
       sharkWatercraftCtx.x = x;
@@ -956,6 +964,8 @@ export function createIslandGlbAssets(
       sharkWatercraftCtx.vx = vx;
       sharkWatercraftCtx.vz = vz;
       sharkWatercraftCtx.allowStalk = allowStalk;
+      sharkWatercraftCtx.alertLevel = alertLevel;
+      sharkWatercraftCtx.surgeTimerSec = surgeTimerSec;
     },
     triggerSharkBreach: (targetX: number, targetZ: number) => {
       fishingSharkPassActive = false;
@@ -989,6 +999,8 @@ export function createIslandGlbAssets(
       resetIslandSharkAi(sharkAiState);
       sharkWatercraftCtx.active = false;
       sharkWatercraftCtx.allowStalk = false;
+      sharkWatercraftCtx.alertLevel = 0;
+      sharkWatercraftCtx.surgeTimerSec = 0;
       if (sharkRoot) {
         sharkRoot.position.set(sharkAiState.x, sharkAiState.y, sharkAiState.z);
         sharkRoot.rotation.y = sharkAiState.yaw;

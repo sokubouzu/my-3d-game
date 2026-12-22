@@ -58,6 +58,7 @@ import type {
   NaburaState,
 } from '../gameplay/islandFishingLogic';
 import type {
+  KuroshioBuoyId,
   KuroshioFragmentId,
   KuroshioStage,
 } from '../gameplay/kuroshioMysteryLogic';
@@ -117,6 +118,8 @@ export interface IslandAreaHandle {
     vx: number,
     vz: number,
     allowStalk: boolean,
+    alertLevel?: number,
+    surgeTimerSec?: number,
   ) => void;
   readonly triggerSharkBreach: (targetX: number, targetZ: number) => void;
   readonly triggerSharkFishingPass: (
@@ -159,6 +162,8 @@ export interface IslandAreaHandle {
     playerPos: THREE.Vector3,
     playerYaw: number,
     cameraQuat?: THREE.Quaternion,
+    kuroshioAct3Ready?: boolean,
+    isNightMode?: boolean,
   ) => void;
   readonly triggerFishingWaterSplash: (
     wx: number,
@@ -172,7 +177,10 @@ export interface IslandAreaHandle {
   readonly syncKuroshioMysteryState: (
     stage: KuroshioStage,
     foundFragments: readonly KuroshioFragmentId[],
+    clearedBuoyIds?: readonly string[],
+    hideAct4BuoysForChallenge?: boolean,
   ) => void;
+  readonly triggerKuroshioBuoyClearFlash: (buoyId: KuroshioBuoyId) => void;
   readonly computeVoyageCamera: (
     mode: 'deck' | 'overview',
     lookYawOffset: number,
@@ -233,6 +241,8 @@ export function createIslandAreaController(
   let cachedBinocularsVisible = true;
   let cachedKuroshioStage: KuroshioStage = 'not_started';
   let cachedKuroshioFragments: readonly KuroshioFragmentId[] = [];
+  let cachedKuroshioClearedBuoyIds: readonly string[] = [];
+  let cachedHideBuoysForChallenge = false;
 
   const cachedCitizenTemplates = new Map<string, LoadedPedestrianTemplate>();
 
@@ -300,6 +310,8 @@ export function createIslandAreaController(
       kuroshioVisuals.syncMysteryState(
         cachedKuroshioStage,
         cachedKuroshioFragments,
+        cachedKuroshioClearedBuoyIds,
+        cachedHideBuoysForChallenge,
       );
     }
     if (!islandLife) {
@@ -356,7 +368,7 @@ export function createIslandAreaController(
       structures?.update(dt);
       glbAssets?.update(dt, oceanTime, voyageDirection, voyageProgress01);
       playProps?.update(dt);
-      kuroshioVisuals?.update(dt);
+      kuroshioVisuals?.update(dt, oceanTime);
       islandLife?.update(dt, playerX, playerZ);
     },
     resolveNpcCollision: (
@@ -417,8 +429,19 @@ export function createIslandAreaController(
       vx: number,
       vz: number,
       allowStalk: boolean,
+      alertLevel?: number,
+      surgeTimerSec?: number,
     ) => {
-      glbAssets?.setSharkWatercraftContext(active, x, z, vx, vz, allowStalk);
+      glbAssets?.setSharkWatercraftContext(
+        active,
+        x,
+        z,
+        vx,
+        vz,
+        allowStalk,
+        alertLevel,
+        surgeTimerSec,
+      );
     },
     triggerSharkBreach: (targetX: number, targetZ: number) => {
       glbAssets?.triggerSharkBreach(targetX, targetZ);
@@ -503,6 +526,8 @@ export function createIslandAreaController(
       playerPos: THREE.Vector3,
       playerYaw: number,
       cameraQuat?: THREE.Quaternion,
+      kuroshioAct3Ready?: boolean,
+      isNightMode?: boolean,
     ) => {
       if (!root.visible || disposed || !fishingVisuals) return;
       fishingVisuals.syncFishingVisuals(
@@ -513,6 +538,8 @@ export function createIslandAreaController(
         playerPos,
         playerYaw,
         cameraQuat,
+        kuroshioAct3Ready,
+        isNightMode,
       );
     },
     triggerFishingWaterSplash: (
@@ -537,10 +564,22 @@ export function createIslandAreaController(
     syncKuroshioMysteryState: (
       stage: KuroshioStage,
       foundFragments: readonly KuroshioFragmentId[],
+      clearedBuoyIds: readonly string[] = [],
+      hideAct4BuoysForChallenge = false,
     ) => {
       cachedKuroshioStage = stage;
       cachedKuroshioFragments = foundFragments;
-      kuroshioVisuals?.syncMysteryState(stage, foundFragments);
+      cachedKuroshioClearedBuoyIds = clearedBuoyIds;
+      cachedHideBuoysForChallenge = hideAct4BuoysForChallenge;
+      kuroshioVisuals?.syncMysteryState(
+        stage,
+        foundFragments,
+        clearedBuoyIds,
+        hideAct4BuoysForChallenge,
+      );
+    },
+    triggerKuroshioBuoyClearFlash: (buoyId: KuroshioBuoyId) => {
+      kuroshioVisuals?.triggerBuoyClearFlash(buoyId);
     },
     computeVoyageCamera: (
       mode: 'deck' | 'overview',

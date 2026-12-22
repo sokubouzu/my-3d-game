@@ -3,15 +3,21 @@ import {
   KUROSHIO_FOREST_STONE_SPEC,
   KUROSHIO_FRAGMENT_CATALOG,
   KUROSHIO_OFFSHORE_PLATE_SPEC,
+  KUROSHIO_SEALED_BUOYS,
   KUROSHIO_STAND_SPEC,
   KUROSHIO_VAULT_SPEC,
+  type KuroshioBuoyId,
   type KuroshioFragmentDef,
   type KuroshioFragmentId,
   type KuroshioStage,
 } from '../gameplay/kuroshioMysteryLogic';
 import type { CollisionWorld } from './collisionWorld';
 import { applySharedMetalPbr } from './infraGeometry';
-import { ISLAND_WATER_Y, sampleIslandGroundY } from './islandAreaConfig';
+import {
+  ISLAND_WATER_Y,
+  sampleIslandGroundY,
+  sampleIslandOceanWaveOffset,
+} from './islandAreaConfig';
 import type { IslandTextureBundle } from './islandTextures';
 import { PlacementRegistry } from './placementHelper';
 import type { SharedPbrTexturePack } from './sharedPbrTextures';
@@ -22,8 +28,11 @@ export interface IslandKuroshioVisualsHandle {
   readonly syncMysteryState: (
     stage: KuroshioStage,
     foundFragments: readonly KuroshioFragmentId[],
+    clearedBuoyIds?: readonly string[],
+    hideAct4BuoysForChallenge?: boolean,
   ) => void;
-  readonly update: (dt: number) => void;
+  readonly triggerBuoyClearFlash: (buoyId: KuroshioBuoyId) => void;
+  readonly update: (dt: number, oceanTimeSec?: number) => void;
   readonly dispose: () => void;
 }
 
@@ -586,8 +595,122 @@ function createOffshoreBrassPlateTextures(
   return { map, emissiveMap };
 }
 
+/** 第4幕：紅い封印海標（ブイ）本体用 風化塗装スチール＆リベット＆真鍮帯テクスチャ（256x256） */
+function createSealedBuoyFloatTexture(aniso: number): THREE.CanvasTexture {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, 0, size);
+    grad.addColorStop(0.0, '#f3f4f6');
+    grad.addColorStop(0.45, '#d1d5db');
+    grad.addColorStop(0.75, '#9ca3af');
+    grad.addColorStop(1.0, '#4b5563');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+
+    // 水平真鍮バンド跡＆リベット列
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+    ctx.fillRect(0, 92, size, 22);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+    ctx.fillRect(0, 88, size, 4);
+    ctx.fillRect(0, 114, size, 4);
+    for (let x = 16; x < size; x += 32) {
+      ctx.fillStyle = 'rgba(30, 41, 59, 0.65)';
+      ctx.beginPath();
+      ctx.arc(x, 103, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.beginPath();
+      ctx.arc(x - 1, 102, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 縦の溶接線＆潮風スジ
+    for (let x = 0; x < size; x += 64) {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
+      ctx.fillRect(x, 0, 3, size);
+    }
+    for (let i = 0; i < 28; i += 1) {
+      const px = (i * 59) % size;
+      const py = 128 + ((i * 31) % 120);
+      ctx.fillStyle = 'rgba(30, 41, 59, 0.14)';
+      ctx.beginPath();
+      ctx.ellipse(px, py, 10 + (i % 10), 4 + (i % 5), 0.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.anisotropy = aniso;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** 第4幕：上空へ伸びる半透明ライトビーコン柱の縦グラデーション（64x256） */
+function createBeaconBeamTexture(): THREE.CanvasTexture {
+  const w = 64;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+    const g = ctx.createLinearGradient(0, h, 0, 0);
+    g.addColorStop(0.0, 'rgba(255, 255, 255, 0.85)');
+    g.addColorStop(0.18, 'rgba(255, 255, 255, 0.56)');
+    g.addColorStop(0.62, 'rgba(255, 255, 255, 0.22)');
+    g.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** 第4幕：海標の水面マーカーリング（128x128） */
+function createBuoyWaterRingTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(64, 64, 52, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.52)';
+    ctx.lineWidth = 4;
+    ctx.setLineDash([12, 8]);
+    ctx.beginPath();
+    ctx.arc(64, 64, 40, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /**
- * PHASE 6-ISLAND3a: 大型歴史ミステリー『消えた黒潮号と、しおかぜじまの真実』の3D構造物群を構築。
+ * PHASE 6-ISLAND3a / 3b: 大型歴史ミステリー『消えた黒潮号と、しおかぜじまの真実』の3D構造物群を構築。
  * - 全構造物を placementHelper.ts（PlacementRegistry）経由で9点最小地面高さ接地＆明示コライダー登録。
  * - カスタム ShaderMaterial / THREE.Points / castShadow=true は不使用（iPad Air 60FPS / WebKit 安全）。
  */
@@ -1038,12 +1161,217 @@ export function buildIslandKuroshioVisuals(
     },
   });
 
+  // =========================================================================
+  // 5. 第4幕：3つの『紅い封印海標（ブイ）』＆ライトビーコン柱（フリーライド時のみ表示）
+  // =========================================================================
+  const buoyFloatTex = trackTex(createSealedBuoyFloatTexture(maxAnisotropy));
+  const beaconBeamTex = trackTex(createBeaconBeamTexture());
+  const buoyRingTex = trackTex(createBuoyWaterRingTexture());
+
+  const buoyRootGroup = new THREE.Group();
+  buoyRootGroup.name = 'KuroshioAct4SealedBuoys';
+  buoyRootGroup.visible = false;
+  group.add(buoyRootGroup);
+
+  const buoyBaseCylGeo = trackGeo(new THREE.CylinderGeometry(1.75, 1.5, 1.15, 16));
+  const buoyConeGeo = trackGeo(new THREE.CylinderGeometry(0.95, 1.72, 1.35, 16));
+  const buoyBrassRingGeo = trackGeo(new THREE.TorusGeometry(1.72, 0.08, 8, 22));
+  buoyBrassRingGeo.rotateX(Math.PI * 0.5);
+  const buoyCapRingGeo = trackGeo(new THREE.TorusGeometry(0.96, 0.06, 8, 18));
+  buoyCapRingGeo.rotateX(Math.PI * 0.5);
+  const buoyCageStrutGeo = trackGeo(new THREE.BoxGeometry(0.11, 2.55, 0.11));
+  const buoyCrownRingGeo = trackGeo(new THREE.TorusGeometry(0.62, 0.055, 8, 16));
+  buoyCrownRingGeo.rotateX(Math.PI * 0.5);
+  const buoyLanternCoreGeo = trackGeo(new THREE.CylinderGeometry(0.36, 0.36, 0.72, 12));
+  const buoyLanternBarGeo = trackGeo(new THREE.BoxGeometry(1.22, 0.12, 0.12));
+  const buoyFinialGeo = trackGeo(new THREE.ConeGeometry(0.28, 0.65, 8));
+  const buoyWaterRingGeo = trackGeo(new THREE.PlaneGeometry(9.6, 9.6));
+  buoyWaterRingGeo.rotateX(-Math.PI * 0.5);
+  const beaconOuterGeo = trackGeo(new THREE.CylinderGeometry(0.58, 1.65, 38.0, 12, 1, true));
+  const beaconInnerGeo = trackGeo(new THREE.CylinderGeometry(0.22, 0.68, 34.0, 10, 1, true));
+
+  interface SealedBuoyVisualEntry {
+    readonly id: KuroshioBuoyId;
+    readonly index: number;
+    readonly x: number;
+    readonly z: number;
+    readonly root: THREE.Group;
+    readonly bobPivot: THREE.Group;
+    readonly lanternPivot: THREE.Group;
+    readonly bodyMat: THREE.MeshStandardMaterial;
+    readonly lanternMat: THREE.MeshStandardMaterial;
+    readonly ringMesh: THREE.Mesh;
+    readonly ringMat: THREE.MeshBasicMaterial;
+    readonly beaconOuter: THREE.Mesh;
+    readonly beaconOuterMat: THREE.MeshBasicMaterial;
+    readonly beaconInner: THREE.Mesh;
+    readonly beaconInnerMat: THREE.MeshBasicMaterial;
+    cleared: boolean;
+    clearFlashSec: number;
+  }
+
+  const buoyVisuals: SealedBuoyVisualEntry[] = [];
+  for (let i = 0; i < KUROSHIO_SEALED_BUOYS.length; i += 1) {
+    const def = KUROSHIO_SEALED_BUOYS[i];
+    const bRoot = new THREE.Group();
+    bRoot.name = `KuroshioSealedBuoy_${def.id}`;
+    const bobPivot = new THREE.Group();
+    bRoot.add(bobPivot);
+
+    const bodyMat = trackMat(
+      applySharedMetalPbr(
+        new THREE.MeshStandardMaterial({
+          map: buoyFloatTex,
+          color: 0xdc2626,
+          normalMap: sharedPbr?.galvanizedMetalNormalMap ?? null,
+          roughnessMap: sharedPbr?.galvanizedMetalRoughnessMap ?? null,
+          roughness: 0.42,
+          metalness: 0.48,
+          envMapIntensity: 0.88,
+          emissive: new THREE.Color(0x991b1b),
+          emissiveIntensity: 0.25,
+        }),
+        sharedPbr,
+      ),
+    );
+    const lanternMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: texBundle.lighthousePlaster.map,
+        color: 0xfef3c7,
+        emissive: new THREE.Color(0xf43f5e),
+        emissiveIntensity: 1.35,
+        roughness: 0.22,
+        metalness: 0.08,
+      }),
+    );
+
+    const floatBase = addMesh(bobPivot, buoyBaseCylGeo, bodyMat, 0, 0.35, 0);
+    const floatCone = addMesh(bobPivot, buoyConeGeo, bodyMat, 0, 1.55, 0);
+    const brassMid = addMesh(bobPivot, buoyBrassRingGeo, brassMat, 0, 0.92, 0);
+    const brassTop = addMesh(bobPivot, buoyCapRingGeo, brassMat, 0, 2.2, 0);
+    floatBase.frustumCulled = false;
+    floatCone.frustumCulled = false;
+    brassMid.frustumCulled = false;
+    brassTop.frustumCulled = false;
+
+    // 鉄格子ランタンケージ（4本支柱）
+    for (let k = 0; k < 4; k += 1) {
+      const ang = (k / 4) * Math.PI * 2 + Math.PI * 0.25;
+      const sx = Math.cos(ang) * 0.72;
+      const sz = Math.sin(ang) * 0.72;
+      const strut = addMesh(bobPivot, buoyCageStrutGeo, plateFrameMat, sx, 3.35, sz, 0, -ang, 0);
+      strut.frustumCulled = false;
+    }
+    const crownRing = addMesh(bobPivot, buoyCrownRingGeo, brassMat, 0, 4.55, 0);
+    crownRing.frustumCulled = false;
+
+    const lanternPivot = new THREE.Group();
+    lanternPivot.position.set(0, 3.85, 0);
+    bobPivot.add(lanternPivot);
+    const lCore = addMesh(lanternPivot, buoyLanternCoreGeo, lanternMat, 0, 0, 0);
+    const lBar = addMesh(lanternPivot, buoyLanternBarGeo, brassMat, 0, 0, 0);
+    lCore.frustumCulled = false;
+    lBar.frustumCulled = false;
+
+    const dome = addMesh(bobPivot, buoyFinialGeo, brassMat, 0, 4.92, 0);
+    dome.frustumCulled = false;
+
+    // 水面マーカーリング（解除時に金色ショックウェーブ拡大演出）
+    const ringMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        map: buoyRingTex,
+        color: 0xfb7185,
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        polygonOffset: true,
+        polygonOffsetFactor: -5,
+        polygonOffsetUnits: -5,
+      }),
+    );
+    const ringMesh = addMesh(bRoot, buoyWaterRingGeo, ringMat, 0, 0.16, 0);
+    ringMesh.receiveShadow = false;
+    ringMesh.renderOrder = 12;
+    ringMesh.frustumCulled = false;
+
+    // 上空へ伸びる半透明の紅金ライトビーコン柱（遠くから一目で見える！）
+    const beaconOuterMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        map: beaconBeamTex,
+        color: 0xf43f5e,
+        transparent: true,
+        opacity: 0.34,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const beaconOuter = addMesh(bRoot, beaconOuterGeo, beaconOuterMat, 0, 19.2, 0);
+    beaconOuter.receiveShadow = false;
+    beaconOuter.renderOrder = 13;
+    beaconOuter.frustumCulled = false;
+
+    const beaconInnerMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        map: beaconBeamTex,
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const beaconInner = addMesh(bRoot, beaconInnerGeo, beaconInnerMat, 0, 17.2, 0);
+    beaconInner.receiveShadow = false;
+    beaconInner.renderOrder = 13;
+    beaconInner.frustumCulled = false;
+
+    placementRegistry.placeGroundedObject({
+      object: bRoot,
+      parent: buoyRootGroup,
+      sampleGroundY: () => ISLAND_WATER_Y,
+      x: def.x,
+      z: def.z,
+      halfW: 2.2,
+      halfD: 2.2,
+      yawRad: 0,
+      collider: {
+        kind: 'none',
+        reason:
+          'Offshore Act 4 pass-through sealed sea buoy (5.5m trigger radius, clear of shore and watercraft courses)',
+      },
+    });
+
+    buoyVisuals.push({
+      id: def.id,
+      index: i,
+      x: def.x,
+      z: def.z,
+      root: bRoot,
+      bobPivot,
+      lanternPivot,
+      bodyMat,
+      lanternMat,
+      ringMesh,
+      ringMat,
+      beaconOuter,
+      beaconOuterMat,
+      beaconInner,
+      beaconInnerMat,
+      cleared: false,
+      clearFlashSec: 0,
+    });
+  }
+
   // --- 動的状態管理 ---
   let currentNightFactor = 0;
   let currentStage: KuroshioStage = 'not_started';
+  let currentHideBuoysForChallenge = false;
   let pulseTimeSec = 0;
 
-  const updateNightAndEmblems = (): void => {
+  const updateNightAndEmblems = (oceanTimeSec = pulseTimeSec): void => {
     const nf = currentNightFactor;
     const pulse = 0.85 + Math.sin(pulseTimeSec * 2.2) * 0.15;
 
@@ -1066,11 +1394,17 @@ export function buildIslandKuroshioVisuals(
     stoneAuraMat.opacity = isNightGlow * (alreadyDecoded ? 0.24 : 0.42) * pulse;
     stoneAuraMesh.visible = stoneAuraMat.opacity > 0.02;
 
-    // 封印石碑：獲得済み紋章レリーフのみ発光
+    // 封印石碑：獲得済み紋章レリーフのみ発光（4つすべて揃ったら黄金＋蒼色で力強く点灯）
+    let unlockedCount = 0;
+    emblemControls.forEach((ctrl) => {
+      if (ctrl.unlocked) unlockedCount += 1;
+    });
+    const allFourLit = unlockedCount >= KUROSHIO_FRAGMENT_CATALOG.length;
     emblemControls.forEach((ctrl) => {
       if (ctrl.unlocked) {
-        ctrl.mat.emissiveIntensity = (0.72 + nf * 0.85) * pulse;
-        ctrl.haloMat.opacity = (0.28 + nf * 0.32) * pulse;
+        const boost = allFourLit ? 1.38 : 1.0;
+        ctrl.mat.emissiveIntensity = (0.72 + nf * 0.85) * pulse * boost;
+        ctrl.haloMat.opacity = Math.min(0.88, (0.28 + nf * 0.32) * pulse * boost);
         ctrl.haloMesh.visible = true;
       } else {
         ctrl.mat.emissiveIntensity = 0.0;
@@ -1078,6 +1412,61 @@ export function buildIslandKuroshioVisuals(
         ctrl.haloMesh.visible = false;
       }
     });
+
+    // 第4幕：3基の紅い封印海標（stage === 'act4_buoys' かつチャレンジ非計測時のみ表示）
+    const showAct4Buoys =
+      currentStage === 'act4_buoys' && !currentHideBuoysForChallenge;
+    buoyRootGroup.visible = showAct4Buoys;
+    if (showAct4Buoys) {
+      for (let i = 0; i < buoyVisuals.length; i += 1) {
+        const b = buoyVisuals[i];
+        const wave = sampleIslandOceanWaveOffset(b.x, b.z, oceanTimeSec);
+        b.bobPivot.position.y = wave * 0.85;
+        b.bobPivot.rotation.set(
+          Math.sin(oceanTimeSec * 1.45 + b.index * 1.7) * 0.075,
+          0,
+          Math.cos(oceanTimeSec * 1.2 + b.index * 1.1) * 0.068,
+        );
+        b.lanternPivot.rotation.y = pulseTimeSec * (b.cleared ? 0.55 : 2.2) + b.index;
+
+        if (b.cleared) {
+          b.bodyMat.color.setHex(0x0284c7);
+          b.bodyMat.emissive.setHex(0x0369a1);
+          b.bodyMat.emissiveIntensity = 0.25 + nf * 0.35;
+          b.lanternMat.emissive.setHex(0x38bdf8);
+          b.lanternMat.emissiveIntensity = 0.65 + nf * 0.55;
+          b.beaconOuter.visible = false;
+          b.beaconInner.visible = false;
+          if (b.clearFlashSec > 0) {
+            const ft = 1 - b.clearFlashSec / 0.75;
+            const ringScale = 1.0 + ft * 2.1;
+            b.ringMesh.scale.set(ringScale, 1, ringScale);
+            b.ringMat.color.setHex(0xfef08a);
+            b.ringMat.opacity = (1 - ft) * 0.95;
+          } else {
+            b.ringMesh.scale.set(0.88, 1, 0.88);
+            b.ringMat.color.setHex(0x38bdf8);
+            b.ringMat.opacity = 0.32 + nf * 0.14;
+          }
+        } else {
+          const bPulse = 0.72 + Math.sin(pulseTimeSec * 3.8 + b.index * 1.4) * 0.28;
+          b.bodyMat.color.setHex(0xdc2626);
+          b.bodyMat.emissive.setHex(0x991b1b);
+          b.bodyMat.emissiveIntensity = 0.28 * bPulse + nf * 0.28;
+          b.lanternMat.emissive.setHex(0xfbbf24);
+          b.lanternMat.emissiveIntensity = 1.15 * bPulse + nf * 0.75;
+          b.beaconOuter.visible = true;
+          b.beaconInner.visible = true;
+          b.beaconOuterMat.opacity = (0.26 + nf * 0.16) * bPulse;
+          b.beaconInnerMat.opacity = (0.22 + nf * 0.14) * bPulse;
+          const rScale = 0.92 + 0.18 * Math.sin(pulseTimeSec * 3.2 + b.index);
+          b.ringMesh.scale.set(rScale, 1, rScale);
+          b.ringMat.color.setHex(bPulse > 0.85 ? 0xfbbf24 : 0xfb7185);
+          b.ringMat.opacity = 0.56 + 0.28 * bPulse;
+        }
+        b.ringMesh.position.y = wave + 0.18;
+      }
+    }
   };
 
   return {
@@ -1089,18 +1478,43 @@ export function buildIslandKuroshioVisuals(
     syncMysteryState: (
       stage: KuroshioStage,
       foundFragments: readonly KuroshioFragmentId[],
+      clearedBuoyIds: readonly string[] = [],
+      hideAct4BuoysForChallenge = false,
     ) => {
       currentStage = stage;
+      currentHideBuoysForChallenge = hideAct4BuoysForChallenge;
       const foundSet = new Set<KuroshioFragmentId>(foundFragments);
       emblemControls.forEach((ctrl, fragId) => {
         ctrl.unlocked = foundSet.has(fragId);
       });
+      const clearedSet = new Set<string>(clearedBuoyIds);
+      for (let i = 0; i < buoyVisuals.length; i += 1) {
+        buoyVisuals[i].cleared = clearedSet.has(buoyVisuals[i].id);
+      }
       updateNightAndEmblems();
     },
-    update: (dt: number) => {
+    triggerBuoyClearFlash: (buoyId: KuroshioBuoyId) => {
+      for (let i = 0; i < buoyVisuals.length; i += 1) {
+        if (buoyVisuals[i].id === buoyId) {
+          buoyVisuals[i].cleared = true;
+          buoyVisuals[i].clearFlashSec = 0.75;
+          break;
+        }
+      }
+    },
+    update: (dt: number, oceanTimeSec = pulseTimeSec) => {
       if (!group.visible) return;
-      pulseTimeSec += Math.min(0.1, Math.max(0, dt));
-      updateNightAndEmblems();
+      const safeDt = Math.min(0.1, Math.max(0, dt));
+      pulseTimeSec += safeDt;
+      for (let i = 0; i < buoyVisuals.length; i += 1) {
+        if (buoyVisuals[i].clearFlashSec > 0) {
+          buoyVisuals[i].clearFlashSec = Math.max(
+            0,
+            buoyVisuals[i].clearFlashSec - safeDt,
+          );
+        }
+      }
+      updateNightAndEmblems(oceanTimeSec);
     },
     dispose: () => {
       placementRegistry.dispose({ removeObjectsFromParent: true });

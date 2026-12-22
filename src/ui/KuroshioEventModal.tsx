@@ -16,7 +16,11 @@ export function KuroshioEventModal({
   if (!event) return null;
 
   const frag = event.fragmentId ? findKuroshioFragmentById(event.fragmentId) : null;
-  const isDecoded = event.kind === 'act1_decoded' || event.kind === 'act2_decoded';
+  const isDecoded =
+    event.kind === 'act1_decoded' ||
+    event.kind === 'act2_decoded' ||
+    event.kind === 'act3_decoded' ||
+    event.kind === 'act4_decoded';
 
   return (
     <div

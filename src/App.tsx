@@ -27,6 +27,7 @@ import {
   type FishingModalTab,
   type FishingRodId,
 } from './gameplay/islandFishingLogic';
+import { KUROSHIO_TOTAL_BUOYS } from './gameplay/kuroshioMysteryLogic';
 import { WANTED_LEVEL_LABELS } from './police';
 import { AtmModal } from './ui/AtmModal';
 import { CruiseTicketModal } from './ui/CruiseTicketModal';
@@ -152,6 +153,7 @@ const INITIAL_ISLAND_PLAY_STATUS: IslandPlayStatusSnapshot = {
     fishMaxDistanceM: 0,
     lineTension: 0,
     isThrashing: false,
+    isKuroshioBottleHooked: false,
     sharkThrillActive: false,
     catchReveal: null,
     failReason: 'none',
@@ -167,6 +169,9 @@ const INITIAL_ISLAND_PLAY_STATUS: IslandPlayStatusSnapshot = {
     stage: 'not_started',
     discoveredClueIds: [],
     foundFragments: [],
+    clearedBuoyIds: [],
+    act4BuoysActive: false,
+    nearestBuoyDistMeters: null,
     notebookOpen: false,
     eventModal: null,
     nearbyKind: 'none',
@@ -1468,7 +1473,13 @@ export function App() {
       {status.trainTransit.activeArea === 'island' &&
         status.islandPlay.kuroshio.toastMessage && (
         <div
-          className={`street-life-toast is-tone-info${hasTopAlertBanner ? ' is-stacked' : ''}`}
+          className={`street-life-toast is-tone-info${
+            status.islandPlay.watercraft.riding
+              ? ' is-watercraft-toast'
+              : hasTopAlertBanner
+                ? ' is-stacked'
+                : ''
+          }`}
           role="status"
           aria-live="polite"
         >
@@ -3198,6 +3209,10 @@ export function App() {
           airBonusBoostGain={status.islandPlay.watercraft.airBonusBoostGain}
           airBonusAirTimeSec={status.islandPlay.watercraft.airBonusAirTimeSec}
           nextRingIsAerial={status.islandPlay.watercraft.nextRingIsAerial}
+          kuroshioBuoyActive={status.islandPlay.kuroshio.act4BuoysActive}
+          kuroshioBuoyClearedCount={status.islandPlay.kuroshio.clearedBuoyIds.length}
+          kuroshioBuoyTotalCount={KUROSHIO_TOTAL_BUOYS}
+          kuroshioNearestBuoyDistM={status.islandPlay.kuroshio.nearestBuoyDistMeters}
           onOpenMenu={handleOpenIslandWatercraftMenu}
           onReturnToPier={handleReturnIslandWatercraftToPier}
         />
@@ -3248,7 +3263,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-ISLAND3a-2
+        BUILD: PHASE 6-ISLAND3b
       </div>
     </div>
   );
