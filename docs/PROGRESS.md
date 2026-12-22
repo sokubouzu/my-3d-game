@@ -1,13 +1,35 @@
 # 開発進捗記録（PROGRESS.md）
 
 ### 現在のステータス
-- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND2a-4` に加え、**`PHASE 6-ISLAND2b`（しおかぜじま本格うみづりシステム：竿レンタル＆購入・本格5フェーズファイト・魚14種＆珍品5種・BBQ料理＆バフ・売却＆将来水族館水槽向け納品記録・魚図鑑）**
+- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND2b` に加え、**`FIX-ISLAND2b-POLISH`（`PHASE 6-ISLAND2b-2`：釣り中Tポーズ解消＆3D釣り竿手元同期・魚14種の流線型カスタムメッシュ＆濡れた銀鱗PBRリアル化・釣り中上部HUD重なり解消）**
 - **次回作業ID**: 実機検証（iPad Air 第5世代 / M1）・次フェーズ（竹芝水族館水槽連携など）
-- **関連コミットID**: `PHASE 6-ISLAND2b`（本ブランチ `feat/island-2b-fishing` 参照）、`PHASE 6-ISLAND2a-4`（`feat/island-2a-jump-and-warp`）、`FIX-ISLAND2a-SPRAY`（`4cbdba6` / PR #33）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
+- **関連コミットID**: `FIX-ISLAND2b-POLISH`（本ブランチ `fix/island-2b-polish` 参照）、`PHASE 6-ISLAND2b`（`490f602` / PR #35）、`PHASE 6-ISLAND2a-4`（`41bb6bf` / PR #34）、`FIX-ISLAND2a-SPRAY`（`4cbdba6` / PR #33）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
 
 ---
 
 ## 作業履歴
+
+### 作業ID: FIX-ISLAND2b-POLISH / PHASE 6-ISLAND2b-2（釣りTポーズ＆竿非表示根治・魚14種リアル化・上部HUD重なり解消）
+- **新規ファイル**:
+  - `src/player/fishingPoseMath.ts`（純粋TS・依存0：全9釣りフェーズの竿グリップ・竿角/しなり・両手握り・上体/頭連動の単一ソース運動学）
+  - `src/player/fishingPose.ts`（ゼロアロケーション `FishingPoseController`：`Idle` 再生維持の上で背骨・頭・2関節解析腕IK・指30本握り込みを適用し、Tポーズを完全根治）
+  - `src/world/islandFishMeshMath.ts`（純粋TS・依存0：魚14種・5体型プロファイル `fusiform`/`deep_bream`/`slender_ribbon`/`flatfish`/`squid` の26×18断面ロフト魚体・口元/鰓蓋段差・二股/三日月/扇/鞭尾びれ・背/尻/腹/胸びれ・小離鰭 `finlets`・アオリイカ エンペラ＆触腕10本）
+- **変更ファイル**:
+  - `src/player/playerController.ts`、`src/engine/scene.ts`、`src/world/islandFishingVisuals.ts`、`src/index.css`、`src/App.tsx`、`src/ui/DebugHud.tsx`、`docs/PROGRESS.md`
+- **実装要点**:
+  1. **Tポーズ＆3D釣り竿非表示の根治**:
+     - `startIslandFishingAtSpotInternal` の `teleportTo()` が `reset()` でバインドポーズへ戻した後、既に `Idle` の場合に再再生・更新されず、釣りループ内でも `mixer.update(dt)` が未呼び出しだった真因を修正。`teleportTo` の確実な再評価（`reset()` + `play()` + `mixer.update(0.001)`）と毎フレーム `playerController.updateFishingPose(...)` を実装。
+     - 釣り竿座標計算の左右反転バグ（`rx = +cos(yaw)` が左 `+X` 側だった問題）と `caught_reveal` 中の非表示化を解消し、`fishingPoseMath.ts` の単一ソースから右手掌へ厳密一致（`rigScale` 補正込み）。竿・リール・ウキの太さ・ディテール・`frustumCulled = false` を強化し、右肩越しカメラ＆キャスト振りかぶり/しなり/リール回転を連動。
+  2. **魚14種リアル化（`512x256` 濡れた銀鱗 PBR）**:
+     - 楕円球＋三角板を廃止し、5体型プロファイルの流線型カスタム `BufferGeometry`（口元くぼみ・鰓蓋リッジ・尾柄絞り・フォーク/三日月/扇/鞭尾びれ・背/尻/腹/胸びれ・`kuromaguro`/`saba` の独立色 `finlets`・アオリイカのエンペラ＆触腕10本）へ刷新。
+     - `512x256` 魚種別鱗＋模様ディフューズ（`256x256` ノーマル）＋共有 `256x256` 放射状ヒレ筋透過PBR＋共有 `128x128` 立体魚眼テクスチャ（`SphereGeometry` の `+X` 瞳孔を正確外側向きへ配置）＋濡れ光沢（`metalness: 0.28..0.55`, `roughness: 0.18..0.32`）。お披露目中は右HUDカードと顔を避けた前左位置で側面＆尾びれ・胸びれ揺れ演出。
+  3. **釣り中上部HUD重なり解消**:
+     - `.island-fishing-top` を安全中央レーン（`left: 178px; right: 334px`）へ固定配置して左上 `60 FPS` および右上ボタン群（最大幅 `ゆうがた` 含む）との重なりを根絶。`.island-fishing-shark-alert`・トースト（`.is-watercraft-toast`）を下方分離し、釣り中は `.home-shortcut-btn` / `.mission-menu-btn` を一時非表示化（終了時復元）。`<=900px`/`<=720px` の狭幅レスポンシブも追加。
+- **検証内容**:
+  - `python3 scripts/quality_guard.py --changed`: 0 error(s), 0 warning(s)（下記報告参照）。
+  - Node `--experimental-strip-types` スモークテスト: 全14魚種メッシュ＆全9釣りフェーズ運動学 PASS（下記報告参照）。
+- **ビルド表記**: `BUILD: PHASE 6-ISLAND2b-2`（`App.tsx` / `DebugHud.tsx`）
+- **検証ランク**: **状態B**（環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
 
 ### 作業ID: PHASE 6-ISLAND2b（しおかぜじま本格うみづりシステム）
 - **新規ファイル**:

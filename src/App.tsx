@@ -1433,7 +1433,7 @@ export function App() {
                 ? 'drink'
                 : 'info'
           }${
-            status.islandPlay.watercraft.riding
+            status.islandPlay.watercraft.riding || islandFishingActive
               ? ' is-watercraft-toast'
               : hasTopAlertBanner || status.trainTransit.toastMessage !== null
                 ? ' is-stacked'
@@ -2242,19 +2242,21 @@ export function App() {
           </svg>
         )}
       </button>
-      <button
-        type="button"
-        className="home-shortcut-btn"
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={handleTeleportToHome}
-        aria-label="自宅へ戻る"
-        title="自宅＆マイガレージへ移動"
-      >
-        <span aria-hidden="true">🏠</span>
-        <span>自宅</span>
-      </button>
+      {!islandFishingActive && (
+        <button
+          type="button"
+          className="home-shortcut-btn"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={handleTeleportToHome}
+          aria-label="自宅へ戻る"
+          title="自宅＆マイガレージへ移動"
+        >
+          <span aria-hidden="true">🏠</span>
+          <span>自宅</span>
+        </button>
+      )}
       {/* 5-LOOP1: ミッション＆アンロックメニュー（PC: J キー） */}
-      {!isCinematicActive && (
+      {!isCinematicActive && !islandFishingActive && (
         <button
           type="button"
           className={`mission-menu-btn${
@@ -3150,7 +3152,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-ISLAND2b
+        BUILD: PHASE 6-ISLAND2b-2
       </div>
     </div>
   );

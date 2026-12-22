@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { InputSnapshot } from '../input/inputManager';
 import type { BicycleRideState } from '../vehicle/vehicleController';
 import { BicycleRiderPoseController } from './bicycleRiderPose';
+import { FishingPoseController } from './fishingPose';
+import type { FishingPoseMathInput } from './fishingPoseMath';
 import {
   createNormalizedBoneLookup,
   type LoadedPlayerModel,
@@ -91,6 +93,8 @@ export class PlayerController {
   private readonly bicyclePose: BicycleRiderPoseController;
   // PHASE 5-F3c-2 / 5-F3c-FIX1 / 5-FIX5c: さくら中央公園の遊具プレイ専用姿勢制御モジュール＆ゼロアロケーション変換バッファ
   private readonly playgroundPose: PlaygroundPoseController;
+  // FIX-ISLAND2b-POLISH: しおかぜじま釣り中の上半身＆両腕 IK ポーズ制御モジュール
+  private readonly fishingPose: FishingPoseController;
   private readonly playgroundRootInvMat = new THREE.Matrix4();
   private readonly swingLeftGripLocal = new THREE.Vector3();
   private readonly swingRightGripLocal = new THREE.Vector3();
@@ -138,6 +142,7 @@ export class PlayerController {
 
     this.bicyclePose = new BicycleRiderPoseController(this.player.model);
     this.playgroundPose = new PlaygroundPoseController(this.player.model);
+    this.fishingPose = new FishingPoseController(this.player.model);
 
     const initialY = this.ground.getGroundHeight(0, 0);
     this.player.root.position.set(0, initialY, 0);
@@ -200,6 +205,7 @@ export class PlayerController {
   ): void {
     this.bicyclePose.reset();
     this.playgroundPose.reset();
+    this.fishingPose.reset();
     anchor.add(this.player.root);
     this.player.root.position.set(0, offsetY, offsetZ);
     this.player.root.rotation.order = 'XYZ';
@@ -225,6 +231,7 @@ export class PlayerController {
   public enterBicycleRide(anchor: THREE.Group, clipName = 'Driving'): void {
     this.bicyclePose.reset();
     this.playgroundPose.reset();
+    this.fishingPose.reset();
     anchor.add(this.player.root);
     this.player.root.position.set(0, 0, 0);
     this.player.root.rotation.order = 'XYZ';
@@ -271,6 +278,7 @@ export class PlayerController {
   ): void {
     this.bicyclePose.reset();
     this.playgroundPose.reset();
+    this.fishingPose.reset();
     if (this.player.root.parent !== sceneRoot) {
       sceneRoot.add(this.player.root);
     }
@@ -294,6 +302,7 @@ export class PlayerController {
   ): void {
     this.bicyclePose.reset();
     this.playgroundPose.reset();
+    this.fishingPose.reset();
     if (this.player.root.parent !== sceneRoot) {
       sceneRoot.add(this.player.root);
     }
@@ -321,6 +330,7 @@ export class PlayerController {
   public teleportTo(x: number, y: number, z: number, yaw?: number): void {
     this.bicyclePose.reset();
     this.playgroundPose.reset();
+    this.fishingPose.reset();
     this.benchSitTimeSec = 0;
     this.resetBenchHeadPose();
     this.player.root.position.set(x, y, z);
@@ -342,10 +352,14 @@ export class PlayerController {
     this.state = 'idle';
     this.transitionToClip('Idle', true, 0.0);
     if (this.activeAction) {
+      // FIX-ISLAND2b-POLISH: 既に Idle 中でも reset() 後の Tポーズが残らないよう必ず再再生・評価する
+      this.activeAction.enabled = true;
       this.activeAction.timeScale = 1.0;
+      this.activeAction.reset();
+      this.activeAction.play();
     }
     // 降車・ワープ・ベンチ起立直後の同一フレームで全83ボーンへ正規 Idle 姿勢を即時反映
-    this.player.mixer.update(0);
+    this.player.mixer.update(0.001);
     this.player.root.updateMatrixWorld(true);
   }
 
@@ -406,6 +420,7 @@ export class PlayerController {
   ): void {
     this.bicyclePose.reset();
     this.playgroundPose.reset();
+    this.fishingPose.reset();
     this.yaw = normalizeAngle(yaw);
     this.player.root.position.set(x, y, z);
     if (Math.abs(reclinePitchRad) > 1e-4) {
@@ -514,6 +529,7 @@ export class PlayerController {
   public enterPlaygroundMode(clipName = 'Driving'): void {
     this.bicyclePose.reset();
     this.playgroundPose.reset();
+    this.fishingPose.reset();
     this.player.root.visible = true;
     this.player.root.scale.set(1, 1, 1);
     this.velocity.set(0, 0, 0);
@@ -526,6 +542,53 @@ export class PlayerController {
 
     const targetClip = this.player.actions.has(clipName) ? clipName : 'Idle';
     this.transitionToClip(targetClip, true, 0.1);
+  }
+
+  /**
+   * FIX-ISLAND2b-POLISH: しおかぜじま釣り中の立ち姿＆上半身両腕IK更新。
+   * - Idle クリップを毎フレーム再生維持することで T ポーズを完全根治する。
+   * - 直後に FishingPoseController で両腕・背骨・指を 3D釣り竿グリップへ同期する。
+   */
+  public updateFishingPose(
+    dt: number,
+    yaw: number,
+    poseInput: FishingPoseMathInput,
+  ): void {
+    const clampedDt = Math.min(Math.max(dt, 0), 0.05);
+    this.yaw = normalizeAngle(yaw);
+    this.player.root.rotation.order = 'YXZ';
+    this.player.root.rotation.set(0, this.yaw, 0);
+    this.player.root.visible = true;
+    this.velocity.set(0, 0, 0);
+    this.verticalVelocity = 0;
+    this.isGrounded = true;
+    this.isJumping = false;
+    this.state = 'idle';
+
+    this.transitionToClip('Idle', true, 0.12);
+    if (this.activeAction) {
+      this.activeAction.enabled = true;
+      this.activeAction.timeScale = 1.0;
+      if (!this.activeAction.isRunning()) {
+        this.activeAction.play();
+      }
+    }
+    this.player.mixer.update(clampedDt);
+    this.fishingPose.apply(this.player.root, poseInput);
+    this.player.root.updateMatrixWorld(true);
+  }
+
+  /** FIX-ISLAND2b-POLISH: 釣り終了時に上半身・指ボーンを解放して自然な Idle 姿勢へ即復帰 */
+  public exitFishingPose(): void {
+    this.fishingPose.reset();
+    this.transitionToClip('Idle', true, 0.12);
+    if (this.activeAction) {
+      this.activeAction.enabled = true;
+      this.activeAction.timeScale = 1.0;
+      this.activeAction.play();
+    }
+    this.player.mixer.update(0.001);
+    this.player.root.updateMatrixWorld(true);
   }
 
   /** PHASE 5-F3c-2 / 5-F3c-FIX1: バスケットブランコ乗車＆こぎフレーム更新（ゼロアロケーション・実ロープ完全同期） */
@@ -744,6 +807,7 @@ export class PlayerController {
   public exitPlaygroundMode(x: number, y: number, z: number, yaw: number): void {
     this.playgroundPose.reset();
     this.bicyclePose.reset();
+    this.fishingPose.reset();
     this.teleportTo(x, y, z, yaw);
     this.player.root.visible = true;
   }
