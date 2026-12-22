@@ -100,6 +100,7 @@ export interface IslandAreaHandle {
     playerX: number,
     playerZ: number,
     out: IslandTalkableNpcOut,
+    playerY?: number,
   ) => boolean;
   readonly beginNpcDialogue: (
     npcId: string,
@@ -377,6 +378,7 @@ export function createIslandAreaController(
       playerX: number,
       playerZ: number,
       out: IslandTalkableNpcOut,
+      playerY?: number,
     ) => {
       if (!root.visible || disposed || !islandLife) {
         out.found = false;
@@ -386,10 +388,11 @@ export function createIslandAreaController(
         out.dialogueRole = 'island_tourist_pier';
         out.distanceMeters = Infinity;
         out.x = 0;
+        out.y = 0;
         out.z = 0;
         return false;
       }
-      return islandLife.findNearestTalkableNpc(playerX, playerZ, out);
+      return islandLife.findNearestTalkableNpc(playerX, playerZ, out, playerY);
     },
     beginNpcDialogue: (npcId: string, playerX: number, playerZ: number) => {
       if (!root.visible || disposed || !islandLife) return false;

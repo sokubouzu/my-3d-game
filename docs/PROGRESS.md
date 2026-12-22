@@ -1,13 +1,33 @@
 # 開発進捗記録（PROGRESS.md）
 
 ### 現在のステータス
-- **完了済み作業ID**: `0-C` 〜 `FIX-ISLAND2b-3` に加え、**`PHASE 6-ISLAND3a`（大型歴史ミステリー『消えた黒潮号と、しおかぜじまの真実』第1弾：序章・黒潮の冒険手帳・第1幕［夜の森の隠し石碑］・第2幕［灯台4x双眼鏡の沖合暗号プレート］）**
+- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND3a`（`FIX-ISLAND3a-TS` 含む）に加え、**`FIX-ISLAND3a-NPC`（しおかぜじま全 NPC の地面・床下埋没／消失不具合の根治、および左上 `MENU` ボタンと宝センサーピルの重なり解消）**
 - **次回作業ID**: `PHASE 6-ISLAND3b`（第3幕：うみづり封印ボトル）・`3c`（第4幕：水上バイク×サメ海域の封印ブイ）・`3d`（最終幕：時系列パズル開錠・新聞号外・報奨金・羅針盤能力・自宅テレビ）および iPad Air 第5世代実機検証
-- **関連コミットID**: `PHASE 6-ISLAND3a`（本ブランチ `feat/island-3a-kuroshio` 参照）、`FIX-ISLAND2b-3`（`d44ccac` / PR #37）、`FIX-ISLAND2b-POLISH`（`1984e70` / PR #36）、`PHASE 6-ISLAND2b`（`490f602` / PR #35）、`PHASE 6-ISLAND2a-4`（`41bb6bf` / PR #34）、`FIX-ISLAND2a-SPRAY`（`4cbdba6` / PR #33）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
+- **関連コミットID**: `FIX-ISLAND3a-NPC`（本ブランチ `fix/island-3a-npc-grounding` 参照）、`FIX-ISLAND3a-TS`（`e38e862` / PR #39）、`PHASE 6-ISLAND3a`（`6e049a7` / PR #38）、`FIX-ISLAND2b-3`（`d44ccac` / PR #37）、`FIX-ISLAND2b-POLISH`（`1984e70` / PR #36）、`PHASE 6-ISLAND2b`（`490f602` / PR #35）、`PHASE 6-ISLAND2a-4`（`41bb6bf` / PR #34）、`FIX-ISLAND2a-SPRAY`（`4cbdba6` / PR #33）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
 
 ---
 
 ## 作業履歴
+
+### 作業ID: FIX-ISLAND3a-NPC（しおかぜじま全 NPC の接地・床下埋没根治＆左上 `MENU`／宝センサー重なり解消）
+- **変更ファイル**:
+  - `src/world/islandAreaConfig.ts`、`src/gameplay/islandFishingLogic.ts`、`src/world/islandLife.ts`、`src/world/islandAreaBuilder.ts`、`src/engine/scene.ts`、`src/index.css`、`src/ui/DebugHud.tsx`、`src/App.tsx`、`docs/PROGRESS.md`
+- **根本原因と修正内容**:
+  1. **全 NPC がワールド `Y ≈ 0.00m` へ沈み込んでいた真因（`src/world/islandLife.ts` 旧 L304–338、`334ba47` 由来）**:
+     - `npc.wrapper.position.y` を設定した後に `npc.wrapper.add(cloned)` を実行し、`mixer.update(0.016)` 後の旧 L334–338 でワールド空間 AABB を返す `_measureBox.setFromObject(cloned)` の `min.y`（`≈ npc.y`）をローカル `cloned.position.y` から引き算していたため、全 7 名の足元が `Y ≈ 0m` へ強制沈降していた（桟橋 `-0.55m`、つりぐや `-1.04m`、案内所 `-1.67m`［完全埋没］、灯台展望デッキ `-8.26m`［完全埋没］）。
+     - **根治**: `attachToNpc` で `mixer.update(0.016)` と `normalizeIslandCharacterScaleAndGround` を**親ラッパー未接続（`parent === null`）のローカル空間**で完結させ、`headRestQuat` 取得後に初めて `npc.wrapper.add(cloned)` を実行。問題の後処理 `cloned.position.y -= _measureBox.min.y` を削除し、`normalizeIslandCharacterScaleAndGround` 自体にも一時切り離しガードを追加。
+  2. **単一ソース歩行面高さリゾルバ導入＆個別立ち位置調整（`src/world/islandAreaConfig.ts` / `src/gameplay/islandFishingLogic.ts`）**:
+     - 展望デッキ床天端 `ISLAND_DECK_TOP_Y = 8.26m`（`lhBaseY + 0.06`）を定数化し、桟橋・案内所デッキ／段差・展望デッキ・灯台入口石段・陸地地形を統合した `sampleIslandWalkableY` / `resolveIslandNpcFloorY` を新設。
+     - `island_tourist_lighthouse` に `floorY: ISLAND_DECK_TOP_Y` (`8.26m`) と海側を見渡す `yaw: 0.22` を設定、`island_tourist_pier` に `floorY: ISLAND_PIER_Y` (`0.55m`) を明示。
+     - `island_fishing_master` をつりぐや OBB 内部＆砂埋まり床からカウンター東側乾地 `(-28.35, 25.45)` / `yaw: -0.22` へ移設（`ISLAND_FISHING_SHOP_SPEC` と完全同期）。
+     - ガイド NPC の近接首振りを `npc.spec.yaw` 相対クランプへ変更し、`findNearestTalkableNpc` に `playerY` 垂直距離フィルタ（`> 2.4m` 除外）と単一ソース `out.y = npc.y` を追加（`islandLife.ts` / `islandAreaBuilder.ts` / `scene.ts`）。足元 AO デカールにも `polygonOffset` と `frustumCulled = false` を適用。
+  3. **左上 `MENU` ボタンと宝センサーピルの重なり解消（`src/index.css` L8322）**:
+     - `.pause-menu-trigger-btn`（`top: 48px, height: 32px` → `48..80px`）は他エリア互換のため維持し、`.island-treasure-hud` の `top` を `56px` → `88px`（`8px` 間隔）へ移動。
+- **検証結果**:
+  - `node --experimental-strip-types` で全 7 NPC＋ウェイポイントの足元 Y vs 期待歩行面高さ誤差 `0.000m`（許容 `±0.05m` 以内）およびクリアランス・同期を検証：**PASS**
+  - `python3 scripts/quality_guard.py --changed`：**`0 error(s), 0 warning(s)`**
+- **ビルド表記**: `BUILD: PHASE 6-ISLAND3a-2`（`App.tsx` / `DebugHud.tsx`）
+- **検証ランク**: **状態B**（環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
 
 ### 作業ID: PHASE 6-ISLAND3a（大型歴史ミステリー『消えた黒潮号と、しおかぜじまの真実』第1弾）
 - **新規ファイル**:

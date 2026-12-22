@@ -133,6 +133,9 @@ export const ISLAND_DECK_RECT: IslandRect2D = {
   maxZ: -27.5,
 };
 
+/** 北側高台 絶景展望デッキの木製床上面 Y (m)（islandStructuresAndProps.ts の箱天端 lhBaseY - 0.08 + 0.14 と完全一致） */
+export const ISLAND_DECK_TOP_Y = ISLAND_LIGHTHOUSE_LAYOUT.baseY + 0.06; // 8.26m
+
 /** 案内所窓口インタラクト（たけしば ゆき きっぷ購入＆無料帰還救済） */
 export const ISLAND_TICKET_DESK_SPEC = {
   x: -18.5,
@@ -329,6 +332,71 @@ export function sampleIslandGroundY(x: number, z: number): number {
   }
 
   return h;
+}
+
+/**
+ * FIX-ISLAND3a-NPC: 桟橋・案内所デッキ／正面段差・灯台展望デッキ・灯台入口石段・陸地地形を統合した
+ * しおかぜじま単一ソースの歩行面高さ (m) を返す（ゼロアロケーション）。
+ */
+export function sampleIslandWalkableY(x: number, z: number): number {
+  if (
+    x >= ISLAND_PIER_RECT.minX &&
+    x <= ISLAND_PIER_RECT.maxX &&
+    z >= ISLAND_PIER_RECT.minZ &&
+    z <= ISLAND_PIER_RECT.maxZ
+  ) {
+    return ISLAND_PIER_Y;
+  }
+  if (
+    x >= ISLAND_INFO_CENTER_LAYOUT.deckMinX &&
+    x <= ISLAND_INFO_CENTER_LAYOUT.deckMaxX &&
+    z >= ISLAND_INFO_CENTER_LAYOUT.deckMinZ &&
+    z <= ISLAND_INFO_CENTER_LAYOUT.deckMaxZ
+  ) {
+    return ISLAND_INFO_CENTER_LAYOUT.deckTopY;
+  }
+  if (
+    x >= ISLAND_INFO_CENTER_LAYOUT.stepMinX &&
+    x <= ISLAND_INFO_CENTER_LAYOUT.stepMaxX &&
+    z >= ISLAND_INFO_CENTER_LAYOUT.stepMinZ &&
+    z <= ISLAND_INFO_CENTER_LAYOUT.stepMaxZ
+  ) {
+    return ISLAND_INFO_CENTER_LAYOUT.frontStepTopY;
+  }
+  if (
+    x >= ISLAND_DECK_RECT.minX &&
+    x <= ISLAND_DECK_RECT.maxX &&
+    z >= ISLAND_DECK_RECT.minZ &&
+    z <= ISLAND_DECK_RECT.maxZ
+  ) {
+    return ISLAND_DECK_TOP_Y;
+  }
+  for (let i = 0; i < ISLAND_LIGHTHOUSE_LAYOUT.steps.length; i += 1) {
+    const st = ISLAND_LIGHTHOUSE_LAYOUT.steps[i];
+    if (
+      Math.abs(x - ISLAND_LIGHTHOUSE_POS.x) <= st.width * 0.5 &&
+      z >= ISLAND_LIGHTHOUSE_POS.z + st.localZMin &&
+      z <= ISLAND_LIGHTHOUSE_POS.z + st.localZMax
+    ) {
+      return ISLAND_LIGHTHOUSE_LAYOUT.baseY + st.topLocalY;
+    }
+  }
+  return sampleIslandGroundY(x, z);
+}
+
+/**
+ * FIX-ISLAND3a-NPC: NPC の足元立ち高さ (m) を単一ソースで算出する。
+ * 初期配置で明示 floorY が指定されている場合はそれを優先し、それ以外および移動中は sampleIslandWalkableY を使用する。
+ */
+export function resolveIslandNpcFloorY(
+  spec: Pick<IslandNpcSpec, 'x' | 'z' | 'floorY'>,
+  x = spec.x,
+  z = spec.z,
+): number {
+  if (spec.floorY !== undefined && x === spec.x && z === spec.z) {
+    return spec.floorY;
+  }
+  return sampleIslandWalkableY(x, z);
 }
 
 export interface IslandShoreClampResult {
@@ -947,7 +1015,7 @@ export interface IslandNpcSpec {
   readonly speed?: number;
 }
 
-/** しおかぜじま初期 NPC 6 名（案内係員 1 名＋観光客 5 名） */
+/** しおかぜじま NPC 7 名（案内係員・つりぐや店長＋観光客 5 名） */
 export const ISLAND_NPCS: readonly IslandNpcSpec[] = [
   {
     id: 'island_guide_staff',
@@ -1003,7 +1071,8 @@ export const ISLAND_NPCS: readonly IslandNpcSpec[] = [
     targetHeightMeters: 1.58,
     x: -2.8,
     z: -31.0,
-    yaw: Math.PI * 0.85,
+    yaw: 0.22,
+    floorY: ISLAND_DECK_TOP_Y,
   },
   {
     id: 'island_tourist_trail',
@@ -1035,6 +1104,7 @@ export const ISLAND_NPCS: readonly IslandNpcSpec[] = [
     x: -30.5,
     z: 42.5,
     yaw: -Math.PI * 0.35,
+    floorY: ISLAND_PIER_Y,
   },
   {
     id: 'island_fishing_master',
@@ -1044,9 +1114,9 @@ export const ISLAND_NPCS: readonly IslandNpcSpec[] = [
     role: 'guide',
     preferredModelId: 'ch09',
     targetHeightMeters: 1.72,
-    x: -31.2,
-    z: 23.6,
-    yaw: 0.0,
+    x: -28.35,
+    z: 25.45,
+    yaw: -0.22,
   },
 ];
 

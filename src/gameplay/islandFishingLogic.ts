@@ -337,9 +337,9 @@ export const ISLAND_FISHING_SHOP_SPEC = {
   interactX: -31.2,
   interactZ: 26.2,
   interactRange: 4.4,
-  npcX: -31.2,
-  npcZ: 23.6,
-  npcYaw: 0.0,
+  npcX: -28.35,
+  npcZ: 25.45,
+  npcYaw: -0.22,
 } as const;
 
 /** 桟橋陸側西寄り・うみべBBQキッチン（釣り具店と連携して釣った魚をすぐ調理可能） */

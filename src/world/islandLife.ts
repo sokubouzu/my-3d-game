@@ -4,7 +4,7 @@ import type { LoadedPedestrianTemplate } from '../pedestrians/pedestrianManager'
 import { createNormalizedBoneLookup } from '../player/playerModel';
 import {
   ISLAND_NPCS,
-  sampleIslandGroundY,
+  resolveIslandNpcFloorY,
   type IslandNpcDialogueRole,
   type IslandNpcSpec,
 } from './islandAreaConfig';
@@ -23,6 +23,7 @@ export interface IslandTalkableNpcOut {
   dialogueRole: IslandNpcDialogueRole;
   distanceMeters: number;
   x: number;
+  y: number;
   z: number;
 }
 
@@ -44,6 +45,7 @@ export interface IslandLifeHandle {
     playerX: number,
     playerZ: number,
     out: IslandTalkableNpcOut,
+    playerY?: number,
   ) => boolean;
   readonly beginNpcDialogue: (
     npcId: string,
@@ -105,6 +107,12 @@ function normalizeIslandCharacterScaleAndGround(
   template: LoadedPedestrianTemplate,
   targetHeightMeters: number,
 ): void {
+  // 親ラッパーのワールド座標 Y が Box3.setFromObject に混入して全 NPC が Y=0 へ沈むのを防ぐため、計測中は必ず切り離す
+  const prevParent = cloned.parent;
+  if (prevParent) {
+    prevParent.remove(cloned);
+  }
+
   cloned.scale.set(1, 1, 1);
   cloned.position.set(0, 0, 0);
   cloned.rotation.set(0, 0, 0);
@@ -191,6 +199,11 @@ function normalizeIslandCharacterScaleAndGround(
   const groundOffsetY = sBoxValid ? -_measureBox.min.y : -measuredMinY * scale;
   cloned.position.set(0, groundOffsetY, 0);
   cloned.updateMatrixWorld(true);
+
+  if (prevParent) {
+    prevParent.add(cloned);
+    prevParent.updateMatrixWorld(true);
+  }
 }
 
 /**
@@ -204,7 +217,7 @@ export function createIslandLife(parent: THREE.Group): IslandLifeHandle {
   const npcs: IslandNpcRuntime[] = ISLAND_NPCS.map((spec) => {
     const wrapper = new THREE.Group();
     wrapper.name = `IslandNpc_${spec.id}`;
-    const y = spec.floorY ?? sampleIslandGroundY(spec.x, spec.z);
+    const y = resolveIslandNpcFloorY(spec);
     wrapper.position.set(spec.x, y, spec.z);
     wrapper.rotation.y = spec.yaw;
     group.add(wrapper);
@@ -249,11 +262,15 @@ export function createIslandLife(parent: THREE.Group): IslandLifeHandle {
     transparent: true,
     opacity: 0.42,
     depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
   const aoInst = new THREE.InstancedMesh(aoGeo, aoMat, npcs.length);
   aoInst.name = 'IslandNpcFootAo';
   aoInst.castShadow = false;
   aoInst.receiveShadow = false;
+  aoInst.frustumCulled = false;
   group.add(aoInst);
 
   // 旋回するウミネコ 5 羽（1 DC）
@@ -301,17 +318,6 @@ export function createIslandLife(parent: THREE.Group): IslandLifeHandle {
         node.frustumCulled = false;
       }
     });
-    normalizeIslandCharacterScaleAndGround(cloned, template, npc.spec.targetHeightMeters);
-    npc.wrapper.add(cloned);
-    npc.clonedModel = cloned;
-    npc.attachedTemplateId = modelId;
-
-    const bones = createNormalizedBoneLookup(cloned);
-    const head = bones.find('Head');
-    if (head) {
-      npc.headBone = head;
-      npc.headRestQuat.copy(head.quaternion);
-    }
 
     const mixer = new THREE.AnimationMixer(cloned);
     npc.mixer = mixer;
@@ -319,6 +325,8 @@ export function createIslandLife(parent: THREE.Group): IslandLifeHandle {
     const walkClip = template.retargetedClips.walk ?? idleClip;
     if (idleClip) {
       const act = mixer.clipAction(idleClip);
+      act.enabled = true;
+      act.setEffectiveWeight(1);
       act.play();
       npc.idleAction = act;
     }
@@ -329,13 +337,24 @@ export function createIslandLife(parent: THREE.Group): IslandLifeHandle {
       wAct.play();
       npc.walkAction = wAct;
     }
+
+    // FIX-ISLAND3a-NPC: 親ラッパーへ追加する前のローカル空間 (parent === null) で
+    // 初期 Idle ポーズ評価＋等身大スケール正規化＋足裏 minY = 0 接地を完了させ、
+    // ワールド座標 Y を誤って引き算して全 NPC が Y=0 へ埋没していた不具合を根治する。
     mixer.update(0.016);
-    // 初期モーション適用後に足元接地を再確認
-    _measureBox.setFromObject(cloned);
-    const bH = _measureBox.max.y - _measureBox.min.y;
-    if (Number.isFinite(bH) && bH >= 0.7 && bH <= 3.2 && Number.isFinite(_measureBox.min.y)) {
-      cloned.position.y -= _measureBox.min.y;
+    normalizeIslandCharacterScaleAndGround(cloned, template, npc.spec.targetHeightMeters);
+
+    const bones = createNormalizedBoneLookup(cloned);
+    const head = bones.find('Head');
+    if (head) {
+      npc.headBone = head;
+      npc.headRestQuat.copy(head.quaternion);
     }
+
+    npc.wrapper.add(cloned);
+    npc.wrapper.updateMatrixWorld(true);
+    npc.clonedModel = cloned;
+    npc.attachedTemplateId = modelId;
   };
 
   let elapsedSec = 0;
@@ -407,7 +426,7 @@ export function createIslandLife(parent: THREE.Group): IslandLifeHandle {
               const step = Math.min(dist, (npc.spec.speed ?? 1.05) * safeDt);
               npc.x += (dx / dist) * step;
               npc.z += (dz / dist) * step;
-              npc.y = sampleIslandGroundY(npc.x, npc.z);
+              npc.y = resolveIslandNpcFloorY(npc.spec, npc.x, npc.z);
               const wantYaw = Math.atan2(dx, dz);
               npc.yaw = moveAngleToward(npc.yaw, wantYaw, 3.6 * safeDt);
               moving = true;
@@ -423,7 +442,13 @@ export function createIslandLife(parent: THREE.Group): IslandLifeHandle {
           const dist = Math.hypot(dx, dz);
           const targetYaw =
             dist < 7.5
-              ? Math.max(-0.85, Math.min(0.85, Math.atan2(dx, dz)))
+              ? normalizeAngle(
+                  npc.spec.yaw +
+                    Math.max(
+                      -0.85,
+                      Math.min(0.85, normalizeAngle(Math.atan2(dx, dz) - npc.spec.yaw)),
+                    ),
+                )
               : npc.spec.yaw;
           npc.yaw = moveAngleToward(npc.yaw, targetYaw, 2.8 * safeDt);
         } else {
@@ -533,6 +558,7 @@ export function createIslandLife(parent: THREE.Group): IslandLifeHandle {
       playerX: number,
       playerZ: number,
       out: IslandTalkableNpcOut,
+      playerY?: number,
     ) => {
       out.found = false;
       out.npcId = '';
@@ -541,12 +567,14 @@ export function createIslandLife(parent: THREE.Group): IslandLifeHandle {
       out.dialogueRole = 'island_tourist_pier';
       out.distanceMeters = Infinity;
       out.x = 0;
+      out.y = 0;
       out.z = 0;
 
       let bestDist = Infinity;
       for (let i = 0; i < npcs.length; i += 1) {
         const npc = npcs[i];
         if (!npc.clonedModel) continue;
+        if (playerY !== undefined && Math.abs(playerY - npc.y) > 2.4) continue;
         const maxRange =
           npc.spec.role === 'guide'
             ? ISLAND_GUIDE_TALK_RANGE_M
@@ -561,6 +589,7 @@ export function createIslandLife(parent: THREE.Group): IslandLifeHandle {
           out.dialogueRole = npc.spec.dialogueRole;
           out.distanceMeters = dist;
           out.x = npc.x;
+          out.y = npc.y;
           out.z = npc.z;
         }
       }
