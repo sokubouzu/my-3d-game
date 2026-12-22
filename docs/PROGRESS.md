@@ -1,13 +1,36 @@
 # 開発進捗記録（PROGRESS.md）
 
 ### 現在のステータス
-- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND3a`（`FIX-ISLAND3a-TS` 含む）に加え、**`FIX-ISLAND3a-NPC`（しおかぜじま全 NPC の地面・床下埋没／消失不具合の根治、および左上 `MENU` ボタンと宝センサーピルの重なり解消）**
-- **次回作業ID**: `PHASE 6-ISLAND3b`（第3幕：うみづり封印ボトル）・`3c`（第4幕：水上バイク×サメ海域の封印ブイ）・`3d`（最終幕：時系列パズル開錠・新聞号外・報奨金・羅針盤能力・自宅テレビ）および iPad Air 第5世代実機検証
-- **関連コミットID**: `FIX-ISLAND3a-NPC`（本ブランチ `fix/island-3a-npc-grounding` 参照）、`FIX-ISLAND3a-TS`（`e38e862` / PR #39）、`PHASE 6-ISLAND3a`（`6e049a7` / PR #38）、`FIX-ISLAND2b-3`（`d44ccac` / PR #37）、`FIX-ISLAND2b-POLISH`（`1984e70` / PR #36）、`PHASE 6-ISLAND2b`（`490f602` / PR #35）、`PHASE 6-ISLAND2a-4`（`41bb6bf` / PR #34）、`FIX-ISLAND2a-SPRAY`（`4cbdba6` / PR #33）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
+- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND3a`（`FIX-ISLAND3a-TS` / `FIX-ISLAND3a-NPC` 含む）に加え、**`PHASE 6-ISLAND3b`（大型歴史ミステリー『消えた黒潮号と、しおかぜじまの真実』第2弾：第3幕［うみづり連動『黒潮号の封印ボトル』］＆ 第4幕［水上バイク×サメ海域・3つの紅い封印海標］）**
+- **次回作業ID**: `PHASE 6-ISLAND3c / 3d`（最終幕：入り江石碑の時系列パズル開錠・黄金宝箱シネマティック・『東京ベイ新聞・号外』・報奨金・蒼海の羅針盤能力・水上バイク特別色・自宅テレビ）および iPad Air 第5世代実機検証
+- **関連コミットID**: `PHASE 6-ISLAND3b`（本ブランチ `feat/island-3b-kuroshio` 参照）、`FIX-ISLAND3a-NPC`（`e4666b1`）、`FIX-ISLAND3a-TS`（`e38e862` / PR #39）、`PHASE 6-ISLAND3a`（`6e049a7` / PR #38）、`FIX-ISLAND2b-3`（`d44ccac` / PR #37）、`FIX-ISLAND2b-POLISH`（`1984e70` / PR #36）、`PHASE 6-ISLAND2b`（`490f602` / PR #35）、`PHASE 6-ISLAND2a-4`（`41bb6bf` / PR #34）、`FIX-ISLAND2a-SPRAY`（`4cbdba6` / PR #33）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
 
 ---
 
 ## 作業履歴
+
+### 作業ID: PHASE 6-ISLAND3b（大型歴史ミステリー第2弾：第3幕『黒潮号の封印ボトル』＆ 第4幕『水上バイク×サメ海域・3つの紅い封印海標』）
+- **変更ファイル**:
+  - `src/gameplay/kuroshioMysteryLogic.ts`、`src/gameplay/islandFishingLogic.ts`、`src/gameplay/islandWatercraftLogic.ts`、`src/world/islandFishingVisuals.ts`、`src/world/islandKuroshioVisuals.ts`、`src/world/islandGlbAssets.ts`、`src/world/islandAreaBuilder.ts`、`src/data/islandDialogues.ts`、`src/audio/soundManager.ts`、`src/ui/Minimap.tsx`、`src/ui/IslandFishingHud.tsx`、`src/ui/IslandWatercraftHud.tsx`、`src/ui/KuroshioEventModal.tsx`、`src/engine/scene.ts`、`src/App.tsx`、`src/ui/DebugHud.tsx`、`src/index.css`、`docs/PROGRESS.md`
+- **実装要点**:
+  1. **第3幕（海の試練）：うみづり連動『黒潮号の封印ボトル』**:
+     - `stage === 'act3_ready'` 時に「ナブラ直撃」または「夜の `cove_rock` キャスト着水」で確実に封印ボトルがヒット（全竿・全エサ対応／順序飛び・重複獲得防止）。
+     - 黄金の波紋サイン（発生中ナブラ中心・夜の入り江岩場）＆つりぐや店長 NPC の第3幕ヒント会話・証言メモ `clue_fishing_bottle` 追加。
+     - ★4 相当のフェア激闘ファイト（無料竿 `trial_bamboo` でも「暴れ中に巻くのを止める」で確実に釣り上げ可能）＋ファイト中ホオジロザメ背びれ通過確定演出＋糸切れ時 `metal_jig` ロスト保護。
+     - 3D 封印ボトル造形（`LatheGeometry` 深緑アンティークガラス＋巻物羊皮紙＋真鍮バンド＋赤封蝋コルク、クーラー枠＆通常図鑑 19 種非消費）。
+     - 釣り上げ時に神秘ファンファーレ（`act3_decode`）＋歴史断片③『潮目（`shiome`）』獲得＋`stage = 'act4_buoys'` 即セーブ＋封印石碑 3 つ目点灯＋第3幕解読モーダル。
+  2. **第4幕（勇気の突破）：水上バイク×サメ海域『3つの紅い封印海標（ブイ）』**:
+     - 事前 Node クリアランス検証済みの沖合深水 3 箇所（すべて `PlacementRegistry` 9 点接地・明示 `collider: none`、チャレンジ中は非表示・判定停止）:
+       - `buoy_shark_patrol`: `(64.0, 38.0)`（サメ回遊エリア）
+       - `buoy_cove_offshore`: `(68.0, -24.0)`（海賊の入り江沖）
+       - `buoy_lighthouse_offshore`: `(-16.0, -116.0)`（灯台沖ジャンプ台 `ramp_free_lighthouse` の `-X` 直進ライン）
+     - 水平 `5.5m`（ジャンプ滞空高さ不問）タッチ解除＋ブースト `+35%` 回復＋解除 SE（`buoy_unlock`）＋水柱＆黄金衝撃波＋即セーブ。解除ごとにサメ警戒度／一時急接近（`alertLevel` / `surgeTimerSec`、最高速 `14.2m/s`・浅瀬クランプ `10.5m`・無敵猶予 `2.2s` 完全維持）。
+     - ミニマップ（`targetGate.kind = 'kuroshio_buoy'` 紅＋金ハロー）＆水上バイク HUD 進捗表示（フリーライド限定）。
+     - 3 基目解除で開門チャイム（`act4_complete`）＋水上バイク安全ホバリング停止＋歴史断片④『誓い（`chikai`）』獲得＋`stage = 'final_vault'` 即セーブ＋封印石碑 4/4 点灯。
+  3. **次フェーズ（`PHASE 6-ISLAND3c / 3d`）接続点**:
+     - `stage === 'final_vault'` かつ封印石碑 4/4 点灯状態で石碑を調べると `PHASE 6-ISLAND3c` 予告メッセージを表示。時系列パズル開錠・黄金宝箱・号外・報奨金・羅針盤・特別色・自宅テレビは未着手。
+- **ビルド表記**: `BUILD: PHASE 6-ISLAND3b`（`App.tsx` / `DebugHud.tsx`）
+- **検証ランク**: **状態B**（環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
 
 ### 作業ID: FIX-ISLAND3a-NPC（しおかぜじま全 NPC の接地・床下埋没根治＆左上 `MENU`／宝センサー重なり解消）
 - **変更ファイル**:

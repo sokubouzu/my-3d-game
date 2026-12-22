@@ -46,7 +46,7 @@ export interface MinimapGateTarget {
   active: boolean;
   x: number;
   z: number;
-  kind: 'start' | 'checkpoint' | 'goal';
+  kind: 'start' | 'checkpoint' | 'goal' | 'kuroshio_buoy';
 }
 
 export interface MinimapMissionTarget {
@@ -1037,16 +1037,21 @@ export function Minimap({
         const pulse = 0.5 + 0.5 * Math.sin(now * 0.008);
         const isGoal = tg.kind === 'goal';
         const isStart = tg.kind === 'start';
-        const mainColor = isGoal
-          ? '#fbbf24'
-          : isStart
-            ? '#34d399'
-            : '#38bdf8';
-        const haloColor = isGoal
-          ? 'rgba(251, 191, 36, 0.45)'
-          : isStart
-            ? 'rgba(52, 211, 153, 0.35)'
-            : 'rgba(56, 189, 248, 0.45)';
+        const isBuoy = tg.kind === 'kuroshio_buoy';
+        const mainColor = isBuoy
+          ? '#f43f5e'
+          : isGoal
+            ? '#fbbf24'
+            : isStart
+              ? '#34d399'
+              : '#38bdf8';
+        const haloColor = isBuoy
+          ? 'rgba(251, 191, 36, 0.58)'
+          : isGoal
+            ? 'rgba(251, 191, 36, 0.45)'
+            : isStart
+              ? 'rgba(52, 211, 153, 0.35)'
+              : 'rgba(56, 189, 248, 0.45)';
 
         ctx.save();
         ctx.translate(gx, gy);

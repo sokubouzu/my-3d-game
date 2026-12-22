@@ -18,6 +18,8 @@ export const AQUARIUM_FIRST_BONUS_RATE = 0.3;
 export const NABURA_ACTIVE_DURATION_SEC = 26.0;
 export const NABURA_COOLDOWN_DURATION_SEC = 10.0;
 export const NABURA_HIT_RADIUS_M = 4.8;
+/** PHASE 6-ISLAND3b: 第3幕『黒潮号の封印ボトル』専用ID（図鑑19種・クーラー枠とは独立） */
+export const KUROSHIO_SEALED_BOTTLE_ID = 'kuroshio_sealed_bottle' as const;
 
 export type FishingSpotId = 'pier' | 'beach' | 'cove_rock';
 export type FishingRodId =
@@ -213,6 +215,7 @@ export interface FishingCatchResult {
   readonly naburaDirectHit: boolean;
   readonly caughtAtSpot: FishingSpotId;
   readonly trivia: string;
+  readonly isKuroshioSealedBottle?: boolean;
 }
 
 export type FishingSizeRank = 'S' | 'M' | 'L' | 'BIG' | 'KING';
@@ -276,6 +279,7 @@ export interface FishingSimState {
   bobberY: number;
   bobberZ: number;
   naburaDirectHit: boolean;
+  isKuroshioBottleHooked: boolean;
   nibblesRemaining: number;
   waitUntilNextEventSec: number;
   biteWindowSec: number;
@@ -310,6 +314,7 @@ export interface FishingStepContext {
   weather: FishingWeather;
   nabura: NaburaState;
   luckBuffActive: boolean;
+  kuroshioAct3Ready?: boolean;
   getOceanWaveOffset: (x: number, z: number) => number;
 }
 
@@ -2068,6 +2073,30 @@ export function stepNaburaState(
   nabura.worldZ = pt.z;
 }
 
+/** PHASE 6-ISLAND3b: 第3幕『黒潮号の封印ボトル』の確定釣果を生成（クーラー枠・図鑑19種を消費しない） */
+export function createKuroshioSealedBottleCatch(
+  spotId: FishingSpotId,
+  naburaDirectHit: boolean,
+): FishingCatchResult {
+  return {
+    speciesId: KUROSHIO_SEALED_BOTTLE_ID,
+    kind: 'oddity',
+    name: '黒潮号の封印ボトル',
+    hiragana: 'くろしおごう の ふういんボトル',
+    icon: '🍾',
+    rarity: 4,
+    sizeCm: 36.0,
+    weightKg: 1.45,
+    sellPriceYen: 0,
+    isBigSize: false,
+    naburaDirectHit,
+    caughtAtSpot: spotId,
+    trivia:
+      'あかい ふうろう で とじられた ふるい ガラスびん。なかに まかれた ようひし が みえる！',
+    isKuroshioSealedBottle: true,
+  };
+}
+
 export function createFishingSimState(): FishingSimState {
   return {
     active: false,
@@ -2089,6 +2118,7 @@ export function createFishingSimState(): FishingSimState {
     bobberY: ISLAND_SEA_LEVEL_Y,
     bobberZ: 0,
     naburaDirectHit: false,
+    isKuroshioBottleHooked: false,
     nibblesRemaining: 0,
     waitUntilNextEventSec: 0,
     biteWindowSec: 1.4,
@@ -2154,6 +2184,7 @@ export function beginFishingAtSpot(
   sim.bobberY = ISLAND_SEA_LEVEL_Y;
   sim.bobberZ = sim.castTargetZ;
   sim.naburaDirectHit = false;
+  sim.isKuroshioBottleHooked = false;
   sim.nibblesRemaining = 0;
   sim.waitUntilNextEventSec = 0;
   sim.biteRemainingSec = 0;
@@ -2281,21 +2312,31 @@ export function stepFishingSession(
       sim.naburaDirectHit = hitNabura;
       if (hitNabura) eventsOut.naburaHitNow = true;
 
-      sim.pendingCatch = rollFishingCatch(
-        {
-          spotId: sim.spotId,
-          rodId: sim.rodId,
-          baitId: sim.baitId,
-          timeOfDay: ctx.timeOfDay,
-          weather: ctx.weather,
-          naburaDirectHit: hitNabura,
-          luckBuffActive: ctx.luckBuffActive,
-        },
-        rng,
-      );
-      sim.nibblesRemaining = 1 + Math.floor(rng() * 3); // 1〜3回の前アタリ
-      const baseWait = (1.65 + rng() * 1.6) / bait.biteSpeedMul;
-      sim.waitUntilNextEventSec = hitNabura ? baseWait * 0.62 : baseWait;
+      const hitBottle =
+        Boolean(ctx.kuroshioAct3Ready) &&
+        (hitNabura || (sim.spotId === 'cove_rock' && ctx.timeOfDay === 'night'));
+      sim.isKuroshioBottleHooked = hitBottle;
+      if (hitBottle) {
+        sim.pendingCatch = createKuroshioSealedBottleCatch(sim.spotId, hitNabura);
+        sim.nibblesRemaining = 1 + Math.floor(rng() * 2);
+        sim.waitUntilNextEventSec = 1.2 + rng() * 0.7;
+      } else {
+        sim.pendingCatch = rollFishingCatch(
+          {
+            spotId: sim.spotId,
+            rodId: sim.rodId,
+            baitId: sim.baitId,
+            timeOfDay: ctx.timeOfDay,
+            weather: ctx.weather,
+            naburaDirectHit: hitNabura,
+            luckBuffActive: ctx.luckBuffActive,
+          },
+          rng,
+        );
+        sim.nibblesRemaining = 1 + Math.floor(rng() * 3); // 1〜3回の前アタリ
+        const baseWait = (1.65 + rng() * 1.6) / bait.biteSpeedMul;
+        sim.waitUntilNextEventSec = hitNabura ? baseWait * 0.62 : baseWait;
+      }
       sim.phase = 'waiting';
       sim.phaseTimerSec = 0;
     }
@@ -2315,7 +2356,9 @@ export function stepFishingSession(
       } else {
         const rarity = sim.pendingCatch?.rarity ?? 1;
         const baseWin = Math.max(0.95, 1.85 - (rarity - 1) * 0.22);
-        sim.biteWindowSec = baseWin * rod.hitWindowMul;
+        sim.biteWindowSec = sim.isKuroshioBottleHooked
+          ? Math.max(1.35, 1.55 * rod.hitWindowMul)
+          : baseWin * rod.hitWindowMul;
         sim.biteRemainingSec = sim.biteWindowSec;
         sim.phase = 'bite';
         sim.phaseTimerSec = 0;
@@ -2355,14 +2398,20 @@ export function stepFishingSession(
       const sp = sim.pendingCatch
         ? findCatchableSpecies(sim.pendingCatch.speciesId)
         : null;
-      const startDist = Math.max(8.0, sim.castDistM);
+      const startDist = sim.isKuroshioBottleHooked
+        ? Math.max(9.0, Math.min(22.0, sim.castDistM))
+        : Math.max(8.0, sim.castDistM);
       sim.fishDistanceM = startDist;
-      sim.fishMaxDistanceM = Math.max(startDist + 8.0, rod.maxCastM + 10.0);
+      sim.fishMaxDistanceM = sim.isKuroshioBottleHooked
+        ? Math.max(startDist + 12.0, rod.maxCastM + 12.0)
+        : Math.max(startDist + 8.0, rod.maxCastM + 10.0);
       sim.fishLateralOffsetM = 0;
       sim.fishStamina = 100;
       sim.lineTension = 32;
       sim.isThrashing = false;
-      sim.thrashTimerSec = Math.max(0.85, 1.5 - (sp?.thrashFreq ?? 0.3) * 0.6);
+      sim.thrashTimerSec = sim.isKuroshioBottleHooked
+        ? 1.35
+        : Math.max(0.85, 1.5 - (sp?.thrashFreq ?? 0.3) * 0.6);
       sim.slackTimerSec = 0;
       sim.sharkPassRolled = false;
       sim.phase = 'fighting';
@@ -2384,11 +2433,19 @@ export function stepFishingSession(
     const sp = sim.pendingCatch
       ? findCatchableSpecies(sim.pendingCatch.speciesId)
       : null;
-    const strength = sp?.fightStrength ?? 1.0;
-    const thrashFreq = sp?.thrashFreq ?? 0.35;
+    const isBottle = sim.isKuroshioBottleHooked;
+    const strength = isBottle ? 1.45 : (sp?.fightStrength ?? 1.0);
+    const thrashFreq = isBottle ? 0.44 : (sp?.thrashFreq ?? 0.35);
 
-    // 低確率で沖合のホオジロザメが横切るスリル演出（★4/★5 のみ1ファイト1回）
-    if (
+    // 封印ボトル戦は確定で沖合ホオジロザメ通過スリルを発生（通常魚は ★4/★5 のみ確率発生）
+    if (isBottle) {
+      if (!sim.sharkPassRolled && sim.phaseTimerSec >= 1.2) {
+        sim.sharkPassRolled = true;
+        sim.sharkThrillActive = true;
+        sim.sharkThrillTimerSec = 5.8;
+        eventsOut.sharkPassTriggeredNow = true;
+      }
+    } else if (
       !sim.sharkPassRolled &&
       sp &&
       sp.kind === 'fish' &&
@@ -2432,7 +2489,10 @@ export function stepFishingSession(
           (4.6 * rod.reelPower) / (0.65 + strength * 0.42),
         );
         sim.fishDistanceM = Math.max(0, sim.fishDistanceM - pullSpeed * safeDt);
-        sim.lineTension += ((16.5 * strength) / rod.lineStrength - 8.5) * safeDt;
+        const calmTensionGain = isBottle
+          ? (11.5 * strength) / Math.max(1.15, rod.lineStrength) - 8.5
+          : (16.5 * strength) / rod.lineStrength - 8.5;
+        sim.lineTension += calmTensionGain * safeDt;
         sim.lineTension = Math.max(22, sim.lineTension);
         sim.fishStamina = Math.max(0, sim.fishStamina - 14.0 * safeDt);
         eventsOut.reelTickNow = true;
@@ -2442,7 +2502,10 @@ export function stepFishingSession(
       const cool = sim.isThrashing ? 11.0 : 32.0;
       sim.lineTension = Math.max(8, sim.lineTension - cool * safeDt);
       if (sim.isThrashing) {
-        sim.fishDistanceM += Math.max(0.4, (1.9 * strength) / rod.lineStrength) * safeDt;
+        const driftOut = isBottle
+          ? (1.45 * strength) / Math.max(1.15, rod.lineStrength)
+          : (1.9 * strength) / rod.lineStrength;
+        sim.fishDistanceM += Math.max(0.4, driftOut) * safeDt;
         sim.slackTimerSec = 0;
       } else {
         sim.slackTimerSec += safeDt;
@@ -2469,13 +2532,13 @@ export function stepFishingSession(
       wave +
       (sim.isThrashing ? Math.sin(sim.phaseTimerSec * 28) * 0.16 : -0.18);
 
-    // 糸切れ判定（100%超過）
+    // 糸切れ判定（100%超過：封印ボトル戦では metal_jig をロストさせない親切保護）
     if (sim.lineTension >= 100) {
       sim.lineTension = 100;
       sim.phase = 'line_snapped';
       sim.phaseTimerSec = 0;
       sim.failReason = 'line_snap';
-      sim.metalJigLost = sim.baitId === 'metal_jig';
+      sim.metalJigLost = sim.baitId === 'metal_jig' && !sim.isKuroshioBottleHooked;
       eventsOut.lineSnappedNow = true;
       return;
     }

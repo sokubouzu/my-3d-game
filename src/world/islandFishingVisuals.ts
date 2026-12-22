@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import {
+  computeNaburaWorldPoint,
   findCatchableSpecies,
   ISLAND_BBQ_GRILL_SPEC,
   ISLAND_FISHING_SHOP_SPEC,
   ISLAND_FISHING_SPOTS,
+  KUROSHIO_SEALED_BOTTLE_ID,
   type CatchableSpeciesDef,
   type FishingRodId,
   type FishingRodTheme,
@@ -44,6 +46,8 @@ export interface IslandFishingVisualsHandle {
     playerPos: THREE.Vector3,
     playerYaw: number,
     cameraQuat?: THREE.Quaternion,
+    kuroshioAct3Ready?: boolean,
+    isNightMode?: boolean,
   ) => void;
   readonly triggerWaterSplash: (wx: number, wz: number, intensity?: number) => void;
   readonly triggerBbqCookSteam: () => void;
@@ -1329,6 +1333,70 @@ export function buildIslandFishingVisuals(
   naburaBirdInst.frustumCulled = false;
   naburaGroup.add(naburaBirdInst);
 
+  // PHASE 6-ISLAND3b: 第3幕（stage === 'act3_ready'）専用の黄金波紋ヒントサイン（既存 rippleGeo/rippleTex/foamTex 再利用）
+  const createGoldHintSignGroup = (name: string): {
+    group: THREE.Group;
+    rings: THREE.Mesh[];
+    ringMats: THREE.MeshBasicMaterial[];
+    sheen: THREE.Mesh;
+    sheenMat: THREE.MeshBasicMaterial;
+  } => {
+    const g = new THREE.Group();
+    g.name = name;
+    g.visible = false;
+    group.add(g);
+    const rings: THREE.Mesh[] = [];
+    const ringMats: THREE.MeshBasicMaterial[] = [];
+    for (let i = 0; i < 2; i += 1) {
+      const m = trackMat(
+        new THREE.MeshBasicMaterial({
+          map: rippleTex,
+          color: i === 0 ? 0xfbbf24 : 0xfef08a,
+          transparent: true,
+          opacity: 0.72,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          polygonOffset: true,
+          polygonOffsetFactor: -5,
+          polygonOffsetUnits: -5,
+        }),
+      );
+      const r = new THREE.Mesh(rippleGeo, m);
+      r.renderOrder = 13;
+      r.castShadow = false;
+      r.receiveShadow = false;
+      r.frustumCulled = false;
+      g.add(r);
+      rings.push(r);
+      ringMats.push(m);
+    }
+    const sheenMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        map: foamTex,
+        color: 0xfde68a,
+        transparent: true,
+        opacity: 0.34,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        polygonOffset: true,
+        polygonOffsetFactor: -5,
+        polygonOffsetUnits: -5,
+      }),
+    );
+    const sheen = new THREE.Mesh(rippleGeo, sheenMat);
+    sheen.renderOrder = 13;
+    sheen.castShadow = false;
+    sheen.receiveShadow = false;
+    sheen.frustumCulled = false;
+    g.add(sheen);
+    return { group: g, rings, ringMats, sheen, sheenMat };
+  };
+
+  const act3NaburaGoldHint = createGoldHintSignGroup('KuroshioAct3NaburaGoldHint');
+  const act3CoveGoldHint = createGoldHintSignGroup('KuroshioAct3CoveGoldHint');
+  const act3CoveSpot = ISLAND_FISHING_SPOTS.find((s) => s.id === 'cove_rock') ?? ISLAND_FISHING_SPOTS[2];
+  const act3CoveHintPt = computeNaburaWorldPoint(act3CoveSpot, 13.5, 0);
+
   // =========================================================================
   // 5. 3D 釣り竿（しなる6セグメント＋リール回転）＋釣り糸＋ウキ＋水しぶき
   // =========================================================================
@@ -1823,6 +1891,258 @@ export function buildIslandFishingVisuals(
     return g;
   };
 
+  const createKuroshioBottleTextures = (aniso: number): {
+    glassMap: THREE.CanvasTexture;
+    parchmentMap: THREE.CanvasTexture;
+    waxMap: THREE.CanvasTexture;
+  } => {
+    // 深緑アンティークガラス（128x128）
+    const gc = document.createElement('canvas');
+    gc.width = 128;
+    gc.height = 128;
+    const gctx = gc.getContext('2d');
+    if (gctx) {
+      const gg = gctx.createLinearGradient(0, 0, 128, 128);
+      gg.addColorStop(0.0, '#0f4c3a');
+      gg.addColorStop(0.42, '#1e7b5c');
+      gg.addColorStop(0.72, '#0d4a38');
+      gg.addColorStop(1.0, '#072a20');
+      gctx.fillStyle = gg;
+      gctx.fillRect(0, 0, 128, 128);
+      for (let i = 0; i < 24; i += 1) {
+        const px = (i * 47) % 120;
+        const py = (i * 71) % 120;
+        gctx.fillStyle = i % 2 === 0 ? 'rgba(167, 243, 208, 0.12)' : 'rgba(5, 46, 22, 0.22)';
+        gctx.beginPath();
+        gctx.ellipse(px, py, 6 + (i % 6), 3 + (i % 4), 0.3, 0, Math.PI * 2);
+        gctx.fill();
+      }
+      gctx.fillStyle = 'rgba(236, 253, 245, 0.28)';
+      gctx.fillRect(18, 0, 10, 128);
+      gctx.fillRect(86, 0, 5, 128);
+    }
+    const glassMap = trackTex(new THREE.CanvasTexture(gc));
+    glassMap.colorSpace = THREE.SRGBColorSpace;
+    glassMap.anisotropy = aniso;
+
+    // 巻かれた古い羊皮紙（256x256）
+    const pc = document.createElement('canvas');
+    pc.width = 256;
+    pc.height = 256;
+    const pctx = pc.getContext('2d');
+    if (pctx) {
+      const pg = pctx.createLinearGradient(0, 0, 0, 256);
+      pg.addColorStop(0.0, '#f4e4bd');
+      pg.addColorStop(0.5, '#e8cfa0');
+      pg.addColorStop(1.0, '#caa86f');
+      pctx.fillStyle = pg;
+      pctx.fillRect(0, 0, 256, 256);
+      pctx.strokeStyle = 'rgba(92, 58, 30, 0.42)';
+      pctx.lineWidth = 4;
+      pctx.strokeRect(14, 14, 228, 228);
+      pctx.fillStyle = 'rgba(67, 40, 20, 0.65)';
+      for (let i = 0; i < 8; i += 1) {
+        pctx.fillRect(36, 46 + i * 22, i % 3 === 0 ? 156 : 182, 5);
+      }
+      // 小さな黄金の黒潮紋章
+      pctx.strokeStyle = '#b45309';
+      pctx.lineWidth = 6;
+      pctx.beginPath();
+      pctx.arc(128, 128, 28, 0, Math.PI * 2);
+      pctx.stroke();
+    }
+    const parchmentMap = trackTex(new THREE.CanvasTexture(pc));
+    parchmentMap.colorSpace = THREE.SRGBColorSpace;
+    parchmentMap.anisotropy = aniso;
+
+    // 赤い封蝋（128x128）
+    const wc = document.createElement('canvas');
+    wc.width = 128;
+    wc.height = 128;
+    const wctx = wc.getContext('2d');
+    if (wctx) {
+      const wg = wctx.createRadialGradient(54, 48, 8, 64, 64, 66);
+      wg.addColorStop(0.0, '#ef4444');
+      wg.addColorStop(0.55, '#b91c1c');
+      wg.addColorStop(1.0, '#7f1d1d');
+      wctx.fillStyle = wg;
+      wctx.fillRect(0, 0, 128, 128);
+      for (let i = 0; i < 18; i += 1) {
+        wctx.fillStyle = 'rgba(254, 202, 202, 0.14)';
+        wctx.beginPath();
+        wctx.arc((i * 37) % 120, (i * 53) % 120, 4 + (i % 5), 0, Math.PI * 2);
+        wctx.fill();
+      }
+    }
+    const waxMap = trackTex(new THREE.CanvasTexture(wc));
+    waxMap.colorSpace = THREE.SRGBColorSpace;
+    waxMap.anisotropy = aniso;
+
+    return { glassMap, parchmentMap, waxMap };
+  };
+
+  const buildKuroshioSealedBottleModel = (): THREE.Group => {
+    const g = new THREE.Group();
+    g.name = 'KuroshioSealedBottle3D';
+    const tex = createKuroshioBottleTextures(maxAnisotropy);
+
+    // 1) LatheGeometry 深緑アンティークガラス瓶
+    const profile: THREE.Vector2[] = [
+      new THREE.Vector2(0.0, -0.34),
+      new THREE.Vector2(0.11, -0.36),
+      new THREE.Vector2(0.17, -0.33),
+      new THREE.Vector2(0.18, -0.26),
+      new THREE.Vector2(0.185, 0.08),
+      new THREE.Vector2(0.165, 0.16),
+      new THREE.Vector2(0.072, 0.24),
+      new THREE.Vector2(0.068, 0.37),
+      new THREE.Vector2(0.088, 0.39),
+      new THREE.Vector2(0.086, 0.42),
+      new THREE.Vector2(0.06, 0.42),
+    ];
+    const bottleGeo = trackGeo(new THREE.LatheGeometry(profile, 20));
+    const glassMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: tex.glassMap,
+        normalMap: sharedPbr?.archConcreteNormalMap ?? null,
+        normalScale: new THREE.Vector2(0.12, 0.12),
+        color: 0x34d399,
+        transparent: true,
+        opacity: 0.62,
+        roughness: 0.14,
+        metalness: 0.14,
+        envMapIntensity: 1.15,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const bottleMesh = new THREE.Mesh(bottleGeo, glassMat);
+    bottleMesh.renderOrder = 16;
+    g.add(bottleMesh);
+
+    // 2) 中に透けて見える巻かれた羊皮紙＆赤い結び紐
+    const scrollMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: tex.parchmentMap,
+        normalMap: texBundle.coralSand.normalMap,
+        normalScale: new THREE.Vector2(0.16, 0.16),
+        roughness: 0.88,
+        metalness: 0.0,
+      }),
+    );
+    const waxMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        map: tex.waxMap,
+        normalMap: sharedPbr?.archConcreteNormalMap ?? null,
+        normalScale: new THREE.Vector2(0.28, 0.28),
+        roughness: 0.42,
+        metalness: 0.05,
+      }),
+    );
+    const scrollGroup = new THREE.Group();
+    scrollGroup.position.set(0.0, -0.04, 0.0);
+    scrollGroup.rotation.set(0.12, 0.35, 0.22);
+    const scrollBody = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.064, 0.062, 0.36, 14)),
+      scrollMat,
+    );
+    const scrollTie = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.066, 0.011, 8, 16)),
+      waxMat,
+    );
+    scrollTie.rotation.x = Math.PI * 0.5;
+    scrollGroup.add(scrollBody, scrollTie);
+    g.add(scrollGroup);
+
+    // 3) 真鍮補強バンド（水平2本＋首リング＋縦ストラット4本）
+    const brassBandMat = trackMat(
+      applySharedMetalPbr(
+        new THREE.MeshStandardMaterial({
+          color: 0xd9a742,
+          normalMap: sharedPbr?.galvanizedMetalNormalMap ?? null,
+          roughnessMap: sharedPbr?.galvanizedMetalRoughnessMap ?? null,
+          roughness: 0.28,
+          metalness: 0.88,
+          envMapIntensity: 1.05,
+        }),
+        sharedPbr,
+      ),
+    );
+    for (const by of [-0.22, 0.06]) {
+      const band = new THREE.Mesh(
+        trackGeo(new THREE.TorusGeometry(0.186, 0.014, 8, 22)),
+        brassBandMat,
+      );
+      band.rotation.x = Math.PI * 0.5;
+      band.position.y = by;
+      g.add(band);
+    }
+    const neckBand = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.074, 0.01, 8, 16)),
+      brassBandMat,
+    );
+    neckBand.rotation.x = Math.PI * 0.5;
+    neckBand.position.y = 0.26;
+    g.add(neckBand);
+    const strapGeo = trackGeo(new THREE.BoxGeometry(0.018, 0.29, 0.012));
+    for (let i = 0; i < 4; i += 1) {
+      const ang = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
+      const strap = new THREE.Mesh(strapGeo, brassBandMat);
+      strap.position.set(Math.cos(ang) * 0.188, -0.08, Math.sin(ang) * 0.188);
+      strap.rotation.y = -ang + Math.PI * 0.5;
+      g.add(strap);
+    }
+
+    // 4) コルク栓＆赤い封蝋キャップ＆正面紋章シーリング
+    const cork = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.062, 0.056, 0.11, 12)),
+      corkMat,
+    );
+    cork.position.y = 0.43;
+    const waxCap = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.088, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.65)),
+      waxMat,
+    );
+    waxCap.position.y = 0.43;
+    const waxSealFront = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.058, 0.058, 0.018, 16)),
+      waxMat,
+    );
+    waxSealFront.rotation.x = Math.PI * 0.5;
+    waxSealFront.position.set(0, 0.08, 0.194);
+    const waxCrestGold = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.036, 0.008, 6, 16)),
+      brassBandMat,
+    );
+    waxCrestGold.position.set(0, 0.08, 0.205);
+    g.add(cork, waxCap, waxSealFront, waxCrestGold);
+
+    // 5) 神秘的な黄金のハロー（背面）
+    const auraMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        map: foamTex,
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.34,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const aura = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.15, 1.35)), auraMat);
+    aura.position.set(0, 0.04, -0.22);
+    aura.renderOrder = 14;
+    g.add(aura);
+
+    g.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = false;
+        obj.frustumCulled = false;
+      }
+    });
+    return g;
+  };
+
   const getOrCreateShowcaseModel = (
     speciesId: string,
   ): {
@@ -1833,6 +2153,20 @@ export function buildIslandFishingVisuals(
   } | null => {
     const cached = showcaseCache.get(speciesId);
     if (cached) return cached;
+
+    if (speciesId === KUROSHIO_SEALED_BOTTLE_ID) {
+      const m = buildKuroshioSealedBottleModel();
+      showcaseRoot.add(m);
+      const entry = {
+        model: m,
+        tailPivot: null,
+        pecLeftPivot: null,
+        pecRightPivot: null,
+      };
+      showcaseCache.set(speciesId, entry);
+      return entry;
+    }
+
     const sp = findCatchableSpecies(speciesId);
     if (!sp) return null;
 
@@ -2107,6 +2441,8 @@ export function buildIslandFishingVisuals(
       playerPos: THREE.Vector3,
       playerYaw: number,
       cameraQuat?: THREE.Quaternion,
+      kuroshioAct3Ready = false,
+      isNightMode = false,
     ) => {
       const safeDt = Math.max(0, Math.min(0.05, dt));
       elapsedSec += safeDt;
@@ -2204,6 +2540,45 @@ export function buildIslandFishingVisuals(
         }
         naburaBirdInst.instanceMatrix.needsUpdate = true;
       }
+
+      // PHASE 6-ISLAND3b: 第3幕推理ヒント「黄金の波紋サイン」（ナブラ中心 & 夜の入り江岩場海域）
+      const animateGoldHint = (
+        hint: typeof act3NaburaGoldHint,
+        visible: boolean,
+        wx: number,
+        wz: number,
+        baseRadius: number,
+      ): void => {
+        hint.group.visible = visible;
+        if (!visible) return;
+        const hw = sampleIslandOceanWaveOffset(wx, wz, oceanTimeSec);
+        const hy = ISLAND_WATER_Y + hw + 0.13;
+        for (let i = 0; i < hint.rings.length; i += 1) {
+          const cycle = (elapsedSec * 0.52 + i * 0.5) % 1;
+          const sc = baseRadius * (0.55 + cycle * 0.9);
+          hint.rings[i].position.set(wx, hy, wz);
+          hint.rings[i].scale.set(sc, 1, sc);
+          hint.ringMats[i].opacity = (1 - cycle * 0.85) * 0.78;
+        }
+        const sheenPulse = 0.85 + Math.sin(elapsedSec * 3.1) * 0.18;
+        hint.sheen.position.set(wx, hy - 0.01, wz);
+        hint.sheen.scale.set(baseRadius * 0.92 * sheenPulse, 1, baseRadius * 0.92 * sheenPulse);
+        hint.sheenMat.opacity = 0.24 + 0.14 * Math.sin(elapsedSec * 3.1);
+      };
+      animateGoldHint(
+        act3NaburaGoldHint,
+        kuroshioAct3Ready && nabura.active,
+        nabura.worldX,
+        nabura.worldZ,
+        7.8,
+      );
+      animateGoldHint(
+        act3CoveGoldHint,
+        kuroshioAct3Ready && isNightMode,
+        act3CoveHintPt.x,
+        act3CoveHintPt.z,
+        8.6,
+      );
 
       // 釣り竿・糸・ウキ・ターゲットリング更新（FIX-ISLAND2b-POLISH: fishingPoseMath 単一ソース同期）
       if (sim.active) {
@@ -2402,11 +2777,19 @@ export function buildIslandFishingVisuals(
             playerPos.z + fz * 1.18 + leftZ * 0.28,
           );
           showcaseRoot.rotation.order = 'YXZ';
-          showcaseRoot.rotation.set(
-            -0.12 + Math.sin(showcaseElapsedSec * 2.1) * 0.05,
-            playerYaw + Math.PI * 0.42 + Math.sin(showcaseElapsedSec * 1.15) * 0.42,
-            0.04 * Math.sin(showcaseElapsedSec * 1.7),
-          );
+          if (activeShowcaseId === KUROSHIO_SEALED_BOTTLE_ID) {
+            showcaseRoot.rotation.set(
+              Math.sin(showcaseElapsedSec * 1.4) * 0.08,
+              playerYaw + showcaseElapsedSec * 0.95,
+              Math.sin(showcaseElapsedSec * 1.1) * 0.14,
+            );
+          } else {
+            showcaseRoot.rotation.set(
+              -0.12 + Math.sin(showcaseElapsedSec * 2.1) * 0.05,
+              playerYaw + Math.PI * 0.42 + Math.sin(showcaseElapsedSec * 1.15) * 0.42,
+              0.04 * Math.sin(showcaseElapsedSec * 1.7),
+            );
+          }
           const cached = showcaseCache.get(activeShowcaseId);
           if (cached?.tailPivot) {
             cached.tailPivot.rotation.y = Math.sin(showcaseElapsedSec * 10.5) * 0.28;

@@ -236,7 +236,15 @@ export function IslandFishingHud({
 
       {fishing.phase === 'bite' && (
         <div className="island-fishing-controls is-bite">
-          <div className="island-fishing-hit-banner">⚡ HIT!! いまだ！</div>
+          <div
+            className={`island-fishing-hit-banner${
+              fishing.isKuroshioBottleHooked ? ' is-kuroshio-bottle' : ''
+            }`}
+          >
+            {fishing.isKuroshioBottleHooked
+              ? '✨ きんいろの てごたえ！ おもい なにかが かかった！！'
+              : '⚡ HIT!! いまだ！'}
+          </div>
           <div className="island-fishing-bar-track is-bite-timer">
             <div
               className="island-fishing-bar-fill is-bite"
@@ -259,15 +267,26 @@ export function IslandFishingHud({
       {/* Phase 3: 本格ファイト */}
       {fishing.phase === 'fighting' && (
         <div className="island-fishing-controls is-fight">
+          {fishing.isKuroshioBottleHooked && (
+            <div className="island-fishing-kuroshio-badge">
+              🍾 ふういん ボトル と 激闘中！
+            </div>
+          )}
           {fishing.isThrashing && (
             <div className="island-fishing-thrash-warn" role="alert">
-              ⚠️ あばれてる！ まくのを とめろ！
+              {fishing.isKuroshioBottleHooked
+                ? '⚠️ つよい ちょうりゅう！ まくのを とめろ！'
+                : '⚠️ あばれてる！ まくのを とめろ！'}
             </div>
           )}
           <div className="island-fishing-fight-meters">
             <div className="island-fishing-meter">
               <div className="island-fishing-meter-head">
-                <span>さかな まで の きょり</span>
+                <span>
+                  {fishing.isKuroshioBottleHooked
+                    ? 'ボトル まで の きょり'
+                    : 'さかな まで の きょり'}
+                </span>
                 <strong>{fishing.fishDistanceM.toFixed(1)}m</strong>
               </div>
               <div className="island-fishing-bar-track">
@@ -314,76 +333,110 @@ export function IslandFishingHud({
       )}
 
       {/* Phase 4: 3D お披露目カード */}
-      {fishing.phase === 'caught_reveal' && fishing.catchReveal && (
-        <div className="island-fishing-reveal-card" role="dialog" aria-label="つりあげたよ">
-          <div className="island-fishing-reveal-badges">
-            <span className="island-fishing-rarity">
-              {formatStars(fishing.catchReveal.rarity)}
-            </span>
-            <span
-              className={`island-fishing-rank-badge is-rank-${fishing.catchReveal.sizeRank.toLowerCase()}`}
-            >
-              {formatSizeRankBadge(fishing.catchReveal.sizeRank)}
-            </span>
-            {fishing.catchReveal.isNewSpecies && (
-              <span className="island-fishing-badge is-new">NEW!</span>
-            )}
-            {fishing.catchReveal.isNewRecord && !fishing.catchReveal.isNewSpecies && (
-              <span className="island-fishing-badge is-rec">🏆 NEW RECORD!</span>
-            )}
-            {fishing.catchReveal.naburaDirectHit && (
-              <span className="island-fishing-badge is-nabura">ナブラ ちょくげき！</span>
-            )}
-          </div>
-          <h2 className="island-fishing-reveal-title">
-            {fishing.catchReveal.icon} {fishing.catchReveal.name}
-          </h2>
-          <div className="island-fishing-reveal-sub">
-            （{fishing.catchReveal.hiragana}）
-          </div>
-          <div className="island-fishing-reveal-stats">
-            <span>📏 {fishing.catchReveal.sizeCm.toFixed(1)} cm</span>
-            <span>⚖️ {fishing.catchReveal.weightKg.toFixed(2)} kg</span>
-            <span>💰 約 ¥{fishing.catchReveal.sellPriceYen.toLocaleString('en-US')}</span>
-          </div>
-          {fishing.catchReveal.isNewSpecies ? (
+      {fishing.phase === 'caught_reveal' &&
+        fishing.catchReveal &&
+        (fishing.catchReveal.isKuroshioSealedBottle ? (
+          <div
+            className="island-fishing-reveal-card is-kuroshio-bottle"
+            role="dialog"
+            aria-label="くろしおごう の ふういんボトル"
+          >
+            <div className="island-fishing-reveal-badges">
+              <span className="island-fishing-badge is-rec">✨ きちょうひん</span>
+              <span className="island-fishing-badge is-new">📜 くろしおごう の てがかり</span>
+            </div>
+            <h2 className="island-fishing-reveal-title">
+              {fishing.catchReveal.icon} {fishing.catchReveal.name}
+            </h2>
+            <div className="island-fishing-reveal-sub">
+              （{fishing.catchReveal.hiragana}）
+            </div>
             <div className="island-fishing-record-box is-first">
-              ✨ はつゲット！ さいだい きろく に とうろく！
+              クーラーわく しょうひ なし・じどう かいどく！
             </div>
-          ) : fishing.catchReveal.isNewRecord &&
-            fishing.catchReveal.previousMaxCm !== null ? (
-            <div className="island-fishing-record-box is-record-up">
-              🏆 さいだい きろく こうしん！（まえの きろく{' '}
-              {fishing.catchReveal.previousMaxCm.toFixed(1)} cm → +
-              {fishing.catchReveal.recordDeltaCm.toFixed(1)} cm UP!）
+            <p className="island-fishing-reveal-trivia">
+              {fishing.catchReveal.trivia}
+            </p>
+            <div className="island-fishing-reveal-actions">
+              <button
+                type="button"
+                className="island-fishing-main-btn is-keep"
+                onClick={onKeepCatch}
+              >
+                📜 ふうろう を あけて まきもの を よむ！
+              </button>
             </div>
-          ) : (
-            <div className="island-fishing-record-box is-record-stay">
-              じぶんの さいだい きろく：{fishing.catchReveal.bestMaxCm.toFixed(1)} cm
-              （あと {fishing.catchReveal.remainingToRecordCm.toFixed(1)} cm で こうしん！）
-            </div>
-          )}
-          <p className="island-fishing-reveal-trivia">
-            {fishing.catchReveal.trivia}
-          </p>
-          <div className="island-fishing-reveal-actions">
-            <button
-              type="button"
-              className="island-fishing-main-btn is-keep"
-              onClick={onKeepCatch}
-            >
-              🧊 クーラーボックスへ いれる
-            </button>
-            <button
-              type="button"
-              className="island-fishing-mini-btn is-release"
-              onClick={onReleaseCatch}
-            >
-              🌊 リリースする（ずかん きろく）
-            </button>
           </div>
-        </div>
-      )}
+        ) : (
+          <div className="island-fishing-reveal-card" role="dialog" aria-label="つりあげたよ">
+            <div className="island-fishing-reveal-badges">
+              <span className="island-fishing-rarity">
+                {formatStars(fishing.catchReveal.rarity)}
+              </span>
+              <span
+                className={`island-fishing-rank-badge is-rank-${fishing.catchReveal.sizeRank.toLowerCase()}`}
+              >
+                {formatSizeRankBadge(fishing.catchReveal.sizeRank)}
+              </span>
+              {fishing.catchReveal.isNewSpecies && (
+                <span className="island-fishing-badge is-new">NEW!</span>
+              )}
+              {fishing.catchReveal.isNewRecord && !fishing.catchReveal.isNewSpecies && (
+                <span className="island-fishing-badge is-rec">🏆 NEW RECORD!</span>
+              )}
+              {fishing.catchReveal.naburaDirectHit && (
+                <span className="island-fishing-badge is-nabura">ナブラ ちょくげき！</span>
+              )}
+            </div>
+            <h2 className="island-fishing-reveal-title">
+              {fishing.catchReveal.icon} {fishing.catchReveal.name}
+            </h2>
+            <div className="island-fishing-reveal-sub">
+              （{fishing.catchReveal.hiragana}）
+            </div>
+            <div className="island-fishing-reveal-stats">
+              <span>📏 {fishing.catchReveal.sizeCm.toFixed(1)} cm</span>
+              <span>⚖️ {fishing.catchReveal.weightKg.toFixed(2)} kg</span>
+              <span>💰 約 ¥{fishing.catchReveal.sellPriceYen.toLocaleString('en-US')}</span>
+            </div>
+            {fishing.catchReveal.isNewSpecies ? (
+              <div className="island-fishing-record-box is-first">
+                ✨ はつゲット！ さいだい きろく に とうろく！
+              </div>
+            ) : fishing.catchReveal.isNewRecord &&
+              fishing.catchReveal.previousMaxCm !== null ? (
+              <div className="island-fishing-record-box is-record-up">
+                🏆 さいだい きろく こうしん！（まえの きろく{' '}
+                {fishing.catchReveal.previousMaxCm.toFixed(1)} cm → +
+                {fishing.catchReveal.recordDeltaCm.toFixed(1)} cm UP!）
+              </div>
+            ) : (
+              <div className="island-fishing-record-box is-record-stay">
+                じぶんの さいだい きろく：{fishing.catchReveal.bestMaxCm.toFixed(1)} cm
+                （あと {fishing.catchReveal.remainingToRecordCm.toFixed(1)} cm で こうしん！）
+              </div>
+            )}
+            <p className="island-fishing-reveal-trivia">
+              {fishing.catchReveal.trivia}
+            </p>
+            <div className="island-fishing-reveal-actions">
+              <button
+                type="button"
+                className="island-fishing-main-btn is-keep"
+                onClick={onKeepCatch}
+              >
+                🧊 クーラーボックスへ いれる
+              </button>
+              <button
+                type="button"
+                className="island-fishing-mini-btn is-release"
+                onClick={onReleaseCatch}
+              >
+                🌊 リリースする（ずかん きろく）
+              </button>
+            </div>
+          </div>
+        ))}
 
       {/* バラシ / 糸切れ */}
       {(fishing.phase === 'escaped' || fishing.phase === 'line_snapped') && (

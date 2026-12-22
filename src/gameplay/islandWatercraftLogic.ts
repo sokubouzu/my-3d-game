@@ -762,6 +762,8 @@ export interface IslandSharkAiCraftTarget {
   readonly vx: number;
   readonly vz: number;
   readonly allowStalk: boolean;
+  readonly alertLevel?: number;
+  readonly surgeTimerSec?: number;
 }
 
 export interface IslandSharkAiStepResult {
@@ -928,6 +930,10 @@ export function stepIslandSharkAi(
 
   let allowStalk = false;
   if (craftTarget && craftTarget.active && craftTarget.allowStalk) {
+    const alertLvl = Math.max(0, Math.min(2, craftTarget.alertLevel ?? 0));
+    const surgeBoost = (craftTarget.surgeTimerSec ?? 0) > 0 ? 1 : 0;
+    const effWarnDist = WATERCRAFT_SHARK_WARN_DIST_M + alertLvl * 5.0 + surgeBoost * 14.0;
+    const effLeashDist = WATERCRAFT_SHARK_MAX_LEASH_DIST_M + alertLvl * 10.0 + surgeBoost * 22.0;
     const distToCraft = Math.hypot(craftTarget.x - state.x, craftTarget.z - state.z);
     const distCraftFromOrbit = Math.hypot(
       craftTarget.x - ISLAND_SHARK_ORBIT.centerX,
@@ -935,8 +941,8 @@ export function stepIslandSharkAi(
     );
     const craftShoreSigned = getIslandShoreSignedDist(craftTarget.x, craftTarget.z);
     if (
-      distToCraft <= WATERCRAFT_SHARK_WARN_DIST_M &&
-      distCraftFromOrbit <= WATERCRAFT_SHARK_MAX_LEASH_DIST_M &&
+      distToCraft <= effWarnDist &&
+      distCraftFromOrbit <= effLeashDist &&
       craftShoreSigned >= WATERCRAFT_MIN_SHORE_SIGNED_DIST_M + 2.0
     ) {
       allowStalk = true;

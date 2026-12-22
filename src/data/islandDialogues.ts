@@ -1,5 +1,6 @@
 import type { DialogueEntry } from './npcDialogues';
 import {
+  findKuroshioClueById,
   findKuroshioClueByNpcRole,
   type KuroshioStage,
 } from '../gameplay/kuroshioMysteryLogic';
@@ -467,13 +468,17 @@ export function getIslandDialoguesForTreasureState(
     npcRole: string,
     discovered: readonly string[],
   ) => { isAllComplete: boolean; targetSpotLabel: string | null; hintText: string },
-  _kuroshioContext?: IslandKuroshioDialogueContext,
+  kuroshioContext?: IslandKuroshioDialogueContext,
 ): readonly DialogueEntry[] {
   const guideHint = hintBuilder('island_guide', discoveredIds);
   const guideClue = findKuroshioClueByNpcRole('island_guide');
   const beachClue = findKuroshioClueByNpcRole('island_tourist_beach_b');
   const forestClue = findKuroshioClueByNpcRole('island_tourist_trail');
   const fishingClue = findKuroshioClueByNpcRole('island_fishing_master');
+  const bottleClue = findKuroshioClueById('clue_fishing_bottle');
+  const showBottleHint =
+    kuroshioContext?.stage === 'act3_ready' ||
+    kuroshioContext?.stage === 'act4_buoys';
   const dynamicEntries: DialogueEntry[] = [];
 
   // 案内所係員：宝探しヒント・おすすめ・帰り船に加え「150ねんまえ の くろしおごう」選択肢を統合
@@ -607,18 +612,33 @@ export function getIslandDialoguesForTreasureState(
     });
   }
 
-  // つりぐや店長（釣りスポット・ナブラ案内＋初代灯台守の北西300°証言）
+  // つりぐや店長（釣りスポット・ナブラ案内＋初代灯台守の北西300°証言＋第3幕封印ボトルヒント）
   if (fishingClue) {
     dynamicEntries.push({
-      id: 'isl_fishing_master_kuroshio',
+      id: `isl_fishing_master_kuroshio_${showBottleHint ? 'act3' : 'base'}`,
       npcKind: 'citizen',
       category: 'area',
       priority: 98,
       condition: { roles: ['island_fishing_master'] },
       pages: [
         {
-          text: 'いらっしゃい！ しおかぜ つりぐや へ ようこそ！ 釣り の こと でも しま の むかしばなし でも きいてくれ。',
+          text:
+            kuroshioContext?.stage === 'act3_ready'
+              ? 'おおっ、いい ところ に きたな！ さいきん、よる の いりえ いわば や ナブラ で きんいろ に ひかる ふるい ボトル が うわさ に なってるぞ！'
+              : 'いらっしゃい！ しおかぜ つりぐや へ ようこそ！ 釣り の こと でも しま の むかしばなし でも きいてくれ。',
           choices: [
+            ...(showBottleHint && bottleClue
+              ? [
+                  {
+                    id: 'kuroshio_clue_bottle',
+                    label: bottleClue.choiceLabel,
+                    nextPages: [
+                      { text: bottleClue.dialogueLine },
+                      { text: bottleClue.dialogueSubLine },
+                    ],
+                  },
+                ]
+              : []),
             {
               id: 'kuroshio_clue_fishing',
               label: fishingClue.choiceLabel,

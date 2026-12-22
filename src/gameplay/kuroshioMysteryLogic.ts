@@ -1,21 +1,47 @@
 /**
- * PHASE 6-ISLAND3a: 大型歴史ミステリー『消えた黒潮号と、しおかぜじまの真実』純粋ロジックリーフモジュール。
+ * PHASE 6-ISLAND3a / 3b: 大型歴史ミステリー『消えた黒潮号と、しおかぜじまの真実』純粋ロジックリーフモジュール。
  * - Three.js・DOM・他モジュールに一切依存しない（循環参照・TDZ 完全ゼロ、Node --experimental-strip-types 単体テスト直接実行可）。
  * - 既存の8種宝探し（islandTreasure）とは完全に独立したデータ構造＆セーブ領域で管理する。
- * - 後続フェーズ（3b: うみづり封印ボトル / 3c: 水上バイク×サメ海域の封印ブイ / 3d: 時系列パズル開錠・新聞号外・羅針盤・自宅テレビ）へ
- *   そのまま接続できる拡張可能なステージ＆断片定義を備える。
+ * - 3b で第3幕（うみづり封印ボトル・断片③「潮目」）＆第4幕（水上バイク×サメ海域の紅い封印海標3基・断片④「誓い」）を実装。
+ * - 後続フェーズ（3c / 3d: 時系列パズル開錠・新聞号外・報奨金・羅針盤・水上バイク特別色・自宅テレビ）へそのまま接続可能。
  */
 
 export type KuroshioStage =
   | 'not_started'
   | 'act1_stone'
   | 'act2_binoculars'
-  | 'act3_ready' // 3aの到達点（次フェーズ3bで第3幕・第4幕へ接続）
+  | 'act3_ready'
   | 'act4_buoys'
-  | 'final_vault'
+  | 'final_vault' // 3bの到達点（次フェーズ3c/3dで最終幕パズルへ接続）
   | 'completed';
 
 export type KuroshioFragmentId = 'arashi' | 'todai' | 'shiome' | 'chikai';
+
+export type KuroshioBuoyId =
+  | 'buoy_shark_patrol'
+  | 'buoy_cove_offshore'
+  | 'buoy_lighthouse_offshore';
+
+export interface KuroshioSealedBuoyDef {
+  readonly id: KuroshioBuoyId;
+  readonly index: 1 | 2 | 3;
+  readonly name: string;
+  readonly areaLabel: string;
+  readonly x: number;
+  readonly z: number;
+  readonly triggerRadiusM: number;
+  readonly nearJumpRampHint?: string;
+}
+
+export interface KuroshioBuoyTouchOutcome {
+  readonly clearedNow: boolean;
+  readonly allClearedNow: boolean;
+  readonly touchedBuoy: KuroshioSealedBuoyDef | null;
+  readonly boostGain: number;
+  readonly clearedCount: number;
+  readonly totalCount: number;
+  readonly nextState: KuroshioMysterySaveRecord;
+}
 
 export interface KuroshioMysterySaveRecord {
   stage: KuroshioStage;
@@ -136,6 +162,73 @@ export interface KuroshioPrologueContent {
 }
 
 export const KUROSHIO_TOTAL_FRAGMENTS = 4;
+
+/** 第3幕：うみづり連動『黒潮号の封印ボトル』定数 */
+export const KUROSHIO_SEALED_BOTTLE_SPECIES_ID = 'kuroshio_sealed_bottle' as const;
+export const KUROSHIO_ACT3_COVE_SPOT_ID = 'cove_rock' as const;
+
+/** 第4幕：水上バイク×サメ海域『3つの紅い封印海標（ブイ）』定数 */
+export const KUROSHIO_BUOY_TRIGGER_RADIUS_M = 5.5;
+export const KUROSHIO_BUOY_BOOST_RECOVERY = 35;
+export const KUROSHIO_TOTAL_BUOYS = 3;
+
+/**
+ * 紅い封印海標 3 基の事前検証済み沖合座標（深水海域・既存コース/ジャンプ台/障害ブイ/岩/桟橋/離れ岩から全離隔済み）
+ * - buoy_shark_patrol (64, 38): サメ回遊楕円内 (dShark=20.6m), shore=+21.3m, minRing=14.4m, minRamp=15.2m
+ * - buoy_cove_offshore (68, -24): 海賊の入り江沖 (dShark=42.0m), shore=+19.5m, minRing=24.1m, minBuoy=18.4m
+ * - buoy_lighthouse_offshore (-16, -116): ramp_free_lighthouse (2,-116,-X向き) の正面着水ライン上, shore=+60.9m, minRing=23.4m
+ */
+export const KUROSHIO_SEALED_BUOYS: readonly KuroshioSealedBuoyDef[] = [
+  {
+    id: 'buoy_shark_patrol',
+    index: 1,
+    name: '第一の紅い海標（サメ回遊海域）',
+    areaLabel: 'サメ かいゆう かいいき',
+    x: 64.0,
+    z: 38.0,
+    triggerRadiusM: KUROSHIO_BUOY_TRIGGER_RADIUS_M,
+  },
+  {
+    id: 'buoy_cove_offshore',
+    index: 2,
+    name: '第二の紅い海標（海賊の入り江沖）',
+    areaLabel: 'かいぞく の いりえ おき',
+    x: 68.0,
+    z: -24.0,
+    triggerRadiusM: KUROSHIO_BUOY_TRIGGER_RADIUS_M,
+  },
+  {
+    id: 'buoy_lighthouse_offshore',
+    index: 3,
+    name: '第三の紅い海標（灯台沖ジャンプ海域）',
+    areaLabel: 'とうだい おき ジャンプ かいいき',
+    x: -16.0,
+    z: -116.0,
+    triggerRadiusM: KUROSHIO_BUOY_TRIGGER_RADIUS_M,
+    nearJumpRampHint: 'とうだいおき ジャンプだい から だいジャンプ で ねらえるよ！',
+  },
+];
+
+export const KUROSHIO_VALID_BUOY_IDS: ReadonlySet<string> = new Set<string>(
+  KUROSHIO_SEALED_BUOYS.map((b) => b.id),
+);
+
+/** 第3幕：封印ボトル内部の羊皮紙（黒潮号船長と初代灯台守の記録） */
+export const KUROSHIO_ACT3_SCROLL_CONTENT = {
+  title: 'れきし だんぺん ③『潮目（しおめ）』を てに いれた！',
+  subtitle: 'ふういん ボトル の なか の ふるい ようひし が あかした しんじつ',
+  bodyLines: [
+    '「あらし の よる、むらびと を まもるため われら は おとり と なり、いりえ へ ふね を しずめた。」',
+    '「さいご の かいひょう 3つ は、うみ の まもりぬし［ホオジロザメ］の なわばり へ うかべて ある――」',
+    '（くろしおごう の せんちょう と しょだい とうだいもり の きろく）',
+  ],
+  cipherTitle: 'だい4まく：おきあい の『あかい ふういん かいひょう（3つ）』',
+  cipherLines: [
+    'すいじょうバイク の『フリーライド』で おきあい へ でよう！',
+    '① サメ かいゆう かいいき　② かいぞく の いりえ おき　③ とうだい おき ジャンプ かいいき',
+    'あかい ビーコン の かいひょう に タッチする と ターボブースト が +35% かいふく！',
+  ],
+} as const;
 
 /** 夜の森石碑が夜光鉱石で浮かび上がる夜間判定しきい値 */
 export const KUROSHIO_NIGHT_FACTOR_THRESHOLD = 0.55;
@@ -273,13 +366,27 @@ export const KUROSHIO_CLUE_CATALOG: readonly KuroshioClueDef[] = [
       'ふつう の め じゃ とおすぎて みえない から、ばいりつ 4x の ズーム が いる かも なぁ。',
     choiceLabel: '📜 むかし の とうだいもり の はなし',
   },
+  {
+    id: 'clue_fishing_bottle',
+    npcRole: 'island_fishing_master',
+    speakerLabel: 'つりぐや の てんちょう',
+    areaLabel: 'しおかぜ つりぐや',
+    title: 'きんいろ に ひかる ふるい ボトル',
+    summary:
+      'よるの かいぞくの いりえ いわば か、さかな が はねる ナブラ に なげると、きんいろに ひかる ふるい ボトル が かかるらしい。どんな さお や エサ でも チャレンジ できる！',
+    dialogueLine:
+      'よるの いりえ いわば か、さかなが はねる ナブラ に なげると、きんいろに ひかる ふるい ボトルが かかるらしいぞ！',
+    dialogueSubLine:
+      'どんな さお や エサ でも かかる らしい が、あばれる とき は リール を とめて じょうず に まきあげて な！',
+    choiceLabel: '🍾 きんいろ の ボトル の うわさ',
+  },
 ];
 
 export const KUROSHIO_VALID_CLUE_IDS: ReadonlySet<string> = new Set<string>(
   KUROSHIO_CLUE_CATALOG.map((c) => c.id),
 );
 
-/** 歴史断片カタログ（全4種：3aで「arashi」「todai」獲得可能、残り2種は後続フェーズ接続） */
+/** 歴史断片カタログ（全4種：3aで「arashi」「todai」、3bで「shiome」「chikai」すべて獲得可能） */
 export const KUROSHIO_FRAGMENT_CATALOG: readonly KuroshioFragmentDef[] = [
   {
     id: 'arashi',
@@ -321,11 +428,13 @@ export const KUROSHIO_FRAGMENT_CATALOG: readonly KuroshioFragmentDef[] = [
     icon: '🍾',
     emblemColor: '#2dd4bf',
     glowColorHex: 0x2dd4bf,
-    availableInPhase3a: false,
-    sourceLabel: 'だい3まく（PHASE 6-ISLAND3b かいほう よてい）',
-    inscription: '（みはっけん の ふういん）',
-    summary: 'つぎ の アップデート（PHASE 6-ISLAND3b）の うみづり で ときあかせる ふういん だよ。',
-    lockedHint: 'うみづり で『くろしおごう の ふういんボトル』を さがそう（3bで かいほう よてい）。',
+    availableInPhase3a: true,
+    sourceLabel: 'だい3まく：うみづり『くろしおごう の ふういんボトル』',
+    inscription:
+      '「あらし の よる、むらびと を まもるため われら は おとり と なり、いりえ へ ふね を しずめた。さいご の かいひょう 3つ は、うみ の まもりぬし［ホオジロザメ］の なわばり へ うかべて ある――」',
+    summary:
+      '黒潮号の船長たちは追っ手から島民を守るため自らおとりとなって入り江に船を沈め、最後の鍵を海の3つの紅い海標へ託した。',
+    lockedHint: 'ナブラ ちょくげき、または『よる』の『かいぞくの いりえ いわば』へ キャストしよう！',
   },
   {
     id: 'chikai',
@@ -335,11 +444,13 @@ export const KUROSHIO_FRAGMENT_CATALOG: readonly KuroshioFragmentDef[] = [
     icon: '⚓',
     emblemColor: '#fb7185',
     glowColorHex: 0xfb7185,
-    availableInPhase3a: false,
-    sourceLabel: 'だい4まく（PHASE 6-ISLAND3c かいほう よてい）',
-    inscription: '（みはっけん の ふういん）',
-    summary: 'つぎ の アップデート（PHASE 6-ISLAND3c）の すいじょうバイク×サメ かいいき で かいほう されるよ。',
-    lockedHint: 'おおあらし を しのいだ ふういん ブイ を めぐろう（3cで かいほう よてい）。',
+    availableInPhase3a: true,
+    sourceLabel: 'だい4まく：すいじょうバイク×サメ かいいき『あかい ふういん かいひょう 3つ』',
+    inscription:
+      '「サメ の なわばり を こえる ゆうき ある もの よ。4つ の もんしょう を ともした とき、しおかぜじま の しんじつ の とびら は ひらくであろう――」',
+    summary:
+      'ホオジロザメが守る3つの紅い海標を突破したことで、海賊の入り江奥の『黒潮の封印石碑』に刻まれた4つの紋章すべてが点灯した。',
+    lockedHint: 'すいじょうバイク の フリーライド で、おきあい の『あかい ふういん かいひょう（3つ）』に タッチしよう！',
   },
 ];
 
@@ -393,9 +504,9 @@ const STAGE_GUIDES_MAP: Readonly<Record<KuroshioStage, KuroshioStageGuide>> = {
   },
   act3_ready: {
     stage: 'act3_ready',
-    actBadge: 'だい2まく クリア！',
-    title: 'つぎ の てがかり：ふういん ボトル を おって',
-    objective: 'うみづり で『くろしおごう の ふういんボトル』を さがそう！（PHASE 6-ISLAND3b かいほう よてい）',
+    actBadge: 'だい3まく',
+    title: 'うみ の しれん：くろしおごう の ふういん ボトル',
+    objective: 'うみづり で『ナブラ』へ ちょくげき、または『よる』の『かいぞくの いりえ いわば』へ なげて ボトル を つりあげよう！',
     cipherTitle: 'しょだい とうだいもり の にっし【しょうねん の 記憶】',
     cipherLines: [
       '「わたし は くろしおごう に すくわれた むら の しょうねん だ。」',
@@ -403,42 +514,41 @@ const STAGE_GUIDES_MAP: Readonly<Record<KuroshioStage, KuroshioStageGuide>> = {
       '　さいご の かぎ の ボトル は、さかな が むれる『ナブラ』か しずかな『よる の いりえ』へ たくした――」',
     ],
     hints: [
-      'だい1まく・だい2まく は どちらも かいどく かんりょう！ おめでとう！',
-      '「かいぞく の いりえ」の おく の ふういん せきひ を みにいくと、2つ の もんしょう（嵐・灯台）が ひかっているよ！',
-      'のこり 2つ の だんぺん（潮目・誓い）は、つぎ の アップデート（PHASE 6-ISLAND3b / 3c）で かいほう よてい だよ！',
+      'うみづり の さお（むりょう たけざお でも OK）を かりて、「きんいろ の はもん」が きらめく うみ を さがそう！',
+      'さかな が はねる「ナブラ（どの スポット・じかんたい でも OK）」か、じかん を『よる』に した「かいぞくの いりえ いわば」へ なげると かならず かかるよ！',
+      'ほんアタリ したら まきはじめよう！ つよい ちょうりゅう で あばれている あいだ は リール を とめ、おちついた とき に ゆっくり まきあげれば つりあげられるよ！',
     ],
-    nextPhaseNote:
-      'だい2まく クリア！ つぎ の てがかり：うみづり で『くろしおごう の ふういんボトル』を さがそう（つぎの アップデート PHASE 6-ISLAND3b で かいほう よてい！）',
   },
   act4_buoys: {
     stage: 'act4_buoys',
-    actBadge: 'だい4まく（じゅんびちゅう）',
-    title: 'すいじょうバイク×サメ かいいき の ふういん ブイ',
-    objective: 'PHASE 6-ISLAND3c で かいほう よてい だよ。',
-    cipherTitle: 'つづく ぼうけん',
-    cipherLines: [
-      'ふういん された 4つ の だんぺん を あつめると、かいぞく の いりえ の おく の とびら が ひらくよ。',
-    ],
+    actBadge: 'だい4まく',
+    title: 'ゆうき の とっぱ：3つ の あかい ふういん かいひょう',
+    objective: 'すいじょうバイク の フリーライド で、おきあいの『あかい ふういん かいひょう（3つ）』を サメに きをつけて タッチしよう！',
+    cipherTitle: 'くろしおごう の せんちょう の まきもの',
+    cipherLines: KUROSHIO_ACT3_SCROLL_CONTENT.cipherLines,
     hints: [
-      'PHASE 6-ISLAND3c の アップデート を おたのしみに！',
-      'いま は 8しゅ の たからさがし や うみづり を たのしみながら まつことが できるよ。',
-      'かいぞく の いりえ の ふういん せきひ も ときどき みにいって みよう。',
+      'さんばし の すいじょうバイク から『フリーライド』で うみ へ でよう！（リングチャレンジ中 は ひょうじ されないよ）',
+      'あかく て きんいろ に ひかる おおきな はしら（ビーコン）と、ミニマップ の あかい マーク を めざそう！ ① サメかいいき ② いりえ おき ③ とうだい おき の 3つ だ。',
+      'かいひょう に タッチする と ターボブースト が +35% かいふく！ サメ が せまったら ブースト で いっきに ふりきろう！（とうだい おき の かいひょう は ジャンプだい から とんで ねらえるよ！）',
     ],
   },
   final_vault: {
     stage: 'final_vault',
-    actBadge: 'さいしゅうまく（じゅんびちゅう）',
-    title: 'しん の たからばこ と じけいれつ パズル',
-    objective: 'PHASE 6-ISLAND3d で かいほう よてい だよ。',
-    cipherTitle: 'つづく ぼうけん',
+    actBadge: 'だい4まく クリア！',
+    title: '4つ の もんしょう が すべて ともった！',
+    objective: 'かいぞく の いりえ おく の『ふういん せきひ』を しらべて みよう！（さいしゅうまく は PHASE 6-ISLAND3c で かいほう よてい！）',
+    cipherTitle: 'すべて の もんしょう が そろった！',
     cipherLines: [
-      '4つ の もんしょう が そろい、いよいよ ふういん せきひ の なぞ が とける とき が くる！',
+      '『嵐・灯台・潮目・誓い』――4つ の ひかり が ひとつ に つながった。',
+      'ついに『くろしおごう の しんじつ』の とびら が ひらく じゅんび が ととのった！',
     ],
     hints: [
-      'PHASE 6-ISLAND3d の アップデート を おたのしみに！',
-      'てちょう の だんぺん を よみかえして おこう。',
-      'かいぞく の いりえ の おく の とびら まえ で じゅんびしよう！',
+      'だい1まく〜だい4まく は すべて かいどく かんりょう！ おめでとう！',
+      '「かいぞく の いりえ」の おく の ふういん せきひ で、4つ ぜんぶ ひかる もんしょう を みてみよう。',
+      'さいしゅう パズル と しん の たからばこ は、つぎ の アップデート（PHASE 6-ISLAND3c）で かいほう よてい だよ！',
     ],
+    nextPhaseNote:
+      '4つの もんしょう が すべて ともった！ ついに『くろしおごう の しんじつ』の とびら が ひらく じゅんび が ととのった！（さいしゅうまく は PHASE 6-ISLAND3c で かいほう よてい！）',
   },
   completed: {
     stage: 'completed',
@@ -541,8 +651,7 @@ export function sanitizeKuroshioMysterySave(
       const id = obj.clearedBuoyIds[i];
       if (
         typeof id === 'string' &&
-        id.length > 0 &&
-        id.length <= 48 &&
+        KUROSHIO_VALID_BUOY_IDS.has(id) &&
         !buoySeen.has(id)
       ) {
         buoySeen.add(id);
@@ -893,6 +1002,130 @@ export function completeKuroshioAct2Binoculars(
   return { completedNow: true, nextState: safe };
 }
 
+/** 第3幕：『黒潮号の封印ボトル』確定ヒット条件判定（運任せなし） */
+export function isKuroshioAct3BottleConditionMet(
+  stage: KuroshioStage,
+  spotId: string,
+  timeOfDay: string,
+  naburaDirectHit: boolean,
+): boolean {
+  if (stage !== 'act3_ready') return false;
+  if (naburaDirectHit) return true;
+  return spotId === KUROSHIO_ACT3_COVE_SPOT_ID && timeOfDay === 'night';
+}
+
+/** 第3幕完了：『潮目（shiome）』断片を獲得し stage='act4_buoys' へ進行（冪等・順序保護） */
+export function completeKuroshioAct3Bottle(
+  state: KuroshioMysterySaveRecord,
+): { completedNow: boolean; nextState: KuroshioMysterySaveRecord } {
+  const safe = sanitizeKuroshioMysterySave(state);
+  if (safe.stage !== 'act3_ready') {
+    return { completedNow: false, nextState: safe };
+  }
+  if (!safe.foundFragments.includes('shiome')) {
+    safe.foundFragments.push('shiome');
+  }
+  safe.stage = 'act4_buoys';
+  return { completedNow: true, nextState: safe };
+}
+
+/** 第4幕：紅い封印海標（ブイ）の表示・判定を有効化するか（フリーライド中のみ） */
+export function isKuroshioAct4BuoysActive(
+  stage: KuroshioStage,
+  watercraftMode: string,
+  isWatercraftChallenge: boolean,
+): boolean {
+  return (
+    stage === 'act4_buoys' &&
+    !isWatercraftChallenge &&
+    watercraftMode === 'free_ride'
+  );
+}
+
+/** 第4幕：最寄りの未解除『紅い封印海標』を返す（ミニマップ＆HUD誘導用） */
+export function findNearestUnclearedKuroshioBuoy(
+  x: number,
+  z: number,
+  clearedBuoyIds: readonly string[],
+): { buoy: KuroshioSealedBuoyDef; distanceMeters: number } | null {
+  let bestBuoy: KuroshioSealedBuoyDef | null = null;
+  let bestDist = Infinity;
+  for (let i = 0; i < KUROSHIO_SEALED_BUOYS.length; i += 1) {
+    const buoy = KUROSHIO_SEALED_BUOYS[i];
+    if (clearedBuoyIds.includes(buoy.id)) continue;
+    const dist = Math.hypot(x - buoy.x, z - buoy.z);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestBuoy = buoy;
+    }
+  }
+  if (!bestBuoy) return null;
+  return { buoy: bestBuoy, distanceMeters: bestDist };
+}
+
+/**
+ * 第4幕：水上バイクでの『紅い封印海標』タッチ解除判定（高さ不問でジャンプ滞空中も通過OK）。
+ * - 解除時は clearedBuoyIds へ記録し、ブースト +35% 回復を返す。
+ * - 3基すべて解除で『誓い（chikai）』獲得＆ stage='final_vault' へ遷移。
+ */
+export function evaluateKuroshioBuoyTouch(
+  state: KuroshioMysterySaveRecord,
+  craftX: number,
+  craftZ: number,
+  isFreeRideActive: boolean,
+): KuroshioBuoyTouchOutcome {
+  const safe = sanitizeKuroshioMysterySave(state);
+  const totalCount = KUROSHIO_SEALED_BUOYS.length;
+  if (!isFreeRideActive || safe.stage !== 'act4_buoys') {
+    return {
+      clearedNow: false,
+      allClearedNow: false,
+      touchedBuoy: null,
+      boostGain: 0,
+      clearedCount: safe.clearedBuoyIds.length,
+      totalCount,
+      nextState: safe,
+    };
+  }
+
+  for (let i = 0; i < KUROSHIO_SEALED_BUOYS.length; i += 1) {
+    const buoy = KUROSHIO_SEALED_BUOYS[i];
+    if (safe.clearedBuoyIds.includes(buoy.id)) continue;
+    const dist = Math.hypot(craftX - buoy.x, craftZ - buoy.z);
+    if (dist <= buoy.triggerRadiusM) {
+      safe.clearedBuoyIds.push(buoy.id);
+      const clearedCount = safe.clearedBuoyIds.length;
+      let allClearedNow = false;
+      if (clearedCount >= totalCount) {
+        allClearedNow = true;
+        if (!safe.foundFragments.includes('chikai')) {
+          safe.foundFragments.push('chikai');
+        }
+        safe.stage = 'final_vault';
+      }
+      return {
+        clearedNow: true,
+        allClearedNow,
+        touchedBuoy: buoy,
+        boostGain: KUROSHIO_BUOY_BOOST_RECOVERY,
+        clearedCount,
+        totalCount,
+        nextState: safe,
+      };
+    }
+  }
+
+  return {
+    clearedNow: false,
+    allClearedNow: false,
+    touchedBuoy: null,
+    boostGain: 0,
+    clearedCount: safe.clearedBuoyIds.length,
+    totalCount,
+    nextState: safe,
+  };
+}
+
 /** 海賊の入り江・奥『黒潮の封印石碑』を調べたときの現在状況メッセージ */
 export function getKuroshioVaultInspectionMessage(
   state: KuroshioMysterySaveRecord,
@@ -935,7 +1168,7 @@ export function getKuroshioVaultInspectionMessage(
       bodyLines: [
         '『嵐（あらし）』と『灯台（とうだい）』の もんしょう が、しずかに ひかりを かえしあっている！',
         'とびら の おく から、かすかに ふるい かいちゅうどけい みたいな おと が きこえる きがする……。',
-        'のこり 2つ（潮目・誓い）は、つぎ の アップデート（PHASE 6-ISLAND3b / 3c）で かいほう よてい だよ！',
+        'つぎ は うみづり で、ナブラ か『よる』の『かいぞくの いりえ いわば』から『ふういんボトル』を さがしてみよう！',
       ],
     };
   }
@@ -946,8 +1179,8 @@ export function getKuroshioVaultInspectionMessage(
       title: '黒潮 の ふういん せきひ（3 / 4）',
       subtitle: 'あと 1つ で ふういん が とける！',
       bodyLines: [
-        '3つ の もんしょう が まぶしく かがやいている！',
-        'さいご の 1つ を あつめて、150ねんまえ の 真実 の とびら を あけよう！',
+        '『嵐・灯台・潮目』の 3つ の もんしょう が まぶしく かがやいている！',
+        'すいじょうバイク の フリーライド で、サメ の なわばり の『あかい ふういん かいひょう（3つ）』を タッチして こよう！',
       ],
     };
   }
@@ -955,10 +1188,9 @@ export function getKuroshioVaultInspectionMessage(
     foundCount,
     totalCount,
     title: '黒潮 の ふういん せきひ（4 / 4）',
-    subtitle: 'すべて の もんしょう が そろった！',
+    subtitle: 'すべて の もんしょう が おうごん と あおいろ に かがやいている！',
     bodyLines: [
-      '4つ の もんしょう が ひとつ の ひかり に つながった！',
-      'さいしゅう パズル と 真 の たからばこ は、PHASE 6-ISLAND3d で かいほう よてい だよ！',
+      '4つの もんしょう が すべて ともった！ ついに『くろしおごう の しんじつ』の とびら が ひらく じゅんび が ととのった！（さいしゅうまく は つぎの アップデート PHASE 6-ISLAND3c で かいほう よてい！）',
     ],
   };
 }

@@ -32,14 +32,18 @@ export interface IslandWatercraftHudProps {
   airBonusBoostGain: number;
   airBonusAirTimeSec: number;
   nextRingIsAerial: boolean;
+  kuroshioBuoyActive?: boolean;
+  kuroshioBuoyClearedCount?: number;
+  kuroshioBuoyTotalCount?: number;
+  kuroshioNearestBuoyDistM?: number | null;
   onOpenMenu: () => void;
   onReturnToPier: () => void;
 }
 
 /**
- * PHASE 6-ISLAND2a / FIX-ISLAND2a-POLISH / PHASE 6-ISLAND2a-4: 水上バイク乗車中の専用レーシング HUD。
+ * PHASE 6-ISLAND2a / FIX-ISLAND2a-POLISH / PHASE 6-ISLAND2a-4 / 6-ISLAND3b: 水上バイク乗車中の専用レーシング HUD。
  * - タイム・現在/合計リング・コンボ・速度・ターボブーストゲージ・ドリフト・サメ3段階脅威警告・
- *   空中高度＆エアタイム評価ポップアップ・空中リング誘導ヒント・桟橋帰還ボタンを表示。
+ *   空中高度＆エアタイム評価ポップアップ・空中リング誘導ヒント・第4幕紅い封印海標進捗・桟橋帰還ボタンを表示。
  */
 export function IslandWatercraftHud({
   riding,
@@ -65,6 +69,10 @@ export function IslandWatercraftHud({
   airBonusBoostGain,
   airBonusAirTimeSec,
   nextRingIsAerial,
+  kuroshioBuoyActive = false,
+  kuroshioBuoyClearedCount = 0,
+  kuroshioBuoyTotalCount = 3,
+  kuroshioNearestBuoyDistM = null,
   onOpenMenu,
   onReturnToPier,
 }: IslandWatercraftHudProps) {
@@ -121,9 +129,18 @@ export function IslandWatercraftHud({
               </div>
             ) : (
               <div className="island-wc-hud-metrics">
-                <span className="island-wc-hud-free-tag">
-                  🌊 じゆう クルージング（Shift / BOOST で ターボ！）
-                </span>
+                {kuroshioBuoyActive ? (
+                  <span className="island-wc-hud-buoy-tag">
+                    🔴 ふういん かいひょう：{kuroshioBuoyClearedCount} / {kuroshioBuoyTotalCount}
+                    {kuroshioNearestBuoyDistM !== null
+                      ? `（つぎまで ${Math.round(kuroshioNearestBuoyDistM)}m）`
+                      : ''}
+                  </span>
+                ) : (
+                  <span className="island-wc-hud-free-tag">
+                    🌊 じゆう クルージング（Shift / BOOST で ターボ！）
+                  </span>
+                )}
               </div>
             )}
           </div>

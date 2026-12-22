@@ -118,16 +118,22 @@ import {
   type TreasureSensorBand,
 } from '../gameplay/islandTreasureLogic';
 import {
+  KUROSHIO_ACT3_SCROLL_CONTENT,
   KUROSHIO_NIGHT_FACTOR_THRESHOLD,
   KUROSHIO_PROLOGUE_CONTENT,
+  KUROSHIO_TOTAL_BUOYS,
   cloneKuroshioMysterySave,
   completeKuroshioAct2Binoculars,
+  completeKuroshioAct3Bottle,
   createDefaultKuroshioMysterySave,
   evaluateKuroshioBinocularsLockOn,
+  evaluateKuroshioBuoyTouch,
   findNearbyKuroshioInteractable,
+  findNearestUnclearedKuroshioBuoy,
   getKuroshioStageGuide,
   getKuroshioVaultInspectionMessage,
   inspectKuroshioForestStone,
+  isKuroshioAct4BuoysActive,
   recordKuroshioClue,
   sanitizeKuroshioMysterySave,
   startKuroshioPrologue,
@@ -163,6 +169,7 @@ import {
   ISLAND_BBQ_GRILL_SPEC,
   ISLAND_FISHING_SHOP_SPEC,
   ISLAND_FISHING_SPOTS,
+  KUROSHIO_SEALED_BOTTLE_ID,
   beginFishingAtSpot,
   buyFishingBait,
   buyFishingRod,
@@ -492,6 +499,7 @@ export interface IslandFishingStatusSnapshot {
   fishMaxDistanceM: number;
   lineTension: number;
   isThrashing: boolean;
+  isKuroshioBottleHooked: boolean;
   sharkThrillActive: boolean;
   catchReveal: FishingCatchRevealInfo | null;
   failReason: FishingFailReason;
@@ -510,6 +518,8 @@ export interface IslandKuroshioEventModalSnapshot {
     | 'forest_stone_hint'
     | 'act1_decoded'
     | 'act2_decoded'
+    | 'act3_decoded'
+    | 'act4_decoded'
     | 'cove_vault_status';
   badge: string;
   title: string;
@@ -533,6 +543,9 @@ export interface IslandKuroshioStatusSnapshot {
   stage: KuroshioStage;
   discoveredClueIds: string[];
   foundFragments: KuroshioFragmentId[];
+  clearedBuoyIds: string[];
+  act4BuoysActive: boolean;
+  nearestBuoyDistMeters: number | null;
   notebookOpen: boolean;
   eventModal: IslandKuroshioEventModalSnapshot | null;
   nearbyKind: KuroshioInteractableKind;
@@ -1122,6 +1135,8 @@ export function startGameEngine(
   let kuroshioToastMessage: string | null = null;
   let kuroshioToastTimerSec = 0;
   let kuroshioPendingPrologueAfterDialogue = false;
+  let kuroshioSharkSurgeTimerSec = 0;
+  let kuroshioPendingAct3ModalAfterReveal = false;
 
   const buildIslandPlaySnapshot = (): IslandPlayStatusSnapshot => {
     const compass = formatBinocularCompass(islandBinocularsYaw);
@@ -1226,6 +1241,7 @@ export function startGameEngine(
         fishMaxDistanceM: Math.round(islandFishingSim.fishMaxDistanceM * 10) / 10,
         lineTension: Math.round(islandFishingSim.lineTension),
         isThrashing: islandFishingSim.isThrashing,
+        isKuroshioBottleHooked: islandFishingSim.isKuroshioBottleHooked,
         sharkThrillActive: islandFishingSim.sharkThrillActive,
         catchReveal: islandFishingSim.revealInfo
           ? { ...islandFishingSim.revealInfo }
@@ -1239,26 +1255,47 @@ export function startGameEngine(
         save: cloneFishingSave(islandFishingSave),
         foodBuff: islandFishingFoodBuff ? { ...islandFishingFoodBuff } : null,
       },
-      kuroshio: {
-        stage: kuroshioMysterySave.stage,
-        discoveredClueIds: [...kuroshioMysterySave.discoveredClueIds],
-        foundFragments: [...kuroshioMysterySave.foundFragments],
-        notebookOpen: kuroshioNotebookOpen,
-        eventModal: kuroshioEventModal
-          ? {
-              ...kuroshioEventModal,
-              bodyLines: [...kuroshioEventModal.bodyLines],
-              ...(kuroshioEventModal.cipherLines
-                ? { cipherLines: [...kuroshioEventModal.cipherLines] }
-                : {}),
-            }
-          : null,
-        nearbyKind: kuroshioNearbyKind,
-        nearbyLabel: kuroshioNearbyLabel,
-        nearbyVerb: kuroshioNearbyVerb,
-        binocularLock: { ...kuroshioBinoLockSnap },
-        toastMessage: kuroshioToastMessage,
-      },
+      kuroshio: (() => {
+        const act4BuoysActive =
+          islandWatercraftSim.active &&
+          isKuroshioAct4BuoysActive(
+            kuroshioMysterySave.stage,
+            islandWatercraftSim.mode,
+            activeCourse.isChallenge,
+          );
+        const nearestBuoy = act4BuoysActive
+          ? findNearestUnclearedKuroshioBuoy(
+              islandWatercraftSim.x,
+              islandWatercraftSim.z,
+              kuroshioMysterySave.clearedBuoyIds,
+            )
+          : null;
+        return {
+          stage: kuroshioMysterySave.stage,
+          discoveredClueIds: [...kuroshioMysterySave.discoveredClueIds],
+          foundFragments: [...kuroshioMysterySave.foundFragments],
+          clearedBuoyIds: [...kuroshioMysterySave.clearedBuoyIds],
+          act4BuoysActive,
+          nearestBuoyDistMeters: nearestBuoy
+            ? Math.round(nearestBuoy.distanceMeters)
+            : null,
+          notebookOpen: kuroshioNotebookOpen,
+          eventModal: kuroshioEventModal
+            ? {
+                ...kuroshioEventModal,
+                bodyLines: [...kuroshioEventModal.bodyLines],
+                ...(kuroshioEventModal.cipherLines
+                  ? { cipherLines: [...kuroshioEventModal.cipherLines] }
+                  : {}),
+              }
+            : null,
+          nearbyKind: kuroshioNearbyKind,
+          nearbyLabel: kuroshioNearbyLabel,
+          nearbyVerb: kuroshioNearbyVerb,
+          binocularLock: { ...kuroshioBinoLockSnap },
+          toastMessage: kuroshioToastMessage,
+        };
+      })(),
     };
   };
   // 5-LOOP1: 統合ミッション（配達・バス運行・タイムアタック報酬連携）＆アンロック／カスタムペイント／シティランク
@@ -2355,6 +2392,7 @@ export function startGameEngine(
     islandWatercraftResult = null;
     islandWatercraftSharkGameOver = null;
     islandWatercraftSharkWarnPulseTimerSec = 0;
+    kuroshioSharkSurgeTimerSec = 0;
     islandWatercraftCamYawOffset = 0;
     islandWatercraftCamFov = BINOCULAR_DEFAULT_TPS_FOV_DEG;
 
@@ -2362,6 +2400,12 @@ export function startGameEngine(
     islandArea?.setSharkWatercraftContext(false, 0, 0, 0, 0, false);
     islandArea?.resetSharkPatrol();
     islandArea?.clearWatercraftSpray();
+    islandArea?.syncKuroshioMysteryState(
+      kuroshioMysterySave.stage,
+      kuroshioMysterySave.foundFragments,
+      kuroshioMysterySave.clearedBuoyIds,
+      false,
+    );
 
     if (wasRiding) {
       camera.fov = BINOCULAR_DEFAULT_TPS_FOV_DEG;
@@ -2442,12 +2486,19 @@ export function startGameEngine(
     islandWatercraftResult = null;
     islandWatercraftSharkGameOver = null;
     islandWatercraftSharkWarnPulseTimerSec = 0;
+    kuroshioSharkSurgeTimerSec = 0;
     islandNearbyWatercraftDock = false;
     islandNearbyTreasureId = null;
     islandNearbyBinoculars = false;
     islandArea.setTreasureSparkleTarget(null);
 
     resetWatercraftForMode(islandWatercraftSim, mode);
+    islandArea.syncKuroshioMysteryState(
+      kuroshioMysterySave.stage,
+      kuroshioMysterySave.foundFragments,
+      kuroshioMysterySave.clearedBuoyIds,
+      WATERCRAFT_COURSES[mode].isChallenge,
+    );
     islandArea.resetSharkPatrol();
     islandArea.clearWatercraftSpray();
     islandArea.setSharkWatercraftContext(
@@ -2584,6 +2635,7 @@ export function startGameEngine(
     islandFishingPrevActionHeld = false;
     islandFishingActionTapQueued = false;
     islandFishingRevealHandled = false;
+    kuroshioPendingAct3ModalAfterReveal = false;
     islandArea?.hideFishingCatchReveal();
     islandArea?.setFishingHiddenSpotMarker(null);
     if (wasActive && playerController) {
@@ -2725,15 +2777,36 @@ export function startGameEngine(
   };
 
   const syncKuroshioVisualsState = (): void => {
+    const hideBuoysForChallenge =
+      islandWatercraftSim.active &&
+      WATERCRAFT_COURSES[islandWatercraftSim.mode].isChallenge;
     islandArea?.syncKuroshioMysteryState(
       kuroshioMysterySave.stage,
       kuroshioMysterySave.foundFragments,
+      kuroshioMysterySave.clearedBuoyIds,
+      hideBuoysForChallenge,
     );
   };
 
   const showKuroshioToast = (msg: string, durationSec = 3.6): void => {
     kuroshioToastMessage = msg;
     kuroshioToastTimerSec = durationSec;
+  };
+
+  const openKuroshioAct3DecodedModalInternal = (): void => {
+    kuroshioPendingAct3ModalAfterReveal = false;
+    kuroshioEventModal = {
+      kind: 'act3_decoded',
+      badge: '✨ だい3まく クリア！',
+      title: KUROSHIO_ACT3_SCROLL_CONTENT.title,
+      subtitle: KUROSHIO_ACT3_SCROLL_CONTENT.subtitle,
+      bodyLines: [...KUROSHIO_ACT3_SCROLL_CONTENT.bodyLines],
+      cipherTitle: KUROSHIO_ACT3_SCROLL_CONTENT.cipherTitle,
+      cipherLines: [...KUROSHIO_ACT3_SCROLL_CONTENT.cipherLines],
+      fragmentId: 'shiome',
+      openNotebookHint: true,
+    };
+    inputManager.clearAllInputs();
   };
 
   const openKuroshioPrologueEventInternal = (): void => {
@@ -2854,6 +2927,7 @@ export function startGameEngine(
     kuroshio_clue_beach: 'clue_beach_wreck',
     kuroshio_clue_forest: 'clue_forest_glow',
     kuroshio_clue_fishing: 'clue_fishing_rock',
+    kuroshio_clue_bottle: 'clue_fishing_bottle',
   };
 
   const handleKuroshioDialogueChoiceId = (choiceId: string): void => {
@@ -2904,6 +2978,8 @@ export function startGameEngine(
     kuroshioToastMessage = null;
     kuroshioToastTimerSec = 0;
     kuroshioPendingPrologueAfterDialogue = false;
+    kuroshioSharkSurgeTimerSec = 0;
+    kuroshioPendingAct3ModalAfterReveal = false;
     islandArea?.setTreasureSparkleTarget(null);
     soundManager.stopIslandAmbientAudio();
     soundManager.stopWatercraftAudio();
@@ -5261,6 +5337,17 @@ export function startGameEngine(
     } else if (activeWorldArea === 'island') {
       // PHASE 6-ISLAND1a: しおかぜじま滞在中・往復航路中は都市/竹芝の更新を全停止し60FPSを維持
       enforceTakeshibaCityHidden();
+      // PHASE 6-ISLAND3b: トースト減衰は釣り・水上バイク・双眼鏡中も全モードで共通実行
+      if (kuroshioToastTimerSec > 0) {
+        kuroshioToastTimerSec -= dt;
+        if (kuroshioToastTimerSec <= 0) {
+          kuroshioToastTimerSec = 0;
+          kuroshioToastMessage = null;
+          modeOrPromptChanged = true;
+        }
+      }
+      const kuroshioAct3ReadyNow = kuroshioMysterySave.stage === 'act3_ready';
+      const isNightModeNow = (timeOfDayController?.getMode() ?? 'day') === 'night';
       if (canEnterVehicle || canExitVehicle || nearbyVehicle !== null) {
         canEnterVehicle = false;
         canExitVehicle = false;
@@ -5411,6 +5498,8 @@ export function startGameEngine(
             playerPos,
             playerController?.getYaw() ?? 0,
             camera.quaternion,
+            kuroshioAct3ReadyNow,
+            isNightModeNow,
           );
           islandArea?.setTreasureSparkleTarget(null);
           soundManager.updateFootsteps(0, false, 0, false);
@@ -5490,12 +5579,12 @@ export function startGameEngine(
                 bodyLines: [
                   '「わたし は くろしおごう に すくわれた むら の しょうねん だ。」',
                   '「あらし の よる の 真実 を けっして わすれぬ よう、さいご の かぎ の ボトル は、さかな が むれる『ナブラ』か しずかな『よる の いりえ』へ たくした――」',
-                  'だい2まく クリア！ つぎ の てがかり：うみづり で『くろしおごう の ふういんボトル』を さがそう（つぎの アップデート PHASE 6-ISLAND3b で かいほう よてい！）',
+                  'だい2まく クリア！ つぎ の ぶたい は うみづり！ 『よる の かいぞく の いりえ いわば』か『さかな が はねる ナブラ』へ なげて、くろしおごう の ふういんボトル を つりあげよう！',
                 ],
-                cipherTitle: 'つぎ の ぼうけん へ（PHASE 6-ISLAND3b よこく）',
+                cipherTitle: 'つぎ の てがかり：だい3まく（うみ の しれん）',
                 cipherLines: [
                   'かいぞく の いりえ の おく の ふういん せきひ に、2つ目 の もんしょう『灯台』が ともったよ！',
-                  'のこり 2つ（潮目・誓い）は PHASE 6-ISLAND3b / 3c で かいほう よてい だよ！',
+                  'つりぐや の てんちょう に はなしかけると、ふういんボトル の ヒント も きけるよ！',
                 ],
                 fragmentId: 'todai',
                 openNotebookHint: true,
@@ -5530,11 +5619,48 @@ export function startGameEngine(
             modeOrPromptChanged = true;
           }
         } else if (islandWatercraftSim.active) {
-          // PHASE 6-ISLAND2a / FIX-ISLAND2a-POLISH: 水上バイク操縦＆3コース海上リングチャレンジ＆サメ3段階脅威・飛びかかり演出
+          // PHASE 6-ISLAND2a / FIX-ISLAND2a-POLISH / PHASE 6-ISLAND3b: 水上バイク操縦＆3コース海上リングチャレンジ＆サメ3段階脅威・紅い封印海標
+          const activeCourseNow = WATERCRAFT_COURSES[islandWatercraftSim.mode];
+          const act4FreeRide = isKuroshioAct4BuoysActive(
+            kuroshioMysterySave.stage,
+            islandWatercraftSim.mode,
+            activeCourseNow.isChallenge,
+          );
+          const watercraftModalPaused =
+            kuroshioEventModal !== null ||
+            kuroshioNotebookOpen ||
+            islandWatercraftMenuOpen ||
+            islandWatercraftResult !== null;
+          if (watercraftModalPaused) {
+            if (islandWatercraftSim.sharkAttackPhase === 'none') {
+              islandWatercraftSim.sharkGraceSec = Math.max(
+                islandWatercraftSim.sharkGraceSec,
+                2.5,
+              );
+              const damp = Math.exp(-3.0 * dt);
+              islandWatercraftSim.vx *= damp;
+              islandWatercraftSim.vz *= damp;
+              islandWatercraftSim.isBoosting = false;
+            }
+          } else if (kuroshioSharkSurgeTimerSec > 0) {
+            kuroshioSharkSurgeTimerSec = Math.max(
+              0,
+              kuroshioSharkSurgeTimerSec - dt,
+            );
+          }
           const allowSharkStalk =
+            !watercraftModalPaused &&
             !islandWatercraftSim.finished &&
             islandWatercraftSim.sharkGraceSec <= 0 &&
             islandWatercraftSim.sharkAttackPhase === 'none';
+          const sharkAlertLevel =
+            act4FreeRide && !watercraftModalPaused
+              ? kuroshioMysterySave.clearedBuoyIds.length
+              : 0;
+          const sharkSurgeSec =
+            act4FreeRide && !watercraftModalPaused
+              ? kuroshioSharkSurgeTimerSec
+              : 0;
           islandArea?.setSharkWatercraftContext(
             true,
             islandWatercraftSim.x,
@@ -5542,6 +5668,8 @@ export function startGameEngine(
             islandWatercraftSim.vx,
             islandWatercraftSim.vz,
             allowSharkStalk,
+            sharkAlertLevel,
+            sharkSurgeSec,
           );
           islandArea?.updateArea(
             dt,
@@ -5552,13 +5680,21 @@ export function startGameEngine(
           );
           const hasShark =
             islandArea?.getSharkWorldPosition(islandSharkPosScratch) ?? false;
-          const craftInput: WatercraftControlInput = {
-            steer: input.vehicleSteer,
-            throttle: input.vehicleThrottle,
-            brake: input.vehicleBrake,
-            driftAssist: input.vehicleHandbrake,
-            boost: input.sprint,
-          };
+          const craftInput: WatercraftControlInput = watercraftModalPaused
+            ? {
+                steer: 0,
+                throttle: 0,
+                brake: 0,
+                driftAssist: false,
+                boost: false,
+              }
+            : {
+                steer: input.vehicleSteer,
+                throttle: input.vehicleThrottle,
+                brake: input.vehicleBrake,
+                driftAssist: input.vehicleHandbrake,
+                boost: input.sprint,
+              };
           const oceanTime = islandArea?.getOceanElapsedSec() ?? 0;
           const ev = stepWatercraftSimulation(
             islandWatercraftSim,
@@ -5709,11 +5845,88 @@ export function startGameEngine(
             modeOrPromptChanged = true;
           }
 
-          // ドック近接時に E/F で桟橋へ安全帰還可能（飛びかかり演出中・リザルト中は無効）
+          // PHASE 6-ISLAND3b: 第4幕『紅い封印海標（3基）』フリーライド限定タッチ解除
+          if (
+            act4FreeRide &&
+            !watercraftModalPaused &&
+            islandWatercraftSim.sharkAttackPhase === 'none'
+          ) {
+            const buoyOutcome = evaluateKuroshioBuoyTouch(
+              kuroshioMysterySave,
+              islandWatercraftSim.x,
+              islandWatercraftSim.z,
+              true,
+            );
+            if (buoyOutcome.clearedNow && buoyOutcome.touchedBuoy) {
+              kuroshioMysterySave = buoyOutcome.nextState;
+              islandWatercraftSim.boostGauge = Math.min(
+                100,
+                islandWatercraftSim.boostGauge + buoyOutcome.boostGain,
+              );
+              islandWatercraftSim.cameraShakeSec = Math.max(
+                islandWatercraftSim.cameraShakeSec,
+                0.32,
+              );
+              islandArea?.triggerWatercraftWaterColumn(
+                buoyOutcome.touchedBuoy.x,
+                buoyOutcome.touchedBuoy.z,
+                1.85,
+              );
+              islandArea?.triggerWatercraftSplash(1.35);
+              islandArea?.triggerKuroshioBuoyClearFlash(
+                buoyOutcome.touchedBuoy.id,
+              );
+              persistKuroshioSaveImmediate();
+              syncKuroshioVisualsState();
+              if (buoyOutcome.allClearedNow) {
+                kuroshioSharkSurgeTimerSec = 0;
+                islandWatercraftSim.sharkGraceSec = Math.max(
+                  islandWatercraftSim.sharkGraceSec,
+                  4.0,
+                );
+                islandWatercraftSim.isBoosting = false;
+                inputManager.clearAllInputs();
+                soundManager.playKuroshioDiscoverySe('act4_complete');
+                showKuroshioToast(
+                  '⚓ 3つ の 紅い ふういん かいひょう を すべて とっぱ！ れきし だんぺん ④『誓い』を かくとく！',
+                  5.0,
+                );
+                kuroshioEventModal = {
+                  kind: 'act4_decoded',
+                  badge: '✨ だい4まく クリア！',
+                  title: 'れきし だんぺん ④『誓い（ちかい）』を てに いれた！',
+                  subtitle:
+                    'うみ の まもりぬし の かいいき を こえ、4つ すべて の もんしょう が そろった！',
+                  bodyLines: [
+                    'しま ぜんたい に ひびきわたる おごそかな かね の ね と ともに、3つ の 紅い ふういん かいひょう が 蒼い ひかり へ かわった！',
+                    '「4つ の もんしょう が ひとつ に なるとき、いりえ の 奥 の 扉 は ひらかれ、くろしおごう の 真実 と 宝 は 未来 へ うけつがれる――」',
+                    'かいぞく の いりえ 奥 の『くろしお の ふういん せきひ』に、4つ すべて の もんしょう が 黄金 と 蒼色 に ともったよ！ せきひ を しらべ に いこう！',
+                  ],
+                  cipherTitle: 'さいしゅうまく へ の とびら',
+                  cipherLines: [
+                    'てちょう で 4つ の れきし だんぺん（嵐・灯台・潮目・誓い）すべて が よめる ように なったよ！',
+                    'かいぞく の いりえ 奥 の ふういん せきひ を しらべよう！（さいしゅうまく は つぎの アップデート PHASE 6-ISLAND3c で かいほう よてい！）',
+                  ],
+                  fragmentId: 'chikai',
+                  openNotebookHint: true,
+                };
+              } else {
+                kuroshioSharkSurgeTimerSec = 6.5;
+                soundManager.playKuroshioDiscoverySe('buoy_unlock');
+                showKuroshioToast(
+                  `🔴 ふういん かいひょう かいじょ！（${buoyOutcome.clearedCount} / ${KUROSHIO_TOTAL_BUOYS}）⚡ ブースト +${buoyOutcome.boostGain}%！ サメ に きをつけて！`,
+                  4.2,
+                );
+              }
+              modeOrPromptChanged = true;
+            }
+          }
+
+          // ドック近接時に E/F で桟橋へ安全帰還可能（飛びかかり演出中・リザルト中・モーダル中は無効）
           if (
             input.interactPressed &&
             islandWatercraftSim.nearDockReturn &&
-            !islandWatercraftResult &&
+            !watercraftModalPaused &&
             islandWatercraftSim.sharkAttackPhase === 'none'
           ) {
             returnIslandWatercraftToPierInternal(true, true);
@@ -5834,8 +6047,7 @@ export function startGameEngine(
               // ホオジロザメ接近時の低音警告パルス
               if (
                 islandWatercraftSim.sharkWarningLevel > 0.08 &&
-                !islandWatercraftResult &&
-                !islandWatercraftMenuOpen
+                !watercraftModalPaused
               ) {
                 islandWatercraftSharkWarnPulseTimerSec -= dt;
                 if (islandWatercraftSharkWarnPulseTimerSec <= 0) {
@@ -5850,7 +6062,7 @@ export function startGameEngine(
               }
 
               soundManager.updateWatercraftAudio(
-                !islandWatercraftResult,
+                !watercraftModalPaused,
                 islandWatercraftSim.forwardSpeed,
                 craftInput.throttle,
                 islandWatercraftSim.isBoosting,
@@ -5885,6 +6097,8 @@ export function startGameEngine(
               playerPos,
               0,
               camera.quaternion,
+              kuroshioAct3ReadyNow,
+              isNightModeNow,
             );
             soundManager.updateFootsteps(0, false, 0, false);
             soundManager.updateIslandAmbientAudio(
@@ -5939,6 +6153,7 @@ export function startGameEngine(
               weather: weatherController?.getMode() ?? 'sunny',
               nabura: islandFishingNabura,
               luckBuffActive: Boolean(islandFishingFoodBuff?.luckBonusActive),
+              kuroshioAct3Ready: kuroshioAct3ReadyNow,
               getOceanWaveOffset: (x, z) =>
                 sampleIslandOceanWaveOffset(x, z, oceanTimeNow),
             },
@@ -6027,24 +6242,51 @@ export function startGameEngine(
             !islandFishingRevealHandled
           ) {
             islandFishingRevealHandled = true;
-            const novelty = evaluateCatchNovelty(
-              islandFishingSave,
-              islandFishingSim.pendingCatch,
-            );
-            islandFishingSim.revealInfo = {
-              ...islandFishingSim.pendingCatch,
-              ...novelty,
-              savedInCooler: false,
-              coolerFull: islandFishingSave.cooler.length >= 20,
-            };
-            islandArea?.showFishingCatchReveal(
-              islandFishingSim.pendingCatch.speciesId,
-              islandFishingSim.pendingCatch.sizeCm,
-            );
-            soundManager.playFishingCatchFanfare(
-              islandFishingSim.pendingCatch.rarity,
-            );
-            modeOrPromptChanged = true;
+            if (islandFishingSim.pendingCatch.isKuroshioSealedBottle) {
+              islandFishingSim.revealInfo = {
+                ...islandFishingSim.pendingCatch,
+                isNewSpecies: false,
+                isNewRecord: false,
+                savedInCooler: false,
+                coolerFull: false,
+              };
+              islandArea?.showFishingCatchReveal(
+                KUROSHIO_SEALED_BOTTLE_ID,
+                islandFishingSim.pendingCatch.sizeCm,
+              );
+              const act3Done = completeKuroshioAct3Bottle(kuroshioMysterySave);
+              kuroshioMysterySave = act3Done.nextState;
+              if (act3Done.completedNow) {
+                persistKuroshioSaveImmediate();
+                syncKuroshioVisualsState();
+                showKuroshioToast(
+                  '🍾 れきし だんぺん ③『潮目』を てちょう に きろく！',
+                  4.6,
+                );
+              }
+              kuroshioPendingAct3ModalAfterReveal = true;
+              soundManager.playKuroshioDiscoverySe('act3_decode');
+              modeOrPromptChanged = true;
+            } else {
+              const novelty = evaluateCatchNovelty(
+                islandFishingSave,
+                islandFishingSim.pendingCatch,
+              );
+              islandFishingSim.revealInfo = {
+                ...islandFishingSim.pendingCatch,
+                ...novelty,
+                savedInCooler: false,
+                coolerFull: islandFishingSave.cooler.length >= 20,
+              };
+              islandArea?.showFishingCatchReveal(
+                islandFishingSim.pendingCatch.speciesId,
+                islandFishingSim.pendingCatch.sizeCm,
+              );
+              soundManager.playFishingCatchFanfare(
+                islandFishingSim.pendingCatch.rarity,
+              );
+              modeOrPromptChanged = true;
+            }
           }
           if (fev.escapedNow || fev.lineSnappedNow) {
             soundManager.playFishingSnapFail();
@@ -6158,6 +6400,8 @@ export function startGameEngine(
             playerPos,
             effectiveFishingYaw,
             camera.quaternion,
+            kuroshioAct3ReadyNow,
+            isNightModeNow,
           );
           soundManager.updateIslandAmbientAudio(
             dt,
@@ -6349,6 +6593,8 @@ export function startGameEngine(
             playerPos,
             playerController?.getYaw() ?? 0,
             camera.quaternion,
+            kuroshioAct3ReadyNow,
+            isNightModeNow,
           );
           soundManager.updateIslandAmbientAudio(
             dt,
@@ -6502,15 +6748,7 @@ export function startGameEngine(
             modeOrPromptChanged = true;
           }
 
-          // PHASE 6-ISLAND3a: 黒潮号ミステリー近接オブジェクト＆トースト減衰
-          if (kuroshioToastTimerSec > 0) {
-            kuroshioToastTimerSec -= dt;
-            if (kuroshioToastTimerSec <= 0) {
-              kuroshioToastTimerSec = 0;
-              kuroshioToastMessage = null;
-              modeOrPromptChanged = true;
-            }
-          }
+          // PHASE 6-ISLAND3a: 黒潮号ミステリー近接オブジェクト
           if (canIslandFootInteract) {
             const nearK = findNearbyKuroshioInteractable(
               playerPos.x,
@@ -8903,7 +9141,12 @@ export function startGameEngine(
       }
     },
     exitIslandFishing: () => {
-      exitIslandFishingInternal(true);
+      if (kuroshioPendingAct3ModalAfterReveal) {
+        exitIslandFishingInternal(false);
+        openKuroshioAct3DecodedModalInternal();
+      } else {
+        exitIslandFishingInternal(true);
+      }
       emitStatus();
     },
     setIslandFishingAimInput: (dir: -1 | 0 | 1) => {
@@ -9015,6 +9258,12 @@ export function startGameEngine(
     },
     fishingKeepCatch: () => {
       const pending = islandFishingSim.pendingCatch;
+      if (pending?.isKuroshioSealedBottle || kuroshioPendingAct3ModalAfterReveal) {
+        exitIslandFishingInternal(false);
+        openKuroshioAct3DecodedModalInternal();
+        emitStatus();
+        return;
+      }
       if (!pending) return;
       const stored = recordAndStoreCatch(islandFishingSave, pending, true);
       islandFishingSave = stored.nextSave;
@@ -9050,6 +9299,12 @@ export function startGameEngine(
     },
     fishingReleaseCatch: () => {
       const pending = islandFishingSim.pendingCatch;
+      if (pending?.isKuroshioSealedBottle || kuroshioPendingAct3ModalAfterReveal) {
+        exitIslandFishingInternal(false);
+        openKuroshioAct3DecodedModalInternal();
+        emitStatus();
+        return;
+      }
       if (pending) {
         const stored = recordAndStoreCatch(islandFishingSave, pending, false);
         islandFishingSave = stored.nextSave;
@@ -9693,6 +9948,26 @@ export function startGameEngine(
               islandWatercraftSim.currentRingIndex === activeCourse.rings.length - 1
                 ? 'goal'
                 : 'checkpoint';
+          } else if (
+            isKuroshioAct4BuoysActive(
+              kuroshioMysterySave.stage,
+              islandWatercraftSim.mode,
+              activeCourse.isChallenge,
+            )
+          ) {
+            const nearestBuoy = findNearestUnclearedKuroshioBuoy(
+              islandWatercraftSim.x,
+              islandWatercraftSim.z,
+              kuroshioMysterySave.clearedBuoyIds,
+            );
+            if (nearestBuoy) {
+              out.targetGate.active = true;
+              out.targetGate.x = nearestBuoy.buoy.x;
+              out.targetGate.z = nearestBuoy.buoy.z;
+              out.targetGate.kind = 'kuroshio_buoy';
+            } else {
+              out.targetGate.active = false;
+            }
           } else {
             out.targetGate.active = false;
           }

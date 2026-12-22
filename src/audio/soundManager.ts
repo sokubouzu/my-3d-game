@@ -2682,9 +2682,18 @@ export class SoundManager {
     this.scheduleTone(ctx, 'sine', 880, now + 0.58, 0.28, 0.14);
   }
 
-  /** PHASE 6-ISLAND3a: 黒潮号ミステリー 発見・解読・手がかり記録SE */
+  /** PHASE 6-ISLAND3a / 3b: 黒潮号ミステリー 発見・解読・海標解除・開門チャイムSE */
   public playKuroshioDiscoverySe(
-    kind: 'prologue' | 'clue' | 'stone_day' | 'act1_decode' | 'act2_decode' | 'vault',
+    kind:
+      | 'prologue'
+      | 'clue'
+      | 'stone_day'
+      | 'act1_decode'
+      | 'act2_decode'
+      | 'act3_decode'
+      | 'buoy_unlock'
+      | 'act4_complete'
+      | 'vault',
   ): void {
     if (
       !this.ctx ||
@@ -2713,6 +2722,73 @@ export class SoundManager {
       for (let i = 0; i < notes.length; i += 1) {
         this.scheduleTone(ctx, 'sine', notes[i], now + i * 0.12, 0.55, 0.12);
         this.scheduleTone(ctx, 'triangle', notes[i] * 0.5, now + i * 0.12, 0.45, 0.07);
+      }
+      return;
+    }
+    if (kind === 'act3_decode') {
+      // 第3幕：神秘的な海のファンファーレ
+      const notes = [392.0, 493.88, 587.33, 739.99, 987.77, 1174.66];
+      for (let i = 0; i < notes.length; i += 1) {
+        this.scheduleTone(ctx, 'sine', notes[i], now + i * 0.1, 0.68, 0.14);
+        this.scheduleTone(ctx, 'triangle', notes[i] * 0.5, now + i * 0.1, 0.52, 0.075);
+      }
+      return;
+    }
+    if (kind === 'buoy_unlock') {
+      // 第4幕：重い金属錠前が外れる解除音＋上昇トリアード
+      const clank = ctx.createOscillator();
+      const cg = ctx.createGain();
+      clank.type = 'triangle';
+      clank.frequency.setValueAtTime(220, now);
+      clank.frequency.exponentialRampToValueAtTime(92, now + 0.18);
+      cg.gain.setValueAtTime(0.0001, now);
+      cg.gain.linearRampToValueAtTime(0.24, now + 0.015);
+      cg.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+      clank.connect(cg);
+      cg.connect(this.masterGain);
+      clank.start(now);
+      clank.stop(now + 0.26);
+      this.scheduleTone(ctx, 'sine', 1320.0, now + 0.04, 0.22, 0.12);
+      const notes = [523.25, 659.25, 783.99];
+      for (let i = 0; i < notes.length; i += 1) {
+        this.scheduleTone(ctx, 'sine', notes[i], now + 0.14 + i * 0.07, 0.42, 0.13);
+      }
+      return;
+    }
+    if (kind === 'act4_complete') {
+      // 第4幕クリア：石扉振動＋島全体に響く重い開門チャイム
+      const rumble = ctx.createOscillator();
+      const rg = ctx.createGain();
+      rumble.type = 'sine';
+      rumble.frequency.setValueAtTime(72, now);
+      rumble.frequency.exponentialRampToValueAtTime(48, now + 0.95);
+      rg.gain.setValueAtTime(0.0001, now);
+      rg.gain.linearRampToValueAtTime(0.22, now + 0.08);
+      rg.gain.exponentialRampToValueAtTime(0.0001, now + 1.1);
+      rumble.connect(rg);
+      rg.connect(this.masterGain);
+      rumble.start(now);
+      rumble.stop(now + 1.15);
+      if (this.pinkNoiseBuffer) {
+        const stone = ctx.createBufferSource();
+        stone.buffer = this.pinkNoiseBuffer;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(220, now);
+        const sg = ctx.createGain();
+        sg.gain.setValueAtTime(0.0001, now);
+        sg.gain.linearRampToValueAtTime(0.14, now + 0.1);
+        sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.95);
+        stone.connect(lp);
+        lp.connect(sg);
+        sg.connect(this.masterGain);
+        stone.start(now);
+        stone.stop(now + 1.0);
+      }
+      const notes = [261.63, 392.0, 523.25, 659.25, 1046.5];
+      for (let i = 0; i < notes.length; i += 1) {
+        this.scheduleTone(ctx, 'sine', notes[i], now + 0.18 + i * 0.13, 0.92, 0.15);
+        this.scheduleTone(ctx, 'triangle', notes[i] * 0.5, now + 0.18 + i * 0.13, 0.72, 0.08);
       }
       return;
     }
