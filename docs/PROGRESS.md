@@ -31,6 +31,7 @@
   - `python3 scripts/quality_guard.py --changed`：`Scanned src/ files: 166 | Target files: 15`, `value_cycles=0, target_type_cycles=0`, **`Summary: 0 error(s), 0 warning(s)`**
 - **ビルド表記**: `BUILD: PHASE 6-ISLAND3a`（`App.tsx` / `DebugHud.tsx`）
 - **検証ランク**: **状態B**（環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
+- **CI 型修正（`FIX-ISLAND3a-TS`）**: `src/engine/scene.ts:2722` の `TS2339`（`coinSystem.getTotalCollected()` → `coinSystem.getStatus().totalCollected`）および `src/world/islandKuroshioVisuals.ts:750/860/935` の `TS2353`（`grounding.sinkDepth` → `grounding.embedDepth`）の計 4 件を修正し、`6e049a7` 追加・変更全 15 TS/TSX ファイルの横展開点検（追加型エラー 0 件）および `python3 scripts/quality_guard.py --changed`（0 error / 0 warning）を完了（ビルド表記 `PHASE 6-ISLAND3a` 維持）。
 
 ### 作業ID: FIX-ISLAND2b-3 / PHASE 6-ISLAND2b-3（釣り中看板非表示・遠投ウキ＆波紋＆カメラ視認性改善・最大サイズ記録＆大物TOP3ランキング強化）
 - **変更ファイル**:

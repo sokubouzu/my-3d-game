@@ -2719,7 +2719,7 @@ export function startGameEngine(
     homeGarageSystem.saveProgressionImmediate(
       timeOfDayController?.getMode() ?? 'day',
       weatherController?.getMode() ?? 'sunny',
-      coinSystem.getTotalCollected(),
+      coinSystem.getStatus().totalCollected,
     );
   };
 

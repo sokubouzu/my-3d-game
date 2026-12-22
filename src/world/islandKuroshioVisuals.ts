@@ -747,7 +747,7 @@ export function buildIslandKuroshioVisuals(
     halfW: 0.78,
     halfD: 0.44,
     yawRad: KUROSHIO_STAND_SPEC.yaw,
-    grounding: { sinkDepth: 0.04 },
+    grounding: { embedDepth: 0.04 },
     collider: {
       kind: 'box',
       id: 'island_kuroshio_stand',
@@ -857,7 +857,7 @@ export function buildIslandKuroshioVisuals(
     halfW: 1.5,
     halfD: 0.68,
     yawRad: KUROSHIO_VAULT_SPEC.yaw,
-    grounding: { sinkDepth: 0.12 },
+    grounding: { embedDepth: 0.12 },
     collider: {
       kind: 'box',
       id: 'island_kuroshio_vault',
@@ -932,7 +932,7 @@ export function buildIslandKuroshioVisuals(
     halfW: 0.68,
     halfD: 0.45,
     yawRad: KUROSHIO_FOREST_STONE_SPEC.yaw,
-    grounding: { sinkDepth: 0.1 },
+    grounding: { embedDepth: 0.1 },
     collider: {
       kind: 'box',
       id: 'island_kuroshio_forest_stone',
