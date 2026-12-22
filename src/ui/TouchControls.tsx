@@ -87,6 +87,7 @@ export interface TouchControlsProps {
   onOpenIslandWatercraftMenu: () => void;
   onOpenIslandFishingModal: (tab: 'shop' | 'sell' | 'bbq' | 'dex') => void;
   onStartIslandFishing: () => void;
+  onInteractKuroshio: () => void;
   onHorn: () => void;
 }
 
@@ -166,6 +167,7 @@ export function TouchControls({
   onOpenIslandWatercraftMenu,
   onOpenIslandFishingModal,
   onStartIslandFishing,
+  onInteractKuroshio,
   onHorn,
 }: TouchControlsProps) {
   // タッチ対応端末フラグ（常に UI を保持し、マウス/キーボード入力で絶対に非表示にしない）
@@ -961,6 +963,8 @@ export function TouchControls({
           !islandPlay.binocularsActive &&
           !islandPlay.bookOpen &&
           islandPlay.discoveryCard === null &&
+          !islandPlay.kuroshio.notebookOpen &&
+          islandPlay.kuroshio.eventModal === null &&
           islandPlay.nearbyBinoculars && (
             <button
               type="button"
@@ -977,6 +981,51 @@ export function TouchControls({
               <span className="street-interact-main">🔭 そうがんきょうを のぞく</span>
               <span className="street-interact-sub">
                 ふじさん・サメ・いりえ を みる (E/F)
+              </span>
+            </button>
+          )}
+
+        {/* 6-ISLAND3a: 黒潮号ミステリー 展示スタンド／夜の森石碑／封印石碑ボタン */}
+        {isFootMode &&
+          !playground.isPlaying &&
+          !npcDialogue.active &&
+          !baysideCruise.isCruising &&
+          !baysideCruise.ticketModalOpen &&
+          !trainTransit.isInTransit &&
+          !trainTransit.ticketModalOpen &&
+          !islandPlay.binocularsActive &&
+          !islandPlay.bookOpen &&
+          islandPlay.discoveryCard === null &&
+          !islandPlay.watercraft.menuOpen &&
+          !isWatercraftRiding &&
+          !isFishingActive &&
+          islandPlay.fishing.modalTab === 'none' &&
+          !islandPlay.kuroshio.notebookOpen &&
+          islandPlay.kuroshio.eventModal === null &&
+          islandPlay.kuroshio.nearbyKind !== 'none' && (
+            <button
+              type="button"
+              className={`island-kuroshio-interact-btn${
+                islandPlay.nearbyTreasureId !== null || islandPlay.nearbyBinoculars
+                  ? ' is-stacked-1'
+                  : ''
+              }`}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onInteractKuroshio();
+              }}
+              aria-label={islandPlay.kuroshio.nearbyVerb || 'しらべる'}
+            >
+              <span className="street-interact-main">
+                {islandPlay.kuroshio.nearbyKind === 'prologue_stand'
+                  ? '📜 きろく を よむ'
+                  : islandPlay.kuroshio.nearbyKind === 'forest_stone'
+                    ? '🪨 せきひ を しらべる'
+                    : '⚓ ふういん を しらべる'}
+              </span>
+              <span className="street-interact-sub">
+                {islandPlay.kuroshio.nearbyLabel} (E/F)
               </span>
             </button>
           )}

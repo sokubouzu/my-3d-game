@@ -4,6 +4,7 @@ import {
   useRef,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import type { IslandKuroshioBinocularLockSnapshot } from '../engine/scene';
 import type {
   BinocularDetectedLandmark,
   BinocularZoomLevel,
@@ -15,6 +16,7 @@ export interface IslandBinocularsOverlayProps {
   headingDeg: number;
   cardinal: string;
   landmark: BinocularDetectedLandmark | null;
+  kuroshioLock?: IslandKuroshioBinocularLockSnapshot | null;
   onSetZoom: (zoom: BinocularZoomLevel) => void;
   onPan: (deltaYawRad: number, deltaPitchRad: number) => void;
   onExit: () => void;
@@ -23,8 +25,9 @@ export interface IslandBinocularsOverlayProps {
 const ZOOM_LEVELS: readonly BinocularZoomLevel[] = [1, 2, 4];
 
 /**
- * PHASE 6-ISLAND1b: しおかぜ灯台「観光用そうがんきょう」軽量 2 眼オーバーレイ。
+ * PHASE 6-ISLAND1b / 6-ISLAND3a: しおかぜ灯台「観光用そうがんきょう」軽量 2 眼オーバーレイ。
  * - SVG 双眼マスク＋控えめな照準＋方位表示＋1x/2x/4x ズーム＋ドラッグ/矢印/十字ボタン操作。
+ * - 第2幕では沖合暗号プレートの 4x 黄金収束ロックオンリングと解読ガイドを表示。
  */
 export function IslandBinocularsOverlay({
   active,
@@ -32,6 +35,7 @@ export function IslandBinocularsOverlay({
   headingDeg,
   cardinal,
   landmark,
+  kuroshioLock,
   onSetZoom,
   onPan,
   onExit,
@@ -208,6 +212,45 @@ export function IslandBinocularsOverlay({
         <line x1="500" y1="270" x2="500" y2="290" stroke="rgba(255,255,255,0.55)" strokeWidth="2" />
         <line x1="500" y1="310" x2="500" y2="330" stroke="rgba(255,255,255,0.55)" strokeWidth="2" />
         <circle cx="500" cy="300" r="3" fill="rgba(250, 204, 21, 0.85)" />
+        {kuroshioLock && kuroshioLock.mode === 'locking' && (
+          <g>
+            {/* 収束する外リング */}
+            <circle
+              cx="500"
+              cy="300"
+              r={Math.round(78 - kuroshioLock.progress01 * 40)}
+              fill="none"
+              stroke="rgba(253, 224, 71, 0.45)"
+              strokeWidth="2.5"
+            />
+            {/* 黄金ロックオン進捗アーク */}
+            <circle
+              cx="500"
+              cy="300"
+              r="38"
+              fill="none"
+              stroke="rgba(250, 204, 21, 0.96)"
+              strokeWidth="6"
+              strokeLinecap="round"
+              strokeDasharray={2 * Math.PI * 38}
+              strokeDashoffset={
+                2 * Math.PI * 38 * (1 - Math.max(0, Math.min(1, kuroshioLock.progress01)))
+              }
+              transform="rotate(-90 500 300)"
+            />
+          </g>
+        )}
+        {kuroshioLock && kuroshioLock.mode === 'need_zoom' && (
+          <circle
+            cx="500"
+            cy="300"
+            r="52"
+            fill="none"
+            stroke="rgba(56, 189, 248, 0.72)"
+            strokeWidth="2.5"
+            strokeDasharray="8 6"
+          />
+        )}
       </svg>
 
       {/* 上部バー：方位表示・ズーム切替・もどる */}
@@ -242,12 +285,34 @@ export function IslandBinocularsOverlay({
         </button>
       </div>
 
-      {/* 中央下：捉えたランドマークの自動発見ミニラベル */}
-      {landmark && (
-        <div className="island-binoculars-landmark" role="status" aria-live="polite">
-          <div className="island-binoculars-landmark-label">{landmark.label}</div>
-          <div className="island-binoculars-landmark-sub">{landmark.subtitle}</div>
+      {/* 中央下：黒潮号暗号プレート解読ガイド（優先）またはランドマーク自動発見ラベル */}
+      {kuroshioLock && kuroshioLock.mode !== 'none' ? (
+        <div
+          className={`island-binoculars-landmark island-bino-lock-card is-mode-${kuroshioLock.mode}`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="island-bino-lock-badge">{kuroshioLock.badgeLabel}</div>
+          <div className="island-binoculars-landmark-label">{kuroshioLock.message}</div>
+          {kuroshioLock.subMessage && (
+            <div className="island-binoculars-landmark-sub">{kuroshioLock.subMessage}</div>
+          )}
+          {kuroshioLock.mode === 'locking' && (
+            <div className="island-bino-lock-bar-track" aria-hidden="true">
+              <div
+                className="island-bino-lock-bar-fill"
+                style={{ width: `${Math.round(kuroshioLock.progress01 * 100)}%` }}
+              />
+            </div>
+          )}
         </div>
+      ) : (
+        landmark && (
+          <div className="island-binoculars-landmark" role="status" aria-live="polite">
+            <div className="island-binoculars-landmark-label">{landmark.label}</div>
+            <div className="island-binoculars-landmark-sub">{landmark.subtitle}</div>
+          </div>
+        )
       )}
 
       {/* 右下：iPad タッチ向け十字パンボタン */}

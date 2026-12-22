@@ -16,6 +16,13 @@ import {
   sanitizeIslandFishingSave,
   type IslandFishingSaveRecord,
 } from '../gameplay/islandFishingLogic';
+import {
+  createDefaultKuroshioMysterySave,
+  sanitizeKuroshioMysterySave,
+  type KuroshioFragmentId,
+  type KuroshioMysterySaveRecord,
+  type KuroshioStage,
+} from '../gameplay/kuroshioMysteryLogic';
 
 export {
   createDefaultIslandTreasureSave,
@@ -27,6 +34,11 @@ export {
   createDefaultIslandFishingSave,
   sanitizeIslandFishingSave,
   type IslandFishingSaveRecord,
+  createDefaultKuroshioMysterySave,
+  sanitizeKuroshioMysterySave,
+  type KuroshioFragmentId,
+  type KuroshioMysterySaveRecord,
+  type KuroshioStage,
 };
 
 export const GAME_SAVE_STORAGE_KEY = 'my3dgame.save.v1';
@@ -154,6 +166,8 @@ export interface GameSaveDataV1 {
   islandWatercraft?: IslandWatercraftSaveRecord;
   /** PHASE 6-ISLAND2b: 後方互換のしおかぜじま本格うみづり・図鑑・水族館納品記録 */
   islandFishing?: IslandFishingSaveRecord;
+  /** PHASE 6-ISLAND3a: 後方互換の『消えた黒潮号と、しおかぜじまの真実』歴史ミステリー進行記録 */
+  kuroshioMystery?: KuroshioMysterySaveRecord;
 }
 
 const VALID_TIME_MODES = new Set<string>(['morning', 'day', 'sunset', 'night']);
@@ -712,6 +726,10 @@ export function sanitizeSaveData(
     obj.islandFishing !== undefined
       ? sanitizeIslandFishingSave(obj.islandFishing)
       : undefined;
+  const kuroshioMystery =
+    obj.kuroshioMystery !== undefined
+      ? sanitizeKuroshioMysterySave(obj.kuroshioMystery)
+      : undefined;
 
   return {
     version: GAME_SAVE_VERSION,
@@ -734,6 +752,7 @@ export function sanitizeSaveData(
     ...(islandTreasure !== undefined ? { islandTreasure } : {}),
     ...(islandWatercraft !== undefined ? { islandWatercraft } : {}),
     ...(islandFishing !== undefined ? { islandFishing } : {}),
+    ...(kuroshioMystery !== undefined ? { kuroshioMystery } : {}),
   };
 }
 
