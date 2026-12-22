@@ -1526,6 +1526,7 @@ export function startGameEngine(
     dialogueRole: 'island_tourist_pier',
     distanceMeters: Infinity,
     x: 0,
+    y: 0,
     z: 0,
   };
   let lastNearbyTalkNpcId: string | null = null;
@@ -3984,6 +3985,7 @@ export function startGameEngine(
           playerPos.x,
           playerPos.z,
           nearbyIslandNpcScratch,
+          playerPos.y,
         )
       ) {
         return false;
@@ -6537,6 +6539,7 @@ export function startGameEngine(
               playerPos.x,
               playerPos.z,
               nearbyIslandNpcScratch,
+              playerPos.y,
             );
           } else {
             nearbyIslandNpcScratch.found = false;
