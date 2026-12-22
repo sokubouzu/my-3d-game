@@ -2463,6 +2463,7 @@ export function startGameEngine(
     islandFishingRevealHandled = false;
     islandArea?.hideFishingCatchReveal();
     if (wasActive && playerController) {
+      playerController.exitFishingPose();
       playerController.getPosition(islandFishingPlayerPosScratch);
       tpsCamera.snapToTarget(
         islandFishingPlayerPosScratch,
@@ -5674,36 +5675,62 @@ export function startGameEngine(
             modeOrPromptChanged = true;
           }
 
-          // 専用フィッシングカメラ（通常は肩越し、お披露目は正面3/4）
-          const cfx = Math.sin(spot.facingYaw);
-          const cfz = Math.cos(spot.facingYaw);
-          const crx = Math.cos(spot.facingYaw);
-          const crz = -Math.sin(spot.facingYaw);
+          // FIX-ISLAND2b-POLISH: 釣り中も毎フレーム Idle アニメ＆上半身IK を更新して Tポーズを根治し、竿と向きを完全同期
+          const effectiveFishingYaw =
+            islandFishingSim.phase === 'caught_reveal'
+              ? spot.facingYaw
+              : spot.facingYaw + islandFishingSim.aimYawOffset * 0.55;
+          if (playerController) {
+            playerController.updateFishingPose(dt, effectiveFishingYaw, {
+              phase: islandFishingSim.phase,
+              phaseTimerSec: islandFishingSim.phaseTimerSec,
+              elapsedSec: oceanTimeNow,
+              isChargingCast: islandFishingSim.isChargingCast,
+              castPower01: islandFishingSim.castPower01,
+              lineTension01: islandFishingSim.lineTension / 100,
+              isThrashing: islandFishingSim.isThrashing,
+              reelSpinAngle: islandFishingSim.reelSpinAngle,
+              aimYawOffset: islandFishingSim.aimYawOffset,
+            });
+            playerController.getPosition(playerPos);
+            focusPos.copy(playerPos);
+          }
+
+          // 専用フィッシングカメラ（通常は右肩越しで竿全体と海を明確フレーム、お披露目は正面3/4で右カードと非干渉）
+          const cfx = Math.sin(effectiveFishingYaw);
+          const cfz = Math.cos(effectiveFishingYaw);
+          // Three.js Y-up (+Z正面) では右方向ベクトルは (-cos(yaw), 0, +sin(yaw))
+          const crx = -Math.cos(effectiveFishingYaw);
+          const crz = Math.sin(effectiveFishingYaw);
           if (islandFishingSim.phase === 'caught_reveal') {
             islandFishingCamPosScratch.set(
-              playerPos.x + cfx * 3.1 + crx * 1.1,
-              playerPos.y + 1.65,
-              playerPos.z + cfz * 3.1 + crz * 1.1,
+              playerPos.x + cfx * 2.75 + crx * 0.92,
+              playerPos.y + 1.54,
+              playerPos.z + cfz * 2.75 + crz * 0.92,
             );
             islandFishingCamLookScratch.set(
-              playerPos.x + cfx * 1.35,
-              playerPos.y + 1.4,
-              playerPos.z + cfz * 1.35,
+              playerPos.x + cfx * 0.85 - crx * 0.22,
+              playerPos.y + 1.28,
+              playerPos.z + cfz * 0.85 - crz * 0.22,
             );
           } else {
-            islandFishingCamPosScratch.set(
-              playerPos.x - cfx * 3.4 + crx * 1.45,
-              playerPos.y + 2.35,
-              playerPos.z - cfz * 3.4 + crz * 1.45,
-            );
-            islandFishingCamLookScratch.set(
+            const lookTargetX =
               islandFishingSim.phase === 'aim'
                 ? islandFishingSim.castTargetX
-                : islandFishingSim.bobberX,
-              ISLAND_WATER_Y + 0.35,
+                : islandFishingSim.bobberX;
+            const lookTargetZ =
               islandFishingSim.phase === 'aim'
                 ? islandFishingSim.castTargetZ
-                : islandFishingSim.bobberZ,
+                : islandFishingSim.bobberZ;
+            islandFishingCamPosScratch.set(
+              playerPos.x - cfx * 3.15 + crx * 1.48,
+              playerPos.y + 2.15,
+              playerPos.z - cfz * 3.15 + crz * 1.48,
+            );
+            islandFishingCamLookScratch.set(
+              playerPos.x + (lookTargetX - playerPos.x) * 0.78,
+              ISLAND_WATER_Y + 0.75,
+              playerPos.z + (lookTargetZ - playerPos.z) * 0.78,
             );
           }
           camera.position.lerp(
@@ -5719,7 +5746,7 @@ export function startGameEngine(
             islandFishingSim,
             islandFishingNabura,
             playerPos,
-            spot.facingYaw,
+            effectiveFishingYaw,
             camera.quaternion,
           );
           soundManager.updateIslandAmbientAudio(
