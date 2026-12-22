@@ -48,7 +48,11 @@ import {
   type IslandFishingVisualsHandle,
 } from './islandFishingVisuals';
 import type { WatercraftSimState } from '../gameplay/islandWatercraftLogic';
-import type { FishingSimState, NaburaState } from '../gameplay/islandFishingLogic';
+import type {
+  FishingSimState,
+  FishingSpotId,
+  NaburaState,
+} from '../gameplay/islandFishingLogic';
 
 export {
   ISLAND_ARRIVAL_SPAWN_POSE,
@@ -155,6 +159,7 @@ export interface IslandAreaHandle {
   readonly triggerBbqCookSteam: () => void;
   readonly showFishingCatchReveal: (speciesId: string, sizeCm: number) => void;
   readonly hideFishingCatchReveal: () => void;
+  readonly setFishingHiddenSpotMarker: (spotId: FishingSpotId | null) => void;
   readonly computeVoyageCamera: (
     mode: 'deck' | 'overview',
     lookYawOffset: number,
@@ -491,6 +496,9 @@ export function createIslandAreaController(
     },
     hideFishingCatchReveal: () => {
       fishingVisuals?.hideCatchReveal();
+    },
+    setFishingHiddenSpotMarker: (spotId: FishingSpotId | null) => {
+      fishingVisuals?.setHiddenSpotMarker(spotId);
     },
     computeVoyageCamera: (
       mode: 'deck' | 'overview',

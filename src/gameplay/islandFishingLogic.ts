@@ -215,11 +215,33 @@ export interface FishingCatchResult {
   readonly trivia: string;
 }
 
-export interface FishingCatchRevealInfo extends FishingCatchResult {
+export type FishingSizeRank = 'S' | 'M' | 'L' | 'BIG' | 'KING';
+
+export interface CatchNoveltyInfo {
   readonly isNewSpecies: boolean;
   readonly isNewRecord: boolean;
+  readonly previousMaxCm: number | null;
+  readonly bestMaxCm: number;
+  readonly recordDeltaCm: number;
+  readonly remainingToRecordCm: number;
+  readonly sizeRank: FishingSizeRank;
+}
+
+export interface FishingCatchRevealInfo extends FishingCatchResult, CatchNoveltyInfo {
   readonly savedInCooler: boolean;
   readonly coolerFull: boolean;
+}
+
+export interface BigCatchRankingEntry {
+  readonly rank: 1 | 2 | 3;
+  readonly speciesId: string;
+  readonly name: string;
+  readonly hiragana: string;
+  readonly icon: string;
+  readonly rarity: 1 | 2 | 3 | 4 | 5;
+  readonly maxCm: number;
+  readonly count: number;
+  readonly sizeRank: FishingSizeRank;
 }
 
 export interface NaburaState {
@@ -345,7 +367,7 @@ export const ISLAND_FISHING_SPOTS: readonly FishingSpotDef[] = [
     standZ: 46.5,
     facingYaw: -Math.PI * 0.5,
     poleX: -39.1,
-    poleZ: 44.8,
+    poleZ: 44.2,
     interactRange: 4.2,
     minCastM: 7.0,
     naburaDistM: 18.0,
@@ -360,8 +382,8 @@ export const ISLAND_FISHING_SPOTS: readonly FishingSpotDef[] = [
     standX: 6.4,
     standZ: 39.8,
     facingYaw: 0.0,
-    poleX: 4.9,
-    poleZ: 39.8,
+    poleX: 4.4,
+    poleZ: 39.2,
     interactRange: 4.4,
     minCastM: 8.0,
     naburaDistM: 20.0,
@@ -376,8 +398,8 @@ export const ISLAND_FISHING_SPOTS: readonly FishingSpotDef[] = [
     standX: 48.2,
     standZ: 16.2,
     facingYaw: 1.28,
-    poleX: 47.4,
-    poleZ: 17.8,
+    poleX: 47.2,
+    poleZ: 18.2,
     interactRange: 4.5,
     minCastM: 8.0,
     naburaDistM: 21.0,
@@ -1616,6 +1638,64 @@ export function rollFishingCatch(
   };
 }
 
+/** 種別のサイズ幅 (minCm..maxCm) に応じたサイズランクを計算 */
+export function computeFishingSizeRank(
+  species: CatchableSpeciesDef,
+  sizeCm: number,
+): FishingSizeRank {
+  const span = Math.max(0.1, species.maxCm - species.minCm);
+  const ratio = Math.max(0, Math.min(1, (sizeCm - species.minCm) / span)) + 1e-9;
+  if (ratio >= 0.9) return 'KING';
+  if (ratio >= 0.75) return 'BIG';
+  if (ratio >= 0.5) return 'L';
+  if (ratio >= 0.25) return 'M';
+  return 'S';
+}
+
+/** 種別 ID からサイズランクを計算（未知 ID は M） */
+export function computeFishingSizeRankById(
+  speciesId: string,
+  sizeCm: number,
+): FishingSizeRank {
+  const sp = findCatchableSpecies(speciesId);
+  if (!sp) return 'M';
+  return computeFishingSizeRank(sp, sizeCm);
+}
+
+/** 図鑑の記録比較（初釣獲・自己ベスト更新・差分・あと何cm・サイズランク） */
+export function evaluateCatchNovelty(
+  save: IslandFishingSaveRecord,
+  catchRes: FishingCatchResult,
+): CatchNoveltyInfo {
+  const prevDex = save.dex[catchRes.speciesId];
+  const hasPrev = Boolean(prevDex && prevDex.count > 0);
+  const currTenths = Math.round(catchRes.sizeCm * 10);
+  const prevTenths = hasPrev && prevDex ? Math.round(prevDex.maxCm * 10) : null;
+  const isNewSpecies = !hasPrev;
+  const isNewRecord = prevTenths === null || currTenths > prevTenths;
+  const previousMaxCm = prevTenths !== null ? prevTenths / 10 : null;
+  const bestMaxCm =
+    prevTenths === null ? currTenths / 10 : Math.max(prevTenths, currTenths) / 10;
+  const recordDeltaCm =
+    prevTenths !== null && currTenths > prevTenths ? (currTenths - prevTenths) / 10 : 0;
+  let remainingToRecordCm = 0;
+  if (!isNewSpecies && !isNewRecord && prevTenths !== null) {
+    const gapTenths = prevTenths - currTenths;
+    remainingToRecordCm = gapTenths > 0 ? gapTenths / 10 : 0.1;
+  }
+  const sizeRank = computeFishingSizeRankById(catchRes.speciesId, catchRes.sizeCm);
+
+  return {
+    isNewSpecies,
+    isNewRecord,
+    previousMaxCm,
+    bestMaxCm,
+    recordDeltaCm,
+    remainingToRecordCm,
+    sizeRank,
+  };
+}
+
 /** 釣果を図鑑に記録しつつ（任意で）クーラーボックスへ追加 */
 export function recordAndStoreCatch(
   save: IslandFishingSaveRecord,
@@ -1625,10 +1705,9 @@ export function recordAndStoreCatch(
   nextSave: IslandFishingSaveRecord;
   revealInfo: FishingCatchRevealInfo;
 } {
+  const novelty = evaluateCatchNovelty(save, catchRes);
   const next = cloneFishingSave(save);
   const prevDex = next.dex[catchRes.speciesId];
-  const isNewSpecies = !prevDex || prevDex.count === 0;
-  const isNewRecord = !prevDex || catchRes.sizeCm > prevDex.maxCm;
 
   next.dex[catchRes.speciesId] = {
     count: (prevDex?.count ?? 0) + 1,
@@ -1658,24 +1737,53 @@ export function recordAndStoreCatch(
     nextSave: next,
     revealInfo: {
       ...catchRes,
-      isNewSpecies,
-      isNewRecord,
+      ...novelty,
       savedInCooler,
       coolerFull,
     },
   };
 }
 
-/** 図鑑の記録だけ更新（お披露目表示の「NEW!」「BIG!」判定用） */
-export function evaluateCatchNovelty(
+/** 大物ランキング TOP3（魚 kind === 'fish' のみ・最大サイズ降順・最大3件） */
+export function getTopBigCatchRanking(
   save: IslandFishingSaveRecord,
-  catchRes: FishingCatchResult,
-): { isNewSpecies: boolean; isNewRecord: boolean } {
-  const prevDex = save.dex[catchRes.speciesId];
-  return {
-    isNewSpecies: !prevDex || prevDex.count === 0,
-    isNewRecord: !prevDex || catchRes.sizeCm > prevDex.maxCm,
-  };
+  limit = 3,
+): BigCatchRankingEntry[] {
+  const safeLimit = Math.max(0, Math.min(3, Math.floor(limit)));
+  if (safeLimit === 0) return [];
+
+  const candidates: Array<{
+    sp: CatchableSpeciesDef;
+    maxCm: number;
+    count: number;
+  }> = [];
+
+  for (let i = 0; i < FISHING_SPECIES_CATALOG.length; i += 1) {
+    const sp = FISHING_SPECIES_CATALOG[i];
+    if (sp.kind !== 'fish') continue;
+    const entry = save.dex[sp.id];
+    if (!entry || entry.count <= 0 || entry.maxCm <= 0) continue;
+    candidates.push({ sp, maxCm: entry.maxCm, count: entry.count });
+  }
+
+  candidates.sort((a, b) => {
+    if (b.maxCm !== a.maxCm) return b.maxCm - a.maxCm;
+    if (b.sp.rarity !== a.sp.rarity) return b.sp.rarity - a.sp.rarity;
+    if (b.count !== a.count) return b.count - a.count;
+    return a.sp.id.localeCompare(b.sp.id);
+  });
+
+  return candidates.slice(0, safeLimit).map((item, idx) => ({
+    rank: (idx + 1) as 1 | 2 | 3,
+    speciesId: item.sp.id,
+    name: item.sp.name,
+    hiragana: item.sp.hiragana,
+    icon: item.sp.icon,
+    rarity: item.sp.rarity,
+    maxCm: item.maxCm,
+    count: item.count,
+    sizeRank: computeFishingSizeRank(item.sp, item.maxCm),
+  }));
 }
 
 /** クーラーの1匹をつりぐやへ売却 */

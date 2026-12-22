@@ -1433,11 +1433,13 @@ export function App() {
                 ? 'drink'
                 : 'info'
           }${
-            status.islandPlay.watercraft.riding || islandFishingActive
+            status.islandPlay.watercraft.riding
               ? ' is-watercraft-toast'
-              : hasTopAlertBanner || status.trainTransit.toastMessage !== null
-                ? ' is-stacked'
-                : ''
+              : islandFishingActive
+                ? ' is-fishing-toast'
+                : hasTopAlertBanner || status.trainTransit.toastMessage !== null
+                  ? ' is-stacked'
+                  : ''
           }`}
           role="status"
           aria-live="polite"
@@ -3152,7 +3154,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-ISLAND2b-2
+        BUILD: PHASE 6-ISLAND2b-3
       </div>
     </div>
   );

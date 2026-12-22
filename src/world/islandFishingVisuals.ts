@@ -8,6 +8,7 @@ import {
   type FishingRodId,
   type FishingRodTheme,
   type FishingSimState,
+  type FishingSpotId,
   type NaburaState,
 } from '../gameplay/islandFishingLogic';
 import {
@@ -34,6 +35,7 @@ import { samplePeriodicNoise, type SharedPbrTexturePack } from './sharedPbrTextu
 export interface IslandFishingVisualsHandle {
   readonly group: THREE.Group;
   readonly setNightFactor: (factor: number) => void;
+  readonly setHiddenSpotMarker: (spotId: FishingSpotId | null) => void;
   readonly syncFishingVisuals: (
     dt: number,
     oceanTimeSec: number,
@@ -1195,7 +1197,7 @@ export function buildIslandFishingVisuals(
   // =========================================================================
   // 3. 3つの釣りスポット木製ポール＆看板＆エサバケツ
   // =========================================================================
-  const spotMarkers: THREE.Group[] = [];
+  const spotMarkers: Array<{ id: FishingSpotId; group: THREE.Group }> = [];
   for (let i = 0; i < ISLAND_FISHING_SPOTS.length; i += 1) {
     const sp = ISLAND_FISHING_SPOTS[i];
     const mGroup = new THREE.Group();
@@ -1246,8 +1248,14 @@ export function buildIslandFishingVisuals(
         height: 1.9,
       },
     });
-    spotMarkers.push(mGroup);
+    spotMarkers.push({ id: sp.id, group: mGroup });
   }
+
+  const applySpotMarkerVisibility = (hiddenSpotId: FishingSpotId | null): void => {
+    for (let i = 0; i < spotMarkers.length; i += 1) {
+      spotMarkers[i].group.visible = spotMarkers[i].id !== hiddenSpotId;
+    }
+  };
 
   // =========================================================================
   // 4. ナブラ（魚群ボイル）：白い波紋3重＋跳ねる小魚8匹＋旋回ウミネコ3羽
@@ -1501,37 +1509,100 @@ export function buildIslandFishingVisuals(
   fishingLine.frustumCulled = false;
   group.add(fishingLine);
 
-  // 赤白ウキ（ボバー）
+  // 赤白ウキ（ボバー：遠投 15〜28m でも視認しやすい高コントラスト配色＆標準 PBR マテリアルのみ）
   const bobberGroup = new THREE.Group();
   bobberGroup.name = 'IslandFishingBobber';
   bobberGroup.visible = false;
   const bobberRedMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xe11d48,
-      emissive: 0x9f1239,
-      emissiveIntensity: 0.25,
+      color: 0xff1744,
+      emissive: 0xd50032,
+      emissiveIntensity: 0.42,
+      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
+      roughness: 0.24,
+      metalness: 0.04,
+    }),
+  );
+  const bobberWhiteMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0xe2e8f0,
+      emissiveIntensity: 0.22,
       normalMap: sharedPbr?.archConcreteNormalMap ?? null,
       roughness: 0.28,
+      metalness: 0.02,
+    }),
+  );
+  const bobberTipMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffe600,
+      emissive: 0xffab00,
+      emissiveIntensity: 0.65,
+      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
+      roughness: 0.24,
+      metalness: 0.06,
     }),
   );
   const bobTop = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.11, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.5)),
+    trackGeo(new THREE.SphereGeometry(0.16, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5)),
     bobberRedMat,
   );
   const bobBot = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.11, 10, 8, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5)),
-    coolerWhiteMat,
+    trackGeo(new THREE.SphereGeometry(0.16, 12, 8, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5)),
+    bobberWhiteMat,
   );
   const bobStick = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.012, 0.012, 0.34, 6)),
-    rodAccentMat,
+    trackGeo(new THREE.CylinderGeometry(0.022, 0.018, 0.46, 8)),
+    bobberWhiteMat,
   );
-  bobStick.position.y = 0.16;
+  bobStick.position.y = 0.22;
+  const bobTipBead = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.056, 8, 8)),
+    bobberTipMat,
+  );
+  bobTipBead.position.y = 0.46;
+  bobTop.castShadow = false;
+  bobTop.receiveShadow = false;
   bobTop.frustumCulled = false;
+  bobBot.castShadow = false;
+  bobBot.receiveShadow = false;
   bobBot.frustumCulled = false;
+  bobStick.castShadow = false;
+  bobStick.receiveShadow = false;
   bobStick.frustumCulled = false;
-  bobberGroup.add(bobTop, bobBot, bobStick);
+  bobTipBead.castShadow = false;
+  bobTipBead.receiveShadow = false;
+  bobTipBead.frustumCulled = false;
+  bobberGroup.add(bobTop, bobBot, bobStick, bobTipBead);
   group.add(bobberGroup);
+
+  // ウキ周囲の同心波紋リング 2 本（既存 rippleGeo / rippleTex 再利用・VRAM 追加 0）
+  const bobberRippleRings: THREE.Mesh[] = [];
+  const bobberRippleMats: THREE.MeshBasicMaterial[] = [];
+  for (let i = 0; i < 2; i += 1) {
+    const brMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        map: rippleTex,
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0.46,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
+      }),
+    );
+    const brMesh = new THREE.Mesh(rippleGeo, brMat);
+    brMesh.name = `IslandFishingBobberRipple_${i}`;
+    brMesh.visible = false;
+    brMesh.renderOrder = 12;
+    brMesh.castShadow = false;
+    brMesh.receiveShadow = false;
+    brMesh.frustumCulled = false;
+    group.add(brMesh);
+    bobberRippleRings.push(brMesh);
+    bobberRippleMats.push(brMat);
+  }
 
   // 投げ先ターゲットリング（Aim中）
   const aimRingMat = trackMat(
@@ -2015,6 +2086,7 @@ export function buildIslandFishingVisuals(
   let nightFactor = 0;
   let elapsedSec = 0;
   let thrashSplashAccum = 0;
+  let biteSplashAccum = 0;
 
   return {
     group,
@@ -2023,6 +2095,9 @@ export function buildIslandFishingVisuals(
       shopSignMat.emissiveIntensity = 0.12 + nightFactor * 0.85;
       bbqSignMat.emissiveIntensity = 0.12 + nightFactor * 0.85;
       charcoalMat.emissiveIntensity = 0.85 + nightFactor * 1.45;
+    },
+    setHiddenSpotMarker: (spotId: FishingSpotId | null) => {
+      applySpotMarkerVisibility(spotId);
     },
     syncFishingVisuals: (
       dt: number,
@@ -2035,6 +2110,9 @@ export function buildIslandFishingVisuals(
     ) => {
       const safeDt = Math.max(0, Math.min(0.05, dt));
       elapsedSec += safeDt;
+
+      // 釣り中のスポット看板＆バケツを一時非表示（終了時は必ず全表示へ復帰）
+      applySpotMarkerVisibility(sim.active ? sim.spotId : null);
 
       // 炭火グロー微脈動
       charcoalMat.emissiveIntensity =
@@ -2180,21 +2258,108 @@ export function buildIslandFishingVisuals(
           aimRing.scale.set(sc, 1, sc);
         }
 
-        // ウキ＆釣り糸
+        // ウキ＆釣り糸＆同心波紋リング
         const showLineAndBobber =
           sim.phase === 'casting' ||
           sim.phase === 'waiting' ||
           sim.phase === 'nibble' ||
           sim.phase === 'bite' ||
           sim.phase === 'fighting';
+        const showBobberRipples =
+          sim.phase === 'waiting' ||
+          sim.phase === 'nibble' ||
+          sim.phase === 'bite' ||
+          sim.phase === 'fighting';
         bobberGroup.visible = showLineAndBobber;
         fishingLine.visible = showLineAndBobber;
+        if (sim.phase !== 'bite') {
+          biteSplashAccum = 0;
+        }
         if (showLineAndBobber) {
-          bobberGroup.position.set(sim.bobberX, sim.bobberY, sim.bobberZ);
+          const bobDist = Math.hypot(sim.bobberX - playerPos.x, sim.bobberZ - playerPos.z);
+          const distScale =
+            1.0 + Math.max(0, Math.min(1.0, (bobDist - 8.0) / 22.0)) * 0.72;
+          let bx = sim.bobberX;
+          let by = sim.bobberY;
+          let bz = sim.bobberZ;
+          let rotX = 0;
+          let rotZ = 0;
+
+          if (sim.phase === 'waiting') {
+            rotX = Math.sin(elapsedSec * 2.1) * 0.06;
+            rotZ = Math.cos(elapsedSec * 2.5) * 0.07;
+          } else if (sim.phase === 'nibble') {
+            bx += Math.sin(sim.phaseTimerSec * 38.0) * 0.045;
+            bz += Math.cos(sim.phaseTimerSec * 29.0) * 0.045;
+            rotX = Math.sin(sim.phaseTimerSec * 38.0) * 0.22;
+            rotZ = Math.cos(sim.phaseTimerSec * 29.0) * 0.18;
+          } else if (sim.phase === 'bite') {
+            by -= 0.14;
+            rotX = 0.42;
+            rotZ = Math.sin(sim.phaseTimerSec * 32.0) * 0.24;
+            biteSplashAccum -= safeDt;
+            if (biteSplashAccum <= 0) {
+              biteSplashAccum = 0.18;
+              spawnSplashBurst(sim.bobberX, sim.bobberZ, 1.15);
+            }
+          }
+
+          bobberGroup.position.set(bx, by, bz);
+          bobberGroup.rotation.set(rotX, 0, rotZ);
+          bobberGroup.scale.setScalar(distScale);
+
+          if (showBobberRipples) {
+            const bw = sampleIslandOceanWaveOffset(sim.bobberX, sim.bobberZ, oceanTimeSec);
+            const rippleY = ISLAND_WATER_Y + bw + 0.09;
+            let speed = 0.55;
+            let minScale = 0.72;
+            let maxScale = 2.35;
+            let baseOpacity = 0.46;
+            let ringColorHex = 0xe0f2fe;
+
+            if (sim.phase === 'nibble') {
+              speed = 1.45;
+              minScale = 0.85;
+              maxScale = 3.15;
+              baseOpacity = 0.78;
+              ringColorHex = 0xbae6fd;
+            } else if (sim.phase === 'bite') {
+              speed = 2.65;
+              minScale = 1.15;
+              maxScale = 5.1;
+              baseOpacity = 0.96;
+              ringColorHex = 0xffffff;
+            } else if (sim.phase === 'fighting') {
+              speed = sim.isThrashing ? 2.4 : 1.35;
+              minScale = 1.0;
+              maxScale = sim.isThrashing ? 4.5 : 3.2;
+              baseOpacity = sim.isThrashing ? 0.86 : 0.64;
+              ringColorHex = 0xf0f9ff;
+            }
+
+            for (let i = 0; i < bobberRippleRings.length; i += 1) {
+              const cycle = (elapsedSec * speed + i / bobberRippleRings.length) % 1;
+              const rScale = (minScale + (maxScale - minScale) * cycle) * distScale;
+              bobberRippleRings[i].visible = true;
+              bobberRippleRings[i].position.set(sim.bobberX, rippleY, sim.bobberZ);
+              bobberRippleRings[i].scale.set(rScale, 1, rScale);
+              if (sim.phase === 'bite') {
+                bobberRippleMats[i].color.setHex(i === 0 ? 0xffffff : 0xfef08a);
+              } else {
+                bobberRippleMats[i].color.setHex(ringColorHex);
+              }
+              bobberRippleMats[i].opacity = (1 - cycle * 0.88) * baseOpacity;
+            }
+          } else {
+            for (let i = 0; i < bobberRippleRings.length; i += 1) {
+              bobberRippleRings[i].visible = false;
+            }
+          }
+
           rodTipAnchor.getWorldPosition(_tipWorld);
           _invGroup.copy(group.matrixWorld).invert();
           _tipWorld.applyMatrix4(_invGroup);
-          _tmpVec.set(sim.bobberX, sim.bobberY, sim.bobberZ).applyMatrix4(_invGroup);
+          _tmpVec.set(bx, by, bz).applyMatrix4(_invGroup);
           const sag =
             sim.phase === 'fighting'
               ? Math.max(0.03, (1 - sim.lineTension / 100) * 0.35)
@@ -2221,6 +2386,10 @@ export function buildIslandFishingVisuals(
               thrashSplashAccum = 0.2;
               spawnSplashBurst(sim.bobberX, sim.bobberZ, 0.95);
             }
+          }
+        } else {
+          for (let i = 0; i < bobberRippleRings.length; i += 1) {
+            bobberRippleRings[i].visible = false;
           }
         }
 
@@ -2254,6 +2423,10 @@ export function buildIslandFishingVisuals(
         bobberGroup.visible = false;
         aimRing.visible = false;
         showcaseRoot.visible = false;
+        biteSplashAccum = 0;
+        for (let i = 0; i < bobberRippleRings.length; i += 1) {
+          bobberRippleRings[i].visible = false;
+        }
       }
 
       // 水しぶき更新
@@ -2322,7 +2495,6 @@ export function buildIslandFishingVisuals(
       for (let i = 0; i < trackedGeos.length; i += 1) trackedGeos[i].dispose();
       for (let i = 0; i < trackedMats.length; i += 1) trackedMats[i].dispose();
       for (let i = 0; i < trackedTexs.length; i += 1) trackedTexs[i].dispose();
-      void spotMarkers;
       group.removeFromParent();
     },
   };

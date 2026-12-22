@@ -1,13 +1,32 @@
 # 開発進捗記録（PROGRESS.md）
 
 ### 現在のステータス
-- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND2b` に加え、**`FIX-ISLAND2b-POLISH`（`PHASE 6-ISLAND2b-2`：釣り中Tポーズ解消＆3D釣り竿手元同期・魚14種の流線型カスタムメッシュ＆濡れた銀鱗PBRリアル化・釣り中上部HUD重なり解消）**
+- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND2b-2` に加え、**`FIX-ISLAND2b-3`（`PHASE 6-ISLAND2b-3`：釣り中スポット看板非表示＆遠投ウキ・波紋・カメラ視認性改善、釣果最大サイズ記録更新演出＆サイズランク＆大物ランキング TOP3 強化）**
 - **次回作業ID**: 実機検証（iPad Air 第5世代 / M1）・次フェーズ（竹芝水族館水槽連携など）
-- **関連コミットID**: `FIX-ISLAND2b-POLISH`（本ブランチ `fix/island-2b-polish` 参照）、`PHASE 6-ISLAND2b`（`490f602` / PR #35）、`PHASE 6-ISLAND2a-4`（`41bb6bf` / PR #34）、`FIX-ISLAND2a-SPRAY`（`4cbdba6` / PR #33）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
+- **関連コミットID**: `FIX-ISLAND2b-3`（本ブランチ `fix/island-2b-float-and-records` 参照）、`FIX-ISLAND2b-POLISH`（`1984e70` / PR #36）、`PHASE 6-ISLAND2b`（`490f602` / PR #35）、`PHASE 6-ISLAND2a-4`（`41bb6bf` / PR #34）、`FIX-ISLAND2a-SPRAY`（`4cbdba6` / PR #33）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
 
 ---
 
 ## 作業履歴
+
+### 作業ID: FIX-ISLAND2b-3 / PHASE 6-ISLAND2b-3（釣り中看板非表示・遠投ウキ＆波紋＆カメラ視認性改善・最大サイズ記録＆大物TOP3ランキング強化）
+- **変更ファイル**:
+  - `src/gameplay/islandFishingLogic.ts`、`src/world/islandFishingVisuals.ts`、`src/world/islandAreaBuilder.ts`、`src/engine/scene.ts`、`src/ui/IslandFishingHud.tsx`、`src/ui/IslandFishingModal.tsx`、`src/ui/DebugHud.tsx`、`src/App.tsx`、`src/index.css`、`docs/PROGRESS.md`
+- **実装要点**:
+  1. **看板による視界遮り解消＆遠投ウキ視認性向上**:
+     - 全3スポット（`pier` / `beach` / `cove_rock`）の看板ポール＆バケツを `FishingSpotId` で管理し、釣り開始時（`aim`〜`caught_reveal`）に `setFishingHiddenSpotMarker(spotId)` で確実に非表示化、終了・ワープ・エリア離脱時に `setFishingHiddenSpotMarker(null)` で必ず復帰。通常探索時も乾いた足場・導線を維持したまま海正面からわずかに脇へ微調整（`pier`: `(-39.1, 44.2)`, `beach`: `(4.4, 39.2)`, `cove_rock`: `(47.2, 18.2)`）。
+     - フィッシングカメラ（`caught_reveal` 除く）を右肩越し高め（`playerPos.y + 2.90`, `-cfx * 2.45 + crx * 1.38`）へ調整し、桟橋手すりを越えて海面を軽く見下ろすフェーズ別注視点（`aim` ターゲット / `casting` 飛行 / `waiting・nibble・bite` 着水ウキ / `fighting` 最小距離 `6m` 保護）へ改善。
+     - ウキ本体を高コントラスト赤白＋蛍光黄トップビーズ（標準 `MeshStandardMaterial`＋共有 `normalMap` のみ）＆距離連動スケール（`1.0〜1.72x`）へ強化。既存 `rippleGeo` / `rippleTex` 再利用の同心波紋リング2本（カスタム `ShaderMaterial` / `THREE.Points` 不使用、VRAM 追加 0）を追加し、`waiting`（穏やか白波紋）・`nibble`（小刻み揺れ＋速め波紋）・`bite`（ズボッと沈下＋傾き＋白黄パルス大波紋＋定期水しぶき）・`fighting`（暴れ連動）を明確化。
+     - 釣り専用コンパクトトースト（`.is-fishing-toast`）を上バー直下へ寄せ、開始案内（`1.5s`）・ナブラ（`2.0s`）・キープ/リリース（`1.9s` / `1.6s`）の表示時間を短縮。
+  2. **最大サイズ記録・更新演出・サイズランク・大物ランキング TOP3**:
+     - `islandFishingLogic.ts` の `IslandFishingSaveRecord` スキーマを 100% 後方互換のまま維持しつつ、サイズランク `computeFishingSizeRank`（`S` / `M` / `L` / `BIG` / `KING`）、`evaluateCatchNovelty` / `recordAndStoreCatch` の `previousMaxCm` / `bestMaxCm` / `recordDeltaCm` / `remainingToRecordCm` / `sizeRank`（0.1cm 整数丸め判定・同サイズは `+0.1cm` 必要）、および魚限定 `getTopBigCatchRanking`（`kind === 'fish'` のみ・最大サイズ降順・最大3件）を追加。
+     - お披露目カード（`IslandFishingHud.tsx`）にサイズランクバッジと3パターンの記録比較ボックス（初ゲット／記録更新 `+X.X cm UP!`／自己ベストまで `あと X.X cm`）を表示。
+     - さかなずかんタブ（`IslandFishingModal.tsx`）上部に **「🏆 わたしの おおもの きろく TOP3」** パネル（1〜3位メダル・アイコン・魚名・最大サイズ cm・サイズランク・未記録プレースホルダー）を新設し、各図鑑カードも「さいだい：XX.X cm」強調・釣った回数（魚：`ひき`／珍品：`かい`）・サイズランク・水族館登録済みバッジ・出現スポット／時間帯ヒントを整理表示。
+- **検証内容**:
+  - `python3 scripts/quality_guard.py --changed`: 0 error(s), 0 warning(s)（実施結果参照）。
+  - Node `--experimental-strip-types` 単体テスト: 記録比較・サイズランク境界・魚限定 TOP3 ランキング・旧セーブ後方互換・看板接地・シェーダー不使用チェック PASS。
+- **ビルド表記**: `BUILD: PHASE 6-ISLAND2b-3`（`App.tsx` / `DebugHud.tsx`）
+- **検証ランク**: **状態B**（環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
 
 ### 作業ID: FIX-ISLAND2b-POLISH / PHASE 6-ISLAND2b-2（釣りTポーズ＆竿非表示根治・魚14種リアル化・上部HUD重なり解消）
 - **新規ファイル**:

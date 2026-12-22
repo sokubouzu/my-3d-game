@@ -5,14 +5,34 @@ import {
   FISHING_BAITS,
   FISHING_RODS,
   FISHING_SPECIES_CATALOG,
+  computeFishingSizeRank,
   countAquariumDonatedSpecies,
   countDiscoveredSpecies,
   findCatchableSpecies,
+  getTopBigCatchRanking,
   getTotalBaitCount,
   type FishingBaitId,
   type FishingModalTab,
   type FishingRodId,
+  type FishingSizeRank,
 } from '../gameplay/islandFishingLogic';
+
+function formatSizeRankLabel(rank: FishingSizeRank): string {
+  switch (rank) {
+    case 'KING':
+      return '👑 KING';
+    case 'BIG':
+      return '⭐ BIG';
+    case 'L':
+      return 'L';
+    case 'M':
+      return 'M';
+    case 'S':
+      return 'S';
+  }
+}
+
+const RANK_MEDALS: readonly string[] = ['🥇 1位', '🥈 2位', '🥉 3位'];
 
 export interface IslandFishingModalProps {
   fishing: IslandFishingStatusSnapshot;
@@ -56,6 +76,7 @@ export function IslandFishingModal({
   const donatedSpeciesCount = countAquariumDonatedSpecies(save);
   const discoveredFishCount = countDiscoveredSpecies(save, 'fish');
   const discoveredOddityCount = countDiscoveredSpecies(save, 'oddity');
+  const top3Ranking = getTopBigCatchRanking(save, 3);
   const canClaimFreeBait = getTotalBaitCount(save) === 0 && walletBalance < 50;
   const coolerTotalValue = save.cooler.reduce((acc, c) => acc + c.sellPriceYen, 0);
 
@@ -438,11 +459,71 @@ export function IslandFishingModal({
                 <span>珍品：{discoveredOddityCount} / 5 しゅ</span>
                 <span>すいぞくかん：{donatedSpeciesCount} / {FISH_SPECIES_COUNT} しゅ</span>
               </div>
+
+              {/* 🏆 わたしの おおもの きろく TOP3（魚のみ） */}
+              <div className="island-fishing-top3-panel">
+                <div className="island-fishing-top3-title">
+                  🏆 わたしの おおもの きろく TOP3
+                </div>
+                {top3Ranking.length === 0 ? (
+                  <div className="island-fishing-top3-empty">
+                    まだ さかな を つっていないよ！ うみ で おおもの を つって ランキング に のせよう！
+                  </div>
+                ) : (
+                  <div className="island-fishing-top3-grid">
+                    {([0, 1, 2] as const).map((slotIdx) => {
+                      const entry = top3Ranking[slotIdx];
+                      const rankNum = slotIdx + 1;
+                      if (!entry) {
+                        return (
+                          <div
+                            key={`empty_${rankNum}`}
+                            className="island-fishing-top3-card is-empty"
+                          >
+                            <div className="island-fishing-top3-medal">
+                              {RANK_MEDALS[slotIdx]}
+                            </div>
+                            <div className="island-fishing-top3-placeholder">
+                              まだ きろく なし
+                            </div>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div
+                          key={entry.speciesId}
+                          className={`island-fishing-top3-card is-rank-${entry.rank}`}
+                        >
+                          <div className="island-fishing-top3-head">
+                            <span className="island-fishing-top3-medal">
+                              {RANK_MEDALS[slotIdx]}
+                            </span>
+                            <span
+                              className={`island-fishing-rank-badge is-rank-${entry.sizeRank.toLowerCase()}`}
+                            >
+                              {formatSizeRankLabel(entry.sizeRank)}
+                            </span>
+                          </div>
+                          <div className="island-fishing-top3-species">
+                            <span className="island-fishing-top3-icon">{entry.icon}</span>
+                            <span className="island-fishing-top3-name">{entry.name}</span>
+                          </div>
+                          <div className="island-fishing-top3-size">
+                            {entry.maxCm.toFixed(1)} <span>cm</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
               <div className="island-fishing-dex-grid">
                 {FISHING_SPECIES_CATALOG.map((sp) => {
                   const dex = save.dex[sp.id];
                   const aq = save.aquariumDonated[sp.id];
                   const found = Boolean(dex && dex.count > 0);
+                  const sizeRank = found ? computeFishingSizeRank(sp, dex.maxCm) : null;
                   return (
                     <div
                       key={sp.id}
@@ -455,6 +536,13 @@ export function IslandFishingModal({
                         <span className="island-fishing-rarity">
                           {'★'.repeat(sp.rarity)}
                         </span>
+                        {sizeRank && (
+                          <span
+                            className={`island-fishing-rank-badge is-rank-${sizeRank.toLowerCase()}`}
+                          >
+                            {formatSizeRankLabel(sizeRank)}
+                          </span>
+                        )}
                         {aq && aq.count > 0 && (
                           <span className="island-fishing-aq-badge">🐠 とうろく済</span>
                         )}
@@ -464,16 +552,26 @@ export function IslandFishingModal({
                       </div>
                       {found ? (
                         <>
-                          <div className="island-fishing-dex-meta">
-                            さいだい {dex.maxCm.toFixed(1)}cm ／ {dex.count}かい
+                          <div className="island-fishing-dex-record">
+                            <div className="island-fishing-dex-max">
+                              さいだい：<strong>{dex.maxCm.toFixed(1)} cm</strong>
+                            </div>
+                            <div className="island-fishing-dex-count">
+                              {sp.kind === 'fish'
+                                ? `つった かいすう：${dex.count} ひき`
+                                : `かいしゅう：${dex.count} かい`}
+                            </div>
+                          </div>
+                          <div className="island-fishing-dex-spot">
+                            📍 {sp.spotHint}
                           </div>
                           <div className="island-fishing-dex-hint">
                             {sp.trivia}
                           </div>
                         </>
                       ) : (
-                        <div className="island-fishing-dex-hint">
-                          ヒント：{sp.spotHint}
+                        <div className="island-fishing-dex-spot is-locked-hint">
+                          📍 ヒント：{sp.spotHint}
                         </div>
                       )}
                     </div>
