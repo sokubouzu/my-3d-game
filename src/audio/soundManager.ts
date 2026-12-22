@@ -2682,6 +2682,68 @@ export class SoundManager {
     this.scheduleTone(ctx, 'sine', 880, now + 0.58, 0.28, 0.14);
   }
 
+  /** PHASE 6-ISLAND3a: 黒潮号ミステリー 発見・解読・手がかり記録SE */
+  public playKuroshioDiscoverySe(
+    kind: 'prologue' | 'clue' | 'stone_day' | 'act1_decode' | 'act2_decode' | 'vault',
+  ): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    if (kind === 'clue') {
+      this.scheduleTone(ctx, 'sine', 587.33, now, 0.16, 0.12);
+      this.scheduleTone(ctx, 'triangle', 880.0, now + 0.09, 0.26, 0.13);
+      return;
+    }
+    if (kind === 'stone_day' || kind === 'vault') {
+      this.scheduleTone(ctx, 'triangle', 196.0, now, 0.34, 0.13);
+      this.scheduleTone(ctx, 'sine', 293.66, now + 0.14, 0.4, 0.1);
+      return;
+    }
+    if (kind === 'prologue') {
+      const notes = [329.63, 392.0, 493.88, 659.25];
+      for (let i = 0; i < notes.length; i += 1) {
+        this.scheduleTone(ctx, 'sine', notes[i], now + i * 0.12, 0.55, 0.12);
+        this.scheduleTone(ctx, 'triangle', notes[i] * 0.5, now + i * 0.12, 0.45, 0.07);
+      }
+      return;
+    }
+    // act1_decode / act2_decode: 神秘的で誇らしい和音
+    const notes =
+      kind === 'act2_decode'
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.51]
+        : [392.0, 493.88, 587.33, 783.99, 987.77];
+    for (let i = 0; i < notes.length; i += 1) {
+      this.scheduleTone(ctx, 'sine', notes[i], now + i * 0.11, 0.62, 0.15);
+      this.scheduleTone(ctx, 'triangle', notes[i] * 0.5, now + i * 0.11, 0.48, 0.08);
+    }
+  }
+
+  /** PHASE 6-ISLAND3a: 双眼鏡 4x ロックオン解読ゲージ進行ピピッ音 */
+  public playKuroshioBinocularLockTick(progress01: number): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const clamped = Math.max(0, Math.min(1, progress01));
+    const freq = 660 + clamped * 520;
+    this.scheduleTone(this.ctx, 'sine', freq, this.ctx.currentTime, 0.08, 0.09);
+  }
+
   /** FIX-ISLAND2a-POLISH: ホオジロザメ飛びかかり（大水柱＋咬みつき衝撃音） */
   public playWatercraftSharkBreachAttack(): void {
     if (

@@ -1,13 +1,36 @@
 # 開発進捗記録（PROGRESS.md）
 
 ### 現在のステータス
-- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND2b-2` に加え、**`FIX-ISLAND2b-3`（`PHASE 6-ISLAND2b-3`：釣り中スポット看板非表示＆遠投ウキ・波紋・カメラ視認性改善、釣果最大サイズ記録更新演出＆サイズランク＆大物ランキング TOP3 強化）**
-- **次回作業ID**: 実機検証（iPad Air 第5世代 / M1）・次フェーズ（竹芝水族館水槽連携など）
-- **関連コミットID**: `FIX-ISLAND2b-3`（本ブランチ `fix/island-2b-float-and-records` 参照）、`FIX-ISLAND2b-POLISH`（`1984e70` / PR #36）、`PHASE 6-ISLAND2b`（`490f602` / PR #35）、`PHASE 6-ISLAND2a-4`（`41bb6bf` / PR #34）、`FIX-ISLAND2a-SPRAY`（`4cbdba6` / PR #33）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
+- **完了済み作業ID**: `0-C` 〜 `FIX-ISLAND2b-3` に加え、**`PHASE 6-ISLAND3a`（大型歴史ミステリー『消えた黒潮号と、しおかぜじまの真実』第1弾：序章・黒潮の冒険手帳・第1幕［夜の森の隠し石碑］・第2幕［灯台4x双眼鏡の沖合暗号プレート］）**
+- **次回作業ID**: `PHASE 6-ISLAND3b`（第3幕：うみづり封印ボトル）・`3c`（第4幕：水上バイク×サメ海域の封印ブイ）・`3d`（最終幕：時系列パズル開錠・新聞号外・報奨金・羅針盤能力・自宅テレビ）および iPad Air 第5世代実機検証
+- **関連コミットID**: `PHASE 6-ISLAND3a`（本ブランチ `feat/island-3a-kuroshio` 参照）、`FIX-ISLAND2b-3`（`d44ccac` / PR #37）、`FIX-ISLAND2b-POLISH`（`1984e70` / PR #36）、`PHASE 6-ISLAND2b`（`490f602` / PR #35）、`PHASE 6-ISLAND2a-4`（`41bb6bf` / PR #34）、`FIX-ISLAND2a-SPRAY`（`4cbdba6` / PR #33）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
 
 ---
 
 ## 作業履歴
+
+### 作業ID: PHASE 6-ISLAND3a（大型歴史ミステリー『消えた黒潮号と、しおかぜじまの真実』第1弾）
+- **新規ファイル**:
+  - `src/gameplay/kuroshioMysteryLogic.ts`（純粋TS・外部依存0：`KuroshioStage` / `KuroshioFragmentId` / `KuroshioMysterySaveRecord`、単一ソース検証済み座標4件、島民証言4件、歴史断片4種カタログ、各幕3段階ヒント、序章・第1幕昼夜石碑・第2幕双眼鏡4xロックオン・封印石碑メッセージ・後方互換サニタイザー）
+  - `src/world/islandKuroshioVisuals.ts`（`PlacementRegistry` 9点接地＋明示コライダー、512px/256px 手続き型 Canvas PBR＆エミッシブマスク、`THREE.Points` / カスタム `ShaderMaterial` / `castShadow = true` ゼロ）
+  - `src/ui/KuroshioNotebookModal.tsx`（アンティーク航海日誌風 3タブ：`いまの なぞ` / `しょうげん メモ` / `ヒント` 初期完全折りたたみ・1段階ずつ開示）
+  - `src/ui/KuroshioEventModal.tsx`（序章・第1幕昼夜・第2幕解読・封印石碑ステータス演出モーダル）
+- **変更ファイル**:
+  - `src/systems/saveSystem.ts`（独立オプショナル `kuroshioMystery` 追加・既存 `islandTreasure` 完全無改変）、`src/gameplay/homeGarageSystem.ts`、`src/world/islandAreaBuilder.ts`、`src/data/islandDialogues.ts`（既存4名へ黒潮証言選択肢追加）、`src/world/mapPoiRegistry.ts`（ネタバレなしPOI 2件追加）、`src/audio/soundManager.ts`（`playKuroshioDiscoverySe` / `playKuroshioBinocularLockTick`）、`src/engine/scene.ts`、`src/ui/IslandBinocularsOverlay.tsx`（4x 黄金収束ロックオンリング＆案内バナー）、`src/ui/TouchControls.tsx`、`src/ui/DebugHud.tsx`、`src/App.tsx`、`src/index.css`、`docs/PROGRESS.md`
+- **検証済み配置座標・方位角**:
+  - 序章展示スタンド `(-11.4, 26.8)`（`gy=1.40m`, `shore=-12.38m`）
+  - 海賊の入り江・奥 封印石碑 `(39.2, -2.0)`（`gy=1.40m`, `shore=-11.74m`）
+  - 第1幕 夜の森の隠し石碑 `(-33.5, -18.5)`（`gy=1.57m`, `shore=-14.99m`）
+  - 第2幕 沖合離れ岩＆真鍮暗号プレート `(-109.5, 2.35, -89.2)`（灯台双眼鏡から **方位角 300°・北西 / 距離 120.0m**、富士山 324° の左 24°、地形/樹木遮蔽ゼロ、水上バイク全3コース・ブイ・ジャンプ台から **44.9m 以上離隔**）
+- **後続フェーズ接続点（今回スコープ外）**:
+  - `PHASE 6-ISLAND3b`：`stage === 'act3_ready'` からうみづり『封印ボトル』＆断片③ `shiome` へ接続
+  - `PHASE 6-ISLAND3c`：水上バイク×サメ海域『封印ブイ』＆ `clearedBuoyIds` ＆断片④ `chikai` へ接続
+  - `PHASE 6-ISLAND3d`：封印石碑の時系列パズル開錠・新聞号外・報奨金・羅針盤（`compassUnlocked`）・`watercraftGoldSkin`・自宅テレビ連携
+- **検証結果**:
+  - Node `--experimental-strip-types` 座標クリアランス・全単体テスト・静的ハイジーンチェック（コメント除去後 `THREE.Points`/`ShaderMaterial`/`castShadow = true`/`'/assets/'` = 0）：**PASS**
+  - `python3 scripts/quality_guard.py --changed`：`Scanned src/ files: 166 | Target files: 15`, `value_cycles=0, target_type_cycles=0`, **`Summary: 0 error(s), 0 warning(s)`**
+- **ビルド表記**: `BUILD: PHASE 6-ISLAND3a`（`App.tsx` / `DebugHud.tsx`）
+- **検証ランク**: **状態B**（環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
 
 ### 作業ID: FIX-ISLAND2b-3 / PHASE 6-ISLAND2b-3（釣り中看板非表示・遠投ウキ＆波紋＆カメラ視認性改善・最大サイズ記録＆大物TOP3ランキング強化）
 - **変更ファイル**:

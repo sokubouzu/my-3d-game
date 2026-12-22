@@ -1,4 +1,8 @@
 import type { DialogueEntry } from './npcDialogues';
+import {
+  findKuroshioClueByNpcRole,
+  type KuroshioStage,
+} from '../gameplay/kuroshioMysteryLogic';
 
 /**
  * FIX-ISLAND1a: しおかぜじま専用ひらがな会話カタログ。
@@ -448,9 +452,14 @@ const ISLAND_TOURIST_ROLES: readonly string[] = [
   'island_tourist_pier',
 ];
 
+export interface IslandKuroshioDialogueContext {
+  readonly stage: KuroshioStage;
+  readonly discoveredClueIds: readonly string[];
+}
+
 /**
- * PHASE 6-ISLAND1b: 未発見の宝物状況に応じた NPC ヒント台詞（全8種発見後は祝福コメント）を
- * 既存カタログへ自然に合流させた会話リストを返す。
+ * PHASE 6-ISLAND1b / 6-ISLAND3a: 未発見の宝物状況に応じた NPC ヒント台詞（全8種発見後は祝福コメント）と、
+ * 島民4名の「黒潮号」歴史証言選択肢を既存カタログへ自然に合流させた会話リストを返す。
  */
 export function getIslandDialoguesForTreasureState(
   discoveredIds: readonly string[],
@@ -458,11 +467,16 @@ export function getIslandDialoguesForTreasureState(
     npcRole: string,
     discovered: readonly string[],
   ) => { isAllComplete: boolean; targetSpotLabel: string | null; hintText: string },
+  _kuroshioContext?: IslandKuroshioDialogueContext,
 ): readonly DialogueEntry[] {
   const guideHint = hintBuilder('island_guide', discoveredIds);
+  const guideClue = findKuroshioClueByNpcRole('island_guide');
+  const beachClue = findKuroshioClueByNpcRole('island_tourist_beach_b');
+  const forestClue = findKuroshioClueByNpcRole('island_tourist_trail');
+  const fishingClue = findKuroshioClueByNpcRole('island_fishing_master');
   const dynamicEntries: DialogueEntry[] = [];
 
-  // 案内所係員には「たからの ヒント を きく」選択肢付きのウェルカム会話を優先挿入
+  // 案内所係員：宝探しヒント・おすすめ・帰り船に加え「150ねんまえ の くろしおごう」選択肢を統合
   dynamicEntries.push({
     id: `isl_guide_welcome_treasure_${discoveredIds.length}`,
     npcKind: 'citizen',
@@ -473,6 +487,18 @@ export function getIslandDialoguesForTreasureState(
       {
         text: 'しおかぜじま へ ようこそ！ たからさがし や とうだい の そうがんきょう も たのしいよ。なに が きになるかな？',
         choices: [
+          ...(guideClue
+            ? [
+                {
+                  id: 'kuroshio_clue_guide',
+                  label: guideClue.choiceLabel,
+                  nextPages: [
+                    { text: guideClue.dialogueLine },
+                    { text: guideClue.dialogueSubLine },
+                  ],
+                },
+              ]
+            : []),
           {
             id: 'isl_guide_treasure_hint_choice',
             label: guideHint.isAllComplete
@@ -512,6 +538,118 @@ export function getIslandDialoguesForTreasureState(
       },
     ],
   });
+
+  // ビーチの写真家（サメ＆宝ヒント＋黒潮号証言）
+  if (beachClue) {
+    const beachHint = hintBuilder('island_tourist_beach_b', discoveredIds);
+    dynamicEntries.push({
+      id: `isl_beach_b_kuroshio_${discoveredIds.length}`,
+      npcKind: 'citizen',
+      category: 'area',
+      priority: 97,
+      condition: { roles: ['island_tourist_beach_b'] },
+      pages: [
+        {
+          text: 'おーっ、ひがし の おき に おおきな ホオジロザメ が およいでるぞ！ しゃしん を とって いたら ふしぎな はなし も きいたんだ。',
+          choices: [
+            {
+              id: 'kuroshio_clue_beach',
+              label: beachClue.choiceLabel,
+              nextPages: [
+                { text: beachClue.dialogueLine },
+                { text: beachClue.dialogueSubLine },
+              ],
+            },
+            {
+              id: 'isl_beach_b_treasure',
+              label: beachHint.isAllComplete
+                ? '👑 たから ぜんぶ みつけたよ！'
+                : '💎 たから の ヒント を きく',
+              nextPages: [{ text: beachHint.hintText }],
+            },
+          ],
+        },
+      ],
+    });
+  }
+
+  // 森・入り江の探検家（入り江＆宝ヒント＋夜の森石碑証言）
+  if (forestClue) {
+    const trailHint = hintBuilder('island_tourist_trail', discoveredIds);
+    dynamicEntries.push({
+      id: `isl_trail_kuroshio_${discoveredIds.length}`,
+      npcKind: 'citizen',
+      category: 'area',
+      priority: 97,
+      condition: { roles: ['island_tourist_trail'] },
+      pages: [
+        {
+          text: 'やしの もり や かいぞく の いりえ を たんけんちゅう なんだ！ きみ は なに が きになる？',
+          choices: [
+            {
+              id: 'kuroshio_clue_forest',
+              label: forestClue.choiceLabel,
+              nextPages: [
+                { text: forestClue.dialogueLine },
+                { text: forestClue.dialogueSubLine },
+              ],
+            },
+            {
+              id: 'isl_trail_treasure',
+              label: trailHint.isAllComplete
+                ? '👑 たから ぜんぶ みつけたよ！'
+                : '💎 たから の ヒント を きく',
+              nextPages: [{ text: trailHint.hintText }],
+            },
+          ],
+        },
+      ],
+    });
+  }
+
+  // つりぐや店長（釣りスポット・ナブラ案内＋初代灯台守の北西300°証言）
+  if (fishingClue) {
+    dynamicEntries.push({
+      id: 'isl_fishing_master_kuroshio',
+      npcKind: 'citizen',
+      category: 'area',
+      priority: 98,
+      condition: { roles: ['island_fishing_master'] },
+      pages: [
+        {
+          text: 'いらっしゃい！ しおかぜ つりぐや へ ようこそ！ 釣り の こと でも しま の むかしばなし でも きいてくれ。',
+          choices: [
+            {
+              id: 'kuroshio_clue_fishing',
+              label: fishingClue.choiceLabel,
+              nextPages: [
+                { text: fishingClue.dialogueLine },
+                { text: fishingClue.dialogueSubLine },
+              ],
+            },
+            {
+              id: 'isl_fish_tip_spot_k',
+              label: '🎣 おすすめ の スポット は？',
+              nextPages: [
+                {
+                  text: 'はじめてなら「もくぞう さんばし」！ えんとうなら「しらさな ビーチ」、おおもの なら「かいぞくの いりえ いわば」だ！',
+                },
+              ],
+            },
+            {
+              id: 'isl_fish_tip_nabura_k',
+              label: '🌊 ナブラ って なに？',
+              nextPages: [
+                {
+                  text: 'うみ が しろく はねて ウミネコ が まわる ばしょ が「ナブラ」だ！ メタルジグ で おおもの チャンス だぞ！',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  }
 
   for (let i = 0; i < ISLAND_TOURIST_ROLES.length; i += 1) {
     const role = ISLAND_TOURIST_ROLES[i];

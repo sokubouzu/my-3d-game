@@ -687,6 +687,26 @@ export const MAP_POIS: readonly MapPoiEntry[] = [
     shortNote: 'じょうきゅう：イシダイ・ブリ・クエ・でんせつ の クロマグロ！',
     priority: 2,
   },
+  {
+    id: 'island_kuroshio_stand',
+    area: 'island',
+    x: -11.4,
+    z: 26.8,
+    category: 'landmark',
+    label: '150ねんまえ の きろく',
+    shortNote: 'くろしおごう の ふるい しんぶん きりぬき と かいず スタンド',
+    priority: 2,
+  },
+  {
+    id: 'island_kuroshio_vault',
+    area: 'island',
+    x: 39.2,
+    z: -2.0,
+    category: 'landmark',
+    label: 'くろしお の ふういん せきひ',
+    shortNote: 'かいぞく の いりえ の おく に ある 4つ の もんしょう の いし とびら',
+    priority: 2,
+  },
 ];
 
 export function getMapAreaDefinition(area: MapAreaId): MapAreaDefinition {

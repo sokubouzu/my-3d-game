@@ -13,6 +13,7 @@ import {
   type IslandTreasureSaveRecord,
   type IslandWatercraftSaveRecord,
   type IslandFishingSaveRecord,
+  type KuroshioMysterySaveRecord,
   type KonbiniInventorySaveRecord,
   type MissionProgressRecord,
   type NpcRelationRecord,
@@ -226,6 +227,7 @@ export class HomeGarageSystem {
   private islandTreasureProvider: (() => IslandTreasureSaveRecord) | null = null;
   private islandWatercraftProvider: (() => IslandWatercraftSaveRecord) | null = null;
   private islandFishingProvider: (() => IslandFishingSaveRecord) | null = null;
+  private kuroshioMysteryProvider: (() => KuroshioMysterySaveRecord) | null = null;
 
   constructor() {
     const loaded = loadGameSave(getGarageCompatibleIds());
@@ -357,6 +359,18 @@ export class HomeGarageSystem {
     provider: (() => IslandFishingSaveRecord) | null,
   ): void {
     this.islandFishingProvider = provider;
+  }
+
+  /** PHASE 6-ISLAND3a: 統合ローカルセーブ内の黒潮号ミステリー進行記録（旧セーブ欠損時は undefined） */
+  public getInitialSavedKuroshioMystery(): KuroshioMysterySaveRecord | undefined {
+    return this.saveData.kuroshioMystery;
+  }
+
+  /** PHASE 6-ISLAND3a: セーブ書き込み時に最新の黒潮号ミステリー進行記録を同梱するプロバイダ登録 */
+  public setKuroshioMysteryProvider(
+    provider: (() => KuroshioMysterySaveRecord) | null,
+  ): void {
+    this.kuroshioMysteryProvider = provider;
   }
 
   /** PHASE 5-LOOP1 / 5-NPC3b: ミッション完了・アンロック購入・重要NPC会話進展時に my3dgame.save.v1 へ即時永続化 */
@@ -1424,6 +1438,9 @@ export class HomeGarageSystem {
     }
     if (this.islandFishingProvider) {
       this.saveData.islandFishing = this.islandFishingProvider();
+    }
+    if (this.kuroshioMysteryProvider) {
+      this.saveData.kuroshioMystery = this.kuroshioMysteryProvider();
     }
     const ok = saveGameSave(this.saveData);
     if (ok) {

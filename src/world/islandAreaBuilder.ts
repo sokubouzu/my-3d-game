@@ -47,12 +47,20 @@ import {
   buildIslandFishingVisuals,
   type IslandFishingVisualsHandle,
 } from './islandFishingVisuals';
+import {
+  buildIslandKuroshioVisuals,
+  type IslandKuroshioVisualsHandle,
+} from './islandKuroshioVisuals';
 import type { WatercraftSimState } from '../gameplay/islandWatercraftLogic';
 import type {
   FishingSimState,
   FishingSpotId,
   NaburaState,
 } from '../gameplay/islandFishingLogic';
+import type {
+  KuroshioFragmentId,
+  KuroshioStage,
+} from '../gameplay/kuroshioMysteryLogic';
 
 export {
   ISLAND_ARRIVAL_SPAWN_POSE,
@@ -160,6 +168,10 @@ export interface IslandAreaHandle {
   readonly showFishingCatchReveal: (speciesId: string, sizeCm: number) => void;
   readonly hideFishingCatchReveal: () => void;
   readonly setFishingHiddenSpotMarker: (spotId: FishingSpotId | null) => void;
+  readonly syncKuroshioMysteryState: (
+    stage: KuroshioStage,
+    foundFragments: readonly KuroshioFragmentId[],
+  ) => void;
   readonly computeVoyageCamera: (
     mode: 'deck' | 'overview',
     lookYawOffset: number,
@@ -211,12 +223,15 @@ export function createIslandAreaController(
   let playProps: IslandPlayPropsHandle | null = null;
   let watercraftVisuals: IslandWatercraftVisualsHandle | null = null;
   let fishingVisuals: IslandFishingVisualsHandle | null = null;
+  let kuroshioVisuals: IslandKuroshioVisualsHandle | null = null;
 
   let loaded = false;
   let disposed = false;
   let currentNightFactor = 0;
   let cachedDiscoveredTreasureIds: readonly string[] = [];
   let cachedBinocularsVisible = true;
+  let cachedKuroshioStage: KuroshioStage = 'not_started';
+  let cachedKuroshioFragments: readonly KuroshioFragmentId[] = [];
 
   const cachedCitizenTemplates = new Map<string, LoadedPedestrianTemplate>();
 
@@ -272,6 +287,20 @@ export function createIslandAreaController(
       );
       fishingVisuals.setNightFactor(currentNightFactor);
     }
+    if (!kuroshioVisuals) {
+      kuroshioVisuals = buildIslandKuroshioVisuals(
+        root,
+        collisionWorld,
+        maxAnisotropy,
+        texBundle,
+        options.sharedPbr,
+      );
+      kuroshioVisuals.setNightFactor(currentNightFactor);
+      kuroshioVisuals.syncMysteryState(
+        cachedKuroshioStage,
+        cachedKuroshioFragments,
+      );
+    }
     if (!islandLife) {
       islandLife = createIslandLife(root);
       cachedCitizenTemplates.forEach((tpl, modelId) => {
@@ -287,6 +316,7 @@ export function createIslandAreaController(
     structures?.setNightFactor(currentNightFactor);
     watercraftVisuals?.setNightFactor(currentNightFactor);
     fishingVisuals?.setNightFactor(currentNightFactor);
+    kuroshioVisuals?.setNightFactor(currentNightFactor);
   };
 
   return {
@@ -325,6 +355,7 @@ export function createIslandAreaController(
       structures?.update(dt);
       glbAssets?.update(dt, oceanTime, voyageDirection, voyageProgress01);
       playProps?.update(dt);
+      kuroshioVisuals?.update(dt);
       islandLife?.update(dt, playerX, playerZ);
     },
     resolveNpcCollision: (
@@ -500,6 +531,14 @@ export function createIslandAreaController(
     setFishingHiddenSpotMarker: (spotId: FishingSpotId | null) => {
       fishingVisuals?.setHiddenSpotMarker(spotId);
     },
+    syncKuroshioMysteryState: (
+      stage: KuroshioStage,
+      foundFragments: readonly KuroshioFragmentId[],
+    ) => {
+      cachedKuroshioStage = stage;
+      cachedKuroshioFragments = foundFragments;
+      kuroshioVisuals?.syncMysteryState(stage, foundFragments);
+    },
     computeVoyageCamera: (
       mode: 'deck' | 'overview',
       lookYawOffset: number,
@@ -532,6 +571,8 @@ export function createIslandAreaController(
       cachedCitizenTemplates.clear();
       islandLife?.dispose();
       islandLife = null;
+      kuroshioVisuals?.dispose();
+      kuroshioVisuals = null;
       fishingVisuals?.dispose();
       fishingVisuals = null;
       watercraftVisuals?.dispose();

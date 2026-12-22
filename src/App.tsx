@@ -41,6 +41,8 @@ import { IslandFishingModal } from './ui/IslandFishingModal';
 import { IslandTreasureBookModal } from './ui/IslandTreasureBookModal';
 import { IslandWatercraftHud } from './ui/IslandWatercraftHud';
 import { IslandWatercraftModal } from './ui/IslandWatercraftModal';
+import { KuroshioEventModal } from './ui/KuroshioEventModal';
+import { KuroshioNotebookModal } from './ui/KuroshioNotebookModal';
 import { KonbiniShopModal } from './ui/KonbiniShopModal';
 import type {
   PaymentPracticeCompletionPayload,
@@ -160,6 +162,24 @@ const INITIAL_ISLAND_PLAY_STATUS: IslandPlayStatusSnapshot = {
     equippedBaitId: 'isomi',
     save: createDefaultIslandFishingSave(),
     foodBuff: null,
+  },
+  kuroshio: {
+    stage: 'not_started',
+    discoveredClueIds: [],
+    foundFragments: [],
+    notebookOpen: false,
+    eventModal: null,
+    nearbyKind: 'none',
+    nearbyLabel: '',
+    nearbyVerb: '',
+    binocularLock: {
+      mode: 'none',
+      progress01: 0,
+      badgeLabel: '',
+      message: '',
+      subMessage: '',
+    },
+    toastMessage: null,
   },
 };
 
@@ -819,6 +839,21 @@ export function App() {
     },
     [],
   );
+  const handleOpenKuroshioNotebook = useCallback(() => {
+    engineRef.current?.openKuroshioNotebook();
+  }, []);
+  const handleCloseKuroshioNotebook = useCallback(() => {
+    engineRef.current?.closeKuroshioNotebook();
+  }, []);
+  const handleDismissKuroshioEventModal = useCallback(
+    (openNotebookAfter?: boolean) => {
+      engineRef.current?.dismissKuroshioEventModal(openNotebookAfter);
+    },
+    [],
+  );
+  const handleInteractKuroshio = useCallback(() => {
+    engineRef.current?.interactNearbyKuroshioObject();
+  }, []);
   const handleOpenIslandWatercraftMenu = useCallback(() => {
     engineRef.current?.openIslandWatercraftMenu();
   }, []);
@@ -919,6 +954,8 @@ export function App() {
   const islandBinocularsActive = status.islandPlay.binocularsActive;
   const islandBookOpen = status.islandPlay.bookOpen;
   const islandDiscoveryCardOpen = status.islandPlay.discoveryCard !== null;
+  const kuroshioNotebookOpen = status.islandPlay.kuroshio.notebookOpen;
+  const kuroshioEventModalOpen = status.islandPlay.kuroshio.eventModal !== null;
   const islandWatercraftMenuOpen = status.islandPlay.watercraft.menuOpen;
   const islandWatercraftResultOpen = status.islandPlay.watercraft.result !== null;
   const islandWatercraftSharkOver =
@@ -945,6 +982,8 @@ export function App() {
     !islandBinocularsActive &&
     !islandBookOpen &&
     !islandDiscoveryCardOpen &&
+    !kuroshioNotebookOpen &&
+    !kuroshioEventModalOpen &&
     !islandWatercraftMenuOpen &&
     !islandWatercraftResultOpen &&
     !islandWatercraftSharkOver &&
@@ -1060,6 +1099,14 @@ export function App() {
         engineRef.current?.exitIslandFishing();
         return;
       }
+      if (kuroshioEventModalOpen) {
+        engineRef.current?.dismissKuroshioEventModal(false);
+        return;
+      }
+      if (kuroshioNotebookOpen) {
+        engineRef.current?.closeKuroshioNotebook();
+        return;
+      }
       if (islandDiscoveryCardOpen) {
         engineRef.current?.dismissIslandTreasureCard();
         return;
@@ -1113,6 +1160,8 @@ export function App() {
     islandBinocularsActive,
     islandFishingModalOpen,
     islandFishingActive,
+    kuroshioEventModalOpen,
+    kuroshioNotebookOpen,
     islandDiscoveryCardOpen,
     islandBookOpen,
     fullMapOpen,
@@ -1335,6 +1384,7 @@ export function App() {
           onOpenIslandWatercraftMenu={handleOpenIslandWatercraftMenu}
           onOpenIslandFishingModal={handleOpenIslandFishingModal}
           onStartIslandFishing={handleStartIslandFishing}
+          onInteractKuroshio={handleInteractKuroshio}
           onHorn={handleHorn}
         />
       )}
@@ -1343,7 +1393,7 @@ export function App() {
       )}
       {showNormalHud && (
         <>
-      {/* PHASE 6-ISLAND1b / 6-ISLAND2b: しおかぜじま専用 たからセンサー＆図鑑 コンパクト HUD（水上バイク搭乗・釣り中は非表示） */}
+      {/* PHASE 6-ISLAND1b / 6-ISLAND2b / 6-ISLAND3a: しおかぜじま専用 たからセンサー・図鑑・黒潮てちょう コンパクト HUD */}
       {status.trainTransit.activeArea === 'island' &&
         !status.islandPlay.watercraft.riding &&
         !islandFishingActive && (
@@ -1398,6 +1448,33 @@ export function App() {
               {FISH_SPECIES_COUNT}
             </span>
           </button>
+          <button
+            type="button"
+            className="island-book-btn is-kuroshio-notebook"
+            onClick={handleOpenKuroshioNotebook}
+            aria-label={`かいぞく てちょう ${status.islandPlay.kuroshio.foundFragments.length} / 4`}
+          >
+            <span aria-hidden="true">📜</span>
+            <span>
+              かいぞく てちょう{' '}
+              {status.islandPlay.kuroshio.stage === 'not_started'
+                ? 'じょしょう'
+                : `${status.islandPlay.kuroshio.foundFragments.length}/4`}
+            </span>
+          </button>
+        </div>
+      )}
+      {/* 6-ISLAND3a: 黒潮号ミステリー 手がかり記録・進行トースト */}
+      {status.trainTransit.activeArea === 'island' &&
+        status.islandPlay.kuroshio.toastMessage && (
+        <div
+          className={`street-life-toast is-tone-info${hasTopAlertBanner ? ' is-stacked' : ''}`}
+          role="status"
+          aria-live="polite"
+        >
+          <div className="street-life-toast-main">
+            {status.islandPlay.kuroshio.toastMessage}
+          </div>
         </div>
       )}
       {/* 6-TRAIN1a: 切符購入・乗車案内トースト */}
@@ -3064,7 +3141,23 @@ export function App() {
           onClose={handleCloseIslandBook}
         />
       )}
-      {/* PHASE 6-ISLAND1b: しおかぜ灯台「観光用そうがんきょう」オーバーレイ */}
+      {/* PHASE 6-ISLAND3a: 大型歴史ミステリー『くろしお の ぼうけん てちょう』＆演出モーダル */}
+      {showNormalHud && (
+        <KuroshioNotebookModal
+          open={status.islandPlay.kuroshio.notebookOpen}
+          stage={status.islandPlay.kuroshio.stage}
+          discoveredClueIds={status.islandPlay.kuroshio.discoveredClueIds}
+          foundFragments={status.islandPlay.kuroshio.foundFragments}
+          onClose={handleCloseKuroshioNotebook}
+        />
+      )}
+      {showNormalHud && (
+        <KuroshioEventModal
+          event={status.islandPlay.kuroshio.eventModal}
+          onDismiss={handleDismissKuroshioEventModal}
+        />
+      )}
+      {/* PHASE 6-ISLAND1b / 6-ISLAND3a: しおかぜ灯台「観光用そうがんきょう」オーバーレイ */}
       {showGameplayHud && status.islandPlay.binocularsActive && (
         <IslandBinocularsOverlay
           active={status.islandPlay.binocularsActive}
@@ -3072,6 +3165,7 @@ export function App() {
           headingDeg={status.islandPlay.binocularsHeadingDeg}
           cardinal={status.islandPlay.binocularsCardinal}
           landmark={status.islandPlay.binocularsLandmark}
+          kuroshioLock={status.islandPlay.kuroshio.binocularLock}
           onSetZoom={handleSetIslandBinocularsZoom}
           onPan={handlePanIslandBinoculars}
           onExit={handleExitIslandBinoculars}
@@ -3154,7 +3248,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-ISLAND2b-3
+        BUILD: PHASE 6-ISLAND3a
       </div>
     </div>
   );
