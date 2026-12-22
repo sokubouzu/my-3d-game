@@ -2161,6 +2161,18 @@ body,
 .street-life-toast.is-watercraft-toast {
   top: calc(env(safe-area-inset-top, 0px) + 156px);
 }
+.street-life-toast.is-fishing-toast {
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  padding: 5px 14px;
+  border-radius: 999px;
+}
+.street-life-toast.is-fishing-toast .street-life-toast-main {
+  font-size: 13px;
+}
+.street-life-toast.is-fishing-toast .street-life-toast-sub {
+  margin-top: 1px;
+  font-size: 11px;
+}
 .street-life-toast-main {
   font-size: 15px;
   font-weight: 800;
@@ -10171,6 +10183,71 @@ body,
   margin-bottom: 8px;
 }
 
+.island-fishing-rank-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.island-fishing-rank-badge.is-rank-king {
+  background: linear-gradient(135deg, #f59e0b, #fde047);
+  color: #0f172a;
+  box-shadow: 0 2px 8px rgba(250, 204, 21, 0.45);
+}
+
+.island-fishing-rank-badge.is-rank-big {
+  background: linear-gradient(135deg, #ea580c, #fb923c);
+  color: #ffffff;
+}
+
+.island-fishing-rank-badge.is-rank-l {
+  background: #0284c7;
+  color: #f0f9ff;
+}
+
+.island-fishing-rank-badge.is-rank-m {
+  background: #0f766e;
+  color: #f0fdfa;
+}
+
+.island-fishing-rank-badge.is-rank-s {
+  background: rgba(71, 85, 105, 0.9);
+  color: #e2e8f0;
+}
+
+.island-fishing-record-box {
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 900;
+  line-height: 1.38;
+  margin-bottom: 8px;
+}
+
+.island-fishing-record-box.is-first {
+  background: rgba(14, 116, 144, 0.55);
+  border: 1.5px solid #38bdf8;
+  color: #e0f2fe;
+}
+
+.island-fishing-record-box.is-record-up {
+  background: rgba(180, 83, 9, 0.58);
+  border: 1.5px solid #facc15;
+  color: #fef08a;
+}
+
+.island-fishing-record-box.is-record-stay {
+  background: rgba(30, 41, 59, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.42);
+  color: #cbd5e1;
+}
+
 .island-fishing-reveal-trivia {
   margin: 0 0 12px;
   font-size: 13px;
@@ -10528,6 +10605,122 @@ body,
   color: #7dd3fc;
 }
 
+.island-fishing-top3-panel {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(12, 74, 110, 0.52), rgba(15, 23, 42, 0.86));
+  border: 1.5px solid rgba(250, 204, 21, 0.52);
+  margin-bottom: 12px;
+}
+
+.island-fishing-top3-title {
+  font-size: 14px;
+  font-weight: 900;
+  color: #fef08a;
+  margin-bottom: 8px;
+}
+
+.island-fishing-top3-empty {
+  padding: 12px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.56);
+  color: #cbd5e1;
+  font-size: 12.5px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.island-fishing-top3-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.island-fishing-top3-card {
+  padding: 9px 10px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.84);
+  border: 1.5px solid rgba(148, 163, 184, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.island-fishing-top3-card.is-rank-1 {
+  border-color: #facc15;
+  background: linear-gradient(160deg, rgba(180, 83, 9, 0.38), rgba(15, 23, 42, 0.9));
+}
+
+.island-fishing-top3-card.is-rank-2 {
+  border-color: #cbd5e1;
+  background: linear-gradient(160deg, rgba(71, 85, 105, 0.42), rgba(15, 23, 42, 0.9));
+}
+
+.island-fishing-top3-card.is-rank-3 {
+  border-color: #fb923c;
+  background: linear-gradient(160deg, rgba(154, 52, 18, 0.36), rgba(15, 23, 42, 0.9));
+}
+
+.island-fishing-top3-card.is-empty {
+  border-style: dashed;
+  opacity: 0.65;
+  justify-content: center;
+}
+
+.island-fishing-top3-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.island-fishing-top3-medal {
+  font-size: 12px;
+  font-weight: 900;
+  color: #fde047;
+}
+
+.island-fishing-top3-placeholder {
+  font-size: 11.5px;
+  color: #94a3b8;
+  font-weight: 700;
+}
+
+.island-fishing-top3-species {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.island-fishing-top3-icon {
+  font-size: 20px;
+  flex-shrink: 0;
+}
+
+.island-fishing-top3-name {
+  font-size: 13.5px;
+  font-weight: 900;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.island-fishing-top3-size {
+  font-size: 20px;
+  font-weight: 900;
+  color: #fef08a;
+  line-height: 1.1;
+}
+
+.island-fishing-top3-size span {
+  font-size: 12px;
+  color: #bae6fd;
+  font-weight: 800;
+}
+
 .island-fishing-dex-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
@@ -10539,6 +10732,9 @@ body,
   border-radius: 12px;
   background: rgba(30, 41, 59, 0.82);
   border: 1px solid rgba(148, 163, 184, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
 .island-fishing-dex-card.is-found {
@@ -10551,9 +10747,10 @@ body,
 
 .island-fishing-dex-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 4px;
+  gap: 5px;
+  margin-bottom: 2px;
 }
 
 .island-fishing-dex-icon {
@@ -10575,6 +10772,45 @@ body,
   font-weight: 900;
 }
 
+.island-fishing-dex-record {
+  padding: 5px 7px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.68);
+  border: 1px solid rgba(250, 204, 21, 0.28);
+  margin-top: 2px;
+}
+
+.island-fishing-dex-max {
+  font-size: 11.5px;
+  color: #bae6fd;
+  font-weight: 800;
+}
+
+.island-fishing-dex-max strong {
+  font-size: 15px;
+  color: #fef08a;
+  font-weight: 900;
+}
+
+.island-fishing-dex-count {
+  font-size: 11px;
+  color: #e2e8f0;
+  font-weight: 700;
+  margin-top: 1px;
+}
+
+.island-fishing-dex-spot {
+  font-size: 10.5px;
+  color: #7dd3fc;
+  font-weight: 700;
+  line-height: 1.35;
+  margin-top: 2px;
+}
+
+.island-fishing-dex-spot.is-locked-hint {
+  color: #cbd5e1;
+}
+
 .island-fishing-dex-meta {
   font-size: 11px;
   color: #fde047;
@@ -10586,7 +10822,7 @@ body,
   font-size: 11px;
   color: #cbd5e1;
   line-height: 1.4;
-  margin-top: 4px;
+  margin-top: 2px;
 }
 
 @keyframes islandFishPulse {
@@ -10605,6 +10841,9 @@ body,
     right: calc(env(safe-area-inset-right, 0px) + 168px);
     justify-content: flex-start;
   }
+  .street-life-toast.is-fishing-toast {
+    top: calc(env(safe-area-inset-top, 0px) + 108px);
+  }
   .island-fishing-shark-alert {
     top: calc(env(safe-area-inset-top, 0px) + 126px);
     max-width: calc(100vw - 24px);
@@ -10613,6 +10852,9 @@ body,
 }
 
 @media (max-width: 720px) {
+  .island-fishing-top3-grid {
+    grid-template-columns: 1fr;
+  }
   .island-fishing-fight-meters {
     grid-template-columns: 1fr;
   }

@@ -2462,6 +2462,7 @@ export function startGameEngine(
     islandFishingActionTapQueued = false;
     islandFishingRevealHandled = false;
     islandArea?.hideFishingCatchReveal();
+    islandArea?.setFishingHiddenSpotMarker(null);
     if (wasActive && playerController) {
       playerController.exitFishingPose();
       playerController.getPosition(islandFishingPlayerPosScratch);
@@ -2567,6 +2568,7 @@ export function startGameEngine(
     playerController.teleportTo(spot.standX, gy, spot.standZ, spot.facingYaw);
     playerController.getPosition(playerPos);
     islandArea?.hideFishingCatchReveal();
+    islandArea?.setFishingHiddenSpotMarker(spotId);
     islandFishingRevealHandled = false;
     islandFishingTouchAimDir = 0;
     islandFishingTouchActionHeld = false;
@@ -2581,10 +2583,10 @@ export function startGameEngine(
     inputManager.clearAllInputs();
     soundManager.updateFootsteps(0, false, 0, false);
     baysideCruiseSystem.showToast(
-      `🎣 ${spot.hiraganaLabel} で つりスタート！`,
+      `🎣 ${spot.hiraganaLabel}`,
       'ながおし で パワー を きめて なげよう！',
       'info',
-      2600,
+      1500,
     );
     return true;
   };
@@ -2593,6 +2595,7 @@ export function startGameEngine(
     exitIslandBinocularsInternal(false);
     returnIslandWatercraftToPierInternal(false, false);
     exitIslandFishingInternal(false);
+    islandArea?.setFishingHiddenSpotMarker(null);
     islandFishingModalTab = 'none';
     islandFishingNearbyKind = 'none';
     islandFishingNearbySpotId = null;
@@ -5591,7 +5594,7 @@ export function startGameEngine(
               '🌊 ナブラ ちょくげき！！',
               'おおもの＆レアざかな 大チャンス！',
               'success',
-              2600,
+              2000,
             );
           }
           if (fev.nibbleNow) {
@@ -5652,8 +5655,7 @@ export function startGameEngine(
             );
             islandFishingSim.revealInfo = {
               ...islandFishingSim.pendingCatch,
-              isNewSpecies: novelty.isNewSpecies,
-              isNewRecord: novelty.isNewRecord,
+              ...novelty,
               savedInCooler: false,
               coolerFull: islandFishingSave.cooler.length >= 20,
             };
@@ -5696,7 +5698,7 @@ export function startGameEngine(
             focusPos.copy(playerPos);
           }
 
-          // 専用フィッシングカメラ（通常は右肩越しで竿全体と海を明確フレーム、お披露目は正面3/4で右カードと非干渉）
+          // 専用フィッシングカメラ（通常は右肩越し高めから海面を見下ろして遠投ウキを常時視認、お披露目は正面3/4で右カードと非干渉）
           const cfx = Math.sin(effectiveFishingYaw);
           const cfz = Math.cos(effectiveFishingYaw);
           // Three.js Y-up (+Z正面) では右方向ベクトルは (-cos(yaw), 0, +sin(yaw))
@@ -5714,24 +5716,54 @@ export function startGameEngine(
               playerPos.z + cfz * 0.85 - crz * 0.22,
             );
           } else {
-            const lookTargetX =
-              islandFishingSim.phase === 'aim'
-                ? islandFishingSim.castTargetX
-                : islandFishingSim.bobberX;
-            const lookTargetZ =
-              islandFishingSim.phase === 'aim'
-                ? islandFishingSim.castTargetZ
-                : islandFishingSim.bobberZ;
             islandFishingCamPosScratch.set(
-              playerPos.x - cfx * 3.15 + crx * 1.48,
-              playerPos.y + 2.15,
-              playerPos.z - cfz * 3.15 + crz * 1.48,
+              playerPos.x - cfx * 2.45 + crx * 1.38,
+              playerPos.y + 2.9,
+              playerPos.z - cfz * 2.45 + crz * 1.38,
             );
-            islandFishingCamLookScratch.set(
-              playerPos.x + (lookTargetX - playerPos.x) * 0.78,
-              ISLAND_WATER_Y + 0.75,
-              playerPos.z + (lookTargetZ - playerPos.z) * 0.78,
-            );
+            if (islandFishingSim.phase === 'aim') {
+              islandFishingCamLookScratch.set(
+                playerPos.x + (islandFishingSim.castTargetX - playerPos.x) * 0.86,
+                ISLAND_WATER_Y + 0.12,
+                playerPos.z + (islandFishingSim.castTargetZ - playerPos.z) * 0.86,
+              );
+            } else if (islandFishingSim.phase === 'casting') {
+              islandFishingCamLookScratch.set(
+                playerPos.x + (islandFishingSim.bobberX - playerPos.x) * 0.84,
+                Math.max(
+                  ISLAND_WATER_Y + 0.12,
+                  ISLAND_WATER_Y + (islandFishingSim.bobberY - ISLAND_WATER_Y) * 0.45,
+                ),
+                playerPos.z + (islandFishingSim.bobberZ - playerPos.z) * 0.84,
+              );
+            } else if (islandFishingSim.phase === 'fighting') {
+              const fdx = islandFishingSim.bobberX - playerPos.x;
+              const fdz = islandFishingSim.bobberZ - playerPos.z;
+              const fDist = Math.hypot(fdx, fdz);
+              const clampedX = fDist < 6.0 ? cfx * 6.0 : fdx;
+              const clampedZ = fDist < 6.0 ? cfz * 6.0 : fdz;
+              islandFishingCamLookScratch.set(
+                playerPos.x + clampedX * 0.84,
+                ISLAND_WATER_Y + 0.15,
+                playerPos.z + clampedZ * 0.84,
+              );
+            } else if (
+              islandFishingSim.phase === 'escaped' ||
+              islandFishingSim.phase === 'line_snapped'
+            ) {
+              islandFishingCamLookScratch.set(
+                playerPos.x + cfx * 12.0,
+                ISLAND_WATER_Y + 0.2,
+                playerPos.z + cfz * 12.0,
+              );
+            } else {
+              // waiting / nibble / bite: 着水ウキ位置を中心に軽く見下ろして常時ハッキリ視認
+              islandFishingCamLookScratch.set(
+                playerPos.x + (islandFishingSim.bobberX - playerPos.x) * 0.9,
+                ISLAND_WATER_Y + 0.1,
+                playerPos.z + (islandFishingSim.bobberZ - playerPos.z) * 0.9,
+              );
+            }
           }
           camera.position.lerp(
             islandFishingCamPosScratch,
@@ -8530,7 +8562,7 @@ export function startGameEngine(
           ? 'つりぐや で うる / すいぞくかん / BBQ が できるよ'
           : 'つりぐや や BBQ で へらしてね',
         stored.revealInfo.savedInCooler ? 'success' : 'warn',
-        2800,
+        1900,
       );
       islandArea?.hideFishingCatchReveal();
       islandFishingRevealHandled = false;
@@ -8561,7 +8593,7 @@ export function startGameEngine(
           `🌊 ${pending.name} を うみに かえしたよ`,
           'ずかん に きろく したよ！',
           'info',
-          2200,
+          1600,
         );
       }
       islandArea?.hideFishingCatchReveal();

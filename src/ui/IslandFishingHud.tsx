@@ -3,6 +3,7 @@ import type { IslandFishingStatusSnapshot } from '../engine/scene';
 import {
   findFishingBaitDef,
   findFishingRodDef,
+  type FishingSizeRank,
 } from '../gameplay/islandFishingLogic';
 
 export interface IslandFishingHudProps {
@@ -24,6 +25,21 @@ function stopAndPrevent(e: PointerEvent<HTMLButtonElement>): void {
 
 function formatStars(rarity: number): string {
   return '★'.repeat(Math.max(1, Math.min(5, rarity)));
+}
+
+function formatSizeRankBadge(rank: FishingSizeRank): string {
+  switch (rank) {
+    case 'KING':
+      return '👑 KING';
+    case 'BIG':
+      return '⭐ BIG';
+    case 'L':
+      return 'L';
+    case 'M':
+      return 'M';
+    case 'S':
+      return 'S';
+  }
 }
 
 function formatFailTitle(reason: IslandFishingStatusSnapshot['failReason']): string {
@@ -304,14 +320,16 @@ export function IslandFishingHud({
             <span className="island-fishing-rarity">
               {formatStars(fishing.catchReveal.rarity)}
             </span>
+            <span
+              className={`island-fishing-rank-badge is-rank-${fishing.catchReveal.sizeRank.toLowerCase()}`}
+            >
+              {formatSizeRankBadge(fishing.catchReveal.sizeRank)}
+            </span>
             {fishing.catchReveal.isNewSpecies && (
               <span className="island-fishing-badge is-new">NEW!</span>
             )}
-            {fishing.catchReveal.isBigSize && (
-              <span className="island-fishing-badge is-big">BIG!</span>
-            )}
             {fishing.catchReveal.isNewRecord && !fishing.catchReveal.isNewSpecies && (
-              <span className="island-fishing-badge is-rec">きろく こうしん！</span>
+              <span className="island-fishing-badge is-rec">🏆 NEW RECORD!</span>
             )}
             {fishing.catchReveal.naburaDirectHit && (
               <span className="island-fishing-badge is-nabura">ナブラ ちょくげき！</span>
@@ -328,6 +346,23 @@ export function IslandFishingHud({
             <span>⚖️ {fishing.catchReveal.weightKg.toFixed(2)} kg</span>
             <span>💰 約 ¥{fishing.catchReveal.sellPriceYen.toLocaleString('en-US')}</span>
           </div>
+          {fishing.catchReveal.isNewSpecies ? (
+            <div className="island-fishing-record-box is-first">
+              ✨ はつゲット！ さいだい きろく に とうろく！
+            </div>
+          ) : fishing.catchReveal.isNewRecord &&
+            fishing.catchReveal.previousMaxCm !== null ? (
+            <div className="island-fishing-record-box is-record-up">
+              🏆 さいだい きろく こうしん！（まえの きろく{' '}
+              {fishing.catchReveal.previousMaxCm.toFixed(1)} cm → +
+              {fishing.catchReveal.recordDeltaCm.toFixed(1)} cm UP!）
+            </div>
+          ) : (
+            <div className="island-fishing-record-box is-record-stay">
+              じぶんの さいだい きろく：{fishing.catchReveal.bestMaxCm.toFixed(1)} cm
+              （あと {fishing.catchReveal.remainingToRecordCm.toFixed(1)} cm で こうしん！）
+            </div>
+          )}
           <p className="island-fishing-reveal-trivia">
             {fishing.catchReveal.trivia}
           </p>
