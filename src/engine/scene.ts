@@ -6247,6 +6247,11 @@ export function startGameEngine(
                 ...islandFishingSim.pendingCatch,
                 isNewSpecies: false,
                 isNewRecord: false,
+                previousMaxCm: null,
+                bestMaxCm: islandFishingSim.pendingCatch.sizeCm,
+                recordDeltaCm: 0,
+                remainingToRecordCm: 0,
+                sizeRank: 'M',
                 savedInCooler: false,
                 coolerFull: false,
               };

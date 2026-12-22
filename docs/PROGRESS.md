@@ -31,6 +31,7 @@
      - `stage === 'final_vault'` かつ封印石碑 4/4 点灯状態で石碑を調べると `PHASE 6-ISLAND3c` 予告メッセージを表示。時系列パズル開錠・黄金宝箱・号外・報奨金・羅針盤・特別色・自宅テレビは未着手。
 - **ビルド表記**: `BUILD: PHASE 6-ISLAND3b`（`App.tsx` / `DebugHud.tsx`）
 - **検証ランク**: **状態B**（環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
+- **CI 型修正（`FIX-ISLAND3b-TS`）**: `src/engine/scene.ts:6246` の `TS2739`（封印ボトル `revealInfo` への `previousMaxCm` / `bestMaxCm` / `recordDeltaCm` / `remainingToRecordCm` / `sizeRank` 補完）および `src/engine/scene.ts:10062` の `TS2345`（`src/gameplay/timeAttack.ts` の `fillMinimapTarget` 引数型へ `MinimapGateTarget` 互換ユニオン追加）の計 2 件を修正し、`8436a54` 追加・変更全 16 TS/TSX ファイルの横展開点検（追加型エラー 0 件）および `python3 scripts/quality_guard.py --changed`（0 error / 0 warning）を完了（ビルド表記 `PHASE 6-ISLAND3b` 維持）。
 
 ### 作業ID: FIX-ISLAND3a-NPC（しおかぜじま全 NPC の接地・床下埋没根治＆左上 `MENU`／宝センサー重なり解消）
 - **変更ファイル**:

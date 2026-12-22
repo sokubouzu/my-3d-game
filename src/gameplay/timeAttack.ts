@@ -528,7 +528,16 @@ export class TimeAttackSystem {
   }
 
   /** ミニマップ用に現在目標ゲートの座標と種別を書き込む（ゼロアロケーション） */
-  public fillMinimapTarget(out: TimeAttackMinimapTarget): void {
+  public fillMinimapTarget(
+    out:
+      | TimeAttackMinimapTarget
+      | {
+          active: boolean;
+          x: number;
+          z: number;
+          kind: TimeAttackGateKind | 'kuroshio_buoy';
+        },
+  ): void {
     const gate = this.getActiveGateDef();
     out.active = true;
     out.x = gate.x;
