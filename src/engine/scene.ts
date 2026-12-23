@@ -1162,6 +1162,19 @@ export function startGameEngine(
   let kuroshioPendingPrologueAfterDialogue = false;
   let kuroshioSharkSurgeTimerSec = 0;
   let kuroshioPendingAct3ModalAfterReveal = false;
+  let kuroshioPuzzleOpen = false;
+  let kuroshioUnlockCinematicActive = false;
+  let kuroshioUnlockCinematicElapsedSec = 0;
+  let kuroshioCinematicCueLocks = false;
+  let kuroshioCinematicCueDoors = false;
+  let kuroshioCinematicCueFanfare = false;
+  let kuroshioNewspaperOpen = false;
+  let kuroshioNewspaperAnimateSpin = false;
+  let kuroshioPendingTickerAfterNewspaper = false;
+  let kuroshioNewsTickerText: string | null = null;
+  let kuroshioNewsTickerTimerSec = 0;
+  const kuroshioCamPosScratch = new THREE.Vector3();
+  const kuroshioCamLookScratch = new THREE.Vector3();
 
   const buildIslandPlaySnapshot = (): IslandPlayStatusSnapshot => {
     const compass = formatBinocularCompass(islandBinocularsYaw);

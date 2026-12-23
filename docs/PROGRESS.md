@@ -37,6 +37,7 @@
      - `src/systems/saveSystem.ts` 経由で `kuroshioMystery.stage === 'completed'`、`completedAtIso`、`compassUnlocked`、`rewardClaimed`、`watercraftGoldSkin` がそのまま永続化・サニタイズされており、元の街の自宅テレビ特別番組・リビング展示・竹芝／街ポスター＆住民台詞変化から直接参照可能（本フェーズでは未着手）。
 - **ビルド表記**: `BUILD: PHASE 6-ISLAND3c`（`App.tsx` / `DebugHud.tsx`）
 - **検証ランク**: **状態B**（環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
+- **CI 型修正（`FIX-ISLAND3c-TS`）**: `src/engine/scene.ts` の未宣言 `kuroshio*` 変数 13 件（`TS2304`）を既存 `kuroshio` 状態宣言群直下へ一括宣言し、`src/world/islandKuroshioVisuals.ts` の `IslandKuroshioVisualsHandle` に `startUnlockCinematic`・`isUnlockCinematicActive`（連鎖 `TS2353` 予防）・`computeUnlockCinematicCamera` の 3 メソッド定義を追加（`TS2339` / `TS2353` 解消）。`b1d1b5b` 全 20 TS/TSX ファイルの横展開点検（追加修正：`isUnlockCinematicActive` 1 件）および `python3 scripts/quality_guard.py --changed`（0 error / 0 warning）を完了（ビルド表記 `PHASE 6-ISLAND3c` 維持）。
 
 ### 作業ID: PHASE 6-ISLAND3b（大型歴史ミステリー第2弾：第3幕『黒潮号の封印ボトル』＆ 第4幕『水上バイク×サメ海域・3つの紅い封印海標』）
 - **変更ファイル**:
