@@ -33,6 +33,12 @@ export interface IslandKuroshioVisualsHandle {
     hideAct4BuoysForChallenge?: boolean,
   ) => void;
   readonly triggerBuoyClearFlash: (buoyId: KuroshioBuoyId) => void;
+  readonly startUnlockCinematic: () => void;
+  readonly isUnlockCinematicActive: () => boolean;
+  readonly computeUnlockCinematicCamera: (
+    outPos: THREE.Vector3,
+    outLookAt: THREE.Vector3,
+  ) => boolean;
   readonly update: (dt: number, oceanTimeSec?: number) => void;
   readonly dispose: () => void;
 }
