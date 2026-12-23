@@ -36,6 +36,7 @@ export interface IslandWatercraftVisualsHandle {
   readonly triggerLandingSplashBurst: (wx: number, wz: number, intensity?: number) => void;
   readonly triggerWaterColumnBurst: (wx: number, wz: number, intensity?: number) => void;
   readonly clearSpray: () => void;
+  readonly setGoldSkinEnabled: (enabled: boolean) => void;
   readonly dispose: () => void;
 }
 
@@ -878,6 +879,98 @@ export function buildIslandWatercraftVisuals(
   riderAnchor.name = 'IslandWatercraftRiderAnchor';
   craftHullTilt.add(riderAnchor);
 
+  interface WatercraftMatSnapshot {
+    readonly name: string;
+    readonly mat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
+    readonly color: THREE.Color;
+    readonly metalness: number;
+    readonly roughness: number;
+    readonly emissive: THREE.Color;
+    readonly emissiveIntensity: number;
+    readonly envMapIntensity: number;
+  }
+
+  const originalHullMatSnapshots: WatercraftMatSnapshot[] = [];
+  let goldSkinEnabled = false;
+
+  // 特別仕様「クロシオ・ゴールド」時のさりげない黄金エンブレム＆サイドアクセント（共有金属PBR・castShadow=false）
+  const goldTrimMat = trackMat(
+    applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        normalMap: sharedPbr?.galvanizedMetalNormalMap ?? null,
+        roughnessMap: sharedPbr?.galvanizedMetalRoughnessMap ?? null,
+        emissive: new THREE.Color(0x92400e),
+        emissiveIntensity: 0.25,
+        roughness: 0.22,
+        metalness: 0.88,
+        envMapIntensity: 1.15,
+      }),
+      sharedPbr,
+    ),
+  );
+  const goldAccentGroup = new THREE.Group();
+  goldAccentGroup.name = 'WatercraftKuroshioGoldTrim';
+  goldAccentGroup.visible = false;
+  const bowCrestGeo = trackGeo(new THREE.OctahedronGeometry(0.11, 0));
+  bowCrestGeo.scale(1.0, 0.45, 1.85);
+  addMesh(goldAccentGroup, bowCrestGeo, goldTrimMat, 0, 0.72, 1.18, -0.22, 0, 0);
+  const sideRailGeo = trackGeo(new THREE.BoxGeometry(0.04, 0.055, 1.48));
+  addMesh(goldAccentGroup, sideRailGeo, goldTrimMat, 0.56, 0.56, -0.04);
+  addMesh(goldAccentGroup, sideRailGeo, goldTrimMat, -0.56, 0.56, -0.04);
+  craftHullTilt.add(goldAccentGroup);
+
+  const applyGoldSkinToLoadedModel = (): void => {
+    goldAccentGroup.visible = goldSkinEnabled;
+    for (let i = 0; i < originalHullMatSnapshots.length; i += 1) {
+      const snap = originalHullMatSnapshots[i];
+      const m = snap.mat;
+      if (!goldSkinEnabled) {
+        m.color.copy(snap.color);
+        m.metalness = snap.metalness;
+        m.roughness = snap.roughness;
+        m.emissive.copy(snap.emissive);
+        m.emissiveIntensity = snap.emissiveIntensity;
+        m.envMapIntensity = snap.envMapIntensity;
+      } else if (snap.name.includes('Foot') || snap.name.includes('Pad')) {
+        m.color.setHex(0x1e3a8a);
+        m.metalness = 0.28;
+        m.roughness = 0.44;
+        m.emissive.setHex(0x0c1e4a);
+        m.emissiveIntensity = 0.12;
+        m.envMapIntensity = 0.95;
+      } else if (snap.name.includes('Registration')) {
+        m.color.setHex(0xfef08a);
+        m.metalness = 0.65;
+        m.roughness = 0.28;
+        m.emissive.setHex(0x78500a);
+        m.emissiveIntensity = 0.18;
+        m.envMapIntensity = 1.1;
+      } else if (snap.name.includes('Glass')) {
+        m.color.setHex(0x38bdf8);
+        m.emissive.setHex(0x0284c7);
+        m.emissiveIntensity = 0.22;
+        m.envMapIntensity = 1.05;
+      } else if (snap.name.includes('Mirror')) {
+        m.color.setHex(0xfde68a);
+        m.metalness = 0.9;
+        m.roughness = 0.15;
+        m.emissive.setHex(0x3b2606);
+        m.emissiveIntensity = 0.08;
+        m.envMapIntensity = 1.2;
+      } else {
+        // メイン外装 Base_047Other02: 深みのあるロイヤルゴールド
+        m.color.setHex(0xf6c453);
+        m.metalness = 0.72;
+        m.roughness = 0.24;
+        m.emissive.setHex(0x3b2606);
+        m.emissiveIntensity = 0.14;
+        m.envMapIntensity = 1.15;
+      }
+      m.needsUpdate = true;
+    }
+  };
+
   let glbModel: THREE.Group | null = null;
   let loadPromise: Promise<void> | null = null;
   let disposed = false;
@@ -898,6 +991,35 @@ export function buildIslandWatercraftVisuals(
             return;
           }
           sanitizeWatercraftGlbMaterials(gltf.scene);
+          const captured = new Set<THREE.Material>();
+          gltf.scene.traverse((node) => {
+            if (!(node instanceof THREE.Mesh)) return;
+            const mats = Array.isArray(node.material) ? node.material : [node.material];
+            for (let i = 0; i < mats.length; i += 1) {
+              const m = mats[i];
+              if (
+                !m ||
+                captured.has(m) ||
+                !(
+                  m instanceof THREE.MeshStandardMaterial ||
+                  m instanceof THREE.MeshPhysicalMaterial
+                )
+              ) {
+                continue;
+              }
+              captured.add(m);
+              originalHullMatSnapshots.push({
+                name: m.name || '',
+                mat: m,
+                color: m.color.clone(),
+                metalness: m.metalness,
+                roughness: m.roughness,
+                emissive: m.emissive.clone(),
+                emissiveIntensity: m.emissiveIntensity,
+                envMapIntensity: m.envMapIntensity,
+              });
+            }
+          });
           const wrap = new THREE.Group();
           wrap.name = 'WatercraftGlbNormalized';
           wrap.add(gltf.scene);
@@ -917,6 +1039,7 @@ export function buildIslandWatercraftVisuals(
 
           glbModel = wrap;
           craftHullTilt.add(wrap);
+          applyGoldSkinToLoadedModel();
           resolve();
         },
         undefined,
@@ -2080,6 +2203,11 @@ export function buildIslandWatercraftVisuals(
           );
         }
       }
+    },
+    setGoldSkinEnabled: (enabled: boolean) => {
+      if (goldSkinEnabled === enabled) return;
+      goldSkinEnabled = enabled;
+      applyGoldSkinToLoadedModel();
     },
     dispose: () => {
       disposed = true;

@@ -479,7 +479,210 @@ export function getIslandDialoguesForTreasureState(
   const showBottleHint =
     kuroshioContext?.stage === 'act3_ready' ||
     kuroshioContext?.stage === 'act4_buoys';
+  const isKuroshioCompleted = kuroshioContext?.stage === 'completed';
   const dynamicEntries: DialogueEntry[] = [];
+
+  // PHASE 6-ISLAND3c: 黒潮号ミステリー完結後の全7島民・祝福台詞（宝探し・釣り・帰り船機能は完全維持）
+  if (isKuroshioCompleted) {
+    const beachAHint = hintBuilder('island_tourist_beach_a', discoveredIds);
+    const beachBHint = hintBuilder('island_tourist_beach_b', discoveredIds);
+    const trailHint = hintBuilder('island_tourist_trail', discoveredIds);
+    const lhHint = hintBuilder('island_tourist_lighthouse', discoveredIds);
+    const pierHint = hintBuilder('island_tourist_pier', discoveredIds);
+
+    dynamicEntries.push(
+      {
+        id: `isl_guide_kuroshio_completed_${discoveredIds.length}`,
+        npcKind: 'citizen',
+        category: 'area',
+        priority: 99,
+        condition: { roles: ['island_guide'] },
+        pages: [
+          {
+            text: 'おめでとう！ しおかぜじま の えいゆう さん！ 150ねんまえ の「黒潮号」の しんじつ が しんぶん の ごうがい に なったよ！ これからも しま と たけしば の ふね は「英雄VIPパス」で いつでも むりょう（¥0）だよ！',
+            choices: [
+              {
+                id: 'isl_guide_treasure_hint_done',
+                label: guideHint.isAllComplete
+                  ? '👑 たから ぜんぶ みつけたよ！'
+                  : '💎 たから の ヒント を きく',
+                nextPages: [{ text: guideHint.hintText }],
+              },
+              {
+                id: 'isl_guide_spots_done',
+                label: '🏝️ しま の じまん の ばしょ は？',
+                nextPages: [
+                  {
+                    text: 'すぐ よこ の「はっけん きねんボード」で 東京ベイ新聞・号外 が いつでも よめるよ！ かいぞくの いりえ の ほうもつこ も かがやいているよ！',
+                  },
+                ],
+              },
+              {
+                id: 'isl_guide_return_done',
+                label: '🚢 たけしば へ かえりたい',
+                nextPages: [
+                  {
+                    text: 'まえ の まどぐち で「英雄VIPパス（¥0）」の きっぷ を うけとって、さんばし の ふね へ のってね！ ぜんたいマップ の らしんばん からも すぐ いけるよ！',
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: 'isl_fishing_master_kuroshio_completed',
+        npcKind: 'citizen',
+        category: 'area',
+        priority: 99,
+        condition: { roles: ['island_fishing_master'] },
+        pages: [
+          {
+            text: 'おおっ、黒潮号 を ときあかした めいたんてい さん！ きみ が『蒼海の羅針盤』を もってる おかげ で、うみ の ナブラ も げんき が よくて おおもの の けはい が すごい ぞ！',
+            choices: [
+              {
+                id: 'isl_fish_tip_spot_done',
+                label: '🎣 おすすめ の スポット は？',
+                nextPages: [
+                  {
+                    text: 'ナブラ が たつ タイミング が はやく なってるぞ！ でんせつ の クロマグロ や クエ を ねらう さいこう の チャンス だ！',
+                  },
+                ],
+              },
+              {
+                id: 'isl_fish_tip_nabura_done',
+                label: '🌊 ナブラ って なに？',
+                nextPages: [
+                  {
+                    text: 'うみ が しろく はねて ウミネコ が まわる ばしょ が「ナブラ」だ！ メタルジグ を なげこんで おおもの を つりあげよう！',
+                  },
+                ],
+              },
+              ...(fishingClue
+                ? [
+                    {
+                      id: 'kuroshio_clue_fishing',
+                      label: '📜 初代灯台守 の おもいで',
+                      nextPages: [
+                        { text: fishingClue.dialogueLine },
+                        {
+                          text: '150ねんごし に、あの しょうねん の おもい が きみ に とどいたんだなぁ…… ありがとう！',
+                        },
+                      ],
+                    },
+                  ]
+                : []),
+            ],
+          },
+        ],
+      },
+      {
+        id: `isl_pier_kuroshio_completed_${discoveredIds.length}`,
+        npcKind: 'citizen',
+        category: 'area',
+        priority: 99,
+        condition: { roles: ['island_tourist_pier'] },
+        pages: [
+          {
+            text: 'ねぇねぇ きいて！『東京ベイ新聞』の ごうがい に「しおかぜじま で 150ねんまえ の ひほう はっけん！」って 大きく のってたの！ きみ が みつけた んでしょ？ すごいーっ！',
+            choices: [
+              {
+                id: 'isl_pier_treasure_done',
+                label: pierHint.isAllComplete
+                  ? '👑 たから ぜんぶ みつけたよ！'
+                  : '💎 たから の ヒント を きく',
+                nextPages: [{ text: pierHint.hintText }],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: `isl_beach_a_kuroshio_completed_${discoveredIds.length}`,
+        npcKind: 'citizen',
+        category: 'area',
+        priority: 99,
+        condition: { roles: ['island_tourist_beach_a'] },
+        pages: [
+          {
+            text: 'わぁ〜っ！ 黒潮号 は わるい かいぞくせん じゃ なくて、むらびと を すくった やさしい ふね だったんだね！ きみ の おかげ で しま の うみ が もっと キラキラ みえるよ！',
+            choices: [
+              {
+                id: 'isl_beach_a_treasure_done',
+                label: beachAHint.isAllComplete
+                  ? '👑 たから ぜんぶ みつけたよ！'
+                  : '💎 たから の ヒント を きく',
+                nextPages: [{ text: beachAHint.hintText }],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: `isl_beach_b_kuroshio_completed_${discoveredIds.length}`,
+        npcKind: 'citizen',
+        category: 'area',
+        priority: 99,
+        condition: { roles: ['island_tourist_beach_b'] },
+        pages: [
+          {
+            text: 'おおーっ、しおかぜじま の えいゆう だ！ ごうがい みたよ！ きんいろ に かがやく とくべつ な すいじょうバイク「クロシオ・ゴールド」も しゃしん に とらせてね！',
+            choices: [
+              {
+                id: 'isl_beach_b_treasure_done',
+                label: beachBHint.isAllComplete
+                  ? '👑 たから ぜんぶ みつけたよ！'
+                  : '💎 たから の ヒント を きく',
+                nextPages: [{ text: beachBHint.hintText }],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: `isl_trail_kuroshio_completed_${discoveredIds.length}`,
+        npcKind: 'citizen',
+        category: 'area',
+        priority: 99,
+        condition: { roles: ['island_tourist_trail'] },
+        pages: [
+          {
+            text: 'ほんとう に いりえ の ふういん せきひ が ひらいた んだな！ 嵐→潮目→灯台→誓い の じゅんばん を ときあかした なんて かっこよすぎるぞ！',
+            choices: [
+              {
+                id: 'isl_trail_treasure_done',
+                label: trailHint.isAllComplete
+                  ? '👑 たから ぜんぶ みつけたよ！'
+                  : '💎 たから の ヒント を きく',
+                nextPages: [{ text: trailHint.hintText }],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: `isl_lighthouse_kuroshio_completed_${discoveredIds.length}`,
+        npcKind: 'citizen',
+        category: 'area',
+        priority: 99,
+        condition: { roles: ['island_tourist_lighthouse'] },
+        pages: [
+          {
+            text: 'まぁ…… しょだい の とうだいもり さん が 150ねんまえ に たくした ちかい が、ついに きみ の て で とどいたんだねぇ。とうだい の ひかり も、きょう は とくべつ うれしそう に かがやいているよ。',
+            choices: [
+              {
+                id: 'isl_lh_treasure_done',
+                label: lhHint.isAllComplete
+                  ? '👑 たから ぜんぶ みつけたよ！'
+                  : '💎 たから の ヒント を きく',
+                nextPages: [{ text: lhHint.hintText }],
+              },
+            ],
+          },
+        ],
+      },
+    );
+  }
 
   // 案内所係員：宝探しヒント・おすすめ・帰り船に加え「150ねんまえ の くろしおごう」選択肢を統合
   dynamicEntries.push({

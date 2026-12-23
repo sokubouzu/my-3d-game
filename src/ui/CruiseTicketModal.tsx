@@ -27,6 +27,7 @@ export interface CruiseTicketModalProps {
   cruise: BaysideCruiseStatusSnapshot;
   walletBalance: number;
   paymentPracticeMode: boolean;
+  heroVipFerryPass?: boolean;
   onTogglePaymentPracticeMode?: (enabled: boolean) => void;
   onSelectCourse: (courseId: BaysideCruiseCourseId) => void;
   onPurchaseDirect: (courseId: BaysideCruiseCourseId) => void;
@@ -40,15 +41,16 @@ export interface CruiseTicketModalProps {
 }
 
 /**
- * PHASE 6-BAYSIDE2 / 6-BAYSIDE-OCEAN1 / 6-ISLAND1a:
+ * PHASE 6-BAYSIDE2 / 6-BAYSIDE-OCEAN1 / 6-ISLAND1a / 6-ISLAND3c:
  * 竹芝ふなつきば 3コース選択＆しおかぜじま帰還きっぷ売り場モーダル。
- * - 竹芝側：イルカ＆クジラ / やけい＆はなび / しおかぜじま ゆき（¥300）
- * - 島側：たけしば ゆき（¥300）＋ 所持金不足時の無料帰還きっぷ救済
+ * - 竹芝側：イルカ＆クジラ / やけい＆はなび / しおかぜじま ゆき（¥300・英雄VIPパス時は¥0）
+ * - 島側：たけしば ゆき（¥300・英雄VIPパス時は¥0）＋ 所持金不足時の無料帰還きっぷ救済
  */
 export function CruiseTicketModal({
   cruise,
   walletBalance,
   paymentPracticeMode,
+  heroVipFerryPass = false,
   onTogglePaymentPracticeMode,
   onSelectCourse,
   onPurchaseDirect,
@@ -64,7 +66,13 @@ export function CruiseTicketModal({
   const isIslandReturn = cruise.ticketModalContext === 'island_return';
   const selectedCourse = getTakeshibaCruiseCourseSpec(cruise.selectedCourseId);
   const safeWallet = Math.max(0, Math.floor(walletBalance));
-  const fareYen = isIslandReturn ? ISLAND_FERRY_FARE_YEN : selectedCourse.fareYen;
+  const isVipFreeTarget =
+    heroVipFerryPass && (isIslandReturn || selectedCourse.id === 'island_ferry');
+  const fareYen = isVipFreeTarget
+    ? 0
+    : isIslandReturn
+      ? ISLAND_FERRY_FARE_YEN
+      : selectedCourse.fareYen;
   const remainingAfterYen = safeWallet - fareYen;
   const shortfallYen = remainingAfterYen < 0 ? -remainingAfterYen : 0;
   const heldTargetCount = isIslandReturn
@@ -74,6 +82,7 @@ export function CruiseTicketModal({
   const canAfford = shortfallYen === 0 && !isAtMaxStack;
   const showFreeIslandRescue =
     isIslandReturn &&
+    !isVipFreeTarget &&
     shortfallYen > 0 &&
     cruise.islandReturnTickets === 0 &&
     Boolean(onIssueFreeIslandReturnTicket);
@@ -226,7 +235,9 @@ export function CruiseTicketModal({
                   <div className="cruise-course-card-top">
                     <span className="cruise-course-badge">{course.badgeJa}</span>
                     <span className="cruise-course-price">
-                      {formatYen(course.fareYen)}
+                      {heroVipFerryPass && course.id === 'island_ferry'
+                        ? '👑 ¥0（英雄VIP）'
+                        : formatYen(course.fareYen)}
                     </span>
                   </div>
                   <div className="cruise-course-title">
@@ -270,6 +281,38 @@ export function CruiseTicketModal({
                 onClick={onClose}
               >
                 ⛵ さんばし へ すすむ
+              </button>
+            </div>
+          ) : isVipFreeTarget ? (
+            <div className="train-ticket-direct-box cruise-vip-pass-box">
+              <div className="train-ticket-fare-row">
+                <div className="train-ticket-fare-name">
+                  <span className="train-ticket-fare-icon" aria-hidden="true">
+                    👑
+                  </span>
+                  <div>
+                    <div className="train-ticket-fare-title">
+                      {isIslandReturn
+                        ? 'たけしば ゆき ふねのきっぷ（英雄VIPパス）'
+                        : 'しおかぜじま ゆき ふねのきっぷ（英雄VIPパス）'}
+                    </div>
+                    <div className="train-ticket-fare-sub">
+                      『蒼海の羅針盤』のとくてん で、竹芝 ⇄ しおかぜじま の ふなちん が えいえん に むりょう（¥0）だよ！
+                    </div>
+                  </div>
+                </div>
+                <div className="train-ticket-fare-price is-vip-free">¥0</div>
+              </div>
+              <button
+                type="button"
+                className="train-ticket-buy-btn is-vip-free"
+                onClick={() =>
+                  onPurchaseDirect(
+                    isIslandReturn ? 'island_ferry' : selectedCourse.id,
+                  )
+                }
+              >
+                👑 英雄VIPパス（¥0・むりょう）で きっぷを うけとる
               </button>
             </div>
           ) : paymentPracticeMode ? (

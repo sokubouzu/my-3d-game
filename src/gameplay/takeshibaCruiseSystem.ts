@@ -607,11 +607,13 @@ export class TakeshibaCruiseSystem {
   public purchaseTicketDirect(
     wallet: WalletSystem,
     courseId?: BaysideCruiseCourseId,
+    heroVipFreeFerry = false,
   ): BaysideCruiseTicketPurchaseResult {
     return this.purchaseTicketInternal(
       wallet,
       0,
       courseId ?? this.selectedCourseId,
+      heroVipFreeFerry,
     );
   }
 
@@ -619,36 +621,42 @@ export class TakeshibaCruiseSystem {
     wallet: WalletSystem,
     payload: PaymentPracticeCompletionPayload,
     courseId?: BaysideCruiseCourseId,
+    heroVipFreeFerry = false,
   ): BaysideCruiseTicketPurchaseResult {
     const safeBonus = Math.max(0, Math.floor(payload.bonusYen));
     return this.purchaseTicketInternal(
       wallet,
       safeBonus,
       courseId ?? this.selectedCourseId,
+      heroVipFreeFerry,
     );
   }
 
   public purchaseIslandReturnTicketDirect(
     wallet: WalletSystem,
+    heroVipFreeFerry = false,
   ): BaysideCruiseTicketPurchaseResult {
-    return this.purchaseIslandReturnInternal(wallet, 0);
+    return this.purchaseIslandReturnInternal(wallet, 0, heroVipFreeFerry);
   }
 
   public purchaseIslandReturnTicketWithPractice(
     wallet: WalletSystem,
     payload: PaymentPracticeCompletionPayload,
+    heroVipFreeFerry = false,
   ): BaysideCruiseTicketPurchaseResult {
     return this.purchaseIslandReturnInternal(
       wallet,
       Math.max(0, Math.floor(payload.bonusYen)),
+      heroVipFreeFerry,
     );
   }
 
   private purchaseIslandReturnInternal(
     wallet: WalletSystem,
     bonusYen: number,
+    heroVipFreeFerry = false,
   ): BaysideCruiseTicketPurchaseResult {
-    const fareYen = ISLAND_FERRY_FARE_YEN;
+    const fareYen = heroVipFreeFerry ? 0 : ISLAND_FERRY_FARE_YEN;
     if (this.islandReturnTickets >= TAKESHIBA_CRUISE_TICKET_MAX_STACK) {
       return {
         ok: false,
@@ -659,7 +667,7 @@ export class TakeshibaCruiseSystem {
         newTicketCount: this.islandReturnTickets,
       };
     }
-    if (!wallet.spend(fareYen)) {
+    if (fareYen > 0 && !wallet.spend(fareYen)) {
       this.showToast(
         'おかねが たりないよ！',
         'あんないじょ の「むりょう きっぷ」で たけしば へ かえれるよ！',
@@ -675,14 +683,18 @@ export class TakeshibaCruiseSystem {
         newTicketCount: this.islandReturnTickets,
       };
     }
-    if (bonusYen > 0) wallet.addBonus(bonusYen);
+    if (bonusYen > 0 && fareYen > 0) wallet.addBonus(bonusYen);
     this.islandReturnTickets += 1;
     this.ticketModalOpen = false;
     this.showToast(
-      '🚢 たけしば ゆき ふねのきっぷ を かったよ！',
-      bonusYen > 0
-        ? `けいさん ボーナス +${formatYen(bonusYen)}！ さんばし の さき で のろう！`
-        : 'さんばし の さき で たけしば へ かえろう！',
+      heroVipFreeFerry
+        ? '👑 英雄VIPパス（¥0）で たけしば ゆき きっぷを うけとったよ！'
+        : '🚢 たけしば ゆき ふねのきっぷ を かったよ！',
+      heroVipFreeFerry
+        ? '蒼海の羅針盤 の とくてん で いつでも むりょう！ さんばし へ すすもう！'
+        : bonusYen > 0
+          ? `けいさん ボーナス +${formatYen(bonusYen)}！ さんばし の さき で のろう！`
+          : 'さんばし の さき で たけしば へ かえろう！',
       'success',
       3800,
     );
@@ -690,7 +702,7 @@ export class TakeshibaCruiseSystem {
       ok: true,
       courseId: 'island_ferry',
       fareYen,
-      bonusYen,
+      bonusYen: fareYen > 0 ? bonusYen : 0,
       newTicketCount: this.islandReturnTickets,
     };
   }
@@ -716,9 +728,11 @@ export class TakeshibaCruiseSystem {
     wallet: WalletSystem,
     bonusYen: number,
     courseId: BaysideCruiseCourseId,
+    heroVipFreeFerry = false,
   ): BaysideCruiseTicketPurchaseResult {
     const spec = getTakeshibaCruiseCourseSpec(courseId);
-    const fareYen = spec.fareYen;
+    const isVipFree = heroVipFreeFerry && courseId === 'island_ferry';
+    const fareYen = isVipFree ? 0 : spec.fareYen;
     if (this.getTicketCount() >= TAKESHIBA_CRUISE_TICKET_MAX_STACK) {
       this.showToast(
         '⚓ チケットは いっぱい もっているよ！',
@@ -735,7 +749,7 @@ export class TakeshibaCruiseSystem {
         newTicketCount: this.getTicketCount(),
       };
     }
-    if (!wallet.spend(fareYen)) {
+    if (fareYen > 0 && !wallet.spend(fareYen)) {
       this.showToast(
         'おかねが たりないよ！',
         `${spec.shortTitleJa} は ${formatYen(fareYen)} だよ`,
@@ -752,7 +766,7 @@ export class TakeshibaCruiseSystem {
       };
     }
 
-    if (bonusYen > 0) {
+    if (bonusYen > 0 && fareYen > 0) {
       wallet.addBonus(bonusYen);
     }
     if (courseId === 'night_fireworks') {
@@ -766,14 +780,18 @@ export class TakeshibaCruiseSystem {
     this.preferredBoardingCourseId = courseId;
     this.ticketModalOpen = false;
     this.showToast(
-      `${spec.icon} ${spec.shortTitleJa} チケットを かったよ！`,
-      bonusYen > 0
-        ? `けいさん ボーナス +${formatYen(bonusYen)}！ さんばし の さき から のろう！`
-        : spec.autoSwitchToNight
-          ? 'さんばし で のると じどうで よる の やけいクルーズ に なるよ！'
-          : courseId === 'island_ferry'
-            ? 'さんばし の さき で しおかぜじま へ しゅっぱつ！'
-            : 'さんばし の さき で かいぞくせん に のろう！',
+      isVipFree
+        ? '👑 英雄VIPパス（¥0）で しおかぜじま ゆき きっぷを うけとったよ！'
+        : `${spec.icon} ${spec.shortTitleJa} チケットを かったよ！`,
+      isVipFree
+        ? '蒼海の羅針盤 の とくてん で いつでも むりょう！ さんばし へ しゅっぱつ！'
+        : bonusYen > 0
+          ? `けいさん ボーナス +${formatYen(bonusYen)}！ さんばし の さき から のろう！`
+          : spec.autoSwitchToNight
+            ? 'さんばし で のると じどうで よる の やけいクルーズ に なるよ！'
+            : courseId === 'island_ferry'
+              ? 'さんばし の さき で しおかぜじま へ しゅっぱつ！'
+              : 'さんばし の さき で かいぞくせん に のろう！',
       'success',
       3800,
     );
@@ -781,7 +799,7 @@ export class TakeshibaCruiseSystem {
       ok: true,
       courseId,
       fareYen,
-      bonusYen,
+      bonusYen: fareYen > 0 ? bonusYen : 0,
       newTicketCount: this.getTicketCount(),
     };
   }

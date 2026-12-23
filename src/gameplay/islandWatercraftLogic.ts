@@ -1270,6 +1270,12 @@ function pushOutOfAabb(
   return true;
 }
 
+export interface WatercraftPerformanceBonus {
+  readonly boostRegenMultiplier?: number;
+  readonly speedMultiplier?: number;
+  readonly jumpMultiplier?: number;
+}
+
 /**
  * 1フレーム分の水上バイク物理・ドリフト・ブースト・波連動姿勢・境界衝突・サメ/ブイ/リング判定を更新する（ゼロアロケーション）。
  */
@@ -1280,6 +1286,7 @@ export function stepWatercraftSimulation(
   oceanTimeSec: number,
   sharkPos: { readonly x: number; readonly z: number } | null,
   eventsOut: WatercraftStepEvents,
+  bonus?: WatercraftPerformanceBonus,
 ): WatercraftStepEvents {
   eventsOut.ringPassed = false;
   eventsOut.ringCombo = state.combo;
@@ -1382,14 +1389,18 @@ export function stepWatercraftSimulation(
     eventsOut.boostStarted = true;
   }
 
+  const boostRegenMul = Math.max(0.5, bonus?.boostRegenMultiplier ?? 1.0);
+  const speedMul = Math.max(0.8, bonus?.speedMultiplier ?? 1.0);
+  const jumpMul = Math.max(0.8, bonus?.jumpMultiplier ?? 1.0);
+
   if (state.isBoosting) {
     state.boostGauge = Math.max(0, state.boostGauge - 33.0 * safeDt);
     if (state.boostGauge <= 0.1) {
       state.isBoosting = false;
     }
   } else {
-    // 時間経過による穏やかな回復（前進中ほど回復しやすい）
-    const passiveRate = state.forwardSpeed > 4.0 ? 5.2 : 2.2;
+    // 時間経過による穏やかな回復（前進中ほど回復しやすい・蒼海の羅針盤で+20%）
+    const passiveRate = (state.forwardSpeed > 4.0 ? 5.2 : 2.2) * boostRegenMul;
     state.boostGauge = Math.min(100, state.boostGauge + passiveRate * safeDt);
   }
 
@@ -1414,9 +1425,12 @@ export function stepWatercraftSimulation(
   state.driftIntensity += (targetDrift - state.driftIntensity) * Math.min(1, safeDt * 6.5);
   state.isDrifting = state.driftIntensity > 0.24;
 
-  // ドリフト旋回中のブーストゲージ回復（技術的な報酬！）
+  // ドリフト旋回中のブーストゲージ回復（技術的な報酬！蒼海の羅針盤で+20%）
   if (state.isDrifting && !state.isBoosting) {
-    state.boostGauge = Math.min(100, state.boostGauge + 19.0 * state.driftIntensity * safeDt);
+    state.boostGauge = Math.min(
+      100,
+      state.boostGauge + 19.0 * boostRegenMul * state.driftIntensity * safeDt,
+    );
   }
 
   // 4) ステアリング＆ヨー角速度（空中は控えめな姿勢調整）
@@ -1430,10 +1444,10 @@ export function stepWatercraftSimulation(
   state.yawRate += (targetYawRate - state.yawRate) * Math.min(1, safeDt * yawResponsiveness);
   state.yaw = normalizeAngle(state.yaw + state.yawRate * safeDt);
 
-  // 5) 推進・ブレーキ・水上/空中ドラッグ・横滑りグリップ
+  // 5) 推進・ブレーキ・水上/空中ドラッグ・横滑りグリップ（クロシオ・ゴールド仕様で最高速＆加速+7%）
   const effectiveThrottle = state.finished ? 0 : state.isBoosting ? Math.max(throttle, 0.95) : throttle;
-  const maxFwdSpeed = state.isBoosting ? 33.5 : 24.5;
-  const thrustAccel = state.isBoosting ? 34.0 : 22.0;
+  const maxFwdSpeed = (state.isBoosting ? 33.5 : 24.5) * speedMul;
+  const thrustAccel = (state.isBoosting ? 34.0 : 22.0) * speedMul;
 
   if (effectiveThrottle > 0.01) {
     const headroom = Math.max(0, 1 - Math.max(0, vFwd) / maxFwdSpeed);
@@ -1523,23 +1537,23 @@ export function stepWatercraftSimulation(
           state.maxJumpHeight = ramp.height;
           state.passedAerialRingInAir = false;
           if (vAlong < minLaunchMs) {
-            state.jumpVy = Math.max(1.8, vAlong * 0.42);
+            state.jumpVy = Math.max(1.8, vAlong * 0.42) * jumpMul;
             state.boostedLaunch = false;
           } else if (state.isBoosting) {
             const boostExcess = Math.min(1, Math.max(0, (vAlong - 24.0) / 9.5));
-            state.jumpVy = 8.4 + boostExcess * 1.9;
+            state.jumpVy = (8.4 + boostExcess * 1.9) * jumpMul;
             state.boostedLaunch = true;
-            state.vx += rfx * 1.2;
-            state.vz += rfz * 1.2;
+            state.vx += rfx * 1.2 * jumpMul;
+            state.vz += rfz * 1.2 * jumpMul;
           } else {
             const launchNorm = Math.min(
               1,
               Math.max(0, (vAlong - minLaunchMs) / (24.5 - minLaunchMs)),
             );
-            state.jumpVy = 4.2 + launchNorm * 3.7;
+            state.jumpVy = (4.2 + launchNorm * 3.7) * jumpMul;
             state.boostedLaunch = false;
-            state.vx += rfx * 0.6;
-            state.vz += rfz * 0.6;
+            state.vx += rfx * 0.6 * jumpMul;
+            state.vz += rfz * 0.6 * jumpMul;
           }
           eventsOut.jumpTakeoff = true;
           eventsOut.jumpTakeoffBoosted = state.boostedLaunch;

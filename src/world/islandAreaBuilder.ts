@@ -174,6 +174,7 @@ export interface IslandAreaHandle {
   readonly showFishingCatchReveal: (speciesId: string, sizeCm: number) => void;
   readonly hideFishingCatchReveal: () => void;
   readonly setFishingHiddenSpotMarker: (spotId: FishingSpotId | null) => void;
+  readonly setWatercraftGoldSkin: (enabled: boolean) => void;
   readonly syncKuroshioMysteryState: (
     stage: KuroshioStage,
     foundFragments: readonly KuroshioFragmentId[],
@@ -181,6 +182,11 @@ export interface IslandAreaHandle {
     hideAct4BuoysForChallenge?: boolean,
   ) => void;
   readonly triggerKuroshioBuoyClearFlash: (buoyId: KuroshioBuoyId) => void;
+  readonly startKuroshioUnlockCinematic: () => void;
+  readonly computeKuroshioUnlockCamera: (
+    outPos: THREE.Vector3,
+    outLookAt: THREE.Vector3,
+  ) => boolean;
   readonly computeVoyageCamera: (
     mode: 'deck' | 'overview',
     lookYawOffset: number,
@@ -243,6 +249,7 @@ export function createIslandAreaController(
   let cachedKuroshioFragments: readonly KuroshioFragmentId[] = [];
   let cachedKuroshioClearedBuoyIds: readonly string[] = [];
   let cachedHideBuoysForChallenge = false;
+  let cachedWatercraftGoldSkin = false;
 
   const cachedCitizenTemplates = new Map<string, LoadedPedestrianTemplate>();
 
@@ -287,6 +294,7 @@ export function createIslandAreaController(
         options.sharedPbr,
       );
       watercraftVisuals.setNightFactor(currentNightFactor);
+      watercraftVisuals.setGoldSkinEnabled(cachedWatercraftGoldSkin);
     }
     if (!fishingVisuals) {
       fishingVisuals = buildIslandFishingVisuals(
@@ -561,6 +569,10 @@ export function createIslandAreaController(
     setFishingHiddenSpotMarker: (spotId: FishingSpotId | null) => {
       fishingVisuals?.setHiddenSpotMarker(spotId);
     },
+    setWatercraftGoldSkin: (enabled: boolean) => {
+      cachedWatercraftGoldSkin = enabled;
+      watercraftVisuals?.setGoldSkinEnabled(enabled);
+    },
     syncKuroshioMysteryState: (
       stage: KuroshioStage,
       foundFragments: readonly KuroshioFragmentId[],
@@ -580,6 +592,16 @@ export function createIslandAreaController(
     },
     triggerKuroshioBuoyClearFlash: (buoyId: KuroshioBuoyId) => {
       kuroshioVisuals?.triggerBuoyClearFlash(buoyId);
+    },
+    startKuroshioUnlockCinematic: () => {
+      ensureBuilt();
+      kuroshioVisuals?.startUnlockCinematic();
+    },
+    computeKuroshioUnlockCamera: (
+      outPos: THREE.Vector3,
+      outLookAt: THREE.Vector3,
+    ) => {
+      return kuroshioVisuals?.computeUnlockCinematicCamera(outPos, outLookAt) ?? false;
     },
     computeVoyageCamera: (
       mode: 'deck' | 'overview',

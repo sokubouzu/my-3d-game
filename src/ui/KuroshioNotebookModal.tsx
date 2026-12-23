@@ -13,21 +13,29 @@ export interface KuroshioNotebookModalProps {
   stage: KuroshioStage;
   discoveredClueIds: readonly string[];
   foundFragments: readonly KuroshioFragmentId[];
+  completedAtIso?: string | null;
+  compassUnlocked?: boolean;
+  onOpenNewspaper?: () => void;
+  onOpenCaptainWill?: () => void;
   onClose: () => void;
 }
 
 type NotebookTab = 'mystery' | 'clues' | 'hints';
 
 /**
- * PHASE 6-ISLAND3a: アンティーク航海日誌風『黒潮の冒険手帳』モーダル。
+ * PHASE 6-ISLAND3a / 3c: アンティーク航海日誌風『黒潮の冒険手帳』モーダル。
  * - 3セクション構成：いまの なぞ / しょうげん メモ / ヒント（初期完全折りたたみ・1段階ずつ開示）
- * - ひらがな併記で親子でも読みやすいデザイン。
+ * - クリア後は「東京ベイ新聞・号外」と「クロシオ船長の最後の遺言」をいつでも再閲覧可能。
  */
 export function KuroshioNotebookModal({
   open,
   stage,
   discoveredClueIds,
   foundFragments,
+  completedAtIso,
+  compassUnlocked,
+  onOpenNewspaper,
+  onOpenCaptainWill,
   onClose,
 }: KuroshioNotebookModalProps) {
   const [activeTab, setActiveTab] = useState<NotebookTab>('mystery');
@@ -129,6 +137,44 @@ export function KuroshioNotebookModal({
               {guide.nextPhaseNote && (
                 <div className="kuroshio-next-phase-banner">
                   ✨ {guide.nextPhaseNote}
+                </div>
+              )}
+
+              {(stage === 'completed' || compassUnlocked) && (onOpenNewspaper || onOpenCaptainWill) && (
+                <div className="kuroshio-archive-box">
+                  <div className="kuroshio-archive-title">
+                    👑 発見のきろく（いつでも よみかえせるよ！）
+                    {completedAtIso && (
+                      <span className="kuroshio-archive-date">
+                        {(() => {
+                          const d = new Date(completedAtIso);
+                          return Number.isNaN(d.getTime())
+                            ? ''
+                            : ` ・ ${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} かんけつ`;
+                        })()}
+                      </span>
+                    )}
+                  </div>
+                  <div className="kuroshio-archive-actions">
+                    {onOpenNewspaper && (
+                      <button
+                        type="button"
+                        className="kuroshio-archive-btn is-newspaper"
+                        onClick={onOpenNewspaper}
+                      >
+                        📰 東京ベイ新聞・号外 を よむ
+                      </button>
+                    )}
+                    {onOpenCaptainWill && (
+                      <button
+                        type="button"
+                        className="kuroshio-archive-btn is-will"
+                        onClick={onOpenCaptainWill}
+                      >
+                        📜 クロシオ船長 の 最後の遺言
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 

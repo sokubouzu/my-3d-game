@@ -15,6 +15,9 @@ export interface IslandWatercraftModalProps {
   sharkGameOver: WatercraftSharkGameOverInfo | null;
   records: IslandWatercraftSaveRecord;
   isRiding: boolean;
+  goldSkinUnlocked?: boolean;
+  goldSkinEnabled?: boolean;
+  onToggleGoldSkin?: () => void;
   onSelectMode: (mode: WatercraftModeId) => void;
   onCloseMenu: () => void;
   onOpenMenuFromResult: () => void;
@@ -22,8 +25,8 @@ export interface IslandWatercraftModalProps {
 }
 
 /**
- * PHASE 6-ISLAND2a / FIX-ISLAND2a-POLISH: しおかぜじま 水上バイク コース選択モーダル・
- * 海上リングチャレンジ リザルト画面・ホオジロザメ襲撃ゲームオーバー画面。
+ * PHASE 6-ISLAND2a / FIX-ISLAND2a-POLISH / PHASE 6-ISLAND3c: しおかぜじま 水上バイク コース選択モーダル・
+ * クロシオ・ゴールド特別仕様切替・海上リングチャレンジ リザルト・ホオジロザメ襲撃ゲームオーバー画面。
  */
 export function IslandWatercraftModal({
   menuOpen,
@@ -31,6 +34,9 @@ export function IslandWatercraftModal({
   sharkGameOver,
   records,
   isRiding,
+  goldSkinUnlocked = false,
+  goldSkinEnabled = false,
+  onToggleGoldSkin,
   onSelectMode,
   onCloseMenu,
   onOpenMenuFromResult,
@@ -269,6 +275,43 @@ export function IslandWatercraftModal({
           <span>⚡ BOOST / Shift：ターボ</span>
           <span>💨 こうそく せんかい：ドリフトで ゲージかいふく！</span>
         </div>
+
+        {goldSkinUnlocked && onToggleGoldSkin && (
+          <div className="island-wc-skin-bar" role="group" aria-label="すいじょうバイク カラーきりかえ">
+            <div className="island-wc-skin-info">
+              <span className="island-wc-skin-label">
+                {goldSkinEnabled
+                  ? '👑 とくべつ しよう：クロシオ・ゴールド ON'
+                  : '🚤 つうじょう カラー（ゴールドへ きりかえ OK！）'}
+              </span>
+              <span className="island-wc-skin-sub">
+                ゴールド仕様：最高速・かそく＆ジャンプ +7%！
+              </span>
+            </div>
+            <div className="island-wc-skin-btns">
+              <button
+                type="button"
+                className={`island-wc-skin-btn${!goldSkinEnabled ? ' is-active' : ''}`}
+                aria-pressed={!goldSkinEnabled}
+                onClick={() => {
+                  if (goldSkinEnabled) onToggleGoldSkin();
+                }}
+              >
+                つうじょう
+              </button>
+              <button
+                type="button"
+                className={`island-wc-skin-btn is-gold${goldSkinEnabled ? ' is-active' : ''}`}
+                aria-pressed={goldSkinEnabled}
+                onClick={() => {
+                  if (!goldSkinEnabled) onToggleGoldSkin();
+                }}
+              >
+                👑 クロシオ・ゴールド
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="island-wc-course-grid">
           {WATERCRAFT_MODE_ORDER.map((modeId) => {

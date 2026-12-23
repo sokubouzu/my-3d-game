@@ -1,13 +1,42 @@
 # 開発進捗記録（PROGRESS.md）
 
 ### 現在のステータス
-- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND3a`（`FIX-ISLAND3a-TS` / `FIX-ISLAND3a-NPC` 含む）に加え、**`PHASE 6-ISLAND3b`（大型歴史ミステリー『消えた黒潮号と、しおかぜじまの真実』第2弾：第3幕［うみづり連動『黒潮号の封印ボトル』］＆ 第4幕［水上バイク×サメ海域・3つの紅い封印海標］）**
-- **次回作業ID**: `PHASE 6-ISLAND3c / 3d`（最終幕：入り江石碑の時系列パズル開錠・黄金宝箱シネマティック・『東京ベイ新聞・号外』・報奨金・蒼海の羅針盤能力・水上バイク特別色・自宅テレビ）および iPad Air 第5世代実機検証
-- **関連コミットID**: `PHASE 6-ISLAND3b`（本ブランチ `feat/island-3b-kuroshio` 参照）、`FIX-ISLAND3a-NPC`（`e4666b1`）、`FIX-ISLAND3a-TS`（`e38e862` / PR #39）、`PHASE 6-ISLAND3a`（`6e049a7` / PR #38）、`FIX-ISLAND2b-3`（`d44ccac` / PR #37）、`FIX-ISLAND2b-POLISH`（`1984e70` / PR #36）、`PHASE 6-ISLAND2b`（`490f602` / PR #35）、`PHASE 6-ISLAND2a-4`（`41bb6bf` / PR #34）、`FIX-ISLAND2a-SPRAY`（`4cbdba6` / PR #33）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
+- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND3b`（`FIX-ISLAND3b-TS` 含む）に加え、**`PHASE 6-ISLAND3c`（大型歴史ミステリー『消えた黒潮号と、しおかぜじまの真実』最終幕：時系列紋章パズル開錠・豪華宝箱＆羅針盤シネマティック・『東京ベイ新聞・号外』＆ニュース速報テロップ・報奨金 ¥40,000＆『蒼海の羅針盤』永続能力・水上バイク特別ゴールド仕様・島内祝福変化）**
+- **次回作業ID**: `PHASE 6-ISLAND3d`（元の街の自宅テレビ特別番組・自宅リビング展示・竹芝／元の街のポスター＆住民台詞変化）および iPad Air 第5世代実機検証
+- **関連コミットID**: `PHASE 6-ISLAND3c`（本ブランチ `feat/island-3c-kuroshio-finale` 参照）、`PHASE 6-ISLAND3b`（`e0b49c3` 統合済み）、`FIX-ISLAND3a-NPC`（`e4666b1`）、`FIX-ISLAND3a-TS`（`e38e862` / PR #39）、`PHASE 6-ISLAND3a`（`6e049a7` / PR #38）、`FIX-ISLAND2b-3`（`d44ccac` / PR #37）、`FIX-ISLAND2b-POLISH`（`1984e70` / PR #36）、`PHASE 6-ISLAND2b`（`490f602` / PR #35）、`PHASE 6-ISLAND2a-4`（`41bb6bf` / PR #34）、`FIX-ISLAND2a-SPRAY`（`4cbdba6` / PR #33）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
 
 ---
 
 ## 作業履歴
+
+### 作業ID: PHASE 6-ISLAND3c（大型歴史ミステリー第3弾・最終幕：時系列紋章パズル・開錠シネマティック・号外＆速報・伝説報酬・島内祝福変化）
+- **変更・追加ファイル**:
+  - 純粋ロジック：`src/gameplay/kuroshioMysteryLogic.ts`、`src/gameplay/islandWatercraftLogic.ts`、`src/gameplay/islandFishingLogic.ts`、`src/gameplay/takeshibaCruiseSystem.ts`
+  - 3D・音声：`src/world/islandKuroshioVisuals.ts`、`src/world/islandWatercraftVisuals.ts`、`src/world/islandAreaBuilder.ts`、`src/audio/soundManager.ts`
+  - 会話：`src/data/islandDialogues.ts`
+  - UI（新設）：`src/ui/KuroshioVaultPuzzleModal.tsx`、`src/ui/KuroshioNewspaperModal.tsx`
+  - UI（更新）：`src/ui/KuroshioEventModal.tsx`、`src/ui/KuroshioNotebookModal.tsx`、`src/ui/FullAreaMapModal.tsx`、`src/ui/CruiseTicketModal.tsx`、`src/ui/IslandWatercraftModal.tsx`、`src/ui/TouchControls.tsx`、`src/ui/DebugHud.tsx`
+  - 統合・スタイル：`src/engine/scene.ts`、`src/App.tsx`、`src/index.css`、`docs/PROGRESS.md`
+- **実装要点**:
+  1. **海賊の入り江「時系列推理・4スロット式石碑ダイヤルパズル」（`KuroshioVaultPuzzleModal.tsx`）**:
+     - `stage === 'final_vault'` 時に石碑を調べると起動。正解順は既存 4 断片本文から一意に推理できる **`['arashi', 'shiome', 'todai', 'chikai']`**（①嵐の救済船航海 → ②おとりとなり3つの紅い海標を浮かべた同じ夜 → ③救われた少年が初代灯台守となりボトルを託した → ④150年後に真実の扉を開く未来への誓い）。
+     - 4断片ミニ参照欄・3段階折りたたみヒント・不正解時 SE＆正解位置数フィードバック・正解時黄金順次点灯演出を実装。
+  2. **豪華開錠シネマティック（約 4.2 秒）＆ クロシオ船長の最後の遺言**:
+     - カスタム `ShaderMaterial` / `THREE.Points` / `castShadow` 追加ゼロ。操作・HUD・Pause・Escape 一時ロック＋ローアングル〜正面カメラ移動。
+     - 4連錠前・扉軋み・大発見ファンファーレ SE 同期、両開き鉄扉（2cm境界分離）、`public/assets/island/tresure_chest.glb`（`import.meta.env.BASE_URL` 経由・`Box3` 接地正規化）＋浮遊回転する立体『蒼海の羅針盤』＋黄金/蒼色光柱＋72粒金貨 `InstancedMesh`（`frustumCulled = false`）。
+     - 終盤に『クロシオ船長の最後の遺言』モーダルを表示し、ボタン／Dismiss から途切れず号外へ遷移。
+  3. **『東京ベイ新聞・号外』（`KuroshioNewspaperModal.tsx`）＆ ニュース速報テロップ**:
+     - シャッター音＋軽量 CSS 回転拡大演出・赤い丸枠「号外」スタンプ・発行日表記・段組み記事・博物館館長コメント・報酬サマリー。手帳と案内所記念ボードからいつでも再閲覧可能。
+     - 号外終了直後に約 12 秒間、画面上部中央の安全レーン（`pointer-events: none`）へテレビ局風ニュース速報テロップ＆4音チャイムを表示。
+  4. **報奨金・『蒼海の羅針盤』永続能力・ゴールド水上バイク・島内変化**:
+     - 報奨金 **¥40,000**（`rewardClaimed` で厳密二重付与防止・旧 3a/3b セーブ後方互換サニタイズ対応）。
+     - `compassUnlocked === true` で ①`FullAreaMapModal` からの無料クイック移動、②竹芝⇄しおかぜじま乗船賃永久無料（英雄 VIP パス ¥0）、③海の達人パッシブ（水上バイクブースト回復 `+20%`、ナブラ間隔 `×0.72` / 持続 `×1.15`、レア＆大物率底上げ）。
+     - `watercraftGoldSkin`（クリア時自動 ON・`IslandWatercraftModal` から通常/ゴールド切替、元 PBR スナップショット完全復元、最高速・加速・ジャンプ `+7%` ボーナス）。
+     - 案内所記録スタンドが『発見記念ボード（号外掲示付き）』へ変化、宝物庫は開門状態（宝箱＋回転羅針盤）を維持、島内全 7 NPC に `stage === 'completed'` 専用の祝福台詞（既存機能保持）を追加。
+  5. **次フェーズ（`PHASE 6-ISLAND3d`）接続点（`kuroshioMystery` 保存フィールド）**:
+     - `src/systems/saveSystem.ts` 経由で `kuroshioMystery.stage === 'completed'`、`completedAtIso`、`compassUnlocked`、`rewardClaimed`、`watercraftGoldSkin` がそのまま永続化・サニタイズされており、元の街の自宅テレビ特別番組・リビング展示・竹芝／街ポスター＆住民台詞変化から直接参照可能（本フェーズでは未着手）。
+- **ビルド表記**: `BUILD: PHASE 6-ISLAND3c`（`App.tsx` / `DebugHud.tsx`）
+- **検証ランク**: **状態B**（環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
 
 ### 作業ID: PHASE 6-ISLAND3b（大型歴史ミステリー第2弾：第3幕『黒潮号の封印ボトル』＆ 第4幕『水上バイク×サメ海域・3つの紅い封印海標』）
 - **変更ファイル**:

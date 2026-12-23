@@ -1,9 +1,10 @@
 /**
- * PHASE 6-ISLAND3a / 3b: 大型歴史ミステリー『消えた黒潮号と、しおかぜじまの真実』純粋ロジックリーフモジュール。
+ * PHASE 6-ISLAND3a / 3b / 3c: 大型歴史ミステリー『消えた黒潮号と、しおかぜじまの真実』純粋ロジックリーフモジュール。
  * - Three.js・DOM・他モジュールに一切依存しない（循環参照・TDZ 完全ゼロ、Node --experimental-strip-types 単体テスト直接実行可）。
  * - 既存の8種宝探し（islandTreasure）とは完全に独立したデータ構造＆セーブ領域で管理する。
  * - 3b で第3幕（うみづり封印ボトル・断片③「潮目」）＆第4幕（水上バイク×サメ海域の紅い封印海標3基・断片④「誓い」）を実装。
- * - 後続フェーズ（3c / 3d: 時系列パズル開錠・新聞号外・報奨金・羅針盤・水上バイク特別色・自宅テレビ）へそのまま接続可能。
+ * - 3c で最終幕（時系列紋章パズル・クロシオ船長の遺言・東京ベイ新聞号外＆速報・報奨金 ¥40,000 二重防止・『蒼海の羅針盤』永続能力・ゴールド仕様切替）を実装。
+ * - 後続フェーズ（3d: 自宅テレビ・リビング展示・竹芝＆街中への波及）では `stage === 'completed'` と `completedAtIso` をそのまま参照可能。
  */
 
 export type KuroshioStage =
@@ -12,7 +13,7 @@ export type KuroshioStage =
   | 'act2_binoculars'
   | 'act3_ready'
   | 'act4_buoys'
-  | 'final_vault' // 3bの到達点（次フェーズ3c/3dで最終幕パズルへ接続）
+  | 'final_vault'
   | 'completed';
 
 export type KuroshioFragmentId = 'arashi' | 'todai' | 'shiome' | 'chikai';
@@ -50,6 +51,7 @@ export interface KuroshioMysterySaveRecord {
   clearedBuoyIds: string[];
   compassUnlocked: boolean;
   watercraftGoldSkin: boolean;
+  rewardClaimed: boolean;
   completedAtIso?: string;
 }
 
@@ -161,7 +163,102 @@ export interface KuroshioPrologueContent {
   readonly cipherLines: readonly string[];
 }
 
+export interface KuroshioVaultPuzzleEvalResult {
+  readonly complete: boolean;
+  readonly solved: boolean;
+  readonly correctPositionCount: number;
+  readonly feedbackTitle: string;
+  readonly feedbackMessage: string;
+}
+
+export interface KuroshioFinaleCompletionOutcome {
+  readonly completedNow: boolean;
+  readonly rewardYen: number;
+  readonly nextState: KuroshioMysterySaveRecord;
+}
+
+export interface KuroshioSeaMasterPassives {
+  readonly boostRegenMultiplier: number;
+  readonly naburaCooldownMultiplier: number;
+  readonly naburaDurationMultiplier: number;
+  readonly fishingRareBonus: number;
+  readonly watercraftSpeedMultiplier: number;
+  readonly watercraftJumpMultiplier: number;
+}
+
 export const KUROSHIO_TOTAL_FRAGMENTS = 4;
+
+/** PHASE 6-ISLAND3c: 最終幕報酬・永続能力・ゴールド仕様定数 */
+export const KUROSHIO_COMPLETION_REWARD_YEN = 40000;
+export const KUROSHIO_COMPASS_BOOST_REGEN_MUL = 1.2;
+export const KUROSHIO_COMPASS_NABURA_COOLDOWN_MUL = 0.72;
+export const KUROSHIO_COMPASS_NABURA_DURATION_MUL = 1.15;
+export const KUROSHIO_COMPASS_FISHING_RARE_BONUS = 0.22;
+export const KUROSHIO_GOLD_WATERCRAFT_SPEED_MUL = 1.07;
+export const KUROSHIO_GOLD_WATERCRAFT_JUMP_MUL = 1.07;
+
+/**
+ * PHASE 6-ISLAND3c: 時系列推理・紋章パズル正解順（既存4断片本文から一意に導出）
+ * 1. arashi（嵐）: 150年前の嵐の夜、飢饉の村へ米と薬を運んだ救済船『黒潮号』の航海
+ * 2. shiome（潮目）: 同じ嵐の夜、村人を守るため自らおとりとなって入り江に船を沈め、3つの紅い海標をサメの縄張りに浮かべた
+ * 3. todai（灯台）: 黒潮号に救われた村の少年が成長し、初代灯台守となって最後の鍵のボトルを海へ託した
+ * 4. chikai（誓い）: 150年後の勇気ある者がサメの縄張りを越え、4つの紋章を灯して真実の扉を開ける誓い
+ */
+export const KUROSHIO_VAULT_PUZZLE_ANSWER: readonly [
+  KuroshioFragmentId,
+  KuroshioFragmentId,
+  KuroshioFragmentId,
+  KuroshioFragmentId,
+] = ['arashi', 'shiome', 'todai', 'chikai'];
+
+export const KUROSHIO_VAULT_PUZZLE_HINTS: readonly [string, string, string] = [
+  'みつけた じゅんばん ではなく、「150ねんまえ に じっさい に おきた じゅんばん」に ならべよう！ さいしょ は あらし の よる、さいご は みらい（いま）の ちかい だよ。',
+  '『嵐』と『潮目』は おなじ あらし の よる の できごと！ その あと、たすけられた しょうねん が おおきく なって『灯台』もり に なったよ。',
+  '1ばんめ『嵐（あらし）』→ 2ばんめ『潮目（しおめ）』→ 3ばんめ『灯台（とうだい）』→ 4ばんめ『誓い（ちかい）』の じゅんばん に セットしよう！',
+];
+
+/** クロシオ船長と初代灯台守からの最後の遺言 */
+export const KUROSHIO_CAPTAIN_WILL_CONTENT = {
+  badge: '👑 しん の ほうもつこ かいじょう！',
+  title: 'クロシオせんちょう の さいご の いごん',
+  subtitle: '150ねん の とき を こえて とどいた、ほんとう の しんじつ',
+  bodyLines: [
+    '「とびら を ひらいた ゆうき ある もの よ、よくぞ 4つ の もんしょう の じゅんばん を みぬいて くれた。」',
+    '「あらし の よる、われら『黒潮号』は むらびと の いのち を まもるため おとり と なり、ここ に ふね と きろく を のこした。」',
+    '「そして われら に すくわれた しょうねん が、この しま の しょだい とうだいもり と なって、150ねんご の きみ へ みち を つないで くれたのだ。」',
+    '「この『蒼海（そうかい）の 羅針盤（らしんばん）』と たから は、うみ と まち の みらい を ひらく きみ に たくす――」',
+  ],
+  signature: '―― 黒潮号 船長 クロシオ ＆ 初代灯台守 より',
+} as const;
+
+/** 『東京ベイ新聞・号外』紙面コンテンツ */
+export const KUROSHIO_NEWSPAPER_EXTRA_CONTENT = {
+  mastheadTitle: '東京ベイ新聞',
+  mastheadKana: 'とうきょうベイ しんぶん',
+  stampLabel: '号外',
+  headline: '世紀の大発見！ 150年の謎「黒潮号の秘宝」ついに解明！',
+  subheadline: '悪名高き海賊ではなく、嵐の東京湾を救った「命の運び屋」だった',
+  leadParagraph:
+    '【しおかぜじま発】明治のはじめ、大嵐の東京湾で姿を消した帆船「黒潮号（くろしおごう）」をめぐる150年来の謎が、このほど しおかぜじま で ついに解き明かされた。海賊と恐れられてきた乗組員たちは、実は飢饉に苦しむ村へ米と薬を届けた「命の救済船」だったという驚きの真実が明らかになり、島も街も大きな祝福ムードに包まれている。',
+  articleParagraphs: [
+    '発見者は、しおかぜじまに隠された4つの試練――①夜の森で青白く浮かび上がる石碑、②灯台の4倍双眼鏡でしか読めない沖合300°の真鍮プレート、③ナブラと夜の入り江に眠っていた封印ボトル、④ホオジロザメが守る沖合の3つの紅い海標――をすべて突破。',
+    'さらに海賊の入り江奥「黒潮の封印石碑」の前で、150年前の出来事を「嵐 → 潮目 → 灯台 → 誓い」の正しい歴史順へと推理・セットし、重厚な鉄扉の封印を見事開錠した。扉の奥からは黄金の宝箱とともに、真鍮と蒼色ガラスで輝く伝説の『蒼海の羅針盤』が姿を現した。',
+  ],
+  museumSpeaker: '東京湾歴史博物館・館長',
+  museumComment:
+    '「150年前の東京湾の歴史を書き換える世紀の発見です！ 発見者には報奨金 40,000円 と、伝説の『蒼海の羅針盤』の永久保管権を贈呈します！」',
+  rewards: [
+    { icon: '💰', label: '報奨金 ¥40,000', sub: 'はっけん ほうしょうきん' },
+    { icon: '🧭', label: '蒼海の羅針盤', sub: 'うみの たつじん パッシブ' },
+    { icon: '🚤', label: 'クロシオ・ゴールド', sub: 'とくべつ すいじょうバイク' },
+    { icon: '🎫', label: '船賃 永久無料', sub: 'たけしば⇄しま 英雄VIPパス' },
+    { icon: '🗺️', label: 'クイック移動解放', sub: 'ぜんたいマップ から すぐ いどう' },
+  ],
+} as const;
+
+/** 号外後のテレビ局風ニュース速報テロップ（約12秒） */
+export const KUROSHIO_NEWS_TICKER_TEXT =
+  '【速報】しおかぜじまで150年前の秘宝「黒潮号の真実」発見！ 東京湾歴史博物館が特別展示を発表 ―― 街のテレビや竹芝でも話題沸騰！';
 
 /** 第3幕：うみづり連動『黒潮号の封印ボトル』定数 */
 export const KUROSHIO_SEALED_BOTTLE_SPECIES_ID = 'kuroshio_sealed_bottle' as const;
@@ -534,35 +631,31 @@ const STAGE_GUIDES_MAP: Readonly<Record<KuroshioStage, KuroshioStageGuide>> = {
   },
   final_vault: {
     stage: 'final_vault',
-    actBadge: 'だい4まく クリア！',
+    actBadge: 'さいしゅうまく！',
     title: '4つ の もんしょう が すべて ともった！',
-    objective: 'かいぞく の いりえ おく の『ふういん せきひ』を しらべて みよう！（さいしゅうまく は PHASE 6-ISLAND3c で かいほう よてい！）',
-    cipherTitle: 'すべて の もんしょう が そろった！',
+    objective: 'かいぞく の いりえ おく の『ふういん せきひ』を しらべて、時系列パズル に いどもう！',
+    cipherTitle: 'さいご の とびら：4つ の できごと の じゅんばん',
     cipherLines: [
       '『嵐・灯台・潮目・誓い』――4つ の ひかり が ひとつ に つながった。',
-      'ついに『くろしおごう の しんじつ』の とびら が ひらく じゅんび が ととのった！',
+      '「150ねんまえ に ほんとう に おきた じゅんばん」へ ならべかえて、しん の ほうもつこ を ひらこう！',
     ],
-    hints: [
-      'だい1まく〜だい4まく は すべて かいどく かんりょう！ おめでとう！',
-      '「かいぞく の いりえ」の おく の ふういん せきひ で、4つ ぜんぶ ひかる もんしょう を みてみよう。',
-      'さいしゅう パズル と しん の たからばこ は、つぎ の アップデート（PHASE 6-ISLAND3c）で かいほう よてい だよ！',
-    ],
-    nextPhaseNote:
-      '4つの もんしょう が すべて ともった！ ついに『くろしおごう の しんじつ』の とびら が ひらく じゅんび が ととのった！（さいしゅうまく は PHASE 6-ISLAND3c で かいほう よてい！）',
+    hints: KUROSHIO_VAULT_PUZZLE_HINTS,
   },
   completed: {
     stage: 'completed',
     actBadge: 'かんけつ！',
     title: '消えた 黒潮号 と、しおかぜじま の 真実',
-    objective: 'すべての れきし の 真実 を ときあかしたよ！',
-    cipherTitle: 'かんけつ の きろく',
+    objective: 'すべての れきし の 真実 を ときあかしたよ！ 蒼海の羅針盤 の ちから を かつよう しよう！',
+    cipherTitle: 'かんけつ の きろく ＆ えいゆう の とくてん',
     cipherLines: [
-      '150ねんごし の いのり と ちかい は、たしかに きみ の て で まもられた。',
+      '💰 発見報奨金 ¥40,000 うけとりずみ！',
+      '🧭 ぜんたいマップ クイック移動解放・船賃永久無料（英雄VIPパス）',
+      '🚤 クロシオ・ゴールド（特別水上バイク）・うみづり＆ブースト恩恵UP！',
     ],
     hints: [
-      'てちょう から いつでも だんぺん と しょうげん を よみかえせるよ。',
-      'しま の 8しゅ たからさがし や うみづり、すいじょうバイク も たのしんでね！',
-      'しおかぜじま は きみ を いつでも まっているよ！',
+      'この てちょう や あんないじょ の きねんボード から いつでも「東京ベイ新聞・号外」を よみかえせるよ！',
+      'かいぞく の いりえ の ひらかれた ほうもつこ で「クロシオ船長 の 最後の遺言」を いつでも みられるよ。',
+      'しおかぜじま の 8しゅ たからさがし や うみづり、ゴールド すいじょうバイク も たのしんでね！',
     ],
   },
 };
@@ -575,6 +668,7 @@ export function createDefaultKuroshioMysterySave(): KuroshioMysterySaveRecord {
     clearedBuoyIds: [],
     compassUnlocked: false,
     watercraftGoldSkin: false,
+    rewardClaimed: false,
   };
 }
 
@@ -588,6 +682,7 @@ export function cloneKuroshioMysterySave(
     clearedBuoyIds: [...state.clearedBuoyIds],
     compassUnlocked: state.compassUnlocked,
     watercraftGoldSkin: state.watercraftGoldSkin,
+    rewardClaimed: state.rewardClaimed === true,
   };
   if (state.completedAtIso) {
     cloned.completedAtIso = state.completedAtIso;
@@ -667,6 +762,11 @@ export function sanitizeKuroshioMysterySave(
       ? obj.completedAtIso
       : undefined;
 
+  const rewardClaimed =
+    typeof obj.rewardClaimed === 'boolean'
+      ? obj.rewardClaimed
+      : stage === 'completed';
+
   const result: KuroshioMysterySaveRecord = {
     stage,
     discoveredClueIds,
@@ -674,6 +774,7 @@ export function sanitizeKuroshioMysterySave(
     clearedBuoyIds,
     compassUnlocked: obj.compassUnlocked === true,
     watercraftGoldSkin: obj.watercraftGoldSkin === true,
+    rewardClaimed,
   };
   if (completedAtIso !== undefined) {
     result.completedAtIso = completedAtIso;
@@ -1126,6 +1227,148 @@ export function evaluateKuroshioBuoyTouch(
   };
 }
 
+/**
+ * PHASE 6-ISLAND3c: 海賊の入り江奥・時系列推理 4スロット紋章パズル判定。
+ * - 不正解時は正しい場所にある個数（0〜4）だけを返却して親子で推理・再挑戦できる。
+ */
+export function evaluateKuroshioVaultPuzzle(
+  slots: readonly (KuroshioFragmentId | null)[],
+): KuroshioVaultPuzzleEvalResult {
+  if (slots.length !== KUROSHIO_TOTAL_FRAGMENTS) {
+    return {
+      complete: false,
+      solved: false,
+      correctPositionCount: 0,
+      feedbackTitle: '4つ の もんしょう を セットしよう',
+      feedbackMessage: 'すべての わく に もんしょう を いれてから、おしてみよう！',
+    };
+  }
+  const seen = new Set<string>();
+  for (let i = 0; i < KUROSHIO_TOTAL_FRAGMENTS; i += 1) {
+    const id = slots[i];
+    if (typeof id !== 'string' || !KUROSHIO_VALID_FRAGMENT_IDS.has(id) || seen.has(id)) {
+      return {
+        complete: false,
+        solved: false,
+        correctPositionCount: 0,
+        feedbackTitle: '4つ ぜんぶ の もんしょう を いれよう',
+        feedbackMessage: '『嵐・灯台・潮目・誓い』を 1つずつ セットしてね！',
+      };
+    }
+    seen.add(id);
+  }
+
+  let correctPositionCount = 0;
+  for (let i = 0; i < KUROSHIO_TOTAL_FRAGMENTS; i += 1) {
+    if (slots[i] === KUROSHIO_VAULT_PUZZLE_ANSWER[i]) {
+      correctPositionCount += 1;
+    }
+  }
+
+  if (correctPositionCount === KUROSHIO_TOTAL_FRAGMENTS) {
+    return {
+      complete: true,
+      solved: true,
+      correctPositionCount: KUROSHIO_TOTAL_FRAGMENTS,
+      feedbackTitle: '✨ 4つ の もんしょう が かがやきはじめた！',
+      feedbackMessage: '150ねんまえ の ただしい れきし の じゅんばん が かんせい した！',
+    };
+  }
+
+  return {
+    complete: true,
+    solved: false,
+    correctPositionCount,
+    feedbackTitle: 'なにか じゅんばん が ちがう ようだ…',
+    feedbackMessage:
+      correctPositionCount === 0
+        ? '4つのうち 0つ が ただしい ばしょ に あるよ。だんぺん の ぶんしょう を よみかえして もういちど！'
+        : `4つのうち ${correctPositionCount}つ は ただしい ばしょ に ある！`,
+  };
+}
+
+/**
+ * PHASE 6-ISLAND3c: 最終幕クリア確定＆報奨金 ¥40,000 二重付与防止ガード。
+ */
+export function completeKuroshioFinale(
+  state: KuroshioMysterySaveRecord,
+  nowIso?: string,
+): KuroshioFinaleCompletionOutcome {
+  const safe = sanitizeKuroshioMysterySave(state);
+  const allFragments: KuroshioFragmentId[] = ['arashi', 'todai', 'shiome', 'chikai'];
+  for (let i = 0; i < allFragments.length; i += 1) {
+    if (!safe.foundFragments.includes(allFragments[i])) {
+      safe.foundFragments.push(allFragments[i]);
+    }
+  }
+
+  if (safe.rewardClaimed) {
+    safe.stage = 'completed';
+    safe.compassUnlocked = true;
+    if (!safe.completedAtIso && nowIso) {
+      safe.completedAtIso = nowIso;
+    }
+    return {
+      completedNow: false,
+      rewardYen: 0,
+      nextState: safe,
+    };
+  }
+
+  safe.stage = 'completed';
+  safe.rewardClaimed = true;
+  safe.compassUnlocked = true;
+  safe.watercraftGoldSkin = true;
+  safe.completedAtIso = nowIso ?? new Date().toISOString();
+  return {
+    completedNow: true,
+    rewardYen: KUROSHIO_COMPLETION_REWARD_YEN,
+    nextState: safe,
+  };
+}
+
+/** PHASE 6-ISLAND3c: 水上バイク特別カラー『クロシオ・ゴールド仕様』のON/OFF切替 */
+export function toggleKuroshioWatercraftGoldSkin(
+  state: KuroshioMysterySaveRecord,
+  enabled?: boolean,
+): { changed: boolean; nextState: KuroshioMysterySaveRecord } {
+  const safe = sanitizeKuroshioMysterySave(state);
+  if (safe.stage !== 'completed' && !safe.compassUnlocked) {
+    return { changed: false, nextState: safe };
+  }
+  const nextValue =
+    typeof enabled === 'boolean' ? enabled : !safe.watercraftGoldSkin;
+  if (safe.watercraftGoldSkin === nextValue) {
+    return { changed: false, nextState: safe };
+  }
+  safe.watercraftGoldSkin = nextValue;
+  return { changed: true, nextState: safe };
+}
+
+/** PHASE 6-ISLAND3c: 『蒼海の羅針盤』解放時は竹芝⇄しおかぜじま船賃を永久 ¥0（英雄VIPパス）にする */
+export function getKuroshioIslandFerryFareYen(
+  compassUnlocked: boolean,
+  baseFareYen: number,
+): number {
+  return compassUnlocked ? 0 : Math.max(0, Math.floor(baseFareYen));
+}
+
+/** PHASE 6-ISLAND3c: 『蒼海の羅針盤』＆『クロシオ・ゴールド仕様』の性能恩恵倍率 */
+export function getKuroshioSeaMasterPassives(
+  compassUnlocked: boolean,
+  watercraftGoldSkin: boolean,
+): KuroshioSeaMasterPassives {
+  const goldActive = compassUnlocked && watercraftGoldSkin;
+  return {
+    boostRegenMultiplier: compassUnlocked ? KUROSHIO_COMPASS_BOOST_REGEN_MUL : 1.0,
+    naburaCooldownMultiplier: compassUnlocked ? KUROSHIO_COMPASS_NABURA_COOLDOWN_MUL : 1.0,
+    naburaDurationMultiplier: compassUnlocked ? KUROSHIO_COMPASS_NABURA_DURATION_MUL : 1.0,
+    fishingRareBonus: compassUnlocked ? KUROSHIO_COMPASS_FISHING_RARE_BONUS : 0.0,
+    watercraftSpeedMultiplier: goldActive ? KUROSHIO_GOLD_WATERCRAFT_SPEED_MUL : 1.0,
+    watercraftJumpMultiplier: goldActive ? KUROSHIO_GOLD_WATERCRAFT_JUMP_MUL : 1.0,
+  };
+}
+
 /** 海賊の入り江・奥『黒潮の封印石碑』を調べたときの現在状況メッセージ */
 export function getKuroshioVaultInspectionMessage(
   state: KuroshioMysterySaveRecord,
@@ -1134,6 +1377,18 @@ export function getKuroshioVaultInspectionMessage(
   const foundCount = safe.foundFragments.length;
   const totalCount = KUROSHIO_TOTAL_FRAGMENTS;
 
+  if (safe.stage === 'completed') {
+    return {
+      foundCount: totalCount,
+      totalCount,
+      title: 'ひらかれた 黒潮 の ほうもつこ',
+      subtitle: '黄金のたからばこ と『蒼海の羅針盤』が しずかに かがやいている',
+      bodyLines: [
+        '150ねんまえ の ふういん は とけ、とびら は ひらかれている。',
+        'クロシオせんちょう と しょだい とうだいもり の さいご の いごん と、東京ベイ新聞・号外 を いつでも よみかえせるよ！',
+      ],
+    };
+  }
   if (foundCount === 0) {
     return {
       foundCount,
@@ -1190,7 +1445,8 @@ export function getKuroshioVaultInspectionMessage(
     title: '黒潮 の ふういん せきひ（4 / 4）',
     subtitle: 'すべて の もんしょう が おうごん と あおいろ に かがやいている！',
     bodyLines: [
-      '4つの もんしょう が すべて ともった！ ついに『くろしおごう の しんじつ』の とびら が ひらく じゅんび が ととのった！（さいしゅうまく は つぎの アップデート PHASE 6-ISLAND3c で かいほう よてい！）',
+      '4つの もんしょう が すべて ともった！',
+      '「150ねんまえ に おきた できごと の じゅんばん」へ もんしょう を ならべかえて、しん の ほうもつこ を ひらこう！',
     ],
   };
 }
@@ -1213,8 +1469,16 @@ export function findNearbyKuroshioInteractable(
   if (dStand <= KUROSHIO_STAND_SPEC.interactRange && dStand < bestDist) {
     bestDist = dStand;
     bestKind = 'prologue_stand';
-    bestLabel = '150ねんまえ の きろく';
-    bestVerb = stage === 'not_started' ? 'きろく を よむ' : 'きろく を みなおす';
+    bestLabel =
+      stage === 'completed'
+        ? '黒潮号 はっけん きねんボード'
+        : '150ねんまえ の きろく';
+    bestVerb =
+      stage === 'completed'
+        ? 'ごうがい を よむ'
+        : stage === 'not_started'
+          ? 'きろく を よむ'
+          : 'きろく を みなおす';
   }
 
   const dStone = Math.hypot(
@@ -1235,8 +1499,16 @@ export function findNearbyKuroshioInteractable(
   if (dVault <= KUROSHIO_VAULT_SPEC.interactRange && dVault < bestDist) {
     bestDist = dVault;
     bestKind = 'cove_vault';
-    bestLabel = 'くろしお の ふういん せきひ';
-    bestVerb = 'ふういん を しらべる';
+    bestLabel =
+      stage === 'completed'
+        ? 'ひらかれた 黒潮のほうもつこ'
+        : 'くろしお の ふういん せきひ';
+    bestVerb =
+      stage === 'completed'
+        ? 'いごん・きろく を みる'
+        : stage === 'final_vault'
+          ? 'ふういん を とく（パズル）'
+          : 'ふういん を しらべる';
   }
 
   return {

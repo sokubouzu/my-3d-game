@@ -43,7 +43,9 @@ import { IslandTreasureBookModal } from './ui/IslandTreasureBookModal';
 import { IslandWatercraftHud } from './ui/IslandWatercraftHud';
 import { IslandWatercraftModal } from './ui/IslandWatercraftModal';
 import { KuroshioEventModal } from './ui/KuroshioEventModal';
+import { KuroshioNewspaperModal } from './ui/KuroshioNewspaperModal';
 import { KuroshioNotebookModal } from './ui/KuroshioNotebookModal';
+import { KuroshioVaultPuzzleModal } from './ui/KuroshioVaultPuzzleModal';
 import { KonbiniShopModal } from './ui/KonbiniShopModal';
 import type {
   PaymentPracticeCompletionPayload,
@@ -72,6 +74,7 @@ import {
   computeDistanceMeters,
   formatDistanceMeters,
   hasArrivedAtDestinationPin,
+  type MapAreaId,
   type MapDestinationPin,
 } from './world/mapPoiRegistry';
 import { TIME_OF_DAY_LABELS, type TimeOfDayMode } from './world/timeOfDay';
@@ -170,9 +173,17 @@ const INITIAL_ISLAND_PLAY_STATUS: IslandPlayStatusSnapshot = {
     discoveredClueIds: [],
     foundFragments: [],
     clearedBuoyIds: [],
+    compassUnlocked: false,
+    watercraftGoldSkin: false,
+    completedAtIso: null,
     act4BuoysActive: false,
     nearestBuoyDistMeters: null,
     notebookOpen: false,
+    puzzleOpen: false,
+    unlockCinematicActive: false,
+    newspaperOpen: false,
+    newspaperAnimateSpin: false,
+    newsTickerText: null,
     eventModal: null,
     nearbyKind: 'none',
     nearbyLabel: '',
@@ -859,6 +870,37 @@ export function App() {
   const handleInteractKuroshio = useCallback(() => {
     engineRef.current?.interactNearbyKuroshioObject();
   }, []);
+  const handleCloseKuroshioVaultPuzzle = useCallback(() => {
+    engineRef.current?.closeKuroshioVaultPuzzle();
+  }, []);
+  const handlePlayKuroshioPuzzleSe = useCallback(
+    (kind: 'tap' | 'wrong' | 'solve') => {
+      engineRef.current?.playKuroshioPuzzleSe(kind);
+    },
+    [],
+  );
+  const handleCompleteKuroshioVaultPuzzle = useCallback(() => {
+    engineRef.current?.completeKuroshioVaultPuzzle();
+  }, []);
+  const handleOpenKuroshioNewspaper = useCallback(() => {
+    engineRef.current?.openKuroshioNewspaper(false);
+  }, []);
+  const handleOpenKuroshioNewspaperFromDiscovery = useCallback(() => {
+    engineRef.current?.openKuroshioNewspaper(true);
+  }, []);
+  const handleCloseKuroshioNewspaper = useCallback(() => {
+    engineRef.current?.closeKuroshioNewspaper();
+  }, []);
+  const handleOpenKuroshioCaptainWill = useCallback(() => {
+    engineRef.current?.openKuroshioCaptainWill();
+  }, []);
+  const handleToggleKuroshioGoldSkin = useCallback(() => {
+    engineRef.current?.toggleKuroshioWatercraftGoldSkin();
+  }, []);
+  const handleCompassFastTravel = useCallback((area: MapAreaId) => {
+    setFullMapOpen(false);
+    engineRef.current?.compassFastTravelToArea(area);
+  }, []);
   const handleOpenIslandWatercraftMenu = useCallback(() => {
     engineRef.current?.openIslandWatercraftMenu();
   }, []);
@@ -960,6 +1002,10 @@ export function App() {
   const islandBookOpen = status.islandPlay.bookOpen;
   const islandDiscoveryCardOpen = status.islandPlay.discoveryCard !== null;
   const kuroshioNotebookOpen = status.islandPlay.kuroshio.notebookOpen;
+  const kuroshioPuzzleOpen = status.islandPlay.kuroshio.puzzleOpen;
+  const kuroshioUnlockCinematicActive =
+    status.islandPlay.kuroshio.unlockCinematicActive;
+  const kuroshioNewspaperOpen = status.islandPlay.kuroshio.newspaperOpen;
   const kuroshioEventModalOpen = status.islandPlay.kuroshio.eventModal !== null;
   const islandWatercraftMenuOpen = status.islandPlay.watercraft.menuOpen;
   const islandWatercraftResultOpen = status.islandPlay.watercraft.result !== null;
@@ -971,7 +1017,8 @@ export function App() {
   const isTitleScreen = status.appScreenMode === 'title';
   const isPausedScreen = status.appScreenMode === 'paused';
   const isPlayingScreen = status.appScreenMode === 'playing';
-  const showGameplayHud = isPlayingScreen && !isCinematicActive;
+  const showGameplayHud =
+    isPlayingScreen && !isCinematicActive && !kuroshioUnlockCinematicActive;
   const showNormalHud =
     showGameplayHud &&
     !isTrainCabinView &&
@@ -988,6 +1035,9 @@ export function App() {
     !islandBookOpen &&
     !islandDiscoveryCardOpen &&
     !kuroshioNotebookOpen &&
+    !kuroshioPuzzleOpen &&
+    !kuroshioUnlockCinematicActive &&
+    !kuroshioNewspaperOpen &&
     !kuroshioEventModalOpen &&
     !islandWatercraftMenuOpen &&
     !islandWatercraftResultOpen &&
@@ -1088,7 +1138,14 @@ export function App() {
 
   // 5-UI1 / 5-NPC3a / 5-ATM1 / 5-KONBINI2 / 6-TRAIN1a / 6-BAYSIDE2 / 6-MAP1: プレイ中の Esc キーで各種モーダルを優先閉鎖、なければポーズメニューを開く
   useEffect(() => {
-    if (!isPlayingScreen || isCinematicActive || isTrainInTransit) return;
+    if (
+      !isPlayingScreen ||
+      isCinematicActive ||
+      isTrainInTransit ||
+      kuroshioUnlockCinematicActive
+    ) {
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'Escape' || e.repeat) return;
       e.preventDefault();
@@ -1102,6 +1159,14 @@ export function App() {
       }
       if (islandFishingActive) {
         engineRef.current?.exitIslandFishing();
+        return;
+      }
+      if (kuroshioNewspaperOpen) {
+        engineRef.current?.closeKuroshioNewspaper();
+        return;
+      }
+      if (kuroshioPuzzleOpen) {
+        engineRef.current?.closeKuroshioVaultPuzzle();
         return;
       }
       if (kuroshioEventModalOpen) {
@@ -1162,9 +1227,12 @@ export function App() {
     isPlayingScreen,
     isCinematicActive,
     isTrainInTransit,
+    kuroshioUnlockCinematicActive,
     islandBinocularsActive,
     islandFishingModalOpen,
     islandFishingActive,
+    kuroshioNewspaperOpen,
+    kuroshioPuzzleOpen,
     kuroshioEventModalOpen,
     kuroshioNotebookOpen,
     islandDiscoveryCardOpen,
@@ -1455,23 +1523,45 @@ export function App() {
           </button>
           <button
             type="button"
-            className="island-book-btn is-kuroshio-notebook"
+            className={`island-book-btn is-kuroshio-notebook${
+              status.islandPlay.kuroshio.stage === 'completed'
+                ? ' is-completed'
+                : ''
+            }`}
             onClick={handleOpenKuroshioNotebook}
             aria-label={`かいぞく てちょう ${status.islandPlay.kuroshio.foundFragments.length} / 4`}
           >
-            <span aria-hidden="true">📜</span>
+            <span aria-hidden="true">
+              {status.islandPlay.kuroshio.stage === 'completed' ? '👑' : '📜'}
+            </span>
             <span>
               かいぞく てちょう{' '}
               {status.islandPlay.kuroshio.stage === 'not_started'
                 ? 'じょしょう'
-                : `${status.islandPlay.kuroshio.foundFragments.length}/4`}
+                : status.islandPlay.kuroshio.stage === 'completed'
+                  ? '4/4'
+                  : `${status.islandPlay.kuroshio.foundFragments.length}/4`}
             </span>
           </button>
         </div>
       )}
-      {/* 6-ISLAND3a: 黒潮号ミステリー 手がかり記録・進行トースト */}
-      {status.trainTransit.activeArea === 'island' &&
-        status.islandPlay.kuroshio.toastMessage && (
+      {/* PHASE 6-ISLAND3c: テレビ局風ニュース速報テロップ（号外終了後・約12秒間・操作非干渉） */}
+      {showGameplayHud && status.islandPlay.kuroshio.newsTickerText && (
+        <div
+          className="kuroshio-news-ticker"
+          role="status"
+          aria-live="polite"
+        >
+          <span className="kuroshio-news-ticker-badge">速報</span>
+          <div className="kuroshio-news-ticker-viewport">
+            <span className="kuroshio-news-ticker-track">
+              {status.islandPlay.kuroshio.newsTickerText}
+            </span>
+          </div>
+        </div>
+      )}
+      {/* 6-ISLAND3a / 3c: 黒潮号ミステリー 手がかり記録・進行・蒼海の羅針盤トースト */}
+      {status.islandPlay.kuroshio.toastMessage && (
         <div
           className={`street-life-toast is-tone-info${
             status.islandPlay.watercraft.riding
@@ -2706,6 +2796,7 @@ export function App() {
           cruise={status.baysideCruise}
           walletBalance={status.wallet.balance}
           paymentPracticeMode={status.settings.paymentPracticeMode}
+          heroVipFerryPass={status.islandPlay.kuroshio.compassUnlocked}
           onTogglePaymentPracticeMode={handleTogglePaymentPracticeMode}
           onSelectCourse={handleSelectCruiseCourse}
           onPurchaseDirect={handlePurchaseCruiseTicketDirect}
@@ -3072,6 +3163,8 @@ export function App() {
           open={fullMapOpen}
           currentArea={status.trainTransit.activeArea}
           destinationPin={destinationPin}
+          compassUnlocked={status.islandPlay.kuroshio.compassUnlocked}
+          onCompassFastTravel={handleCompassFastTravel}
           getSnapshot={handleGetMinimapSnapshot}
           onSetDestinationPin={handleSetDestinationPin}
           onClearDestinationPin={handleClearDestinationPin}
@@ -3152,20 +3245,41 @@ export function App() {
           onClose={handleCloseIslandBook}
         />
       )}
-      {/* PHASE 6-ISLAND3a: 大型歴史ミステリー『くろしお の ぼうけん てちょう』＆演出モーダル */}
+      {/* PHASE 6-ISLAND3a / 3c: 大型歴史ミステリー『くろしお の ぼうけん てちょう』＆最終パズル＆号外＆演出モーダル */}
       {showNormalHud && (
         <KuroshioNotebookModal
           open={status.islandPlay.kuroshio.notebookOpen}
           stage={status.islandPlay.kuroshio.stage}
           discoveredClueIds={status.islandPlay.kuroshio.discoveredClueIds}
           foundFragments={status.islandPlay.kuroshio.foundFragments}
+          completedAtIso={status.islandPlay.kuroshio.completedAtIso}
+          compassUnlocked={status.islandPlay.kuroshio.compassUnlocked}
+          onOpenNewspaper={handleOpenKuroshioNewspaper}
+          onOpenCaptainWill={handleOpenKuroshioCaptainWill}
           onClose={handleCloseKuroshioNotebook}
+        />
+      )}
+      {showNormalHud && (
+        <KuroshioVaultPuzzleModal
+          open={status.islandPlay.kuroshio.puzzleOpen}
+          onPlaySe={handlePlayKuroshioPuzzleSe}
+          onSolved={handleCompleteKuroshioVaultPuzzle}
+          onClose={handleCloseKuroshioVaultPuzzle}
         />
       )}
       {showNormalHud && (
         <KuroshioEventModal
           event={status.islandPlay.kuroshio.eventModal}
           onDismiss={handleDismissKuroshioEventModal}
+          onOpenNewspaper={handleOpenKuroshioNewspaperFromDiscovery}
+        />
+      )}
+      {showNormalHud && (
+        <KuroshioNewspaperModal
+          open={status.islandPlay.kuroshio.newspaperOpen}
+          animateSpin={status.islandPlay.kuroshio.newspaperAnimateSpin}
+          completedAtIso={status.islandPlay.kuroshio.completedAtIso}
+          onClose={handleCloseKuroshioNewspaper}
         />
       )}
       {/* PHASE 6-ISLAND1b / 6-ISLAND3a: しおかぜ灯台「観光用そうがんきょう」オーバーレイ */}
@@ -3224,6 +3338,9 @@ export function App() {
           sharkGameOver={status.islandPlay.watercraft.sharkGameOver}
           records={status.islandPlay.watercraft.records}
           isRiding={status.islandPlay.watercraft.riding}
+          goldSkinUnlocked={status.islandPlay.kuroshio.compassUnlocked}
+          goldSkinEnabled={status.islandPlay.kuroshio.watercraftGoldSkin}
+          onToggleGoldSkin={handleToggleKuroshioGoldSkin}
           onSelectMode={handleStartIslandWatercraftMode}
           onCloseMenu={handleCloseIslandWatercraftMenu}
           onOpenMenuFromResult={handleOpenIslandWatercraftMenu}
@@ -3263,7 +3380,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-ISLAND3b
+        BUILD: PHASE 6-ISLAND3c
       </div>
     </div>
   );
