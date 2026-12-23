@@ -315,6 +315,7 @@ export interface FishingStepContext {
   nabura: NaburaState;
   luckBuffActive: boolean;
   kuroshioAct3Ready?: boolean;
+  compassRareBonus?: number;
   getOceanWaveOffset: (x: number, z: number) => number;
 }
 
@@ -1527,14 +1528,19 @@ export function rollFishingCatch(
     weather: FishingWeather;
     naburaDirectHit: boolean;
     luckBuffActive: boolean;
+    compassRareBonus?: number;
   },
   rng: () => number = Math.random,
 ): FishingCatchResult {
   const rod = findFishingRodDef(params.rodId);
   const bait = findFishingBaitDef(params.baitId);
   const isRainy = params.weather === 'rain' || params.weather === 'drizzle';
+  const compassBonus = Math.max(0, params.compassRareBonus ?? 0);
   const bigBonus =
-    rod.bigFishBonus + bait.bigFishBonus + (params.luckBuffActive ? 0.45 : 0);
+    rod.bigFishBonus +
+    bait.bigFishBonus +
+    (params.luckBuffActive ? 0.45 : 0) +
+    compassBonus;
 
   const candidates: Array<{ sp: CatchableSpeciesDef; weight: number }> = [];
   let totalWeight = 0;
@@ -1603,9 +1609,10 @@ export function rollFishingCatch(
   // 個体サイズ（標準寄り＋大物ボーナスで大きい方に少しシフト）
   const rAvg = (rng() + rng()) * 0.5;
   const luckShift = Math.min(
-    0.22,
+    0.26,
     (params.naburaDirectHit ? 0.1 : 0) +
       (params.luckBuffActive ? 0.08 : 0) +
+      compassBonus * 0.14 +
       rod.bigFishBonus * 0.12,
   );
   const tSize = Math.max(0, Math.min(1, rAvg + luckShift - 0.05));
@@ -2046,6 +2053,10 @@ export function stepNaburaState(
   nabura: NaburaState,
   dt: number,
   rng: () => number = Math.random,
+  options?: {
+    readonly cooldownMultiplier?: number;
+    readonly activeDurationMultiplier?: number;
+  },
 ): void {
   const safeDt = Math.max(0, Math.min(0.1, dt));
   nabura.phaseSec += safeDt;
@@ -2054,7 +2065,8 @@ export function stepNaburaState(
 
   if (nabura.active) {
     nabura.active = false;
-    nabura.timerSec = NABURA_COOLDOWN_DURATION_SEC;
+    const cooldownMul = Math.max(0.35, options?.cooldownMultiplier ?? 1.0);
+    nabura.timerSec = NABURA_COOLDOWN_DURATION_SEC * cooldownMul;
     return;
   }
 
@@ -2064,9 +2076,10 @@ export function stepNaburaState(
   const lateral = (rng() * 2 - 1) * spot.naburaSpreadLateralM;
   const dist = spot.naburaDistM + (rng() * 2 - 1) * 3.0;
   const pt = computeNaburaWorldPoint(spot, dist, lateral);
+  const durationMul = Math.max(0.5, options?.activeDurationMultiplier ?? 1.0);
   nabura.active = true;
   nabura.spotId = spot.id;
-  nabura.timerSec = NABURA_ACTIVE_DURATION_SEC;
+  nabura.timerSec = NABURA_ACTIVE_DURATION_SEC * durationMul;
   nabura.lateralOffsetM = lateral;
   nabura.distM = dist;
   nabura.worldX = pt.x;
@@ -2330,6 +2343,7 @@ export function stepFishingSession(
             weather: ctx.weather,
             naburaDirectHit: hitNabura,
             luckBuffActive: ctx.luckBuffActive,
+            compassRareBonus: ctx.compassRareBonus,
           },
           rng,
         );

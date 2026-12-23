@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getGltfLoader } from '../engine/loaders';
 import {
   KUROSHIO_FOREST_STONE_SPEC,
   KUROSHIO_FRAGMENT_CATALOG,
@@ -251,16 +252,11 @@ function createVaultIronDoorTexture(aniso: number): THREE.CanvasTexture {
   if (ctx) {
     ctx.fillStyle = '#2b323b';
     ctx.fillRect(0, 0, size, size);
-    // 縦の錆＆金属スジ
     for (let x = 0; x < size; x += 6) {
       const shade = 36 + ((x * 13) % 18);
       ctx.fillStyle = `rgb(${shade}, ${shade + 6}, ${shade + 14})`;
       ctx.fillRect(x, 0, 6, size);
     }
-    // 観音開き中央継ぎ目
-    ctx.fillStyle = '#0f1419';
-    ctx.fillRect(size / 2 - 6, 0, 12, size);
-    // 鉄の帯バンド
     const bandYs = [62, 240, 424];
     for (let i = 0; i < bandYs.length; i += 1) {
       const by = bandYs[i];
@@ -269,28 +265,234 @@ function createVaultIronDoorTexture(aniso: number): THREE.CanvasTexture {
       ctx.strokeStyle = '#5c4b32';
       ctx.lineWidth = 3;
       ctx.strokeRect(0, by, size, 32);
-      for (let rx = 28; rx < size; rx += 56) {
-        if (Math.abs(rx - size / 2) < 18) continue;
-        ctx.fillStyle = '#7e6642';
+      for (let rx = 32; rx < size; rx += 64) {
+        ctx.fillStyle = '#9a7a48';
         ctx.beginPath();
         ctx.arc(rx, by + 16, 7, 0, Math.PI * 2);
         ctx.fill();
       }
     }
-    // 真鍮ドアリング左右
-    for (const dx of [size / 2 - 44, size / 2 + 44]) {
-      ctx.strokeStyle = '#b48a3e';
-      ctx.lineWidth = 8;
-      ctx.beginPath();
-      ctx.arc(dx, 256, 20, 0, Math.PI * 2);
-      ctx.stroke();
-    }
+    ctx.strokeStyle = '#b48a3e';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(size * 0.5, 256, 26, 0, Math.PI * 2);
+    ctx.stroke();
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = aniso;
   tex.needsUpdate = true;
   return tex;
+}
+
+/** PHASE 6-ISLAND3c: クリア後の記念ボード『祝！黒潮号の秘宝 発見記念＆号外掲示』（512x512） */
+function createCelebrationBoardTexture(aniso: number): THREE.CanvasTexture {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#0f294a';
+    ctx.fillRect(0, 0, size, size);
+    const bg = ctx.createLinearGradient(0, 18, 0, size - 18);
+    bg.addColorStop(0, '#fffbeb');
+    bg.addColorStop(0.55, '#fef3c7');
+    bg.addColorStop(1, '#fde68a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(18, 18, size - 36, size - 36);
+
+    ctx.strokeStyle = '#d97706';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(24, 24, size - 48, size - 48);
+
+    // 上部祝賀リボン
+    ctx.fillStyle = '#0c4a6e';
+    ctx.fillRect(36, 36, size - 72, 74);
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(42, 42, size - 84, 62);
+    ctx.fillStyle = '#fde68a';
+    ctx.font = `900 25px ${FONT_STACK}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('🎉 祝！黒潮号の秘宝 発見！', size / 2, 81);
+
+    // ミニ新聞・号外カード
+    ctx.fillStyle = '#f8f5ec';
+    ctx.fillRect(46, 128, 258, 278);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(46, 128, 258, 278);
+    ctx.fillStyle = '#1e293b';
+    ctx.font = `900 20px ${FONT_STACK}`;
+    ctx.fillText('東京ベイ新聞', 152, 160);
+    // 赤丸号外スタンプ
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(266, 154, 22, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#dc2626';
+    ctx.font = `900 13px ${FONT_STACK}`;
+    ctx.fillText('号外', 266, 159);
+    ctx.fillStyle = '#111827';
+    ctx.font = `900 21px ${FONT_STACK}`;
+    ctx.fillText('150年の謎', 175, 210);
+    ctx.fillText('ついに解明！', 175, 240);
+    ctx.fillStyle = '#475569';
+    ctx.font = `700 14px ${FONT_STACK}`;
+    ctx.fillText('あらし の よる むら を すくった', 175, 286);
+    ctx.fillText('「いのち の はこびや」だった！', 175, 312);
+    ctx.fillStyle = '#b45309';
+    ctx.font = `800 16px ${FONT_STACK}`;
+    ctx.fillText('報奨金 ¥40,000 贈呈', 175, 362);
+
+    // 右：蒼海の羅針盤エンブレム
+    ctx.fillStyle = '#0c4a6e';
+    ctx.beginPath();
+    ctx.arc(392, 266, 76, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 8;
+    ctx.stroke();
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(392, 266, 56, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.moveTo(392, 214);
+    ctx.lineTo(405, 266);
+    ctx.lineTo(392, 318);
+    ctx.lineTo(379, 266);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#0f294a';
+    ctx.font = `800 15px ${FONT_STACK}`;
+    ctx.fillText('蒼海の羅針盤', 392, 372);
+
+    // 下部案内
+    ctx.fillStyle = '#b45309';
+    ctx.fillRect(42, 424, size - 84, 44);
+    ctx.fillStyle = '#fffbeb';
+    ctx.font = `900 19px ${FONT_STACK}`;
+    ctx.fillText('しらべて「しんぶん ごうがい」を よもう！', size / 2, 453);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = aniso;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** PHASE 6-ISLAND3c: 記念ボード用・金＆蒼ストライプ装飾リボンテクスチャ（128x64） */
+function createFestivalRibbonTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const colors = ['#f59e0b', '#0284c7', '#fef08a', '#0ea5e9'];
+    for (let x = 0; x < 128; x += 16) {
+      ctx.fillStyle = colors[(x / 16) % colors.length];
+      ctx.fillRect(x, 0, 16, 64);
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.28)';
+    ctx.fillRect(0, 10, 128, 10);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** PHASE 6-ISLAND3c: 『蒼海の羅針盤』文字盤テクスチャ（256x256 diffuse + emissive） */
+function createCompassDialTextures(
+  aniso: number,
+): { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture } {
+  const size = 256;
+  const cM = document.createElement('canvas');
+  cM.width = size;
+  cM.height = size;
+  const ctxM = cM.getContext('2d');
+
+  const cE = document.createElement('canvas');
+  cE.width = size;
+  cE.height = size;
+  const ctxE = cE.getContext('2d');
+
+  const drawRose = (ctx: CanvasRenderingContext2D, isEmissive: boolean) => {
+    ctx.fillStyle = isEmissive ? '#000000' : '#082f49';
+    ctx.fillRect(0, 0, size, size);
+    const g = ctx.createRadialGradient(128, 128, 10, 128, 128, 118);
+    if (isEmissive) {
+      g.addColorStop(0.0, '#7dd3fc');
+      g.addColorStop(0.55, '#0369a1');
+      g.addColorStop(1.0, '#000000');
+    } else {
+      g.addColorStop(0.0, '#0ea5e9');
+      g.addColorStop(0.6, '#0369a1');
+      g.addColorStop(1.0, '#082f49');
+    }
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(128, 128, 114, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(128, 128, 106, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 8方位コンパスローズ
+    for (let i = 0; i < 8; i += 1) {
+      const ang = (i / 8) * Math.PI * 2;
+      const len = i % 2 === 0 ? 88 : 58;
+      ctx.save();
+      ctx.translate(128, 128);
+      ctx.rotate(ang);
+      ctx.fillStyle = i === 0 ? '#fde047' : i % 2 === 0 ? '#fef3c7' : '#bae6fd';
+      ctx.beginPath();
+      ctx.moveTo(0, -len);
+      ctx.lineTo(10, 0);
+      ctx.lineTo(-10, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#fef08a';
+    ctx.font = `900 22px ${FONT_STACK}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('N', 128, 30);
+  };
+
+  if (ctxM) drawRose(ctxM, false);
+  if (ctxE) drawRose(ctxE, true);
+
+  const map = new THREE.CanvasTexture(cM);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = aniso;
+  map.needsUpdate = true;
+  const emissiveMap = new THREE.CanvasTexture(cE);
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  emissiveMap.anisotropy = aniso;
+  emissiveMap.needsUpdate = true;
+  return { map, emissiveMap };
+}
+
+function resolvePublicAssetUrl(relativePath: string): string {
+  const base =
+    typeof import.meta !== 'undefined' &&
+    import.meta.env &&
+    typeof import.meta.env.BASE_URL === 'string' &&
+    import.meta.env.BASE_URL.length > 0
+      ? import.meta.env.BASE_URL
+      : './';
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  return `${normalizedBase}${relativePath.replace(/^\/+/, '')}`;
 }
 
 /** 封印石碑：4つの紋章レリーフ個別テクスチャ（256x256 diffuse + emissive） */
@@ -841,6 +1043,7 @@ export function buildIslandKuroshioVisuals(
   // 背面・枠・屋根
   addMesh(standGroup, trackGeo(new THREE.BoxGeometry(1.26, 1.24, 0.1)), woodMat, 0, 1.38, -0.02);
   const boardTex = trackTex(createPrologueBoardTexture(maxAnisotropy));
+  const celebrationBoardTex = trackTex(createCelebrationBoardTexture(maxAnisotropy));
   const boardMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: boardTex,
@@ -860,6 +1063,28 @@ export function buildIslandKuroshioVisuals(
   addMesh(standGroup, trackGeo(new THREE.CylinderGeometry(0.09, 0.09, 0.04, 8)), brassMat, 0, 2.12, 0.34);
   addMesh(standGroup, trackGeo(new THREE.BoxGeometry(0.12, 0.08, 0.08)), brassMat, -0.58, 1.98, 0.06);
   addMesh(standGroup, trackGeo(new THREE.BoxGeometry(0.12, 0.08, 0.08)), brassMat, 0.58, 1.98, 0.06);
+
+  // PHASE 6-ISLAND3c: クリア後の記念ボード祝賀リボン装飾（通常時非表示・0 DC）
+  const festivalRibbonTex = trackTex(createFestivalRibbonTexture());
+  const festivalRibbonMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: festivalRibbonTex,
+      normalMap: sharedPbr?.archConcreteNormalMap ?? null,
+      normalScale: new THREE.Vector2(0.12, 0.12),
+      roughness: 0.42,
+      metalness: 0.18,
+      emissive: new THREE.Color(0x92400e),
+      emissiveIntensity: 0.18,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const standCelebrationGroup = new THREE.Group();
+  standCelebrationGroup.name = 'KuroshioStandCelebrationDecor';
+  standCelebrationGroup.visible = false;
+  addMesh(standCelebrationGroup, trackGeo(new THREE.BoxGeometry(1.72, 0.12, 0.1)), festivalRibbonMat, 0, 2.05, 0.42);
+  addMesh(standCelebrationGroup, trackGeo(new THREE.BoxGeometry(0.12, 0.46, 0.06)), festivalRibbonMat, -0.76, 1.82, 0.42, 0, 0, 0.08);
+  addMesh(standCelebrationGroup, trackGeo(new THREE.BoxGeometry(0.12, 0.46, 0.06)), festivalRibbonMat, 0.76, 1.82, 0.42, 0, 0, -0.08);
+  standGroup.add(standCelebrationGroup);
 
   placementRegistry.placeGroundedObject({
     object: standGroup,
@@ -881,20 +1106,20 @@ export function buildIslandKuroshioVisuals(
   });
 
   // =========================================================================
-  // 2. 海賊の入り江・奥『黒潮の封印石碑（真の宝物庫の入口）』
+  // 2. 海賊の入り江・奥『黒潮の封印石碑（真の宝物庫の入口＋開錠シネマティック）』
   // =========================================================================
   const vaultGroup = new THREE.Group();
   vaultGroup.name = 'KuroshioSealedVault';
 
-  // 基壇・左右石柱・上部アーチ石梁・背面壁
-  addMesh(vaultGroup, trackGeo(new THREE.BoxGeometry(3.05, 0.32, 1.38)), stoneMat, 0, 0.16, 0);
-  addMesh(vaultGroup, trackGeo(new THREE.BoxGeometry(0.58, 3.0, 1.02)), mossyStoneMat, -1.16, 1.66, 0);
-  addMesh(vaultGroup, trackGeo(new THREE.BoxGeometry(0.58, 3.0, 1.02)), mossyStoneMat, 1.16, 1.66, 0);
-  addMesh(vaultGroup, trackGeo(new THREE.BoxGeometry(3.16, 0.58, 1.14)), stoneMat, 0, 3.22, 0);
-  addMesh(vaultGroup, trackGeo(new THREE.BoxGeometry(2.12, 0.34, 1.02)), mossyStoneMat, 0, 3.64, 0);
-  addMesh(vaultGroup, trackGeo(new THREE.BoxGeometry(2.04, 2.75, 0.42)), stoneMat, 0, 1.68, -0.26);
+  // 基壇・左右石柱・上部アーチ石梁・奥行きのある宝物庫石室（背面を奥 z=-0.82 へ）
+  addMesh(vaultGroup, trackGeo(new THREE.BoxGeometry(3.15, 0.32, 2.1)), stoneMat, 0, 0.16, -0.28);
+  addMesh(vaultGroup, trackGeo(new THREE.BoxGeometry(0.58, 3.0, 1.56)), mossyStoneMat, -1.16, 1.66, -0.28);
+  addMesh(vaultGroup, trackGeo(new THREE.BoxGeometry(0.58, 3.0, 1.56)), mossyStoneMat, 1.16, 1.66, -0.28);
+  addMesh(vaultGroup, trackGeo(new THREE.BoxGeometry(3.22, 0.58, 1.68)), stoneMat, 0, 3.22, -0.28);
+  addMesh(vaultGroup, trackGeo(new THREE.BoxGeometry(2.16, 0.34, 1.48)), mossyStoneMat, 0, 3.64, -0.28);
+  addMesh(vaultGroup, trackGeo(new THREE.BoxGeometry(2.16, 2.95, 0.36)), stoneMat, 0, 1.68, -0.96);
 
-  // 古代鉄扉（+3cm 以上分離）
+  // 観音開き・左右鉄扉ピボット（ヒンジ x=±0.89, z=0.06、中央に 2cm 継ぎ目分離）
   const vaultDoorTex = trackTex(createVaultIronDoorTexture(maxAnisotropy));
   const vaultDoorMat = trackMat(
     applySharedMetalPbr(
@@ -909,9 +1134,19 @@ export function buildIslandKuroshioVisuals(
       sharedPbr,
     ),
   );
-  addMesh(vaultGroup, trackGeo(new THREE.BoxGeometry(1.78, 2.62, 0.14)), vaultDoorMat, 0, 1.63, 0.04);
+  const vaultDoorLeftPivot = new THREE.Group();
+  vaultDoorLeftPivot.name = 'KuroshioVaultDoorLeft';
+  vaultDoorLeftPivot.position.set(-0.89, 1.63, 0.06);
+  vaultGroup.add(vaultDoorLeftPivot);
+  addMesh(vaultDoorLeftPivot, trackGeo(new THREE.BoxGeometry(0.87, 2.62, 0.14)), vaultDoorMat, 0.445, 0, 0);
 
-  // 4つの紋章レリーフ（獲得済み断片だけ発光！）
+  const vaultDoorRightPivot = new THREE.Group();
+  vaultDoorRightPivot.name = 'KuroshioVaultDoorRight';
+  vaultDoorRightPivot.position.set(0.89, 1.63, 0.06);
+  vaultGroup.add(vaultDoorRightPivot);
+  addMesh(vaultDoorRightPivot, trackGeo(new THREE.BoxGeometry(0.87, 2.62, 0.14)), vaultDoorMat, -0.445, 0, 0);
+
+  // 4つの紋章レリーフ（左右鉄扉へ取り付け、開門時に扉と一緒に外へ開く！）
   const emblemGlowTex = trackTex(
     makeSoftGlowTexture(
       'rgba(255, 255, 255, 0.88)',
@@ -925,22 +1160,25 @@ export function buildIslandKuroshioVisuals(
       mat: THREE.MeshStandardMaterial;
       haloMat: THREE.MeshBasicMaterial;
       haloMesh: THREE.Mesh;
+      baseEmissiveHex: number;
       unlocked: boolean;
     }
   >();
-  const emblemOffsets: ReadonlyArray<readonly [number, number]> = [
-    [-0.46, 2.18],
-    [0.46, 2.18],
-    [-0.46, 1.24],
-    [0.46, 1.24],
+  // [leftPivotかどうか, localX, localY]
+  const emblemDoorMounts: ReadonlyArray<readonly [boolean, number, number]> = [
+    [true, 0.43, 0.55],   // arashi (左上)
+    [false, -0.43, 0.55], // todai (右上)
+    [true, 0.43, -0.39],  // shiome (左下)
+    [false, -0.43, -0.39], // chikai (右下)
   ];
-  const emblemGeo = trackGeo(new THREE.CylinderGeometry(0.32, 0.34, 0.1, 20));
+  const emblemGeo = trackGeo(new THREE.CylinderGeometry(0.3, 0.32, 0.09, 20));
   emblemGeo.rotateX(Math.PI * 0.5);
-  const emblemHaloGeo = trackGeo(new THREE.PlaneGeometry(0.95, 0.95));
+  const emblemHaloGeo = trackGeo(new THREE.PlaneGeometry(0.92, 0.92));
 
   for (let i = 0; i < KUROSHIO_FRAGMENT_CATALOG.length; i += 1) {
     const frag = KUROSHIO_FRAGMENT_CATALOG[i];
-    const [ex, ey] = emblemOffsets[i];
+    const [onLeft, ex, ey] = emblemDoorMounts[i];
+    const targetPivot = onLeft ? vaultDoorLeftPivot : vaultDoorRightPivot;
     const texPair = createEmblemReliefTextures(frag, maxAnisotropy);
     trackTex(texPair.map);
     trackTex(texPair.emissiveMap);
@@ -955,7 +1193,7 @@ export function buildIslandKuroshioVisuals(
         envMapIntensity: 0.85,
       }),
     );
-    addMesh(vaultGroup, emblemGeo, mat, ex, ey, 0.17);
+    addMesh(targetPivot, emblemGeo, mat, ex, ey, 0.12);
     const haloMat = trackMat(
       new THREE.MeshBasicMaterial({
         map: emblemGlowTex,
@@ -966,10 +1204,279 @@ export function buildIslandKuroshioVisuals(
         blending: THREE.AdditiveBlending,
       }),
     );
-    const haloMesh = addMesh(vaultGroup, emblemHaloGeo, haloMat, ex, ey, 0.24);
+    const haloMesh = addMesh(targetPivot, emblemHaloGeo, haloMat, ex, ey, 0.185);
     haloMesh.visible = false;
-    emblemControls.set(frag.id, { mat, haloMat, haloMesh, unlocked: false });
+    emblemControls.set(frag.id, {
+      mat,
+      haloMat,
+      haloMesh,
+      baseEmissiveHex: frag.glowColorHex,
+      unlocked: false,
+    });
   }
+
+  // --- 真の黄金宝箱（tresure_chest.glb）＆ 浮遊する『蒼海の羅針盤』 ---
+  const vaultTreasurePivot = new THREE.Group();
+  vaultTreasurePivot.name = 'KuroshioTrueTreasureAndCompass';
+  vaultTreasurePivot.position.set(0, 0.32, -0.26);
+  vaultTreasurePivot.visible = false;
+  vaultGroup.add(vaultTreasurePivot);
+
+  // 黄金アクセント台座（共有金属PBR＋石台座）
+  addMesh(vaultTreasurePivot, trackGeo(new THREE.BoxGeometry(1.42, 0.18, 0.96)), stoneMat, 0, 0.09, 0);
+  addMesh(vaultTreasurePivot, trackGeo(new THREE.BoxGeometry(1.3, 0.06, 0.84)), brassMat, 0, 0.21, 0);
+
+  const chestAnchor = new THREE.Group();
+  chestAnchor.name = 'KuroshioGoldenChestAnchor';
+  chestAnchor.position.set(0, 0.24, 0);
+  vaultTreasurePivot.add(chestAnchor);
+
+  // GLB ロード完了前・失敗時にも破綻しない軽量フォールバック宝箱（ロード後に非表示）
+  const fallbackChestGroup = new THREE.Group();
+  addMesh(fallbackChestGroup, trackGeo(new THREE.BoxGeometry(0.92, 0.44, 0.6)), darkWoodMat, 0, 0.22, 0);
+  addMesh(fallbackChestGroup, trackGeo(new THREE.BoxGeometry(0.96, 0.1, 0.64)), brassMat, 0, 0.46, 0);
+  chestAnchor.add(fallbackChestGroup);
+
+  let chestGlbLoaded = false;
+  let chestGlbLoading = false;
+  let vaultDisposed = false;
+  const _chestBox = new THREE.Box3();
+  const _chestSize = new THREE.Vector3();
+  const _chestCenter = new THREE.Vector3();
+
+  const ensureVaultChestLoaded = (): void => {
+    if (vaultDisposed || chestGlbLoaded || chestGlbLoading) return;
+    chestGlbLoading = true;
+    const loader = getGltfLoader();
+    const url = resolvePublicAssetUrl('assets/island/tresure_chest.glb');
+    loader.load(
+      url,
+      (gltf) => {
+        chestGlbLoading = false;
+        if (vaultDisposed) {
+          gltf.scene.traverse((obj) => {
+            if (obj instanceof THREE.Mesh) {
+              obj.geometry?.dispose();
+              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+              for (let i = 0; i < mats.length; i += 1) mats[i]?.dispose();
+            }
+          });
+          return;
+        }
+        gltf.scene.traverse((node) => {
+          if (!(node instanceof THREE.Mesh)) return;
+          node.castShadow = false;
+          node.receiveShadow = true;
+          const mats = Array.isArray(node.material) ? node.material : [node.material];
+          for (let i = 0; i < mats.length; i += 1) {
+            const m = mats[i];
+            if (!m) continue;
+            if (
+              'transmission' in m &&
+              typeof (m as THREE.MeshPhysicalMaterial).transmission === 'number' &&
+              (m as THREE.MeshPhysicalMaterial).transmission > 0
+            ) {
+              (m as THREE.MeshPhysicalMaterial).transmission = 0;
+            }
+            if (m instanceof THREE.MeshStandardMaterial) {
+              m.emissive.setHex(0x5c3b09);
+              m.emissiveIntensity = 0.22;
+              m.metalness = Math.min(0.85, Math.max(0.32, m.metalness));
+              m.roughness = Math.max(0.24, Math.min(0.68, m.roughness));
+              m.envMapIntensity = 1.05;
+              m.needsUpdate = true;
+              trackMat(m);
+            }
+            trackGeo(node.geometry);
+          }
+        });
+        const wrap = new THREE.Group();
+        wrap.add(gltf.scene);
+        wrap.updateMatrixWorld(true);
+        _chestBox.setFromObject(wrap);
+        _chestBox.getSize(_chestSize);
+        const maxSpan = Math.max(0.001, Math.max(_chestSize.x, _chestSize.z));
+        const s = 1.04 / maxSpan;
+        gltf.scene.scale.setScalar(s);
+        wrap.updateMatrixWorld(true);
+        _chestBox.setFromObject(wrap);
+        _chestBox.getCenter(_chestCenter);
+        gltf.scene.position.set(-_chestCenter.x, -_chestBox.min.y, -_chestCenter.z);
+        chestAnchor.add(wrap);
+        fallbackChestGroup.visible = false;
+        chestGlbLoaded = true;
+      },
+      undefined,
+      (err) => {
+        chestGlbLoading = false;
+        console.warn('[islandKuroshio] Failed to load tresure_chest.glb:', err);
+      },
+    );
+  };
+
+  // 『蒼海の羅針盤』立体コンパス（真鍮ジンバル＋文字盤Canvas＋蒼色ガラスドーム＋針＋オーラ）
+  const compassPivot = new THREE.Group();
+  compassPivot.name = 'KuroshioAzureCompassMonument';
+  compassPivot.position.set(0, 1.38, 0.08);
+  vaultTreasurePivot.add(compassPivot);
+
+  const compassRingOuter = addMesh(compassPivot, trackGeo(new THREE.TorusGeometry(0.34, 0.032, 10, 28)), brassMat, 0, 0, 0);
+  const compassRingInner = addMesh(compassPivot, trackGeo(new THREE.TorusGeometry(0.27, 0.022, 8, 24)), brassMat, 0, 0, 0, Math.PI * 0.5);
+  compassRingOuter.frustumCulled = false;
+  compassRingInner.frustumCulled = false;
+
+  const dialTexPair = createCompassDialTextures(maxAnisotropy);
+  trackTex(dialTexPair.map);
+  trackTex(dialTexPair.emissiveMap);
+  const compassDialMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: dialTexPair.map,
+      emissiveMap: dialTexPair.emissiveMap,
+      emissive: new THREE.Color(0x38bdf8),
+      emissiveIntensity: 0.9,
+      roughness: 0.25,
+      metalness: 0.35,
+      envMapIntensity: 1.0,
+    }),
+  );
+  const dialDisc = addMesh(compassPivot, trackGeo(new THREE.CylinderGeometry(0.23, 0.23, 0.055, 22)), compassDialMat, 0, 0, 0, Math.PI * 0.5);
+  dialDisc.frustumCulled = false;
+
+  // quality-guard-ignore: 蒼海の羅針盤の半透明蒼色ガラスドーム表現
+  const compassGlassMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: new THREE.Color(0x0284c7),
+      emissiveIntensity: 0.42,
+      roughness: 0.14,
+      metalness: 0.12,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    }),
+  );
+  const glassDome = addMesh(compassPivot, trackGeo(new THREE.SphereGeometry(0.22, 16, 12)), compassGlassMat, 0, 0, 0);
+  glassDome.frustumCulled = false;
+
+  const compassNeedleGroup = new THREE.Group();
+  addMesh(compassNeedleGroup, trackGeo(new THREE.ConeGeometry(0.04, 0.21, 6)), brassMat, 0, 0.1, 0.04);
+  addMesh(compassNeedleGroup, trackGeo(new THREE.ConeGeometry(0.04, 0.16, 6)), brassMat, 0, -0.075, 0.04, Math.PI);
+  compassPivot.add(compassNeedleGroup);
+
+  const compassHaloTex = trackTex(
+    makeSoftGlowTexture(
+      'rgba(254, 249, 195, 0.95)',
+      'rgba(56, 189, 248, 0.46)',
+      'rgba(14, 165, 233, 0.0)',
+    ),
+  );
+  const compassHaloMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: compassHaloTex,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const compassHaloMesh = addMesh(compassPivot, trackGeo(new THREE.PlaneGeometry(1.35, 1.35)), compassHaloMat, 0, 0, -0.08);
+  compassHaloMesh.frustumCulled = false;
+
+  // --- 開錠シネマティック専用：黄金＆蒼色の天への光柱 ＋ 金貨72粒 InstancedMesh ---
+  const cinematicBeamTex = trackTex(createBeaconBeamTexture());
+  const cinematicRingTex = trackTex(createBuoyWaterRingTexture());
+
+  const cinematicFxGroup = new THREE.Group();
+  cinematicFxGroup.name = 'KuroshioUnlockCinematicFx';
+  cinematicFxGroup.visible = false;
+  vaultGroup.add(cinematicFxGroup);
+
+  const pillarOuterMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: cinematicBeamTex,
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const pillarInnerMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: cinematicBeamTex,
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const pillarOuterMesh = addMesh(cinematicFxGroup, trackGeo(new THREE.CylinderGeometry(0.65, 1.45, 26, 16, 1, true)), pillarOuterMat, 0, 13.0, 0.15);
+  const pillarInnerMesh = addMesh(cinematicFxGroup, trackGeo(new THREE.CylinderGeometry(0.28, 0.62, 24, 12, 1, true)), pillarInnerMat, 0, 12.0, 0.15);
+  pillarOuterMesh.frustumCulled = false;
+  pillarInnerMesh.frustumCulled = false;
+  pillarOuterMesh.renderOrder = 15;
+  pillarInnerMesh.renderOrder = 16;
+
+  const shockRingMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: cinematicRingTex,
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const shockRingGeo = trackGeo(new THREE.PlaneGeometry(3.2, 3.2));
+  shockRingGeo.rotateX(-Math.PI * 0.5);
+  const shockRingMesh = addMesh(cinematicFxGroup, shockRingGeo, shockRingMat, 0, 0.22, 0.35);
+  shockRingMesh.frustumCulled = false;
+
+  // 金貨＆きらめきパーティクル（InstancedMesh 72粒・THREE.Points / ShaderMaterial 不使用）
+  const COIN_FX_COUNT = 72;
+  const coinGeo = trackGeo(new THREE.CylinderGeometry(0.075, 0.075, 0.02, 10));
+  const coinMat = trackMat(
+    applySharedMetalPbr(
+      new THREE.MeshStandardMaterial({
+        color: 0xfde047,
+        normalMap: sharedPbr?.galvanizedMetalNormalMap ?? null,
+        roughnessMap: sharedPbr?.galvanizedMetalRoughnessMap ?? null,
+        emissive: new THREE.Color(0xd97706),
+        emissiveIntensity: 0.72,
+        roughness: 0.22,
+        metalness: 0.85,
+        envMapIntensity: 1.2,
+      }),
+      sharedPbr,
+    ),
+  );
+  const coinInst = new THREE.InstancedMesh(coinGeo, coinMat, COIN_FX_COUNT);
+  coinInst.name = 'KuroshioUnlockCoinFountain';
+  coinInst.castShadow = false;
+  coinInst.receiveShadow = false;
+  coinInst.frustumCulled = false;
+  coinInst.visible = false;
+  cinematicFxGroup.add(coinInst);
+
+  const coinAngles = new Float32Array(COIN_FX_COUNT);
+  const coinSpeedsR = new Float32Array(COIN_FX_COUNT);
+  const coinSpeedsY = new Float32Array(COIN_FX_COUNT);
+  const coinDelays = new Float32Array(COIN_FX_COUNT);
+  const coinSpins = new Float32Array(COIN_FX_COUNT);
+  for (let i = 0; i < COIN_FX_COUNT; i += 1) {
+    const seed = (i * 2654435761) >>> 0;
+    coinAngles[i] = ((seed & 1023) / 1024) * Math.PI * 2;
+    coinSpeedsR[i] = 0.55 + (((seed >>> 10) & 255) / 255) * 1.95;
+    coinSpeedsY[i] = 3.2 + (((seed >>> 18) & 255) / 255) * 3.8;
+    coinDelays[i] = 0.95 + (i % 18) * 0.055;
+    coinSpins[i] = 4.0 + (i % 7) * 1.3;
+  }
+  const _coinDummy = new THREE.Object3D();
 
   placementRegistry.placeGroundedObject({
     object: vaultGroup,
@@ -978,7 +1485,7 @@ export function buildIslandKuroshioVisuals(
     x: KUROSHIO_VAULT_SPEC.x,
     z: KUROSHIO_VAULT_SPEC.z,
     halfW: 1.5,
-    halfD: 0.68,
+    halfD: 0.9,
     yawRad: KUROSHIO_VAULT_SPEC.yaw,
     grounding: { embedDepth: 0.12 },
     collider: {
@@ -986,7 +1493,7 @@ export function buildIslandKuroshioVisuals(
       id: 'island_kuroshio_vault',
       halfW: 1.5,
       halfH: 1.85,
-      halfD: 0.68,
+      halfD: 0.8,
     },
   });
 
@@ -1370,13 +1877,37 @@ export function buildIslandKuroshioVisuals(
   let currentStage: KuroshioStage = 'not_started';
   let currentHideBuoysForChallenge = false;
   let pulseTimeSec = 0;
+  let cinematicActive = false;
+  let cinematicElapsedSec = 0;
+  const CINEMATIC_DURATION_SEC = 4.2;
+  const vaultBaseLocalY = vaultGroup.position.y;
+  const _cinCamLocalPos = new THREE.Vector3();
+  const _cinCamLocalLook = new THREE.Vector3();
+
+  const easeOutCubic = (t: number): number => {
+    const c = Math.max(0, Math.min(1, t));
+    return 1 - (1 - c) * (1 - c) * (1 - c);
+  };
+  const easeInOutSine = (t: number): number => {
+    const c = Math.max(0, Math.min(1, t));
+    return -(Math.cos(Math.PI * c) - 1) * 0.5;
+  };
 
   const updateNightAndEmblems = (oceanTimeSec = pulseTimeSec): void => {
     const nf = currentNightFactor;
     const pulse = 0.85 + Math.sin(pulseTimeSec * 2.2) * 0.15;
+    const isCompleted = currentStage === 'completed';
+
+    // クリア後の記念ボード＆祝賀リボン切替
+    const nextBoardTex = isCompleted ? celebrationBoardTex : boardTex;
+    if (boardMat.map !== nextBoardTex) {
+      boardMat.map = nextBoardTex;
+      boardMat.needsUpdate = true;
+    }
+    standCelebrationGroup.visible = isCompleted;
 
     // 展示スタンド常夜灯
-    lanternGlassMat.emissiveIntensity = 0.22 + nf * 1.45;
+    lanternGlassMat.emissiveIntensity = (isCompleted ? 0.55 : 0.22) + nf * 1.45;
     // 沖合プレート常夜灯ビーコン＆控えめ反射
     beaconMat.emissiveIntensity = 0.35 + nf * 1.55;
     plateFaceMat.emissiveIntensity = 0.18 + nf * 0.52 * pulse;
@@ -1388,23 +1919,33 @@ export function buildIslandKuroshioVisuals(
       currentStage === 'act3_ready' ||
       currentStage === 'act4_buoys' ||
       currentStage === 'final_vault' ||
-      currentStage === 'completed';
+      isCompleted;
     const stoneGlowStrength = isNightGlow * (alreadyDecoded ? 0.95 : 1.45) * pulse;
     forestStoneFaceMat.emissiveIntensity = stoneGlowStrength;
     stoneAuraMat.opacity = isNightGlow * (alreadyDecoded ? 0.24 : 0.42) * pulse;
     stoneAuraMesh.visible = stoneAuraMat.opacity > 0.02;
 
-    // 封印石碑：獲得済み紋章レリーフのみ発光（4つすべて揃ったら黄金＋蒼色で力強く点灯）
+    // 封印石碑：獲得済み紋章レリーフのみ発光（開錠シネマティック中は黄金に強く輝く）
     let unlockedCount = 0;
     emblemControls.forEach((ctrl) => {
       if (ctrl.unlocked) unlockedCount += 1;
     });
-    const allFourLit = unlockedCount >= KUROSHIO_FRAGMENT_CATALOG.length;
+    const allFourLit = unlockedCount >= KUROSHIO_FRAGMENT_CATALOG.length || isCompleted;
     emblemControls.forEach((ctrl) => {
-      if (ctrl.unlocked) {
-        const boost = allFourLit ? 1.38 : 1.0;
-        ctrl.mat.emissiveIntensity = (0.72 + nf * 0.85) * pulse * boost;
-        ctrl.haloMat.opacity = Math.min(0.88, (0.28 + nf * 0.32) * pulse * boost);
+      if (ctrl.unlocked || isCompleted || cinematicActive) {
+        if (cinematicActive && cinematicElapsedSec < 1.2) {
+          ctrl.mat.emissive.setHex(0xfbbf24);
+          ctrl.haloMat.color.setHex(0xfde047);
+          const surge = 1.6 + Math.sin(cinematicElapsedSec * 14.0) * 0.4;
+          ctrl.mat.emissiveIntensity = surge;
+          ctrl.haloMat.opacity = 0.85;
+        } else {
+          ctrl.mat.emissive.setHex(ctrl.baseEmissiveHex);
+          ctrl.haloMat.color.setHex(ctrl.baseEmissiveHex);
+          const boost = allFourLit ? 1.38 : 1.0;
+          ctrl.mat.emissiveIntensity = (0.72 + nf * 0.85) * pulse * boost;
+          ctrl.haloMat.opacity = Math.min(0.88, (0.28 + nf * 0.32) * pulse * boost);
+        }
         ctrl.haloMesh.visible = true;
       } else {
         ctrl.mat.emissiveIntensity = 0.0;
@@ -1412,6 +1953,87 @@ export function buildIslandKuroshioVisuals(
         ctrl.haloMesh.visible = false;
       }
     });
+
+    // --- 扉開閉・黄金宝箱・『蒼海の羅針盤』・開錠シネマティックFX ---
+    if (cinematicActive) {
+      const t = cinematicElapsedSec;
+      const tremor =
+        t < 0.85 ? Math.sin(t * 58.0) * 0.022 * (1 - t / 0.85) : 0;
+      vaultGroup.position.y = vaultBaseLocalY + tremor;
+
+      const doorProg = easeOutCubic((t - 0.55) / 1.35);
+      vaultDoorLeftPivot.rotation.y = -doorProg * 1.92;
+      vaultDoorRightPivot.rotation.y = doorProg * 1.92;
+
+      vaultTreasurePivot.visible = true;
+      const riseProg = easeOutCubic((t - 1.0) / 1.3);
+      vaultTreasurePivot.position.set(0, 0.32, -0.58 + riseProg * 0.62);
+      compassPivot.position.y = 1.18 + riseProg * 0.36 + Math.sin(t * 2.8) * 0.05;
+      compassPivot.rotation.y = t * 1.65;
+      compassRingInner.rotation.x = t * 1.35;
+      compassNeedleGroup.rotation.z = Math.sin(t * 3.0) * 0.14;
+      compassDialMat.emissiveIntensity = 1.0 + Math.sin(t * 5.0) * 0.28;
+      compassHaloMat.opacity = 0.55 + riseProg * 0.35;
+
+      // 光柱 & 衝撃波リング & 金貨72粒噴水
+      cinematicFxGroup.visible = true;
+      const beamIn = easeOutCubic((t - 0.9) / 0.55);
+      const beamOut = t > 2.7 ? 1 - easeOutCubic((t - 2.7) / 1.45) : 1.0;
+      const beamAlpha = Math.max(0, beamIn * beamOut);
+      pillarOuterMat.opacity = 0.52 * beamAlpha;
+      pillarInnerMat.opacity = 0.68 * beamAlpha;
+      pillarOuterMesh.rotation.y = t * 0.95;
+      pillarInnerMesh.rotation.y = -t * 1.45;
+      const ringProg = Math.max(0, Math.min(1, (t - 0.95) / 1.55));
+      const rScale = 0.6 + ringProg * 2.4;
+      shockRingMesh.scale.set(rScale, 1, rScale);
+      shockRingMat.opacity = ringProg > 0 && ringProg < 1 ? (1 - ringProg) * 0.85 : 0;
+
+      let showCoins = false;
+      for (let i = 0; i < COIN_FX_COUNT; i += 1) {
+        const lt = t - coinDelays[i];
+        if (lt <= 0 || lt >= 2.2) {
+          _coinDummy.position.set(0, -10, 0);
+          _coinDummy.scale.setScalar(0.001);
+        } else {
+          showCoins = true;
+          const ang = coinAngles[i] + lt * 0.85;
+          const rad = coinSpeedsR[i] * lt * 0.72;
+          const y = 0.65 + coinSpeedsY[i] * lt - 3.6 * lt * lt;
+          _coinDummy.position.set(Math.cos(ang) * rad, Math.max(0.28, y), Math.sin(ang) * rad + 0.12);
+          _coinDummy.rotation.set(lt * coinSpins[i], ang, lt * coinSpins[i] * 0.7);
+          const fadeScale = lt > 1.7 ? Math.max(0.001, (2.2 - lt) / 0.5) : 1.0;
+          _coinDummy.scale.setScalar(fadeScale);
+        }
+        _coinDummy.updateMatrix();
+        coinInst.setMatrixAt(i, _coinDummy.matrix);
+      }
+      coinInst.visible = showCoins;
+      if (showCoins) {
+        coinInst.instanceMatrix.needsUpdate = true;
+      }
+    } else if (isCompleted) {
+      vaultGroup.position.y = vaultBaseLocalY;
+      vaultDoorLeftPivot.rotation.y = -1.92;
+      vaultDoorRightPivot.rotation.y = 1.92;
+      vaultTreasurePivot.visible = true;
+      vaultTreasurePivot.position.set(0, 0.32, 0.04);
+      compassPivot.position.y = 1.54 + Math.sin(pulseTimeSec * 2.1) * 0.06;
+      compassPivot.rotation.y = pulseTimeSec * 0.72;
+      compassRingInner.rotation.x = pulseTimeSec * 0.55;
+      compassNeedleGroup.rotation.z = Math.sin(pulseTimeSec * 1.4) * 0.1;
+      compassDialMat.emissiveIntensity = 0.85 + nf * 0.45 + Math.sin(pulseTimeSec * 2.4) * 0.12;
+      compassHaloMat.opacity = 0.42 + nf * 0.2;
+      cinematicFxGroup.visible = false;
+      coinInst.visible = false;
+    } else {
+      vaultGroup.position.y = vaultBaseLocalY;
+      vaultDoorLeftPivot.rotation.y = 0;
+      vaultDoorRightPivot.rotation.y = 0;
+      vaultTreasurePivot.visible = false;
+      cinematicFxGroup.visible = false;
+      coinInst.visible = false;
+    }
 
     // 第4幕：3基の紅い封印海標（stage === 'act4_buoys' かつチャレンジ非計測時のみ表示）
     const showAct4Buoys =
@@ -1491,6 +2113,9 @@ export function buildIslandKuroshioVisuals(
       for (let i = 0; i < buoyVisuals.length; i += 1) {
         buoyVisuals[i].cleared = clearedSet.has(buoyVisuals[i].id);
       }
+      if (stage === 'final_vault' || stage === 'completed') {
+        ensureVaultChestLoaded();
+      }
       updateNightAndEmblems();
     },
     triggerBuoyClearFlash: (buoyId: KuroshioBuoyId) => {
@@ -1502,10 +2127,48 @@ export function buildIslandKuroshioVisuals(
         }
       }
     },
+    startUnlockCinematic: () => {
+      ensureVaultChestLoaded();
+      cinematicActive = true;
+      cinematicElapsedSec = 0;
+      updateNightAndEmblems();
+    },
+    isUnlockCinematicActive: () => cinematicActive,
+    computeUnlockCinematicCamera: (
+      outPos: THREE.Vector3,
+      outLookAt: THREE.Vector3,
+    ) => {
+      if (!cinematicActive) return false;
+      const p = easeInOutSine(cinematicElapsedSec / CINEMATIC_DURATION_SEC);
+      // 低い斜めアングル → 正面寄りの宝箱＆『蒼海の羅針盤』クローズアップ
+      _cinCamLocalPos.set(
+        THREE.MathUtils.lerp(-2.55, 0.35, p),
+        THREE.MathUtils.lerp(1.45, 2.05, p),
+        THREE.MathUtils.lerp(5.85, 3.65, p),
+      );
+      _cinCamLocalLook.set(
+        0,
+        THREE.MathUtils.lerp(1.75, 1.52, p),
+        THREE.MathUtils.lerp(0.0, 0.04, p),
+      );
+      vaultGroup.updateMatrixWorld(true);
+      outPos.copy(_cinCamLocalPos);
+      outLookAt.copy(_cinCamLocalLook);
+      vaultGroup.localToWorld(outPos);
+      vaultGroup.localToWorld(outLookAt);
+      return true;
+    },
     update: (dt: number, oceanTimeSec = pulseTimeSec) => {
       if (!group.visible) return;
       const safeDt = Math.min(0.1, Math.max(0, dt));
       pulseTimeSec += safeDt;
+      if (cinematicActive) {
+        cinematicElapsedSec += safeDt;
+        if (cinematicElapsedSec >= CINEMATIC_DURATION_SEC) {
+          cinematicActive = false;
+          cinematicElapsedSec = CINEMATIC_DURATION_SEC;
+        }
+      }
       for (let i = 0; i < buoyVisuals.length; i += 1) {
         if (buoyVisuals[i].clearFlashSec > 0) {
           buoyVisuals[i].clearFlashSec = Math.max(
@@ -1517,6 +2180,7 @@ export function buildIslandKuroshioVisuals(
       updateNightAndEmblems(oceanTimeSec);
     },
     dispose: () => {
+      vaultDisposed = true;
       placementRegistry.dispose({ removeObjectsFromParent: true });
       for (let i = 0; i < trackedGeos.length; i += 1) {
         trackedGeos[i].dispose();

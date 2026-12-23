@@ -2820,6 +2820,154 @@ export class SoundManager {
     this.scheduleTone(this.ctx, 'sine', freq, this.ctx.currentTime, 0.08, 0.09);
   }
 
+  /** PHASE 6-ISLAND3c: 最終幕・時系列紋章パズル SE（tap / wrong / solve） */
+  public playKuroshioPuzzleSe(kind: 'tap' | 'wrong' | 'solve'): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    if (kind === 'tap') {
+      this.scheduleTone(ctx, 'triangle', 320, now, 0.075, 0.13);
+      this.scheduleTone(ctx, 'sine', 640, now + 0.01, 0.06, 0.06);
+      return;
+    }
+    if (kind === 'wrong') {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(148, now);
+      osc.frequency.linearRampToValueAtTime(102, now + 0.28);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(420, now);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(0.16, now + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.36);
+      this.scheduleTone(ctx, 'triangle', 124, now + 0.12, 0.24, 0.12);
+      return;
+    }
+    // solve: 4つの紋章が順番に黄金へ輝く上昇チャイム
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    for (let i = 0; i < notes.length; i += 1) {
+      this.scheduleTone(ctx, 'sine', notes[i], now + i * 0.16, 0.52, 0.16);
+      this.scheduleTone(ctx, 'triangle', notes[i] * 2.0, now + i * 0.16, 0.32, 0.06);
+    }
+  }
+
+  /** PHASE 6-ISLAND3c: 真の宝物庫 開錠シネマティック SE（4連錠前・重厚鉄扉・大発見ファンファーレ） */
+  public playKuroshioVaultUnlockSe(phase: 'locks' | 'doors' | 'fanfare'): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    if (phase === 'locks') {
+      for (let i = 0; i < 4; i += 1) {
+        const t0 = now + i * 0.12;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(260 + i * 45, t0);
+        osc.frequency.exponentialRampToValueAtTime(98, t0 + 0.14);
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(0.22, t0 + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.18);
+        osc.connect(g);
+        g.connect(this.masterGain);
+        osc.start(t0);
+        osc.stop(t0 + 0.2);
+        this.scheduleTone(ctx, 'sine', 980 + i * 160, t0 + 0.02, 0.14, 0.09);
+      }
+      return;
+    }
+    if (phase === 'doors') {
+      const rumble = ctx.createOscillator();
+      const rg = ctx.createGain();
+      rumble.type = 'sine';
+      rumble.frequency.setValueAtTime(76, now);
+      rumble.frequency.exponentialRampToValueAtTime(42, now + 1.2);
+      rg.gain.setValueAtTime(0.0001, now);
+      rg.gain.linearRampToValueAtTime(0.24, now + 0.14);
+      rg.gain.exponentialRampToValueAtTime(0.0001, now + 1.35);
+      rumble.connect(rg);
+      rg.connect(this.masterGain);
+      rumble.start(now);
+      rumble.stop(now + 1.4);
+      if (this.pinkNoiseBuffer) {
+        const grind = ctx.createBufferSource();
+        grind.buffer = this.pinkNoiseBuffer;
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(290, now);
+        lp.frequency.linearRampToValueAtTime(160, now + 1.2);
+        const sg = ctx.createGain();
+        sg.gain.setValueAtTime(0.0001, now);
+        sg.gain.linearRampToValueAtTime(0.16, now + 0.15);
+        sg.gain.exponentialRampToValueAtTime(0.0001, now + 1.25);
+        grind.connect(lp);
+        lp.connect(sg);
+        sg.connect(this.masterGain);
+        grind.start(now);
+        grind.stop(now + 1.3);
+      }
+      return;
+    }
+    // fanfare: 重厚で感動的な大発見ファンファーレ
+    const chordTimes = [0.0, 0.18, 0.36, 0.56, 0.88];
+    const leadNotes = [392.0, 523.25, 659.25, 783.99, 1046.5];
+    for (let i = 0; i < leadNotes.length; i += 1) {
+      const t0 = now + chordTimes[i];
+      const dur = i === leadNotes.length - 1 ? 1.55 : 0.42;
+      const amp = i === leadNotes.length - 1 ? 0.2 : 0.15;
+      this.scheduleTone(ctx, 'triangle', leadNotes[i], t0, dur, amp);
+      this.scheduleTone(ctx, 'sine', leadNotes[i] * 0.5, t0, dur, amp * 0.62);
+      if (i === leadNotes.length - 1) {
+        this.scheduleTone(ctx, 'sine', 1318.51, t0 + 0.04, 1.45, 0.12);
+        this.scheduleTone(ctx, 'sine', 1567.98, t0 + 0.08, 1.45, 0.11);
+      }
+    }
+  }
+
+  /** PHASE 6-ISLAND3c: テレビ局風ニュース速報テロップの控えめな4音チャイム */
+  public playNewsFlashChime(): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const notes = [1046.5, 1318.51, 1567.98, 2093.0];
+    for (let i = 0; i < notes.length; i += 1) {
+      this.scheduleTone(ctx, 'sine', notes[i], now + i * 0.11, 0.46, 0.095);
+    }
+  }
+
   /** FIX-ISLAND2a-POLISH: ホオジロザメ飛びかかり（大水柱＋咬みつき衝撃音） */
   public playWatercraftSharkBreachAttack(): void {
     if (

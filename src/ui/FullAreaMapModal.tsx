@@ -54,6 +54,8 @@ export interface FullAreaMapModalProps {
   open: boolean;
   currentArea: MapAreaId;
   destinationPin: MapDestinationPin | null;
+  compassUnlocked?: boolean;
+  onCompassFastTravel?: (area: MapAreaId) => void;
   getSnapshot: (out: MinimapSnapshot) => void;
   onSetDestinationPin: (pin: MapDestinationPin) => void;
   onClearDestinationPin: () => void;
@@ -220,6 +222,8 @@ export function FullAreaMapModal({
   open,
   currentArea,
   destinationPin,
+  compassUnlocked = false,
+  onCompassFastTravel,
   getSnapshot,
   onSetDestinationPin,
   onClearDestinationPin,
@@ -231,6 +235,8 @@ export function FullAreaMapModal({
     <FullAreaMapModalContent
       currentArea={currentArea}
       destinationPin={destinationPin}
+      compassUnlocked={compassUnlocked}
+      onCompassFastTravel={onCompassFastTravel}
       getSnapshot={getSnapshot}
       onSetDestinationPin={onSetDestinationPin}
       onClearDestinationPin={onClearDestinationPin}
@@ -242,6 +248,8 @@ export function FullAreaMapModal({
 interface FullAreaMapModalContentProps {
   currentArea: MapAreaId;
   destinationPin: MapDestinationPin | null;
+  compassUnlocked: boolean;
+  onCompassFastTravel?: (area: MapAreaId) => void;
   getSnapshot: (out: MinimapSnapshot) => void;
   onSetDestinationPin: (pin: MapDestinationPin) => void;
   onClearDestinationPin: () => void;
@@ -251,6 +259,8 @@ interface FullAreaMapModalContentProps {
 function FullAreaMapModalContent({
   currentArea,
   destinationPin,
+  compassUnlocked,
+  onCompassFastTravel,
   getSnapshot,
   onSetDestinationPin,
   onClearDestinationPin,
@@ -1976,6 +1986,24 @@ function FullAreaMapModalContent({
           </button>
         </header>
 
+        {/* PHASE 6-ISLAND3c: 『蒼海の羅針盤』解放時のみ表示されるクイック移動バー */}
+        {compassUnlocked && onCompassFastTravel && (
+          <div className="full-map-compass-bar">
+            <button
+              type="button"
+              className="full-map-compass-travel-btn"
+              onClick={() => {
+                onCompassFastTravel(viewingArea);
+                onClose();
+              }}
+            >
+              {viewingArea === currentArea
+                ? `🧭 そうかいの らしんばん で「${areaDef.label}」の いりぐち へ もどる（むりょう）`
+                : `🧭 そうかいの らしんばん で「${areaDef.label}」へ すぐ いく（むりょう）`}
+            </button>
+          </div>
+        )}
+
         {/* メイン領域：2D マップキャンバス＋操作ボタン＋選択カード */}
         <div className="full-map-main">
           <div ref={canvasWrapRef} className="full-map-canvas-wrap">
@@ -2064,6 +2092,7 @@ function FullAreaMapModalContent({
                           {selection.area === 'island'
                             ? '⛵ たけしば の ふなつきば から ふねで いこう！'
                             : '🚃 べつの エリアだよ！ えき や ふなつきば から いこう！'}
+                          {!compassUnlocked && '（黒潮号の秘宝で クイック移動 かいほう！）'}
                         </span>
                       )}
                     </div>
