@@ -2968,6 +2968,32 @@ export class SoundManager {
     }
   }
 
+  /** PHASE 6-ISLAND3d: 自宅テレビ『ベイサイド・イブニングニュース』ジングル＆カット切替SE */
+  public playTvNewsJingle(kind: 'open' | 'cut'): void {
+    if (
+      !this.ctx ||
+      !this.masterGain ||
+      this.ctx.state !== 'running' ||
+      !this.unlocked ||
+      this.muted ||
+      this.disposed
+    ) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    if (kind === 'open') {
+      const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+      for (let i = 0; i < notes.length; i += 1) {
+        this.scheduleTone(ctx, 'triangle', notes[i], now + i * 0.085, 0.36, 0.068);
+        this.scheduleTone(ctx, 'sine', notes[i], now + i * 0.085, 0.42, 0.052);
+      }
+      return;
+    }
+    this.scheduleTone(ctx, 'sine', 880.0, now, 0.18, 0.048);
+    this.scheduleTone(ctx, 'sine', 1174.66, now + 0.06, 0.22, 0.045);
+  }
+
   /** FIX-ISLAND2a-POLISH: ホオジロザメ飛びかかり（大水柱＋咬みつき衝撃音） */
   public playWatercraftSharkBreachAttack(): void {
     if (

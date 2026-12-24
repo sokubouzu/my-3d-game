@@ -8,7 +8,7 @@ export interface KuroshioEventModalProps {
 }
 
 /**
- * PHASE 6-ISLAND3a / 3c: 序章・第1〜4幕・封印石碑・クロシオ船長の最後の遺言の物語演出モーダル。
+ * PHASE 6-ISLAND3a / 3c / 3d: 序章・第1〜4幕・封印石碑・クロシオ船長の最後の遺言・自宅記念展示の物語演出モーダル。
  */
 export function KuroshioEventModal({
   event,
@@ -23,8 +23,11 @@ export function KuroshioEventModal({
     event.kind === 'act2_decoded' ||
     event.kind === 'act3_decoded' ||
     event.kind === 'act4_decoded' ||
-    event.kind === 'captain_will';
+    event.kind === 'captain_will' ||
+    event.kind === 'home_display';
   const isCaptainWill = event.kind === 'captain_will';
+  const showCompassEmblem =
+    event.kind === 'captain_will' || event.kind === 'home_display';
 
   return (
     <div
@@ -41,10 +44,10 @@ export function KuroshioEventModal({
       <div
         className={`kuroshio-event-modal${isDecoded ? ' is-decoded' : ''}${
           event.kind === 'prologue' ? ' is-prologue' : ''
-        }${isCaptainWill ? ' is-captain-will' : ''}`}
+        }${showCompassEmblem ? ' is-captain-will' : ''}`}
       >
         <div className="kuroshio-event-badge">{event.badge}</div>
-        {isCaptainWill ? (
+        {showCompassEmblem ? (
           <div className="kuroshio-event-emblem is-compass" aria-hidden="true">
             <span>🧭</span>
           </div>

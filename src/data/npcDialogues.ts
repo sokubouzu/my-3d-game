@@ -1674,6 +1674,25 @@ export function buildImportantNpcDialogue(
                   },
                 ],
               },
+              ...(ctx.kuroshioCompleted
+                ? [
+                    {
+                      id: 'tanaka_kuroshio_hero',
+                      label: '🏆 黒潮号の大発見について話す',
+                      advanceStageTo: 2,
+                      cooldownTrust: true,
+                      trustDelta: 1,
+                      nextPages: [
+                        {
+                          text: 'おおっ、東側商店街のお店にも『東京ベイ新聞・号外』がずらっと貼られて大盛り上がりですよ！150年前の黒潮号が命を救った船だったなんて感動しました。',
+                        },
+                        {
+                          text: '自宅リビングにも『蒼海の羅針盤』と額装の号外が飾ってあるそうですね！この街の自慢の英雄として、これからも頼りにしていますよ！',
+                        },
+                      ],
+                    },
+                  ]
+                : []),
             ],
           },
         ],
@@ -1721,6 +1740,24 @@ export function buildImportantNpcDialogue(
                 },
               ],
             },
+            ...(ctx.kuroshioCompleted
+              ? [
+                  {
+                    id: 'tanaka_kuroshio_hero',
+                    label: '🏆 黒潮号の大発見について話す',
+                    cooldownTrust: true,
+                    trustDelta: 1,
+                    nextPages: [
+                      {
+                        text: 'おおっ、東側商店街のお店にも『東京ベイ新聞・号外』がずらっと貼られて大盛り上がりですよ！150年前の黒潮号が命を救った船だったなんて感動しました。',
+                      },
+                      {
+                        text: '自宅リビングにも『蒼海の羅針盤』と額装の号外が飾ってあるそうですね！この街の自慢の英雄として、これからも頼りにしていますよ！',
+                      },
+                    ],
+                  },
+                ]
+              : []),
             {
               id: 'tanaka_s1_later',
               label: 'また話すよ',
@@ -1882,6 +1919,25 @@ export function buildImportantNpcDialogue(
                   },
                 ],
               },
+              ...(ctx.kuroshioCompleted
+                ? [
+                    {
+                      id: 'sato_kuroshio_hero',
+                      label: '🏆 黒潮号の大発見について話す',
+                      advanceStageTo: 2,
+                      cooldownTrust: true,
+                      trustDelta: 1,
+                      nextPages: [
+                        {
+                          text: '見たぞ！さくら中央駅前のニュースビジョンが赤と金の速報に切り替わってるじゃないか！テレビの特番までやってて本当にすごいな！',
+                        },
+                        {
+                          text: '英雄VIPパスで竹芝からしおかぜじまへの船が永久無料になったんだってな。これからも安全運転で、海も街も思いっきり楽しめよ！',
+                        },
+                      ],
+                    },
+                  ]
+                : []),
             ],
           },
         ],
@@ -1929,6 +1985,24 @@ export function buildImportantNpcDialogue(
                 },
               ],
             },
+            ...(ctx.kuroshioCompleted
+              ? [
+                  {
+                    id: 'sato_kuroshio_hero',
+                    label: '🏆 黒潮号の大発見について話す',
+                    cooldownTrust: true,
+                    trustDelta: 1,
+                    nextPages: [
+                      {
+                        text: '見たぞ！さくら中央駅前のニュースビジョンが赤と金の速報に切り替わってるじゃないか！テレビの特番までやってて本当にすごいな！',
+                      },
+                      {
+                        text: '英雄VIPパスで竹芝からしおかぜじまへの船が永久無料になったんだってな。これからも安全運転で、海も街も思いっきり楽しめよ！',
+                      },
+                    ],
+                  },
+                ]
+              : []),
             {
               id: 'sato_s1_later',
               label: 'また話すよ',

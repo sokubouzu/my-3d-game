@@ -713,19 +713,18 @@ export class HomeGarageSystem {
         switch (homeState.nearbyGimmick) {
           case 'tv':
             nextPrompt = 'home_tv';
-            if (homeState.tvChannel === 0) {
-              nextLabel = '📺 テレビをつける';
-              nextSub = 'Ch.1 天気予報へ (E / F)';
-            } else if (homeState.tvChannel === 1) {
-              nextLabel = '📺 チャンネル切替';
-              nextSub = 'Ch.1 天気予報 → Ch.2 ニュース (E / F)';
-            } else if (homeState.tvChannel === 2) {
-              nextLabel = '📺 チャンネル切替';
-              nextSub = 'Ch.2 ニュース → Ch.3 風景 (E / F)';
+            if (homeState.kuroshioCompleted) {
+              nextLabel = '📺 ニュース特番を見る';
+              nextSub = 'ベイサイド・イブニングニュース 緊急特別番組 (E / F)';
             } else {
-              nextLabel = '📺 テレビを消す';
-              nextSub = 'Ch.3 リラックス風景 → OFF (E / F)';
+              nextLabel = '📺 ニュース番組を見る';
+              nextSub = 'ベイサイド・イブニングニュース (E / F)';
             }
+            break;
+          case 'kuroshio_display':
+            nextPrompt = 'home_kuroshio_display';
+            nextLabel = '🧭 羅針盤と号外を見る';
+            nextSub = '博物館寄贈・記念展示 (E / F)';
             break;
           case 'kitchen_faucet':
             nextPrompt = 'home_kitchen_faucet';

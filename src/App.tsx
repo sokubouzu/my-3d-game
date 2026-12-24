@@ -44,6 +44,7 @@ import { IslandWatercraftHud } from './ui/IslandWatercraftHud';
 import { IslandWatercraftModal } from './ui/IslandWatercraftModal';
 import { KuroshioEventModal } from './ui/KuroshioEventModal';
 import { KuroshioNewspaperModal } from './ui/KuroshioNewspaperModal';
+import { KuroshioTvNewsModal } from './ui/KuroshioTvNewsModal';
 import { KuroshioNotebookModal } from './ui/KuroshioNotebookModal';
 import { KuroshioVaultPuzzleModal } from './ui/KuroshioVaultPuzzleModal';
 import { KonbiniShopModal } from './ui/KonbiniShopModal';
@@ -184,6 +185,8 @@ const INITIAL_ISLAND_PLAY_STATUS: IslandPlayStatusSnapshot = {
     newspaperOpen: false,
     newspaperAnimateSpin: false,
     newsTickerText: null,
+    tvNewsOpen: false,
+    tvNewsSceneIndex: 0,
     eventModal: null,
     nearbyKind: 'none',
     nearbyLabel: '',
@@ -891,6 +894,18 @@ export function App() {
   const handleCloseKuroshioNewspaper = useCallback(() => {
     engineRef.current?.closeKuroshioNewspaper();
   }, []);
+  const handleCloseKuroshioTvNews = useCallback(() => {
+    engineRef.current?.closeKuroshioTvNews();
+  }, []);
+  const handleStepKuroshioTvNewsScene = useCallback((delta: -1 | 1) => {
+    engineRef.current?.stepKuroshioTvNewsScene(delta);
+  }, []);
+  const handleSelectKuroshioTvNewsScene = useCallback((index: number) => {
+    engineRef.current?.setKuroshioTvNewsScene(index);
+  }, []);
+  const handleCycleHomeTvChannelFromModal = useCallback(() => {
+    engineRef.current?.cycleHomeTvChannelFromModal();
+  }, []);
   const handleOpenKuroshioCaptainWill = useCallback(() => {
     engineRef.current?.openKuroshioCaptainWill();
   }, []);
@@ -1006,6 +1021,7 @@ export function App() {
   const kuroshioUnlockCinematicActive =
     status.islandPlay.kuroshio.unlockCinematicActive;
   const kuroshioNewspaperOpen = status.islandPlay.kuroshio.newspaperOpen;
+  const kuroshioTvNewsOpen = status.islandPlay.kuroshio.tvNewsOpen;
   const kuroshioEventModalOpen = status.islandPlay.kuroshio.eventModal !== null;
   const islandWatercraftMenuOpen = status.islandPlay.watercraft.menuOpen;
   const islandWatercraftResultOpen = status.islandPlay.watercraft.result !== null;
@@ -1038,6 +1054,7 @@ export function App() {
     !kuroshioPuzzleOpen &&
     !kuroshioUnlockCinematicActive &&
     !kuroshioNewspaperOpen &&
+    !kuroshioTvNewsOpen &&
     !kuroshioEventModalOpen &&
     !islandWatercraftMenuOpen &&
     !islandWatercraftResultOpen &&
@@ -1161,6 +1178,10 @@ export function App() {
         engineRef.current?.exitIslandFishing();
         return;
       }
+      if (kuroshioTvNewsOpen) {
+        engineRef.current?.closeKuroshioTvNews();
+        return;
+      }
       if (kuroshioNewspaperOpen) {
         engineRef.current?.closeKuroshioNewspaper();
         return;
@@ -1231,6 +1252,7 @@ export function App() {
     islandBinocularsActive,
     islandFishingModalOpen,
     islandFishingActive,
+    kuroshioTvNewsOpen,
     kuroshioNewspaperOpen,
     kuroshioPuzzleOpen,
     kuroshioEventModalOpen,
@@ -3271,7 +3293,11 @@ export function App() {
         <KuroshioEventModal
           event={status.islandPlay.kuroshio.eventModal}
           onDismiss={handleDismissKuroshioEventModal}
-          onOpenNewspaper={handleOpenKuroshioNewspaperFromDiscovery}
+          onOpenNewspaper={
+            status.islandPlay.kuroshio.eventModal?.kind === 'home_display'
+              ? handleOpenKuroshioNewspaper
+              : handleOpenKuroshioNewspaperFromDiscovery
+          }
         />
       )}
       {showNormalHud && (
@@ -3280,6 +3306,18 @@ export function App() {
           animateSpin={status.islandPlay.kuroshio.newspaperAnimateSpin}
           completedAtIso={status.islandPlay.kuroshio.completedAtIso}
           onClose={handleCloseKuroshioNewspaper}
+        />
+      )}
+      {showNormalHud && (
+        <KuroshioTvNewsModal
+          open={status.islandPlay.kuroshio.tvNewsOpen}
+          stage={status.islandPlay.kuroshio.stage}
+          sceneIndex={status.islandPlay.kuroshio.tvNewsSceneIndex}
+          onStepScene={handleStepKuroshioTvNewsScene}
+          onSelectScene={handleSelectKuroshioTvNewsScene}
+          onOpenNewspaper={handleOpenKuroshioNewspaper}
+          onCycleAmbientChannel={handleCycleHomeTvChannelFromModal}
+          onClose={handleCloseKuroshioTvNews}
         />
       )}
       {/* PHASE 6-ISLAND1b / 6-ISLAND3a: しおかぜ灯台「観光用そうがんきょう」オーバーレイ */}
@@ -3380,7 +3418,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-ISLAND3c
+        BUILD: PHASE 6-ISLAND3d
       </div>
     </div>
   );

@@ -12317,3 +12317,363 @@ body,
   }
 }
 
+/* ============================================================================
+ * PHASE 6-ISLAND3d: 自宅テレビ『ベイサイド・イブニングニュース』特別番組モーダル
+ * ============================================================================ */
+
+.kuroshio-modal-backdrop.is-tv-news {
+  background: rgba(2, 6, 23, 0.8);
+  padding: 16px;
+}
+
+.kuroshio-tv-shell {
+  width: min(820px, 96vw);
+  background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  border: 6px solid #334155;
+  border-radius: 22px;
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.72),
+    0 0 0 2px #475569 inset;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.kuroshio-tv-shell.is-special {
+  border-color: #92400e;
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.78),
+    0 0 26px rgba(250, 204, 21, 0.28),
+    0 0 0 2px #facc15 inset;
+}
+
+.kuroshio-tv-screen {
+  background: #020617;
+  display: flex;
+  flex-direction: column;
+}
+
+.kuroshio-tv-stage {
+  position: relative;
+  width: 100%;
+  min-height: 295px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.kuroshio-tv-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.kuroshio-tv-top-bar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px 6px;
+}
+
+.kuroshio-tv-channel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(15, 23, 42, 0.84);
+  border: 1px solid rgba(148, 163, 184, 0.5);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.kuroshio-tv-channel-tag {
+  color: #38bdf8;
+}
+
+.kuroshio-tv-location {
+  color: #e2e8f0;
+}
+
+.kuroshio-tv-live-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kuroshio-tv-cut-pill {
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(254, 240, 138, 0.55);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #fef08a;
+}
+
+.kuroshio-tv-live-badge {
+  background: #dc2626;
+  color: #ffffff;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  animation: kuroshioTvPulse 1.3s ease-in-out infinite;
+}
+
+.kuroshio-tv-live-badge.is-special {
+  background: linear-gradient(135deg, #dc2626, #b45309);
+  border: 1px solid #fef08a;
+  color: #fffbeb;
+}
+
+@keyframes kuroshioTvPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+.kuroshio-tv-program-strip {
+  position: relative;
+  z-index: 2;
+  align-self: flex-start;
+  margin: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 6px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.82);
+  border-left: 4px solid #38bdf8;
+}
+
+.kuroshio-tv-shell.is-special .kuroshio-tv-program-strip {
+  border-left-color: #facc15;
+}
+
+.kuroshio-tv-corner-badge {
+  background: #0284c7;
+  color: #f0f9ff;
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  font-weight: 900;
+}
+
+.kuroshio-tv-shell.is-special .kuroshio-tv-corner-badge {
+  background: #dc2626;
+  color: #fef08a;
+}
+
+.kuroshio-tv-program-title {
+  font-size: 13px;
+  font-weight: 900;
+  color: #f8fafc;
+}
+
+.kuroshio-tv-lower-third {
+  position: relative;
+  z-index: 2;
+  margin: 56px 14px 12px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: rgba(2, 6, 23, 0.88);
+  border: 1.5px solid rgba(56, 189, 248, 0.7);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.kuroshio-tv-shell.is-special .kuroshio-tv-lower-third {
+  border-color: rgba(250, 204, 21, 0.85);
+}
+
+.kuroshio-tv-speaker {
+  display: inline-block;
+  margin-bottom: 4px;
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: #0369a1;
+  color: #e0f2fe;
+  font-size: 11.5px;
+  font-weight: 900;
+}
+
+.kuroshio-tv-shell.is-special .kuroshio-tv-speaker {
+  background: #b91c1c;
+  color: #fef08a;
+}
+
+.kuroshio-tv-headline {
+  margin: 0 0 6px;
+  font-size: clamp(16px, 2.3vw, 20px);
+  line-height: 1.3;
+  font-weight: 900;
+  color: #fef08a;
+}
+
+.kuroshio-tv-body {
+  margin: 0;
+  font-size: clamp(13.5px, 1.8vw, 15.5px);
+  line-height: 1.62;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.kuroshio-tv-ticker {
+  display: flex;
+  align-items: center;
+  background: #0f172a;
+  border-top: 2px solid #38bdf8;
+  height: 36px;
+  overflow: hidden;
+}
+
+.kuroshio-tv-shell.is-special .kuroshio-tv-ticker {
+  background: #450a0a;
+  border-top-color: #facc15;
+}
+
+.kuroshio-tv-ticker-label {
+  flex: 0 0 auto;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 12px;
+  background: #0284c7;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.kuroshio-tv-shell.is-special .kuroshio-tv-ticker-label {
+  background: #dc2626;
+  color: #fef08a;
+}
+
+.kuroshio-tv-ticker-viewport {
+  flex: 1 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.kuroshio-tv-ticker-track {
+  display: inline-block;
+  padding-left: 100%;
+  font-size: 13px;
+  font-weight: 800;
+  color: #fef9c3;
+  animation: kuroshioTvMarquee 22s linear infinite;
+}
+
+@keyframes kuroshioTvMarquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-100%);
+  }
+}
+
+.kuroshio-tv-bezel-footer {
+  padding: 12px 16px 14px;
+  background: linear-gradient(180deg, #0f172a 0%, #020617 100%);
+  border-top: 1px solid #334155;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kuroshio-tv-dots {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
+.kuroshio-tv-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 1.5px solid #94a3b8;
+  background: #1e293b;
+  padding: 0;
+  cursor: pointer;
+}
+
+.kuroshio-tv-dot.is-active {
+  width: 30px;
+  background: #facc15;
+  border-color: #fef08a;
+}
+
+.kuroshio-tv-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.kuroshio-tv-btn {
+  padding: 9px 14px;
+  border-radius: 10px;
+  border: 1.5px solid #475569;
+  background: #1e293b;
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.kuroshio-tv-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.kuroshio-tv-btn.is-primary {
+  background: linear-gradient(135deg, #0284c7, #1d4ed8);
+  border-color: #7dd3fc;
+}
+
+.kuroshio-tv-btn.is-gold {
+  background: linear-gradient(135deg, #b91c1c, #ca8a04);
+  border-color: #fef08a;
+  color: #fffbeb;
+}
+
+.kuroshio-tv-btn.is-subtle {
+  background: #0f172a;
+  border-color: #334155;
+  color: #cbd5e1;
+  font-size: 12px;
+}
+
+.kuroshio-tv-btn.is-close {
+  background: #334155;
+  border-color: #94a3b8;
+}
+
+@media (max-width: 640px) {
+  .kuroshio-tv-lower-third {
+    margin: 24px 10px 10px;
+    padding: 10px 12px;
+  }
+  .kuroshio-tv-btn {
+    flex: 1 1 130px;
+    font-size: 12px;
+    padding: 8px 10px;
+  }
+}
+
+

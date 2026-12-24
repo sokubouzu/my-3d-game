@@ -39,7 +39,7 @@ export function DebugHud({ status, onDebugWarp }: DebugHudProps) {
 
       {expanded && (
         <div className="hud-details">
-          <div className="hud-title">my-3d-game (PHASE 6-ISLAND3c)</div>
+          <div className="hud-title">my-3d-game (PHASE 6-ISLAND3d)</div>
           {onDebugWarp && (
             <div className="hud-warp-section" aria-label="エリアワープ">
               <div className="hud-warp-title">
