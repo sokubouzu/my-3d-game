@@ -449,6 +449,8 @@ export interface PlayerHomeUpdateResult {
   faucetAudioLevel: number;
   /** 常設Web Audio 2Fシャワー音レベル (0..1、28m以遠・OFF時は0) */
   showerAudioLevel: number;
+  /** PHASE 6-ISLAND3d: 黒潮号ミステリー完結済みフラグ */
+  kuroshioCompleted: boolean;
 }
 
 export interface PlayerHomeStats {
@@ -483,6 +485,11 @@ export interface PlayerHomeHandle {
     kind: HomeGimmickKind,
     tvLiveCtx: HomeTvLiveContext,
   ) => HomeGimmickTriggerResult | null;
+  setTvChannel: (
+    channel: HomeTvChannel,
+    tvLiveCtx: HomeTvLiveContext,
+  ) => HomeTvChannel;
+  setKuroshioCompleted: (completed: boolean) => void;
   getSeatWorldPose: (seatId: HomeSeatId) => HomeSeatWorldPose;
   getShowerWorldPose: () => HomeShowerWorldPose;
   setShowerSequenceState: (active: boolean, intensity01: number) => void;
@@ -1217,7 +1224,7 @@ export function buildPlayerHomeAndGarage(
     minZ: number,
     maxZ: number,
     vehicleOnly = false,
-  ): void => {
+  ): string => {
     localMinScratch.set(minX, minY, minZ);
     localMaxScratch.set(maxX, maxY, maxZ);
     root.localToWorld(localMinScratch);
@@ -1231,6 +1238,7 @@ export function buildPlayerHomeAndGarage(
     const wMaxY = Math.max(localMinScratch.y, localMaxScratch.y);
     collisionWorld.upsertCollider(id, cx, cz, w, d, 0, wMinY, wMaxY, vehicleOnly);
     colliderIds.push(id);
+    return id;
   };
 
   const registerLocalSurface = (

@@ -56,7 +56,8 @@ export type HomePromptKind =
   | 'home_seat'
   | 'home_seat_stand'
   | 'home_shower'
-  | 'home_closet';
+  | 'home_closet'
+  | 'home_kuroshio_display';
 export type HomeModalKind = 'none' | 'bed' | 'garage' | 'closet';
 
 export function getHomeGimmickFromPrompt(prompt: HomePromptKind): HomeGimmickKind {

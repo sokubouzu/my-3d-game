@@ -109,6 +109,8 @@ export interface DialogueContext {
   readonly storedGarageCount?: number;
   readonly trustLevel?: number;
   readonly nowMs?: number;
+  /** PHASE 6-ISLAND3d: 黒潮号ミステリー完結済みフラグ */
+  readonly kuroshioCompleted?: boolean;
 }
 
 export interface DialogueCompletionReward {
