@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { RENDER_CONFIG } from './config';
 import { createWebGL2Renderer, type RendererBundle } from './renderer';
 import { getGltfLoader, disposeLoaders } from './loaders';
+import {
+  CROWD_NPC_ROOT_NAME,
+  CrowdNpcManager,
+} from './crowdNpcManager';
+import type { CrowdVehicleThreat } from './crowdNpcLogic';
 import { InputManager } from '../input/inputManager';
 import { loadPlayerModel, type LoadedPlayerModel } from '../player/playerModel';
 import { PlayerWetnessController } from '../player/playerWetness';
@@ -2358,15 +2363,28 @@ export function startGameEngine(
 
   const inputManager = new InputManager(canvas);
 
-  // エリア切替時の共有常駐オブジェクト判定（空・天候・太陽・照明・プレイヤー・竹芝ルート・島ルート）
+  // エリア切替時の共有常駐オブジェクト判定（空・天候・太陽・照明・プレイヤー・群衆NPC・竹芝ルート・島ルート）
   const SHARED_SCENE_OBJECT_NAMES = new Set<string>([
     'TimeOfDaySkyDome',
     'TimeOfDaySunGlow',
     'WeatherRainParticles',
     'PlayerWetDripParticles',
+    CROWD_NPC_ROOT_NAME,
     TAKESHIBA_ROOT_NAME,
     ISLAND_ROOT_NAME,
   ]);
+  let crowdNpcManager: CrowdNpcManager | null = null;
+  const getCrowdGroundHeight = (x: number, z: number): number =>
+    getActiveCollisionWorld().getGroundHeight(x, z);
+  const crowdPlayerVehicleThreat = {
+    x: 0,
+    z: 0,
+    vx: 0,
+    vz: 0,
+    speedMs: 0,
+    radius: 1.8,
+  };
+  const crowdVehicleThreatsScratch: CrowdVehicleThreat[] = [];
   const savedCityObjectVisibility = new WeakMap<THREE.Object3D, boolean>();
   const hiddenCityObjects: THREE.Object3D[] = [];
 
@@ -3242,6 +3260,7 @@ export function startGameEngine(
       }
       hiddenCityObjects.length = 0;
     }
+    crowdNpcManager?.setArea(targetArea, getCrowdGroundHeight);
   };
 
   const performTrainAreaSwitch = (
@@ -3839,7 +3858,7 @@ export function startGameEngine(
     },
   );
 
-  // 3-B: 歩道および横断歩道を歩く AI 歩行者6人（SkeletonUtils.clone + 独立 AnimationMixer + 信号連動）
+  // 3-B: 重要会話NPC（田中・佐藤）・SWAT警察・店舗/竹芝/島NPC共有テンプレート管理（旧環境モブ20体は PHASE 6-NPC1 CrowdNpcManager へ置換）
   const pedestrianManager = new PedestrianManager(
     scene,
     collisionWorld,
@@ -3848,7 +3867,12 @@ export function startGameEngine(
       pedestrianStatus = nextPedStatus;
       emitStatus();
     },
+    undefined,
+    false,
   );
+  // PHASE 6-NPC1: リアル頭身NPC9体＋共通モーション8本・60FPS群衆LODマネージャー
+  crowdNpcManager = new CrowdNpcManager(scene, maxAnisotropy);
+  crowdNpcManager.setArea(activeWorldArea, getCrowdGroundHeight);
   impactPedestrianManager = pedestrianManager;
   // PHASE 5-KONBINI2: 既存リアル NPC モデル（claire）を北通りコンビニ店内レジ店員として共有再利用
   pedestrianManager.onCitizenTemplateReady(
@@ -5079,6 +5103,7 @@ export function startGameEngine(
       }
       pedestrianObstacles.length = 0;
       pedestrianManager.appendPedestrianObstacles(pedestrianObstacles);
+      crowdNpcManager?.appendTrafficObstacles(pedestrianObstacles);
 
       trafficManager.update(
         dt,
@@ -5108,7 +5133,18 @@ export function startGameEngine(
         timeOfDayController?.getNightFactor() ?? 0,
         null,
       );
-      pedestrianStatus.activePoolCount = pedestrianManager.getStatus().activePoolCount;
+      crowdNpcManager?.update({
+        dt,
+        camera,
+        playerX: focusPos.x,
+        playerZ: focusPos.z,
+        getGroundY: getCrowdGroundHeight,
+        trafficLights,
+        nightFactor: timeOfDayController?.getNightFactor() ?? 0,
+      });
+      pedestrianStatus.activePoolCount =
+        pedestrianManager.getStatus().activePoolCount +
+        (crowdNpcManager?.getStatus().visibleCount ?? 0);
 
       if (wildlifeSystem) {
         wildlifeSystem.update(
@@ -7924,6 +7960,7 @@ export function startGameEngine(
 
     pedestrianObstacles.length = 0;
     pedestrianManager.appendPedestrianObstacles(pedestrianObstacles);
+    crowdNpcManager?.appendTrafficObstacles(pedestrianObstacles);
 
     trafficManager.update(
       dt,
@@ -8434,6 +8471,47 @@ export function startGameEngine(
     }
     } // end if (activeWorldArea === 'takeshiba') else
     } // end if (!isArrestCinematicActive)
+
+    // PHASE 6-NPC1: リアル頭身群衆NPC（元の街20体 / 竹芝18体 / しおかぜじま15体）の60FPS LOD・丸影・行動更新
+    if (crowdNpcManager) {
+      crowdVehicleThreatsScratch.length = 0;
+      if (
+        activeWorldArea === 'city' &&
+        controlMode === 'vehicle' &&
+        activeVehicle
+      ) {
+        activeVehicle.getPosition(tempVehiclePos);
+        const vehSpeed = activeVehicle.getSpeed();
+        const vehYaw = activeVehicle.getYaw();
+        const vehDims = activeVehicle.getDimensions();
+        crowdPlayerVehicleThreat.x = tempVehiclePos.x;
+        crowdPlayerVehicleThreat.z = tempVehiclePos.z;
+        crowdPlayerVehicleThreat.vx = Math.sin(vehYaw) * vehSpeed;
+        crowdPlayerVehicleThreat.vz = Math.cos(vehYaw) * vehSpeed;
+        crowdPlayerVehicleThreat.speedMs = Math.abs(vehSpeed);
+        crowdPlayerVehicleThreat.radius = Math.max(
+          vehDims.width,
+          vehDims.length,
+        ) * 0.5;
+        crowdVehicleThreatsScratch.push(crowdPlayerVehicleThreat);
+      }
+      crowdNpcManager.update({
+        dt,
+        camera,
+        playerX: focusPos.x,
+        playerZ: focusPos.z,
+        getGroundY: getCrowdGroundHeight,
+        vehicleThreats: crowdVehicleThreatsScratch,
+        trafficLights: activeWorldArea === 'city' ? trafficLights : null,
+        playerActiveBenchId: streetLifeSystem.getActiveBench()?.id ?? null,
+        nightFactor: timeOfDayController?.getNightFactor() ?? 0,
+      });
+      if (activeWorldArea === 'city') {
+        pedestrianStatus.activePoolCount =
+          pedestrianManager.getStatus().activePoolCount +
+          crowdNpcManager.getStatus().visibleCount;
+      }
+    }
 
     // 5-F1: さくら中央公園の噴水（水面波紋UVスクロール・水流・しぶきパーティクル）および距離減衰水音（市街地滞在時のみ更新）
     const fountainRainAmount = weatherController?.getRainAmount() ?? 0;
@@ -10683,6 +10761,8 @@ export function startGameEngine(
       policeSystem?.dispose();
       policeSystem = null;
       closeNpcDialogueInternal(false);
+      crowdNpcManager?.dispose();
+      crowdNpcManager = null;
       pedestrianManager.dispose();
       dogSystem?.dispose();
       dogSystem = null;
