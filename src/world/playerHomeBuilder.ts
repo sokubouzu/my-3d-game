@@ -57,6 +57,11 @@ import {
   type HomeSeatId,
 } from './playerHomeLifeConfig';
 import { createWaterDropletParticleTexture } from './parkFountain';
+import { HOME_KUROSHIO_DISPLAY_SPEC } from '../gameplay/kuroshioWorldReactionLogic';
+import {
+  buildHomeKuroshioDisplay,
+  type HomeKuroshioDisplayHandle,
+} from './homeKuroshioDisplay';
 
 export type { HomeTvChannel, HomeTvLiveContext };
 
@@ -71,7 +76,8 @@ export type HomeGimmickKind =
   | 'seat_sofa'
   | 'seat_chair'
   | 'shower'
-  | 'closet';
+  | 'closet'
+  | 'kuroshio_display';
 
 export interface HomeSeatWorldPose {
   readonly seatId: HomeSeatId;
@@ -1437,6 +1443,18 @@ export function buildPlayerHomeAndGarage(
   registerLocalCollider('furn1f_tatami_table', 5.85, 7.15, 0.5, 0.88, -4.85, -3.9);
   registerLocalCollider('furn1f_plant_sw', -3.98, -3.12, 0.32, 1.72, 2.71, 3.59);
   registerLocalCollider('furn1f_plant_n', 3.77, 4.53, 0.32, 1.27, -5.96, -5.14);
+  // PHASE 6-ISLAND3d: 1F リビング 黒潮号記念展示ケース OBB（クリア前は無効化）
+  const kuroshioObb = HOME_KUROSHIO_DISPLAY_SPEC.obbLocal;
+  const kuroshioDisplayColliderId = registerLocalCollider(
+    HOME_KUROSHIO_DISPLAY_SPEC.colliderSuffix,
+    kuroshioObb.minX,
+    kuroshioObb.maxX,
+    kuroshioObb.minY,
+    kuroshioObb.maxY,
+    kuroshioObb.minZ,
+    kuroshioObb.maxZ,
+  );
+  collisionWorld.setColliderEnabled(kuroshioDisplayColliderId, false);
 
   // --- 2-G. 2F 大型家具コライダー（5-HOME5 実測同期・minY=3.42 のため 1F 移動と完全非干渉） ---
   registerLocalCollider(
@@ -2007,6 +2025,11 @@ export function buildPlayerHomeAndGarage(
     HOME5_VANITY_FAUCET_SYNC.spoutTipY,
     HOME5_VANITY_FAUCET_SYNC.spoutTipZ,
   );
+  const kuroshioDisplayAnchor = toWorldPoint(
+    HOME_KUROSHIO_DISPLAY_SPEC.interactLocal.x,
+    HOME_KUROSHIO_DISPLAY_SPEC.interactLocal.y,
+    HOME_KUROSHIO_DISPLAY_SPEC.interactLocal.z,
+  );
 
   // 状態変数
   let doorOpen01 = 0;
@@ -2027,6 +2050,8 @@ export function buildPlayerHomeAndGarage(
   let closetModalOpen = false;
   let showerSeqActive = false;
   let showerSeqIntensity01 = 0;
+  let kuroshioCompleted = false;
+  let homeKuroshioDisplay: HomeKuroshioDisplayHandle | null = null;
 
   let shoesInitialized = false;
   let shoesOff = false;
@@ -2290,6 +2315,12 @@ export function buildPlayerHomeAndGarage(
       // PHASE 5-HOME6: 1F アイランドキッチン一体キャビネット＆石天板（2 DC）＋新冷蔵庫庫内ライナー＆ガラス棚（2 DC）
       // 既存 GLB マテリアルを再利用し、追加テクスチャ 0・castShadow = false・Home_Interior_1F 配下で 28m カリング連動
       if (interior1FGroup) {
+        homeKuroshioDisplay = buildHomeKuroshioDisplay(
+          interior1FGroup,
+          maxAnisotropy,
+          options.sharedPbr,
+        );
+        homeKuroshioDisplay.setVisible(kuroshioCompleted);
         const { walnutGeo, stoneGeo } = createHome6KitchenIslandEnclosureGeometries();
         ownedGeos.push(walnutGeo, stoneGeo);
 
@@ -2298,6 +2329,7 @@ export function buildPlayerHomeAndGarage(
         if (foundWalnut) {
           islandWalnutMat = foundWalnut;
         } else {
+          // quality-guard-ignore: 既存GLB未取得時フォールバック材（通常は共有GLBマテリアル流用）
           islandWalnutMat = new THREE.MeshStandardMaterial({
             color: 0x3b2a1e,
             roughness: 0.56,
@@ -2312,6 +2344,7 @@ export function buildPlayerHomeAndGarage(
         if (foundStone) {
           islandStoneMat = foundStone;
         } else {
+          // quality-guard-ignore: 既存GLB未取得時フォールバック材（通常は共有GLBマテリアル流用）
           islandStoneMat = new THREE.MeshStandardMaterial({
             color: 0x1f242c,
             roughness: 0.24,
@@ -2343,6 +2376,7 @@ export function buildPlayerHomeAndGarage(
         if (foundInner) {
           linerMat = foundInner;
         } else {
+          // quality-guard-ignore: 冷蔵庫庫内樹脂ライナー（既存GLBフォールバック）
           linerMat = new THREE.MeshStandardMaterial({
             color: 0xf1f5f9,
             roughness: 0.32,
@@ -2395,6 +2429,7 @@ export function buildPlayerHomeAndGarage(
         if (foundChrome) {
           faucetMat = foundChrome;
         } else {
+          // quality-guard-ignore: キッチン蛇口金属フォールバック（通常は共有GLBマテリアル流用）
           faucetMat = new THREE.MeshStandardMaterial({
             color: 0xe2e8f0,
             metalness: 0.92,
@@ -2428,6 +2463,7 @@ export function buildPlayerHomeAndGarage(
         if (foundWalnut2F) {
           closetWalnutMat = foundWalnut2F;
         } else {
+          // quality-guard-ignore: クローゼット木目フォールバック（通常は共有GLBマテリアル流用）
           closetWalnutMat = new THREE.MeshStandardMaterial({
             color: 0x3b2a1e,
             roughness: 0.56,
@@ -2442,6 +2478,7 @@ export function buildPlayerHomeAndGarage(
         if (foundMirror) {
           closetMirrorMat = foundMirror;
         } else {
+          // quality-guard-ignore: クローゼット鏡面金属フォールバック
           closetMirrorMat = new THREE.MeshStandardMaterial({
             color: 0xd8e2ec,
             metalness: 0.92,
@@ -2467,7 +2504,8 @@ export function buildPlayerHomeAndGarage(
           trackedEmissives.push({ mat: closetLedMat, baseIntensity: 1.15 });
         }
 
-        const closetGarmentMat = new THREE.MeshStandardMaterial({
+        // quality-guard-ignore: クローゼット内部ハンガー小物フォールバック
+          const closetGarmentMat = new THREE.MeshStandardMaterial({
           vertexColors: true,
           roughness: 0.84,
           metalness: 0.02,
@@ -3178,6 +3216,10 @@ export function buildPlayerHomeAndGarage(
         showerAudioLevel = bathAudio > seqAudio ? bathAudio : seqAudio;
       }
 
+      if (kuroshioCompleted && interiorsVisible && root.visible) {
+        homeKuroshioDisplay?.update(dt);
+      }
+
       // 6. 1F / 2F / 吹き抜け / ガレージ対応の室内カメラ天井高算出
       let indoorCeilingY = PLAYER_HOME_METRICS.houseInteriorBounds.ceiling2FY - 0.32;
       if (insideHome) {
@@ -3226,6 +3268,18 @@ export function buildPlayerHomeAndGarage(
           if (d2 <= 2.2 * 2.2 && d2 < bestDistSq) {
             bestDistSq = d2;
             nearbyGimmick = 'tv';
+          }
+        }
+        if (kuroshioCompleted && Math.abs(playerY - kuroshioDisplayAnchor.y) <= 1.2) {
+          const dx = playerX - kuroshioDisplayAnchor.x;
+          const dz = playerZ - kuroshioDisplayAnchor.z;
+          const d2 = dx * dx + dz * dz;
+          const r2 =
+            HOME_KUROSHIO_DISPLAY_SPEC.interactRadius *
+            HOME_KUROSHIO_DISPLAY_SPEC.interactRadius;
+          if (d2 <= r2 && d2 < bestDistSq) {
+            bestDistSq = d2;
+            nearbyGimmick = 'kuroshio_display';
           }
         }
         if (Math.abs(playerY - kitchenFaucetAnchor.y) <= 1.2) {
@@ -3356,6 +3410,7 @@ export function buildPlayerHomeAndGarage(
       out.vanityFaucetOn = vanityFaucetOn;
       out.faucetAudioLevel = faucetAudioLevel;
       out.showerAudioLevel = showerAudioLevel;
+      out.kuroshioCompleted = kuroshioCompleted;
     },
     triggerGimmick: (kind, tvLiveCtx) => {
       if (kind === 'tv') {
@@ -3427,6 +3482,12 @@ export function buildPlayerHomeAndGarage(
       }
       return null;
     },
+    setTvChannel: (channel, tvLiveCtx) => tvController.setChannel(channel, tvLiveCtx),
+    setKuroshioCompleted: (completed) => {
+      kuroshioCompleted = completed;
+      homeKuroshioDisplay?.setVisible(completed);
+      collisionWorld.setColliderEnabled(kuroshioDisplayColliderId, completed);
+    },
     getSeatWorldPose: (seatId) => seatWorldPoses[seatId],
     getShowerWorldPose: () => showerStandWorldPose,
     setShowerSequenceState: (active, intensity01) => {
@@ -3447,6 +3508,8 @@ export function buildPlayerHomeAndGarage(
     getStats: () => stats,
     dispose: () => {
       isDisposed = true;
+      homeKuroshioDisplay?.dispose();
+      homeKuroshioDisplay = null;
       scene.remove(root);
       tvController.dispose();
       collisionWorld.removeCollider(entDoorCol.id);

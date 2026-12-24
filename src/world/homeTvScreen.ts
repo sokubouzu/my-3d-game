@@ -10,6 +10,8 @@ export interface HomeTvLiveContext {
   walletBalance: number;
   cityRankLevel: number;
   cityRankTitle: string;
+  /** PHASE 6-ISLAND3d: 黒潮号ミステリー完結済みフラグ */
+  kuroshioCompleted?: boolean;
 }
 
 export const HOME_TV_CHANNEL_TITLES: Readonly<Record<HomeTvChannel, string>> = {
@@ -75,6 +77,7 @@ const WEATHER_INFO: Readonly<
 
 const NEWS_HEADLINES: readonly string[] = [
   '【速報】西ニュータウン・マイホーム地区で新生活スタート！',
+  '【噂】しおかぜじまに150年前の「黒潮号」の謎？',
   '【交通】中央大通り・外周環状線は順調に流れています',
   '【バス】さくら中央駅前発 路線バス・観光バスは定時運行中',
   '【街角】さくら中央公園の噴水＆遊具エリアが家族連れに人気',
@@ -144,9 +147,9 @@ export class HomeTvScreenController {
     return mat;
   }
 
-  /** チャンネルを OFF -> Ch.1 -> Ch.2 -> Ch.3 -> OFF で循環切替する */
-  public cycleChannel(liveCtx: HomeTvLiveContext): HomeTvChannel {
-    this.channel = ((this.channel + 1) % 4) as HomeTvChannel;
+  /** チャンネルを明示的に設定する（PHASE 6-ISLAND3d ニュース特番連携用） */
+  public setChannel(channel: HomeTvChannel, liveCtx: HomeTvLiveContext): HomeTvChannel {
+    this.channel = channel;
     this.accumSec = 0;
     this.dirty = true;
     this.applyMaterialState();
@@ -155,6 +158,11 @@ export class HomeTvScreenController {
       this.dirty = false;
     }
     return this.channel;
+  }
+
+  /** チャンネルを OFF -> Ch.1 -> Ch.2 -> Ch.3 -> OFF で循環切替する */
+  public cycleChannel(liveCtx: HomeTvLiveContext): HomeTvChannel {
+    return this.setChannel(((this.channel + 1) % 4) as HomeTvChannel, liveCtx);
   }
 
   /** 毎フレーム呼び出し可（TV OFF または 28m 以遠は即時 return、ON 中も 0.5秒ごとにのみ描画） */
@@ -340,12 +348,19 @@ export class HomeTvScreenController {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, TV_WIDTH, TV_HEIGHT);
 
+    const isSpecial = live.kuroshioCompleted === true;
     // 赤ニュースヘッダー
-    ctx.fillStyle = '#b91c1c';
+    ctx.fillStyle = isSpecial ? '#991b1b' : '#b91c1c';
     ctx.fillRect(0, 0, TV_WIDTH, 40);
-    ctx.fillStyle = '#fef2f2';
-    ctx.font = 'bold 19px sans-serif';
-    ctx.fillText('Ch.2 REAL CITY NEWS 24', 14, 27);
+    ctx.fillStyle = isSpecial ? '#fde047' : '#fef2f2';
+    ctx.font = isSpecial ? 'bold 15px sans-serif' : 'bold 19px sans-serif';
+    ctx.fillText(
+      isSpecial
+        ? 'Ch.2 ベイサイド・イブニング【緊急特番】'
+        : 'Ch.2 ベイサイド・イブニングニュース',
+      14,
+      26,
+    );
 
     // 点滅 ON AIR バッジ
     const blinkOn = this.tickCount % 2 === 0;
@@ -364,26 +379,38 @@ export class HomeTvScreenController {
     // メインニュースボード
     ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
     ctx.fillRect(16, 54, 304, 140);
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = isSpecial ? '#facc15' : '#38bdf8';
+    ctx.lineWidth = isSpecial ? 2 : 1.5;
     ctx.strokeRect(16, 54, 304, 140);
 
     const headlineIdx = Math.floor(this.tickCount / 6) % NEWS_HEADLINES.length;
-    ctx.fillStyle = '#fbbf24';
+    ctx.fillStyle = isSpecial ? '#fde047' : '#fbbf24';
     ctx.font = 'bold 14px sans-serif';
-    ctx.fillText('TOPICS / リアルシティ最新ニュース', 28, 78);
+    ctx.fillText(
+      isSpecial ? '★ 緊急特別番組 / 世紀の大発見！' : 'TOPICS / ベイサイド最新ニュース',
+      28,
+      78,
+    );
 
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 16px sans-serif';
-    const headline = NEWS_HEADLINES[headlineIdx];
+    const headline = isSpecial
+      ? '【祝・世紀の大発見】黒潮号の秘宝ついに解明！'
+      : NEWS_HEADLINES[headlineIdx];
     ctx.fillText(headline.slice(0, 17), 28, 110);
     if (headline.length > 17) {
       ctx.fillText(headline.slice(17), 28, 134);
     }
 
-    ctx.fillStyle = '#94a3b8';
+    ctx.fillStyle = isSpecial ? '#fde68a' : '#94a3b8';
     ctx.font = '13px sans-serif';
-    ctx.fillText(`現在の天気: ${wInfo.label}  /  道路状況: スムーズ`, 28, 174);
+    ctx.fillText(
+      isSpecial
+        ? '報奨金 ¥40,000 ＆ 蒼海の羅針盤 贈呈！'
+        : `現在の天気: ${wInfo.label}  /  道路状況: スムーズ`,
+      28,
+      174,
+    );
 
     // 右パネル: プレイヤーのシティランク＆所持金ライブレポート
     ctx.fillStyle = 'rgba(30, 41, 59, 0.85)';

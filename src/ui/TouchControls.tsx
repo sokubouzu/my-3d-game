@@ -968,6 +968,7 @@ export function TouchControls({
           !islandPlay.kuroshio.puzzleOpen &&
           !islandPlay.kuroshio.unlockCinematicActive &&
           !islandPlay.kuroshio.newspaperOpen &&
+          !islandPlay.kuroshio.tvNewsOpen &&
           islandPlay.nearbyBinoculars && (
             <button
               type="button"
@@ -988,7 +989,7 @@ export function TouchControls({
             </button>
           )}
 
-        {/* 6-ISLAND3a / 3c: 黒潮号ミステリー 展示スタンド／記念ボード／夜の森石碑／封印石碑／宝物庫ボタン */}
+        {/* 6-ISLAND3a / 3c / 3d: 黒潮号ミステリー 展示スタンド／記念ボード／夜の森石碑／封印石碑／宝物庫／竹芝＆街ボードボタン */}
         {isFootMode &&
           !playground.isPlaying &&
           !npcDialogue.active &&
@@ -1008,6 +1009,7 @@ export function TouchControls({
           !islandPlay.kuroshio.puzzleOpen &&
           !islandPlay.kuroshio.unlockCinematicActive &&
           !islandPlay.kuroshio.newspaperOpen &&
+          !islandPlay.kuroshio.tvNewsOpen &&
           islandPlay.kuroshio.nearbyKind !== 'none' && (
             <button
               type="button"
@@ -1024,17 +1026,20 @@ export function TouchControls({
               aria-label={islandPlay.kuroshio.nearbyVerb || 'しらべる'}
             >
               <span className="street-interact-main">
-                {islandPlay.kuroshio.nearbyKind === 'prologue_stand'
-                  ? islandPlay.kuroshio.stage === 'completed'
-                    ? '📰 ごうがい を よむ'
-                    : '📜 きろく を よむ'
-                  : islandPlay.kuroshio.nearbyKind === 'forest_stone'
-                    ? '🪨 せきひ を しらべる'
-                    : islandPlay.kuroshio.stage === 'completed'
-                      ? '👑 ほうもつこ を みる'
-                      : islandPlay.kuroshio.stage === 'final_vault'
-                        ? '🔓 ふういん を とく'
-                        : '⚓ ふういん を しらべる'}
+                {islandPlay.kuroshio.nearbyKind === 'takeshiba_board' ||
+                islandPlay.kuroshio.nearbyKind === 'city_news_vision'
+                  ? '📰 ごうがい を よむ'
+                  : islandPlay.kuroshio.nearbyKind === 'prologue_stand'
+                    ? islandPlay.kuroshio.stage === 'completed'
+                      ? '📰 ごうがい を よむ'
+                      : '📜 きろく を よむ'
+                    : islandPlay.kuroshio.nearbyKind === 'forest_stone'
+                      ? '🪨 せきひ を しらべる'
+                      : islandPlay.kuroshio.stage === 'completed'
+                        ? '👑 ほうもつこ を みる'
+                        : islandPlay.kuroshio.stage === 'final_vault'
+                          ? '🔓 ふういん を とく'
+                          : '⚓ ふういん を しらべる'}
               </span>
               <span className="street-interact-sub">
                 {islandPlay.kuroshio.nearbyLabel} (E/F)

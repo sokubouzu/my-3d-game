@@ -17,6 +17,10 @@ import {
   type TakeshibaTalkableNpcOut,
 } from './takeshibaBaysideLife';
 import {
+  createTakeshibaKuroshioBoard,
+  type TakeshibaKuroshioBoardHandle,
+} from './kuroshioWorldDisplays';
+import {
   buildTakeshibaBaysideStructures,
   type TakeshibaBaysideStructuresHandle,
 } from './takeshibaBaysideStructures';
@@ -69,6 +73,7 @@ export interface TakeshibaAreaHandle {
   readonly ensureLoaded: () => Promise<void>;
   readonly setActive: (active: boolean) => void;
   readonly setNightFactor: (factor: number) => void;
+  readonly setKuroshioCompleted: (completed: boolean) => void;
   readonly syncOceanAtmosphere: (input: TakeshibaOceanAtmosphereInput) => void;
   readonly updateArea: (
     dt: number,
@@ -174,6 +179,8 @@ export function createTakeshibaAreaController(
   let baysideLife: TakeshibaBaysideLifeHandle | null = null;
   let cruiseBoats: TakeshibaCruiseBoatsHandle | null = null;
   let cruiseEvents: TakeshibaCruiseEventsHandle | null = null;
+  let kuroshioBoard: TakeshibaKuroshioBoardHandle | null = null;
+  let kuroshioCompleted = false;
   let loaded = false;
   let isDisposed = false;
   let currentNightFactor = 0;
@@ -242,6 +249,16 @@ export function createTakeshibaAreaController(
     if (!cruiseEvents) {
       cruiseEvents = createTakeshibaCruiseEvents(root);
     }
+    if (!kuroshioBoard) {
+      kuroshioBoard = createTakeshibaKuroshioBoard(
+        root,
+        collisionWorld,
+        maxAnisotropy,
+        options.sharedPbr,
+      );
+      kuroshioBoard.setCompleted(kuroshioCompleted);
+      kuroshioBoard.setNightFactor(currentNightFactor);
+    }
     // PHASE 6-BAYSIDE2 / FIX-OCEAN1-POLISH: 竹芝初回進入時にのみ船・イルカ・クジラ GLB を遅延ロード（元の街起動負荷・VRAM 0）
     cruiseBoats.ensureModelsLoaded();
     cruiseEvents.ensureModelsLoaded();
@@ -255,6 +272,7 @@ export function createTakeshibaAreaController(
     oceanVisuals?.setNightFactor(currentNightFactor);
     baysideLife?.setNightFactor(currentNightFactor);
     cruiseBoats?.setNightFactor(currentNightFactor);
+    kuroshioBoard?.setNightFactor(currentNightFactor);
   };
 
   const ensureLoaded = (): Promise<void> => {
@@ -279,6 +297,10 @@ export function createTakeshibaAreaController(
       root.visible = active;
     },
     setNightFactor: applyNightFactor,
+    setKuroshioCompleted: (completed: boolean) => {
+      kuroshioCompleted = completed;
+      kuroshioBoard?.setCompleted(completed);
+    },
     syncOceanAtmosphere: (input: TakeshibaOceanAtmosphereInput) => {
       oceanVisuals?.syncAtmosphere(input);
     },
@@ -473,6 +495,8 @@ export function createTakeshibaAreaController(
       cruiseEvents = null;
       cruiseBoats?.dispose();
       cruiseBoats = null;
+      kuroshioBoard?.dispose();
+      kuroshioBoard = null;
       baysideLife?.dispose();
       baysideLife = null;
       oceanVisuals?.dispose();

@@ -284,6 +284,7 @@ import {
   type PedestrianStatus,
 } from '../pedestrians';
 import {
+  CITIZEN_DIALOGUES,
   NpcDialogueSession,
   resolveCitizenSpeakerInfo,
   type NpcDialogueStatusSnapshot,
@@ -296,6 +297,15 @@ import {
   getIslandDialoguesForTreasureState,
   resolveIslandAreaLabel,
 } from '../data/islandDialogues';
+import {
+  buildKuroshioTvProgram,
+  clampKuroshioTvSceneIndex,
+  findNearbyWorldKuroshioBoard,
+  getCityCitizenDialoguesForKuroshioState,
+  getTakeshibaDialoguesForKuroshioState,
+  stepKuroshioTvSceneIndex,
+} from '../gameplay/kuroshioWorldReactionLogic';
+import { createCityKuroshioNewsBoard } from '../world/kuroshioWorldDisplays';
 import {
   ArrestCinematicController,
   POLICE_CRUISER_GLB_URL,
@@ -527,7 +537,8 @@ export interface IslandKuroshioEventModalSnapshot {
     | 'act3_decoded'
     | 'act4_decoded'
     | 'cove_vault_status'
-    | 'captain_will';
+    | 'captain_will'
+    | 'home_display';
   badge: string;
   title: string;
   subtitle: string;
@@ -564,6 +575,8 @@ export interface IslandKuroshioStatusSnapshot {
   newspaperOpen: boolean;
   newspaperAnimateSpin: boolean;
   newsTickerText: string | null;
+  tvNewsOpen: boolean;
+  tvNewsSceneIndex: number;
   eventModal: IslandKuroshioEventModalSnapshot | null;
   nearbyKind: KuroshioInteractableKind;
   nearbyLabel: string;
@@ -696,6 +709,10 @@ export interface GameEngineHandle {
   openKuroshioNewspaper: (fromDiscovery?: boolean) => void;
   closeKuroshioNewspaper: () => void;
   openKuroshioCaptainWill: () => void;
+  closeKuroshioTvNews: () => void;
+  stepKuroshioTvNewsScene: (delta: -1 | 1) => void;
+  setKuroshioTvNewsScene: (index: number) => void;
+  cycleHomeTvChannelFromModal: () => void;
   toggleKuroshioWatercraftGoldSkin: () => void;
   compassFastTravelToArea: (area: WorldAreaId) => void;
   /** PHASE 6-ISLAND2a-4: 開発・実機確認用エリアワープ API（所持金・セーブ非破壊） */
@@ -1173,6 +1190,8 @@ export function startGameEngine(
   let kuroshioPendingTickerAfterNewspaper = false;
   let kuroshioNewsTickerText: string | null = null;
   let kuroshioNewsTickerTimerSec = 0;
+  let kuroshioTvNewsOpen = false;
+  let kuroshioTvNewsSceneIndex = 0;
   const kuroshioCamPosScratch = new THREE.Vector3();
   const kuroshioCamLookScratch = new THREE.Vector3();
 
@@ -1326,6 +1345,8 @@ export function startGameEngine(
           newspaperOpen: kuroshioNewspaperOpen,
           newspaperAnimateSpin: kuroshioNewspaperAnimateSpin,
           newsTickerText: kuroshioNewsTickerText,
+          tvNewsOpen: kuroshioTvNewsOpen,
+          tvNewsSceneIndex: kuroshioTvNewsSceneIndex,
           eventModal: kuroshioEventModal
             ? {
                 ...kuroshioEventModal,
@@ -1399,6 +1420,7 @@ export function startGameEngine(
     vanityFaucetOn: false,
     faucetAudioLevel: 0,
     showerAudioLevel: 0,
+    kuroshioCompleted: false,
   };
   const konbiniNorthScratch: KonbiniNorthUpdateResult = {
     isInsideKonbini: false,
@@ -1416,6 +1438,7 @@ export function startGameEngine(
     walletBalance: walletSystem.getBalance(),
     cityRankLevel: 1,
     cityRankTitle: 'ビギナー市民',
+    kuroshioCompleted: false,
   };
   let canOpenGarageShutter = true;
   const playgroundInputScratch: PlaygroundFrameInput = {
@@ -2171,6 +2194,14 @@ export function startGameEngine(
     weatherController.registerExtraRoadMaterial(homeWetMat);
   }
   playerHome.setNightFactor(timeOfDayController.getNightFactor());
+  // 6-ISLAND3d: 元の街・さくら中央駅前ニュースビジョン（クリア前は通常お知らせ、クリア後は赤金速報＋UVスクロール）
+  const cityKuroshioNewsBoard = createCityKuroshioNewsBoard(
+    scene,
+    collisionWorld,
+    maxAnisotropy,
+    sharedPbr,
+  );
+  cityKuroshioNewsBoard.setNightFactor(timeOfDayController.getNightFactor());
 
   const triggerActiveHomeGimmick = (): boolean => {
     const gimmickKind = getHomeGimmickFromPrompt(homeGarageSystem.getPromptKind());
@@ -2823,6 +2854,7 @@ export function startGameEngine(
   };
 
   const syncKuroshioVisualsState = (): void => {
+    const isCompleted = kuroshioMysterySave.stage === 'completed';
     const hideBuoysForChallenge =
       islandWatercraftSim.active &&
       WATERCRAFT_COURSES[islandWatercraftSim.mode].isChallenge;
@@ -2836,7 +2868,11 @@ export function startGameEngine(
       kuroshioMysterySave.compassUnlocked &&
         kuroshioMysterySave.watercraftGoldSkin,
     );
+    playerHome.setKuroshioCompleted(isCompleted);
+    takeshibaArea?.setKuroshioCompleted(isCompleted);
+    cityKuroshioNewsBoard.setCompleted(isCompleted);
   };
+  syncKuroshioVisualsState();
 
   const openKuroshioCaptainWillInternal = (fromCinematic: boolean): void => {
     kuroshioEventModal = {
@@ -2903,9 +2939,46 @@ export function startGameEngine(
     soundManager.playKuroshioDiscoverySe('prologue');
   };
 
+  const openKuroshioTvNewsInternal = (): boolean => {
+    kuroshioTvNewsOpen = true;
+    kuroshioTvNewsSceneIndex = 0;
+    tvLiveCtxScratch.timeOfDay = timeOfDayController?.getMode() ?? 'day';
+    tvLiveCtxScratch.weather = weatherController?.getMode() ?? 'sunny';
+    tvLiveCtxScratch.walletBalance = walletSystem.getBalance();
+    tvLiveCtxScratch.kuroshioCompleted =
+      kuroshioMysterySave.stage === 'completed';
+    playerHome.setTvChannel(2, tvLiveCtxScratch);
+    inputManager.clearAllInputs();
+    soundManager.updateFootsteps(0, false, 0, false);
+    soundManager.playTvSwitch(true);
+    soundManager.playTvNewsJingle('open');
+    return true;
+  };
+
+  const openHomeKuroshioDisplayModalInternal = (): boolean => {
+    if (kuroshioMysterySave.stage !== 'completed') return false;
+    kuroshioEventModal = {
+      kind: 'home_display',
+      badge: '🏛️ 東京湾歴史博物館 寄贈',
+      title: 'そうかい の らしんばん ＆ ごうがい',
+      subtitle: 'しおかぜじま 世紀の大発見・記念展示',
+      bodyLines: [
+        '博物館から おくられた『そうかいの らしんばん』と『とうきょうベイ しんぶん ごうがい』だ！',
+        '150ねんまえ の『くろしおごう』の しんじつ を ときあかした、ぼくだけの えいえん の たからもの。',
+        'いつでも ここから『とうきょうベイ しんぶん・ごうがい』や『ぼうけん の きろく』を みかえせるよ！',
+      ],
+      primaryActionLabel: '📰 東京ベイ新聞・号外 を よむ',
+      nextAction: 'open_newspaper',
+      openNotebookHint: true,
+    };
+    inputManager.clearAllInputs();
+    soundManager.updateFootsteps(0, false, 0, false);
+    soundManager.playDialogueUiSe('open');
+    return true;
+  };
+
   const interactNearbyKuroshioObjectInternal = (): boolean => {
     if (
-      activeWorldArea !== 'island' ||
       controlMode !== 'foot' ||
       !playerController ||
       streetLifeSystem.isSittingOnBench() ||
@@ -2921,11 +2994,30 @@ export function startGameEngine(
       kuroshioPuzzleOpen ||
       kuroshioUnlockCinematicActive ||
       kuroshioNewspaperOpen ||
+      kuroshioTvNewsOpen ||
       kuroshioEventModal !== null ||
       npcDialogueSession.isActive()
     ) {
       return false;
     }
+
+    if (activeWorldArea === 'takeshiba' || activeWorldArea === 'city') {
+      const boardNear = findNearbyWorldKuroshioBoard(
+        activeWorldArea,
+        kuroshioMysterySave.stage,
+        playerPos.x,
+        playerPos.z,
+      );
+      if (boardNear.kind === 'none') return false;
+      kuroshioNewspaperOpen = true;
+      kuroshioNewspaperAnimateSpin = false;
+      inputManager.clearAllInputs();
+      soundManager.updateFootsteps(0, false, 0, false);
+      soundManager.playDialogueUiSe('open');
+      return true;
+    }
+
+    if (activeWorldArea !== 'island') return false;
 
     const nearby = findNearbyKuroshioInteractable(
       playerPos.x,
@@ -3069,6 +3161,8 @@ export function startGameEngine(
     kuroshioCinematicCueFanfare = false;
     kuroshioNewspaperOpen = false;
     kuroshioNewspaperAnimateSpin = false;
+    kuroshioTvNewsOpen = false;
+    kuroshioTvNewsSceneIndex = 0;
     kuroshioPendingTickerAfterNewspaper = false;
     kuroshioEventModal = null;
     kuroshioNearbyKind = 'none';
@@ -3117,6 +3211,9 @@ export function startGameEngine(
       islandArea?.endNpcDialogue(null);
       islandArea?.setActive(false);
       takeshibaArea?.setActive(true);
+      takeshibaArea?.setKuroshioCompleted(
+        kuroshioMysterySave.stage === 'completed',
+      );
       takeshibaArea?.setNightFactor(timeOfDayController?.getNightFactor() ?? 0);
     } else if (targetArea === 'island') {
       enforceTakeshibaCityHidden();
@@ -3899,6 +3996,12 @@ export function startGameEngine(
       }
       return wanted > 0;
     }
+    if (prompt === 'home_tv') {
+      return openKuroshioTvNewsInternal();
+    }
+    if (prompt === 'home_kuroshio_display') {
+      return openHomeKuroshioDisplayModalInternal();
+    }
     if (getHomeGimmickFromPrompt(prompt) !== 'none') {
       return triggerActiveHomeGimmick();
     }
@@ -4143,8 +4246,12 @@ export function startGameEngine(
           cityRankLevel: missionSnap.cityRankLevel,
           totalClears: missionSnap.totalClears,
           nowMs: Date.now(),
+          kuroshioCompleted: kuroshioMysterySave.stage === 'completed',
         },
-        TAKESHIBA_DIALOGUES,
+        getTakeshibaDialoguesForKuroshioState(
+          TAKESHIBA_DIALOGUES,
+          kuroshioMysterySave.stage,
+        ),
       );
       npcDialogueOpenedAtMs = performance.now();
       inputManager.clearAllInputs();
@@ -4218,22 +4325,29 @@ export function startGameEngine(
     if (!pedestrianManager.beginCitizenDialogue(npcId, playerPos.x, playerPos.z)) {
       return false;
     }
-    npcDialogueSession.start({
-      npcId,
-      npcKind,
-      npcRole,
-      timeOfDay: timeOfDayController?.getMode() ?? 'day',
-      weather: weatherController?.getMode() ?? 'sunny',
-      playerX: playerPos.x,
-      playerZ: playerPos.z,
-      cityRankLevel: missionSnap.cityRankLevel,
-      totalClears: missionSnap.totalClears,
-      deliveryClears: missionSnap.deliveryClears,
-      busClears: missionSnap.busClears,
-      timeAttackClears: missionSnap.timeAttackClears,
-      storedGarageCount: homeSnap.storedCount,
-      nowMs: Date.now(),
-    });
+    npcDialogueSession.start(
+      {
+        npcId,
+        npcKind,
+        npcRole,
+        timeOfDay: timeOfDayController?.getMode() ?? 'day',
+        weather: weatherController?.getMode() ?? 'sunny',
+        playerX: playerPos.x,
+        playerZ: playerPos.z,
+        cityRankLevel: missionSnap.cityRankLevel,
+        totalClears: missionSnap.totalClears,
+        deliveryClears: missionSnap.deliveryClears,
+        busClears: missionSnap.busClears,
+        timeAttackClears: missionSnap.timeAttackClears,
+        storedGarageCount: homeSnap.storedCount,
+        nowMs: Date.now(),
+        kuroshioCompleted: kuroshioMysterySave.stage === 'completed',
+      },
+      getCityCitizenDialoguesForKuroshioState(
+        CITIZEN_DIALOGUES,
+        kuroshioMysterySave.stage,
+      ),
+    );
     npcDialogueOpenedAtMs = performance.now();
     persistNpcRelationsIfDirty();
     inputManager.clearAllInputs();
@@ -5100,6 +5214,7 @@ export function startGameEngine(
       kuroshioPuzzleOpen ||
       kuroshioUnlockCinematicActive ||
       kuroshioNewspaperOpen ||
+      kuroshioTvNewsOpen ||
       kuroshioEventModal !== null ||
       islandWatercraftMenuOpen ||
       islandWatercraftResult !== null ||
@@ -5267,7 +5382,22 @@ export function startGameEngine(
           takeshibaInputConsumed = true;
         }
 
-        // 6-BAYSIDE-LIFE1: E/F キー統合インタラクト（遊覧船 > 駅 > 近い方の座席／NPC会話）
+        // 6-BAYSIDE-LIFE1 / 6-ISLAND3d: E/F キー統合インタラクト（遊覧船 > 駅 > 記念ボード > 近い方の座席／NPC会話）
+        const tkBoardNear = findNearbyWorldKuroshioBoard(
+          'takeshiba',
+          kuroshioMysterySave.stage,
+          playerPos.x,
+          playerPos.z,
+        );
+        if (
+          kuroshioNearbyKind !== tkBoardNear.kind ||
+          kuroshioNearbyLabel !== tkBoardNear.label
+        ) {
+          kuroshioNearbyKind = tkBoardNear.kind;
+          kuroshioNearbyLabel = tkBoardNear.label;
+          kuroshioNearbyVerb = tkBoardNear.verb;
+          modeOrPromptChanged = true;
+        }
         if (!takeshibaInputConsumed && input.interactPressed && playerController) {
           if (
             baysideCruiseSystem.getNearbyKind() !== 'none' &&
@@ -5277,6 +5407,11 @@ export function startGameEngine(
           } else if (
             trainTransitSystem.getNearbyKind() !== 'none' &&
             executeTrainInteractAction()
+          ) {
+            modeOrPromptChanged = true;
+          } else if (
+            kuroshioNearbyKind === 'takeshiba_board' &&
+            interactNearbyKuroshioObjectInternal()
           ) {
             modeOrPromptChanged = true;
           } else {
@@ -5798,6 +5933,7 @@ export function startGameEngine(
             kuroshioPuzzleOpen ||
             kuroshioUnlockCinematicActive ||
             kuroshioNewspaperOpen ||
+            kuroshioTvNewsOpen ||
             islandWatercraftMenuOpen ||
             islandWatercraftResult !== null;
           if (watercraftModalPaused) {
@@ -7112,6 +7248,12 @@ export function startGameEngine(
           if (handleStreetLifeAction()) {
             modeOrPromptChanged = true;
           }
+        } else if (
+          !nearest &&
+          kuroshioNearbyKind === 'city_news_vision' &&
+          interactNearbyKuroshioObjectInternal()
+        ) {
+          modeOrPromptChanged = true;
         } else if (!nearest && nearbyTalkableCitizenScratch.found) {
           // 5-NPC3a: 近くに会話可能な市民NPCがいれば E/F で話しかける
           if (startNpcDialogueWithNearby()) {
@@ -7982,6 +8124,8 @@ export function startGameEngine(
     tvLiveCtxScratch.timeOfDay = timeOfDayController?.getMode() ?? 'day';
     tvLiveCtxScratch.weather = weatherController?.getMode() ?? 'sunny';
     tvLiveCtxScratch.walletBalance = walletSystem.getBalance();
+    tvLiveCtxScratch.kuroshioCompleted =
+      kuroshioMysterySave.stage === 'completed';
     playerHome.update(
       dt,
       playerPos.x,
@@ -8294,6 +8438,25 @@ export function startGameEngine(
     // 5-F1: さくら中央公園の噴水（水面波紋UVスクロール・水流・しぶきパーティクル）および距離減衰水音（市街地滞在時のみ更新）
     const fountainRainAmount = weatherController?.getRainAmount() ?? 0;
     if (activeWorldArea === 'city') {
+      cityKuroshioNewsBoard.update(dt, true);
+      const cityBoardNear =
+        controlMode === 'foot' && !isArrestCinematicActive
+          ? findNearbyWorldKuroshioBoard(
+              'city',
+              kuroshioMysterySave.stage,
+              playerPos.x,
+              playerPos.z,
+            )
+          : { kind: 'none' as const, label: '', verb: '', distanceMeters: Infinity };
+      if (
+        kuroshioNearbyKind !== cityBoardNear.kind ||
+        kuroshioNearbyLabel !== cityBoardNear.label
+      ) {
+        kuroshioNearbyKind = cityBoardNear.kind;
+        kuroshioNearbyLabel = cityBoardNear.label;
+        kuroshioNearbyVerb = cityBoardNear.verb;
+        modeOrPromptChanged = true;
+      }
       expandedWorld.update(dt, fountainRainAmount);
       const fountainCenter = expandedWorld.getFountainCenter();
       const fountainDist = Math.hypot(
@@ -8374,6 +8537,7 @@ export function startGameEngine(
         cityLotExteriors.setNightFactor(nightFactor);
         japaneseLandmarks.setNightFactor(nightFactor);
         playerHome.setNightFactor(nightFactor);
+        cityKuroshioNewsBoard.setNightFactor(nightFactor);
         cityTrainStation.setNightFactor(nightFactor);
         timeOfDayController.getFogColor(fujiFogScratch);
         japaneseLandmarks.updateAtmosphere(
@@ -9195,6 +9359,7 @@ export function startGameEngine(
         kuroshioPuzzleOpen ||
         kuroshioUnlockCinematicActive ||
         kuroshioNewspaperOpen ||
+        kuroshioTvNewsOpen ||
         kuroshioEventModal !== null
       ) {
         return;
@@ -9226,7 +9391,8 @@ export function startGameEngine(
     },
     openKuroshioNotebook: () => {
       if (
-        activeWorldArea !== 'island' ||
+        (activeWorldArea !== 'island' &&
+          kuroshioMysterySave.stage !== 'completed') ||
         baysideCruiseSystem.isCruiseActive() ||
         islandBinocularsActive ||
         islandWatercraftSim.active ||
@@ -9238,6 +9404,7 @@ export function startGameEngine(
         kuroshioPuzzleOpen ||
         kuroshioUnlockCinematicActive ||
         kuroshioNewspaperOpen ||
+        kuroshioTvNewsOpen ||
         kuroshioEventModal !== null
       ) {
         return;
@@ -9265,7 +9432,11 @@ export function startGameEngine(
         kuroshioNewspaperOpen = true;
         kuroshioNewspaperAnimateSpin = true;
         soundManager.playCameraShutter();
-      } else if (openNotebookAfter && activeWorldArea === 'island') {
+      } else if (
+        openNotebookAfter &&
+        (activeWorldArea === 'island' ||
+          kuroshioMysterySave.stage === 'completed')
+      ) {
         kuroshioNotebookOpen = true;
         soundManager.playDialogueUiSe('open');
       } else {
@@ -9337,6 +9508,7 @@ export function startGameEngine(
     openKuroshioNewspaper: (fromDiscovery = false) => {
       kuroshioEventModal = null;
       kuroshioNotebookOpen = false;
+      kuroshioTvNewsOpen = false;
       kuroshioNewspaperOpen = true;
       kuroshioNewspaperAnimateSpin = fromDiscovery;
       inputManager.clearAllInputs();
@@ -9366,6 +9538,56 @@ export function startGameEngine(
       openKuroshioCaptainWillInternal(false);
       inputManager.clearAllInputs();
       soundManager.playDialogueUiSe('open');
+      emitStatus();
+    },
+    closeKuroshioTvNews: () => {
+      if (!kuroshioTvNewsOpen) return;
+      kuroshioTvNewsOpen = false;
+      tvLiveCtxScratch.timeOfDay = timeOfDayController?.getMode() ?? 'day';
+      tvLiveCtxScratch.weather = weatherController?.getMode() ?? 'sunny';
+      tvLiveCtxScratch.walletBalance = walletSystem.getBalance();
+      tvLiveCtxScratch.kuroshioCompleted =
+        kuroshioMysterySave.stage === 'completed';
+      playerHome.setTvChannel(0, tvLiveCtxScratch);
+      inputManager.clearAllInputs();
+      soundManager.playTvSwitch(false);
+      emitStatus();
+    },
+    stepKuroshioTvNewsScene: (delta: -1 | 1) => {
+      if (!kuroshioTvNewsOpen) return;
+      const program = buildKuroshioTvProgram(kuroshioMysterySave.stage);
+      const nextIdx = stepKuroshioTvSceneIndex(
+        kuroshioTvNewsSceneIndex,
+        delta,
+        program.scenes.length,
+      );
+      if (nextIdx === kuroshioTvNewsSceneIndex) return;
+      kuroshioTvNewsSceneIndex = nextIdx;
+      soundManager.playTvNewsJingle('cut');
+      emitStatus();
+    },
+    setKuroshioTvNewsScene: (index: number) => {
+      if (!kuroshioTvNewsOpen) return;
+      const program = buildKuroshioTvProgram(kuroshioMysterySave.stage);
+      const nextIdx = clampKuroshioTvSceneIndex(index, program.scenes.length);
+      if (nextIdx === kuroshioTvNewsSceneIndex) return;
+      kuroshioTvNewsSceneIndex = nextIdx;
+      soundManager.playTvNewsJingle('cut');
+      emitStatus();
+    },
+    cycleHomeTvChannelFromModal: () => {
+      kuroshioTvNewsOpen = false;
+      tvLiveCtxScratch.timeOfDay = timeOfDayController?.getMode() ?? 'day';
+      tvLiveCtxScratch.weather = weatherController?.getMode() ?? 'sunny';
+      tvLiveCtxScratch.walletBalance = walletSystem.getBalance();
+      tvLiveCtxScratch.kuroshioCompleted =
+        kuroshioMysterySave.stage === 'completed';
+      const res = playerHome.triggerGimmick('tv', tvLiveCtxScratch);
+      if (res) {
+        soundManager.playTvSwitch(res.soundEvent !== 'tv_off');
+        homeGarageSystem.showToast(res.toastMessage, res.toastSubText, 'save', 2200);
+      }
+      inputManager.clearAllInputs();
       emitStatus();
     },
     toggleKuroshioWatercraftGoldSkin: () => {
@@ -10503,6 +10725,7 @@ export function startGameEngine(
       westNewTown.dispose();
       g2bGrass.dispose();
       g2Enhancements.dispose();
+      cityKuroshioNewsBoard.dispose();
       playerHome.dispose();
       japaneseLandmarks.dispose();
       livingStreetProps?.dispose();

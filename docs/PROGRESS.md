@@ -1,13 +1,33 @@
 # 開発進捗記録（PROGRESS.md）
 
 ### 現在のステータス
-- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND3b`（`FIX-ISLAND3b-TS` 含む）に加え、**`PHASE 6-ISLAND3c`（大型歴史ミステリー『消えた黒潮号と、しおかぜじまの真実』最終幕：時系列紋章パズル開錠・豪華宝箱＆羅針盤シネマティック・『東京ベイ新聞・号外』＆ニュース速報テロップ・報奨金 ¥40,000＆『蒼海の羅針盤』永続能力・水上バイク特別ゴールド仕様・島内祝福変化）**
-- **次回作業ID**: `PHASE 6-ISLAND3d`（元の街の自宅テレビ特別番組・自宅リビング展示・竹芝／元の街のポスター＆住民台詞変化）および iPad Air 第5世代実機検証
-- **関連コミットID**: `PHASE 6-ISLAND3c`（本ブランチ `feat/island-3c-kuroshio-finale` 参照）、`PHASE 6-ISLAND3b`（`e0b49c3` 統合済み）、`FIX-ISLAND3a-NPC`（`e4666b1`）、`FIX-ISLAND3a-TS`（`e38e862` / PR #39）、`PHASE 6-ISLAND3a`（`6e049a7` / PR #38）、`FIX-ISLAND2b-3`（`d44ccac` / PR #37）、`FIX-ISLAND2b-POLISH`（`1984e70` / PR #36）、`PHASE 6-ISLAND2b`（`490f602` / PR #35）、`PHASE 6-ISLAND2a-4`（`41bb6bf` / PR #34）、`FIX-ISLAND2a-SPRAY`（`4cbdba6` / PR #33）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
+- **完了済み作業ID**: `0-C` 〜 `PHASE 6-ISLAND3c`（`FIX-ISLAND3c-TS` 含む）に加え、**`PHASE 6-ISLAND3d`（大型歴史ミステリー『消えた黒潮号と、しおかぜじまの真実』第4弾・完結編：自宅テレビ『ベイサイド・イブニングニュース特別番組』・自宅リビング永久展示・竹芝＆元の街のニュース掲示・NPC祝福台詞）**
+- **次回作業ID**: iPad Air 第5世代実機検証（`PHASE 6-ISLAND3a〜3d` 通し確認）
+- **関連コミットID**: `PHASE 6-ISLAND3d`（本ブランチ `feat/island-3d-world-reaction` 参照）、`PHASE 6-ISLAND3c`（`93b8d96` / PR #43・#44）、`PHASE 6-ISLAND3b`（`e0b49c3` 統合済み）、`FIX-ISLAND3a-NPC`（`e4666b1`）、`FIX-ISLAND3a-TS`（`e38e862` / PR #39）、`PHASE 6-ISLAND3a`（`6e049a7` / PR #38）、`FIX-ISLAND2b-3`（`d44ccac` / PR #37）、`FIX-ISLAND2b-POLISH`（`1984e70` / PR #36）、`PHASE 6-ISLAND2b`（`490f602` / PR #35）、`PHASE 6-ISLAND2a-4`（`41bb6bf` / PR #34）、`FIX-ISLAND2a-SPRAY`（`4cbdba6` / PR #33）、`FIX-ISLAND2a-POLISH`（`6823dee` / PR #32）、`FIX-ISLAND2a-TS`（`7f26bec` / PR #31）、`PHASE 6-ISLAND2a`（`dd8ceee` / PR #30）、`PHASE 6-ISLAND1b`（PR #29）、`FIX-ISLAND1a-2`（PR #28）、`INFRA-QUALITY-GUARD`（`cf0f760` / PR #27）、`FIX-ISLAND1a`（`5f42d27` / PR #26）、`PHASE 6-ISLAND1a`（`334ba47` / PR #25）、`FIX-OCEAN1-POLISH2`（`9f35187` / PR #24）、`FIX-OCEAN1-POLISH`（`2b61ded` / PR #23）、`PHASE 6-BAYSIDE-OCEAN1`（`a630a85` / PR #21・#22）、`PHASE 6-BAYSIDE-LIFE1`（`6171bd6` / PR #20）、`PHASE 6-BAYSIDE-VISUAL`（`d40da76` / PR #19）、`FIX-BAYSIDE-QUALITY1`（`3afc0a5` / PR #18）、`PHASE 6-BAYSIDE2`（`32a30fd` / PR #17）、`PHASE 6-BAYSIDE1`（PR #16）
 
 ---
 
 ## 作業履歴
+
+### 作業ID: PHASE 6-ISLAND3d（大型歴史ミステリー第4弾・完結編：自宅テレビ特番・リビング永久展示・竹芝＆元の街のニュース掲示・NPC祝福台詞）
+- **変更・追加ファイル**:
+  - 純粋ロジック（新設）：`src/gameplay/kuroshioWorldReactionLogic.ts`
+  - 3D 展示・掲示（新設）：`src/world/homeKuroshioDisplay.ts`、`src/world/kuroshioWorldDisplays.ts`
+  - UI（新設）：`src/ui/KuroshioTvNewsModal.tsx`
+  - 更新：`src/gameplay/kuroshioMysteryLogic.ts`、`src/data/npcDialogues.ts`、`src/world/homeTvScreen.ts`、`src/world/playerHomeBuilder.ts`、`src/gameplay/homeGarageSystem.ts`、`src/world/takeshibaAreaBuilder.ts`、`src/audio/soundManager.ts`、`src/ui/KuroshioEventModal.tsx`、`src/ui/TouchControls.tsx`、`src/engine/scene.ts`、`src/App.tsx`、`src/ui/DebugHud.tsx`、`src/index.css`、`docs/PROGRESS.md`
+- **実装要点**:
+  1. **自宅テレビ特別番組『ベイサイド・イブニングニュース』（`src/ui/KuroshioTvNewsModal.tsx`）**:
+     - 未クリア時は通常地域ニュース＋「しおかぜじまの150年前の『くろしおごう』のうわさ」伏線放送（2カット）。
+     - クリア後（`stage === 'completed'`）は 4 カット構成の『緊急特別番組』（スタジオ速報 → 海賊の入り江現地リポート → 東京湾歴史博物館館長インタビュー → まとめ）をいつでも視聴可能。TV枠UI・`LIVE / 特番`バッジ・軽量 SVG 放送ステージ・流れるサブテロップ・号外連携・Web Audio ジングル SE（`SoundManager.playTvNewsJingle`）を実装。従来の3DテレビCh切替も維持。
+  2. **自宅リビング永久展示（`src/world/homeKuroshioDisplay.ts`）**:
+     - クリア後のみ `Home_Interior_1F` 配下に表示（28m 内装カリング連動）：1F 南壁手前 `(0.75, 0.32, 3.70)` に木目調台座＋真鍮銘板＋ガラスケース＋回転する『蒼海の羅針盤』、壁面 `Z=3.97m`（壁面から 3cm 以上離隔）に額装『東京ベイ新聞・号外』＆『金色感謝状』を設置。調べることでいつでも号外・冒険手帳を再閲覧可能。
+  3. **竹芝 ＆ 元の街のニュース掲示（`src/world/kuroshioWorldDisplays.ts`）**:
+     - 竹芝 `(6.2, -41.2)`（北側ウッドデッキ東寄り・クリア後のみ表示＋コライダー有効化）に木製＆真鍮『英雄VIP航路 記念ニュースボード』を設置し、調べて号外再閲覧可能。
+     - 元の街 `(-20.5, 86.2)`（さくら中央駅前広場北西角）に両面 LED『駅前ニュースビジョン』を設置（クリア前は青の通常お知らせ、クリア後は赤金の緊急速報＋UVスクロールテロップへ変化、調べて号外再閲覧可能）。
+  4. **竹芝 ＆ 元の街の NPC 祝福台詞**:
+     - クリア後のみ竹芝の全係員・観光客 NPC、元の街の一般市民 NPC に祝福台詞カタログを優先挿入（未クリア時は従来台詞を完全維持）。重要 NPC（田中・佐藤）の Stage 1/2 にも既存進行を壊さず祝福選択肢（`🏆 黒潮号の大発見について話す`）を追加。
+- **ビルド表記**: `BUILD: PHASE 6-ISLAND3d`（`App.tsx` / `DebugHud.tsx`）
+- **検証ランク**: **状態B**（環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
 
 ### 作業ID: PHASE 6-ISLAND3c（大型歴史ミステリー第3弾・最終幕：時系列紋章パズル・開錠シネマティック・号外＆速報・伝説報酬・島内祝福変化）
 - **変更・追加ファイル**:

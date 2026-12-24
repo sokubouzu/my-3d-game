@@ -59,7 +59,9 @@ export type KuroshioInteractableKind =
   | 'none'
   | 'prologue_stand'
   | 'forest_stone'
-  | 'cove_vault';
+  | 'cove_vault'
+  | 'takeshiba_board'
+  | 'city_news_vision';
 
 export interface KuroshioNearbyInteractable {
   readonly kind: KuroshioInteractableKind;
