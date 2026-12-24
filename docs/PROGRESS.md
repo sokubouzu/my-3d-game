@@ -28,6 +28,7 @@
      - クリア後のみ竹芝の全係員・観光客 NPC、元の街の一般市民 NPC に祝福台詞カタログを優先挿入（未クリア時は従来台詞を完全維持）。重要 NPC（田中・佐藤）の Stage 1/2 にも既存進行を壊さず祝福選択肢（`🏆 黒潮号の大発見について話す`）を追加。
 - **ビルド表記**: `BUILD: PHASE 6-ISLAND3d`（`App.tsx` / `DebugHud.tsx`）
 - **検証ランク**: **状態B**（環境制約により `npm run build` / `npx tsc` および iPad Air 第5世代実機確認［状態C・D・E］は未実施）
+- **CI 型修正（`FIX-ISLAND3d-TS`）**: `DialogueContext` への `readonly kuroshioCompleted?: boolean` 追加（`src/data/npcDialogues.ts`）、`HomePromptKind` への `'home_kuroshio_display'` 追加（`src/gameplay/homeGarageSystem.ts`）、`PlayerHomeUpdateResult.kuroshioCompleted` および `PlayerHomeHandle.setTvChannel` / `setKuroshioCompleted` の型定義追加と `registerLocalCollider` の登録済みコライダー ID (`string`) 返却修正（`src/world/playerHomeBuilder.ts`）により型エラー 20 件を解消。`97255b1` 全 16 TS/TSX ファイルの横展開点検（追加型エラー 0 件）および `python3 scripts/quality_guard.py --changed`（0 error / 0 warning）を完了（ビルド表記 `PHASE 6-ISLAND3d` 維持）。
 
 ### 作業ID: PHASE 6-ISLAND3c（大型歴史ミステリー第3弾・最終幕：時系列紋章パズル・開錠シネマティック・号外＆速報・伝説報酬・島内祝福変化）
 - **変更・追加ファイル**:
