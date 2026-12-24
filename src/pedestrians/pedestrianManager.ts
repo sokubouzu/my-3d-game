@@ -206,6 +206,7 @@ export class PedestrianManager {
   private readonly collisionWorld: CollisionWorld;
   private readonly maxAnisotropy: number;
   private readonly configs: readonly PedestrianConfig[];
+  private readonly enableAmbientCitizens: boolean;
   private readonly onStatusChange?: (status: PedestrianStatus) => void;
 
   private readonly citizens: CitizenSimAgent[] = [];
@@ -253,11 +254,13 @@ export class PedestrianManager {
     maxAnisotropy: number,
     onStatusChange?: (status: PedestrianStatus) => void,
     configs: readonly PedestrianConfig[] = PEDESTRIAN_CONFIGS,
+    enableAmbientCitizens = true,
   ) {
     this.scene = scene;
     this.collisionWorld = collisionWorld;
     this.maxAnisotropy = maxAnisotropy;
     this.configs = configs;
+    this.enableAmbientCitizens = enableAmbientCitizens;
     this.onStatusChange = onStatusChange;
     this.nearCitizenDistSq = new Float32Array(Math.max(1, configs.length));
 
@@ -706,64 +709,67 @@ export class PedestrianManager {
 
       this.retargetAllLoadedTemplates();
 
-      // 1. 軽量シミュレーション層：28名の目的駆動住民エージェントを全生成
-      const roles = this.configs.map((c) => c.role);
-      const plan = createPedestrianVariationPlan(
-        this.configs.length,
-        availableSpecs,
-        roles,
-      );
-      const citizenById = new Map<string, CitizenSimAgent>();
-      for (let i = 0; i < this.configs.length; i += 1) {
-        const sim = new CitizenSimAgent(
-          this.configs[i],
-          plan[i],
-          this.collisionWorld,
-        );
-        this.citizens.push(sim);
-        citizenById.set(sim.config.id, sim);
-      }
+      const templateCount = this.loadedTemplates.length;
+      this.spatialGrid.syncIfDirty();
 
-      // 2人組立ち話ペア（3組6名）を相互リンク
-      for (let i = 0; i < this.citizens.length; i += 1) {
-        const sim = this.citizens[i];
-        const pair = sim.config.chatPair;
-        if (pair) {
-          const partner = citizenById.get(pair.partnerId);
-          if (partner) {
-            sim.bindChatPartner(partner);
+      if (this.enableAmbientCitizens) {
+        // 1. 軽量シミュレーション層：28名の目的駆動住民エージェントを全生成
+        const roles = this.configs.map((c) => c.role);
+        const plan = createPedestrianVariationPlan(
+          this.configs.length,
+          availableSpecs,
+          roles,
+        );
+        const citizenById = new Map<string, CitizenSimAgent>();
+        for (let i = 0; i < this.configs.length; i += 1) {
+          const sim = new CitizenSimAgent(
+            this.configs[i],
+            plan[i],
+            this.collisionWorld,
+          );
+          this.citizens.push(sim);
+          citizenById.set(sim.config.id, sim);
+        }
+
+        // 2人組立ち話ペア（3組6名）を相互リンク
+        for (let i = 0; i < this.citizens.length; i += 1) {
+          const sim = this.citizens[i];
+          const pair = sim.config.chatPair;
+          if (pair) {
+            const partner = citizenById.get(pair.partnerId);
+            if (partner) {
+              sim.bindChatPartner(partner);
+            }
           }
         }
-      }
 
-      // 全ルート・POI（自販機・店舗・ベンチ・立ち話）を空間グリッドへ安全スナップ
-      this.spatialGrid.syncIfDirty();
-      this.snapAllCitizenRoutes();
+        // 全ルート・POI（自販機・店舗・ベンチ・立ち話）を空間グリッドへ安全スナップ
+        this.snapAllCitizenRoutes();
 
-      // 2. 3D 描画プール：最大 20 体（6素体×各3スロット + 軽量2スロット）のみ SkinnedMesh を事前生成して再利用
-      const templateCount = this.loadedTemplates.length;
-      const poolLimit = Math.min(MAX_ACTIVE_CITIZEN_POOL, this.configs.length);
-      const extraLightweightIds = ['claire', 'talking_phone'];
-      for (let slot = 0; slot < poolLimit; slot += 1) {
-        let tpl = this.loadedTemplates[slot % templateCount];
-        if (slot >= templateCount * 3) {
-          const preferredId =
-            extraLightweightIds[(slot - templateCount * 3) % extraLightweightIds.length];
-          tpl = this.templateById.get(preferredId) ?? tpl;
+        // 2. 3D 描画プール：最大 20 体（6素体×各3スロット + 軽量2スロット）のみ SkinnedMesh を事前生成して再利用
+        const poolLimit = Math.min(MAX_ACTIVE_CITIZEN_POOL, this.configs.length);
+        const extraLightweightIds = ['claire', 'talking_phone'];
+        for (let slot = 0; slot < poolLimit; slot += 1) {
+          let tpl = this.loadedTemplates[slot % templateCount];
+          if (slot >= templateCount * 3) {
+            const preferredId =
+              extraLightweightIds[(slot - templateCount * 3) % extraLightweightIds.length];
+            tpl = this.templateById.get(preferredId) ?? tpl;
+          }
+          const cloned = SkeletonUtils.clone(tpl.scene);
+          const actor = new RealPedestrianActor(
+            slot,
+            tpl.spec,
+            cloned,
+            tpl.baseScaleFactor,
+            tpl.baseMinYOffset,
+            tpl.rawMinY,
+            tpl.rawHeight,
+          );
+          actor.setRetargetedClips(tpl.retargetedClips);
+          this.poolActors.push(actor);
+          this.scene.add(actor.root);
         }
-        const cloned = SkeletonUtils.clone(tpl.scene);
-        const actor = new RealPedestrianActor(
-          slot,
-          tpl.spec,
-          cloned,
-          tpl.baseScaleFactor,
-          tpl.baseMinYOffset,
-          tpl.rawMinY,
-          tpl.rawHeight,
-        );
-        actor.setRetargetedClips(tpl.retargetedClips);
-        this.poolActors.push(actor);
-        this.scene.add(actor.root);
       }
 
       // 3. PHASE 5-NPC3b: 重要NPC 2名（田中・佐藤）を既存共有モデルから常駐配置（追加GLB/テクスチャ 0）
@@ -985,7 +991,12 @@ export class PedestrianManager {
     nightFactor = 0,
     playerActiveBenchId: string | null = null,
   ): void {
-    if (this.isDisposed || this.citizens.length === 0) return;
+    if (
+      this.isDisposed ||
+      (this.citizens.length === 0 && this.importantCitizens.length === 0)
+    ) {
+      return;
+    }
 
     this.frameIndex += 1;
     const focusX = cameraFocusPos?.x ?? playerPos?.x ?? 0;
