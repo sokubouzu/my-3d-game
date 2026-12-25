@@ -58,6 +58,20 @@ export const ISLAND_PIER_RECT: IslandRect2D = {
   maxZ: 56.0,
 };
 
+/**
+ * FIX-NPC1-POLISH: 南西木造桟橋の陸上接続スロープ板の単一ソース寸法。
+ * 見た目板上面・CollisionWorld 歩行面・sampleIslandWalkableY のすべてがこの定義を共有し、
+ * 足元めり込み (最大 -28.3cm) を 0mm へ根治する。
+ */
+export const ISLAND_PIER_SLOPE_SPEC = {
+  minX: ISLAND_PIER_RECT.minX + 0.42, // -39.58
+  maxX: ISLAND_PIER_RECT.maxX - 0.42, // -28.42
+  minZ: 27.5,
+  maxZ: 33.82,
+  thickness: 0.2,
+  endY: ISLAND_PIER_Y, // 0.55m (桟橋甲板上面と面一・Z方向4cm分離でZファイティングゼロ)
+} as const;
+
 /** 連続海岸線ガードの陸側安全マージン＆桟橋歩行安全範囲 */
 export const ISLAND_SHORE_CLAMP_MARGIN_M = 0.35;
 export const ISLAND_PIER_WALK_MIN_X = ISLAND_PIER_RECT.minX + 0.38; // -39.62
@@ -334,8 +348,36 @@ export function sampleIslandGroundY(x: number, z: number): number {
   return h;
 }
 
+let cachedPierSlopeStartY: number | null = null;
+
 /**
- * FIX-ISLAND3a-NPC: 桟橋・案内所デッキ／正面段差・灯台展望デッキ・灯台入口石段・陸地地形を統合した
+ * FIX-NPC1-POLISH: 桟橋陸上接続スロープ北端 (Z=27.5) の開始上面高さ Y (m) を返す。
+ */
+export function getIslandPierSlopeStartY(): number {
+  if (cachedPierSlopeStartY === null) {
+    const pCx = (ISLAND_PIER_RECT.minX + ISLAND_PIER_RECT.maxX) * 0.5;
+    cachedPierSlopeStartY = sampleIslandGroundY(pCx, ISLAND_PIER_SLOPE_SPEC.minZ);
+  }
+  return cachedPierSlopeStartY;
+}
+
+/**
+ * FIX-NPC1-POLISH: 桟橋陸上接続スロープ板の上面 Y 座標 (m) を単一ソースで返す。
+ */
+export function sampleIslandPierSlopeTopY(z: number): number {
+  const startY = getIslandPierSlopeStartY();
+  const endY = ISLAND_PIER_SLOPE_SPEC.endY;
+  if (z <= ISLAND_PIER_SLOPE_SPEC.minZ) return startY;
+  if (z >= ISLAND_PIER_SLOPE_SPEC.maxZ) return endY;
+  const t =
+    (z - ISLAND_PIER_SLOPE_SPEC.minZ) /
+    (ISLAND_PIER_SLOPE_SPEC.maxZ - ISLAND_PIER_SLOPE_SPEC.minZ);
+  return startY + (endY - startY) * t;
+}
+
+/**
+ * FIX-ISLAND3a-NPC / FIX-NPC1-POLISH:
+ * 桟橋・桟橋陸上接続スロープ・案内所デッキ／正面段差・灯台展望デッキ・灯台入口石段・陸地地形を統合した
  * しおかぜじま単一ソースの歩行面高さ (m) を返す（ゼロアロケーション）。
  */
 export function sampleIslandWalkableY(x: number, z: number): number {
@@ -346,6 +388,16 @@ export function sampleIslandWalkableY(x: number, z: number): number {
     z <= ISLAND_PIER_RECT.maxZ
   ) {
     return ISLAND_PIER_Y;
+  }
+  if (
+    x >= ISLAND_PIER_SLOPE_SPEC.minX &&
+    x <= ISLAND_PIER_SLOPE_SPEC.maxX &&
+    z >= ISLAND_PIER_SLOPE_SPEC.minZ &&
+    z <= ISLAND_PIER_RECT.minZ
+  ) {
+    const slopeY = sampleIslandPierSlopeTopY(z);
+    const groundY = sampleIslandGroundY(x, z);
+    return slopeY > groundY ? slopeY : groundY;
   }
   if (
     x >= ISLAND_INFO_CENTER_LAYOUT.deckMinX &&
@@ -1251,7 +1303,8 @@ export function getIslandSeats(): readonly IslandSeatSpec[] {
       facingYaw: bn.yaw,
       seatRootX: bn.x + fwdX * 0.4,
       seatRootZ: bn.z + fwdZ * 0.4,
-      seatOffsetY: bn.deckOffsetY,
+      // FIX-NPC1-POLISH: 展望デッキ歩行面コライダー (ISLAND_DECK_TOP_Y = 8.26m) が getGroundHeight から直接返るため二重加算を防止
+      seatOffsetY: 0,
       reclinePitchRad: 0,
       standX,
       standZ,

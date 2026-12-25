@@ -5,6 +5,7 @@ import { getGltfLoader, disposeLoaders } from './loaders';
 import {
   CROWD_NPC_ROOT_NAME,
   CrowdNpcManager,
+  type CrowdNpcCollisionResult,
 } from './crowdNpcManager';
 import type { CrowdVehicleThreat } from './crowdNpcLogic';
 import { InputManager } from '../input/inputManager';
@@ -2349,6 +2350,11 @@ export function startGameEngine(
     collided: false,
   };
   const islandNpcColScratch: IslandNpcCollisionOut = {
+    x: 0,
+    z: 0,
+    collided: false,
+  };
+  const crowdNpcColScratch: CrowdNpcCollisionResult = {
     x: 0,
     z: 0,
     collided: false,
@@ -4876,11 +4882,15 @@ export function startGameEngine(
             radius,
             playerHeight,
           );
+          let curX = staticRes.x;
+          let curZ = staticRes.z;
+          let didCollide = staticRes.collided;
+
           if (activeWorldArea === 'takeshiba' && takeshibaArea) {
             const npcHit = takeshibaArea.resolveNpcCollision(
-              staticRes.x,
+              curX,
               y,
-              staticRes.z,
+              curZ,
               radius,
               takeshibaNpcColScratch,
             );
@@ -4892,16 +4902,11 @@ export function startGameEngine(
                 radius,
                 playerHeight,
               );
-              return {
-                x: clampedRes.x,
-                z: clampedRes.z,
-                collided: true,
-              };
+              curX = clampedRes.x;
+              curZ = clampedRes.z;
+              didCollide = true;
             }
           } else if (activeWorldArea === 'island' && islandArea) {
-            let curX = staticRes.x;
-            let curZ = staticRes.z;
-            let didCollide = staticRes.collided;
             const npcHit = islandArea.resolveNpcCollision(
               curX,
               y,
@@ -4921,6 +4926,32 @@ export function startGameEngine(
               curZ = clampedRes.z;
               didCollide = true;
             }
+          }
+
+          // FIX-NPC1-POLISH: 可視群衆NPC（歩行・待機・着席）との水平円柱押し戻し解決（全3エリア共通）
+          if (
+            crowdNpcManager &&
+            crowdNpcManager.resolvePlayerCollision(
+              curX,
+              y,
+              curZ,
+              radius,
+              crowdNpcColScratch,
+            )
+          ) {
+            const clampedRes = cw.resolveHorizontalCollision(
+              crowdNpcColScratch.x,
+              y,
+              crowdNpcColScratch.z,
+              radius,
+              playerHeight,
+            );
+            curX = clampedRes.x;
+            curZ = clampedRes.z;
+            didCollide = true;
+          }
+
+          if (activeWorldArea === 'island' && islandArea) {
             if (clampIslandPlayerToSafeLand(curX, curZ, islandShoreClampScratch)) {
               const safeObb = cw.resolveHorizontalCollision(
                 islandShoreClampScratch.x,
@@ -4950,13 +4981,14 @@ export function startGameEngine(
                 islandShoreToastPending = true;
               }
             }
-            if (didCollide) {
-              return {
-                x: curX,
-                z: curZ,
-                collided: true,
-              };
-            }
+          }
+
+          if (didCollide) {
+            return {
+              x: curX,
+              z: curZ,
+              collided: true,
+            };
           }
           return staticRes;
         },
@@ -5795,7 +5827,8 @@ export function startGameEngine(
               islandBinocularsPitch - input.lookDeltaY * 0.0038 * panScale,
             );
           }
-          const binoDeckY = activeCw.getGroundHeight(
+          // FIX-NPC1-POLISH: 展望デッキ歩行面コライダー (8.26m) 登録に伴う deckOffsetY 二重加算を防止し、3D双眼鏡本体と同一の sampleIslandGroundY + deckOffsetY へ一致
+          const binoDeckY = sampleIslandGroundY(
             ISLAND_BINOCULARS_SPEC.x,
             ISLAND_BINOCULARS_SPEC.z,
           );
