@@ -8,6 +8,16 @@ import {
   type CrowdNpcCollisionResult,
 } from './crowdNpcManager';
 import type { CrowdVehicleThreat } from './crowdNpcLogic';
+import {
+  BUDDY_KACCHO_ROOT_NAME,
+  BuddyManager,
+} from './buddyManager';
+import {
+  createInitialBuddyStatusSnapshot,
+  type BuddyActivityMode,
+  type BuddyExternalDirective,
+  type BuddyStatusSnapshot,
+} from './buddyLogic';
 import { InputManager } from '../input/inputManager';
 import { loadPlayerModel, type LoadedPlayerModel } from '../player/playerModel';
 import { PlayerWetnessController } from '../player/playerWetness';
@@ -455,6 +465,8 @@ export interface EngineStatus {
   baysideCruise: BaysideCruiseStatusSnapshot;
   /** PHASE 6-ISLAND1b: しおかぜじま 宝探し・センサー・図鑑・双眼鏡状態 */
   islandPlay: IslandPlayStatusSnapshot;
+  /** PHASE 6-BUDDY1: 近未来AI相棒ドローン「カッチョ」状態＆吹き出し */
+  buddy: BuddyStatusSnapshot;
 }
 
 export interface IslandDiscoveryCardSnapshot {
@@ -723,6 +735,11 @@ export interface GameEngineHandle {
   compassFastTravelToArea: (area: WorldAreaId) => void;
   /** PHASE 6-ISLAND2a-4: 開発・実機確認用エリアワープ API（所持金・セーブ非破壊） */
   debugWarpToTarget: (targetId: DebugWarpTargetId) => void;
+  /** PHASE 6-BUDDY1: 近未来AI相棒ドローン「カッチョ」ふれあい＆設定＆将来支援フック API */
+  triggerBuddyPet: () => void;
+  triggerBuddyTalk: () => void;
+  setBuddyEnabled: (enabled: boolean) => void;
+  setBuddyExternalDirective: (directive: BuddyExternalDirective | null) => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
   setTouchSprint: (active: boolean) => void;
@@ -1914,6 +1931,11 @@ export function startGameEngine(
       trainTransit: trainTransitSystem.getStatus(),
       baysideCruise: baysideCruiseSystem.getStatus(),
       islandPlay: buildIslandPlaySnapshot(),
+      buddy: buddyManager
+        ? buddyManager.getStatusSnapshot()
+        : createInitialBuddyStatusSnapshot(
+            homeGarageSystem.getInitialSavedBuddyKaccho(),
+          ),
     });
   };
   emitStatusSafe = emitStatus;
@@ -2376,10 +2398,12 @@ export function startGameEngine(
     'WeatherRainParticles',
     'PlayerWetDripParticles',
     CROWD_NPC_ROOT_NAME,
+    BUDDY_KACCHO_ROOT_NAME,
     TAKESHIBA_ROOT_NAME,
     ISLAND_ROOT_NAME,
   ]);
   let crowdNpcManager: CrowdNpcManager | null = null;
+  let buddyManager: BuddyManager | null = null;
   const getCrowdGroundHeight = (x: number, z: number): number =>
     getActiveCollisionWorld().getGroundHeight(x, z);
   const crowdPlayerVehicleThreat = {
@@ -2691,6 +2715,7 @@ export function startGameEngine(
       outcome.treasure.isGrandPrize,
       outcome.justCompletedAll,
     );
+    buddyManager?.notifyTreasureFound();
     islandDiscoveryCard = {
       id: outcome.treasure.id,
       icon: outcome.treasure.icon,
@@ -3145,6 +3170,7 @@ export function startGameEngine(
       persistKuroshioSaveImmediate();
       showKuroshioToast(`📝 しょうげん メモ きろく：${res.clue.title}`, 4.0);
       soundManager.playKuroshioDiscoverySe('clue');
+      buddyManager?.notifyMysteryProgress(kuroshioMysterySave.stage, false);
     }
     if (choiceId === 'kuroshio_clue_guide' && kuroshioMysterySave.stage === 'not_started') {
       kuroshioPendingPrologueAfterDialogue = true;
@@ -3267,6 +3293,7 @@ export function startGameEngine(
       hiddenCityObjects.length = 0;
     }
     crowdNpcManager?.setArea(targetArea, getCrowdGroundHeight);
+    buddyManager?.notifyAreaChange(targetArea);
   };
 
   const performTrainAreaSwitch = (
@@ -3879,6 +3906,26 @@ export function startGameEngine(
   // PHASE 6-NPC1: リアル頭身NPC9体＋共通モーション8本・60FPS群衆LODマネージャー
   crowdNpcManager = new CrowdNpcManager(scene, maxAnisotropy);
   crowdNpcManager.setArea(activeWorldArea, getCrowdGroundHeight);
+  // PHASE 6-BUDDY1: 近未来AI相棒ドローン「カッチョ」初期化＆セーブ自動連携
+  const persistBuddySaveImmediate = (): void => {
+    if (!buddyManager) return;
+    homeGarageSystem.saveProgressionImmediate(
+      timeOfDayController?.getMode() ?? 'day',
+      weatherController?.getMode() ?? 'sunny',
+      coinSystem.getStatus().totalCollected,
+    );
+  };
+  buddyManager = new BuddyManager(
+    scene,
+    soundManager,
+    homeGarageSystem.getInitialSavedBuddyKaccho(),
+    persistBuddySaveImmediate,
+  );
+  homeGarageSystem.setBuddyKacchoProvider(() =>
+    buddyManager
+      ? buddyManager.getSaveRecord()
+      : { enabled: true, bondPoints: 0, bondLevel: 1, petCount: 0 },
+  );
   impactPedestrianManager = pedestrianManager;
   // PHASE 5-KONBINI2: 既存リアル NPC モデル（claire）を北通りコンビニ店内レジ店員として共有再利用
   pedestrianManager.onCitizenTemplateReady(
@@ -5936,6 +5983,7 @@ export function startGameEngine(
               persistKuroshioSaveImmediate();
               syncKuroshioVisualsState();
               soundManager.playKuroshioDiscoverySe('act2_decode');
+              buddyManager?.notifyMysteryProgress(kuroshioMysterySave.stage, false);
               showKuroshioToast(
                 '🗼 れきし だんぺん ②『灯台』を てちょう に きろく！',
                 4.5,
@@ -6111,6 +6159,7 @@ export function startGameEngine(
                   ? 5
                   : 2,
             );
+            buddyManager?.notifyWatercraftJump(ev.airBonusTier);
             modeOrPromptChanged = true;
           }
           if (ev.rampSideHit && islandWatercraftSim.boundaryToastCooldownSec <= 0) {
@@ -6586,10 +6635,12 @@ export function startGameEngine(
               islandFishingSim.bobberZ,
               1.3,
             );
+            buddyManager?.notifyFishBite();
             modeOrPromptChanged = true;
           }
           if (fev.hookSuccessNow) {
             soundManager.playFishingSplash(1.1);
+            buddyManager?.notifyFishHook();
             modeOrPromptChanged = true;
           }
           if (fev.reelTickNow) {
@@ -6608,6 +6659,7 @@ export function startGameEngine(
               -Math.sin(spot.facingYaw),
             );
             soundManager.playWatercraftSharkWarningPulse(0.9);
+            buddyManager?.notifySharkThreat(0.85);
             baysideCruiseSystem.showToast(
               '🦈 ホオジロザメ の せびれ が よこぎった！',
               'いそいで まきあげろ！',
@@ -6648,6 +6700,7 @@ export function startGameEngine(
                   '🍾 れきし だんぺん ③『潮目』を てちょう に きろく！',
                   4.6,
                 );
+                buddyManager?.notifyMysteryProgress(kuroshioMysterySave.stage, false);
               }
               kuroshioPendingAct3ModalAfterReveal = true;
               soundManager.playKuroshioDiscoverySe('act3_decode');
@@ -6669,6 +6722,16 @@ export function startGameEngine(
               );
               soundManager.playFishingCatchFanfare(
                 islandFishingSim.pendingCatch.rarity,
+              );
+              const isBigOrRare =
+                islandFishingSim.pendingCatch.rarity >= 4 ||
+                islandFishingSim.pendingCatch.isBigSize ||
+                novelty.sizeRank === 'BIG' ||
+                novelty.sizeRank === 'KING';
+              buddyManager?.notifyFishCaught(
+                isBigOrRare,
+                islandFishingSim.pendingCatch.hiragana ||
+                  islandFishingSim.pendingCatch.name,
               );
               modeOrPromptChanged = true;
             }
@@ -8546,6 +8609,95 @@ export function startGameEngine(
       }
     }
 
+    // PHASE 6-BUDDY1: 近未来AI相棒ドローン「カッチョ」全エリア・全モード毎フレーム更新
+    if (buddyManager) {
+      const buddyCamExclusive =
+        isTitleMode ||
+        isArrestCinematicActive ||
+        islandBinocularsActive ||
+        trainTransitSystem.isCabinViewActive() ||
+        baysideCruiseSystem.isCruiseActive() ||
+        kuroshioUnlockCinematicActive ||
+        kuroshioTvNewsOpen ||
+        kuroshioNewspaperOpen;
+      const buddyWatercraftActive =
+        activeWorldArea === 'island' && islandWatercraftSim.riding;
+      const buddyFishingActive =
+        activeWorldArea === 'island' && islandFishingSim.active;
+      const buddyMode: BuddyActivityMode = buddyCamExclusive
+        ? 'camera_exclusive'
+        : buddyWatercraftActive
+          ? 'watercraft'
+          : buddyFishingActive
+            ? 'fishing'
+            : controlMode === 'vehicle' && activeVehicle !== null
+              ? 'vehicle'
+              : streetLifeSystem.isSittingOnBench() ||
+                  homeGarageSystem.isSittingOnHomeSeat()
+                ? 'bench'
+                : 'foot';
+      let bpX = focusPos.x;
+      let bpY = focusPos.y;
+      let bpZ = focusPos.z;
+      let bpYaw = playerController?.getYaw() ?? 0;
+      let bpSpeed = playerController?.getTelemetry().speed ?? 0;
+      if (buddyWatercraftActive) {
+        bpX = islandWatercraftSim.x;
+        bpY = islandWatercraftSim.y;
+        bpZ = islandWatercraftSim.z;
+        bpYaw = islandWatercraftSim.yaw;
+        bpSpeed = Math.abs(islandWatercraftSim.forwardSpeed);
+      } else if (controlMode === 'vehicle' && activeVehicle) {
+        activeVehicle.getPosition(tempVehiclePos);
+        bpX = tempVehiclePos.x;
+        bpY = tempVehiclePos.y;
+        bpZ = tempVehiclePos.z;
+        bpYaw = activeVehicle.getYaw();
+        bpSpeed = Math.abs(activeVehicle.getSpeed());
+      } else if (playerController) {
+        playerController.getPosition(playerPos);
+        bpX = playerPos.x;
+        bpY = playerPos.y;
+        bpZ = playerPos.z;
+      }
+      const buddyGroundY = buddyWatercraftActive
+        ? ISLAND_WATER_Y
+        : getCrowdGroundHeight(bpX, bpZ);
+      const buddyFishingYaw = buddyFishingActive
+        ? findFishingSpotDef(islandFishingSim.spotId).facingYaw +
+          islandFishingSim.aimYawOffset * 0.55
+        : undefined;
+      if (
+        buddyManager.update({
+          dt,
+          camera,
+          mode: buddyMode,
+          area: activeWorldArea,
+          timeOfDay: timeOfDayController?.getMode() ?? 'day',
+          weather: weatherController?.getMode() ?? 'sunny',
+          playerX: bpX,
+          playerY: bpY,
+          playerZ: bpZ,
+          playerYaw: bpYaw,
+          playerSpeedMs: bpSpeed,
+          groundY: buddyGroundY,
+          waterY: activeWorldArea === 'island' ? ISLAND_WATER_Y : undefined,
+          isInsideHome:
+            activeWorldArea === 'city' && homeUpdateScratch.isInsideHome,
+          sharkWarningLevel: buddyWatercraftActive
+            ? islandWatercraftSim.sharkWarningLevel
+            : 0,
+          treasureSensorBand:
+            activeWorldArea === 'island' ? islandTreasureSensorBand : 'idle',
+          kuroshioStage: kuroshioMysterySave.stage,
+          fishingAimYaw: buddyFishingYaw,
+          getGroundY: getCrowdGroundHeight,
+        })
+      ) {
+        modeOrPromptChanged = true;
+      }
+    }
+
     // 5-F1: さくら中央公園の噴水（水面波紋UVスクロール・水流・しぶきパーティクル）および距離減衰水音（市街地滞在時のみ更新）
     const fountainRainAmount = weatherController?.getRainAmount() ?? 0;
     if (activeWorldArea === 'city') {
@@ -8890,6 +9042,7 @@ export function startGameEngine(
       islandTreasureState = createDefaultIslandTreasureSave();
       islandWatercraftSave = createDefaultIslandWatercraftSave();
       kuroshioMysterySave = createDefaultKuroshioMysterySave();
+      buddyManager?.resetSaveData();
       islandTreasureSensorEnabled = true;
       islandTreasureSensorBand = 'idle';
       islandTreasureSensorDist = null;
@@ -9590,6 +9743,7 @@ export function startGameEngine(
       persistKuroshioSaveImmediate();
       refreshTitleSaveSummary();
       syncKuroshioVisualsState();
+      buddyManager?.notifyMysteryProgress(kuroshioMysterySave.stage, true);
 
       const px =
         KUROSHIO_VAULT_SPEC.x + Math.sin(KUROSHIO_VAULT_SPEC.yaw) * 4.4;
@@ -10351,6 +10505,15 @@ export function startGameEngine(
         tpsCamera.snapToTarget(playerPos, Math.PI, front.y);
       }
       soundManager.playVehicleRecover();
+      buddyManager?.notifyHomeReturn(
+        {
+          x: PLAYER_HOME_METRICS.homeFrontSpawnPose.x,
+          y: PLAYER_HOME_METRICS.homeFrontSpawnPose.y,
+          z: PLAYER_HOME_METRICS.homeFrontSpawnPose.z,
+          yaw: Math.PI,
+        },
+        PLAYER_HOME_METRICS.homeFrontSpawnPose.y,
+      );
       homeGarageSystem.showToast(
         '🏠 自宅前に移動しました',
         '西ニュータウン・マイホーム',
@@ -10761,6 +10924,31 @@ export function startGameEngine(
       emitStatus();
       return nextMuted;
     },
+    triggerBuddyPet: () => {
+      if (isDisposed || !buddyManager) return;
+      soundManager.unlock(false);
+      if (buddyManager.triggerPet()) {
+        emitStatus();
+      }
+    },
+    triggerBuddyTalk: () => {
+      if (isDisposed || !buddyManager) return;
+      soundManager.unlock(false);
+      if (buddyManager.triggerTalk()) {
+        emitStatus();
+      }
+    },
+    setBuddyEnabled: (enabled: boolean) => {
+      if (isDisposed || !buddyManager) return;
+      soundManager.unlock(false);
+      buddyManager.setEnabled(enabled);
+      emitStatus();
+    },
+    setBuddyExternalDirective: (directive: BuddyExternalDirective | null) => {
+      if (isDisposed || !buddyManager) return;
+      buddyManager.setExternalDirective(directive);
+      emitStatus();
+    },
     dispose: () => {
       isDisposed = true;
       cancelAnimationFrame(rafId);
@@ -10794,6 +10982,8 @@ export function startGameEngine(
       policeSystem?.dispose();
       policeSystem = null;
       closeNpcDialogueInternal(false);
+      buddyManager?.dispose();
+      buddyManager = null;
       crowdNpcManager?.dispose();
       crowdNpcManager = null;
       pedestrianManager.dispose();

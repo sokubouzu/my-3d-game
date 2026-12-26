@@ -10,12 +10,17 @@ import { WEATHER_LABELS } from '../world/weather';
 export interface DebugHudProps {
   status: EngineStatus;
   onDebugWarp?: (targetId: DebugWarpTargetId) => void;
+  onToggleBuddyEnabled?: (enabled: boolean) => void;
 }
 
 /**
  * 画面左上: 開閉可能な軽量 FPS・状態表示 HUD。
  */
-export function DebugHud({ status, onDebugWarp }: DebugHudProps) {
+export function DebugHud({
+  status,
+  onDebugWarp,
+  onToggleBuddyEnabled,
+}: DebugHudProps) {
   const [expanded, setExpanded] = useState(false);
 
   const stateLabel =
@@ -39,7 +44,23 @@ export function DebugHud({ status, onDebugWarp }: DebugHudProps) {
 
       {expanded && (
         <div className="hud-details">
-          <div className="hud-title">my-3d-game (PHASE 6-ISLAND3d)</div>
+          <div className="hud-title">my-3d-game (PHASE 6-BUDDY1)</div>
+          <div className="hud-buddy-row">
+            <span>
+              🤖 カッチョ: {status.buddy.enabled ? '同行ON' : 'OFF'} | Lv.
+              {status.buddy.bondLevel} ({status.buddy.petCount}回) [{status.buddy.emotion}]
+            </span>
+            {onToggleBuddyEnabled && (
+              <button
+                type="button"
+                className={`hud-warp-btn${status.buddy.enabled ? ' is-active' : ''}`}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => onToggleBuddyEnabled(!status.buddy.enabled)}
+              >
+                {status.buddy.enabled ? '同行 ON' : '同行 OFF'}
+              </button>
+            )}
+          </div>
           {onDebugWarp && (
             <div className="hud-warp-section" aria-label="エリアワープ">
               <div className="hud-warp-title">

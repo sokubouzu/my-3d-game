@@ -14,6 +14,7 @@ import {
   type IslandWatercraftSaveRecord,
   type IslandFishingSaveRecord,
   type KuroshioMysterySaveRecord,
+  type BuddySaveRecord,
   type KonbiniInventorySaveRecord,
   type MissionProgressRecord,
   type NpcRelationRecord,
@@ -229,6 +230,7 @@ export class HomeGarageSystem {
   private islandWatercraftProvider: (() => IslandWatercraftSaveRecord) | null = null;
   private islandFishingProvider: (() => IslandFishingSaveRecord) | null = null;
   private kuroshioMysteryProvider: (() => KuroshioMysterySaveRecord) | null = null;
+  private buddyKacchoProvider: (() => BuddySaveRecord) | null = null;
 
   constructor() {
     const loaded = loadGameSave(getGarageCompatibleIds());
@@ -372,6 +374,18 @@ export class HomeGarageSystem {
     provider: (() => KuroshioMysterySaveRecord) | null,
   ): void {
     this.kuroshioMysteryProvider = provider;
+  }
+
+  /** PHASE 6-BUDDY1: 統合ローカルセーブ内の相棒ドローン「カッチョ」設定＆なかよし度記録 */
+  public getInitialSavedBuddyKaccho(): BuddySaveRecord | undefined {
+    return this.saveData.buddyKaccho;
+  }
+
+  /** PHASE 6-BUDDY1: セーブ書き込み時に最新の相棒ドローン「カッチョ」記録を同梱するプロバイダ登録 */
+  public setBuddyKacchoProvider(
+    provider: (() => BuddySaveRecord) | null,
+  ): void {
+    this.buddyKacchoProvider = provider;
   }
 
   /** PHASE 5-LOOP1 / 5-NPC3b: ミッション完了・アンロック購入・重要NPC会話進展時に my3dgame.save.v1 へ即時永続化 */
@@ -1441,6 +1455,9 @@ export class HomeGarageSystem {
     }
     if (this.kuroshioMysteryProvider) {
       this.saveData.kuroshioMystery = this.kuroshioMysteryProvider();
+    }
+    if (this.buddyKacchoProvider) {
+      this.saveData.buddyKaccho = this.buddyKacchoProvider();
     }
     const ok = saveGameSave(this.saveData);
     if (ok) {

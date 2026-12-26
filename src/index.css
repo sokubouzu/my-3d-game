@@ -12676,4 +12676,261 @@ body,
   }
 }
 
+/* ============================================================================
+ * PHASE 6-BUDDY1: 近未来AI相棒ドローン「カッチョ」HUD・ふれあいボタン・MENU設定
+ * ============================================================================ */
+
+/* 上部中央・ステータスバー直下の安全レーン（pointer-events: none で操作を一切妨げない） */
+.buddy-speech-bubble {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 60px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 29;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(440px, calc(100vw - 380px));
+  padding: 6px 14px 6px 8px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(56, 243, 255, 0.72);
+  background: rgba(11, 20, 38, 0.84);
+  color: #f8fafc;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34), 0 0 14px rgba(56, 243, 255, 0.22);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  pointer-events: none;
+  animation: buddy-bubble-in 0.22s ease-out;
+}
+
+.buddy-speech-bubble.is-fishing-lane {
+  top: calc(env(safe-area-inset-top, 0px) + 56px);
+}
+
+.buddy-speech-bubble.is-emotion-alert {
+  border-color: rgba(255, 88, 46, 0.92);
+  background: rgba(54, 14, 18, 0.88);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42), 0 0 18px rgba(255, 84, 46, 0.42);
+}
+
+.buddy-speech-bubble.is-emotion-happy,
+.buddy-speech-bubble.is-emotion-shy {
+  border-color: rgba(255, 132, 185, 0.82);
+}
+
+.buddy-speech-bubble.is-emotion-proud,
+.buddy-speech-bubble.is-emotion-excited {
+  border-color: rgba(255, 152, 54, 0.88);
+}
+
+.buddy-speech-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(56, 243, 255, 0.45);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.buddy-speech-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.buddy-speech-name {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #67e8f9;
+  line-height: 1.1;
+}
+
+.buddy-speech-bubble.is-emotion-alert .buddy-speech-name {
+  color: #fca5a5;
+}
+
+.buddy-speech-text {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.28;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes buddy-bubble-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+/* 左下バーチャルスティック右横の安全空き領域（スティック 28..160px / 右側カメラ操作 50%..100% と完全非干渉） */
+.buddy-action-cluster {
+  position: absolute;
+  left: calc(env(safe-area-inset-left, 0px) + 174px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 34px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  z-index: 22;
+}
+
+.buddy-mini-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 1.8px solid rgba(56, 243, 255, 0.68);
+  background: rgba(15, 23, 42, 0.62);
+  color: #f8fafc;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  transition: transform 0.08s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.buddy-mini-btn.is-pet {
+  border-color: rgba(255, 134, 54, 0.85);
+}
+
+.buddy-mini-btn.is-talk {
+  border-color: rgba(56, 243, 255, 0.78);
+}
+
+.buddy-mini-btn:active {
+  transform: scale(0.92);
+  background: rgba(56, 189, 248, 0.42);
+}
+
+.buddy-mini-icon {
+  font-size: 16px;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.buddy-mini-label {
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+/* MENU パネル内の「あいぼう カッチョ」同行トグル＆なかよし度カード */
+.buddy-menu-panel {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(56, 243, 255, 0.36);
+  background: linear-gradient(
+    135deg,
+    rgba(15, 23, 42, 0.88),
+    rgba(23, 37, 66, 0.82)
+  );
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.buddy-menu-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.buddy-menu-identity {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.buddy-menu-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #ff9c42, #ff6210);
+  box-shadow: 0 0 10px rgba(255, 118, 36, 0.7);
+  flex-shrink: 0;
+}
+
+.buddy-menu-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.buddy-menu-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: #7dd3fc;
+}
+
+.buddy-menu-toggle-btn {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(148, 163, 184, 0.55);
+  background: rgba(30, 41, 59, 0.85);
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.buddy-menu-toggle-btn.is-on {
+  border-color: rgba(56, 243, 255, 0.9);
+  background: rgba(8, 145, 178, 0.45);
+  color: #ecfeff;
+}
+
+.buddy-menu-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.hud-buddy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+@media (max-width: 780px) {
+  .buddy-speech-bubble {
+    max-width: calc(100vw - 140px);
+  }
+  .buddy-speech-text {
+    white-space: normal;
+    font-size: 12px;
+  }
+}
+
+
 
