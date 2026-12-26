@@ -1553,6 +1553,9 @@ export function startGameEngine(
   const headlightTargetScratch = new THREE.Vector3();
   let timeOfDayController: TimeOfDayController | null = null;
   let weatherController: WeatherController | null = null;
+  // FIX-BUDDY1-TDZ: emitStatus 等の同期コールバックより前に初期化して TDZ (ReferenceError) を防止
+  let crowdNpcManager: CrowdNpcManager | null = null;
+  let buddyManager: BuddyManager | null = null;
 
   // 3-D: iPad Safari 対応 Web Audio 音響エンジン（ゼロアロケーション更新用フレームを事前確保）
   const vehicleAudioFrame: VehicleAudioFrame = {
@@ -2402,8 +2405,6 @@ export function startGameEngine(
     TAKESHIBA_ROOT_NAME,
     ISLAND_ROOT_NAME,
   ]);
-  let crowdNpcManager: CrowdNpcManager | null = null;
-  let buddyManager: BuddyManager | null = null;
   const getCrowdGroundHeight = (x: number, z: number): number =>
     getActiveCollisionWorld().getGroundHeight(x, z);
   const crowdPlayerVehicleThreat = {
