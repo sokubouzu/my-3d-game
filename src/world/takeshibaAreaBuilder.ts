@@ -52,6 +52,10 @@ import {
   type TrainStationUpdateCallbacks,
   type TrainStationWorldPoint,
 } from './trainStationBuilder';
+import {
+  buildTakeshibaVrArenaFacility,
+  type VrArenaFacilityHandle,
+} from '../vr/vrArenaFacility';
 
 export {
   TAKESHIBA_BUILDING_COLLIDERS,
@@ -180,6 +184,7 @@ export function createTakeshibaAreaController(
   let cruiseBoats: TakeshibaCruiseBoatsHandle | null = null;
   let cruiseEvents: TakeshibaCruiseEventsHandle | null = null;
   let kuroshioBoard: TakeshibaKuroshioBoardHandle | null = null;
+  let vrArenaFacility: VrArenaFacilityHandle | null = null;
   let kuroshioCompleted = false;
   let loaded = false;
   let isDisposed = false;
@@ -259,6 +264,14 @@ export function createTakeshibaAreaController(
       kuroshioBoard.setCompleted(kuroshioCompleted);
       kuroshioBoard.setNightFactor(currentNightFactor);
     }
+    if (!vrArenaFacility) {
+      vrArenaFacility = buildTakeshibaVrArenaFacility(
+        root,
+        collisionWorld,
+        maxAnisotropy,
+      );
+      vrArenaFacility.setNightFactor(currentNightFactor);
+    }
     // PHASE 6-BAYSIDE2 / FIX-OCEAN1-POLISH: 竹芝初回進入時にのみ船・イルカ・クジラ GLB を遅延ロード（元の街起動負荷・VRAM 0）
     cruiseBoats.ensureModelsLoaded();
     cruiseEvents.ensureModelsLoaded();
@@ -273,6 +286,7 @@ export function createTakeshibaAreaController(
     baysideLife?.setNightFactor(currentNightFactor);
     cruiseBoats?.setNightFactor(currentNightFactor);
     kuroshioBoard?.setNightFactor(currentNightFactor);
+    vrArenaFacility?.setNightFactor(currentNightFactor);
   };
 
   const ensureLoaded = (): Promise<void> => {
@@ -315,6 +329,7 @@ export function createTakeshibaAreaController(
     ) => {
       if (!root.visible || isDisposed) return;
       baysideStructures?.update(dt);
+      vrArenaFacility?.update(dt);
       oceanVisuals?.update(dt);
       const oceanTime = oceanVisuals?.getElapsedSec() ?? 0;
       baysideLife?.update(dt, playerX, playerZ);
@@ -497,6 +512,8 @@ export function createTakeshibaAreaController(
       cruiseBoats = null;
       kuroshioBoard?.dispose();
       kuroshioBoard = null;
+      vrArenaFacility?.dispose();
+      vrArenaFacility = null;
       baysideLife?.dispose();
       baysideLife = null;
       oceanVisuals?.dispose();

@@ -82,6 +82,12 @@ import {
 import { TIME_OF_DAY_LABELS, type TimeOfDayMode } from './world/timeOfDay';
 import { WEATHER_LABELS } from './world/weather';
 import type { BaysideCruiseCourseId } from './world/takeshibaBaysideConfig';
+import { VrArenaUiLayer } from './ui/VrArenaModals';
+import {
+  createInitialZeroFrontierStatus,
+  type VrAccessMode,
+  type VrStageId,
+} from './vr/vrTypes';
 
 const INITIAL_ISLAND_PLAY_STATUS: IslandPlayStatusSnapshot = {
   discoveredIds: [],
@@ -423,6 +429,7 @@ function createInitialStatus(): EngineStatus {
   baysideCruise: INITIAL_BAYSIDE_CRUISE_STATUS,
   islandPlay: INITIAL_ISLAND_PLAY_STATUS,
   buddy: createInitialBuddyStatusSnapshot(),
+  zeroFrontier: createInitialZeroFrontierStatus(),
   };
 }
 
@@ -1010,6 +1017,61 @@ export function App() {
   const handleToggleBuddyEnabled = useCallback((enabled: boolean) => {
     engineRef.current?.setBuddyEnabled(enabled);
   }, []);
+  const handleOpenVrLobby = useCallback(() => {
+    engineRef.current?.openVrLobby();
+  }, []);
+  const handleCloseVrLobby = useCallback(() => {
+    engineRef.current?.closeVrLobby();
+  }, []);
+  const handleStartVrStage = useCallback((stageId: VrStageId) => {
+    engineRef.current?.startVrStage(stageId);
+  }, []);
+  const handleRequestVrAccessMode = useCallback((mode: VrAccessMode) => {
+    engineRef.current?.setVrAccessMode(mode);
+  }, []);
+  const handleOpenVrGuardianModal = useCallback((targetMode: VrAccessMode) => {
+    engineRef.current?.openVrGuardianModal(targetMode);
+  }, []);
+  const handleOpenVrGuardianFromPause = useCallback(() => {
+    setActiveSubModal('none');
+    engineRef.current?.resumeFromPause();
+    engineRef.current?.openVrGuardianModal('action');
+  }, []);
+  const handleSubmitVrGuardianAnswer = useCallback(
+    (answer: number): { passed: boolean; message: string } => {
+      return (
+        engineRef.current?.submitVrGuardianAnswer(answer) ?? {
+          passed: false,
+          message: 'VRシステムが じゅんびちゅう です。',
+        }
+      );
+    },
+    [],
+  );
+  const handleCancelVrGuardianModal = useCallback(() => {
+    engineRef.current?.cancelVrGuardianModal();
+  }, []);
+  const handleActivateVrTerminal = useCallback(() => {
+    engineRef.current?.activateVrTerminal();
+  }, []);
+  const handleToggleVrStagePause = useCallback(() => {
+    engineRef.current?.toggleVrStagePause();
+  }, []);
+  const handleRestartVrStage = useCallback(() => {
+    engineRef.current?.restartVrStage();
+  }, []);
+  const handleAbortVrStage = useCallback(() => {
+    engineRef.current?.abortVrStage();
+  }, []);
+  const handleReturnVrToLobby = useCallback(() => {
+    engineRef.current?.returnVrToLobby();
+  }, []);
+  const handleExitVrToCity = useCallback(() => {
+    engineRef.current?.exitVrToCity();
+  }, []);
+  const handleDismissVrBanner = useCallback(() => {
+    engineRef.current?.dismissVrBanner();
+  }, []);
 
   const arrestCinematic = status.arrestCinematic;
   const isCinematicActive = arrestCinematic.active;
@@ -1041,6 +1103,13 @@ export function App() {
     status.islandPlay.watercraft.sharkGameOver !== null;
   const islandFishingActive = status.islandPlay.fishing.active;
   const islandFishingModalOpen = status.islandPlay.fishing.modalTab !== 'none';
+  const zeroFrontier = status.zeroFrontier;
+  const isVrActive =
+    zeroFrontier.phase === 'stage' ||
+    zeroFrontier.phase === 'result' ||
+    zeroFrontier.phase === 'briefing';
+  const vrModalOpen =
+    zeroFrontier.lobbyModalOpen || zeroFrontier.guardianModalOpen;
   const isTitleScreen = status.appScreenMode === 'title';
   const isPausedScreen = status.appScreenMode === 'paused';
   const isPlayingScreen = status.appScreenMode === 'playing';
@@ -1050,7 +1119,8 @@ export function App() {
     showGameplayHud &&
     !isTrainCabinView &&
     !isBaysideCruising &&
-    !islandBinocularsActive;
+    !islandBinocularsActive &&
+    !isVrActive;
 
   const canOpenFullMap =
     isPlayingScreen &&
@@ -1079,6 +1149,8 @@ export function App() {
     !konbiniShopModalOpen &&
     !trainTicketModalOpen &&
     !cruiseTicketModalOpen &&
+    !isVrActive &&
+    !vrModalOpen &&
     activeSubModal === 'none';
 
   const handleOpenFullMap = useCallback(() => {
@@ -1164,7 +1236,7 @@ export function App() {
     };
   }, [pinArrivalToast]);
 
-  // 5-UI1 / 5-NPC3a / 5-ATM1 / 5-KONBINI2 / 6-TRAIN1a / 6-BAYSIDE2 / 6-MAP1: プレイ中の Esc キーで各種モーダルを優先閉鎖、なければポーズメニューを開く
+  // 5-UI1 / 5-NPC3a / 5-ATM1 / 5-KONBINI2 / 6-TRAIN1a / 6-BAYSIDE2 / 6-MAP1 / 7-ZF1: プレイ中の Esc キーで各種モーダルを優先閉鎖、なければポーズメニューを開く
   useEffect(() => {
     if (
       !isPlayingScreen ||
@@ -1177,6 +1249,22 @@ export function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code !== 'Escape' || e.repeat) return;
       e.preventDefault();
+      if (zeroFrontier.guardianModalOpen) {
+        engineRef.current?.cancelVrGuardianModal();
+        return;
+      }
+      if (zeroFrontier.lobbyModalOpen) {
+        engineRef.current?.closeVrLobby();
+        return;
+      }
+      if (zeroFrontier.phase === 'stage') {
+        engineRef.current?.toggleVrStagePause();
+        return;
+      }
+      if (zeroFrontier.phase === 'result') {
+        engineRef.current?.returnVrToLobby();
+        return;
+      }
       if (islandBinocularsActive) {
         engineRef.current?.exitIslandBinoculars();
         return;
@@ -1260,6 +1348,9 @@ export function App() {
     isCinematicActive,
     isTrainInTransit,
     kuroshioUnlockCinematicActive,
+    zeroFrontier.guardianModalOpen,
+    zeroFrontier.lobbyModalOpen,
+    zeroFrontier.phase,
     islandBinocularsActive,
     islandFishingModalOpen,
     islandFishingActive,
@@ -1529,7 +1620,11 @@ export function App() {
           aria-hidden="true"
         />
       )}
-      {showGameplayHud && !isTrainCabinView && !islandBinocularsActive && (
+      {showGameplayHud &&
+        !isTrainCabinView &&
+        !islandBinocularsActive &&
+        !vrModalOpen &&
+        !(isVrActive && (zeroFrontier.isStagePaused || zeroFrontier.phase === 'result')) && (
         <TouchControls
           controlMode={status.controlMode}
           canEnterVehicle={status.canEnterVehicle}
@@ -1585,13 +1680,56 @@ export function App() {
           onHorn={handleHorn}
         />
       )}
-      {showGameplayHud && (
+      {showGameplayHud && !isVrActive && (
         <DebugHud
           status={status}
           onDebugWarp={handleDebugWarp}
           onToggleBuddyEnabled={handleToggleBuddyEnabled}
         />
       )}
+      {/* PHASE 7-ZF1: 竹芝 ZERO FRONTIER ARENA 受付近接ボタン（E/F キー対応） */}
+      {showNormalHud &&
+        !vrModalOpen &&
+        !dialogueOpen &&
+        zeroFrontier.nearbyReception &&
+        zeroFrontier.phase === 'city' && (
+          <div
+            style={{
+              position: 'fixed',
+              left: '50%',
+              bottom: 108,
+              transform: 'translateX(-50%)',
+              zIndex: 42,
+              pointerEvents: 'auto',
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={handleOpenVrLobby}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '12px 24px',
+                borderRadius: 999,
+                border: '2px solid rgba(103, 232, 249, 0.92)',
+                background:
+                  'linear-gradient(135deg, rgba(6, 78, 114, 0.94), rgba(8, 145, 178, 0.94))',
+                color: '#ecfeff',
+                fontSize: 16,
+                fontWeight: 800,
+                letterSpacing: '0.04em',
+                boxShadow:
+                  '0 10px 28px rgba(8, 145, 178, 0.5), 0 0 18px rgba(34, 211, 238, 0.45)',
+                cursor: 'pointer',
+              }}
+            >
+              <span aria-hidden="true">⚡</span>
+              <span>VRうけつけ（E/F）</span>
+            </button>
+          </div>
+        )}
       {/* PHASE 6-BUDDY1: 近未来AI相棒ドローン「カッチョ」吹き出しカプセル（上部中央安全レーン・pointer-events: none） */}
       {showGameplayHud &&
         !isTrainCabinView &&
@@ -3337,6 +3475,8 @@ export function App() {
         subModalOpen={activeSubModal !== 'none'}
         buddy={status.buddy}
         onToggleBuddyEnabled={handleToggleBuddyEnabled}
+        vrAccessMode={zeroFrontier.accessMode}
+        onOpenVrGuardianSettings={handleOpenVrGuardianFromPause}
         onResume={handleResumeFromPause}
         onOpenSettings={handleOpenSettings}
         onOpenGuide={handleOpenGuide}
@@ -3593,8 +3733,35 @@ export function App() {
           onCookFish={handleFishingCookFish}
         />
       )}
+      {/* PHASE 7-ZF1: ZERO FRONTIER VR受付ロビー・保護者確認・VR専用HUD・仮結果・ブロックバナー */}
+      {(showGameplayHud ||
+        zeroFrontier.guardianModalOpen ||
+        zeroFrontier.blockedBannerMessage !== null) && (
+        <VrArenaUiLayer
+          status={zeroFrontier}
+          fps={status.fps}
+          guardianChallenge={
+            zeroFrontier.guardianModalOpen
+              ? (engineRef.current?.getVrGuardianChallenge() ?? null)
+              : null
+          }
+          onCloseLobby={handleCloseVrLobby}
+          onStartStage={handleStartVrStage}
+          onRequestAccessMode={handleRequestVrAccessMode}
+          onOpenGuardianModal={handleOpenVrGuardianModal}
+          onSubmitGuardianAnswer={handleSubmitVrGuardianAnswer}
+          onCancelGuardianModal={handleCancelVrGuardianModal}
+          onActivateTerminal={handleActivateVrTerminal}
+          onTogglePause={handleToggleVrStagePause}
+          onRestartStage={handleRestartVrStage}
+          onAbortStage={handleAbortVrStage}
+          onReturnToLobby={handleReturnVrToLobby}
+          onExitToCity={handleExitVrToCity}
+          onDismissBanner={handleDismissVrBanner}
+        />
+      )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 6-ISLAND3d
+        BUILD: PHASE 7-ZF1
       </div>
     </div>
   );

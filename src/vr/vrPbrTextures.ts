@@ -1,0 +1,1384 @@
+/**
+ * PHASE 7-ZF1: ZERO FRONTIER VR アリーナ＆VR 試験室 共有高精細プロシージャル PBR テクスチャパック。
+ * - 512x512〜1024x512 の CanvasTexture を初回生成時のみ構築してモジュールキャッシュする。
+ * - ShaderMaterial / THREE.Points / 外部通信 / '/assets/' 直書きを一切使用しない。
+ * - 色・発光マップは SRGBColorSpace、Roughness・Bump マップは NoColorSpace（リニア）で厳密統一。
+ */
+import * as THREE from 'three';
+
+export interface VrPbrTexturePack {
+  readonly pearlPanelMap: THREE.CanvasTexture;
+  readonly pearlPanelRoughnessMap: THREE.CanvasTexture;
+  readonly pearlPanelBumpMap: THREE.CanvasTexture;
+  readonly pearlPanelEmissiveMap: THREE.CanvasTexture;
+  readonly cleanFloorMap: THREE.CanvasTexture;
+  readonly cleanFloorRoughnessMap: THREE.CanvasTexture;
+  readonly cleanFloorBumpMap: THREE.CanvasTexture;
+  readonly cleanFloorEmissiveMap: THREE.CanvasTexture;
+  readonly labWallMap: THREE.CanvasTexture;
+  readonly labWallRoughnessMap: THREE.CanvasTexture;
+  readonly labWallBumpMap: THREE.CanvasTexture;
+  readonly labWallEmissiveMap: THREE.CanvasTexture;
+  readonly arenaLogoSignMap: THREE.CanvasTexture;
+  readonly arenaLogoSignEmissiveMap: THREE.CanvasTexture;
+  readonly arenaBigVisionMap: THREE.CanvasTexture;
+  readonly arenaBigVisionEmissiveMap: THREE.CanvasTexture;
+  readonly holoMonitorMap: THREE.CanvasTexture;
+  readonly holoMonitorEmissiveMap: THREE.CanvasTexture;
+  readonly cityPromoBoardMap: THREE.CanvasTexture;
+  readonly cityPromoBoardEmissiveMap: THREE.CanvasTexture;
+  readonly deckTileMap: THREE.CanvasTexture;
+  readonly deckTileRoughnessMap: THREE.CanvasTexture;
+  readonly deckTileBumpMap: THREE.CanvasTexture;
+  readonly softGlowMap: THREE.CanvasTexture;
+}
+
+let cachedPack: VrPbrTexturePack | null = null;
+let cachedAnisotropy = 1;
+
+function clampAnisotropy(maxAnisotropy?: number): number {
+  if (typeof maxAnisotropy !== 'number' || !Number.isFinite(maxAnisotropy)) {
+    return 4;
+  }
+  return Math.max(1, Math.min(8, Math.round(maxAnisotropy)));
+}
+
+function hash2D(x: number, y: number, seed: number): number {
+  let n =
+    Math.imul(x, 374761393) +
+    Math.imul(y, 668265263) +
+    Math.imul(seed, 1442695041);
+  n = (n ^ (n >>> 13)) | 0;
+  n = Math.imul(n, 1274126177);
+  n = (n ^ (n >>> 16)) >>> 0;
+  return n / 4294967295;
+}
+
+function createCanvas2D(
+  width: number,
+  height: number,
+): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D | null } {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  return { canvas, ctx };
+}
+
+function finalizeTexture(
+  canvas: HTMLCanvasElement,
+  isColor: boolean,
+  repeat: boolean,
+  anisotropy: number,
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.wrapS = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  tex.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  tex.anisotropy = anisotropy;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const rr = Math.min(r, w * 0.5, h * 0.5);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.lineTo(x + w - rr, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+  ctx.lineTo(x + w, y + h - rr);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+  ctx.lineTo(x + rr, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+  ctx.lineTo(x, y + rr);
+  ctx.quadraticCurveTo(x, y, x + rr, y);
+  ctx.closePath();
+}
+
+function drawHexagon(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+): void {
+  ctx.beginPath();
+  for (let i = 0; i < 6; i += 1) {
+    const a = (Math.PI / 3) * i - Math.PI / 6;
+    const px = cx + Math.cos(a) * radius;
+    const py = cy + Math.sin(a) * radius;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+}
+
+// ===========================================================================
+// a) パールホワイト曲面パネル (512x512)
+// ===========================================================================
+function createPearlPanelSet(anisotropy: number): {
+  map: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const col = createCanvas2D(size, size);
+  const rough = createCanvas2D(size, size);
+  const bump = createCanvas2D(size, size);
+  const em = createCanvas2D(size, size);
+
+  if (col.ctx && rough.ctx && bump.ctx && em.ctx) {
+    const c = col.ctx;
+    const r = rough.ctx;
+    const b = bump.ctx;
+    const e = em.ctx;
+
+    // ベース: 光沢パールホワイト曲面金属グラデーション
+    const baseGrad = c.createLinearGradient(0, 0, size, size);
+    baseGrad.addColorStop(0, '#eef4fa');
+    baseGrad.addColorStop(0.35, '#f8fbff');
+    baseGrad.addColorStop(0.68, '#e3edf7');
+    baseGrad.addColorStop(1, '#edf3f9');
+    c.fillStyle = baseGrad;
+    c.fillRect(0, 0, size, size);
+
+    // Roughness ベース: 0.25〜0.45（約 64〜115）
+    r.fillStyle = 'rgb(84, 84, 84)';
+    r.fillRect(0, 0, size, size);
+
+    // Bump ベース: フラット中立
+    b.fillStyle = 'rgb(138, 138, 138)';
+    b.fillRect(0, 0, size, size);
+
+    // Emissive ベース: 完全黒
+    e.fillStyle = '#000000';
+    e.fillRect(0, 0, size, size);
+
+    // 微細ブラッシュドヘアライン（横方向）
+    for (let y = 0; y < size; y += 2) {
+      const h = hash2D(y, 17, 101);
+      const alpha = 0.025 + h * 0.035;
+      c.fillStyle = h > 0.5 ? `rgba(255,255,255,${alpha.toFixed(3)})` : `rgba(145,168,192,${alpha.toFixed(3)})`;
+      c.fillRect(0, y, size, 1);
+
+      const rv = Math.round(68 + h * 36); // 0.27..0.41
+      r.fillStyle = `rgb(${rv},${rv},${rv})`;
+      r.fillRect(0, y, size, 2);
+
+      const bv = Math.round(132 + (h - 0.5) * 14);
+      b.fillStyle = `rgb(${bv},${bv},${bv})`;
+      b.fillRect(0, y, size, 1);
+    }
+
+    // パネル区画ごとの微細トーン差（段違い建築コンポジット）
+    const hSeams = [0, 128, 256, 384, 512];
+    const rowSplits = [
+      [0, 256, 512],
+      [0, 160, 384, 512],
+      [0, 224, 448, 512],
+      [0, 128, 352, 512],
+    ];
+
+    for (let row = 0; row < 4; row += 1) {
+      const y0 = hSeams[row];
+      const y1 = hSeams[row + 1];
+      const splits = rowSplits[row];
+      for (let i = 0; i < splits.length - 1; i += 1) {
+        const x0 = splits[i];
+        const x1 = splits[i + 1];
+        const tone = hash2D(i, row, 307);
+        const shade = Math.round(234 + tone * 18);
+        c.fillStyle = `rgba(${shade - 6}, ${shade}, ${Math.min(255, shade + 8)}, 0.34)`;
+        c.fillRect(x0 + 3, y0 + 3, x1 - x0 - 6, y1 - y0 - 6);
+
+        // 上端ハイライトベベル
+        c.fillStyle = 'rgba(255,255,255,0.65)';
+        c.fillRect(x0 + 3, y0 + 3, x1 - x0 - 6, 2);
+        b.fillStyle = 'rgb(184,184,184)';
+        b.fillRect(x0 + 3, y0 + 3, x1 - x0 - 6, 2);
+
+        // 下端シャドウベベル
+        c.fillStyle = 'rgba(130,152,178,0.45)';
+        c.fillRect(x0 + 3, y1 - 5, x1 - x0 - 6, 2);
+        b.fillStyle = 'rgb(96,96,96)';
+        b.fillRect(x0 + 3, y1 - 5, x1 - x0 - 6, 2);
+
+        // 各パネル四隅のフラッシュ微細リベット
+        const corners = [
+          [x0 + 12, y0 + 12],
+          [x1 - 12, y0 + 12],
+          [x0 + 12, y1 - 12],
+          [x1 - 12, y1 - 12],
+        ];
+        for (let k = 0; k < corners.length; k += 1) {
+          const [rx, ry] = corners[k];
+          c.fillStyle = 'rgba(148, 168, 188, 0.55)';
+          c.beginPath();
+          c.arc(rx, ry, 2.2, 0, Math.PI * 2);
+          c.fill();
+          b.fillStyle = 'rgb(76,76,76)';
+          b.beginPath();
+          b.arc(rx, ry, 2.2, 0, Math.PI * 2);
+          b.fill();
+        }
+      }
+    }
+
+    // 精密パネル目地ライン（横・縦）
+    c.fillStyle = '#9db1c7';
+    r.fillStyle = 'rgb(142,142,142)'; // 目地はややマット (0.56)
+    b.fillStyle = 'rgb(34,34,34)';
+    for (let row = 0; row < 4; row += 1) {
+      const y = hSeams[row];
+      c.fillRect(0, y, size, 3);
+      r.fillRect(0, y, size, 3);
+      b.fillRect(0, y, size, 3);
+
+      const splits = rowSplits[row];
+      for (let i = 1; i < splits.length - 1; i += 1) {
+        const x = splits[i];
+        c.fillRect(x - 1, y, 3, 128);
+        r.fillRect(x - 1, y, 3, 128);
+        b.fillRect(x - 1, y, 3, 128);
+      }
+    }
+
+    // 微発光シアンアクセントスリット（洗練された極細ライン）
+    const cyanStrips = [
+      { x: 24, y: 127, w: 180, h: 3 },
+      { x: 296, y: 127, w: 140, h: 3 },
+      { x: 64, y: 383, w: 220, h: 3 },
+      { x: 368, y: 383, w: 108, h: 3 },
+    ];
+    for (let i = 0; i < cyanStrips.length; i += 1) {
+      const s = cyanStrips[i];
+      c.fillStyle = '#5eeeff';
+      c.fillRect(s.x, s.y, s.w, s.h);
+      r.fillStyle = 'rgb(52,52,52)';
+      r.fillRect(s.x, s.y, s.w, s.h);
+
+      e.fillStyle = '#18dcff';
+      e.fillRect(s.x, s.y, s.w, s.h);
+      e.fillStyle = '#a8f8ff';
+      e.fillRect(s.x + 8, s.y + 1, Math.max(4, s.w - 16), 1);
+    }
+
+    // 控えめな建築コードステンシル
+    c.fillStyle = 'rgba(105, 132, 162, 0.42)';
+    c.font = 'bold 11px monospace';
+    c.fillText('ZF // AERO-SHELL 01', 18, 28);
+    c.fillText('SEC-B4', 392, 284);
+  }
+
+  return {
+    map: finalizeTexture(col.canvas, true, true, anisotropy),
+    roughnessMap: finalizeTexture(rough.canvas, false, true, anisotropy),
+    bumpMap: finalizeTexture(bump.canvas, false, true, anisotropy),
+    emissiveMap: finalizeTexture(em.canvas, true, true, anisotropy),
+  };
+}
+
+// ===========================================================================
+// b) SFクリーン床パネル (512x512)
+// ===========================================================================
+function createCleanFloorSet(anisotropy: number): {
+  map: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const col = createCanvas2D(size, size);
+  const rough = createCanvas2D(size, size);
+  const bump = createCanvas2D(size, size);
+  const em = createCanvas2D(size, size);
+
+  if (col.ctx && rough.ctx && bump.ctx && em.ctx) {
+    const c = col.ctx;
+    const r = rough.ctx;
+    const b = bump.ctx;
+    const e = em.ctx;
+
+    // 光沢白グレークリーンタイルベース
+    c.fillStyle = '#e6eef6';
+    c.fillRect(0, 0, size, size);
+
+    // タイル面は光沢 (0.22〜0.30 -> 56〜76)
+    r.fillStyle = 'rgb(64, 64, 64)';
+    r.fillRect(0, 0, size, size);
+
+    b.fillStyle = 'rgb(144, 144, 144)';
+    b.fillRect(0, 0, size, size);
+
+    e.fillStyle = '#000000';
+    e.fillRect(0, 0, size, size);
+
+    // 4x4 モジュラータイル分割
+    const cell = 128;
+    for (let gy = 0; gy < 4; gy += 1) {
+      for (let gx = 0; gx < 4; gx += 1) {
+        const x0 = gx * cell;
+        const y0 = gy * cell;
+        const h = hash2D(gx, gy, 509);
+        const lum = Math.round(224 + h * 16);
+        c.fillStyle = `rgb(${lum - 6}, ${lum + 2}, ${Math.min(255, lum + 10)})`;
+        c.fillRect(x0 + 4, y0 + 4, cell - 8, cell - 8);
+
+        // 内側の微細反射グラデーション
+        const tg = c.createLinearGradient(x0, y0, x0 + cell, y0 + cell);
+        tg.addColorStop(0, 'rgba(255,255,255,0.28)');
+        tg.addColorStop(1, 'rgba(155,180,205,0.12)');
+        c.fillStyle = tg;
+        c.fillRect(x0 + 4, y0 + 4, cell - 8, cell - 8);
+
+        const rv = Math.round(52 + h * 26); // 0.20..0.31
+        r.fillStyle = `rgb(${rv},${rv},${rv})`;
+        r.fillRect(x0 + 4, y0 + 4, cell - 8, cell - 8);
+
+        // 内枠の極細ディテールライン
+        c.strokeStyle = 'rgba(148, 174, 200, 0.35)';
+        c.lineWidth = 1;
+        c.strokeRect(x0 + 12.5, y0 + 12.5, cell - 25, cell - 25);
+      }
+    }
+
+    // マット目地（グレー・高ラフネス 0.78）
+    c.fillStyle = '#90a6bc';
+    r.fillStyle = 'rgb(198, 198, 198)';
+    b.fillStyle = 'rgb(36, 36, 36)';
+    for (let i = 0; i <= 4; i += 1) {
+      const p = i * cell;
+      if (p < size) {
+        c.fillRect(0, p, size, 4);
+        c.fillRect(p, 0, 4, size);
+        r.fillRect(0, p, size, 4);
+        r.fillRect(p, 0, 4, size);
+        b.fillRect(0, p, size, 4);
+        b.fillRect(p, 0, 4, size);
+      }
+    }
+
+    // 主要グリッドの発光シアン導線（大ブロック境界 256px 周期）
+    const glowCoords = [2, 258];
+    for (let i = 0; i < glowCoords.length; i += 1) {
+      const g = glowCoords[i];
+      c.fillStyle = '#38e8ff';
+      c.fillRect(0, g, size, 2);
+      c.fillRect(g, 0, 2, size);
+
+      e.fillStyle = '#00d8ff';
+      e.fillRect(0, g - 1, size, 4);
+      e.fillRect(g - 1, 0, 4, size);
+      e.fillStyle = '#b4faff';
+      e.fillRect(0, g, size, 2);
+      e.fillRect(g, 0, 2, size);
+    }
+
+    // 交差ノードの光点ダイヤ
+    for (let iy = 0; iy < glowCoords.length; iy += 1) {
+      for (let ix = 0; ix < glowCoords.length; ix += 1) {
+        const cx = glowCoords[ix] + 1;
+        const cy = glowCoords[iy] + 1;
+        c.fillStyle = '#a8f8ff';
+        c.beginPath();
+        c.arc(cx, cy, 6, 0, Math.PI * 2);
+        c.fill();
+
+        e.fillStyle = '#7ef6ff';
+        e.beginPath();
+        e.arc(cx, cy, 7, 0, Math.PI * 2);
+        e.fill();
+      }
+    }
+
+    // 安全マーキング帯（爽やかなシアン・スカイブルー斜線）
+    c.save();
+    c.beginPath();
+    c.rect(14, 488, 228, 12);
+    c.clip();
+    c.fillStyle = 'rgba(14, 165, 233, 0.25)';
+    c.fillRect(14, 488, 228, 12);
+    c.strokeStyle = 'rgba(2, 132, 199, 0.52)';
+    c.lineWidth = 4;
+    for (let x = 0; x < 260; x += 16) {
+      c.beginPath();
+      c.moveTo(x, 502);
+      c.lineTo(x + 12, 486);
+      c.stroke();
+    }
+    c.restore();
+
+    // クリーン識別記号
+    c.fillStyle = 'rgba(71, 108, 145, 0.45)';
+    c.font = 'bold 11px monospace';
+    c.fillText('CLEAN-GRID // ZF-00', 274, 498);
+  }
+
+  return {
+    map: finalizeTexture(col.canvas, true, true, anisotropy),
+    roughnessMap: finalizeTexture(rough.canvas, false, true, anisotropy),
+    bumpMap: finalizeTexture(bump.canvas, false, true, anisotropy),
+    emissiveMap: finalizeTexture(em.canvas, true, true, anisotropy),
+  };
+}
+
+// ===========================================================================
+// c) SF研究所ウォールパネル (512x512)
+// ===========================================================================
+function createLabWallSet(anisotropy: number): {
+  map: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const col = createCanvas2D(size, size);
+  const rough = createCanvas2D(size, size);
+  const bump = createCanvas2D(size, size);
+  const em = createCanvas2D(size, size);
+
+  if (col.ctx && rough.ctx && bump.ctx && em.ctx) {
+    const c = col.ctx;
+    const r = rough.ctx;
+    const b = bump.ctx;
+    const e = em.ctx;
+
+    // ベース: クリーンな研究所パールグレー外壁
+    const bg = c.createLinearGradient(0, 0, 0, size);
+    bg.addColorStop(0, '#dde7f2');
+    bg.addColorStop(0.5, '#ecf2f8');
+    bg.addColorStop(1, '#cfdbe8');
+    c.fillStyle = bg;
+    c.fillRect(0, 0, size, size);
+
+    r.fillStyle = 'rgb(108, 108, 108)'; // 0.42
+    r.fillRect(0, 0, size, size);
+
+    b.fillStyle = 'rgb(140, 140, 140)';
+    b.fillRect(0, 0, size, size);
+
+    e.fillStyle = '#000000';
+    e.fillRect(0, 0, size, size);
+
+    // 上部＆下部の建築リブ溝バンド
+    const ribBands = [
+      { y: 20, h: 64 },
+      { y: 424, h: 68 },
+    ];
+    for (let bi = 0; bi < ribBands.length; bi += 1) {
+      const band = ribBands[bi];
+      c.fillStyle = '#c4d3e3';
+      c.fillRect(0, band.y, size, band.h);
+      for (let ry = band.y + 4; ry < band.y + band.h; ry += 10) {
+        c.fillStyle = '#eef5fc';
+        c.fillRect(0, ry, size, 4);
+        c.fillStyle = '#8fa4ba';
+        c.fillRect(0, ry + 4, size, 3);
+
+        b.fillStyle = 'rgb(196, 196, 196)';
+        b.fillRect(0, ry, size, 4);
+        b.fillStyle = 'rgb(44, 44, 44)';
+        b.fillRect(0, ry + 4, size, 3);
+
+        r.fillStyle = 'rgb(88, 88, 88)';
+        r.fillRect(0, ry, size, 4);
+        r.fillStyle = 'rgb(156, 156, 156)';
+        r.fillRect(0, ry + 4, size, 3);
+      }
+    }
+
+    // 中央ダークチタンユーティリティチャンネル帯
+    c.fillStyle = '#253549';
+    c.fillRect(0, 224, size, 64);
+    r.fillStyle = 'rgb(148, 148, 148)';
+    r.fillRect(0, 224, size, 64);
+    b.fillStyle = 'rgb(52, 52, 52)';
+    b.fillRect(0, 224, size, 64);
+
+    // チャンネル内の換気ルーバー＆モジュール分割
+    for (let x = 24; x < size; x += 128) {
+      c.fillStyle = '#182434';
+      c.fillRect(x, 236, 76, 40);
+      b.fillStyle = 'rgb(28, 28, 28)';
+      b.fillRect(x, 236, 76, 40);
+
+      for (let lx = x + 6; lx < x + 70; lx += 8) {
+        c.fillStyle = '#3b516b';
+        c.fillRect(lx, 240, 3, 32);
+        b.fillStyle = 'rgb(120, 120, 120)';
+        b.fillRect(lx, 240, 3, 32);
+      }
+    }
+
+    // 縦の精密パネル境界線
+    c.fillStyle = '#8ba0b7';
+    b.fillStyle = 'rgb(36, 36, 36)';
+    for (let x = 0; x < size; x += 128) {
+      c.fillRect(x, 0, 3, size);
+      b.fillRect(x, 0, 3, size);
+    }
+
+    // 発光シアン導線（上下メイン光ファイバーライン＋分岐セグメント）
+    const conduitYs = [108, 220, 290, 404];
+    for (let i = 0; i < conduitYs.length; i += 1) {
+      const cy = conduitYs[i];
+      const thickness = i === 1 || i === 2 ? 4 : 3;
+      c.fillStyle = '#3ef0ff';
+      c.fillRect(0, cy, size, thickness);
+      r.fillStyle = 'rgb(48, 48, 48)';
+      r.fillRect(0, cy, size, thickness);
+
+      e.fillStyle = '#00ddff';
+      e.fillRect(0, cy - 1, size, thickness + 2);
+      e.fillStyle = '#c4fbff';
+      e.fillRect(0, cy + 1, size, Math.max(1, thickness - 2));
+    }
+
+    // 診断用シアン・ブルー LED インジケーターバー
+    for (let i = 0; i < 4; i += 1) {
+      const bx = i * 128 + 18;
+      for (let seg = 0; seg < 4; seg += 1) {
+        const sx = bx + seg * 16;
+        const isBlue = seg === 3;
+        c.fillStyle = isBlue ? '#3b82f6' : '#22eaff';
+        c.fillRect(sx, 148, 10, 6);
+        e.fillStyle = isBlue ? '#2563eb' : '#00e5ff';
+        e.fillRect(sx, 148, 10, 6);
+      }
+      c.fillStyle = 'rgba(72, 100, 130, 0.55)';
+      c.font = 'bold 12px monospace';
+      c.fillText(`LAB-0${i + 1}`, bx, 178);
+    }
+  }
+
+  return {
+    map: finalizeTexture(col.canvas, true, true, anisotropy),
+    roughnessMap: finalizeTexture(rough.canvas, false, true, anisotropy),
+    bumpMap: finalizeTexture(bump.canvas, false, true, anisotropy),
+    emissiveMap: finalizeTexture(em.canvas, true, true, anisotropy),
+  };
+}
+
+// ===========================================================================
+// d-1) 高精細サイバーロゴ看板「ZERO FRONTIER ARENA」 (1024x512)
+// ===========================================================================
+function createArenaLogoSignSet(anisotropy: number): {
+  map: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const w = 1024;
+  const h = 512;
+  const col = createCanvas2D(w, h);
+  const em = createCanvas2D(w, h);
+
+  const drawSign = (ctx: CanvasRenderingContext2D, isEmissive: boolean): void => {
+    if (isEmissive) {
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, w, h);
+    } else {
+      const bg = ctx.createLinearGradient(0, 0, w, h);
+      bg.addColorStop(0, '#040e21');
+      bg.addColorStop(0.5, '#092246');
+      bg.addColorStop(1, '#041024');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+
+      // 背景の微細サイバーハニカム格子
+      ctx.strokeStyle = 'rgba(56, 232, 255, 0.08)';
+      ctx.lineWidth = 1.5;
+      for (let gy = 24; gy < h; gy += 48) {
+        for (let gx = 24; gx < w; gx += 56) {
+          drawHexagon(ctx, gx + ((gy / 48) % 2) * 28, gy, 22);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // 放射シアン光輪オーラ
+    const aura = ctx.createRadialGradient(220, 256, 18, 220, 256, 220);
+    aura.addColorStop(0, isEmissive ? 'rgba(0, 228, 255, 0.42)' : 'rgba(56, 238, 255, 0.38)');
+    aura.addColorStop(0.55, isEmissive ? 'rgba(37, 99, 235, 0.16)' : 'rgba(37, 99, 235, 0.18)');
+    aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = aura;
+    ctx.fillRect(0, 0, w, h);
+
+    // 外周ネオンフレーム＆コーナーブラケット
+    ctx.strokeStyle = isEmissive ? '#00d8ff' : '#38e8ff';
+    ctx.lineWidth = 6;
+    drawRoundedRectPath(ctx, 18, 18, w - 36, h - 36, 26);
+    ctx.stroke();
+
+    ctx.strokeStyle = isEmissive ? '#2563eb' : 'rgba(96, 165, 250, 0.65)';
+    ctx.lineWidth = 2.5;
+    drawRoundedRectPath(ctx, 32, 32, w - 64, h - 64, 18);
+    ctx.stroke();
+
+    // 左側サイバーエンブレム（多層六角形＋軌道リング＋コアダイヤ）
+    const ex = 192;
+    const ey = 256;
+    ctx.save();
+    ctx.strokeStyle = '#38efff';
+    ctx.lineWidth = 7;
+    drawHexagon(ctx, ex, ey, 118);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#60a5fa';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, 134, 48, -0.35, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#a5f8ff';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, 134, 48, 0.35, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 中央発光コア
+    ctx.fillStyle = '#e0fcff';
+    ctx.beginPath();
+    ctx.moveTo(ex, ey - 54);
+    ctx.lineTo(ex + 42, ey);
+    ctx.lineTo(ex, ey + 54);
+    ctx.lineTo(ex - 42, ey);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#00d8ff';
+    ctx.beginPath();
+    ctx.arc(ex, ey, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // メインタイトル「ZERO FRONTIER」
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+
+    const titleGrad = ctx.createLinearGradient(350, 120, 960, 250);
+    titleGrad.addColorStop(0, '#ffffff');
+    titleGrad.addColorStop(0.55, '#a8f6ff');
+    titleGrad.addColorStop(1, '#38e2ff');
+
+    ctx.save();
+    ctx.shadowColor = '#00d8ff';
+    ctx.shadowBlur = isEmissive ? 22 : 16;
+    ctx.fillStyle = titleGrad;
+    ctx.font = '900 78px "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+    ctx.fillText('ZERO FRONTIER', 352, 186);
+    ctx.restore();
+
+    // サブバー「ARENA」バッジ＋英語副題
+    drawRoundedRectPath(ctx, 354, 248, 198, 56, 12);
+    ctx.fillStyle = isEmissive ? '#00c4f0' : '#0ea5e9';
+    ctx.fill();
+
+    ctx.fillStyle = '#041226';
+    ctx.font = '900 34px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('ARENA', 392, 278);
+
+    ctx.fillStyle = '#bae6fd';
+    ctx.font = '700 24px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('TAKESHIBA BAYSIDE VR DOME', 572, 278);
+
+    // 水平発光セパレータ
+    const lineGrad = ctx.createLinearGradient(354, 0, 964, 0);
+    lineGrad.addColorStop(0, '#38efff');
+    lineGrad.addColorStop(0.75, '#3b82f6');
+    lineGrad.addColorStop(1, 'rgba(59, 130, 246, 0)');
+    ctx.fillStyle = lineGrad;
+    ctx.fillRect(354, 326, 610, 4);
+
+    // 日本語サブコピー
+    ctx.fillStyle = '#f0f9ff';
+    ctx.font = '700 30px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
+    ctx.fillText('次世代フルダイブVR体験アリーナ・入場無料', 354, 376);
+
+    ctx.fillStyle = '#67e8f9';
+    ctx.font = '700 20px monospace';
+    ctx.fillText('FULL-DIVE SIMULATOR // OPEN NOW // FAMILY & ACTION', 354, 424);
+  };
+
+  if (col.ctx) drawSign(col.ctx, false);
+  if (em.ctx) drawSign(em.ctx, true);
+
+  return {
+    map: finalizeTexture(col.canvas, true, false, anisotropy),
+    emissiveMap: finalizeTexture(em.canvas, true, false, anisotropy),
+  };
+}
+
+// ===========================================================================
+// d-2) 大型サイバービジョン（人気ランキング・話題ニュース速報） (1024x512)
+// ===========================================================================
+function createArenaBigVisionSet(anisotropy: number): {
+  map: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const w = 1024;
+  const h = 512;
+  const col = createCanvas2D(w, h);
+  const em = createCanvas2D(w, h);
+
+  const drawVision = (ctx: CanvasRenderingContext2D, isEmissive: boolean): void => {
+    ctx.fillStyle = isEmissive ? '#000000' : '#051226';
+    ctx.fillRect(0, 0, w, h);
+
+    // 上部ニュース速報バー
+    ctx.fillStyle = isEmissive ? '#0c2748' : '#0f2c52';
+    ctx.fillRect(0, 0, w, 74);
+    ctx.fillStyle = '#00e5ff';
+    ctx.fillRect(0, 72, w, 3);
+
+    // LIVE NEWS バッジ
+    drawRoundedRectPath(ctx, 20, 16, 170, 42, 8);
+    ctx.fillStyle = '#ef4444';
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 22px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('LIVE NEWS', 105, 38);
+
+    // 速報テキスト
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '700 26px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
+    ctx.fillText('竹芝ベイサイドで大人気！『ZERO FRONTIER』体験アリーナ大盛況！', 208, 39);
+
+    // 左カード: 人気ランキング (WEEKLY TOP RANKING)
+    drawRoundedRectPath(ctx, 24, 96, 548, 344, 16);
+    ctx.fillStyle = isEmissive ? 'rgba(6, 26, 52, 0.55)' : 'rgba(11, 34, 66, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = '#38e8ff';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.fillStyle = '#67e8f9';
+    ctx.font = '900 22px monospace';
+    ctx.fillText('WEEKLY TOP RANKING // VR TEST CHAMBER', 44, 130);
+
+    const rankings = [
+      { rank: '01', name: 'SORA-X', score: '9,840 PT', ratio: 0.96, color: '#38f2ff' },
+      { rank: '02', name: 'KACCHO-FAN', score: '9,520 PT', ratio: 0.89, color: '#38bdf8' },
+      { rank: '03', name: 'BAY-RUNNER', score: '9,180 PT', ratio: 0.82, color: '#60a5fa' },
+      { rank: '04', name: 'MIRAI-07', score: '8,910 PT', ratio: 0.76, color: '#818cf8' },
+    ];
+    for (let i = 0; i < rankings.length; i += 1) {
+      const item = rankings[i];
+      const ry = 176 + i * 64;
+
+      drawRoundedRectPath(ctx, 44, ry - 20, 50, 38, 8);
+      ctx.fillStyle = i === 0 ? '#facc15' : '#0284c7';
+      ctx.fill();
+
+      ctx.textAlign = 'center';
+      ctx.fillStyle = i === 0 ? '#0f172a' : '#ffffff';
+      ctx.font = '900 21px monospace';
+      ctx.fillText(item.rank, 69, ry);
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 23px "Segoe UI", Arial, sans-serif';
+      ctx.fillText(item.name, 112, ry - 4);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = item.color;
+      ctx.font = '900 22px monospace';
+      ctx.fillText(item.score, 548, ry - 4);
+
+      // プログレスバー背景＆発光バー
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
+      ctx.fillRect(112, ry + 12, 436, 8);
+      ctx.fillStyle = item.color;
+      ctx.fillRect(112, ry + 12, Math.round(436 * item.ratio), 8);
+    }
+
+    // 右カード: トレンド＆入場案内
+    drawRoundedRectPath(ctx, 596, 96, 404, 344, 16);
+    ctx.fillStyle = isEmissive ? 'rgba(6, 26, 52, 0.55)' : 'rgba(10, 31, 60, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = '#60a5fa';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#93c5fd';
+    ctx.font = '900 20px monospace';
+    ctx.fillText('TRENDING // DIVE STATUS', 618, 130);
+
+    // 簡易ホログラムコア図解
+    const cx = 798;
+    const cy = 224;
+    ctx.strokeStyle = '#38f2ff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 56, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#60a5fa';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 78, 26, -0.3, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 78, 26, 0.3, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#e0faff';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+    ctx.fill();
+
+    // ステータス情報
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 26px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
+    ctx.fillText('ファミリー練習室 0円！', 798, 324);
+
+    ctx.fillStyle = '#67e8f9';
+    ctx.font = '700 21px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
+    ctx.fillText('正面うけつけ スタッフまで！', 798, 362);
+
+    drawRoundedRectPath(ctx, 646, 386, 304, 38, 19);
+    ctx.fillStyle = '#06b6d4';
+    ctx.fill();
+    ctx.fillStyle = '#041226';
+    ctx.font = '900 20px monospace';
+    ctx.fillText('SYNC 99.4% // WAIT: 0 MIN', 798, 406);
+
+    // 下部ティッカー帯
+    ctx.fillStyle = isEmissive ? '#08203d' : '#0a2547';
+    ctx.fillRect(0, 456, w, 56);
+    ctx.fillStyle = '#38e8ff';
+    ctx.fillRect(0, 456, w, 2);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#e0f2fe';
+    ctx.font = '700 21px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
+    ctx.fillText(
+      '>>> ZERO FRONTIER ARENA 好評開催中！ >>> 安全なVR空間で最新システムを体験しよう >>>',
+      26,
+      486,
+    );
+
+    // 微細 LED スキャンライン
+    if (!isEmissive) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
+      for (let sy = 0; sy < h; sy += 4) {
+        ctx.fillRect(0, sy, w, 1);
+      }
+    }
+  };
+
+  if (col.ctx) drawVision(col.ctx, false);
+  if (em.ctx) drawVision(em.ctx, true);
+
+  return {
+    map: finalizeTexture(col.canvas, true, false, anisotropy),
+    emissiveMap: finalizeTexture(em.canvas, true, false, anisotropy),
+  };
+}
+
+// ===========================================================================
+// d-3) 研究所内ホログラムモニター (512x512)
+// ===========================================================================
+function createHoloMonitorSet(anisotropy: number): {
+  map: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const col = createCanvas2D(size, size);
+  const em = createCanvas2D(size, size);
+
+  const drawHolo = (ctx: CanvasRenderingContext2D, isEmissive: boolean): void => {
+    ctx.fillStyle = isEmissive ? '#000000' : '#031526';
+    ctx.fillRect(0, 0, size, size);
+
+    // 微細方眼グリッド
+    ctx.strokeStyle = isEmissive ? 'rgba(0, 210, 255, 0.16)' : 'rgba(56, 232, 255, 0.14)';
+    ctx.lineWidth = 1;
+    for (let i = 32; i < size; i += 32) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, size);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(size, i);
+      ctx.stroke();
+    }
+
+    // 外枠
+    ctx.strokeStyle = '#22eeff';
+    ctx.lineWidth = 4;
+    drawRoundedRectPath(ctx, 14, 14, size - 28, size - 28, 16);
+    ctx.stroke();
+
+    // ヘッダー
+    ctx.fillStyle = '#38efff';
+    ctx.font = '900 20px monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('ZERO FRONTIER // DIVE OS v7.1', 34, 46);
+    ctx.fillStyle = '#60a5fa';
+    ctx.fillRect(34, 64, 444, 2);
+
+    // 中央レーダー＆ワイヤーフレームコア
+    const cx = 256;
+    const cy = 228;
+    const radii = [112, 82, 50];
+    for (let i = 0; i < radii.length; i += 1) {
+      ctx.strokeStyle = i === 0 ? '#22eeff' : 'rgba(96, 165, 250, 0.78)';
+      ctx.lineWidth = i === 0 ? 3 : 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radii[i], 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 八面体ワイヤーフレーム
+    ctx.strokeStyle = '#c8fbff';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 68);
+    ctx.lineTo(cx + 58, cy);
+    ctx.lineTo(cx, cy + 68);
+    ctx.lineTo(cx - 58, cy);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - 58, cy);
+    ctx.lineTo(cx + 58, cy);
+    ctx.moveTo(cx, cy - 68);
+    ctx.lineTo(cx, cy + 68);
+    ctx.stroke();
+
+    // 波形グラフ（下部）
+    ctx.strokeStyle = '#38f8ff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let x = 36; x <= 476; x += 8) {
+      const t = (x - 36) / 440;
+      const y = 382 + Math.sin(t * Math.PI * 8) * 18 * Math.sin(t * Math.PI);
+      if (x === 36) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // テレメトリバー
+    const labels = ['SYNC 99.8%', 'FIELD OK', 'LINK READY'];
+    for (let i = 0; i < labels.length; i += 1) {
+      const bx = 36 + i * 150;
+      drawRoundedRectPath(ctx, bx, 424, 136, 46, 8);
+      ctx.fillStyle = 'rgba(6, 182, 212, 0.22)';
+      ctx.fill();
+      ctx.strokeStyle = '#38e8ff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#e0fcff';
+      ctx.font = '800 17px monospace';
+      ctx.fillText(labels[i], bx + 68, 448);
+    }
+  };
+
+  if (col.ctx) drawHolo(col.ctx, false);
+  if (em.ctx) drawHolo(em.ctx, true);
+
+  return {
+    map: finalizeTexture(col.canvas, true, false, anisotropy),
+    emissiveMap: finalizeTexture(em.canvas, true, false, anisotropy),
+  };
+}
+
+// ===========================================================================
+// d-4) 元の街・さくら中央駅前 告知ボード（竹芝アリーナ宣伝） (1024x512)
+// ===========================================================================
+function createCityPromoBoardSet(anisotropy: number): {
+  map: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const w = 1024;
+  const h = 512;
+  const col = createCanvas2D(w, h);
+  const em = createCanvas2D(w, h);
+
+  const drawPromo = (ctx: CanvasRenderingContext2D, isEmissive: boolean): void => {
+    if (isEmissive) {
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, w, h);
+    } else {
+      const bg = ctx.createLinearGradient(0, 0, w, h);
+      bg.addColorStop(0, '#04142c');
+      bg.addColorStop(0.52, '#0a2d5c');
+      bg.addColorStop(1, '#041a38');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    // 右側ベイサイド・未来ドームの輝きオーラ
+    const glow = ctx.createRadialGradient(808, 236, 20, 808, 236, 210);
+    glow.addColorStop(0, isEmissive ? 'rgba(0, 232, 255, 0.50)' : 'rgba(56, 240, 255, 0.45)');
+    glow.addColorStop(0.6, 'rgba(37, 99, 235, 0.18)');
+    glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(540, 0, 484, h);
+
+    // 外周サイバー枠
+    ctx.strokeStyle = '#38efff';
+    ctx.lineWidth = 6;
+    drawRoundedRectPath(ctx, 16, 16, w - 32, h - 32, 24);
+    ctx.stroke();
+
+    // 上部 NEW OPEN ピルバッジ
+    drawRoundedRectPath(ctx, 44, 42, 376, 48, 24);
+    ctx.fillStyle = '#06b6d4';
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#041226';
+    ctx.font = '900 23px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
+    ctx.fillText('NEW OPEN // 竹芝ベイサイドエリア', 232, 67);
+
+    // メインタイトル
+    ctx.textAlign = 'left';
+    ctx.save();
+    ctx.shadowColor = '#00d8ff';
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 60px "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+    ctx.fillText('ZERO FRONTIER', 44, 152);
+    ctx.fillStyle = '#67e8f9';
+    ctx.font = '900 44px "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+    ctx.fillText('VR ARENA', 44, 210);
+    ctx.restore();
+
+    // 日本語キャッチコピー
+    ctx.fillStyle = '#f0f9ff';
+    ctx.font = '800 32px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
+    ctx.fillText('いま大話題の 未来VRアリーナ 誕生！', 44, 282);
+
+    ctx.fillStyle = '#bae6fd';
+    ctx.font = '700 24px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
+    ctx.fillText('光る巨大ホログラムが目印・ファミリー体験 0円！', 44, 330);
+
+    // 右側イラスト: 曲面ドームシルエット＋屋上ホログラムリング＋東京湾ウェーブ
+    const dx = 812;
+    const dy = 286;
+    // 屋上ホログラムリング
+    ctx.strokeStyle = '#38f2ff';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.ellipse(dx, dy - 122, 92, 30, -0.22, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = '#60a5fa';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.ellipse(dx, dy - 122, 72, 22, 0.28, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#e0fcff';
+    ctx.beginPath();
+    ctx.moveTo(dx, dy - 156);
+    ctx.lineTo(dx + 24, dy - 122);
+    ctx.lineTo(dx, dy - 88);
+    ctx.lineTo(dx - 24, dy - 122);
+    ctx.closePath();
+    ctx.fill();
+
+    // 流線型ドーム外殻シルエット
+    ctx.fillStyle = isEmissive ? '#4cc9f0' : '#eaf4ff';
+    ctx.beginPath();
+    ctx.moveTo(dx - 138, dy + 24);
+    ctx.quadraticCurveTo(dx - 110, dy - 86, dx, dy - 78);
+    ctx.quadraticCurveTo(dx + 110, dy - 86, dx + 138, dy + 24);
+    ctx.closePath();
+    ctx.fill();
+
+    // ドームガラスアーチ＆シアンライン
+    ctx.fillStyle = '#0c4a6e';
+    ctx.beginPath();
+    ctx.moveTo(dx - 88, dy + 24);
+    ctx.quadraticCurveTo(dx, dy - 56, dx + 88, dy + 24);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = '#22eeff';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(dx - 138, dy + 24);
+    ctx.quadraticCurveTo(dx - 110, dy - 86, dx, dy - 78);
+    ctx.quadraticCurveTo(dx + 110, dy - 86, dx + 138, dy + 24);
+    ctx.stroke();
+
+    // 波ライン
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    for (let x = dx - 150; x <= dx + 150; x += 10) {
+      const wy = dy + 46 + Math.sin((x - dx) * 0.06) * 5;
+      if (x === dx - 150) ctx.moveTo(x, wy);
+      else ctx.lineTo(x, wy);
+    }
+    ctx.stroke();
+
+    // 下部アクセス案内帯
+    drawRoundedRectPath(ctx, 44, 386, 936, 82, 16);
+    ctx.fillStyle = isEmissive ? '#0d3663' : '#0e3c70';
+    ctx.fill();
+    ctx.strokeStyle = '#38e8ff';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 28px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
+    ctx.fillText('さくら中央駅から 電車で「竹芝ベイサイド」へすぐ！  >>>', w * 0.5, 428);
+  };
+
+  if (col.ctx) drawPromo(col.ctx, false);
+  if (em.ctx) drawPromo(em.ctx, true);
+
+  return {
+    map: finalizeTexture(col.canvas, true, false, anisotropy),
+    emissiveMap: finalizeTexture(em.canvas, true, false, anisotropy),
+  };
+}
+
+// ===========================================================================
+// e) フューチャーデッキ石材タイル (512x512) + 光粒子用 softGlowMap (64x64)
+// ===========================================================================
+function createDeckTileSet(anisotropy: number): {
+  map: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const col = createCanvas2D(size, size);
+  const rough = createCanvas2D(size, size);
+  const bump = createCanvas2D(size, size);
+
+  if (col.ctx && rough.ctx && bump.ctx) {
+    const c = col.ctx;
+    const r = rough.ctx;
+    const b = bump.ctx;
+
+    c.fillStyle = '#ced8e3';
+    c.fillRect(0, 0, size, size);
+
+    r.fillStyle = 'rgb(168, 168, 168)'; // 石材ベース 0.66
+    r.fillRect(0, 0, size, size);
+
+    b.fillStyle = 'rgb(138, 138, 138)';
+    b.fillRect(0, 0, size, size);
+
+    // 馬踏み目地の大判御影石／建築タイル (4行×2列オフセット)
+    const rows = 4;
+    const rowH = size / rows;
+    const colW = 256;
+
+    for (let row = 0; row < rows; row += 1) {
+      const y0 = row * rowH;
+      const offset = (row % 2) * (colW * 0.5);
+      for (let colIdx = -1; colIdx <= 2; colIdx += 1) {
+        const x0 = colIdx * colW + offset;
+        const h = hash2D(colIdx + 4, row, 823);
+        const base = Math.round(196 + h * 24);
+        c.fillStyle = `rgb(${base - 4}, ${base + 2}, ${Math.min(255, base + 10)})`;
+        c.fillRect(x0 + 3, y0 + 3, colW - 6, rowH - 6);
+
+        // 面取りハイライト
+        c.fillStyle = 'rgba(255, 255, 255, 0.24)';
+        c.fillRect(x0 + 3, y0 + 3, colW - 6, 2);
+        b.fillStyle = 'rgb(172, 172, 172)';
+        b.fillRect(x0 + 3, y0 + 3, colW - 6, 2);
+
+        const rv = Math.round(146 + h * 42); // 0.57..0.74
+        r.fillStyle = `rgb(${rv},${rv},${rv})`;
+        r.fillRect(x0 + 3, y0 + 3, colW - 6, rowH - 6);
+      }
+    }
+
+    // 石材微細鉱物粒（決定論的パターン）
+    for (let i = 0; i < 2400; i += 1) {
+      const px = Math.floor(hash2D(i, 3, 911) * size);
+      const py = Math.floor(hash2D(i, 7, 919) * size);
+      const tone = hash2D(i, 11, 929);
+      const sz = tone > 0.7 ? 2 : 1;
+      c.fillStyle =
+        tone > 0.5
+          ? 'rgba(255, 255, 255, 0.16)'
+          : 'rgba(84, 100, 118, 0.16)';
+      c.fillRect(px, py, sz, sz);
+
+      const bv = tone > 0.5 ? 156 : 118;
+      b.fillStyle = `rgb(${bv},${bv},${bv})`;
+      b.fillRect(px, py, sz, sz);
+    }
+
+    // 目地溝
+    c.fillStyle = '#6c7c8e';
+    r.fillStyle = 'rgb(224, 224, 224)';
+    b.fillStyle = 'rgb(40, 40, 40)';
+    for (let row = 0; row < rows; row += 1) {
+      const y0 = row * rowH;
+      c.fillRect(0, y0, size, 3);
+      r.fillRect(0, y0, size, 3);
+      b.fillRect(0, y0, size, 3);
+
+      const offset = (row % 2) * (colW * 0.5);
+      for (let colIdx = 0; colIdx <= 2; colIdx += 1) {
+        const vx = (colIdx * colW + offset) % size;
+        c.fillRect(vx, y0, 3, rowH);
+        r.fillRect(vx, y0, 3, rowH);
+        b.fillRect(vx, y0, 3, rowH);
+      }
+    }
+  }
+
+  return {
+    map: finalizeTexture(col.canvas, true, true, anisotropy),
+    roughnessMap: finalizeTexture(rough.canvas, false, true, anisotropy),
+    bumpMap: finalizeTexture(bump.canvas, false, true, anisotropy),
+  };
+}
+
+function createSoftGlowMap(anisotropy: number): THREE.CanvasTexture {
+  const size = 64;
+  const { canvas, ctx } = createCanvas2D(size, size);
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    const half = size * 0.5;
+    const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0, 'rgba(255, 255, 255, 1.0)');
+    grad.addColorStop(0.24, 'rgba(180, 250, 255, 0.85)');
+    grad.addColorStop(0.55, 'rgba(34, 228, 255, 0.34)');
+    grad.addColorStop(0.82, 'rgba(14, 165, 233, 0.08)');
+    grad.addColorStop(1, 'rgba(0, 140, 255, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  return finalizeTexture(canvas, true, false, anisotropy);
+}
+
+/**
+ * ZERO FRONTIER 共有プロシージャル PBR テクスチャパックを初回のみ生成して返す。
+ */
+export function getOrCreateVrPbrTextures(
+  maxAnisotropy?: number,
+): VrPbrTexturePack {
+  const anisotropy = clampAnisotropy(maxAnisotropy);
+  if (cachedPack) {
+    if (anisotropy > cachedAnisotropy) {
+      cachedAnisotropy = anisotropy;
+      const allTex: THREE.CanvasTexture[] = [
+        cachedPack.pearlPanelMap,
+        cachedPack.pearlPanelRoughnessMap,
+        cachedPack.pearlPanelBumpMap,
+        cachedPack.pearlPanelEmissiveMap,
+        cachedPack.cleanFloorMap,
+        cachedPack.cleanFloorRoughnessMap,
+        cachedPack.cleanFloorBumpMap,
+        cachedPack.cleanFloorEmissiveMap,
+        cachedPack.labWallMap,
+        cachedPack.labWallRoughnessMap,
+        cachedPack.labWallBumpMap,
+        cachedPack.labWallEmissiveMap,
+        cachedPack.arenaLogoSignMap,
+        cachedPack.arenaLogoSignEmissiveMap,
+        cachedPack.arenaBigVisionMap,
+        cachedPack.arenaBigVisionEmissiveMap,
+        cachedPack.holoMonitorMap,
+        cachedPack.holoMonitorEmissiveMap,
+        cachedPack.cityPromoBoardMap,
+        cachedPack.cityPromoBoardEmissiveMap,
+        cachedPack.deckTileMap,
+        cachedPack.deckTileRoughnessMap,
+        cachedPack.deckTileBumpMap,
+        cachedPack.softGlowMap,
+      ];
+      for (let i = 0; i < allTex.length; i += 1) {
+        allTex[i].anisotropy = anisotropy;
+        allTex[i].needsUpdate = true;
+      }
+    }
+    return cachedPack;
+  }
+
+  cachedAnisotropy = anisotropy;
+  const pearl = createPearlPanelSet(anisotropy);
+  const cleanFloor = createCleanFloorSet(anisotropy);
+  const labWall = createLabWallSet(anisotropy);
+  const logoSign = createArenaLogoSignSet(anisotropy);
+  const bigVision = createArenaBigVisionSet(anisotropy);
+  const holoMonitor = createHoloMonitorSet(anisotropy);
+  const cityPromo = createCityPromoBoardSet(anisotropy);
+  const deckTile = createDeckTileSet(anisotropy);
+  const softGlowMap = createSoftGlowMap(anisotropy);
+
+  cachedPack = {
+    pearlPanelMap: pearl.map,
+    pearlPanelRoughnessMap: pearl.roughnessMap,
+    pearlPanelBumpMap: pearl.bumpMap,
+    pearlPanelEmissiveMap: pearl.emissiveMap,
+    cleanFloorMap: cleanFloor.map,
+    cleanFloorRoughnessMap: cleanFloor.roughnessMap,
+    cleanFloorBumpMap: cleanFloor.bumpMap,
+    cleanFloorEmissiveMap: cleanFloor.emissiveMap,
+    labWallMap: labWall.map,
+    labWallRoughnessMap: labWall.roughnessMap,
+    labWallBumpMap: labWall.bumpMap,
+    labWallEmissiveMap: labWall.emissiveMap,
+    arenaLogoSignMap: logoSign.map,
+    arenaLogoSignEmissiveMap: logoSign.emissiveMap,
+    arenaBigVisionMap: bigVision.map,
+    arenaBigVisionEmissiveMap: bigVision.emissiveMap,
+    holoMonitorMap: holoMonitor.map,
+    holoMonitorEmissiveMap: holoMonitor.emissiveMap,
+    cityPromoBoardMap: cityPromo.map,
+    cityPromoBoardEmissiveMap: cityPromo.emissiveMap,
+    deckTileMap: deckTile.map,
+    deckTileRoughnessMap: deckTile.roughnessMap,
+    deckTileBumpMap: deckTile.bumpMap,
+    softGlowMap,
+  };
+
+  return cachedPack;
+}
+
+/**
+ * モジュールキャッシュされた共有 VR PBR テクスチャパックを全破棄する。
+ */
+export function disposeSharedVrPbrTextures(): void {
+  if (!cachedPack) return;
+  cachedPack.pearlPanelMap.dispose();
+  cachedPack.pearlPanelRoughnessMap.dispose();
+  cachedPack.pearlPanelBumpMap.dispose();
+  cachedPack.pearlPanelEmissiveMap.dispose();
+  cachedPack.cleanFloorMap.dispose();
+  cachedPack.cleanFloorRoughnessMap.dispose();
+  cachedPack.cleanFloorBumpMap.dispose();
+  cachedPack.cleanFloorEmissiveMap.dispose();
+  cachedPack.labWallMap.dispose();
+  cachedPack.labWallRoughnessMap.dispose();
+  cachedPack.labWallBumpMap.dispose();
+  cachedPack.labWallEmissiveMap.dispose();
+  cachedPack.arenaLogoSignMap.dispose();
+  cachedPack.arenaLogoSignEmissiveMap.dispose();
+  cachedPack.arenaBigVisionMap.dispose();
+  cachedPack.arenaBigVisionEmissiveMap.dispose();
+  cachedPack.holoMonitorMap.dispose();
+  cachedPack.holoMonitorEmissiveMap.dispose();
+  cachedPack.cityPromoBoardMap.dispose();
+  cachedPack.cityPromoBoardEmissiveMap.dispose();
+  cachedPack.deckTileMap.dispose();
+  cachedPack.deckTileRoughnessMap.dispose();
+  cachedPack.deckTileBumpMap.dispose();
+  cachedPack.softGlowMap.dispose();
+  cachedPack = null;
+  cachedAnisotropy = 1;
+}

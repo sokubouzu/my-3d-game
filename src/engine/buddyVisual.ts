@@ -614,6 +614,7 @@ export class BuddyVisual {
   private blinkCooldownSec = 3.2;
   private blinkRemainingSec = 0;
   private curiousGlanceTimerSec = 0;
+  private vrLinkActive = false;
 
   // 感情パーティクル（iPad 安全 ビルボード InstancedMesh、ShaderMaterial / THREE.Points ゼロ）
   private readonly heartMesh: THREE.InstancedMesh;
@@ -1075,6 +1076,10 @@ export class BuddyVisual {
     }
   }
 
+  public setVrLinkVisual(active: boolean): void {
+    this.vrLinkActive = active;
+  }
+
   /**
    * 毎フレームの表情LED・アンテナ・アーム・ホロリング・丸影・ビルボードパーティクル更新（ゼロアロケーション）。
    */
@@ -1146,12 +1151,14 @@ export class BuddyVisual {
     this.leftEarPivot.rotation.x = earPitchX;
     this.rightEarPivot.rotation.x = earPitchX;
 
-    // 先端発光球カラー（alert時は警告赤橙パルス）
+    // 先端発光球カラー（VRリンク中はシアン、alert時は警告赤橙パルス）
     const tipColor = isAlert
       ? Math.sin(elapsedSec * 18) > 0
         ? 0xff3b2f
         : 0xffa629
-      : 0xff8c2e;
+      : this.vrLinkActive
+        ? 0x22d3ee
+        : 0xff8c2e;
     this.leftEarTipMat.color.setHex(tipColor);
     this.rightEarTipMat.color.setHex(tipColor);
 
@@ -1171,16 +1178,25 @@ export class BuddyVisual {
     this.leftArmPivot.rotation.z = 0.14 + Math.max(0, flapWave);
     this.rightArmPivot.rotation.z = -(0.14 + Math.max(0, flapWave));
 
-    // 4. 反重力ホロリングの呼吸伸縮・回転
-    const breath = 1.0 + Math.sin(elapsedSec * 3.8) * 0.08;
+    // 4. 反重力ホロリングの呼吸伸縮・回転（VRリンク中は鮮やかな高速シアン発光）
+    const vrRingMul = this.vrLinkActive ? 1.24 : 1.0;
+    const vrSpinMul = this.vrLinkActive ? 2.1 : 1.0;
+    const breath = (1.0 + Math.sin(elapsedSec * 3.8) * 0.08) * vrRingMul;
     this.holoInnerRing.scale.set(breath, breath, 1);
-    this.holoInnerRing.rotation.z = elapsedSec * 1.3;
-    const outerPulse = 0.92 + Math.sin(elapsedSec * 2.6 + 1.1) * 0.14;
+    this.holoInnerRing.rotation.z = elapsedSec * 1.3 * vrSpinMul;
+    const outerPulse = (0.92 + Math.sin(elapsedSec * 2.6 + 1.1) * 0.14) * vrRingMul;
     this.holoOuterRing.scale.set(outerPulse, outerPulse, 1);
-    this.holoOuterRing.rotation.z = -elapsedSec * 0.85;
-    this.holoInnerMat.color.setHex(isAlert ? 0xff5a2a : 0x3ef4ff);
-    this.holoOuterMat.color.setHex(isAlert ? 0xff8a4c : 0x67e8f9);
-    this.holoOuterMat.opacity = 0.3 + Math.sin(elapsedSec * 3.8) * 0.14;
+    this.holoOuterRing.rotation.z = -elapsedSec * 0.85 * vrSpinMul;
+    this.holoInnerMat.color.setHex(
+      isAlert ? 0xff5a2a : this.vrLinkActive ? 0x00f5ff : 0x3ef4ff,
+    );
+    this.holoOuterMat.color.setHex(
+      isAlert ? 0xff8a4c : this.vrLinkActive ? 0x38bdf8 : 0x67e8f9,
+    );
+    this.holoInnerMat.opacity = this.vrLinkActive ? 0.96 : 0.72;
+    this.holoOuterMat.opacity = this.vrLinkActive
+      ? 0.58 + Math.sin(elapsedSec * 6.0) * 0.22
+      : 0.3 + Math.sin(elapsedSec * 3.8) * 0.14;
 
     // 5. 丸影（Blob Shadow）を真下の地面へ配置＆高度連動フェード
     const bp = this.bodyPivot.position;

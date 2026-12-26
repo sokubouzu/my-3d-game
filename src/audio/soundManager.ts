@@ -438,6 +438,43 @@ export class SoundManager {
     return this.ctx;
   }
 
+  public isMuted(): boolean {
+    return this.muted;
+  }
+
+  /**
+   * PHASE 7-ZF1: 独立VR空間滞在中は街・海・雨・噴水・サイレンの全常設環境音を完全停止し、復帰時に自然復元する。
+   */
+  public setVrAudioSuspended(suspended: boolean): void {
+    if (!this.ctx || this.disposed) return;
+    const now = this.ctx.currentTime;
+    if (suspended) {
+      this.ambientGain?.gain.setTargetAtTime(0.0001, now, 0.05);
+      this.rainMasterGain?.gain.setTargetAtTime(0.0001, now, 0.05);
+      this.engineGain?.gain.setTargetAtTime(0.0001, now, 0.04);
+      this.bikeMasterGain?.gain.setTargetAtTime(0.0001, now, 0.04);
+      this.bikeWindGain?.gain.setTargetAtTime(0.0001, now, 0.04);
+      this.bicycleChainGain?.gain.setTargetAtTime(0.0001, now, 0.04);
+      this.roadGain?.gain.setTargetAtTime(0.0001, now, 0.04);
+      this.skidGain?.gain.setTargetAtTime(0.0001, now, 0.04);
+      this.sirenGain?.gain.setTargetAtTime(0.0001, now, 0.04);
+      this.fountainGain?.gain.setTargetAtTime(0.0001, now, 0.04);
+      this.homeFaucetGain?.gain.setTargetAtTime(0.0001, now, 0.04);
+      this.homeShowerGain?.gain.setTargetAtTime(0.0001, now, 0.04);
+      this.stopIslandAmbientAudio();
+      this.stopWatercraftAudio();
+      this.updateBayCruiseAudio(0, false);
+      this.wasMovingOnFoot = false;
+      this.footstepTimer = 0;
+    } else {
+      // 街復帰時に環境音を滑らかに復元（雨音・海音は次フレームの通常更新で自動復元）
+      this.ambientGain?.gain.setTargetAtTime(0.038, now, 0.14);
+      if (this.rainActive && this.rainIntensity > 0.01) {
+        this.updateRainAudio(this.rainIntensity, this.rainInsideVehicle);
+      }
+    }
+  }
+
   /**
    * PHASE 5-UI1: タイトル画面／ポーズ画面／プレイ中の連続音・雨音こもりフィルタをクリーンに制御する。
    * タイトル復帰やポーズ突入時のエンジン音・サイレン・水道音・車内こもりフィルタの異常残留を防止する。

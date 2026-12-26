@@ -20,6 +20,7 @@ import {
   type NpcRelationRecord,
   type PlayerOutfitId,
   type TrainTransitSaveRecord,
+  type ZeroFrontierSaveRecord,
 } from '../systems/saveSystem';
 import {
   DRIVABLE_VEHICLES,
@@ -231,6 +232,7 @@ export class HomeGarageSystem {
   private islandFishingProvider: (() => IslandFishingSaveRecord) | null = null;
   private kuroshioMysteryProvider: (() => KuroshioMysterySaveRecord) | null = null;
   private buddyKacchoProvider: (() => BuddySaveRecord) | null = null;
+  private zeroFrontierProvider: (() => ZeroFrontierSaveRecord) | null = null;
 
   constructor() {
     const loaded = loadGameSave(getGarageCompatibleIds());
@@ -386,6 +388,18 @@ export class HomeGarageSystem {
     provider: (() => BuddySaveRecord) | null,
   ): void {
     this.buddyKacchoProvider = provider;
+  }
+
+  /** PHASE 7-ZF1: 統合ローカルセーブ内の ZERO FRONTIER プロフィール（旧セーブ欠損時は undefined） */
+  public getInitialSavedZeroFrontier(): ZeroFrontierSaveRecord | undefined {
+    return this.saveData.zeroFrontier;
+  }
+
+  /** PHASE 7-ZF1: セーブ書き込み時に最新の ZERO FRONTIER プロフィールを同梱するプロバイダ登録 */
+  public setZeroFrontierProvider(
+    provider: (() => ZeroFrontierSaveRecord) | null,
+  ): void {
+    this.zeroFrontierProvider = provider;
   }
 
   /** PHASE 5-LOOP1 / 5-NPC3b: ミッション完了・アンロック購入・重要NPC会話進展時に my3dgame.save.v1 へ即時永続化 */
@@ -1458,6 +1472,9 @@ export class HomeGarageSystem {
     }
     if (this.buddyKacchoProvider) {
       this.saveData.buddyKaccho = this.buddyKacchoProvider();
+    }
+    if (this.zeroFrontierProvider) {
+      this.saveData.zeroFrontier = this.zeroFrontierProvider();
     }
     const ok = saveGameSave(this.saveData);
     if (ok) {

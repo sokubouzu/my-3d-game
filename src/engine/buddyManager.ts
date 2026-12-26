@@ -98,6 +98,8 @@ export class BuddyManager {
   private lastWeather: BuddyWeather | null = null;
   private lastMode: BuddyActivityMode = 'foot';
   private lastTalkBondGainSec = -999;
+  private lastVrArenaGreetSec = -999;
+  private vrLinkActive = false;
 
   // 感情・発話・ふれあい演出ステート
   private baseEmotion: BuddyEmotion = 'normal';
@@ -452,6 +454,63 @@ export class BuddyManager {
     if (choice) {
       this.applyChatterChoice(choice, 'happy');
     }
+  }
+
+  /**
+   * PHASE 7-ZF1: 竹芝 ZERO FRONTIER ARENA 接近時（約22m以内）にカッチョが星目 excited で喜ぶ専用トーク。
+   */
+  public notifyVrArenaApproached(): boolean {
+    if (!this.save.enabled || this.vrLinkActive) return false;
+    if (this.elapsedSec - this.lastVrArenaGreetSec < 36.0) return false;
+    this.lastVrArenaGreetSec = this.elapsedSec;
+    this.audio.playVoice('excited');
+    this.visual.spawnBurst('excited', this.posX, this.posY, this.posZ);
+    this.showDirectSpeech(
+      'うわあ！ここが うわさの『ぜろ ふろんてぃあ』だね！ぼくも なかで サポート できるよ！',
+      'excited',
+      5.4,
+    );
+    return true;
+  }
+
+  /**
+   * PHASE 7-ZF1: 独立VR空間内リンク演出（反重力リング強調発光＋専用リアクション）。
+   */
+  public setVrLinkMode(
+    active: boolean,
+    snapPose?: { x: number; y: number; z: number; yaw: number },
+  ): void {
+    this.vrLinkActive = active;
+    this.visual.setVrLinkVisual(active);
+    if (snapPose) {
+      const target = computeBuddyTargetPosition(
+        {
+          mode: 'foot',
+          playerX: snapPose.x,
+          playerY: snapPose.y,
+          playerZ: snapPose.z,
+          playerYaw: snapPose.yaw,
+          groundY: snapPose.y,
+          idleDurationSec: 0,
+          elapsedSec: this.elapsedSec,
+        },
+        this.targetScratch,
+      );
+      this.snapTo(target.x, target.y, target.z, snapPose.yaw);
+    } else {
+      this.initializedPosition = false;
+    }
+    if (!this.save.enabled) return;
+    if (active) {
+      this.audio.playVoice('excited');
+      this.visual.spawnBurst('excited', this.posX, this.posY, this.posZ);
+      this.showDirectSpeech(
+        'VRリンク かんりょう！ここは しけんしつ だよ！',
+        'excited',
+        5.0,
+      );
+    }
+    this.hudDirty = true;
   }
 
   public notifyFishBite(): void {

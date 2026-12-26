@@ -1,0 +1,470 @@
+/**
+ * PHASE 7-ZF1: ZERO FRONTIER 共通型定義・配置定数・契約インターフェース（純粋 TypeScript リーフモジュール）。
+ * - Three.js・DOM・他モジュールへの実行時依存ゼロ（循環参照・TDZ 完全ゼロ、Node --experimental-strip-types 対応）。
+ * - すべての VR モジュール（vrPbrTextures / vrArenaFacility / vrStageEnvironment / vrSafetyGuard / vrSessionManager / UI）は
+ *   このファイルの型・座標・定数を単一ソースとして参照する。
+ */
+
+export type VrScenePhase =
+  | 'city'
+  | 'lobby'
+  | 'briefing'
+  | 'stage'
+  | 'result'
+  | 'returning';
+
+export type VrAccessMode = 'disabled' | 'family' | 'action';
+
+export type VrStageId = 'practice_abstract' | 'chapter1_lab';
+
+export type VrActionKind =
+  | 'move'
+  | 'interact_terminal'
+  | 'basic_attack'
+  | 'dodge_counter'
+  | 'skill'
+  | 'equip_item'
+  | 'pause';
+
+export type VrTargetKind =
+  | 'none'
+  | 'vr_terminal'
+  | 'vr_dummy'
+  | 'vr_drone'
+  | 'city_npc'
+  | 'city_vehicle'
+  | 'city_building';
+
+export type VrResultOutcome = 'clear' | 'aborted';
+
+export type VrActionDenyReason =
+  | 'ok'
+  | 'inactive_phase'
+  | 'stale_run_id'
+  | 'mode_disabled'
+  | 'mode_restricted'
+  | 'forbidden_city_target'
+  | 'invalid_stage';
+
+export interface VrActionCheckInput {
+  readonly phase: VrScenePhase;
+  readonly activeRunId: number;
+  readonly eventRunId: number;
+  readonly accessMode: VrAccessMode;
+  readonly stageId: VrStageId | null;
+  readonly action: VrActionKind;
+  readonly targetKind: VrTargetKind;
+}
+
+export interface VrActionCheckResult {
+  readonly allowed: boolean;
+  readonly reason: VrActionDenyReason;
+}
+
+export interface VrStageEntryCheckResult {
+  readonly allowed: boolean;
+  readonly reason:
+    | 'ok'
+    | 'mode_disabled'
+    | 'requires_action_mode'
+    | 'invalid_stage';
+}
+
+export interface VrDirectEntryCheckResult {
+  readonly attemptedVrBypass: boolean;
+  readonly allowed: boolean;
+  readonly blockedReason: string | null;
+  readonly fallbackArea: 'city' | 'takeshiba' | null;
+  readonly fallbackSpot: 'vr_arena' | null;
+}
+
+export interface GuardianMathChallenge {
+  readonly id: string;
+  readonly questionText: string;
+  readonly expectedAnswer: number;
+  readonly choices: readonly number[];
+}
+
+export interface ZeroFrontierSaveRecord {
+  accessMode: VrAccessMode;
+  guardianUnlocked: boolean;
+  totalDives: number;
+  unlockedPracticeClear: boolean;
+  bestPracticeScore: number;
+  bestPracticeTimeMs: number | null;
+  chapter1Cleared: boolean;
+}
+
+export interface VrCityReturnSnapshot {
+  readonly area: 'city' | 'takeshiba' | 'island';
+  readonly playerX: number;
+  readonly playerY: number;
+  readonly playerZ: number;
+  readonly playerYaw: number;
+  readonly controlMode: 'foot' | 'vehicle';
+  readonly vehicleId: string | null;
+  readonly timeOfDay: 'morning' | 'day' | 'sunset' | 'night';
+  readonly weather: 'sunny' | 'cloudy' | 'drizzle' | 'rain' | 'fog';
+  /** 入場時点の所持金参照ログ（復帰時に財布残高を絶対に上書きしないこと） */
+  readonly walletBalanceAtEntryRef: number;
+}
+
+export interface VrResultSnapshot {
+  readonly runId: number;
+  readonly stageId: VrStageId;
+  readonly stageTitleJa: string;
+  readonly outcome: VrResultOutcome;
+  readonly elapsedMs: number;
+  readonly practiceScore: number;
+  /** 仮リザルト表示専用（本番所持金・台帳へは一切加算しない） */
+  readonly mockRewardLabel: string;
+  readonly isNewBestScore: boolean;
+}
+
+export interface ZeroFrontierStatusSnapshot {
+  readonly phase: VrScenePhase;
+  readonly accessMode: VrAccessMode;
+  readonly guardianUnlocked: boolean;
+  readonly activeRunId: number;
+  readonly activeStageId: VrStageId | null;
+  readonly activeStageTitleJa: string;
+  readonly stageElapsedMs: number;
+  readonly isStagePaused: boolean;
+  readonly nearbyReception: boolean;
+  readonly nearbyReceptionDistM: number;
+  readonly nearbyTerminal: boolean;
+  readonly nearbyTerminalDistM: number;
+  readonly terminalActivated: boolean;
+  readonly lobbyModalOpen: boolean;
+  readonly guardianModalOpen: boolean;
+  readonly guardianModalTargetMode: VrAccessMode | null;
+  readonly resultSnapshot: VrResultSnapshot | null;
+  readonly blockedBannerMessage: string | null;
+  readonly toastMessage: string | null;
+  readonly save: ZeroFrontierSaveRecord;
+}
+
+export interface VrStageCatalogEntry {
+  readonly id: VrStageId;
+  readonly titleJa: string;
+  readonly subtitleJa: string;
+  readonly badgeJa: string;
+  readonly descriptionJa: string;
+  readonly requiredMode: 'family' | 'action';
+  readonly entryFeeYen: number;
+  readonly isPreviewBuild: boolean;
+}
+
+export const VR_STAGE_CATALOG: readonly VrStageCatalogEntry[] = [
+  {
+    id: 'practice_abstract',
+    titleJa: 'ちゅうしょう れんしゅうしつ',
+    subtitleJa: 'VR CLEAN SF TEST CHAMBER',
+    badgeJa: 'ファミリーOK・むりょう 0円',
+    descriptionJa:
+      'しろと シアンの きれいな VRくうかんで、いどう・たんまつきどう・ポーズ・そくさいせん を あんぜんに たいけんできるよ！',
+    requiredMode: 'family',
+    entryFeeYen: 0,
+    isPreviewBuild: false,
+  },
+  {
+    id: 'chapter1_lab',
+    titleJa: '第1章：ぼうそう けんきゅうじょ',
+    subtitleJa: 'CHAPTER 1: RUNAWAY LAB',
+    badgeJa: 'アクションモード限定（準備テスト室）',
+    descriptionJa:
+      'ほごしゃ かくにん で アクションモード を かいほうすると にゅうじょう できるよ！（STEP 1 じゅんびテスト室）',
+    requiredMode: 'action',
+    entryFeeYen: 0,
+    isPreviewBuild: true,
+  },
+];
+
+export interface VrWorkshopPreviewItem {
+  readonly id: string;
+  readonly nameJa: string;
+  readonly categoryJa: string;
+  readonly specJa: string;
+  readonly releaseStepLabel: string;
+}
+
+export const VR_WORKSHOP_PREVIEW_ITEMS: readonly VrWorkshopPreviewItem[] = [
+  {
+    id: 'zf_pulse_blade',
+    nameJa: 'パルス ブレード Mk-I',
+    categoryJa: 'きんせつ そうび',
+    specJa: 'ジャストかいひ「はんてん」からの カウンターが やりやすい 標準モデル',
+    releaseStepLabel: 'STEP 4 こうにゅう かいほう よてい',
+  },
+  {
+    id: 'zf_aegis_frame',
+    nameJa: 'イージス シールド ユニット',
+    categoryJa: 'ぼうぎょ フレーム',
+    specJa: 'シアンエネルギーまく で しょうげきを やわらげる VRしえんユニット',
+    releaseStepLabel: 'STEP 4 こうにゅう かいほう よてい',
+  },
+  {
+    id: 'zf_kaccho_link',
+    nameJa: 'カッチョ リンク ブースター',
+    categoryJa: 'あいぼう サポート',
+    specJa: 'VRくうかんないで カッチョの スキャン＆アシスト が パワーアップ',
+    releaseStepLabel: 'STEP 4 こうにゅう かいほう よてい',
+  },
+];
+
+export const VR_ACCESS_MODE_LABELS: Readonly<
+  Record<VrAccessMode, { readonly ja: string; readonly shortJa: string; readonly descJa: string }>
+> = {
+  disabled: {
+    ja: 'VRむこう',
+    shortJa: 'むこう',
+    descJa: 'VRしせつへの ダイブを すべて オフに しています。',
+  },
+  family: {
+    ja: 'ファミリー',
+    shortJa: 'ファミリー',
+    descJa: 'ちゅうしょう れんしゅうしつ のみ あんぜんに あそべます。',
+  },
+  action: {
+    ja: 'アクション',
+    shortJa: 'アクション',
+    descJa: 'れんしゅうしつ ＋ きかいせん（第1章 にんむ）まで すべて かいほう。',
+  },
+};
+
+/**
+ * 竹芝「ZERO FRONTIER ARENA」確定配置座標（既存施設・ベンチ・街灯・ヤシ・NPCルートと 0mm 非干渉）。
+ * - 既存東岸プロムナード（X=74.0）の東側海上へ専用ベイサイド・フューチャーデッキを拡張（X∈[73.8, 122.0], Z∈[22.0, 59.0]）。
+ * - 駅前広場（Z∈[44, 59]）の延長線上に幅 12.8m の開放ゲート（Z∈[45.2, 58.0]）を設け、既存要素を一切移動せずに直通接続。
+ * - デッキ天面 Y = 0.076m（TAKESHIBA_BOARDWALK_Y 厳密一致）、海面 -1.35m（最大波高 -1.11m）に対し 1.026m 以上のクリアランスを確保。
+ */
+export const VR_ARENA_PLACEMENT = {
+  rootName: 'TakeshibaZeroFrontierArenaRoot',
+  /** 拡張専用デッキ範囲 (48.2m × 37.0m) */
+  deckRect: {
+    minX: 73.8,
+    maxX: 122.0,
+    minZ: 22.0,
+    maxZ: 59.0,
+    topY: 0.076,
+  },
+  /** 東岸プロムナードからの開放アプローチ開口 (X=73.7) */
+  eastShoreOpening: {
+    x: 73.7,
+    minZ: 45.2,
+    maxZ: 58.0,
+  },
+  /** アリーナ本体フットプリント（奥行 22.0m × 幅 30.0m × 高さ 15.5m、正面 -X 向き） */
+  building: {
+    id: 'bayside_zero_frontier_arena',
+    centerX: 105.0,
+    centerZ: 42.0,
+    minX: 94.0,
+    maxX: 116.0,
+    minZ: 27.0,
+    maxZ: 57.0,
+    depthX: 22.0,
+    widthZ: 30.0,
+    heightY: 15.5,
+    hologramPeakY: 24.8,
+    label: 'VRアリーナ',
+  },
+  /** エントランス大アーチ前 受付カウンター＆専任スタッフNPC */
+  reception: {
+    staffId: 'takeshiba_staff_vr_reception',
+    staffX: 93.3,
+    staffZ: 42.0,
+    staffYaw: -Math.PI * 0.5,
+    interactX: 91.2,
+    interactY: 0.076,
+    interactZ: 42.0,
+    interactRadiusM: 4.8,
+    /** VR退場時の受付前安全復帰座標 */
+    returnSpawnX: 89.0,
+    returnSpawnY: 0.076,
+    returnSpawnZ: 42.0,
+    returnSpawnYaw: -Math.PI * 0.5,
+  },
+  /** デバッグワープ「竹芝 VRアリーナ前」絶景スポーン座標 */
+  debugWarpSpawn: {
+    x: 82.0,
+    y: 0.076,
+    z: 47.0,
+    yaw: Math.PI * 0.42,
+  },
+  /** カッチョ接近リアクション範囲 */
+  buddyReaction: {
+    centerX: 96.0,
+    centerZ: 42.0,
+    radiusM: 22.0,
+  },
+  /** 将来の Blender 製 GLB 差し替え用 屋上メカマウント座標（アリーナローカル基準） */
+  roofMechMountLocal: {
+    x: 0.0,
+    y: 16.0,
+    z: 0.0,
+  },
+  /** 元の街・さくら中央駅前 サイバー告知ボード（黒潮ニュースビジョン (-20.5, 86.2) の東側対称位置） */
+  cityPromoBoard: {
+    colliderId: 'city_vr_arena_promo_board',
+    x: 20.5,
+    z: 86.2,
+    yaw: -0.36,
+    halfW: 1.75,
+    halfH: 2.05,
+    halfD: 0.36,
+    label: 'ZERO FRONTIER 告知ボード',
+  },
+} as const;
+
+export type VrArenaNpcRole =
+  | 'vr_reception_staff'
+  | 'vr_spectator_hype'
+  | 'vr_spectator_dodge'
+  | 'vr_spectator_hologram';
+
+export interface VrArenaNpcSpec {
+  readonly id: string;
+  readonly role: VrArenaNpcRole;
+  readonly speakerName: string;
+  readonly speakerSubtitle: string;
+  readonly preferredModelId: 'claire' | 'ch29' | 'ch01' | 'talking_phone' | 'ch42';
+  readonly x: number;
+  readonly z: number;
+  readonly defaultYaw: number;
+  readonly lookAtX: number;
+  readonly lookAtZ: number;
+  readonly targetHeightMeters: number;
+  readonly isReceptionStaff: boolean;
+}
+
+/** 竹芝 ZERO FRONTIER ARENA 専任受付スタッフ 1 名 ＋ 盛り上がる見物客 3 名 */
+export const VR_ARENA_NPC_SPECS: readonly VrArenaNpcSpec[] = [
+  {
+    id: VR_ARENA_PLACEMENT.reception.staffId,
+    role: 'vr_reception_staff',
+    speakerName: 'VRうけつけ スタッフ',
+    speakerSubtitle: 'ZERO FRONTIER ARENA',
+    preferredModelId: 'claire',
+    x: VR_ARENA_PLACEMENT.reception.staffX,
+    z: VR_ARENA_PLACEMENT.reception.staffZ,
+    defaultYaw: VR_ARENA_PLACEMENT.reception.staffYaw,
+    lookAtX: 88.0,
+    lookAtZ: 42.0,
+    targetHeightMeters: 1.66,
+    isReceptionStaff: true,
+  },
+  {
+    id: 'takeshiba_npc_vr_fan_1',
+    role: 'vr_spectator_hype',
+    speakerName: 'アリーナまえの おにいさん',
+    speakerSubtitle: 'VRアリーナ けんぶつきゃく',
+    preferredModelId: 'ch01',
+    x: 86.4,
+    z: 36.2,
+    defaultYaw: Math.atan2(105.0 - 86.4, 42.0 - 36.2),
+    lookAtX: 105.0,
+    lookAtZ: 42.0,
+    targetHeightMeters: 1.74,
+    isReceptionStaff: false,
+  },
+  {
+    id: 'takeshiba_npc_vr_fan_2',
+    role: 'vr_spectator_dodge',
+    speakerName: 'わくわく している こども',
+    speakerSubtitle: 'VRアリーナ けんぶつきゃく',
+    preferredModelId: 'talking_phone',
+    x: 85.8,
+    z: 48.4,
+    defaultYaw: Math.atan2(105.0 - 85.8, 42.0 - 48.4),
+    lookAtX: 105.0,
+    lookAtZ: 42.0,
+    targetHeightMeters: 1.54,
+    isReceptionStaff: false,
+  },
+  {
+    id: 'takeshiba_npc_vr_fan_3',
+    role: 'vr_spectator_hologram',
+    speakerName: 'ホログラムを みる おねえさん',
+    speakerSubtitle: 'VRアリーナ けんぶつきゃく',
+    preferredModelId: 'ch29',
+    x: 80.6,
+    z: 39.2,
+    defaultYaw: Math.atan2(105.0 - 80.6, 42.0 - 39.2),
+    lookAtX: 105.0,
+    lookAtZ: 42.0,
+    targetHeightMeters: 1.65,
+    isReceptionStaff: false,
+  },
+];
+
+/**
+ * 独立 VR クリーン SF 試験室の確定定数（50m × 50m 角丸八角形・高さ 14.2m）。
+ */
+export const VR_STAGE_CONFIG = {
+  rootName: 'ZeroFrontierVrStageRoot',
+  arenaHalfExtentM: 25.0,
+  innerWalkableRadiusM: 23.2,
+  ceilingHeightM: 14.2,
+  galleryHeightM: 6.4,
+  floorY: 0.0,
+  spawnPose: {
+    x: 0.0,
+    y: 0.0,
+    z: 16.5,
+    yaw: Math.PI,
+  },
+  terminalPos: {
+    x: 0.0,
+    y: 0.0,
+    z: 0.0,
+  },
+  terminalInteractRadiusM: 3.6,
+  terminalColliderHalfM: 0.92,
+  worldBounds: {
+    minX: -23.6,
+    maxX: 23.6,
+    minZ: -23.6,
+    maxZ: 23.6,
+  },
+  backgroundColorHex: 0xdcebf7,
+  fogColorHex: 0xd8eaf8,
+  fogDensity: 0.0042,
+} as const;
+
+export function createDefaultZeroFrontierSave(): ZeroFrontierSaveRecord {
+  return {
+    accessMode: 'family',
+    guardianUnlocked: false,
+    totalDives: 0,
+    unlockedPracticeClear: false,
+    bestPracticeScore: 0,
+    bestPracticeTimeMs: null,
+    chapter1Cleared: false,
+  };
+}
+
+export function createInitialZeroFrontierStatus(): ZeroFrontierStatusSnapshot {
+  return {
+    phase: 'city',
+    accessMode: 'family',
+    guardianUnlocked: false,
+    activeRunId: 0,
+    activeStageId: null,
+    activeStageTitleJa: '',
+    stageElapsedMs: 0,
+    isStagePaused: false,
+    nearbyReception: false,
+    nearbyReceptionDistM: Infinity,
+    nearbyTerminal: false,
+    nearbyTerminalDistM: Infinity,
+    terminalActivated: false,
+    lobbyModalOpen: false,
+    guardianModalOpen: false,
+    guardianModalTargetMode: null,
+    resultSnapshot: null,
+    blockedBannerMessage: null,
+    toastMessage: null,
+    save: createDefaultZeroFrontierSave(),
+  };
+}
