@@ -6,6 +6,7 @@ import {
   CROWD_ANIM_NAMES,
   CROWD_MODEL_FILES,
   CROWD_MODEL_IDS,
+  CROWD_MODEL_RAW_HEIGHTS_M,
   CROWD_SITTING_HIPS_REF_Y,
   CROWD_SITTING_TALKING_HIPS_REF_Y,
   isHipsPositionTrackName,
@@ -21,12 +22,20 @@ export interface LoadedCrowdCharacterTemplate {
   readonly scene: THREE.Group;
   /** バインドポーズ時の Box3.min.y (m) */
   readonly bindMinY: number;
+  /** バインドポーズ時の実測全高 (m) */
+  readonly bindHeight: number;
   /** 共有立ちモーション（idle）適用時の実測足裏 Box3.min.y (m) */
   readonly standingMinY: number;
+  /** FIX-NPC1-POLISH: 各モーション再生サイクル中の最小足裏 Y (m) */
+  readonly clipMinY: Readonly<Partial<Record<CrowdAnimName, number>>>;
   /** 共有 sitting モーション適用時の Hips ローカル高さ (m) */
   readonly sittingHipsLocalY: number;
   /** 共有 sitting_talking モーション適用時の Hips ローカル高さ (m) */
   readonly sittingTalkingHipsLocalY: number;
+  /** 共有 sitting モーション適用時の最小足裏ローカル Y (m) */
+  readonly sittingSoleMinY: number;
+  /** 共有 sitting_talking モーション適用時の最小足裏ローカル Y (m) */
+  readonly sittingTalkingSoleMinY: number;
 }
 
 export interface CrowdNpcAssetBundle {
@@ -42,9 +51,13 @@ export interface ClonedCrowdCharacter {
   readonly modelId: CrowdModelId;
   readonly model: THREE.Object3D;
   readonly meshes: readonly THREE.Mesh[];
+  readonly bindHeight: number;
   readonly standingMinY: number;
+  readonly clipMinY: Readonly<Partial<Record<CrowdAnimName, number>>>;
   readonly sittingHipsLocalY: number;
   readonly sittingTalkingHipsLocalY: number;
+  readonly sittingSoleMinY: number;
+  readonly sittingTalkingSoleMinY: number;
 }
 
 let cachedBundlePromise: Promise<CrowdNpcAssetBundle> | null = null;
@@ -140,92 +153,207 @@ function normalizeSharedCrowdClip(
   return new THREE.AnimationClip(resolvedName, rawClip.duration, keptTracks);
 }
 
-function findHipsBone(root: THREE.Object3D): THREE.Object3D | null {
+function findNormalizedBone(
+  root: THREE.Object3D,
+  suffixes: readonly string[],
+): THREE.Object3D | null {
   let found: THREE.Object3D | null = null;
   root.traverse((node) => {
     if (found) return;
     const compact = node.name.toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (compact === 'hips' || compact.endsWith('hips')) {
-      found = node;
+    for (let i = 0; i < suffixes.length; i += 1) {
+      const s = suffixes[i];
+      if (compact === s || compact.endsWith(s)) {
+        found = node;
+        return;
+      }
     }
   });
   return found;
 }
 
 function measureTemplatePoseMetrics(
+  modelId: CrowdModelId,
   templateScene: THREE.Group,
   clips: Readonly<Partial<Record<CrowdAnimName, THREE.AnimationClip>>>,
 ): {
   readonly bindMinY: number;
+  readonly bindHeight: number;
   readonly standingMinY: number;
+  readonly clipMinY: Readonly<Partial<Record<CrowdAnimName, number>>>;
   readonly sittingHipsLocalY: number;
   readonly sittingTalkingHipsLocalY: number;
+  readonly sittingSoleMinY: number;
+  readonly sittingTalkingSoleMinY: number;
 } {
   const box = new THREE.Box3();
-  const hipsWorldPos = new THREE.Vector3();
+  const bonePos = new THREE.Vector3();
 
   templateScene.updateMatrixWorld(true);
   box.setFromObject(templateScene);
   const bindMinY =
     Number.isFinite(box.min.y) && Math.abs(box.min.y) < 1.5 ? box.min.y : 0;
+  const rawMeasuredHeight = box.max.y - box.min.y;
+  const bindHeight =
+    Number.isFinite(rawMeasuredHeight) &&
+    rawMeasuredHeight >= 0.7 &&
+    rawMeasuredHeight <= 2.6
+      ? rawMeasuredHeight
+      : CROWD_MODEL_RAW_HEIGHTS_M[modelId];
 
   let standingMinY = bindMinY;
   let sittingHipsLocalY = CROWD_SITTING_HIPS_REF_Y;
   let sittingTalkingHipsLocalY = CROWD_SITTING_TALKING_HIPS_REF_Y;
+  const clipMinY: Partial<Record<CrowdAnimName, number>> = {};
 
-  // テンポラリクローン上で共有クリップを1フレーム評価し、足裏 minY と着席時 Hips 高さを厳密実測
+  // テンポラリクローン上で全共有クリップの複数位相を評価し、
+  // 実メッシュ Box3.min.y とつま先ボーン (ToeBase) 双方から最下点靴底 Y と着席時 Hips 高さを厳密実測
   const probe = SkeletonUtils.clone(templateScene);
+  probe.updateMatrixWorld(true);
   const probeMixer = new THREE.AnimationMixer(probe);
-  const probeHips = findHipsBone(probe);
+  const probeHips = findNormalizedBone(probe, ['hips']);
+  const probeLeftToe =
+    findNormalizedBone(probe, ['lefttoebase', 'lefttoeend', 'leftfoot']);
+  const probeRightToe =
+    findNormalizedBone(probe, ['righttoebase', 'righttoeend', 'rightfoot']);
 
-  const sampleClip = (clip: THREE.AnimationClip | undefined): void => {
-    if (!clip) return;
+  // バインドポーズ時のつま先ボーン高さから靴底厚みオフセットを算出
+  let restToeSoleOffset = 0.035;
+  let restToeY = Infinity;
+  if (probeLeftToe) {
+    probeLeftToe.getWorldPosition(bonePos);
+    if (Number.isFinite(bonePos.y)) restToeY = Math.min(restToeY, bonePos.y);
+  }
+  if (probeRightToe) {
+    probeRightToe.getWorldPosition(bonePos);
+    if (Number.isFinite(bonePos.y)) restToeY = Math.min(restToeY, bonePos.y);
+  }
+  if (Number.isFinite(restToeY)) {
+    const diff = restToeY - bindMinY;
+    if (diff >= 0.008 && diff <= 0.14) {
+      restToeSoleOffset = diff;
+    }
+  }
+
+  const evalClipAtTime = (
+    clip: THREE.AnimationClip,
+    timeSec: number,
+  ): { boxMinY: number; boneSoleY: number; hipsY: number } => {
     probeMixer.stopAllAction();
     const action = probeMixer.clipAction(clip);
     action.reset();
     action.play();
-    probeMixer.update(0.016);
+    action.time = Math.max(0, Math.min(Math.max(0, clip.duration - 1e-4), timeSec));
+    probeMixer.update(0);
     probe.updateMatrixWorld(true);
     probe.traverse((n) => {
       if (n instanceof THREE.SkinnedMesh && n.skeleton) {
         n.skeleton.update();
       }
     });
+
+    box.setFromObject(probe);
+    const boxMinY =
+      Number.isFinite(box.min.y) && Math.abs(box.min.y) < 1.5 ? box.min.y : Infinity;
+
+    let minToeY = Infinity;
+    if (probeLeftToe) {
+      probeLeftToe.getWorldPosition(bonePos);
+      if (Number.isFinite(bonePos.y)) minToeY = Math.min(minToeY, bonePos.y);
+    }
+    if (probeRightToe) {
+      probeRightToe.getWorldPosition(bonePos);
+      if (Number.isFinite(bonePos.y)) minToeY = Math.min(minToeY, bonePos.y);
+    }
+    const boneSoleY =
+      Number.isFinite(minToeY) && Math.abs(minToeY - restToeSoleOffset) < 1.5
+        ? minToeY - restToeSoleOffset
+        : Infinity;
+
+    let hipsY = Number.NaN;
+    if (probeHips) {
+      probeHips.getWorldPosition(bonePos);
+      if (Number.isFinite(bonePos.y)) hipsY = bonePos.y;
+    }
+
+    return { boxMinY, boneSoleY, hipsY };
   };
 
-  const idleClip = clips.idle ?? clips.standing_idle ?? clips.walking;
-  if (idleClip) {
-    sampleClip(idleClip);
-    box.setFromObject(probe);
-    if (Number.isFinite(box.min.y) && Math.abs(box.min.y) < 1.5) {
-      standingMinY = box.min.y;
+  const measureClipCycleMinY = (
+    clip: THREE.AnimationClip,
+    sampleCount: number,
+  ): { minSoleY: number; midHipsY: number } => {
+    const dur = Math.max(0.02, clip.duration);
+    let minSoleY = Infinity;
+    let midHipsY = Number.NaN;
+    const midIdx = Math.floor(sampleCount / 2);
+
+    for (let s = 0; s < sampleCount; s += 1) {
+      const t = sampleCount <= 1 ? 0.016 : (dur * s) / sampleCount;
+      const sample = evalClipAtTime(clip, t);
+      const soleCandidate = Math.min(sample.boxMinY, sample.boneSoleY);
+      if (Number.isFinite(soleCandidate) && soleCandidate < minSoleY) {
+        minSoleY = soleCandidate;
+      }
+      if (s === midIdx && Number.isFinite(sample.hipsY)) {
+        midHipsY = sample.hipsY;
+      }
+    }
+
+    return {
+      minSoleY: Number.isFinite(minSoleY) ? minSoleY : bindMinY,
+      midHipsY,
+    };
+  };
+
+  for (let i = 0; i < CROWD_ANIM_NAMES.length; i += 1) {
+    const animName = CROWD_ANIM_NAMES[i];
+    const clip = clips[animName];
+    if (!clip) continue;
+    const samples =
+      animName === 'walking' ||
+      animName === 'running' ||
+      animName === 'start_walking' ||
+      animName === 'stop_walking'
+        ? 8
+        : 4;
+    const measured = measureClipCycleMinY(clip, samples);
+    clipMinY[animName] = measured.minSoleY;
+
+    if (
+      animName === 'sitting' &&
+      Number.isFinite(measured.midHipsY) &&
+      measured.midHipsY > 0.15 &&
+      measured.midHipsY < 1.2
+    ) {
+      sittingHipsLocalY = measured.midHipsY;
+    } else if (
+      animName === 'sitting_talking' &&
+      Number.isFinite(measured.midHipsY) &&
+      measured.midHipsY > 0.15 &&
+      measured.midHipsY < 1.2
+    ) {
+      sittingTalkingHipsLocalY = measured.midHipsY;
     }
   }
 
-  if (clips.sitting && probeHips) {
-    sampleClip(clips.sitting);
-    probeHips.getWorldPosition(hipsWorldPos);
-    if (Number.isFinite(hipsWorldPos.y) && hipsWorldPos.y > 0.15 && hipsWorldPos.y < 1.2) {
-      sittingHipsLocalY = hipsWorldPos.y;
-    }
-  }
-
-  if (clips.sitting_talking && probeHips) {
-    sampleClip(clips.sitting_talking);
-    probeHips.getWorldPosition(hipsWorldPos);
-    if (Number.isFinite(hipsWorldPos.y) && hipsWorldPos.y > 0.15 && hipsWorldPos.y < 1.2) {
-      sittingTalkingHipsLocalY = hipsWorldPos.y;
-    }
-  }
+  standingMinY =
+    clipMinY.idle ?? clipMinY.standing_idle ?? clipMinY.walking ?? bindMinY;
+  const sittingSoleMinY = clipMinY.sitting ?? standingMinY;
+  const sittingTalkingSoleMinY = clipMinY.sitting_talking ?? sittingSoleMinY;
 
   probeMixer.stopAllAction();
   probeMixer.uncacheRoot(probe);
 
   return {
     bindMinY,
+    bindHeight,
     standingMinY,
+    clipMinY,
     sittingHipsLocalY,
     sittingTalkingHipsLocalY,
+    sittingSoleMinY,
+    sittingTalkingSoleMinY,
   };
 }
 
@@ -299,14 +427,18 @@ export function loadCrowdNpcAssets(
     for (let i = 0; i < modelResults.length; i += 1) {
       const entry = modelResults[i];
       if (!entry) continue;
-      const metrics = measureTemplatePoseMetrics(entry.scene, clips);
+      const metrics = measureTemplatePoseMetrics(entry.modelId, entry.scene, clips);
       templates[entry.modelId] = {
         modelId: entry.modelId,
         scene: entry.scene,
         bindMinY: metrics.bindMinY,
+        bindHeight: metrics.bindHeight,
         standingMinY: metrics.standingMinY,
+        clipMinY: metrics.clipMinY,
         sittingHipsLocalY: metrics.sittingHipsLocalY,
         sittingTalkingHipsLocalY: metrics.sittingTalkingHipsLocalY,
+        sittingSoleMinY: metrics.sittingSoleMinY,
+        sittingTalkingSoleMinY: metrics.sittingTalkingSoleMinY,
       };
       availableModelIds.push(entry.modelId);
     }
@@ -366,9 +498,13 @@ export function cloneCrowdCharacter(
     modelId: template.modelId,
     model,
     meshes,
+    bindHeight: template.bindHeight,
     standingMinY: template.standingMinY,
+    clipMinY: template.clipMinY,
     sittingHipsLocalY: template.sittingHipsLocalY,
     sittingTalkingHipsLocalY: template.sittingTalkingHipsLocalY,
+    sittingSoleMinY: template.sittingSoleMinY,
+    sittingTalkingSoleMinY: template.sittingTalkingSoleMinY,
   };
 }
 

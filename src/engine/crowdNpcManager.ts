@@ -13,6 +13,8 @@ import {
 import {
   CROWD_BLOB_SHADOW_POOL_SIZE,
   CROWD_BLOB_SHADOW_Y_OFFSET_M,
+  CROWD_FOOT_GROUNDING_MARGIN_M,
+  CROWD_SITTING_HIPS_ABOVE_SEAT_LOCAL_M,
   CROWD_TALKABLE_NPC_CLEARANCE_M,
   MAX_CROWD_POOL_SIZE,
   MAX_CROWD_REALTIME_SHADOWS,
@@ -20,7 +22,9 @@ import {
   computeAgeBehaviorParams,
   computeBenchSeatPose,
   computeBenchSeatRootY,
+  computeCrowdBlobShadowScale,
   computeGroundedRootY,
+  computePlayerSoftAvoidance,
   computeVehicleAvoidance,
   findCrowdBenchById,
   getCrowdGuardZonesForArea,
@@ -28,6 +32,7 @@ import {
   normalizeAngleRad,
   pushPointOutsideGuardZones,
   resolveNextCrowdState,
+  resolvePlayerCrowdNpcCollision,
   stepCrowdLodMixer,
   type CrowdAgeBehaviorParams,
   type CrowdAnimName,
@@ -37,10 +42,15 @@ import {
   type CrowdGuardZone,
   type CrowdLodBand,
   type CrowdModelId,
+  type CrowdNpcColliderSnapshot,
+  type CrowdNpcCollisionResult,
   type CrowdNpcSpawnSpec,
+  type CrowdPlayerSoftAvoidanceResult,
   type CrowdShadowMode,
   type CrowdVehicleThreat,
 } from './crowdNpcLogic';
+
+export type { CrowdNpcColliderSnapshot, CrowdNpcCollisionResult };
 
 interface MutableCrowdShadowCandidate {
   index: number;
@@ -80,9 +90,13 @@ interface PooledCrowdActor {
   readonly root: THREE.Group;
   readonly model: THREE.Object3D;
   readonly meshes: readonly THREE.Mesh[];
+  readonly bindHeight: number;
   readonly standingMinY: number;
+  readonly clipMinY: Readonly<Partial<Record<CrowdAnimName, number>>>;
   readonly sittingHipsLocalY: number;
   readonly sittingTalkingHipsLocalY: number;
+  readonly sittingSoleMinY: number;
+  readonly sittingTalkingSoleMinY: number;
   readonly mixer: THREE.AnimationMixer;
   readonly actions: Partial<Record<CrowdAnimName, THREE.AnimationAction>>;
   currentAction: THREE.AnimationAction | null;
@@ -104,6 +118,7 @@ interface ActiveCrowdNpc {
   y: number;
   z: number;
   groundY: number;
+  activeMinY: number;
   yaw: number;
   accumulatedDt: number;
   seatedBench: CrowdBenchSpec | null;
@@ -113,18 +128,25 @@ interface ActiveCrowdNpc {
   evadeDirZ: number;
   prngState: number;
   readonly obstacle: TrafficObstacle;
+  readonly collider: CrowdNpcColliderSnapshot;
 }
 
 const CROSSFADE_DURATION_SEC = 0.28;
 const WAYPOINT_REACH_DIST_M = 0.65;
 const TURN_RATE_RAD_S = 5.4;
-const CULL_SPHERE_RADIUS_M = 1.35;
+const CULL_SPHERE_RADIUS_M = 1.55;
 
 // ゼロアロケーション再利用スクラッチ
 const _projScreenMat = new THREE.Matrix4();
 const _frustum = new THREE.Frustum();
 const _cullSphere = new THREE.Sphere();
 const _blobDummy = new THREE.Object3D();
+const _playerAvoidScratch: CrowdPlayerSoftAvoidanceResult = {
+  speedScale: 1,
+  steerX: 0,
+  steerZ: 1,
+  shouldPause: false,
+};
 
 function createBlobShadowTexture(): THREE.CanvasTexture {
   const size = 64;
@@ -195,6 +217,7 @@ export class CrowdNpcManager {
   // ゼロアロケーション作業バッファ
   private readonly shadowCandidates: MutableCrowdShadowCandidate[] = [];
   private readonly shadowModes: CrowdShadowMode[] = [];
+  private readonly visibleCollidersScratch: CrowdNpcColliderSnapshot[] = [];
 
   private frameCount = 0;
   private visibleCount = 0;
@@ -294,6 +317,64 @@ export class CrowdNpcManager {
     }
   }
 
+  /**
+   * FIX-NPC1-POLISH: 現在可視状態の全群衆NPC（歩行・待機・着席）の現在位置と当たり判定半径を
+   * ゼロアロケーションで返す軽量API。80m超で非表示のNPCは含まれない。
+   */
+  public getVisibleColliders(
+    out?: CrowdNpcColliderSnapshot[],
+  ): readonly CrowdNpcColliderSnapshot[] {
+    const target = out ?? this.visibleCollidersScratch;
+    target.length = 0;
+    if (this.isDisposed || !this.root.visible) {
+      return target;
+    }
+    for (let i = 0; i < this.activeNpcs.length; i += 1) {
+      const npc = this.activeNpcs[i];
+      if (!npc.actor.root.visible) continue;
+      npc.collider.x = npc.x;
+      npc.collider.y = npc.groundY;
+      npc.collider.z = npc.z;
+      npc.collider.radius = npc.params.collisionRadius;
+      npc.collider.visible = true;
+      target.push(npc.collider);
+    }
+    return target;
+  }
+
+  /**
+   * FIX-NPC1-POLISH: プレイヤーと可視状態の群衆NPC間の水平円柱衝突解決（ゼロアロケーション・二乗距離）。
+   */
+  public resolvePlayerCollision(
+    px: number,
+    py: number,
+    pz: number,
+    playerRadius: number,
+    out: CrowdNpcCollisionResult,
+  ): boolean {
+    if (this.isDisposed || !this.root.visible || this.activeNpcs.length === 0) {
+      out.x = px;
+      out.z = pz;
+      out.collided = false;
+      return false;
+    }
+    const visibleColliders = this.getVisibleColliders(this.visibleCollidersScratch);
+    if (visibleColliders.length === 0) {
+      out.x = px;
+      out.z = pz;
+      out.collided = false;
+      return false;
+    }
+    return resolvePlayerCrowdNpcCollision(
+      px,
+      py,
+      pz,
+      playerRadius,
+      visibleColliders,
+      out,
+    );
+  }
+
   private hideAllBlobShadows(): void {
     _blobDummy.position.set(0, -1000, 0);
     _blobDummy.rotation.set(0, 0, 0);
@@ -314,6 +395,7 @@ export class CrowdNpcManager {
       this.setActorCastShadow(actor, false);
     }
     this.activeNpcs.length = 0;
+    this.visibleCollidersScratch.length = 0;
     this.visibleCount = 0;
     this.realtimeShadowCount = 0;
     this.blobShadowCount = 0;
@@ -375,9 +457,13 @@ export class CrowdNpcManager {
       root,
       model: cloned.model,
       meshes: cloned.meshes,
+      bindHeight: cloned.bindHeight,
       standingMinY: cloned.standingMinY,
+      clipMinY: cloned.clipMinY,
       sittingHipsLocalY: cloned.sittingHipsLocalY,
       sittingTalkingHipsLocalY: cloned.sittingTalkingHipsLocalY,
+      sittingSoleMinY: cloned.sittingSoleMinY,
+      sittingTalkingSoleMinY: cloned.sittingTalkingSoleMinY,
       mixer,
       actions,
       currentAction: null,
@@ -516,35 +602,61 @@ export class CrowdNpcManager {
     npc.actor.currentAnimName = nextState;
   }
 
+  private resolveClipMinY(actor: PooledCrowdActor, state: CrowdBehaviorState): number {
+    const exact = actor.clipMinY[state];
+    if (exact !== undefined && Number.isFinite(exact)) return exact;
+    return actor.standingMinY;
+  }
+
   private applyGroundingTransform(
     npc: ActiveCrowdNpc,
     getGroundY: CrowdGroundHeightSampler,
+    dt = 0,
   ): void {
     const gy = getGroundY(npc.x, npc.z);
     npc.groundY = Number.isFinite(gy) ? gy : 0;
 
     if (npc.isSeated && npc.seatedBench) {
-      const hipsY =
-        npc.state === 'sitting_talking'
-          ? npc.actor.sittingTalkingHipsLocalY
-          : npc.actor.sittingHipsLocalY;
+      const isTalking = npc.state === 'sitting_talking';
+      const hipsY = isTalking
+        ? npc.actor.sittingTalkingHipsLocalY
+        : npc.actor.sittingHipsLocalY;
+      const soleMinY = isTalking
+        ? npc.actor.sittingTalkingSoleMinY
+        : npc.actor.sittingSoleMinY;
       npc.y = computeBenchSeatRootY(
         npc.groundY,
         npc.seatedBench.seatHeightAboveGround,
         hipsY,
         npc.params.heightScale,
         npc.seatedBench.deckOffsetY,
+        CROWD_SITTING_HIPS_ABOVE_SEAT_LOCAL_M,
+        soleMinY,
       );
     } else {
+      const targetMinY = this.resolveClipMinY(npc.actor, npc.state);
+      if (dt <= 0 || targetMinY < npc.activeMinY) {
+        // より低く沈むクリップへ遷移する瞬間は即時持ち上げて1フレームのめり込みも防ぐ
+        npc.activeMinY = targetMinY;
+      } else {
+        const settle = Math.min(1, dt * 10);
+        npc.activeMinY += (targetMinY - npc.activeMinY) * settle;
+      }
       npc.y = computeGroundedRootY(
         npc.groundY,
-        npc.actor.standingMinY,
+        npc.activeMinY,
         npc.params.heightScale,
+        CROWD_FOOT_GROUNDING_MARGIN_M,
       );
     }
 
     npc.actor.root.position.set(npc.x, npc.y, npc.z);
     npc.actor.root.rotation.set(0, npc.yaw, 0);
+    npc.collider.x = npc.x;
+    npc.collider.y = npc.groundY;
+    npc.collider.z = npc.z;
+    npc.collider.radius = npc.params.collisionRadius;
+    npc.collider.visible = npc.actor.root.visible;
   }
 
   private rebuildActiveAreaRoster(): void {
@@ -559,7 +671,11 @@ export class CrowdNpcManager {
       const actor = this.acquireActor(spec.modelId);
       if (!actor) continue;
 
-      const params = computeAgeBehaviorParams(spec.modelId, spec.seed01);
+      const params = computeAgeBehaviorParams(
+        spec.modelId,
+        spec.seed01,
+        actor.bindHeight,
+      );
       actor.model.scale.setScalar(params.heightScale);
       actor.model.position.set(0, 0, 0);
       actor.model.rotation.set(0, 0, 0);
@@ -581,6 +697,9 @@ export class CrowdNpcManager {
           const seatPose = computeBenchSeatPose(
             bench,
             spec.seatSlot ?? 'single',
+            0.14,
+            0.38,
+            params.heightScale,
           );
           spawnX = seatPose.x;
           spawnZ = seatPose.z;
@@ -611,6 +730,8 @@ export class CrowdNpcManager {
         }
       }
 
+      const initialClipMinY = this.resolveClipMinY(actor, initialState);
+
       const npc: ActiveCrowdNpc = {
         npcIndex: i,
         spec,
@@ -624,6 +745,7 @@ export class CrowdNpcManager {
         y: 0,
         z: spawnZ,
         groundY: 0,
+        activeMinY: initialClipMinY,
         yaw: spawnYaw,
         accumulatedDt: 0,
         seatedBench,
@@ -638,8 +760,15 @@ export class CrowdNpcManager {
           x: spawnX,
           z: spawnZ,
           yaw: spawnYaw,
-          halfW: 0.36,
-          halfD: 0.36,
+          halfW: params.collisionRadius,
+          halfD: params.collisionRadius,
+        },
+        collider: {
+          x: spawnX,
+          y: 0,
+          z: spawnZ,
+          radius: params.collisionRadius,
+          visible: true,
         },
       };
 
@@ -648,8 +777,8 @@ export class CrowdNpcManager {
 
       // 初期アクション再生＋ランダム位相設定直後に mixer.update(0.016) を実行してから表示
       this.applyActionStateImmediate(actor, initialState, params, randomPhase01);
-      this.applyGroundingTransform(npc, this.pendingGroundSampler);
       actor.root.visible = true;
+      this.applyGroundingTransform(npc, this.pendingGroundSampler, 0);
 
       this.activeNpcs.push(npc);
     }
@@ -783,9 +912,11 @@ export class CrowdNpcManager {
       npc.z = safe.z;
       const targetYaw = Math.atan2(npc.evadeDirX, npc.evadeDirZ);
       npc.yaw = moveAngleToward(npc.yaw, targetYaw, TURN_RATE_RAD_S * 1.4 * dt);
-      this.applyGroundingTransform(npc, ctx.getGroundY);
+      this.applyGroundingTransform(npc, ctx.getGroundY, dt);
       return;
     }
+
+    let pausedForPlayer = false;
 
     if (
       targetWp &&
@@ -802,42 +933,85 @@ export class CrowdNpcManager {
         arrivedAtWaypoint = true;
         npc.waypointIndex = (npc.waypointIndex + 1) % wpCount;
       } else {
-        const speedMul =
-          npc.state === 'running'
-            ? npc.params.runSpeedMs
-            : npc.state === 'start_walking'
-              ? npc.params.walkSpeedMs * 0.55
-              : npc.params.walkSpeedMs;
-        const step = Math.min(dist, speedMul * dt);
         const dirX = dx / dist;
         const dirZ = dz / dist;
-        const candX = npc.x + dirX * step;
-        const candZ = npc.z + dirZ * step;
-        const safe = pushPointOutsideGuardZones(
-          candX,
-          candZ,
-          this.currentGuardZones,
-          CROWD_TALKABLE_NPC_CLEARANCE_M,
+
+        // FIX-NPC1-POLISH: プレイヤーへのソフト回避（正面至近時は一時停止・近接時は減速して横避け）
+        const avoidPlayer = computePlayerSoftAvoidance(
+          npc.x,
+          npc.z,
+          dirX,
+          dirZ,
+          ctx.playerX,
+          ctx.playerZ,
+          _playerAvoidScratch,
         );
-        npc.x = safe.x;
-        npc.z = safe.z;
-        const targetYaw = Math.atan2(dirX, dirZ);
-        npc.yaw = moveAngleToward(npc.yaw, targetYaw, TURN_RATE_RAD_S * dt);
+
+        if (avoidPlayer.shouldPause) {
+          pausedForPlayer = true;
+          const lookPlayerYaw = Math.atan2(
+            ctx.playerX - npc.x,
+            ctx.playerZ - npc.z,
+          );
+          npc.yaw = moveAngleToward(
+            npc.yaw,
+            lookPlayerYaw,
+            TURN_RATE_RAD_S * 0.55 * dt,
+          );
+        } else {
+          const speedMul =
+            (npc.state === 'running'
+              ? npc.params.runSpeedMs
+              : npc.state === 'start_walking'
+                ? npc.params.walkSpeedMs * 0.55
+                : npc.params.walkSpeedMs) * avoidPlayer.speedScale;
+          const step = Math.min(dist, speedMul * dt);
+          const moveX = avoidPlayer.steerX;
+          const moveZ = avoidPlayer.steerZ;
+          const candX = npc.x + moveX * step;
+          const candZ = npc.z + moveZ * step;
+          const safe = pushPointOutsideGuardZones(
+            candX,
+            candZ,
+            this.currentGuardZones,
+            CROWD_TALKABLE_NPC_CLEARANCE_M,
+          );
+          npc.x = safe.x;
+          npc.z = safe.z;
+          const targetYaw = Math.atan2(moveX, moveZ);
+          npc.yaw = moveAngleToward(npc.yaw, targetYaw, TURN_RATE_RAD_S * dt);
+        }
       }
     } else if (npc.state === 'stop_walking' && targetWp) {
       const dx = targetWp.x - npc.x;
       const dz = targetWp.z - npc.z;
       const dist = Math.hypot(dx, dz);
       if (dist > 0.25) {
-        const creep = Math.min(dist, npc.params.walkSpeedMs * 0.22 * dt);
-        const safe = pushPointOutsideGuardZones(
-          npc.x + (dx / dist) * creep,
-          npc.z + (dz / dist) * creep,
-          this.currentGuardZones,
-          CROWD_TALKABLE_NPC_CLEARANCE_M,
+        const dirX = dx / dist;
+        const dirZ = dz / dist;
+        const avoidPlayer = computePlayerSoftAvoidance(
+          npc.x,
+          npc.z,
+          dirX,
+          dirZ,
+          ctx.playerX,
+          ctx.playerZ,
+          _playerAvoidScratch,
         );
-        npc.x = safe.x;
-        npc.z = safe.z;
+        if (!avoidPlayer.shouldPause) {
+          const creep = Math.min(
+            dist,
+            npc.params.walkSpeedMs * 0.22 * avoidPlayer.speedScale * dt,
+          );
+          const safe = pushPointOutsideGuardZones(
+            npc.x + avoidPlayer.steerX * creep,
+            npc.z + avoidPlayer.steerZ * creep,
+            this.currentGuardZones,
+            CROWD_TALKABLE_NPC_CLEARANCE_M,
+          );
+          npc.x = safe.x;
+          npc.z = safe.z;
+        }
       }
     } else if (
       (npc.state === 'idle' || npc.state === 'standing_idle') &&
@@ -858,7 +1032,7 @@ export class CrowdNpcManager {
       targetDurationSec: npc.targetDurationSec,
       hasThreat: false,
       arrivedAtWaypoint,
-      blockedByTrafficLight,
+      blockedByTrafficLight: blockedByTrafficLight || pausedForPlayer,
       wantsPause,
       wantsRun,
       prefersStandingIdle,
@@ -870,7 +1044,7 @@ export class CrowdNpcManager {
       this.transitionActorState(npc, nextState);
     }
 
-    this.applyGroundingTransform(npc, ctx.getGroundY);
+    this.applyGroundingTransform(npc, ctx.getGroundY, dt);
   }
 
   /**
@@ -904,7 +1078,7 @@ export class CrowdNpcManager {
       const dz = npc.z - ctx.playerZ;
       const distM = Math.hypot(dx, dz);
 
-      _cullSphere.center.set(npc.x, npc.groundY + 0.9, npc.z);
+      _cullSphere.center.set(npc.x, npc.groundY + 1.05, npc.z);
       _cullSphere.radius = CULL_SPHERE_RADIUS_M;
       const inFrustum = _frustum.intersectsSphere(_cullSphere);
 
@@ -919,6 +1093,7 @@ export class CrowdNpcManager {
 
       npc.accumulatedDt = lodStep.nextAccumulatedDt;
       npc.actor.root.visible = lodStep.isVisible;
+      npc.collider.visible = lodStep.isVisible;
 
       if (lodStep.isVisible) {
         visCount += 1;
@@ -970,7 +1145,10 @@ export class CrowdNpcManager {
         mode === 'blob' &&
         blobCount < CROWD_BLOB_SHADOW_POOL_SIZE
       ) {
-        const s = 0.88 * npc.params.heightScale;
+        const s = computeCrowdBlobShadowScale(
+          npc.params.heightScale,
+          npc.actor.modelId,
+        );
         _blobDummy.position.set(
           npc.x,
           npc.groundY + CROWD_BLOB_SHADOW_Y_OFFSET_M,

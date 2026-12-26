@@ -14,6 +14,7 @@ import {
 } from './vegetationSystem';
 import {
   ISLAND_DECK_RECT,
+  ISLAND_DECK_TOP_Y,
   ISLAND_INFO_CENTER_LAYOUT,
   ISLAND_INFO_CENTER_RECT,
   ISLAND_LANTERNS,
@@ -21,10 +22,12 @@ import {
   ISLAND_LIGHTHOUSE_POS,
   ISLAND_MAP_BOARD_POS,
   ISLAND_PIER_RECT,
+  ISLAND_PIER_SLOPE_SPEC,
   ISLAND_PIER_Y,
   ISLAND_SHORE_CLAMP_MARGIN_M,
   ISLAND_TREES,
   ISLAND_WATER_Y,
+  getIslandPierSlopeStartY,
   getIslandShoreRadiusAtAngle,
   sampleIslandGroundY,
 } from './islandAreaConfig';
@@ -332,28 +335,59 @@ export function buildIslandStructuresAndProps(
 
   // 甲板（X∈[-39.68, -28.32], Y∈[0.30, 0.55], Z∈[34.04, 55.96]：縁ビーム/端板と2〜6cmオフセット）
   addBoxPart(pierGroup, pW - 0.64, 0.25, pD - 0.08, pCx, ISLAND_PIER_Y - 0.125, pCz, woodMat, trackGeo);
-  // 陸上接続スロープ板（Z≤33.82 で桟橋北端キャップ Z=33.86 と非干渉、上面も -0.02m 逃がしてチラつきゼロ）
-  const slopeLen = 6.32;
-  const slopeStartY = sampleIslandGroundY(pCx, 27.5);
-  const slopePitch = Math.atan2(slopeStartY - (ISLAND_PIER_Y - 0.02), slopeLen);
+  // FIX-NPC1-POLISH: 陸上接続スロープ板（見た目上面を ISLAND_PIER_SLOPE_SPEC と 0mm 一致させ、Z=33.82 止めで北端キャップ Z=33.86 と4cm分離）
+  const slopeMinZ = ISLAND_PIER_SLOPE_SPEC.minZ;
+  const slopeMaxZ = ISLAND_PIER_SLOPE_SPEC.maxZ;
+  const slopeLen = slopeMaxZ - slopeMinZ;
+  const slopeW = ISLAND_PIER_SLOPE_SPEC.maxX - ISLAND_PIER_SLOPE_SPEC.minX;
+  const slopeStartY = getIslandPierSlopeStartY();
+  const slopeEndY = ISLAND_PIER_SLOPE_SPEC.endY;
+  const slopeThick = ISLAND_PIER_SLOPE_SPEC.thickness;
+  const slopeHalfH = slopeThick * 0.5;
+  const slopePitch = Math.atan2(slopeStartY - slopeEndY, slopeLen);
   addBoxPart(
     pierGroup,
-    pW - 0.84,
-    0.2,
+    slopeW,
+    slopeThick,
     slopeLen,
     pCx,
-    (slopeStartY + (ISLAND_PIER_Y - 0.02)) * 0.5 - 0.08,
-    30.66,
+    (slopeStartY + slopeEndY) * 0.5 - slopeHalfH * Math.cos(slopePitch),
+    (slopeMinZ + slopeMaxZ) * 0.5 - slopeHalfH * Math.sin(slopePitch),
     woodMat,
     trackGeo,
     slopePitch,
   );
+  // スロープ歩行面＋北端キャップ継ぎ目ブリッジを CollisionWorld へ登録（最大 -28.3cm の足元めり込みを根治）
+  collisionWorld.upsertWalkableSurface(
+    'island_pier_slope_walkable',
+    pCx,
+    (slopeMinZ + slopeMaxZ) * 0.5,
+    slopeW,
+    slopeLen,
+    0,
+    'localZ',
+    slopeStartY,
+    slopeEndY,
+    false,
+  );
+  collisionWorld.upsertWalkableSurface(
+    'island_pier_slope_seam_walkable',
+    pCx,
+    (slopeMaxZ + ISLAND_PIER_RECT.minZ) * 0.5,
+    slopeW,
+    ISLAND_PIER_RECT.minZ - slopeMaxZ + 0.08,
+    0,
+    'none',
+    ISLAND_PIER_Y,
+    ISLAND_PIER_Y,
+    false,
+  );
   // 桟橋左右縁ビーム（X: 外縁から2cm突出、Y∈[0.27, 0.58]、Z∈[33.98, 56.02] で甲板と完全非同一平面）
   addBoxPart(pierGroup, 0.36, 0.31, pD + 0.04, ISLAND_PIER_RECT.minX + 0.16, 0.425, pCz, darkWoodMat, trackGeo);
   addBoxPart(pierGroup, 0.36, 0.31, pD + 0.04, ISLAND_PIER_RECT.maxX - 0.16, 0.425, pCz, darkWoodMat, trackGeo);
-  // 桟橋南北端キャップ（X∈[-39.64, -28.36], Y∈[0.28, 0.56], Z=33.94 / 56.06）
-  addBoxPart(pierGroup, pW - 0.72, 0.28, 0.16, pCx, 0.42, ISLAND_PIER_RECT.minZ - 0.06, darkWoodMat, trackGeo);
-  addBoxPart(pierGroup, pW - 0.72, 0.28, 0.16, pCx, 0.42, ISLAND_PIER_RECT.maxZ + 0.06, darkWoodMat, trackGeo);
+  // 桟橋南北端キャップ（上面 Y=0.55m で甲板と面一、Z=33.94 / 56.06 で甲板と2cm分離してZファイティングゼロ）
+  addBoxPart(pierGroup, pW - 0.72, 0.27, 0.16, pCx, ISLAND_PIER_Y - 0.135, ISLAND_PIER_RECT.minZ - 0.06, darkWoodMat, trackGeo);
+  addBoxPart(pierGroup, pW - 0.72, 0.27, 0.16, pCx, ISLAND_PIER_Y - 0.135, ISLAND_PIER_RECT.maxZ + 0.06, darkWoodMat, trackGeo);
 
   // 海底杭（InstancedMesh 1 DC：上端 Y=+0.28m で甲板下面 Y=+0.30m より下に収め突き抜け・Zファイティング根絶）
   const pilingPositions: Array<{ x: number; z: number; h: number }> = [];
@@ -839,6 +873,19 @@ export function buildIslandStructuresAndProps(
   const dkCz = (ISLAND_DECK_RECT.minZ + ISLAND_DECK_RECT.maxZ) * 0.5;
   addBoxPart(group, dkW, 0.28, dkD, dkCx, lhBaseY - 0.08, dkCz, woodMat, trackGeo);
   addBoxPart(group, dkW + 0.44, 0.65, dkD + 0.44, dkCx, lhBaseY - 0.56, dkCz, stoneMat, trackGeo);
+  // FIX-NPC1-POLISH: 展望デッキ上面 Y = ISLAND_DECK_TOP_Y (8.26m) を CollisionWorld 歩行面へ登録（-6cm 足元めり込み根治）
+  collisionWorld.upsertWalkableSurface(
+    'island_observation_deck_walkable',
+    dkCx,
+    dkCz,
+    dkW,
+    dkD,
+    0,
+    'none',
+    ISLAND_DECK_TOP_Y,
+    ISLAND_DECK_TOP_Y,
+    false,
+  );
   // 展望デッキ西・東・南脇の手すり（南スロープ入口 X∈[-4.0, +4.0] と北灯台動線を開放）
   addBoxPart(group, 0.14, 0.96, dkD - 0.12, ISLAND_DECK_RECT.minX + 0.15, lhBaseY + 0.54, dkCz, darkWoodMat, trackGeo);
   addBoxPart(group, 0.14, 0.96, dkD - 0.12, ISLAND_DECK_RECT.maxX - 0.15, lhBaseY + 0.54, dkCz, darkWoodMat, trackGeo);
@@ -886,7 +933,7 @@ export function buildIslandStructuresAndProps(
     lhBaseY - 2.8,
     lhBaseY + 1.3,
   );
-  // 北側脇（デッキ上 Y=8.2 では灯台周りを自由に歩け、下からの擁壁侵入のみブロック）
+  // 北側脇（デッキ上 Y=8.26 では灯台周りを自由に歩け、下からの擁壁侵入のみブロック）
   collisionWorld.upsertCollider(
     'island_deck_wall_nw',
     -6.05,
@@ -928,7 +975,7 @@ export function buildIslandStructuresAndProps(
     lhBaseY + 2.3,
   );
 
-  // 南スロープの石段視覚ステップ（sampleIslandGroundY と完全一致・引っかかりゼロ）
+  // 南スロープの石段視覚ステップ（踏面上面を sampleIslandGroundY + 0.5cm へ揃え足めり込み・Zファイティング双方防止）
   const stairGeo = trackGeo(new THREE.BoxGeometry(5.6, 0.22, 0.85));
   const stairCount = 16;
   const stairInst = new THREE.InstancedMesh(stairGeo, stoneMat, stairCount);
@@ -938,7 +985,7 @@ export function buildIslandStructuresAndProps(
     const t = i / (stairCount - 1);
     const sz = -6.8 + t * (-26.8 - -6.8);
     const sy = sampleIslandGroundY(0, sz);
-    dummy.position.set(0, sy - 0.07, sz);
+    dummy.position.set(0, sy - 0.105, sz);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();

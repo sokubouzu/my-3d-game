@@ -78,8 +78,16 @@ export interface CrowdGuardZone {
 
 export interface CrowdAgeBehaviorParams {
   readonly category: CrowdAgeCategory;
-  /** 身長スケール（全カテゴリ 0.96〜1.04 倍） */
+  /** プレイヤー身長比ターゲットに基づくベーススケール（元GLB実測身長比） */
+  readonly baseHeightScale: number;
+  /** 個体差スケール（全カテゴリ ±4%: 0.96〜1.04 倍） */
+  readonly heightVariationScale: number;
+  /** 最終適用スケール（baseHeightScale × heightVariationScale） */
   readonly heightScale: number;
+  /** 最終ワールド身長目安 (m) */
+  readonly targetHeightMeters: number;
+  /** プレイヤーとの水平円柱当たり判定半径 (m) */
+  readonly collisionRadius: number;
   /** 歩行モーション timeScale（子供 1.15 / 大人 0.95〜1.05 / 高齢者 0.72〜0.80） */
   readonly walkTimeScale: number;
   /** 走行モーション timeScale */
@@ -92,6 +100,27 @@ export interface CrowdAgeBehaviorParams {
   readonly runChance: number;
   /** ベンチ休憩を好む度合い (0..1) */
   readonly benchRestPreference: number;
+}
+
+export interface CrowdNpcColliderSnapshot {
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  visible: boolean;
+}
+
+export interface CrowdNpcCollisionResult {
+  x: number;
+  z: number;
+  collided: boolean;
+}
+
+export interface CrowdPlayerSoftAvoidanceResult {
+  speedScale: number;
+  steerX: number;
+  steerZ: number;
+  shouldPause: boolean;
 }
 
 export interface CrowdLodStepResult {
@@ -241,6 +270,60 @@ export const CROWD_DEFAULT_BENCH_SEAT_HEIGHT_M = 0.45;
 /** anim_sitting / anim_sitting_talking の基準 Hips ローカル高さ (m) */
 export const CROWD_SITTING_HIPS_REF_Y = 0.473;
 export const CROWD_SITTING_TALKING_HIPS_REF_Y = 0.524;
+
+/** FIX-NPC1-POLISH: プレイヤー基準身長（playerModel.ts TARGET_PLAYER_HEIGHT_METERS = 1.70m と一致） */
+export const CROWD_PLAYER_REF_HEIGHT_M = 1.7;
+
+/** FIX-NPC1-POLISH: public/assets/npc/npc_*.glb の事前実測バインドポーズ全高 (m) */
+export const CROWD_MODEL_RAW_HEIGHTS_M: Readonly<Record<CrowdModelId, number>> = {
+  npc_man_01: 1.6783,
+  npc_salaryman_01: 1.7042,
+  npc_worker_01: 1.6469,
+  npc_woman_01: 1.48,
+  npc_woman_02: 1.5264,
+  npc_grandpa_01: 1.6224,
+  npc_grandma_01: 1.4709,
+  npc_boy_01: 1.3281,
+  npc_girl_01: 1.2602,
+};
+
+/**
+ * FIX-NPC1-POLISH: デフォルメ少年プレイヤー (H_player=1.70m) に対するリアル7頭身NPCの年代別ターゲット身長比率。
+ * - 成人男性: 1.25〜1.27倍 (2.125〜2.159m、個体差-4%下限でも >= 1.20倍)
+ * - 成人女性: 1.17〜1.18倍 (1.989〜2.006m)
+ * - 高齢者:   1.10〜1.13倍 (1.870〜1.921m)
+ * - 小学生:   0.97〜1.00倍 (1.649〜1.700m)
+ */
+export const CROWD_TARGET_HEIGHT_RATIO_BY_MODEL: Readonly<
+  Record<CrowdModelId, number>
+> = {
+  npc_salaryman_01: 1.27,
+  npc_man_01: 1.26,
+  npc_worker_01: 1.25,
+  npc_woman_02: 1.18,
+  npc_woman_01: 1.17,
+  npc_grandpa_01: 1.13,
+  npc_grandma_01: 1.1,
+  npc_boy_01: 1.0,
+  npc_girl_01: 0.97,
+};
+
+/** FIX-NPC1-POLISH: プレイヤーとの水平円柱当たり判定半径 (m) */
+export const CROWD_NPC_RADIUS_ADULT_M = 0.38;
+export const CROWD_NPC_RADIUS_CHILD_M = 0.32;
+/** プレイヤーとの高さ差許容 (m) */
+export const CROWD_NPC_COLLIDER_HEIGHT_M = 2.2;
+/** 歩行中NPCがプレイヤーへソフト回避を開始する距離 (m) */
+export const CROWD_PLAYER_AVOID_DETECT_DIST_M = 1.2;
+/** 正面近接時に一時減速・停止する距離 (m) */
+export const CROWD_PLAYER_AVOID_STOP_DIST_M = 0.9;
+
+/** FIX-NPC1-POLISH: 歩行・待機時の靴底安全接地マージン (m) */
+export const CROWD_FOOT_GROUNDING_MARGIN_M = 0.008;
+/** ベンチ着席時の座面上面〜Hips中心のローカルオフセット (m、臀部・大腿厚み分) */
+export const CROWD_SITTING_HIPS_ABOVE_SEAT_LOCAL_M = 0.12;
+/** ベンチ着席時の靴底床めり込み許容上限 (m) */
+export const CROWD_SITTING_MAX_FOOT_SINK_M = 0.015;
 
 // ============================================================================
 // 1. 距離別 LOD 帯域判定・フレーム分散更新・dt 蓄積クランプ
@@ -415,29 +498,96 @@ export function getAgeCategoryForModel(modelId: CrowdModelId): CrowdAgeCategory 
   return 'adult';
 }
 
+export function getCrowdNpcCollisionRadius(modelId: CrowdModelId): number {
+  return getAgeCategoryForModel(modelId) === 'child'
+    ? CROWD_NPC_RADIUS_CHILD_M
+    : CROWD_NPC_RADIUS_ADULT_M;
+}
+
+/**
+ * プレイヤー基準身長に対する年代・モデル別ターゲット身長 (m) を返す。
+ */
+export function computeCrowdTargetHeightMeters(
+  modelId: CrowdModelId,
+  playerHeightMeters: number = CROWD_PLAYER_REF_HEIGHT_M,
+): number {
+  const safePlayerH =
+    Number.isFinite(playerHeightMeters) && playerHeightMeters > 0.5
+      ? playerHeightMeters
+      : CROWD_PLAYER_REF_HEIGHT_M;
+  return safePlayerH * CROWD_TARGET_HEIGHT_RATIO_BY_MODEL[modelId];
+}
+
+/**
+ * 元 GLB のバインドポーズ実測身長（未指定時は事前実測テーブル）とターゲット身長から
+ * ベーススケール倍率を自動算出する。
+ */
+export function computeCrowdModelBaseScale(
+  modelId: CrowdModelId,
+  measuredBindHeightMeters?: number,
+  playerHeightMeters: number = CROWD_PLAYER_REF_HEIGHT_M,
+): number {
+  const targetH = computeCrowdTargetHeightMeters(modelId, playerHeightMeters);
+  const rawH =
+    measuredBindHeightMeters !== undefined &&
+    Number.isFinite(measuredBindHeightMeters) &&
+    measuredBindHeightMeters >= 0.7 &&
+    measuredBindHeightMeters <= 2.6
+      ? measuredBindHeightMeters
+      : CROWD_MODEL_RAW_HEIGHTS_M[modelId];
+  return targetH / rawH;
+}
+
+/**
+ * 最終スケールに応じた丸影（Blob Shadow）半径倍率を算出する。
+ */
+export function computeCrowdBlobShadowScale(
+  heightScale: number,
+  modelId: CrowdModelId,
+): number {
+  const base = getAgeCategoryForModel(modelId) === 'child' ? 0.72 : 0.8;
+  const safeScale =
+    Number.isFinite(heightScale) && heightScale > 0.3 ? heightScale : 1.0;
+  return base * safeScale;
+}
+
 function clamp01(v: number): number {
   if (!Number.isFinite(v)) return 0.5;
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
 /**
- * モデル ID と決定論シード（0..1）から年齢別行動パラメータを算出する。
- * - 子供: 身長スケール 0.96〜1.04、歩行 timeScale 1.15、小走り確率高め
- * - 大人: 身長スケール 0.96〜1.04、歩行 timeScale 0.95〜1.05
- * - 高齢者: 身長スケール 0.96〜1.04、歩行 timeScale 0.72〜0.80、ベンチ休憩・ゆっくり歩行中心
+ * モデル ID・決定論シード（0..1）・任意の実測バインド全高から年齢別行動パラメータを算出する。
+ * - 全カテゴリとも「年代別ターゲット身長ベーススケール × 個体差 ±4% (0.96〜1.04倍)」で最終スケールを算出。
+ * - 子供: 歩行 timeScale 1.15、小走り確率高め、当たり判定半径 0.32m
+ * - 大人: 歩行 timeScale 0.95〜1.05、当たり判定半径 0.38m
+ * - 高齢者: 歩行 timeScale 0.72〜0.80、ベンチ休憩・ゆっくり歩行中心、当たり判定半径 0.38m
  */
 export function computeAgeBehaviorParams(
   modelId: CrowdModelId,
   seed01: number,
+  measuredBindHeightMeters?: number,
 ): CrowdAgeBehaviorParams {
   const s = clamp01(seed01);
   const category = getAgeCategoryForModel(modelId);
-  const heightScale = 0.96 + s * 0.08;
+  const baseHeightScale = computeCrowdModelBaseScale(
+    modelId,
+    measuredBindHeightMeters,
+  );
+  const heightVariationScale = 0.96 + s * 0.08;
+  const heightScale = baseHeightScale * heightVariationScale;
+  const targetHeightMeters =
+    computeCrowdTargetHeightMeters(modelId) * heightVariationScale;
+  const collisionRadius = getCrowdNpcCollisionRadius(modelId);
 
   if (category === 'child') {
     return {
       category,
+      baseHeightScale,
+      heightVariationScale,
       heightScale,
+      targetHeightMeters,
+      collisionRadius,
       walkTimeScale: 1.15,
       runTimeScale: 1.12,
       walkSpeedMs: 1.32 + s * 0.12,
@@ -451,7 +601,11 @@ export function computeAgeBehaviorParams(
     const walkTimeScale = 0.72 + s * 0.08;
     return {
       category,
+      baseHeightScale,
+      heightVariationScale,
       heightScale,
+      targetHeightMeters,
+      collisionRadius,
       walkTimeScale,
       runTimeScale: 0.85,
       walkSpeedMs: 0.84 + s * 0.12,
@@ -464,7 +618,11 @@ export function computeAgeBehaviorParams(
   const walkTimeScale = 0.95 + s * 0.1;
   return {
     category,
+    baseHeightScale,
+    heightVariationScale,
     heightScale,
+    targetHeightMeters,
+    collisionRadius,
     walkTimeScale,
     runTimeScale: 1.0 + (s - 0.5) * 0.08,
     walkSpeedMs: 1.2 + s * 0.18,
@@ -560,20 +718,25 @@ export function lockHipsHorizontalInPlace(
 // ============================================================================
 
 /**
- * 実歩行面高さへモデルの Box3.min.y 基準で正確に接地するルート Y 座標を算出する。
+ * 実歩行面高さへモデルのアニメーション評価済み足裏 minY 基準で正確に接地するルート Y 座標を算出する。
+ * - `footMarginM` に正の微小安全マージン（例: CROWD_FOOT_GROUNDING_MARGIN_M = 0.008m）を与えると
+ *   靴底の床板めり込みを確実に防止できる。
  */
 export function computeGroundedRootY(
   groundSurfaceY: number,
   modelMinY: number,
   scaleY = 1.0,
+  footMarginM = 0.0,
 ): number {
-  return groundSurfaceY - modelMinY * scaleY;
+  return groundSurfaceY - modelMinY * scaleY + footMarginM;
 }
 
 /**
- * ベンチ座面高さへ着席モーションの Hips 高さを厳密一致させるルート Y 座標を算出する。
+ * ベンチ座面高さへ着席モーションの Hips 高さを自然に一致させ、かつ両足靴底が床へ深くめり込まない
+ * ルート Y 座標を算出する。
  * - `groundSurfaceY + deckOffsetY + seatHeightAboveGround` が座面天端のワールド Y。
- * - `sittingHipsLocalY * scaleY` が着席姿勢でのモデル原点から腰までの高さ。
+ * - `hipCushionOffset * scaleY` が座面天端から骨盤中心（Hips ボーン）までの臀部・大腿厚みオフセット。
+ * - `sittingSoleMinY` 指定時は靴底が床板より `CROWD_SITTING_MAX_FOOT_SINK_M` (1.5cm) 以上沈まないよう下限クランプする。
  */
 export function computeBenchSeatRootY(
   groundSurfaceY: number,
@@ -581,22 +744,40 @@ export function computeBenchSeatRootY(
   sittingHipsLocalY: number,
   scaleY = 1.0,
   deckOffsetY = 0.0,
-  hipCushionOffset = 0.02,
+  hipCushionOffset: number = CROWD_SITTING_HIPS_ABOVE_SEAT_LOCAL_M,
+  sittingSoleMinY?: number,
 ): number {
-  const seatTopWorldY = groundSurfaceY + deckOffsetY + seatHeightAboveGround;
-  return seatTopWorldY + hipCushionOffset - sittingHipsLocalY * scaleY;
+  const floorWorldY = groundSurfaceY + deckOffsetY;
+  const seatTopWorldY = floorWorldY + seatHeightAboveGround;
+  let rootY =
+    seatTopWorldY + hipCushionOffset * scaleY - sittingHipsLocalY * scaleY;
+  if (sittingSoleMinY !== undefined && Number.isFinite(sittingSoleMinY)) {
+    const floorGuardMinRootY =
+      floorWorldY - sittingSoleMinY * scaleY - CROWD_SITTING_MAX_FOOT_SINK_M;
+    if (rootY < floorGuardMinRootY) {
+      rootY = floorGuardMinRootY;
+    }
+  }
+  return rootY;
 }
 
 /**
- * ベンチ中心座標・向きとスロット（単独 / 左席 / 右席）から着席ワールド X/Z と向きを算出する。
- * - 隣り合うペア（left / right）では、会話時に自然に見えるようわずかに内側へ顔を向ける。
+ * ベンチ中心座標・向き・スロット（単独 / 左席 / 右席）および体格スケールから
+ * 着席ワールド X/Z と向きを算出する。
+ * - スケールが大きい大人ほど前後オフセット・ペア間隔を緩やかに広げて背もたれ食い込みや肩衝突を防止する。
  */
 export function computeBenchSeatPose(
   bench: CrowdBenchSpec,
   slot: CrowdSeatSlot,
   forwardOffset = 0.14,
   pairLateralOffset = 0.38,
+  heightScale = 1.0,
 ): CrowdBenchSeatPose {
+  const safeScale =
+    Number.isFinite(heightScale) && heightScale > 0.3 ? heightScale : 1.0;
+  const scaledForward = forwardOffset * (0.72 + 0.28 * safeScale);
+  const scaledLateral = pairLateralOffset * (0.78 + 0.22 * safeScale);
+
   const fwdX = Math.sin(bench.yaw);
   const fwdZ = Math.cos(bench.yaw);
   // ローカル右方向（yaw 基準）
@@ -606,18 +787,144 @@ export function computeBenchSeatPose(
   let lateral = 0;
   let yawDelta = 0;
   if (slot === 'left') {
-    lateral = -pairLateralOffset;
+    lateral = -scaledLateral;
     yawDelta = 0.2;
   } else if (slot === 'right') {
-    lateral = pairLateralOffset;
+    lateral = scaledLateral;
     yawDelta = -0.2;
   }
 
   return {
-    x: bench.x + fwdX * forwardOffset + rightX * lateral,
-    z: bench.z + fwdZ * forwardOffset + rightZ * lateral,
+    x: bench.x + fwdX * scaledForward + rightX * lateral,
+    z: bench.z + fwdZ * scaledForward + rightZ * lateral,
     yaw: normalizeAngleRad(bench.yaw + yawDelta),
   };
+}
+
+/**
+ * FIX-NPC1-POLISH: プレイヤーと可視状態の群衆NPC（歩行・待機・着席）間の水平円柱押し戻し解決。
+ * - 二乗距離判定・毎フレーム GC 確保ゼロ（`out` へインプレース書き込み）。
+ * - 水平 (XZ) のみ押し出すため、NPC 頭上引っかかりや垂直スタックが起きない。
+ * - 非可視（80m 超 culled 含む）または高さ差 > 2.2m の NPC とは衝突しない。
+ */
+export function resolvePlayerCrowdNpcCollision(
+  playerX: number,
+  playerY: number,
+  playerZ: number,
+  playerRadius: number,
+  colliders: readonly CrowdNpcColliderSnapshot[],
+  out: CrowdNpcCollisionResult,
+): boolean {
+  let curX = playerX;
+  let curZ = playerZ;
+  let collided = false;
+  const count = colliders.length;
+
+  for (let pass = 0; pass < 2; pass += 1) {
+    let moved = false;
+    for (let i = 0; i < count; i += 1) {
+      const c = colliders[i];
+      if (!c.visible) continue;
+      if (Math.abs(playerY - c.y) > CROWD_NPC_COLLIDER_HEIGHT_M) continue;
+
+      const minSep = playerRadius + c.radius;
+      const dx = curX - c.x;
+      const dz = curZ - c.z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq >= minSep * minSep) continue;
+
+      if (distSq > 1e-8) {
+        const dist = Math.sqrt(distSq);
+        const push = minSep - dist;
+        curX += (dx / dist) * push;
+        curZ += (dz / dist) * push;
+      } else {
+        curX += minSep;
+      }
+      collided = true;
+      moved = true;
+    }
+    if (!moved) break;
+  }
+
+  out.x = curX;
+  out.z = curZ;
+  out.collided = collided;
+  return collided;
+}
+
+/**
+ * FIX-NPC1-POLISH: 歩行中NPCが進行方向前方のプレイヤーを検知した際のソフト回避（減速・一時停止・横避け）。
+ * - 二乗距離チェック・ゼロアロケーション（`out` へ書き込み）。
+ * - 真正面で至近距離（<= 0.90m）にいる場合は一時停止して押し合い引っかかりを防止し、
+ *   1.20m 以内で進路上にいる場合は減速しつつ横方向へ緩やかに避ける。
+ */
+export function computePlayerSoftAvoidance(
+  npcX: number,
+  npcZ: number,
+  moveDirX: number,
+  moveDirZ: number,
+  playerX: number,
+  playerZ: number,
+  out: CrowdPlayerSoftAvoidanceResult,
+  detectRadius: number = CROWD_PLAYER_AVOID_DETECT_DIST_M,
+  stopRadius: number = CROWD_PLAYER_AVOID_STOP_DIST_M,
+): CrowdPlayerSoftAvoidanceResult {
+  const toPlayerX = playerX - npcX;
+  const toPlayerZ = playerZ - npcZ;
+  const distSq = toPlayerX * toPlayerX + toPlayerZ * toPlayerZ;
+
+  if (distSq >= detectRadius * detectRadius) {
+    out.speedScale = 1.0;
+    out.steerX = moveDirX;
+    out.steerZ = moveDirZ;
+    out.shouldPause = false;
+    return out;
+  }
+
+  const dist = Math.sqrt(Math.max(1e-8, distSq));
+  // プレイヤーが NPC の進行方向に対してどの程度前方にいるか（cos）
+  const forwardDot = (toPlayerX * moveDirX + toPlayerZ * moveDirZ) / dist;
+  if (forwardDot <= 0.15) {
+    // 背後・真横以降にいるプレイヤーには反応不要
+    out.speedScale = 1.0;
+    out.steerX = moveDirX;
+    out.steerZ = moveDirZ;
+    out.shouldPause = false;
+    return out;
+  }
+
+  // 進行方向に対する右ベクトル (rightX, rightZ)
+  const rightX = moveDirZ;
+  const rightZ = -moveDirX;
+  const lateralOffset = toPlayerX * rightX + toPlayerZ * rightZ;
+
+  // 真正面かつ至近距離なら一時停止して押し合いを防止
+  if (dist <= stopRadius && forwardDot >= 0.72 && Math.abs(lateralOffset) < 0.48) {
+    out.speedScale = 0.0;
+    out.steerX = moveDirX;
+    out.steerZ = moveDirZ;
+    out.shouldPause = true;
+    return out;
+  }
+
+  // プレイヤーと逆側の横方向へ緩やかに避ける（ど真ん中なら右へ避ける）
+  const evadeSideSign = lateralOffset >= 0 ? -1 : 1;
+  const proximity = clamp01(
+    (detectRadius - dist) / Math.max(0.1, detectRadius - stopRadius * 0.5),
+  );
+  const lateralWeight = 0.45 + proximity * 0.55;
+  const fwdWeight = Math.max(0.2, 1.0 - proximity * 0.55);
+
+  const rawX = moveDirX * fwdWeight + rightX * evadeSideSign * lateralWeight;
+  const rawZ = moveDirZ * fwdWeight + rightZ * evadeSideSign * lateralWeight;
+  const rawLen = Math.hypot(rawX, rawZ);
+
+  out.steerX = rawLen > 1e-5 ? rawX / rawLen : moveDirX;
+  out.steerZ = rawLen > 1e-5 ? rawZ / rawLen : moveDirZ;
+  out.speedScale = Math.max(0.28, 1.0 - proximity * 0.65);
+  out.shouldPause = false;
+  return out;
 }
 
 export function normalizeAngleRad(rad: number): number {
@@ -911,7 +1218,8 @@ export const CROWD_BENCHES_BY_AREA: Readonly<
   ],
   island: [
     { id: 'island_bench_pier_plaza', area: 'island', x: -11.6, z: 29.6, yaw: 0.15, seatHeightAboveGround: 0.45, deckOffsetY: 0, supportsPair: true },
-    { id: 'island_bench_lighthouse_deck', area: 'island', x: 4.4, z: -31.8, yaw: 0.0, seatHeightAboveGround: 0.45, deckOffsetY: 0.06, supportsPair: true },
+    // FIX-NPC1-POLISH: 展望デッキ歩行面コライダー (ISLAND_DECK_TOP_Y = 8.26m) が getGroundHeight から直接返るため deckOffsetY = 0
+    { id: 'island_bench_lighthouse_deck', area: 'island', x: 4.4, z: -31.8, yaw: 0.0, seatHeightAboveGround: 0.45, deckOffsetY: 0, supportsPair: true },
     { id: 'island_bench_forest_trail', area: 'island', x: -8.0, z: 15.2, yaw: 0.45, seatHeightAboveGround: 0.45, deckOffsetY: 0, supportsPair: true },
   ],
 };
