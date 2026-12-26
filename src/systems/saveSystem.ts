@@ -23,6 +23,11 @@ import {
   type KuroshioMysterySaveRecord,
   type KuroshioStage,
 } from '../gameplay/kuroshioMysteryLogic';
+import {
+  createDefaultBuddySave,
+  sanitizeBuddySave,
+  type BuddySaveRecord,
+} from '../engine/buddyLogic';
 
 export {
   createDefaultIslandTreasureSave,
@@ -39,6 +44,9 @@ export {
   type KuroshioFragmentId,
   type KuroshioMysterySaveRecord,
   type KuroshioStage,
+  createDefaultBuddySave,
+  sanitizeBuddySave,
+  type BuddySaveRecord,
 };
 
 export const GAME_SAVE_STORAGE_KEY = 'my3dgame.save.v1';
@@ -168,6 +176,8 @@ export interface GameSaveDataV1 {
   islandFishing?: IslandFishingSaveRecord;
   /** PHASE 6-ISLAND3a: 後方互換の『消えた黒潮号と、しおかぜじまの真実』歴史ミステリー進行記録 */
   kuroshioMystery?: KuroshioMysterySaveRecord;
+  /** PHASE 6-BUDDY1: 後方互換の近未来AI相棒ドローン「カッチョ」設定＆なかよし度記録 */
+  buddyKaccho?: BuddySaveRecord;
 }
 
 const VALID_TIME_MODES = new Set<string>(['morning', 'day', 'sunset', 'night']);
@@ -499,6 +509,7 @@ export function createDefaultSaveData(): GameSaveDataV1 {
     bank: createDefaultBankRecord(),
     inventory: createDefaultInventoryRecord(),
     playerOutfitId: 'default',
+    buddyKaccho: createDefaultBuddySave(),
   };
 }
 
@@ -730,6 +741,7 @@ export function sanitizeSaveData(
     obj.kuroshioMystery !== undefined
       ? sanitizeKuroshioMysterySave(obj.kuroshioMystery)
       : undefined;
+  const buddyKaccho = sanitizeBuddySave(obj.buddyKaccho);
 
   return {
     version: GAME_SAVE_VERSION,
@@ -753,6 +765,7 @@ export function sanitizeSaveData(
     ...(islandWatercraft !== undefined ? { islandWatercraft } : {}),
     ...(islandFishing !== undefined ? { islandFishing } : {}),
     ...(kuroshioMystery !== undefined ? { kuroshioMystery } : {}),
+    buddyKaccho,
   };
 }
 

@@ -5,6 +5,7 @@ import {
   type GameEngineHandle,
   type IslandPlayStatusSnapshot,
 } from './engine/scene';
+import { createInitialBuddyStatusSnapshot } from './engine/buddyLogic';
 import {
   COIN_PLACEMENTS,
   INITIAL_BANK_STATUS,
@@ -421,6 +422,7 @@ function createInitialStatus(): EngineStatus {
   trainTransit: INITIAL_TRAIN_TRANSIT_STATUS,
   baysideCruise: INITIAL_BAYSIDE_CRUISE_STATUS,
   islandPlay: INITIAL_ISLAND_PLAY_STATUS,
+  buddy: createInitialBuddyStatusSnapshot(),
   };
 }
 
@@ -999,6 +1001,15 @@ export function App() {
     setActiveSubModal('none');
     engineRef.current?.debugWarpToTarget(targetId);
   }, []);
+  const handleBuddyPet = useCallback(() => {
+    engineRef.current?.triggerBuddyPet();
+  }, []);
+  const handleBuddyTalk = useCallback(() => {
+    engineRef.current?.triggerBuddyTalk();
+  }, []);
+  const handleToggleBuddyEnabled = useCallback((enabled: boolean) => {
+    engineRef.current?.setBuddyEnabled(enabled);
+  }, []);
 
   const arrestCinematic = status.arrestCinematic;
   const isCinematicActive = arrestCinematic.active;
@@ -1338,6 +1349,94 @@ export function App() {
     trainTicketModalOpen,
   ]);
 
+  // PHASE 6-BUDDY1: 外付けキーボード対応（K キーで「なでる」、L キーで「はなす」）
+  useEffect(() => {
+    if (
+      !isPlayingScreen ||
+      !status.buddy.enabled ||
+      status.controlMode !== 'foot' ||
+      isCinematicActive ||
+      isTrainInTransit ||
+      isBaysideCruising ||
+      islandBinocularsActive ||
+      status.islandPlay.watercraft.riding ||
+      islandFishingActive ||
+      fullMapOpen ||
+      homeModalOpen ||
+      missionModalOpen ||
+      dialogueOpen ||
+      atmModalOpen ||
+      konbiniShopModalOpen ||
+      trainTicketModalOpen ||
+      cruiseTicketModalOpen ||
+      islandBookOpen ||
+      islandDiscoveryCardOpen ||
+      kuroshioNotebookOpen ||
+      kuroshioPuzzleOpen ||
+      kuroshioUnlockCinematicActive ||
+      kuroshioNewspaperOpen ||
+      kuroshioTvNewsOpen ||
+      kuroshioEventModalOpen ||
+      islandWatercraftMenuOpen ||
+      islandFishingModalOpen ||
+      activeSubModal !== 'none'
+    ) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      if (e.code !== 'KeyK' && e.code !== 'KeyL') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (e.code === 'KeyK') {
+        engineRef.current?.triggerBuddyPet();
+      } else {
+        engineRef.current?.triggerBuddyTalk();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [
+    isPlayingScreen,
+    status.buddy.enabled,
+    status.controlMode,
+    isCinematicActive,
+    isTrainInTransit,
+    isBaysideCruising,
+    islandBinocularsActive,
+    status.islandPlay.watercraft.riding,
+    islandFishingActive,
+    fullMapOpen,
+    homeModalOpen,
+    missionModalOpen,
+    dialogueOpen,
+    atmModalOpen,
+    konbiniShopModalOpen,
+    trainTicketModalOpen,
+    cruiseTicketModalOpen,
+    islandBookOpen,
+    islandDiscoveryCardOpen,
+    kuroshioNotebookOpen,
+    kuroshioPuzzleOpen,
+    kuroshioUnlockCinematicActive,
+    kuroshioNewspaperOpen,
+    kuroshioTvNewsOpen,
+    kuroshioEventModalOpen,
+    islandWatercraftMenuOpen,
+    islandFishingModalOpen,
+    activeSubModal,
+  ]);
+
   // 5-C2: 罰金リザルト表示中は PC の Space / Enter でも即座に街復帰できる
   useEffect(() => {
     if (!canSkipArrestResult) return;
@@ -1480,12 +1579,87 @@ export function App() {
           onOpenIslandFishingModal={handleOpenIslandFishingModal}
           onStartIslandFishing={handleStartIslandFishing}
           onInteractKuroshio={handleInteractKuroshio}
+          buddyEnabled={status.buddy.enabled}
+          onBuddyPet={handleBuddyPet}
+          onBuddyTalk={handleBuddyTalk}
           onHorn={handleHorn}
         />
       )}
       {showGameplayHud && (
-        <DebugHud status={status} onDebugWarp={handleDebugWarp} />
+        <DebugHud
+          status={status}
+          onDebugWarp={handleDebugWarp}
+          onToggleBuddyEnabled={handleToggleBuddyEnabled}
+        />
       )}
+      {/* PHASE 6-BUDDY1: 近未来AI相棒ドローン「カッチョ」吹き出しカプセル（上部中央安全レーン・pointer-events: none） */}
+      {showGameplayHud &&
+        !isTrainCabinView &&
+        !islandBinocularsActive &&
+        !homeModalOpen &&
+        !missionModalOpen &&
+        !dialogueOpen &&
+        !atmModalOpen &&
+        !konbiniShopModalOpen &&
+        !trainTicketModalOpen &&
+        !cruiseTicketModalOpen &&
+        !islandBookOpen &&
+        !islandDiscoveryCardOpen &&
+        !kuroshioNotebookOpen &&
+        !kuroshioPuzzleOpen &&
+        !kuroshioNewspaperOpen &&
+        !kuroshioTvNewsOpen &&
+        !kuroshioEventModalOpen &&
+        !islandWatercraftMenuOpen &&
+        !islandFishingModalOpen &&
+        !fullMapOpen &&
+        activeSubModal === 'none' &&
+        status.buddy.enabled &&
+        status.buddy.speechText !== null && (
+          <div
+            key={status.buddy.speechSeq}
+            className={`buddy-speech-bubble is-emotion-${status.buddy.speechEmotion}${
+              islandFishingActive ? ' is-fishing-lane' : ''
+            }`}
+            role="status"
+            aria-live="polite"
+          >
+            <span className="buddy-speech-avatar" aria-hidden="true">
+              <svg viewBox="0 0 36 36" width="28" height="28">
+                <circle cx="18" cy="19" r="12" fill="#f8fafc" stroke="#cbd5e1" strokeWidth="1.2" />
+                <path d="M8 15 C10 6, 26 6, 28 15 Z" fill="#ff6b1a" />
+                <line x1="12" y1="9" x2="10" y2="3" stroke="#f8fafc" strokeWidth="2.2" strokeLinecap="round" />
+                <circle cx="10" cy="3" r="2.2" fill="#ff8c2e" />
+                <line x1="24" y1="9" x2="26" y2="3" stroke="#f8fafc" strokeWidth="2.2" strokeLinecap="round" />
+                <circle cx="26" cy="3" r="2.2" fill="#ff8c2e" />
+                <rect x="9.5" y="14.5" width="17" height="9.5" rx="4.5" fill="#0b1322" />
+                <circle
+                  cx="14.5"
+                  cy="19"
+                  r="1.9"
+                  fill={status.buddy.speechEmotion === 'alert' ? '#ff542e' : '#3ef4ff'}
+                />
+                <circle
+                  cx="21.5"
+                  cy="19"
+                  r="1.9"
+                  fill={status.buddy.speechEmotion === 'alert' ? '#ff542e' : '#3ef4ff'}
+                />
+                <path
+                  d="M15.8 21.8 Q18 23.4 20.2 21.8"
+                  fill="none"
+                  stroke={status.buddy.speechEmotion === 'alert' ? '#ff542e' : '#3ef4ff'}
+                  strokeWidth="1.3"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </span>
+            <span className="buddy-speech-body">
+              <span className="buddy-speech-name">カッチョ</span>
+              <span className="buddy-speech-text">{status.buddy.speechText}</span>
+            </span>
+          </div>
+        )}
       {showNormalHud && (
         <>
       {/* PHASE 6-ISLAND1b / 6-ISLAND2b / 6-ISLAND3a: しおかぜじま専用 たからセンサー・図鑑・黒潮てちょう コンパクト HUD */}
@@ -3161,6 +3335,8 @@ export function App() {
       <PauseMenuModal
         open={isPausedScreen}
         subModalOpen={activeSubModal !== 'none'}
+        buddy={status.buddy}
+        onToggleBuddyEnabled={handleToggleBuddyEnabled}
         onResume={handleResumeFromPause}
         onOpenSettings={handleOpenSettings}
         onOpenGuide={handleOpenGuide}

@@ -88,6 +88,10 @@ export interface TouchControlsProps {
   onOpenIslandFishingModal: (tab: 'shop' | 'sell' | 'bbq' | 'dex') => void;
   onStartIslandFishing: () => void;
   onInteractKuroshio: () => void;
+  /** PHASE 6-BUDDY1: 近未来AI相棒ドローン「カッチョ」同行状態＆ふれあい操作 */
+  buddyEnabled: boolean;
+  onBuddyPet: () => void;
+  onBuddyTalk: () => void;
   onHorn: () => void;
 }
 
@@ -168,6 +172,9 @@ export function TouchControls({
   onOpenIslandFishingModal,
   onStartIslandFishing,
   onInteractKuroshio,
+  buddyEnabled,
+  onBuddyPet,
+  onBuddyTalk,
   onHorn,
 }: TouchControlsProps) {
   // タッチ対応端末フラグ（常に UI を保持し、マウス/キーボード入力で絶対に非表示にしない）
@@ -868,6 +875,72 @@ export function TouchControls({
             }}
           />
         </div>
+
+        {/* PHASE 6-BUDDY1: カッチョふれあいミニボタン（左下スティック右横の安全空き領域・運転/釣り/水上バイク/双眼鏡/モーダル中は自動非表示） */}
+        {buddyEnabled &&
+          isFootMode &&
+          !playground.isPlaying &&
+          !npcDialogue.active &&
+          !baysideCruise.isCruising &&
+          !baysideCruise.ticketModalOpen &&
+          !trainTransit.isInTransit &&
+          !trainTransit.ticketModalOpen &&
+          !islandPlay.binocularsActive &&
+          !islandPlay.bookOpen &&
+          islandPlay.discoveryCard === null &&
+          !islandPlay.watercraft.menuOpen &&
+          !isWatercraftRiding &&
+          !isFishingActive &&
+          islandPlay.fishing.modalTab === 'none' &&
+          !islandPlay.kuroshio.notebookOpen &&
+          islandPlay.kuroshio.eventModal === null &&
+          !islandPlay.kuroshio.puzzleOpen &&
+          !islandPlay.kuroshio.unlockCinematicActive &&
+          !islandPlay.kuroshio.newspaperOpen &&
+          !islandPlay.kuroshio.tvNewsOpen &&
+          !bank.modalOpen &&
+          !konbiniShop.modalOpen &&
+          !streetLife.isSittingOnBench &&
+          !homeGarage.isSittingOnHomeSeat &&
+          !homeGarage.isShowerActive && (
+            <div
+              className="buddy-action-cluster"
+              aria-label="カッチョ ふれあいボタン"
+            >
+              <button
+                type="button"
+                className="buddy-mini-btn is-pet"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  onBuddyPet();
+                }}
+                aria-label="カッチョを なでる (K)"
+                title="カッチョを なでる（K）"
+              >
+                <span className="buddy-mini-icon" aria-hidden="true">
+                  ✋
+                </span>
+                <span className="buddy-mini-label">なでる</span>
+              </button>
+              <button
+                type="button"
+                className="buddy-mini-btn is-talk"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  onBuddyTalk();
+                }}
+                aria-label="カッチョと はなす (L)"
+                title="カッチョと はなす（L）"
+              >
+                <span className="buddy-mini-icon" aria-hidden="true">
+                  💬
+                </span>
+                <span className="buddy-mini-label">はなす</span>
+              </button>
+            </div>
+          )}
 
         {/* 徒歩: 車両近接時の乗車ボタン */}
         {isFootMode && !playground.isPlaying && !npcDialogue.active && canEnterVehicle && (

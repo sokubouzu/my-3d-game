@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
+import type { BuddyStatusSnapshot } from '../engine/buddyLogic';
 
 export interface PauseMenuModalProps {
   open: boolean;
   subModalOpen: boolean;
+  buddy: BuddyStatusSnapshot;
+  onToggleBuddyEnabled: (enabled: boolean) => void;
   onResume: () => void;
   onOpenSettings: () => void;
   onOpenGuide: () => void;
@@ -30,11 +33,13 @@ const PAUSE_ITEMS: readonly {
 ];
 
 /**
- * PHASE 5-UI1: プレイ中のポーズメニューモーダル（左上 MENU ボタン / Esc キー対応）。
+ * PHASE 5-UI1 / PHASE 6-BUDDY1: プレイ中のポーズメニューモーダル（左上 MENU ボタン / Esc キー対応）。
  */
 export function PauseMenuModal({
   open,
   subModalOpen,
+  buddy,
+  onToggleBuddyEnabled,
   onResume,
   onOpenSettings,
   onOpenGuide,
@@ -112,6 +117,37 @@ export function PauseMenuModal({
           <div className="ui1-modal-kicker">PAUSED</div>
           <h2 className="ui1-modal-title">メニュー</h2>
         </div>
+
+        {/* PHASE 6-BUDDY1: あいぼう カッチョ 同行切替＆なかよし度ステータス */}
+        <section
+          className="buddy-menu-panel"
+          aria-label="あいぼう カッチョ 設定"
+        >
+          <div className="buddy-menu-top">
+            <div className="buddy-menu-identity">
+              <span className="buddy-menu-dot" aria-hidden="true" />
+              <div>
+                <div className="buddy-menu-name">あいぼう カッチョ</div>
+                <div className="buddy-menu-title">
+                  Lv.{buddy.bondLevel} {buddy.bondTitle}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={buddy.enabled}
+              className={`buddy-menu-toggle-btn${buddy.enabled ? ' is-on' : ''}`}
+              onClick={() => onToggleBuddyEnabled(!buddy.enabled)}
+            >
+              {buddy.enabled ? '同行 ON' : '同行 OFF'}
+            </button>
+          </div>
+          <div className="buddy-menu-stats">
+            <span>❤️ なかよし度: Lv.{buddy.bondLevel} ({buddy.bondPoints}pt)</span>
+            <span>✋ なでた回数: {buddy.petCount}かい</span>
+          </div>
+        </section>
 
         <nav className="ui1-pause-menu" aria-label="ポーズメニュー項目">
           {PAUSE_ITEMS.map((item, idx) => {

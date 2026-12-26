@@ -433,6 +433,11 @@ export class SoundManager {
     return this.masterVolume01;
   }
 
+  /** PHASE 6-BUDDY1: 既存アンロック済み AudioContext を相棒ボイス等へ安全共有する */
+  public getAudioContext(): AudioContext | null {
+    return this.ctx;
+  }
+
   /**
    * PHASE 5-UI1: タイトル画面／ポーズ画面／プレイ中の連続音・雨音こもりフィルタをクリーンに制御する。
    * タイトル復帰やポーズ突入時のエンジン音・サイレン・水道音・車内こもりフィルタの異常残留を防止する。
