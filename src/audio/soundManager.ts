@@ -438,10 +438,6 @@ export class SoundManager {
     return this.ctx;
   }
 
-  public isMuted(): boolean {
-    return this.muted;
-  }
-
   /**
    * PHASE 7-ZF1: 独立VR空間滞在中は街・海・雨・噴水・サイレンの全常設環境音を完全停止し、復帰時に自然復元する。
    */
