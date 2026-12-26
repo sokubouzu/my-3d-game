@@ -1,0 +1,942 @@
+import {
+  VR_ARENA_PLACEMENT,
+  VR_STAGE_CONFIG,
+  type GuardianMathChallenge,
+  type VrAccessMode,
+  type VrCityReturnSnapshot,
+  type VrDirectEntryCheckResult,
+  type VrResultSnapshot,
+  type VrScenePhase,
+  type VrStageId,
+  type ZeroFrontierSaveRecord,
+  type ZeroFrontierStatusSnapshot,
+} from './vrTypes.ts';
+import {
+  VrSafetyStateMachine,
+  canExecuteVrAction,
+  computePracticeScore,
+  createGuardianMathChallenge,
+  evaluateDirectVrUrlEntry,
+  getVrStageTitleJa,
+  verifyGuardianMathAnswer,
+} from './vrSafetyGuard.ts';
+
+/**
+ * PHASE 7-ZF1: ZERO FRONTIER ARENA VR セッション統合マネージャ。
+ * - 竹芝 VR 受付ロビー / 保護者確認ゲート / 独立 VR 試験室への入場・再戦・ポーズ・結果・安全退場を一元管理する。
+ * - VR 入場時の例外発生でも即座に VR 音を停止し、街スナップショットへ復元して黒画面・操作不能を防ぐ。
+ * - 復帰時に街の財布残高を上書きする処理は一切行わない（walletBalanceAtEntryRef は参照ログ専用）。
+ * - 外部音声ファイル不要・Web Audio API 手続き型アンビエントシンセ＆SF効果音を内蔵し、
+ *   退場・ポーズ・dispose 時に全 AudioNode を確実に stop/disconnect してリーク 0 を保証する。
+ */
+export interface VrSessionHostCallbacks {
+  readonly captureCitySnapshot: () => VrCityReturnSnapshot;
+  readonly enterVrWorldVisuals: (stageId: VrStageId) => void;
+  readonly restoreCityWorldVisuals: (snapshot: VrCityReturnSnapshot) => void;
+  readonly clearAllInputs: () => void;
+  readonly teleportPlayerInVr: (x: number, y: number, z: number, yaw: number) => void;
+  readonly onVrBuddyLinkChanged?: (linked: boolean, stageTitleJa: string) => void;
+  readonly onSaveDirty?: () => void;
+  readonly onStatusChanged?: () => void;
+  readonly getAudioContext?: () => AudioContext | null;
+  readonly isAudioMuted?: () => boolean;
+}
+
+interface ActiveAmbientSynthNodes {
+  readonly osc1: OscillatorNode;
+  readonly osc2: OscillatorNode;
+  readonly filter: BiquadFilterNode;
+  readonly gain: GainNode;
+}
+
+const TOAST_DEFAULT_DURATION_MS = 3800;
+
+/**
+ * VR 空間専用の軽量手続き型 Web Audio エンジン。
+ * - 2本のデチューン sine/triangle オシレータ + lowpass filter + 低音量 gain によるクリーン SF シンセパッド。
+ * - 開始時に必ず既存ノードを完全停止・切断し、10往復以上でも AudioNode が一切残留しない。
+ */
+class VrSynthAudioController {
+  private readonly callbacks: VrSessionHostCallbacks;
+  private ambientNodes: ActiveAmbientSynthNodes | null = null;
+
+  constructor(callbacks: VrSessionHostCallbacks) {
+    this.callbacks = callbacks;
+  }
+
+  private resolveAudioContext(): AudioContext | null {
+    if (this.callbacks.isAudioMuted?.()) {
+      return null;
+    }
+    const ctx = this.callbacks.getAudioContext?.() ?? null;
+    if (!ctx) {
+      return null;
+    }
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {
+        // iPadOS Safari 自動再生制限下ではユーザー操作後に復帰する
+      });
+    }
+    return ctx;
+  }
+
+  startAmbient(): void {
+    this.stopAmbient();
+    const ctx = this.resolveAudioContext();
+    if (!ctx) {
+      return;
+    }
+    try {
+      const now = ctx.currentTime;
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(110.0, now);
+
+      osc2.type = 'triangle';
+      osc2.frequency.setValueAtTime(165.4, now);
+
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(460.0, now);
+      filter.Q.setValueAtTime(0.85, now);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.032, now + 0.45);
+
+      osc1.connect(filter);
+      osc2.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc1.start(now);
+      osc2.start(now);
+
+      this.ambientNodes = { osc1, osc2, filter, gain };
+    } catch {
+      this.stopAmbient();
+    }
+  }
+
+  stopAmbient(): void {
+    const nodes = this.ambientNodes;
+    if (!nodes) {
+      return;
+    }
+    this.ambientNodes = null;
+    try {
+      nodes.gain.gain.cancelScheduledValues(0);
+      nodes.gain.gain.value = 0;
+    } catch {
+      // ignore audio param errors during teardown
+    }
+    try {
+      nodes.osc1.stop();
+    } catch {
+      // already stopped
+    }
+    try {
+      nodes.osc2.stop();
+    } catch {
+      // already stopped
+    }
+    try {
+      nodes.osc1.disconnect();
+    } catch {
+      // ignore
+    }
+    try {
+      nodes.osc2.disconnect();
+    } catch {
+      // ignore
+    }
+    try {
+      nodes.filter.disconnect();
+    } catch {
+      // ignore
+    }
+    try {
+      nodes.gain.disconnect();
+    } catch {
+      // ignore
+    }
+  }
+
+  private playOneShotTone(
+    ctx: AudioContext,
+    type: OscillatorType,
+    startFreq: number,
+    endFreq: number,
+    startTime: number,
+    durationSec: number,
+    peakGain: number,
+  ): void {
+    try {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(Math.max(40, startFreq), startTime);
+      if (endFreq !== startFreq) {
+        osc.frequency.exponentialRampToValueAtTime(
+          Math.max(40, endFreq),
+          startTime + durationSec,
+        );
+      }
+
+      const attackSec = Math.min(0.02, durationSec * 0.25);
+      gain.gain.setValueAtTime(0.0001, startTime);
+      gain.gain.linearRampToValueAtTime(peakGain, startTime + attackSec);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSec);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+        } catch {
+          // ignore
+        }
+        try {
+          gain.disconnect();
+        } catch {
+          // ignore
+        }
+      };
+
+      osc.start(startTime);
+      osc.stop(startTime + durationSec + 0.02);
+    } catch {
+      // Web Audio が利用不可な環境では安全にスキップ
+    }
+  }
+
+  playDiveStartSe(): void {
+    const ctx = this.resolveAudioContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.playOneShotTone(ctx, 'sine', 330, 660, t, 0.26, 0.065);
+    this.playOneShotTone(ctx, 'triangle', 495, 990, t + 0.04, 0.24, 0.04);
+  }
+
+  playTerminalClearSe(): void {
+    const ctx = this.resolveAudioContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.playOneShotTone(ctx, 'sine', 523.25, 523.25, t, 0.14, 0.06);
+    this.playOneShotTone(ctx, 'sine', 659.25, 659.25, t + 0.08, 0.15, 0.06);
+    this.playOneShotTone(ctx, 'triangle', 783.99, 783.99, t + 0.16, 0.16, 0.055);
+    this.playOneShotTone(ctx, 'sine', 1046.5, 1046.5, t + 0.24, 0.26, 0.07);
+  }
+
+  playReturnSe(): void {
+    const ctx = this.resolveAudioContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.playOneShotTone(ctx, 'sine', 620, 310, t, 0.22, 0.055);
+  }
+
+  playClickSe(): void {
+    const ctx = this.resolveAudioContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.playOneShotTone(ctx, 'sine', 860, 1120, t, 0.055, 0.035);
+  }
+
+  dispose(): void {
+    this.stopAmbient();
+  }
+}
+
+export class VrSessionManager {
+  private readonly callbacks: VrSessionHostCallbacks;
+  private readonly guard: VrSafetyStateMachine;
+  private readonly audio: VrSynthAudioController;
+
+  private disposed = false;
+  private vrVisualsActive = false;
+  private fallbackCitySnapshot: VrCityReturnSnapshot | null = null;
+
+  private stageElapsedMs = 0;
+  private isStagePaused = false;
+  private nearbyReception = false;
+  private nearbyReceptionDistM = Infinity;
+  private nearbyTerminal = false;
+  private nearbyTerminalDistM = Infinity;
+  private terminalActivated = false;
+
+  private lobbyModalOpen = false;
+  private guardianModalOpen = false;
+  private guardianModalTargetMode: VrAccessMode | null = null;
+  private guardianChallenge: GuardianMathChallenge | null = null;
+  private guardianSeedCounter = 1;
+
+  private resultSnapshot: VrResultSnapshot | null = null;
+  private blockedBannerMessage: string | null = null;
+  private toastMessage: string | null = null;
+  private toastExpiresAtMs = 0;
+
+  constructor(callbacks: VrSessionHostCallbacks, initialSave?: unknown) {
+    this.callbacks = callbacks;
+    this.guard = new VrSafetyStateMachine(initialSave);
+    this.audio = new VrSynthAudioController(callbacks);
+  }
+
+  private notifyStatusChanged(): void {
+    if (!this.disposed) {
+      this.callbacks.onStatusChanged?.();
+    }
+  }
+
+  private setToast(message: string, durationMs = TOAST_DEFAULT_DURATION_MS): void {
+    this.toastMessage = message;
+    this.toastExpiresAtMs = Date.now() + Math.max(800, durationMs);
+  }
+
+  private tickToastExpiry(): boolean {
+    if (this.toastMessage !== null && this.toastExpiresAtMs > 0 && Date.now() >= this.toastExpiresAtMs) {
+      this.toastMessage = null;
+      this.toastExpiresAtMs = 0;
+      return true;
+    }
+    return false;
+  }
+
+  private nextGuardianSeed(): number {
+    this.guardianSeedCounter += 1;
+    return this.guardianSeedCounter * 37 + (Date.now() % 997);
+  }
+
+  private resetStageRuntimeState(): void {
+    this.stageElapsedMs = 0;
+    this.isStagePaused = false;
+    this.nearbyTerminal = false;
+    this.nearbyTerminalDistM = Infinity;
+    this.terminalActivated = false;
+    this.resultSnapshot = null;
+  }
+
+  getStatusSnapshot(): ZeroFrontierStatusSnapshot {
+    const phase = this.guard.getPhase();
+    const activeStageId = this.guard.getActiveStageId();
+    return {
+      phase,
+      accessMode: this.guard.getAccessMode(),
+      guardianUnlocked: this.guard.isGuardianUnlocked(),
+      activeRunId: this.guard.getActiveRunId(),
+      activeStageId,
+      activeStageTitleJa: getVrStageTitleJa(activeStageId),
+      stageElapsedMs: this.stageElapsedMs,
+      isStagePaused: this.isStagePaused,
+      nearbyReception: this.nearbyReception,
+      nearbyReceptionDistM: this.nearbyReceptionDistM,
+      nearbyTerminal: this.nearbyTerminal,
+      nearbyTerminalDistM: this.nearbyTerminalDistM,
+      terminalActivated: this.terminalActivated,
+      lobbyModalOpen: this.lobbyModalOpen,
+      guardianModalOpen: this.guardianModalOpen,
+      guardianModalTargetMode: this.guardianModalTargetMode,
+      resultSnapshot: this.resultSnapshot,
+      blockedBannerMessage: this.blockedBannerMessage,
+      toastMessage: this.toastMessage,
+      save: this.guard.getSaveRecord(),
+    };
+  }
+
+  getPhase(): VrScenePhase {
+    return this.guard.getPhase();
+  }
+
+  isVrActive(): boolean {
+    const phase = this.guard.getPhase();
+    return (
+      phase === 'briefing' ||
+      phase === 'stage' ||
+      phase === 'result' ||
+      phase === 'returning'
+    );
+  }
+
+  isUiBlockingCity(): boolean {
+    return this.lobbyModalOpen || this.guardianModalOpen || this.isVrActive();
+  }
+
+  getSaveRecord(): ZeroFrontierSaveRecord {
+    return this.guard.getSaveRecord();
+  }
+
+  restoreSaveRecord(raw: unknown): void {
+    if (this.disposed) return;
+    this.guard.restoreFromSave(raw);
+    this.notifyStatusChanged();
+  }
+
+  checkDirectUrlGuard(search: string): VrDirectEntryCheckResult {
+    const check = evaluateDirectVrUrlEntry(search, this.guard.getAccessMode());
+    if (check.attemptedVrBypass && !check.allowed) {
+      this.blockedBannerMessage =
+        check.blockedReason ??
+        'URLからの VRステージ ちょくせつ しんにゅう は ブロックされました。たけしば の VRうけつけ から ダイブしてね！';
+      this.notifyStatusChanged();
+    }
+    return check;
+  }
+
+  updateNearbyReception(
+    inTakeshibaFoot: boolean,
+    px: number,
+    pz: number,
+  ): boolean {
+    if (this.disposed) return false;
+    let changed = this.tickToastExpiry();
+
+    let nextNear = false;
+    let nextDist = Infinity;
+
+    if (
+      inTakeshibaFoot &&
+      !this.isVrActive() &&
+      Number.isFinite(px) &&
+      Number.isFinite(pz)
+    ) {
+      const dx = px - VR_ARENA_PLACEMENT.reception.interactX;
+      const dz = pz - VR_ARENA_PLACEMENT.reception.interactZ;
+      const dist = Math.hypot(dx, dz);
+      nextNear = dist <= VR_ARENA_PLACEMENT.reception.interactRadiusM;
+      nextDist = dist;
+    }
+
+    const prevNear = this.nearbyReception;
+    const prevQuantized =
+      prevNear && Number.isFinite(this.nearbyReceptionDistM)
+        ? Math.round(this.nearbyReceptionDistM * 5)
+        : -1;
+    const nextQuantized =
+      nextNear && Number.isFinite(nextDist) ? Math.round(nextDist * 5) : -1;
+
+    this.nearbyReception = nextNear;
+    this.nearbyReceptionDistM = nextDist;
+
+    if (prevNear !== nextNear || (nextNear && prevQuantized !== nextQuantized)) {
+      changed = true;
+    }
+
+    if (changed) {
+      this.notifyStatusChanged();
+    }
+    return changed;
+  }
+
+  updateStageTick(
+    dt: number,
+    terminalNear: boolean,
+    terminalDistM: number,
+  ): boolean {
+    if (this.disposed) return false;
+    let changed = this.tickToastExpiry();
+
+    if (this.guard.getPhase() !== 'stage') {
+      if (this.nearbyTerminal || Number.isFinite(this.nearbyTerminalDistM)) {
+        this.nearbyTerminal = false;
+        this.nearbyTerminalDistM = Infinity;
+        changed = true;
+      }
+      if (changed) {
+        this.notifyStatusChanged();
+      }
+      return changed;
+    }
+
+    const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0;
+    if (!this.isStagePaused && safeDt > 0) {
+      const prevTenths = Math.floor(this.stageElapsedMs / 100);
+      this.stageElapsedMs += safeDt * 1000;
+      const nextTenths = Math.floor(this.stageElapsedMs / 100);
+      if (nextTenths !== prevTenths) {
+        changed = true;
+      }
+    }
+
+    const nextNear = Boolean(terminalNear) && !this.terminalActivated;
+    const safeDist =
+      Number.isFinite(terminalDistM) && terminalDistM >= 0
+        ? terminalDistM
+        : Infinity;
+    const prevNear = this.nearbyTerminal;
+    const prevQuantized =
+      prevNear && Number.isFinite(this.nearbyTerminalDistM)
+        ? Math.round(this.nearbyTerminalDistM * 5)
+        : -1;
+    const nextQuantized =
+      nextNear && Number.isFinite(safeDist) ? Math.round(safeDist * 5) : -1;
+
+    this.nearbyTerminal = nextNear;
+    this.nearbyTerminalDistM = safeDist;
+
+    if (prevNear !== nextNear || (nextNear && prevQuantized !== nextQuantized)) {
+      changed = true;
+    }
+
+    if (changed) {
+      this.notifyStatusChanged();
+    }
+    return changed;
+  }
+
+  openLobby(): boolean {
+    if (this.disposed || this.isVrActive()) {
+      return false;
+    }
+    if (this.guard.getPhase() !== 'lobby') {
+      const opened = this.guard.openLobby();
+      if (!opened) {
+        return false;
+      }
+    }
+    this.lobbyModalOpen = true;
+    this.guardianModalOpen = false;
+    this.guardianModalTargetMode = null;
+    this.guardianChallenge = null;
+    this.callbacks.clearAllInputs();
+    this.audio.playClickSe();
+    this.notifyStatusChanged();
+    return true;
+  }
+
+  closeLobby(): void {
+    if (this.disposed) return;
+    if (this.isVrActive()) {
+      this.lobbyModalOpen = false;
+      this.guardianModalOpen = false;
+      this.guardianModalTargetMode = null;
+      this.guardianChallenge = null;
+      this.notifyStatusChanged();
+      return;
+    }
+    this.guard.closeLobby();
+    this.lobbyModalOpen = false;
+    this.guardianModalOpen = false;
+    this.guardianModalTargetMode = null;
+    this.guardianChallenge = null;
+    this.callbacks.clearAllInputs();
+    this.audio.playClickSe();
+    this.notifyStatusChanged();
+  }
+
+  openGuardianModal(targetMode: VrAccessMode): void {
+    if (this.disposed) return;
+    this.guardianModalTargetMode = targetMode;
+    this.guardianModalOpen = true;
+    this.guardianChallenge = createGuardianMathChallenge(this.nextGuardianSeed());
+    this.callbacks.clearAllInputs();
+    this.audio.playClickSe();
+    this.notifyStatusChanged();
+  }
+
+  cancelGuardianModal(): void {
+    if (this.disposed) return;
+    // キャンセル時はアクセスモードおよび解放状態を一切変更しない（制限維持）
+    this.guardianModalOpen = false;
+    this.guardianModalTargetMode = null;
+    this.guardianChallenge = null;
+    this.audio.playClickSe();
+    this.notifyStatusChanged();
+  }
+
+  submitGuardianAnswer(answer: number): { passed: boolean; message: string } {
+    if (this.disposed || !this.guardianModalOpen || !this.guardianChallenge) {
+      return {
+        passed: false,
+        message: 'ほごしゃ かくにん が ひらかれて いません。',
+      };
+    }
+
+    const passed = verifyGuardianMathAnswer(this.guardianChallenge, answer);
+    if (!passed) {
+      this.audio.playClickSe();
+      return {
+        passed: false,
+        message: 'おしい！ ちがう こたえ だよ。もういちど けいさん してみてね。',
+      };
+    }
+
+    const targetMode: VrAccessMode = this.guardianModalTargetMode ?? 'action';
+    const modeRes = this.guard.requestModeChange(targetMode, true);
+    this.guardianModalOpen = false;
+    this.guardianModalTargetMode = null;
+    this.guardianChallenge = null;
+
+    if (modeRes.changed) {
+      this.callbacks.onSaveDirty?.();
+    }
+    this.audio.playTerminalClearSe();
+    this.setToast(
+      targetMode === 'action'
+        ? 'アクションモード を かいほう したよ！'
+        : 'VRモード を へんこう したよ！',
+    );
+    this.notifyStatusChanged();
+
+    return {
+      passed: true,
+      message:
+        targetMode === 'action'
+          ? 'ほごしゃ かくにん OK！ アクションモード が つかえるよ。'
+          : 'せってい を へんこう したよ！',
+    };
+  }
+
+  getCurrentGuardianChallenge(): GuardianMathChallenge | null {
+    return this.guardianChallenge;
+  }
+
+  setAccessMode(nextMode: VrAccessMode): boolean {
+    if (this.disposed) return false;
+
+    const currentMode = this.guard.getAccessMode();
+    if (nextMode === currentMode) {
+      this.guardianModalOpen = false;
+      this.guardianModalTargetMode = null;
+      this.guardianChallenge = null;
+      this.notifyStatusChanged();
+      return true;
+    }
+
+    const res = this.guard.requestModeChange(nextMode, false);
+    if (res.requiresGuardian) {
+      this.openGuardianModal(nextMode);
+      return false;
+    }
+
+    this.guardianModalOpen = false;
+    this.guardianModalTargetMode = null;
+    this.guardianChallenge = null;
+    if (res.changed) {
+      this.callbacks.onSaveDirty?.();
+    }
+    this.audio.playClickSe();
+    this.setToast(
+      nextMode === 'disabled'
+        ? 'VRモード を「VRむこう」に しました。'
+        : 'VRモード を「ファミリー」に しました。',
+    );
+    this.notifyStatusChanged();
+    return true;
+  }
+
+  startStage(stageId: VrStageId): boolean {
+    if (this.disposed || this.isVrActive()) {
+      return false;
+    }
+
+    const snapshot = this.callbacks.captureCitySnapshot();
+    const entry = this.guard.enterStage(stageId, snapshot);
+    if (!entry.ok) {
+      if (entry.reason === 'requires_action_mode') {
+        this.setToast(
+          'この にんむ は ほごしゃ かくにん で アクションモード にすると あそべるよ！',
+        );
+      } else if (entry.reason === 'mode_disabled') {
+        this.setToast(
+          'VRモード が「VRむこう」です。ほごしゃ せってい から きりかえてね。',
+        );
+      } else {
+        this.setToast('この VRステージ には ダイブ できません。');
+      }
+      this.notifyStatusChanged();
+      return false;
+    }
+
+    this.fallbackCitySnapshot = snapshot;
+    this.resetStageRuntimeState();
+    this.nearbyReception = false;
+    this.nearbyReceptionDistM = Infinity;
+    this.lobbyModalOpen = false;
+    this.guardianModalOpen = false;
+    this.guardianModalTargetMode = null;
+    this.guardianChallenge = null;
+    this.blockedBannerMessage = null;
+
+    try {
+      this.callbacks.clearAllInputs();
+      this.callbacks.enterVrWorldVisuals(stageId);
+      this.vrVisualsActive = true;
+
+      const spawn = VR_STAGE_CONFIG.spawnPose;
+      this.callbacks.teleportPlayerInVr(spawn.x, spawn.y, spawn.z, spawn.yaw);
+
+      this.audio.startAmbient();
+      this.audio.playDiveStartSe();
+
+      const titleJa = getVrStageTitleJa(stageId);
+      this.callbacks.onVrBuddyLinkChanged?.(true, titleJa);
+      this.callbacks.onSaveDirty?.();
+
+      this.setToast(`${titleJa} に ダイブ したよ！`);
+      this.notifyStatusChanged();
+      return true;
+    } catch (err) {
+      this.recoverFromStageEntryFailure(snapshot, err);
+      return false;
+    }
+  }
+
+  private recoverFromStageEntryFailure(
+    snapshot: VrCityReturnSnapshot,
+    err: unknown,
+  ): void {
+    console.warn(
+      '[ZeroFrontier] VR stage entry failed; restoring city state safely.',
+      err,
+    );
+    this.audio.stopAmbient();
+    this.vrVisualsActive = false;
+    this.resetStageRuntimeState();
+    this.lobbyModalOpen = false;
+    this.guardianModalOpen = false;
+    this.guardianModalTargetMode = null;
+    this.guardianChallenge = null;
+
+    this.guard.beginReturnToCity();
+    this.guard.completeReturnToCity();
+    this.fallbackCitySnapshot = null;
+
+    try {
+      // 街の見た目・座標のみ復元（財布残高は絶対に上書きしない）
+      this.callbacks.restoreCityWorldVisuals(snapshot);
+    } catch (restoreErr) {
+      console.warn(
+        '[ZeroFrontier] restoreCityWorldVisuals failed during recovery.',
+        restoreErr,
+      );
+    }
+    try {
+      this.callbacks.onVrBuddyLinkChanged?.(false, '');
+    } catch {
+      // ignore
+    }
+    try {
+      this.callbacks.clearAllInputs();
+    } catch {
+      // ignore
+    }
+
+    this.blockedBannerMessage =
+      'VRくうかん の じゅんび に しっぱい したため、あんぜん に まち へ もどりました。';
+    this.notifyStatusChanged();
+  }
+
+  activateStageTerminal(): boolean {
+    if (this.disposed || this.isStagePaused || this.terminalActivated) {
+      return false;
+    }
+
+    const activeRunId = this.guard.getActiveRunId();
+    const check = canExecuteVrAction({
+      phase: this.guard.getPhase(),
+      activeRunId,
+      eventRunId: activeRunId,
+      accessMode: this.guard.getAccessMode(),
+      stageId: this.guard.getActiveStageId(),
+      action: 'interact_terminal',
+      targetKind: 'vr_terminal',
+    });
+
+    if (!check.allowed) {
+      return false;
+    }
+
+    const score = computePracticeScore(this.stageElapsedMs);
+    const result = this.guard.completeStage('clear', this.stageElapsedMs, score);
+    if (!result) {
+      return false;
+    }
+
+    this.terminalActivated = true;
+    this.nearbyTerminal = false;
+    this.nearbyTerminalDistM = Infinity;
+    this.isStagePaused = false;
+    this.resultSnapshot = result;
+
+    this.audio.stopAmbient();
+    this.audio.playTerminalClearSe();
+    this.callbacks.clearAllInputs();
+    this.callbacks.onSaveDirty?.();
+    this.notifyStatusChanged();
+    return true;
+  }
+
+  toggleStagePause(): void {
+    if (this.disposed || this.guard.getPhase() !== 'stage') {
+      return;
+    }
+    this.setStagePaused(!this.isStagePaused);
+  }
+
+  setStagePaused(paused: boolean): void {
+    if (this.disposed || this.guard.getPhase() !== 'stage') {
+      return;
+    }
+    if (this.isStagePaused === paused) {
+      return;
+    }
+
+    this.isStagePaused = paused;
+    if (paused) {
+      this.audio.stopAmbient();
+      this.callbacks.clearAllInputs();
+    } else {
+      this.audio.startAmbient();
+    }
+    this.audio.playClickSe();
+    this.notifyStatusChanged();
+  }
+
+  restartActiveStage(): boolean {
+    if (this.disposed) {
+      return false;
+    }
+
+    const restarted = this.guard.restartStage();
+    if (!restarted.ok) {
+      return false;
+    }
+
+    this.resetStageRuntimeState();
+    this.lobbyModalOpen = false;
+    this.guardianModalOpen = false;
+    this.guardianModalTargetMode = null;
+    this.guardianChallenge = null;
+
+    this.callbacks.clearAllInputs();
+    const spawn = VR_STAGE_CONFIG.spawnPose;
+    this.callbacks.teleportPlayerInVr(spawn.x, spawn.y, spawn.z, spawn.yaw);
+
+    this.audio.startAmbient();
+    this.audio.playDiveStartSe();
+    this.callbacks.onSaveDirty?.();
+    this.setToast('スタートパッド から もういちど！');
+    this.notifyStatusChanged();
+    return true;
+  }
+
+  abortActiveStage(): void {
+    if (this.disposed || this.guard.getPhase() !== 'stage') {
+      return;
+    }
+
+    this.isStagePaused = false;
+    this.nearbyTerminal = false;
+    this.nearbyTerminalDistM = Infinity;
+    this.audio.stopAmbient();
+
+    const result = this.guard.completeStage('aborted', this.stageElapsedMs, 0);
+    this.resultSnapshot = result;
+
+    this.callbacks.clearAllInputs();
+    this.audio.playReturnSe();
+    this.notifyStatusChanged();
+  }
+
+  returnToLobbyFromResult(): void {
+    if (this.disposed) return;
+
+    const snapshot =
+      this.guard.getReturnSnapshot() ?? this.fallbackCitySnapshot;
+
+    this.audio.stopAmbient();
+    this.resetStageRuntimeState();
+    this.guardianModalOpen = false;
+    this.guardianModalTargetMode = null;
+    this.guardianChallenge = null;
+
+    const movedToLobby = this.guard.returnToLobbyFromResult();
+    if (!movedToLobby) {
+      this.guard.beginReturnToCity();
+      this.guard.completeReturnToCity();
+      this.guard.openLobby();
+    }
+
+    if (this.vrVisualsActive && snapshot) {
+      this.vrVisualsActive = false;
+      try {
+        // 街の状態のみ復元し、財布残高は絶対に上書きしない
+        this.callbacks.restoreCityWorldVisuals(snapshot);
+      } catch (err) {
+        console.warn(
+          '[ZeroFrontier] restoreCityWorldVisuals failed on returnToLobby.',
+          err,
+        );
+      }
+    }
+    this.fallbackCitySnapshot = null;
+
+    this.callbacks.onVrBuddyLinkChanged?.(false, '');
+    this.callbacks.clearAllInputs();
+    this.lobbyModalOpen = this.guard.getPhase() === 'lobby';
+    this.audio.playReturnSe();
+    this.notifyStatusChanged();
+  }
+
+  exitVrToCity(): void {
+    if (this.disposed) return;
+
+    this.audio.stopAmbient();
+    const snapshot =
+      this.guard.beginReturnToCity() ?? this.fallbackCitySnapshot;
+
+    this.resetStageRuntimeState();
+    this.lobbyModalOpen = false;
+    this.guardianModalOpen = false;
+    this.guardianModalTargetMode = null;
+    this.guardianChallenge = null;
+
+    const wasInVr = this.vrVisualsActive;
+    if (this.vrVisualsActive && snapshot) {
+      this.vrVisualsActive = false;
+      try {
+        // 街の状態のみ復元し、財布残高は絶対に上書きしない
+        this.callbacks.restoreCityWorldVisuals(snapshot);
+      } catch (err) {
+        console.warn(
+          '[ZeroFrontier] restoreCityWorldVisuals failed on exitVrToCity.',
+          err,
+        );
+      }
+    }
+    this.fallbackCitySnapshot = null;
+    this.guard.completeReturnToCity();
+
+    this.callbacks.onVrBuddyLinkChanged?.(false, '');
+    this.callbacks.clearAllInputs();
+    if (wasInVr) {
+      this.audio.playReturnSe();
+      this.setToast('たけしば の VRうけつけ に もどったよ！');
+    }
+    this.notifyStatusChanged();
+  }
+
+  dismissBanner(): void {
+    if (this.disposed) return;
+    if (this.blockedBannerMessage === null && this.toastMessage === null) {
+      return;
+    }
+    this.blockedBannerMessage = null;
+    this.toastMessage = null;
+    this.toastExpiresAtMs = 0;
+    this.notifyStatusChanged();
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.audio.dispose();
+    this.guard.dispose();
+    this.vrVisualsActive = false;
+    this.fallbackCitySnapshot = null;
+    this.resultSnapshot = null;
+    this.guardianChallenge = null;
+  }
+}

@@ -587,6 +587,9 @@ export function Minimap({
           } else if (b.kind === 'pier_shelter') {
             fill = '#0f766e';
             stroke = '#99f6e4';
+          } else if (b.kind === 'arena') {
+            fill = '#0891b2';
+            stroke = '#67e8f9';
           }
           ctx.fillStyle = fill;
           ctx.fillRect(bx, by, bw, bh);

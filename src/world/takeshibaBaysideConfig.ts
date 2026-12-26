@@ -23,7 +23,7 @@ export interface TakeshibaRect2D {
 
 export const TAKESHIBA_WORLD_BOUNDS: TakeshibaRect2D = {
   minX: -74.5,
-  maxX: 73.5,
+  maxX: 121.6,
   minZ: -64.0,
   maxZ: 89.5,
 };
@@ -83,7 +83,8 @@ export type TakeshibaFacilityKind =
   | 'market'
   | 'stall'
   | 'pier_shelter'
-  | 'monument';
+  | 'monument'
+  | 'arena';
 
 export interface TakeshibaBuildingRect {
   readonly id: string;
@@ -200,6 +201,16 @@ export const TAKESHIBA_BUILDING_COLLIDERS: readonly TakeshibaBuildingRect[] = [
     kind: 'pier_shelter',
     label: 'ふなつきば',
   },
+  {
+    id: 'bayside_zero_frontier_arena',
+    minX: 94.0,
+    maxX: 116.0,
+    minZ: 27.0,
+    maxZ: 57.0,
+    maxY: 15.5,
+    kind: 'arena',
+    label: 'VRアリーナ',
+  },
 ];
 
 /** 観覧車の中心座標・回転仕様 */
@@ -232,8 +243,8 @@ export const TAKESHIBA_RAILING_SEGMENTS: readonly TakeshibaRailingSegment[] = [
   { id: 'rail_pier_west', x0: -17.7, z0: -43.7, x1: -17.7, z1: -63.7, kind: 'pier_rail' },
   { id: 'rail_pier_east', x0: 3.7, z0: -43.7, x1: 3.7, z1: -63.7, kind: 'pier_rail' },
   { id: 'rail_pier_tip', x0: -17.7, z0: -63.7, x1: 3.7, z1: -63.7, kind: 'pier_rail' },
-  // 東岸ウォーターフロント転落防止柵
-  { id: 'rail_east_shore', x0: 73.7, z0: -43.7, x1: 73.7, z1: 59.0, kind: 'waterfront_rail' },
+  // 東岸ウォーターフロント転落防止柵（PHASE 7-ZF1: Z∈[45.2, 58.0] を ZERO FRONTIER ARENA 拡張デッキ口として開放）
+  { id: 'rail_east_shore', x0: 73.7, z0: -43.7, x1: 73.7, z1: 45.2, kind: 'waterfront_rail' },
   // 西側エリア外周プロムナード壁
   { id: 'wall_west_border', x0: -73.8, z0: -43.7, x1: -73.8, z1: 59.0, kind: 'perimeter_wall' },
   // 線路沿い安全フェンス（竹芝駅左右・線路侵入と転落を防止）
@@ -612,7 +623,11 @@ export type TakeshibaNpcDialogueRole =
   | 'tourist_stalls'
   | 'tourist_waterfront'
   | 'tourist_seated'
-  | 'tourist_plaza';
+  | 'tourist_plaza'
+  | 'vr_reception_staff'
+  | 'vr_spectator_hype'
+  | 'vr_spectator_dodge'
+  | 'vr_spectator_hologram';
 
 /** PHASE 6-BAYSIDE-LIFE1: 竹芝エリア着座可能シート（ベンチ15基＋テラス席イス26脚＝全41席） */
 export interface TakeshibaSeatSpec {
@@ -1022,10 +1037,56 @@ export const TAKESHIBA_TOURIST_ROUTES: readonly TakeshibaTouristRouteSpec[] = [
     lookAtZ: 41.0,
     waypoints: [{ x: 22.6, z: 36.8 }],
   },
+  // 15-17. PHASE 7-ZF1: ZERO FRONTIER ARENA 前デッキで見上げて盛り上がる見物客 3 名
+  {
+    id: 'takeshiba_npc_vr_fan_1',
+    speakerName: 'アリーナまえの おにいさん',
+    speakerSubtitle: 'VRアリーナ けんぶつきゃく',
+    dialogueRole: 'vr_spectator_hype',
+    behavior: 'gaze',
+    preferredModelId: 'ch01',
+    isChild: false,
+    targetHeightMeters: 1.74,
+    speed: 0,
+    pauseSec: 0,
+    lookAtX: 105.0,
+    lookAtZ: 42.0,
+    waypoints: [{ x: 86.4, z: 36.2 }],
+  },
+  {
+    id: 'takeshiba_npc_vr_fan_2',
+    speakerName: 'わくわく している こども',
+    speakerSubtitle: 'VRアリーナ けんぶつきゃく',
+    dialogueRole: 'vr_spectator_dodge',
+    behavior: 'gaze',
+    preferredModelId: 'talking_phone',
+    isChild: true,
+    targetHeightMeters: 1.54,
+    speed: 0,
+    pauseSec: 0,
+    lookAtX: 105.0,
+    lookAtZ: 42.0,
+    waypoints: [{ x: 85.8, z: 48.4 }],
+  },
+  {
+    id: 'takeshiba_npc_vr_fan_3',
+    speakerName: 'ホログラムを みる おねえさん',
+    speakerSubtitle: 'VRアリーナ けんぶつきゃく',
+    dialogueRole: 'vr_spectator_hologram',
+    behavior: 'gaze',
+    preferredModelId: 'ch29',
+    isChild: false,
+    targetHeightMeters: 1.65,
+    speed: 0,
+    pauseSec: 0,
+    lookAtX: 105.0,
+    lookAtZ: 42.0,
+    waypoints: [{ x: 80.6, z: 39.2 }],
+  },
 ];
 
 /**
- * PHASE 6-BAYSIDE-LIFE1: 竹芝ベイサイド全 5 店舗の店員・係員 NPC 配置定義（既存共有リアル人物モデル再利用）。
+ * PHASE 6-BAYSIDE-LIFE1: 竹芝ベイサイド全 5 店舗＋PHASE 7-ZF1 VRアリーナ受付スタッフ NPC 配置定義（既存共有リアル人物モデル再利用）。
  * - すべて Box3 実測身長正規化（1.65〜1.74m）＆ Idle 再生＆接近時の自然な接客向き直り＆会話対応。
  * - たけしばマーケット店員は東側オープンカウンター内へ整理（外での棒立ち解消）。
  */
@@ -1136,6 +1197,23 @@ export const TAKESHIBA_STAFF_SPECS: readonly TakeshibaStaffSpec[] = [
     enableDirectCollision: false,
     showFootAo: false,
   },
+  // 6. PHASE 7-ZF1: ZERO FRONTIER ARENA 専任受付スタッフ（エントランス大アーチ前カウンター内側・西向き -X）
+  {
+    id: 'takeshiba_staff_vr_reception',
+    roleLabel: 'ZERO FRONTIER ARENA 受付スタッフ',
+    speakerName: 'VRうけつけ スタッフ',
+    speakerSubtitle: 'ZERO FRONTIER ARENA',
+    dialogueRole: 'vr_reception_staff',
+    preferredModelId: 'claire',
+    x: 93.3,
+    z: 42.0,
+    floorOffsetY: 0.0,
+    defaultYaw: -Math.PI * 0.5,
+    targetHeightMeters: 1.66,
+    greetRangeMeters: 6.0,
+    enableDirectCollision: false,
+    showFootAo: true,
+  },
 ];
 
 /** 上空を旋回するカモメ 8 羽 */
@@ -1177,6 +1255,10 @@ export function sampleTakeshibaGroundY(x: number, z: number): number {
     z <= TAKESHIBA_PIER_RECT.maxZ
   ) {
     return TAKESHIBA_PIER_Y;
+  }
+  // PHASE 7-ZF1: ZERO FRONTIER ARENA 専用拡張ベイサイド・フューチャーデッキ（Y=0.076m 厳密一致）
+  if (x >= 73.8 && x <= 122.0 && z >= 22.0 && z <= 59.0) {
+    return TAKESHIBA_BOARDWALK_Y;
   }
   for (let i = 0; i < TAKESHIBA_BOARDWALK_RECTS.length; i += 1) {
     const r = TAKESHIBA_BOARDWALK_RECTS[i];

@@ -44,7 +44,7 @@ export function DebugHud({
 
       {expanded && (
         <div className="hud-details">
-          <div className="hud-title">my-3d-game (PHASE 6-BUDDY1)</div>
+          <div className="hud-title">my-3d-game (PHASE 7-ZF1)</div>
           <div className="hud-buddy-row">
             <span>
               🤖 カッチョ: {status.buddy.enabled ? '同行ON' : 'OFF'} | Lv.
@@ -69,7 +69,8 @@ export function DebugHud({
               <div className="hud-warp-grid">
                 {DEBUG_WARP_TARGETS.map((target) => {
                   const isCurrentArea =
-                    status.trainTransit.activeArea === target.area;
+                    status.trainTransit.activeArea === target.area &&
+                    target.id !== 'takeshiba_vr_arena';
                   return (
                     <button
                       key={target.id}

@@ -575,10 +575,101 @@ export const TAKESHIBA_DIALOGUES: readonly DialogueEntry[] = [
       },
     ],
   },
+
+  // =========================================================================
+  // 8. PHASE 7-ZF1: ZERO FRONTIER ARENA 受付スタッフ ＆ 見物客 NPC 会話
+  // =========================================================================
+  {
+    id: 'tk_vr_reception_1',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 96,
+    condition: { roles: ['vr_reception_staff'] },
+    pages: [
+      {
+        text: 'ようこそ ZERO FRONTIER ARENA へ！ いま まちじゅうで だい人気の VRアクション たいけんしせつ だよ！',
+      },
+      {
+        text: 'うけつけ ボタン（E/F）から「ちゅうしょう れんしゅうしつ」に 0円で にゅうじょう できるから、ぜひ あそんでみてね！',
+      },
+    ],
+  },
+  {
+    id: 'tk_vr_fan_hype_1',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 94,
+    condition: { roles: ['vr_spectator_hype'] },
+    pages: [
+      {
+        text: 'ゼロ フロンティア、いま まちじゅうで だいにんき なんだって！ この たてもの、テレビで みたより ずっと おおきいね！',
+      },
+      {
+        text: 'ちゅうおうえきの まえにも かっこいい こくちボード が でてたから、でんしゃで とんで きちゃったよ！',
+      },
+    ],
+  },
+  {
+    id: 'tk_vr_fan_hype_2',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 90,
+    condition: { roles: ['vr_spectator_hype'] },
+    pages: [
+      {
+        text: 'なかの しけんしつ は まっしろで シアンの ひかりが キラキラ してるらしいよ！ ぼくも れんしゅうしつ に はいってみようかな！',
+      },
+    ],
+  },
+  {
+    id: 'tk_vr_fan_dodge_1',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 94,
+    condition: { roles: ['vr_spectator_dodge'] },
+    pages: [
+      {
+        text: 'ジャスト かいひの『はんてん』が きまると さいこうだよ！ ともだち みんな その はなしで もりあがってるんだ！',
+      },
+      {
+        text: 'まずは ファミリーモード の れんしゅうしつ で あんぜんに たいけん できるんだって。すごいね！',
+      },
+    ],
+  },
+  {
+    id: 'tk_vr_fan_dodge_2',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 90,
+    condition: { roles: ['vr_spectator_dodge'] },
+    pages: [
+      {
+        text: 'いりぐちの よこの ガラスの なか、みてみて！ あおく ひかる VRダイブポッド が 4だいも ならんでるよ！',
+      },
+    ],
+  },
+  {
+    id: 'tk_vr_fan_holo_1',
+    npcKind: 'citizen',
+    category: 'area',
+    priority: 94,
+    condition: { roles: ['vr_spectator_hologram'] },
+    pages: [
+      {
+        text: 'おくじょうの ホログラム、とおくの まちや かんらんしゃ からも みえるくらい キラキラ してて すてきだね！',
+      },
+      {
+        text: 'ゆうがたや よるに なると シアンの ネオンが うみに うつって、まるで みらいとし みたいだよ！',
+      },
+    ],
+  },
 ];
 
 /** 竹芝エリア内での座標に応じたやさしい日本語エリアラベルを返す */
 export function resolveTakeshibaAreaLabel(x: number, z: number): string {
+  if (x >= 73.8 && z >= 22.0) {
+    return 'ZERO FRONTIER ARENA まえ';
+  }
   if (z < -43.5 && x >= -19.0 && x <= 5.0) {
     return 'たけしば ふなつきば';
   }

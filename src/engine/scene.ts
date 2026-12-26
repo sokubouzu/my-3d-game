@@ -323,6 +323,27 @@ import {
 } from '../gameplay/kuroshioWorldReactionLogic';
 import { createCityKuroshioNewsBoard } from '../world/kuroshioWorldDisplays';
 import {
+  VR_ARENA_PLACEMENT,
+  VR_STAGE_CONFIG,
+  createDefaultZeroFrontierSave,
+  createInitialZeroFrontierStatus,
+  type GuardianMathChallenge,
+  type VrAccessMode,
+  type VrCityReturnSnapshot,
+  type VrStageId,
+  type ZeroFrontierStatusSnapshot,
+} from '../vr/vrTypes';
+import {
+  createCityVrPromoBoard,
+  type CityVrPromoBoardHandle,
+} from '../vr/vrArenaFacility';
+import { disposeSharedVrPbrTextures } from '../vr/vrPbrTextures';
+import {
+  createVrStageEnvironment,
+  type VrStageEnvironmentHandle,
+} from '../vr/vrStageEnvironment';
+import { VrSessionManager } from '../vr/vrSessionManager';
+import {
   ArrestCinematicController,
   POLICE_CRUISER_GLB_URL,
   PoliceSystem,
@@ -467,6 +488,8 @@ export interface EngineStatus {
   islandPlay: IslandPlayStatusSnapshot;
   /** PHASE 6-BUDDY1: 近未来AI相棒ドローン「カッチョ」状態＆吹き出し */
   buddy: BuddyStatusSnapshot;
+  /** PHASE 7-ZF1: ZERO FRONTIER VRアリーナ＆独立VR試験室状態 */
+  zeroFrontier: ZeroFrontierStatusSnapshot;
 }
 
 export interface IslandDiscoveryCardSnapshot {
@@ -740,6 +763,22 @@ export interface GameEngineHandle {
   triggerBuddyTalk: () => void;
   setBuddyEnabled: (enabled: boolean) => void;
   setBuddyExternalDirective: (directive: BuddyExternalDirective | null) => void;
+  /** PHASE 7-ZF1: ZERO FRONTIER VRアリーナ受付・保護者確認・独立VR試験室制御 API */
+  openVrLobby: () => void;
+  closeVrLobby: () => void;
+  startVrStage: (stageId: VrStageId) => void;
+  setVrAccessMode: (mode: VrAccessMode) => void;
+  openVrGuardianModal: (targetMode: VrAccessMode) => void;
+  cancelVrGuardianModal: () => void;
+  submitVrGuardianAnswer: (answer: number) => { passed: boolean; message: string };
+  getVrGuardianChallenge: () => GuardianMathChallenge | null;
+  activateVrTerminal: () => void;
+  toggleVrStagePause: () => void;
+  restartVrStage: () => void;
+  abortVrStage: () => void;
+  returnVrToLobby: () => void;
+  exitVrToCity: () => void;
+  dismissVrBanner: () => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
   setTouchSprint: (active: boolean) => void;
@@ -869,12 +908,18 @@ export function startGameEngine(
     CITY_METRICS.worldHalfExtent,
     CITY_METRICS.worldBounds,
   );
-  // PHASE 6-TRAIN1a / 6-ISLAND1a: 竹芝・しおかぜじま遅延ロードコントローラ参照（アクティブエリアのみ衝突評価）
+  // PHASE 6-TRAIN1a / 6-ISLAND1a / PHASE 7-ZF1: 隔離ワールド・VR コントローラ参照（emitStatus より上で宣言し TDZ を完全防止）
   let takeshibaArea: TakeshibaAreaHandle | null = null;
   let islandArea: IslandAreaHandle | null = null;
+  let vrStageEnv: VrStageEnvironmentHandle | null = null;
+  let vrSessionManager: VrSessionManager | null = null;
+  let cityVrPromoBoard: CityVrPromoBoardHandle | null = null;
   let activeWorldArea: WorldAreaId = 'city';
   let fullMapOpen = false;
   const getActiveCollisionWorld = (): CollisionWorld => {
+    if (vrSessionManager?.isVrActive() && vrStageEnv) {
+      return vrStageEnv.collisionWorld;
+    }
     if (activeWorldArea === 'takeshiba' && takeshibaArea) {
       return takeshibaArea.collisionWorld;
     }
@@ -1939,6 +1984,9 @@ export function startGameEngine(
         : createInitialBuddyStatusSnapshot(
             homeGarageSystem.getInitialSavedBuddyKaccho(),
           ),
+      zeroFrontier: vrSessionManager
+        ? vrSessionManager.getStatusSnapshot()
+        : createInitialZeroFrontierStatus(),
     });
   };
   emitStatusSafe = emitStatus;
@@ -2404,6 +2452,7 @@ export function startGameEngine(
     BUDDY_KACCHO_ROOT_NAME,
     TAKESHIBA_ROOT_NAME,
     ISLAND_ROOT_NAME,
+    VR_STAGE_CONFIG.rootName,
   ]);
   const getCrowdGroundHeight = (x: number, z: number): number =>
     getActiveCollisionWorld().getGroundHeight(x, z);
@@ -2428,7 +2477,8 @@ export function startGameEngine(
       obj === playerHeadlightSpot.target ||
       (loadedPlayer !== null && obj === loadedPlayer.root) ||
       (takeshibaArea !== null && obj === takeshibaArea.root) ||
-      (islandArea !== null && obj === islandArea.root)
+      (islandArea !== null && obj === islandArea.root) ||
+      (vrStageEnv !== null && obj === vrStageEnv.root)
     ) {
       return true;
     }
@@ -3927,6 +3977,199 @@ export function startGameEngine(
       ? buddyManager.getSaveRecord()
       : { enabled: true, bondPoints: 0, bondLevel: 1, petCount: 0 },
   );
+
+  // PHASE 7-ZF1: 元の街・さくら中央駅前 ZERO FRONTIER サイバー告知ボード（歩道非干渉・コライダー登録済）
+  cityVrPromoBoard = createCityVrPromoBoard(scene, collisionWorld, maxAnisotropy);
+  cityVrPromoBoard.setNightFactor(timeOfDayController.getNightFactor());
+
+  // PHASE 7-ZF1: 独立VR空間（白×シアン クリーンSF試験室）＆完全分離セッション管理
+  vrStageEnv = createVrStageEnvironment(scene, renderer, maxAnisotropy);
+  const vrHiddenSceneSnapshot: Array<{ obj: THREE.Object3D; prevVisible: boolean }> = [];
+  let vrSavedBackground: THREE.Color | THREE.Texture | THREE.CubeTexture | null = null;
+  let vrSavedFog: THREE.Fog | THREE.FogExp2 | null = null;
+  let vrSavedEnvironment: THREE.Texture | null = null;
+  let vrSavedExposure = renderer.toneMappingExposure;
+  let vrVisualsIsolated = false;
+  const vrBgColor = new THREE.Color(VR_STAGE_CONFIG.backgroundColorHex);
+  const vrFogInstance = new THREE.FogExp2(
+    VR_STAGE_CONFIG.fogColorHex,
+    VR_STAGE_CONFIG.fogDensity,
+  );
+
+  const persistZeroFrontierSaveImmediate = (): void => {
+    if (!vrSessionManager) return;
+    homeGarageSystem.saveProgressionImmediate(
+      timeOfDayController?.getMode() ?? 'day',
+      weatherController?.getMode() ?? 'sunny',
+      coinSystem.getStatus().totalCollected,
+    );
+  };
+
+  const captureVrCitySnapshot = (): VrCityReturnSnapshot => {
+    if (playerController) {
+      playerController.getPosition(playerPos);
+    }
+    return {
+      area: activeWorldArea,
+      playerX: playerPos.x,
+      playerY: playerPos.y,
+      playerZ: playerPos.z,
+      playerYaw: playerController?.getYaw() ?? 0,
+      controlMode,
+      vehicleId: activeVehicle?.getId() ?? null,
+      timeOfDay: timeOfDayController?.getMode() ?? 'day',
+      weather: weatherController?.getMode() ?? 'sunny',
+      walletBalanceAtEntryRef: walletSystem.getStatus().balance,
+    };
+  };
+
+  const enterVrWorldVisuals = (): void => {
+    if (!vrStageEnv) {
+      throw new Error('VR stage environment is not initialized');
+    }
+    // 既存の会話・ベンチ・街UIを一掃
+    closeNpcDialogueInternal(false);
+    if (streetLifeSystem.isSittingOnBench()) {
+      standUpFromBench();
+    }
+    playerHeadlightSpot.intensity = 0;
+
+    if (!vrVisualsIsolated) {
+      vrHiddenSceneSnapshot.length = 0;
+      const children = scene.children;
+      for (let i = 0; i < children.length; i += 1) {
+        const child = children[i];
+        if (
+          child === vrStageEnv.root ||
+          (loadedPlayer !== null && child === loadedPlayer.root) ||
+          (buddyManager !== null && child === buddyManager.root)
+        ) {
+          continue;
+        }
+        vrHiddenSceneSnapshot.push({ obj: child, prevVisible: child.visible });
+        child.visible = false;
+      }
+      vrSavedBackground = scene.background;
+      vrSavedFog = scene.fog;
+      vrSavedEnvironment = scene.environment;
+      vrSavedExposure = renderer.toneMappingExposure;
+      vrVisualsIsolated = true;
+    }
+
+    vrStageEnv.resetStageRun();
+    vrStageEnv.setActive(true);
+    scene.background = vrBgColor;
+    scene.fog = vrFogInstance;
+    if (vrStageEnv.envMap) {
+      scene.environment = vrStageEnv.envMap;
+    }
+    rendererBundle.syncColorManagement(1.06);
+    soundManager.setVrAudioSuspended(true);
+    tpsCamera.setIndoorConstraint(false);
+    camera.fov = BINOCULAR_DEFAULT_TPS_FOV_DEG;
+    camera.updateProjectionMatrix();
+  };
+
+  const restoreCityWorldVisuals = (snapshot: VrCityReturnSnapshot): void => {
+    vrStageEnv?.setActive(false);
+
+    if (vrVisualsIsolated) {
+      for (let i = 0; i < vrHiddenSceneSnapshot.length; i += 1) {
+        const entry = vrHiddenSceneSnapshot[i];
+        entry.obj.visible = entry.prevVisible;
+      }
+      vrHiddenSceneSnapshot.length = 0;
+      scene.background = vrSavedBackground;
+      scene.fog = vrSavedFog;
+      scene.environment = vrSavedEnvironment;
+      rendererBundle.syncColorManagement(vrSavedExposure);
+      vrVisualsIsolated = false;
+    }
+
+    soundManager.setVrAudioSuspended(false);
+
+    // 受付前安全座標（竹芝エリアからのダイブ時は必ず受付前、それ以外は元座標）へ復元
+    // ※財布残高は絶対にスナップショットで上書きしない
+    const returnToReception = snapshot.area === 'takeshiba';
+    const rx = returnToReception
+      ? VR_ARENA_PLACEMENT.reception.returnSpawnX
+      : snapshot.playerX;
+    const ry = returnToReception
+      ? VR_ARENA_PLACEMENT.reception.returnSpawnY
+      : snapshot.playerY;
+    const rz = returnToReception
+      ? VR_ARENA_PLACEMENT.reception.returnSpawnZ
+      : snapshot.playerZ;
+    const ryaw = returnToReception
+      ? VR_ARENA_PLACEMENT.reception.returnSpawnYaw
+      : snapshot.playerYaw;
+
+    if (playerController) {
+      playerController.teleportTo(rx, ry, rz, ryaw);
+      playerController.setVisible(true);
+      playerController.getPosition(playerPos);
+      focusPos.copy(playerPos);
+      tpsCamera.snapToTarget(playerPos, ryaw, ry);
+    }
+
+    syncLightingAndTone();
+    inputManager.clearAllInputs();
+    lastFrameTime = performance.now();
+  };
+
+  vrSessionManager = new VrSessionManager(
+    {
+      captureCitySnapshot: captureVrCitySnapshot,
+      enterVrWorldVisuals: () => {
+        enterVrWorldVisuals();
+      },
+      restoreCityWorldVisuals,
+      clearAllInputs: () => {
+        inputManager.clearAllInputs();
+      },
+      teleportPlayerInVr: (x, y, z, yaw) => {
+        vrStageEnv?.resetStageRun();
+        if (playerController) {
+          playerController.teleportTo(x, y, z, yaw);
+          playerController.setVisible(true);
+          playerController.getPosition(playerPos);
+          focusPos.copy(playerPos);
+          tpsCamera.snapToTarget(playerPos, yaw, y);
+        } else {
+          playerPos.set(x, y, z);
+          focusPos.copy(playerPos);
+        }
+        buddyManager?.setVrLinkMode(true, { x, y, z, yaw });
+      },
+      onVrBuddyLinkChanged: (linked) => {
+        if (!linked) {
+          buddyManager?.setVrLinkMode(false);
+        }
+      },
+      onSaveDirty: persistZeroFrontierSaveImmediate,
+      onStatusChanged: () => {
+        emitStatusSafe?.();
+      },
+      getAudioContext: () => soundManager.getAudioContext(),
+      isAudioMuted: () => soundManager.isMuted(),
+    },
+    homeGarageSystem.getInitialSavedZeroFrontier(),
+  );
+  homeGarageSystem.setZeroFrontierProvider(() =>
+    vrSessionManager
+      ? vrSessionManager.getSaveRecord()
+      : createDefaultZeroFrontierSave(),
+  );
+
+  // PHASE 7-ZF1 (10-A2/B1): URLクエリからの直接VRステージ侵入試行を安全ガードで確実にブロック
+  if (typeof window !== 'undefined' && window.location.search) {
+    const directVrGuard = vrSessionManager.checkDirectUrlGuard(
+      window.location.search,
+    );
+    if (directVrGuard.attemptedVrBypass && !directVrGuard.allowed) {
+      pendingUrlWarpTarget = null;
+    }
+  }
   impactPedestrianManager = pedestrianManager;
   // PHASE 5-KONBINI2: 既存リアル NPC モデル（claire）を北通りコンビニ店内レジ店員として共有再利用
   pedestrianManager.onCitizenTemplateReady(
@@ -4125,6 +4368,14 @@ export function startGameEngine(
     const spec = findDebugWarpTargetSpec(targetId);
 
     // 進行中のトランジェント状態・モーダル・乗り物・着座・音声をすべて安全に解除
+    if (vrSessionManager) {
+      if (vrSessionManager.isVrActive()) {
+        vrSessionManager.exitVrToCity();
+      } else {
+        vrSessionManager.closeLobby();
+        vrSessionManager.cancelGuardianModal();
+      }
+    }
     resetIslandPlayTransient();
     baysideCruiseSystem.resetTransientState(false);
     soundManager.updateBayCruiseAudio(0, false);
@@ -4193,6 +4444,11 @@ export function startGameEngine(
       wy = TAKESHIBA_CRUISE_BOARDING_SPEC.disembarkY;
       wz = TAKESHIBA_CRUISE_BOARDING_SPEC.disembarkZ;
       wyaw = TAKESHIBA_CRUISE_BOARDING_SPEC.disembarkYaw;
+    } else if (spec.id === 'takeshiba_vr_arena') {
+      wx = VR_ARENA_PLACEMENT.debugWarpSpawn.x;
+      wy = VR_ARENA_PLACEMENT.debugWarpSpawn.y;
+      wz = VR_ARENA_PLACEMENT.debugWarpSpawn.z;
+      wyaw = VR_ARENA_PLACEMENT.debugWarpSpawn.yaw;
     } else if (spec.id === 'island_pier') {
       wx = ISLAND_ARRIVAL_SPAWN_POSE.x;
       wy = ISLAND_ARRIVAL_SPAWN_POSE.y;
@@ -5284,6 +5540,77 @@ export function startGameEngine(
       if (curStage !== prevStage) {
         modeOrPromptChanged = true;
       }
+    } else if (vrSessionManager?.isVrActive() && vrStageEnv) {
+      // PHASE 7-ZF1 (9-A1〜A3): 独立VRクリーンSF試験室専用ループ（街・竹芝・島・NPC・交通・天候・時計を完全隔離）
+      const vrStatusNow = vrSessionManager.getStatusSnapshot();
+      const vrCanControl =
+        vrStatusNow.phase === 'stage' &&
+        !vrStatusNow.isStagePaused &&
+        !vrStatusNow.guardianModalOpen &&
+        !vrStatusNow.lobbyModalOpen;
+
+      if (!vrCanControl) {
+        input.moveX = 0;
+        input.moveY = 0;
+        input.sprint = false;
+        input.jumpPressed = false;
+        input.interactPressed = false;
+        input.lookDeltaX = 0;
+        input.lookDeltaY = 0;
+        input.zoomDelta = 0;
+        soundManager.updateFootsteps(dt, false, 0, false);
+      } else {
+        tpsCamera.applyLookDelta(input.lookDeltaX, input.lookDeltaY);
+        tpsCamera.applyZoomDelta(input.zoomDelta);
+        if (playerController) {
+          playerController.setSpeedMultiplier(1.0);
+          playerController.update(dt, input, tpsCamera.getYaw());
+          playerController.getPosition(playerPos);
+        }
+        focusPos.copy(playerPos);
+        tpsCamera.update(dt, playerPos, 0);
+        if (playerController) {
+          const landingSpeed = playerController.consumeLandingSpeed();
+          if (landingSpeed > 0) {
+            soundManager.playLanding(landingSpeed);
+          }
+          const footSpeed = playerController.getHorizontalSpeed();
+          const isRunningNow = playerController.getLocomotionState() === 'run';
+          soundManager.updateFootsteps(
+            dt,
+            playerController.getIsGrounded(),
+            footSpeed,
+            isRunningNow,
+            false,
+            false,
+          );
+        }
+        const termCheck = vrStageEnv.isPlayerNearTerminal(
+          playerPos.x,
+          playerPos.z,
+        );
+        if (
+          vrSessionManager.updateStageTick(
+            dt,
+            termCheck.near,
+            termCheck.distM,
+          )
+        ) {
+          modeOrPromptChanged = true;
+        }
+        if (
+          input.interactPressed &&
+          termCheck.near &&
+          !vrStageEnv.isTerminalActivated()
+        ) {
+          if (vrSessionManager.activateStageTerminal()) {
+            vrStageEnv.triggerTerminalActivated();
+            modeOrPromptChanged = true;
+          }
+        }
+      }
+
+      vrStageEnv.update(dt, camera);
     } else {
     // PHASE 6-BAYSIDE-LIFE1 / FIX-ISLAND1a: 竹芝・島会話中に移動入力したら即座にスムーズ閉鎖（操作ロック完全防止）
     if (
@@ -5337,6 +5664,7 @@ export function startGameEngine(
       islandWatercraftSharkGameOver !== null ||
       islandWatercraftSim.sharkAttackPhase !== 'none' ||
       islandFishingModalTab !== 'none' ||
+      Boolean(vrSessionManager?.isUiBlockingCity()) ||
       fullMapOpen;
     if (isHomeUiBlocking) {
       input.moveX = 0;
@@ -5516,6 +5844,12 @@ export function startGameEngine(
         }
         if (!takeshibaInputConsumed && input.interactPressed && playerController) {
           if (
+            vrSessionManager &&
+            vrSessionManager.getStatusSnapshot().nearbyReception &&
+            vrSessionManager.openLobby()
+          ) {
+            modeOrPromptChanged = true;
+          } else if (
             baysideCruiseSystem.getNearbyKind() !== 'none' &&
             executeCruiseInteractAction()
           ) {
@@ -5615,6 +5949,29 @@ export function startGameEngine(
           !isHomeUiBlocking &&
           !streetLifeSystem.isSittingOnBench();
 
+        // PHASE 7-ZF1: ZERO FRONTIER ARENA 受付近接検知 ＆ カッチョ接近トーク（22m以内）
+        if (
+          vrSessionManager?.updateNearbyReception(
+            canTakeshibaFootInteract,
+            playerPos.x,
+            playerPos.z,
+          )
+        ) {
+          modeOrPromptChanged = true;
+        }
+        if (
+          buddyManager &&
+          !isHomeUiBlocking &&
+          Math.hypot(
+            playerPos.x - VR_ARENA_PLACEMENT.buddyReaction.centerX,
+            playerPos.z - VR_ARENA_PLACEMENT.buddyReaction.centerZ,
+          ) <= VR_ARENA_PLACEMENT.buddyReaction.radiusM
+        ) {
+          if (buddyManager.notifyVrArenaApproached()) {
+            modeOrPromptChanged = true;
+          }
+        }
+
         // 竹芝エリア全ベンチ・テラス席イス着座プロンプト更新
         const takeshibaSeatTick = streetLifeSystem.updateTakeshiba(
           dt,
@@ -5626,7 +5983,7 @@ export function startGameEngine(
           modeOrPromptChanged = true;
         }
 
-        // 竹芝エリア全 NPC（店員 5 名・観光客 14 名）近接会話検知
+        // 竹芝エリア全 NPC（店員 5 名・観光客 14 名・VRスタッフ/見物客）近接会話検知
         if (canTakeshibaFootInteract && takeshibaArea) {
           takeshibaArea.findNearestTalkableNpc(
             playerPos.x,
@@ -8569,8 +8926,10 @@ export function startGameEngine(
     } // end if (activeWorldArea === 'takeshiba') else
     } // end if (!isArrestCinematicActive)
 
-    // PHASE 6-NPC1: リアル頭身群衆NPC（元の街20体 / 竹芝18体 / しおかぜじま15体）の60FPS LOD・丸影・行動更新
-    if (crowdNpcManager) {
+    const isVrActiveNow = Boolean(vrSessionManager?.isVrActive());
+
+    // PHASE 6-NPC1: リアル頭身群衆NPC（元の街20体 / 竹芝18体 / しおかぜじま15体）の60FPS LOD・丸影・行動更新（VR滞在中は完全停止）
+    if (crowdNpcManager && !isVrActiveNow) {
       crowdVehicleThreatsScratch.length = 0;
       if (
         activeWorldArea === 'city' &&
@@ -8610,7 +8969,7 @@ export function startGameEngine(
       }
     }
 
-    // PHASE 6-BUDDY1: 近未来AI相棒ドローン「カッチョ」全エリア・全モード毎フレーム更新
+    // PHASE 6-BUDDY1 / PHASE 7-ZF1: 近未来AI相棒ドローン「カッチョ」全エリア・VR空間同行更新
     if (buddyManager) {
       const buddyCamExclusive =
         isTitleMode ||
@@ -8622,19 +8981,20 @@ export function startGameEngine(
         kuroshioTvNewsOpen ||
         kuroshioNewspaperOpen;
       const buddyWatercraftActive =
-        activeWorldArea === 'island' && islandWatercraftSim.active;
+        !isVrActiveNow && activeWorldArea === 'island' && islandWatercraftSim.active;
       const buddyFishingActive =
-        activeWorldArea === 'island' && islandFishingSim.active;
+        !isVrActiveNow && activeWorldArea === 'island' && islandFishingSim.active;
       const buddyMode: BuddyActivityMode = buddyCamExclusive
         ? 'camera_exclusive'
         : buddyWatercraftActive
           ? 'watercraft'
           : buddyFishingActive
             ? 'fishing'
-            : controlMode === 'vehicle' && activeVehicle !== null
+            : !isVrActiveNow && controlMode === 'vehicle' && activeVehicle !== null
               ? 'vehicle'
-              : streetLifeSystem.isSittingOnBench() ||
-                  homeGarageSystem.isSittingOnHomeSeat()
+              : !isVrActiveNow &&
+                  (streetLifeSystem.isSittingOnBench() ||
+                    homeGarageSystem.isSittingOnHomeSeat())
                 ? 'bench'
                 : 'foot';
       let bpX = focusPos.x;
@@ -8648,7 +9008,7 @@ export function startGameEngine(
         bpZ = islandWatercraftSim.z;
         bpYaw = islandWatercraftSim.yaw;
         bpSpeed = Math.abs(islandWatercraftSim.forwardSpeed);
-      } else if (controlMode === 'vehicle' && activeVehicle) {
+      } else if (!isVrActiveNow && controlMode === 'vehicle' && activeVehicle) {
         activeVehicle.getPosition(tempVehiclePos);
         bpX = tempVehiclePos.x;
         bpY = tempVehiclePos.y;
@@ -8661,9 +9021,11 @@ export function startGameEngine(
         bpY = playerPos.y;
         bpZ = playerPos.z;
       }
-      const buddyGroundY = buddyWatercraftActive
-        ? ISLAND_WATER_Y
-        : getCrowdGroundHeight(bpX, bpZ);
+      const buddyGroundY = isVrActiveNow
+        ? 0
+        : buddyWatercraftActive
+          ? ISLAND_WATER_Y
+          : getCrowdGroundHeight(bpX, bpZ);
       const buddyFishingYaw = buddyFishingActive
         ? findFishingSpotDef(islandFishingSim.spotId).facingYaw +
           islandFishingSim.aimYawOffset * 0.55
@@ -8675,26 +9037,40 @@ export function startGameEngine(
           mode: buddyMode,
           area: activeWorldArea,
           timeOfDay: timeOfDayController?.getMode() ?? 'day',
-          weather: weatherController?.getMode() ?? 'sunny',
+          weather: isVrActiveNow ? 'sunny' : (weatherController?.getMode() ?? 'sunny'),
           playerX: bpX,
           playerY: bpY,
           playerZ: bpZ,
           playerYaw: bpYaw,
           playerSpeedMs: bpSpeed,
           groundY: buddyGroundY,
-          waterY: activeWorldArea === 'island' ? ISLAND_WATER_Y : undefined,
+          waterY:
+            !isVrActiveNow && activeWorldArea === 'island'
+              ? ISLAND_WATER_Y
+              : undefined,
           isInsideHome:
-            activeWorldArea === 'city' && homeUpdateScratch.isInsideHome,
+            !isVrActiveNow &&
+            activeWorldArea === 'city' &&
+            homeUpdateScratch.isInsideHome,
           sharkWarningLevel: buddyWatercraftActive
             ? islandWatercraftSim.sharkWarningLevel
             : 0,
           treasureSensorBand:
-            activeWorldArea === 'island' ? islandTreasureSensorBand : 'idle',
+            !isVrActiveNow && activeWorldArea === 'island'
+              ? islandTreasureSensorBand
+              : 'idle',
           kuroshioStage: kuroshioMysterySave.stage,
           fishingAimYaw: buddyFishingYaw,
-          getGroundY: getCrowdGroundHeight,
+          getGroundY: isVrActiveNow ? () => 0 : getCrowdGroundHeight,
         })
       ) {
+        modeOrPromptChanged = true;
+      }
+    }
+
+    if (!isVrActiveNow) {
+    if (activeWorldArea !== 'takeshiba') {
+      if (vrSessionManager?.updateNearbyReception(false, 0, 0)) {
         modeOrPromptChanged = true;
       }
     }
@@ -8703,6 +9079,7 @@ export function startGameEngine(
     const fountainRainAmount = weatherController?.getRainAmount() ?? 0;
     if (activeWorldArea === 'city') {
       cityKuroshioNewsBoard.update(dt, true);
+      cityVrPromoBoard?.update(dt, true);
       const cityBoardNear =
         controlMode === 'foot' && !isArrestCinematicActive
           ? findNearbyWorldKuroshioBoard(
@@ -8802,6 +9179,7 @@ export function startGameEngine(
         japaneseLandmarks.setNightFactor(nightFactor);
         playerHome.setNightFactor(nightFactor);
         cityKuroshioNewsBoard.setNightFactor(nightFactor);
+        cityVrPromoBoard?.setNightFactor(nightFactor);
         cityTrainStation.setNightFactor(nightFactor);
         timeOfDayController.getFogColor(fujiFogScratch);
         japaneseLandmarks.updateAtmosphere(
@@ -8881,6 +9259,7 @@ export function startGameEngine(
 
       timeOfDayController.getSunOffset(sunOffsetScratch);
     }
+    } // end if (!isVrActiveNow)
 
     if (trainTransitSystem.isCabinViewActive() && trainCabinView.isActive()) {
       trainCabinView.update(
@@ -9044,6 +9423,14 @@ export function startGameEngine(
       islandWatercraftSave = createDefaultIslandWatercraftSave();
       kuroshioMysterySave = createDefaultKuroshioMysterySave();
       buddyManager?.resetSaveData();
+      if (vrSessionManager) {
+        if (vrSessionManager.isVrActive()) {
+          vrSessionManager.exitVrToCity();
+        }
+        vrSessionManager.closeLobby();
+        vrSessionManager.cancelGuardianModal();
+        vrSessionManager.restoreSaveRecord(createDefaultZeroFrontierSave());
+      }
       islandTreasureSensorEnabled = true;
       islandTreasureSensorBand = 'idle';
       islandTreasureSensorDist = null;
@@ -10950,6 +11337,96 @@ export function startGameEngine(
       buddyManager.setExternalDirective(directive);
       emitStatus();
     },
+    openVrLobby: () => {
+      if (isDisposed || !vrSessionManager) return;
+      soundManager.unlock(false);
+      vrSessionManager.openLobby();
+      emitStatus();
+    },
+    closeVrLobby: () => {
+      if (isDisposed || !vrSessionManager) return;
+      vrSessionManager.closeLobby();
+      emitStatus();
+    },
+    startVrStage: (stageId: VrStageId) => {
+      if (isDisposed || !vrSessionManager) return;
+      soundManager.unlock(false);
+      vrSessionManager.startStage(stageId);
+      emitStatus();
+    },
+    setVrAccessMode: (mode: VrAccessMode) => {
+      if (isDisposed || !vrSessionManager) return;
+      soundManager.unlock(false);
+      vrSessionManager.setAccessMode(mode);
+      emitStatus();
+    },
+    openVrGuardianModal: (targetMode: VrAccessMode) => {
+      if (isDisposed || !vrSessionManager) return;
+      soundManager.unlock(false);
+      vrSessionManager.openGuardianModal(targetMode);
+      emitStatus();
+    },
+    cancelVrGuardianModal: () => {
+      if (isDisposed || !vrSessionManager) return;
+      vrSessionManager.cancelGuardianModal();
+      emitStatus();
+    },
+    submitVrGuardianAnswer: (answer: number) => {
+      if (isDisposed || !vrSessionManager) {
+        return { passed: false, message: 'VRシステムが準備できていません。' };
+      }
+      soundManager.unlock(false);
+      const res = vrSessionManager.submitGuardianAnswer(answer);
+      emitStatus();
+      return res;
+    },
+    getVrGuardianChallenge: () => {
+      if (isDisposed || !vrSessionManager) return null;
+      return vrSessionManager.getCurrentGuardianChallenge();
+    },
+    activateVrTerminal: () => {
+      if (isDisposed || !vrSessionManager) return;
+      soundManager.unlock(false);
+      if (vrSessionManager.activateStageTerminal()) {
+        vrStageEnv?.triggerTerminalActivated();
+      }
+      emitStatus();
+    },
+    toggleVrStagePause: () => {
+      if (isDisposed || !vrSessionManager) return;
+      soundManager.unlock(false);
+      vrSessionManager.toggleStagePause();
+      emitStatus();
+    },
+    restartVrStage: () => {
+      if (isDisposed || !vrSessionManager) return;
+      soundManager.unlock(false);
+      vrSessionManager.restartActiveStage();
+      emitStatus();
+    },
+    abortVrStage: () => {
+      if (isDisposed || !vrSessionManager) return;
+      soundManager.unlock(false);
+      vrSessionManager.abortActiveStage();
+      emitStatus();
+    },
+    returnVrToLobby: () => {
+      if (isDisposed || !vrSessionManager) return;
+      soundManager.unlock(false);
+      vrSessionManager.returnToLobbyFromResult();
+      emitStatus();
+    },
+    exitVrToCity: () => {
+      if (isDisposed || !vrSessionManager) return;
+      soundManager.unlock(false);
+      vrSessionManager.exitVrToCity();
+      emitStatus();
+    },
+    dismissVrBanner: () => {
+      if (isDisposed || !vrSessionManager) return;
+      vrSessionManager.dismissBanner();
+      emitStatus();
+    },
     dispose: () => {
       isDisposed = true;
       cancelAnimationFrame(rafId);
@@ -10983,6 +11460,12 @@ export function startGameEngine(
       policeSystem?.dispose();
       policeSystem = null;
       closeNpcDialogueInternal(false);
+      vrSessionManager?.dispose();
+      vrSessionManager = null;
+      vrStageEnv?.dispose();
+      vrStageEnv = null;
+      cityVrPromoBoard?.dispose();
+      cityVrPromoBoard = null;
       buddyManager?.dispose();
       buddyManager = null;
       crowdNpcManager?.dispose();
@@ -11042,6 +11525,7 @@ export function startGameEngine(
       cityBuilder.dispose();
       cityEnv.dispose();
       sharedPbr.dispose();
+      disposeSharedVrPbrTextures();
       disposeSharedVehicleTemplates();
       rendererBundle.dispose();
       disposeLoaders();

@@ -28,6 +28,11 @@ import {
   sanitizeBuddySave,
   type BuddySaveRecord,
 } from '../engine/buddyLogic';
+import {
+  createDefaultZeroFrontierSave,
+  type ZeroFrontierSaveRecord,
+} from '../vr/vrTypes';
+import { sanitizeZeroFrontierSave } from '../vr/vrSafetyGuard';
 
 export {
   createDefaultIslandTreasureSave,
@@ -47,6 +52,9 @@ export {
   createDefaultBuddySave,
   sanitizeBuddySave,
   type BuddySaveRecord,
+  createDefaultZeroFrontierSave,
+  sanitizeZeroFrontierSave,
+  type ZeroFrontierSaveRecord,
 };
 
 export const GAME_SAVE_STORAGE_KEY = 'my3dgame.save.v1';
@@ -178,6 +186,8 @@ export interface GameSaveDataV1 {
   kuroshioMystery?: KuroshioMysterySaveRecord;
   /** PHASE 6-BUDDY1: 後方互換の近未来AI相棒ドローン「カッチョ」設定＆なかよし度記録 */
   buddyKaccho?: BuddySaveRecord;
+  /** PHASE 7-ZF1: 後方互換の ZERO FRONTIER VRアリーナ利用制限・記録プロフィール */
+  zeroFrontier?: ZeroFrontierSaveRecord;
 }
 
 const VALID_TIME_MODES = new Set<string>(['morning', 'day', 'sunset', 'night']);
@@ -510,6 +520,7 @@ export function createDefaultSaveData(): GameSaveDataV1 {
     inventory: createDefaultInventoryRecord(),
     playerOutfitId: 'default',
     buddyKaccho: createDefaultBuddySave(),
+    zeroFrontier: createDefaultZeroFrontierSave(),
   };
 }
 
@@ -742,6 +753,7 @@ export function sanitizeSaveData(
       ? sanitizeKuroshioMysterySave(obj.kuroshioMystery)
       : undefined;
   const buddyKaccho = sanitizeBuddySave(obj.buddyKaccho);
+  const zeroFrontier = sanitizeZeroFrontierSave(obj.zeroFrontier);
 
   return {
     version: GAME_SAVE_VERSION,
@@ -766,6 +778,7 @@ export function sanitizeSaveData(
     ...(islandFishing !== undefined ? { islandFishing } : {}),
     ...(kuroshioMystery !== undefined ? { kuroshioMystery } : {}),
     buddyKaccho,
+    zeroFrontier,
   };
 }
 

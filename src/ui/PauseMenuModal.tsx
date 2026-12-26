@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import type { BuddyStatusSnapshot } from '../engine/buddyLogic';
+import { VR_ACCESS_MODE_LABELS, type VrAccessMode } from '../vr/vrTypes';
 
 export interface PauseMenuModalProps {
   open: boolean;
   subModalOpen: boolean;
   buddy: BuddyStatusSnapshot;
   onToggleBuddyEnabled: (enabled: boolean) => void;
+  vrAccessMode?: VrAccessMode;
+  onOpenVrGuardianSettings?: () => void;
   onResume: () => void;
   onOpenSettings: () => void;
   onOpenGuide: () => void;
@@ -33,13 +36,15 @@ const PAUSE_ITEMS: readonly {
 ];
 
 /**
- * PHASE 5-UI1 / PHASE 6-BUDDY1: プレイ中のポーズメニューモーダル（左上 MENU ボタン / Esc キー対応）。
+ * PHASE 5-UI1 / PHASE 6-BUDDY1 / PHASE 7-ZF1: プレイ中のポーズメニューモーダル（左上 MENU ボタン / Esc キー対応）。
  */
 export function PauseMenuModal({
   open,
   subModalOpen,
   buddy,
   onToggleBuddyEnabled,
+  vrAccessMode = 'family',
+  onOpenVrGuardianSettings,
   onResume,
   onOpenSettings,
   onOpenGuide,
@@ -100,6 +105,8 @@ export function PauseMenuModal({
 
   if (!open) return null;
 
+  const vrModeInfo = VR_ACCESS_MODE_LABELS[vrAccessMode];
+
   return (
     <div
       className="ui1-modal-backdrop ui1-pause-backdrop"
@@ -148,6 +155,59 @@ export function PauseMenuModal({
             <span>✋ なでた回数: {buddy.petCount}かい</span>
           </div>
         </section>
+
+        {/* PHASE 7-ZF1: ZERO FRONTIER VR 利用制限・保護者設定（ポーズMENUからも切替可能） */}
+        {onOpenVrGuardianSettings && (
+          <section
+            className="buddy-menu-panel"
+            aria-label="ZERO FRONTIER 利用制限設定"
+            style={{
+              marginTop: 8,
+              borderColor: 'rgba(34, 211, 238, 0.35)',
+              background: 'rgba(8, 28, 48, 0.58)',
+            }}
+          >
+            <div className="buddy-menu-top">
+              <div className="buddy-menu-identity">
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 10,
+                    height: 10,
+                    borderRadius: '50%',
+                    background:
+                      vrAccessMode === 'action'
+                        ? '#22d3ee'
+                        : vrAccessMode === 'family'
+                          ? '#34d399'
+                          : '#94a3b8',
+                    boxShadow: '0 0 8px rgba(34, 211, 238, 0.7)',
+                    flexShrink: 0,
+                  }}
+                />
+                <div>
+                  <div className="buddy-menu-name">ZERO FRONTIER (VR)</div>
+                  <div className="buddy-menu-title">
+                    げんざい: {vrModeInfo.ja} モード
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="buddy-menu-toggle-btn is-on"
+                style={{
+                  background: 'rgba(8, 145, 178, 0.85)',
+                  borderColor: 'rgba(103, 232, 249, 0.65)',
+                }}
+                onClick={() => {
+                  onOpenVrGuardianSettings();
+                }}
+              >
+                🔒 ほごしゃ せってい
+              </button>
+            </div>
+          </section>
+        )}
 
         <nav className="ui1-pause-menu" aria-label="ポーズメニュー項目">
           {PAUSE_ITEMS.map((item, idx) => {

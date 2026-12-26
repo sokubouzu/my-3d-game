@@ -7,6 +7,7 @@
 export type DebugWarpTargetId =
   | 'city'
   | 'takeshiba'
+  | 'takeshiba_vr_arena'
   | 'island_pier'
   | 'island_fishing'
   | 'island_watercraft'
@@ -21,7 +22,7 @@ export interface DebugWarpTargetSpec {
   readonly label: string;
   readonly shortDesc: string;
   readonly area: DebugWarpAreaId;
-  readonly spot?: DebugWarpIslandSpot;
+  readonly spot?: DebugWarpIslandSpot | 'vr_arena';
 }
 
 export const DEBUG_WARP_TARGETS: readonly DebugWarpTargetSpec[] = [
@@ -36,6 +37,13 @@ export const DEBUG_WARP_TARGETS: readonly DebugWarpTargetSpec[] = [
     label: 'たけしば',
     shortDesc: '竹芝プロムナード・船着き場',
     area: 'takeshiba',
+  },
+  {
+    id: 'takeshiba_vr_arena',
+    label: '竹芝 VRアリーナ前',
+    shortDesc: 'ZERO FRONTIER ARENA 正面フューチャーデッキ',
+    area: 'takeshiba',
+    spot: 'vr_arena',
   },
   {
     id: 'island_pier',
@@ -79,7 +87,7 @@ export function findDebugWarpTargetSpec(
 }
 
 /**
- * URL クエリ文字列（例: "?area=island&spot=watercraft"）から直行ワープ先を解析する。
+ * URL クエリ文字列（例: "?area=island&spot=watercraft" / "?area=takeshiba&spot=vr_arena"）から直行ワープ先を解析する。
  * パラメータ未指定または未知の area の場合は null を返す。
  */
 export function parseDebugWarpFromQuery(search: string): DebugWarpTargetId | null {
@@ -93,7 +101,11 @@ export function parseDebugWarpFromQuery(search: string): DebugWarpTargetId | nul
   if (!area) return null;
 
   if (area === 'city') return 'city';
-  if (area === 'takeshiba') return 'takeshiba';
+  if (area === 'takeshiba') {
+    const spot = (params.get('spot') ?? '').trim().toLowerCase();
+    if (spot === 'vr_arena') return 'takeshiba_vr_arena';
+    return 'takeshiba';
+  }
   if (area === 'island') {
     const spot = (params.get('spot') ?? '').trim().toLowerCase();
     if (spot === 'fishing') return 'island_fishing';
