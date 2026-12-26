@@ -8621,7 +8621,7 @@ export function startGameEngine(
         kuroshioTvNewsOpen ||
         kuroshioNewspaperOpen;
       const buddyWatercraftActive =
-        activeWorldArea === 'island' && islandWatercraftSim.riding;
+        activeWorldArea === 'island' && islandWatercraftSim.active;
       const buddyFishingActive =
         activeWorldArea === 'island' && islandFishingSim.active;
       const buddyMode: BuddyActivityMode = buddyCamExclusive
