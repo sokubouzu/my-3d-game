@@ -30,6 +30,7 @@ export interface VrCombatHudProps {
   readonly onActivateTerminal: () => void;
   readonly onTogglePause: () => void;
   readonly onToggleLowStimulus: () => void;
+  readonly onSkipTutorial?: () => void;
   readonly onRestartStage: () => void;
   readonly onAbortStage: () => void;
   readonly onReturnToLobby: () => void;
@@ -387,6 +388,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
     onActivateTerminal,
     onTogglePause,
     onToggleLowStimulus,
+    onSkipTutorial,
     onRestartStage,
     onAbortStage,
     onReturnToLobby,
@@ -728,7 +730,22 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
     ),
   );
   const showComboBadge = hud.comboMultiplier > 1.001 || hud.comboRemainingSec > 0;
-  const waveTag = hud.stageId === 'practice_abstract' ? 'STEP' : 'WAVE';
+  const isTutorialActive = hud.tutorial.active;
+  const showTutorialReadyBanner = hud.tutorial.showReadyBanner;
+  const showTutorialSkipButton =
+    (isTutorialActive || showTutorialReadyBanner) &&
+    !hud.isPaused &&
+    typeof onSkipTutorial === 'function';
+  const waveTag = isTutorialActive
+    ? 'TUTORIAL'
+    : hud.stageId === 'practice_abstract'
+      ? 'STEP'
+      : 'WAVE';
+  const waveBadgeLabel = isTutorialActive
+    ? `${waveTag} ${hud.tutorial.stepNumber}/${hud.tutorial.totalSteps}`
+    : showTutorialReadyBanner
+      ? 'READY'
+      : `${waveTag} ${hud.waveIndex}/${hud.totalWaves}`;
 
   const result = hud.combatResult;
 
@@ -1047,7 +1064,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                   fontFamily: MONO_FONT,
                 }}
               >
-                {waveTag} {hud.waveIndex}/{hud.totalWaves}
+                {waveBadgeLabel}
               </span>
             </div>
 
@@ -1279,7 +1296,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
             )}
           </div>
 
-          {/* 上部右: 低刺激 ON/OFF 切替 ＋ ポーズボタン */}
+          {/* 上部右: 低刺激 ON/OFF 切替 ＋ ポーズボタン ＋ チュートリアルスキップ */}
           <div
             onPointerDown={stopPointerProp}
             onTouchStart={stopTouchProp}
@@ -1287,59 +1304,305 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
               position: 'absolute',
               top: 'max(12px, env(safe-area-inset-top))',
               right: 'max(14px, env(safe-area-inset-right))',
-              zIndex: 5,
+              zIndex: 6,
               pointerEvents: 'auto',
               display: 'flex',
-              alignItems: 'center',
+              flexDirection: 'column',
+              alignItems: 'flex-end',
               gap: '8px',
             }}
           >
-            <button
-              type="button"
-              onClick={onToggleLowStimulus}
-              aria-pressed={hud.lowStimulus}
-              style={{
-                minHeight: '44px',
-                padding: '8px 13px',
-                borderRadius: '13px',
-                border: hud.lowStimulus
-                  ? '1.5px solid rgba(52, 211, 153, 0.88)'
-                  : '1.5px solid rgba(125, 211, 252, 0.5)',
-                background: hud.lowStimulus
-                  ? 'rgba(6, 78, 59, 0.88)'
-                  : 'rgba(8, 24, 46, 0.86)',
-                backdropFilter: 'blur(9px)',
-                WebkitBackdropFilter: 'blur(9px)',
-                color: hud.lowStimulus ? '#d1fae5' : '#e0f2fe',
-                fontWeight: 800,
-                fontSize: '12.5px',
-                cursor: 'pointer',
-                boxShadow: '0 6px 18px rgba(0, 10, 24, 0.42)',
-              }}
-            >
-              ✨ 低刺激 {hud.lowStimulus ? 'ON' : 'OFF'}
-            </button>
-            <button
-              type="button"
-              onClick={onTogglePause}
-              style={{
-                minHeight: '44px',
-                padding: '8px 15px',
-                borderRadius: '13px',
-                border: '1.5px solid rgba(56, 189, 248, 0.68)',
-                background: 'rgba(8, 24, 46, 0.88)',
-                backdropFilter: 'blur(9px)',
-                WebkitBackdropFilter: 'blur(9px)',
-                color: '#f0f9ff',
-                fontWeight: 900,
-                fontSize: '13.5px',
-                cursor: 'pointer',
-                boxShadow: '0 6px 18px rgba(0, 10, 24, 0.42)',
-              }}
-            >
-              ⏸ ポーズ
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={onToggleLowStimulus}
+                aria-pressed={hud.lowStimulus}
+                style={{
+                  minHeight: '44px',
+                  padding: '8px 13px',
+                  borderRadius: '13px',
+                  border: hud.lowStimulus
+                    ? '1.5px solid rgba(52, 211, 153, 0.88)'
+                    : '1.5px solid rgba(125, 211, 252, 0.5)',
+                  background: hud.lowStimulus
+                    ? 'rgba(6, 78, 59, 0.88)'
+                    : 'rgba(8, 24, 46, 0.86)',
+                  backdropFilter: 'blur(9px)',
+                  WebkitBackdropFilter: 'blur(9px)',
+                  color: hud.lowStimulus ? '#d1fae5' : '#e0f2fe',
+                  fontWeight: 800,
+                  fontSize: '12.5px',
+                  cursor: 'pointer',
+                  boxShadow: '0 6px 18px rgba(0, 10, 24, 0.42)',
+                }}
+              >
+                ✨ 低刺激 {hud.lowStimulus ? 'ON' : 'OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={onTogglePause}
+                style={{
+                  minHeight: '44px',
+                  padding: '8px 15px',
+                  borderRadius: '13px',
+                  border: '1.5px solid rgba(56, 189, 248, 0.68)',
+                  background: 'rgba(8, 24, 46, 0.88)',
+                  backdropFilter: 'blur(9px)',
+                  WebkitBackdropFilter: 'blur(9px)',
+                  color: '#f0f9ff',
+                  fontWeight: 900,
+                  fontSize: '13.5px',
+                  cursor: 'pointer',
+                  boxShadow: '0 6px 18px rgba(0, 10, 24, 0.42)',
+                }}
+              >
+                ⏸ ポーズ
+              </button>
+            </div>
+            {showTutorialSkipButton && (
+              <button
+                type="button"
+                onClick={onSkipTutorial}
+                style={{
+                  minHeight: '40px',
+                  padding: '7px 14px',
+                  borderRadius: '12px',
+                  border: '1.5px solid rgba(251, 191, 36, 0.85)',
+                  background:
+                    'linear-gradient(135deg, rgba(120, 53, 15, 0.9), rgba(146, 64, 14, 0.88))',
+                  backdropFilter: 'blur(9px)',
+                  WebkitBackdropFilter: 'blur(9px)',
+                  color: '#fef3c7',
+                  fontWeight: 900,
+                  fontSize: '12.5px',
+                  cursor: 'pointer',
+                  boxShadow: '0 6px 18px rgba(0, 10, 24, 0.48)',
+                }}
+              >
+                ⏭ チュートリアルをスキップ
+              </button>
+            )}
           </div>
+
+          {/* 0〜1分実践チュートリアル ステップガイド（現在ステップのみ簡潔表示・完了時即消去） */}
+          {isTutorialActive && !hud.isPaused && (
+            <div
+              aria-live="polite"
+              style={{
+                position: 'absolute',
+                left: '50%',
+                bottom: 'max(18px, env(safe-area-inset-bottom))',
+                transform: 'translateX(-50%)',
+                zIndex: 5,
+                pointerEvents: 'none',
+                width: 'min(430px, 50vw)',
+                padding: '10px 15px',
+                borderRadius: '15px',
+                background: 'rgba(5, 22, 42, 0.9)',
+                border:
+                  hud.tutorial.step === 'STEP_3_INVERSION'
+                    ? '1.5px solid rgba(251, 191, 36, 0.82)'
+                    : '1.5px solid rgba(56, 246, 255, 0.78)',
+                boxShadow:
+                  hud.tutorial.step === 'STEP_3_INVERSION'
+                    ? '0 0 24px rgba(245, 158, 11, 0.28), 0 8px 22px rgba(0, 10, 26, 0.56)'
+                    : '0 0 24px rgba(34, 211, 238, 0.28), 0 8px 22px rgba(0, 10, 26, 0.56)',
+                backdropFilter: 'blur(9px)',
+                WebkitBackdropFilter: 'blur(9px)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                }}
+              >
+                <span
+                  style={{
+                    fontFamily: MONO_FONT,
+                    fontSize: '10.5px',
+                    fontWeight: 900,
+                    letterSpacing: '0.08em',
+                    padding: '2px 8px',
+                    borderRadius: '999px',
+                    background:
+                      hud.tutorial.step === 'STEP_3_INVERSION'
+                        ? 'rgba(245, 158, 11, 0.25)'
+                        : 'rgba(14, 165, 233, 0.28)',
+                    border:
+                      hud.tutorial.step === 'STEP_3_INVERSION'
+                        ? '1px solid rgba(251, 191, 36, 0.75)'
+                        : '1px solid rgba(56, 246, 255, 0.72)',
+                    color:
+                      hud.tutorial.step === 'STEP_3_INVERSION'
+                        ? '#fde68a'
+                        : '#a5f3fc',
+                  }}
+                >
+                  TUTORIAL {hud.tutorial.stepNumber}/{hud.tutorial.totalSteps}
+                </span>
+                <span
+                  style={{
+                    fontSize: '13.5px',
+                    fontWeight: 900,
+                    color: '#f8fafc',
+                    flex: 1,
+                    textAlign: 'right',
+                  }}
+                >
+                  {hud.tutorial.titleJa}
+                </span>
+              </div>
+
+              <div
+                style={{
+                  fontSize: '12.5px',
+                  lineHeight: 1.4,
+                  fontWeight: 700,
+                  color: '#dbeafe',
+                }}
+              >
+                {hud.tutorial.hintJa}
+              </div>
+
+              {hud.tutorial.step === 'STEP_2_TERMINAL' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      fontSize: '11px',
+                      fontWeight: 800,
+                      color: '#7dd3fc',
+                    }}
+                  >
+                    <span>⚡ 端末 電力復旧ゲージ</span>
+                    <span style={{ fontFamily: MONO_FONT }}>
+                      {Math.round(hud.tutorial.terminalProgress01 * 100)}%
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      height: '8px',
+                      borderRadius: '999px',
+                      background: 'rgba(15, 23, 42, 0.92)',
+                      border: '1px solid rgba(56, 189, 248, 0.5)',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${Math.max(0, Math.min(100, hud.tutorial.terminalProgress01 * 100))}%`,
+                        height: '100%',
+                        borderRadius: '999px',
+                        background:
+                          'linear-gradient(90deg, #0ea5e9, #38f6ff)',
+                        transition: 'width 0.12s ease-out',
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {hud.tutorial.step === 'STEP_3_INVERSION' &&
+                hud.tutorial.showAssistOffer &&
+                typeof onSkipTutorial === 'function' && (
+                  <div
+                    onPointerDown={stopPointerProp}
+                    onTouchStart={stopTouchProp}
+                    style={{
+                      pointerEvents: 'auto',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                      paddingTop: '4px',
+                      borderTop: '1px solid rgba(251, 191, 36, 0.32)',
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: '11.5px',
+                        fontWeight: 800,
+                        color: '#fde68a',
+                      }}
+                    >
+                      もう1回チャレンジするか、このまま本番へ進めるよ！
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onSkipTutorial}
+                      style={{
+                        minHeight: '34px',
+                        padding: '5px 12px',
+                        borderRadius: '10px',
+                        border: '1.5px solid rgba(56, 246, 255, 0.85)',
+                        background: 'rgba(14, 165, 233, 0.88)',
+                        color: '#031222',
+                        fontWeight: 900,
+                        fontSize: '12px',
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                      }}
+                    >
+                      ▶ そのまま本番へ
+                    </button>
+                  </div>
+                )}
+            </div>
+          )}
+
+          {/* チュートリアル完了 → 本番Wave 1移行バナー */}
+          {showTutorialReadyBanner && !hud.isPaused && (
+            <div
+              aria-live="assertive"
+              style={{
+                position: 'absolute',
+                top: '38%',
+                left: '50%',
+                transform: 'translateX(-50%)',
+                zIndex: 6,
+                pointerEvents: 'none',
+                padding: '14px 28px',
+                borderRadius: '18px',
+                background:
+                  'linear-gradient(135deg, rgba(6, 36, 62, 0.94), rgba(14, 116, 144, 0.92))',
+                border: '2px solid #7dd3fc',
+                boxShadow: hud.lowStimulus
+                  ? '0 8px 26px rgba(0, 12, 28, 0.58)'
+                  : '0 0 34px rgba(56, 246, 255, 0.72), 0 10px 28px rgba(0, 12, 28, 0.6)',
+                textAlign: 'center',
+              }}
+            >
+              <div
+                style={{
+                  fontFamily: MONO_FONT,
+                  fontSize: '20px',
+                  fontWeight: 900,
+                  letterSpacing: '0.1em',
+                  color: '#ecfeff',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                SIMULATION READY // WAVE 1 START
+              </div>
+              <div
+                style={{
+                  marginTop: '4px',
+                  fontSize: '13px',
+                  fontWeight: 800,
+                  color: '#bae6fd',
+                }}
+              >
+                シールド全回復・本番シミュレーション開始！
+              </div>
+            </div>
+          )}
 
           {/* カッチョ VR応援コールバナー（上部中央の下・非干渉） */}
           {hud.kacchoCallout !== null && !hud.isPaused && (

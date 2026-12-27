@@ -15,6 +15,7 @@ import {
 } from './vrTypes';
 import {
   VR_COMBAT_CONSTANTS,
+  VR_TUTORIAL_CONSTANTS,
   createInitialVrCombatHudSnapshot,
   type IVrCombatAudioEngine,
   type VrActiveTelegraphState,
@@ -34,6 +35,7 @@ import {
   type VrTelegraphRenderItem,
 } from './vrCombatTypes';
 import {
+  VrChapter1TutorialStateMachine,
   VrCombatLogicEngine,
   canExecuteVrCombatAction,
 } from './vrCombatLogic';
@@ -53,6 +55,7 @@ import {
   type VrCombatAudioHost,
 } from './vrCombatAudio';
 import { VrTacticalSuitController } from './vrTacticalSuit';
+import type { VrStageTutorialVisualState } from './vrStageEnvironment';
 
 /**
  * PHASE 7-ZF2: ZERO FRONTIER VR 戦闘統合マネージャ。
@@ -86,6 +89,8 @@ export interface VrCombatManagerHost {
     pz: number,
   ) => { near: boolean; distM: number };
   readonly triggerStageTerminalVisual: () => void;
+  readonly syncTutorialVisual?: (state: VrStageTutorialVisualState | null) => void;
+  readonly onTutorialCompleted?: () => void;
   readonly addCameraShake?: (intensity: number, decayRate?: number) => void;
   readonly getAudioContext: () => AudioContext | null;
   readonly isAudioMuted: () => boolean;
@@ -101,6 +106,7 @@ export interface StartVrStageCombatParams {
   readonly stageId: VrStageId;
   readonly accessMode: VrAccessMode;
   readonly bestScoreSoFar: number;
+  readonly runTutorial?: boolean;
 }
 
 interface ProjectileSlot {
@@ -231,6 +237,13 @@ const KACCHO_CALLOUT_TEXT: Readonly<
     cooldownSec: 0,
     spin: true,
   },
+  tutorial_step: {
+    textJa: 'いっしょに きほんそうさ を かくにん しよう！',
+    emotion: 'happy',
+    durationSec: 3.4,
+    cooldownSec: 0,
+    spin: false,
+  },
 };
 
 function clamp01(value: number): number {
@@ -293,6 +306,7 @@ function segmentPointDistSq3D(
 export class VrCombatManager {
   private readonly host: VrCombatManagerHost;
   private readonly logic: VrCombatLogicEngine;
+  private readonly tutorial = new VrChapter1TutorialStateMachine();
   private readonly vfx: VrCombatVfxHandle;
   private readonly enemies: VrEnemySystemHandle;
   private readonly audio: IVrCombatAudioEngine;
@@ -315,6 +329,76 @@ export class VrCombatManager {
   private readonly scratchPlayerPos = { x: 0, y: 0, z: 0 };
   private readonly scratchKacchoTarget = { x: 0, y: 0, z: 0 };
   private readonly scratchKacchoLookAt = { x: 0, y: 0, z: 0 };
+  private readonly scratchTutorialVisual: {
+    mode: VrStageTutorialVisualState['mode'];
+    moveTargetX: number;
+    moveTargetZ: number;
+    moveTargetRadiusM: number;
+    terminalX: number;
+    terminalZ: number;
+    terminalProgress01: number;
+    terminalRestored: boolean;
+    droneX: number;
+    droneY: number;
+    droneZ: number;
+    droneYaw: number;
+    droneCharging01: number;
+    droneInReversalWindow: boolean;
+  } = {
+    mode: 'hidden',
+    moveTargetX: VR_TUTORIAL_CONSTANTS.MOVE_TARGET_X,
+    moveTargetZ: VR_TUTORIAL_CONSTANTS.MOVE_TARGET_Z,
+    moveTargetRadiusM: VR_TUTORIAL_CONSTANTS.MOVE_TARGET_RADIUS_M,
+    terminalX: VR_TUTORIAL_CONSTANTS.TERMINAL_X,
+    terminalZ: VR_TUTORIAL_CONSTANTS.TERMINAL_Z,
+    terminalProgress01: 0,
+    terminalRestored: false,
+    droneX: VR_TUTORIAL_CONSTANTS.DRONE_X,
+    droneY: VR_TUTORIAL_CONSTANTS.DRONE_Y,
+    droneZ: VR_TUTORIAL_CONSTANTS.DRONE_Z,
+    droneYaw: 0,
+    droneCharging01: 0,
+    droneInReversalWindow: false,
+  };
+  private readonly scratchTutorialTerminalSnapshot: {
+    id: string;
+    kind: VrEnemyKind;
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    aimHeightOffsetM: number;
+    hitRadiusM: number;
+    hp: number;
+    maxHp: number;
+    state: 'hover';
+    stunRemainingSec: number;
+    isArmored: boolean;
+    alive: boolean;
+  } = {
+    id: 'tutorial_offline_terminal',
+    kind: 'hologram_target',
+    x: VR_TUTORIAL_CONSTANTS.TERMINAL_X,
+    y: VR_STAGE_CONFIG.floorY,
+    z: VR_TUTORIAL_CONSTANTS.TERMINAL_Z,
+    yaw: 0,
+    aimHeightOffsetM: VR_TUTORIAL_CONSTANTS.TERMINAL_AIM_HEIGHT_M,
+    hitRadiusM: VR_TUTORIAL_CONSTANTS.TERMINAL_HIT_RADIUS_M,
+    hp: VR_TUTORIAL_CONSTANTS.TERMINAL_REQUIRED_HITS,
+    maxHp: VR_TUTORIAL_CONSTANTS.TERMINAL_REQUIRED_HITS,
+    state: 'hover',
+    stunRemainingSec: 0,
+    isArmored: false,
+    alive: true,
+  };
+
+  // 0〜1分実践チュートリアル実行状態
+  private tutorialMainWavesStarted = true;
+  private tutorialActiveWaveAttackId: string | null = null;
+  private tutorialNextWaveCooldownSec = 0;
+  private tutorialWaveSeq = 0;
+  private tutorialDroneX: number = VR_TUTORIAL_CONSTANTS.DRONE_X;
+  private tutorialDroneZ: number = VR_TUTORIAL_CONSTANTS.DRONE_Z;
 
   // 実行中ラン状態
   private disposed = false;
@@ -508,11 +592,17 @@ export class VrCombatManager {
   public startStageCombat(params: StartVrStageCombatParams): boolean {
     if (this.disposed) return false;
 
-    // 前ランの敵・弾・予告波・VFX・音・ヒットストップ・入力フラグを 100% 破棄
+    // 前ランの敵・弾・予告波・VFX・音・ヒットストップ・入力フラグ・チュートリアル表示を 100% 破棄
     this.purgeTransientCombatObjects();
     this.audio.stopAllImmediate();
     this.enemies.stopAndClearAll();
     this.vfx.resetRun();
+    this.tutorial.reset();
+    this.tutorialMainWavesStarted = true;
+    this.tutorialActiveWaveAttackId = null;
+    this.tutorialNextWaveCooldownSec = 0;
+    this.tutorialWaveSeq = 0;
+    this.host.syncTutorialVisual?.(null);
     this.lastResultSummary = null;
     this.finishedRunId = -1;
     this.lastHandledReversalCount = 0;
@@ -536,20 +626,36 @@ export class VrCombatManager {
       return false;
     }
 
-    const enemiesStarted = this.enemies.startStageRun({
-      runId: params.runId,
-      stageId: params.stageId,
-      accessMode: params.accessMode,
-      missionTimeSec: 0,
-    });
-    if (!enemiesStarted) {
-      this.logic.resetToCity();
-      this.combatSessionActive = false;
-      this.vfx.setActive(false);
-      this.vfx.setBlasterVisible(false);
-      this.rebuildHudSnapshot('city', params.accessMode);
-      this.notifyHudDirty();
-      return false;
+    const runTutorial =
+      Boolean(params.runTutorial) && params.stageId === 'chapter1_lab';
+
+    if (runTutorial) {
+      this.tutorial.start(true);
+      this.tutorialMainWavesStarted = false;
+      this.tutorialActiveWaveAttackId = null;
+      this.tutorialNextWaveCooldownSec = 0.75;
+      this.tutorialWaveSeq = 0;
+      this.tutorialDroneX = VR_TUTORIAL_CONSTANTS.DRONE_X;
+      this.tutorialDroneZ = VR_TUTORIAL_CONSTANTS.DRONE_Z;
+      this.logic.setTutorialPracticeWindowActive(false);
+    } else {
+      this.tutorial.start(false);
+      this.tutorialMainWavesStarted = true;
+      const enemiesStarted = this.enemies.startStageRun({
+        runId: params.runId,
+        stageId: params.stageId,
+        accessMode: params.accessMode,
+        missionTimeSec: 0,
+      });
+      if (!enemiesStarted) {
+        this.logic.resetToCity();
+        this.combatSessionActive = false;
+        this.vfx.setActive(false);
+        this.vfx.setBlasterVisible(false);
+        this.rebuildHudSnapshot('city', params.accessMode);
+        this.notifyHudDirty();
+        return false;
+      }
     }
 
     this.combatSessionActive = true;
@@ -575,8 +681,18 @@ export class VrCombatManager {
         : 'zero_frontier_engage';
     this.audio.startBgm(trackId, 1);
 
-    // カッチョ開始コール発火
-    this.triggerKacchoCallout('battle_start', true);
+    // カッチョ開始コール＆チュートリアル初期ガイド発火
+    if (runTutorial) {
+      this.triggerCustomKacchoCallout(
+        'まずは かんたん チュートリアル！まえの ひかる ゆか へ すすんでみよう！',
+        'happy',
+        3.6,
+        false,
+      );
+      this.syncTutorialVisualNow(0, 0, 0);
+    } else {
+      this.triggerKacchoCallout('battle_start', true);
+    }
     this.emitKacchoDirectiveFrame(0);
 
     // 端末近接状態初期化
@@ -593,9 +709,31 @@ export class VrCombatManager {
     return true;
   }
 
+  public skipTutorial(): boolean {
+    if (this.disposed || !this.combatSessionActive || this.tutorialMainWavesStarted) {
+      return false;
+    }
+    const res = this.tutorial.skip();
+    if (!res.skipped) {
+      return false;
+    }
+    this.audio.unlockAndResume();
+    this.audio.playSe({ kind: 'vr_ui_click' });
+    this.host.onTutorialCompleted?.();
+    this.startMainWavesFromTutorial();
+    return true;
+  }
+
   public stopAndPurgeAll(phase: VrScenePhase, accessMode: VrAccessMode): void {
     this.releaseAllCombatInputs();
     this.purgeTransientCombatObjects();
+
+    // チュートリアル 3D ガイドと状態を完全クリーンアップ（本番 Wave や街へ一切残さない）
+    this.tutorial.reset();
+    this.tutorialMainWavesStarted = true;
+    this.tutorialActiveWaveAttackId = null;
+    this.tutorialNextWaveCooldownSec = 0;
+    this.host.syncTutorialVisual?.(null);
 
     // ブラスター・タクティカルVRスーツ・戦闘構えIKを確実に解除（街での残存 0 件・普段着100%復元）
     this.vfx.setBlasterVisible(false);
@@ -1130,16 +1268,20 @@ export class VrCombatManager {
       return true;
     }
 
-    // 3. 敵AI＆アニメーション更新（ヒットストップ時は visualDt = 0.15x）
-    this.enemies.update(
-      visualDt,
-      stateAfter.missionTimeSec,
-      playerX,
-      playerY,
-      playerZ,
-      this.playerVelX,
-      this.playerVelZ,
-    );
+    // 3. チュートリアル進行 OR 本番敵AI＆アニメーション更新（ヒットストップ時は visualDt = 0.15x）
+    if (!this.tutorialMainWavesStarted) {
+      this.updateTutorialFlow(rawDt, stateAfter, playerX, playerY, playerZ);
+    } else {
+      this.enemies.update(
+        visualDt,
+        stateAfter.missionTimeSec,
+        playerX,
+        playerY,
+        playerZ,
+        this.playerVelX,
+        this.playerVelZ,
+      );
+    }
 
     // 4. 照準補助（Aim Assist）＆ 壁・柱遮蔽チェック
     this.updateLockOnTarget(playerX, playerY, playerZ);
@@ -1204,28 +1346,30 @@ export class VrCombatManager {
       this.hudDirtyFlag = true;
     }
 
-    // 9. ウェーブ進捗・BGM 動的強度・勝利判定
-    const waveProgress = this.enemies.getWaveProgress();
-    if (waveProgress.waveIndex > this.lastWaveIndex) {
-      this.lastWaveIndex = waveProgress.waveIndex;
-      this.triggerKacchoCallout('wave_clear');
-      this.hudDirtyFlag = true;
-    }
+    // 9. ウェーブ進捗・BGM 動的強度・勝利判定（本番ウェーブ開始後のみ）
+    if (this.tutorialMainWavesStarted) {
+      const waveProgress = this.enemies.getWaveProgress();
+      if (waveProgress.waveIndex > this.lastWaveIndex) {
+        this.lastWaveIndex = waveProgress.waveIndex;
+        this.triggerKacchoCallout('wave_clear');
+        this.hudDirtyFlag = true;
+      }
 
-    this.audio.setBgmIntensity({
-      waveIndex: waveProgress.waveIndex,
-      totalWaves: waveProgress.totalWaves,
-      comboMultiplier: statePostProj.comboMultiplier,
-      lowShield:
-        statePostProj.shield <= VR_COMBAT_CONSTANTS.PLAYER_LOW_SHIELD_THRESHOLD,
-    });
+      this.audio.setBgmIntensity({
+        waveIndex: waveProgress.waveIndex,
+        totalWaves: waveProgress.totalWaves,
+        comboMultiplier: statePostProj.comboMultiplier,
+        lowShield:
+          statePostProj.shield <= VR_COMBAT_CONSTANTS.PLAYER_LOW_SHIELD_THRESHOLD,
+      });
 
-    if (waveProgress.allWavesEnemiesCleared) {
-      this.checkVictoryCompletion();
-      const postWin = this.logic.getState();
-      this.hudDirtyFlag = false;
-      this.rebuildHudSnapshot(postWin.phase, accessMode);
-      return true;
+      if (waveProgress.allWavesEnemiesCleared) {
+        this.checkVictoryCompletion();
+        const postWin = this.logic.getState();
+        this.hudDirtyFlag = false;
+        this.rebuildHudSnapshot(postWin.phase, accessMode);
+        return true;
+      }
     }
 
     // 10. カッチョ VRバトル支援位置＆視線指示
@@ -1252,6 +1396,10 @@ export class VrCombatManager {
     this.disposed = true;
     this.releaseAllCombatInputs();
     this.purgeTransientCombatObjects();
+    this.tutorial.reset();
+    this.tutorialMainWavesStarted = true;
+    this.tutorialActiveWaveAttackId = null;
+    this.host.syncTutorialVisual?.(null);
     this.vfx.setBlasterVisible(false);
     this.vfx.attachPlayerBlaster(null);
     this.tacticalSuit?.dispose();
@@ -1414,6 +1562,284 @@ export class VrCombatManager {
     this.hudDirtyFlag = true;
   }
 
+  private triggerCustomKacchoCallout(
+    textJa: string,
+    emotion: VrBuddyCalloutEmotion,
+    durationSec = 3.2,
+    spin = false,
+  ): void {
+    this.kacchoCalloutSeq += 1;
+    this.kacchoCallout = {
+      seq: this.kacchoCalloutSeq,
+      kind: 'tutorial_step',
+      textJa,
+      emotion,
+    };
+    this.kacchoCalloutRemainingSec = durationSec;
+    if (spin) {
+      this.kacchoSpinRemainingSec = 0.85;
+    }
+    this.hudDirtyFlag = true;
+  }
+
+  private syncTutorialVisualNow(
+    playerX: number,
+    playerZ: number,
+    missionTimeSec: number,
+  ): void {
+    const step = this.tutorial.getStep();
+    if (this.tutorialMainWavesStarted || step === 'INACTIVE' || step === 'COMPLETE') {
+      this.scratchTutorialVisual.mode = 'hidden';
+      this.host.syncTutorialVisual?.(null);
+      return;
+    }
+
+    if (step === 'STEP_1_MOVE') {
+      this.scratchTutorialVisual.mode = 'move_target';
+      this.scratchTutorialVisual.moveTargetX = VR_TUTORIAL_CONSTANTS.MOVE_TARGET_X;
+      this.scratchTutorialVisual.moveTargetZ = VR_TUTORIAL_CONSTANTS.MOVE_TARGET_Z;
+      this.scratchTutorialVisual.moveTargetRadiusM =
+        VR_TUTORIAL_CONSTANTS.MOVE_TARGET_RADIUS_M;
+    } else if (step === 'STEP_2_TERMINAL') {
+      this.scratchTutorialVisual.mode = 'terminal_target';
+      this.scratchTutorialVisual.terminalX = VR_TUTORIAL_CONSTANTS.TERMINAL_X;
+      this.scratchTutorialVisual.terminalZ = VR_TUTORIAL_CONSTANTS.TERMINAL_Z;
+      this.scratchTutorialVisual.terminalProgress01 =
+        this.tutorial.getTerminalProgress01();
+      this.scratchTutorialVisual.terminalRestored = false;
+    } else if (step === 'STEP_3_INVERSION') {
+      const dx = playerX - this.tutorialDroneX;
+      const dz = playerZ - this.tutorialDroneZ;
+      const droneYaw = dx * dx + dz * dz > 1e-4 ? Math.atan2(dx, dz) : 0;
+
+      let charging01 = 0;
+      let inWindow = false;
+      const st = this.logic.getState();
+      const windowSec = this.logic.getReversalWindowSec();
+      for (let i = 0; i < st.activeWaves.length; i += 1) {
+        const w = st.activeWaves[i];
+        if (w.attackId === this.tutorialActiveWaveAttackId && !w.resolved && !w.absorbed) {
+          const dur = Math.max(0.05, w.impactMissionTimeSec - w.spawnMissionTimeSec);
+          charging01 = clamp01((missionTimeSec - w.spawnMissionTimeSec) / dur);
+          const rem = w.impactMissionTimeSec - missionTimeSec;
+          inWindow =
+            rem >= -VR_COMBAT_CONSTANTS.FLOAT_EPS &&
+            rem <= windowSec + VR_COMBAT_CONSTANTS.FLOAT_EPS;
+          break;
+        }
+      }
+
+      this.scratchTutorialVisual.mode = 'inversion_drone';
+      this.scratchTutorialVisual.droneX = this.tutorialDroneX;
+      this.scratchTutorialVisual.droneY = VR_TUTORIAL_CONSTANTS.DRONE_Y;
+      this.scratchTutorialVisual.droneZ = this.tutorialDroneZ;
+      this.scratchTutorialVisual.droneYaw = droneYaw;
+      this.scratchTutorialVisual.droneCharging01 = charging01;
+      this.scratchTutorialVisual.droneInReversalWindow = inWindow;
+    }
+
+    this.host.syncTutorialVisual?.(this.scratchTutorialVisual);
+  }
+
+  private startMainWavesFromTutorial(): void {
+    const st = this.logic.getState();
+    if (st.phase !== 'stage' || st.outcome !== 'playing' || st.stageId === null) {
+      return;
+    }
+
+    this.tutorialMainWavesStarted = true;
+    this.tutorialActiveWaveAttackId = null;
+    this.tutorialNextWaveCooldownSec = 0;
+    this.lockedEnemySnapshot = null;
+    this.lockOnHudTarget = null;
+    this.host.syncTutorialVisual?.(null);
+
+    // タイマーを 0 リセット・シールド全回復・標準 0.18秒反転窓へ復帰（獲得エネルギーは引き継ぎ）
+    this.logic.beginMainWavesAfterTutorial();
+    this.lastHandledReversalCount = this.logic.getState().reversalCount;
+    this.lastWaveIndex = 1;
+    this.telegraphWarnEmittedInRun = false;
+
+    for (let i = 0; i < MAX_PROJECTILES; i += 1) {
+      this.projectilePool[i].active = false;
+    }
+    this.projectileRenderBuffer.length = 0;
+    this.telegraphRenderBuffer.length = 0;
+    this.vfx.syncProjectiles(this.projectileRenderBuffer);
+    this.vfx.syncTelegraphs(this.telegraphRenderBuffer);
+
+    this.enemies.startStageRun({
+      runId: st.runId,
+      stageId: st.stageId,
+      accessMode: st.accessMode,
+      missionTimeSec: 0,
+    });
+
+    this.triggerCustomKacchoCallout(
+      'シールドぜんかいふく！ ほんばん ウェーブ 1 スタートだ！！',
+      'excited',
+      3.0,
+      true,
+    );
+    this.rebuildHudSnapshot('stage', st.accessMode);
+    this.notifyHudDirty();
+  }
+
+  private updateTutorialFlow(
+    dt: number,
+    state: VrCombatLogicState,
+    playerX: number,
+    _playerY: number,
+    playerZ: number,
+  ): void {
+    const step = this.tutorial.getStep();
+
+    if (step === 'STEP_1_MOVE') {
+      const moveRes = this.tutorial.evaluatePlayerMove(playerX, playerZ);
+      if (moveRes.advanced) {
+        this.audio.playSe({ kind: 'terminal_activate' });
+        this.vfx.spawnHitSparks(
+          VR_TUTORIAL_CONSTANTS.MOVE_TARGET_X,
+          0.6,
+          VR_TUTORIAL_CONSTANTS.MOVE_TARGET_Z,
+          'cyan',
+          this.lowStimulus ? 6 : 12,
+        );
+        this.triggerCustomKacchoCallout(
+          'ナイスいどう！ つぎは まえの ていしたんまつ を パルスで うって きどうしよう！',
+          'happy',
+          3.6,
+          true,
+        );
+        this.hudDirtyFlag = true;
+      }
+      this.syncTutorialVisualNow(playerX, playerZ, state.missionTimeSec);
+      return;
+    }
+
+    if (step === 'STEP_2_TERMINAL') {
+      this.syncTutorialVisualNow(playerX, playerZ, state.missionTimeSec);
+      return;
+    }
+
+    if (step === 'STEP_3_INVERSION') {
+      this.logic.setTutorialPracticeWindowActive(true);
+      this.logic.clampTutorialShieldFloor(50);
+
+      // 予告波が出ていない間は短いインターバル後に練習ドローンが広域オレンジ予告波を放出
+      if (this.tutorialActiveWaveAttackId === null) {
+        this.tutorialNextWaveCooldownSec = Math.max(
+          0,
+          this.tutorialNextWaveCooldownSec - dt,
+        );
+        if (this.tutorialNextWaveCooldownSec <= 0) {
+          this.tutorialWaveSeq += 1;
+          const attackId = `tut_inv_wave_${state.runId}_${this.tutorialWaveSeq}`;
+          const spawnTime = state.missionTimeSec;
+          const impactTime =
+            spawnTime + VR_TUTORIAL_CONSTANTS.INVERSION_WAVE_CHARGE_SEC;
+
+          // プレイヤー位置から見やすい距離に練習ドローンを配置（中央端末は回避）
+          const distToDrone = Math.hypot(
+            playerX - this.tutorialDroneX,
+            playerZ - this.tutorialDroneZ,
+          );
+          if (distToDrone > VR_TUTORIAL_CONSTANTS.INVERSION_WAVE_RADIUS_M - 2.2) {
+            const ang = Math.atan2(-playerX, -playerZ);
+            this.tutorialDroneX = Math.max(
+              -14,
+              Math.min(14, playerX + Math.sin(ang) * 6.0),
+            );
+            this.tutorialDroneZ = Math.max(
+              -14,
+              Math.min(14, playerZ + Math.cos(ang) * 6.0),
+            );
+            if (Math.hypot(this.tutorialDroneX, this.tutorialDroneZ) < 2.2) {
+              this.tutorialDroneZ = -3.4;
+            }
+          }
+
+          const registered = this.logic.registerTelegraphWave(
+            {
+              attackId,
+              sourceEnemyId: 'tutorial_practice_drone',
+              sourceKind: 'sec_drone_01',
+              shape: 'ring',
+              strength: 'normal',
+              originX: this.tutorialDroneX,
+              originY: 0,
+              originZ: this.tutorialDroneZ,
+              dirX: 0,
+              dirZ: 1,
+              radiusM: VR_TUTORIAL_CONSTANTS.INVERSION_WAVE_RADIUS_M,
+              lengthM: 0,
+              spawnMissionTimeSec: spawnTime,
+              impactMissionTimeSec: impactTime,
+              damage: 12,
+            },
+            state.runId,
+          );
+          if (registered) {
+            this.tutorialActiveWaveAttackId = attackId;
+            this.audio.playSe({ kind: 'telegraph_charge', heavy: false });
+          }
+        }
+      }
+
+      this.syncTutorialVisualNow(playerX, playerZ, state.missionTimeSec);
+      return;
+    }
+
+    if (step === 'COMPLETE') {
+      this.host.syncTutorialVisual?.(null);
+      const tick = this.tutorial.tickReadyBanner(dt);
+      if (tick.bannerJustFinished || !this.tutorial.isShowingReadyBanner()) {
+        this.startMainWavesFromTutorial();
+      }
+    }
+  }
+
+  private handleTutorialWaveResolvedWithoutReversal(): void {
+    this.tutorialActiveWaveAttackId = null;
+    this.logic.clampTutorialShieldFloor(50);
+
+    const miss = this.tutorial.recordInversionWaveResolvedWithoutReversal();
+    if (miss.autoCompleted) {
+      this.logic.setTutorialPracticeWindowActive(false);
+      this.logic.clearAllTelegraphWaves();
+      this.host.syncTutorialVisual?.(null);
+      this.host.onTutorialCompleted?.();
+      this.audio.playSe({ kind: 'terminal_activate' });
+      this.triggerCustomKacchoCallout(
+        'かいひの かんかく バッチリ！ さあ 本番ウェーブへ いくよ！',
+        'excited',
+        2.8,
+        true,
+      );
+      this.hudDirtyFlag = true;
+      return;
+    }
+
+    this.tutorialNextWaveCooldownSec =
+      VR_TUTORIAL_CONSTANTS.INVERSION_WAVE_INTERVAL_SEC;
+    if (miss.showAssistOffer) {
+      this.triggerCustomKacchoCallout(
+        'つうじょう かいひ でも よけられるよ！ もう1かい 反転 にチャレンジ か、そのまま本番へ！',
+        'happy',
+        3.8,
+        false,
+      );
+    } else {
+      this.triggerCustomKacchoCallout(
+        'おしい！ オレンジの 輪 が 白くひかる しゅんかんに かいひボタン だよ！',
+        'alert',
+        3.2,
+        false,
+      );
+    }
+    this.hudDirtyFlag = true;
+  }
+
   private findWaveSourcePosition(
     waves: readonly VrActiveTelegraphState[],
     attackIds: readonly string[],
@@ -1482,6 +1908,29 @@ export class VrCombatManager {
 
     if (!this.lowStimulus) {
       this.host.addCameraShake?.(0.14, 9.0);
+    }
+
+    // チュートリアル Step 3 の反転初体験達成！
+    if (
+      !this.tutorialMainWavesStarted &&
+      this.tutorial.getStep() === 'STEP_3_INVERSION'
+    ) {
+      const tutRes = this.tutorial.recordInversionReversalSuccess();
+      if (tutRes.completed) {
+        this.tutorialActiveWaveAttackId = null;
+        this.logic.setTutorialPracticeWindowActive(false);
+        this.logic.clearAllTelegraphWaves();
+        this.host.syncTutorialVisual?.(null);
+        this.host.onTutorialCompleted?.();
+        this.triggerCustomKacchoCallout(
+          'すごーい！！『反転』だいせいこう！！ さあ ほんばん スタートだよ！！',
+          'proud',
+          3.4,
+          true,
+        );
+        this.hudDirtyFlag = true;
+        return;
+      }
     }
 
     if (params.novaBecameReady) {
@@ -1583,13 +2032,26 @@ export class VrCombatManager {
           if (!this.lowStimulus) {
             this.host.addCameraShake?.(0.24, 7.5);
           }
-          if (ev.lowShieldNow && !ev.defeatedPlayer) {
+          if (
+            !this.tutorialMainWavesStarted &&
+            this.tutorialActiveWaveAttackId !== null &&
+            ev.attackId === this.tutorialActiveWaveAttackId
+          ) {
+            this.handleTutorialWaveResolvedWithoutReversal();
+          } else if (ev.lowShieldNow && !ev.defeatedPlayer) {
             this.audio.playSe({ kind: 'shield_low_warn' });
             this.triggerKacchoCallout('shield_low');
           }
           this.hudDirtyFlag = true;
           break;
         case 'wave_expired_harmless':
+          if (
+            !this.tutorialMainWavesStarted &&
+            this.tutorialActiveWaveAttackId !== null &&
+            ev.attackId === this.tutorialActiveWaveAttackId
+          ) {
+            this.handleTutorialWaveResolvedWithoutReversal();
+          }
           break;
         case 'zero_nova_cast':
           break;
@@ -1680,6 +2142,48 @@ export class VrCombatManager {
     let bestDistPlayer = Infinity;
     let bestScreenX01 = 0.5;
     let bestScreenY01 = 0.5;
+
+    // チュートリアル STEP 2（停止端末のパルス起動）中は停止端末をロックオン対象にする
+    if (
+      !this.tutorialMainWavesStarted &&
+      this.tutorial.getStep() === 'STEP_2_TERMINAL'
+    ) {
+      const tx = VR_TUTORIAL_CONSTANTS.TERMINAL_X;
+      const ty =
+        VR_STAGE_CONFIG.floorY + VR_TUTORIAL_CONSTANTS.TERMINAL_AIM_HEIGHT_M;
+      const tz = VR_TUTORIAL_CONSTANTS.TERMINAL_Z;
+      const distPlayer = Math.hypot(tx - playerX, tz - playerZ);
+      if (distPlayer <= VR_COMBAT_CONSTANTS.AIM_ASSIST_MAX_DIST_M) {
+        const cdx = tx - camX;
+        const cdy = ty - camY;
+        const cdz = tz - camZ;
+        const camDist = Math.hypot(cdx, cdy, cdz);
+        if (camDist >= 0.08) {
+          const invCamDist = 1 / camDist;
+          const dot =
+            (cdx * fwdX + cdy * fwdY + cdz * fwdZ) * invCamDist;
+          if (dot >= 0.72) {
+            this.scratchNdc.set(tx, ty, tz).project(camera);
+            if (this.scratchNdc.z >= -1 && this.scratchNdc.z <= 1) {
+              const sx01 = (this.scratchNdc.x + 1) * 0.5;
+              const sy01 = (1 - this.scratchNdc.y) * 0.5;
+              if (sx01 >= 0.02 && sx01 <= 0.98 && sy01 >= 0.02 && sy01 <= 0.98) {
+                this.scratchTutorialTerminalSnapshot.hp = Math.max(
+                  0,
+                  VR_TUTORIAL_CONSTANTS.TERMINAL_REQUIRED_HITS *
+                    (1 - this.tutorial.getTerminalProgress01()),
+                );
+                bestEnemy = this.scratchTutorialTerminalSnapshot;
+                bestScore = dot;
+                bestDistPlayer = distPlayer;
+                bestScreenX01 = sx01;
+                bestScreenY01 = sy01;
+              }
+            }
+          }
+        }
+      }
+    }
 
     for (let i = 0; i < activeEnemies.length; i += 1) {
       const enemy = activeEnemies[i];
@@ -2346,6 +2850,65 @@ export class VrCombatManager {
       const nextY = prevY + p.dirY * stepDist;
       const nextZ = prevZ + p.dirZ * stepDist;
 
+      // 0. チュートリアル停止端末へのパルスヒット判定（STEP_2_TERMINAL）
+      if (
+        !this.tutorialMainWavesStarted &&
+        this.tutorial.getStep() === 'STEP_2_TERMINAL'
+      ) {
+        const tx = VR_TUTORIAL_CONSTANTS.TERMINAL_X;
+        const ty =
+          VR_STAGE_CONFIG.floorY + VR_TUTORIAL_CONSTANTS.TERMINAL_AIM_HEIGHT_M;
+        const tz = VR_TUTORIAL_CONSTANTS.TERMINAL_Z;
+        const termHitR =
+          VR_TUTORIAL_CONSTANTS.TERMINAL_HIT_RADIUS_M +
+          VR_COMBAT_CONSTANTS.PULSE_HIT_RADIUS_M;
+        const termDistSq = segmentPointDistSq3D(
+          prevX,
+          prevY,
+          prevZ,
+          nextX,
+          nextY,
+          nextZ,
+          tx,
+          ty,
+          tz,
+        );
+        if (termDistSq <= termHitR * termHitR) {
+          const hitRes = this.tutorial.recordTerminalPulseHit();
+          this.vfx.spawnHitSparks(nextX, nextY, nextZ, 'cyan', hitSparkCount);
+          this.audio.playSe({
+            kind: 'pulse_hit',
+            armored: false,
+          });
+          if (hitRes.completedStep) {
+            this.logic.grantTutorialEnergy(hitRes.energyReward);
+            this.audio.playSe({ kind: 'terminal_activate' });
+            this.vfx.spawnHitSparks(
+              tx,
+              ty,
+              tz,
+              'cyan',
+              this.lowStimulus ? 8 : 16,
+            );
+            this.logic.setTutorialPracticeWindowActive(true);
+            this.tutorialDroneX = VR_TUTORIAL_CONSTANTS.DRONE_X;
+            this.tutorialDroneZ = VR_TUTORIAL_CONSTANTS.DRONE_Z;
+            this.tutorialNextWaveCooldownSec = 0.75;
+            this.lockedEnemySnapshot = null;
+            this.lockOnHudTarget = null;
+            this.triggerCustomKacchoCallout(
+              'でんりょく ふっきゅう！ エネルギー+30 ほきゅう！ つぎは オレンジの わ を ギリギリで かいひして『反転』だ！',
+              'excited',
+              4.2,
+              true,
+            );
+          }
+          p.active = false;
+          this.hudDirtyFlag = true;
+          continue;
+        }
+      }
+
       // 1. 敵ヒット判定（線分 vs 球）
       let hitEnemy: VrEnemySnapshot | null = null;
       let closestEnemyDistSq = Infinity;
@@ -2567,6 +3130,12 @@ export class VrCombatManager {
         )
       : false;
 
+    const tutorialSnap = this.tutorial.getSnapshot();
+    const isTutorialRunning =
+      isStageActive &&
+      !this.tutorialMainWavesStarted &&
+      (tutorialSnap.active || tutorialSnap.showReadyBanner);
+
     this.hudSnapshot = {
       active: isStageActive || (phase === 'result' && this.lastResultSummary !== null),
       runId: st.runId,
@@ -2579,7 +3148,9 @@ export class VrCombatManager {
         '',
       isPaused: st.isPaused,
       lowStimulus: this.lowStimulus,
-      missionTimeMs: Math.round(st.missionTimeSec * 1000),
+      missionTimeMs: this.tutorialMainWavesStarted
+        ? Math.round(st.missionTimeSec * 1000)
+        : 0,
       shield: Math.max(0, Math.round(st.shield)),
       maxShield: st.maxShield,
       energy: Math.max(0, Math.min(st.maxEnergy, Math.round(st.energy))),
@@ -2596,7 +3167,11 @@ export class VrCombatManager {
       isInReversalFlashWindow,
       waveIndex: wave.waveIndex,
       totalWaves: wave.totalWaves,
-      waveObjectiveJa: wave.waveObjectiveJa,
+      waveObjectiveJa: isTutorialRunning
+        ? tutorialSnap.showReadyBanner
+          ? 'SIMULATION READY // WAVE 1 START'
+          : tutorialSnap.titleJa
+        : wave.waveObjectiveJa,
       remainingTargetsInWave: wave.remainingTargetsInWave,
       terminalAvailable:
         isStageActive &&
@@ -2612,6 +3187,7 @@ export class VrCombatManager {
       hitFlash01: isStageActive ? this.hitFlash01 : 0,
       novaFlash01: isStageActive ? this.novaFlash01 : 0,
       combatResult: phase === 'result' ? this.lastResultSummary : null,
+      tutorial: tutorialSnap,
     };
   }
 

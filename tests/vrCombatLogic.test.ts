@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
 import {
+  VrChapter1TutorialStateMachine,
   VrCombatLogicEngine,
   buildVrDefeatHint,
   canExecuteVrCombatAction,
   computeVrCombatScoreAndRank,
   isPointInsideTelegraphHazard,
+  shouldRunChapter1Tutorial,
   simulateTimedCombatSequence,
   type VrTimedCombatCommand,
 } from '../src/vr/vrCombatLogic.ts';
 import {
   VR_COMBAT_CONSTANTS,
+  VR_TUTORIAL_CONSTANTS,
   type VrCombatActionKind,
   type VrCombatResultSummary,
   type VrDefeatReasonKind,
@@ -1362,6 +1365,319 @@ test('11. Hazard geometry (ring & line capsule), pulse fire interval, enemy wave
   engine.removeWavesByEnemy('drone_a');
   assert.equal(engine.getState().activeWaves.length, 1);
   assert.equal(engine.getState().activeWaves[0].sourceEnemyId, 'drone_b');
+});
+
+// =============================================================================
+// 12. 0〜1分実践チュートリアル完全フロー（MOVE -> TERMINAL(+30E) -> INVERSION(0.30秒窓) -> READY -> Wave 1移行）
+// =============================================================================
+test('12. Chapter 1 practical tutorial flow: MOVE -> TERMINAL (+30E) -> INVERSION (0.30s window) -> COMPLETE -> Main Wave 1 reset', () => {
+  const tut = new VrChapter1TutorialStateMachine();
+  const engine = new VrCombatLogicEngine();
+
+  assert.equal(
+    engine.startRun({
+      runId: 300,
+      stageId: 'chapter1_lab',
+      accessMode: 'action',
+    }),
+    true,
+  );
+  tut.start(true);
+
+  assert.equal(tut.getStep(), 'STEP_1_MOVE');
+  assert.equal(tut.isActive(), true);
+  assert.equal(tut.isBlockingMainWaves(), true);
+  assert.equal(tut.getSnapshot().stepNumber, 1);
+
+  // ターゲット床から遠い位置では進行しない
+  const farRes = tut.evaluatePlayerMove(
+    VR_TUTORIAL_CONSTANTS.MOVE_TARGET_X,
+    VR_TUTORIAL_CONSTANTS.MOVE_TARGET_Z + VR_TUTORIAL_CONSTANTS.MOVE_TARGET_RADIUS_M + 1.0,
+  );
+  assert.equal(farRes.advanced, false);
+  assert.equal(farRes.step, 'STEP_1_MOVE');
+
+  // ターゲット床へ到達 → STEP_2_TERMINAL へ即移行
+  const arriveRes = tut.evaluatePlayerMove(
+    VR_TUTORIAL_CONSTANTS.MOVE_TARGET_X,
+    VR_TUTORIAL_CONSTANTS.MOVE_TARGET_Z + VR_TUTORIAL_CONSTANTS.MOVE_TARGET_RADIUS_M - 0.1,
+  );
+  assert.equal(arriveRes.advanced, true);
+  assert.equal(arriveRes.step, 'STEP_2_TERMINAL');
+  assert.equal(tut.getSnapshot().stepNumber, 2);
+
+  // 停止端末へパルス命中 → 規定回数で 100% 復旧＆エネルギー +30 補給 → STEP_3_INVERSION
+  for (let h = 1; h < VR_TUTORIAL_CONSTANTS.TERMINAL_REQUIRED_HITS; h += 1) {
+    const mid = tut.recordTerminalPulseHit();
+    assert.equal(mid.hit, true);
+    assert.equal(mid.completedStep, false);
+    assert.equal(mid.energyReward, 0);
+    assert.equal(mid.step, 'STEP_2_TERMINAL');
+  }
+  const finalHit = tut.recordTerminalPulseHit();
+  assert.equal(finalHit.hit, true);
+  assert.equal(finalHit.completedStep, true);
+  assert.equal(finalHit.progress01, 1);
+  assert.equal(finalHit.energyReward, VR_TUTORIAL_CONSTANTS.TERMINAL_ENERGY_REWARD);
+  assert.equal(finalHit.step, 'STEP_3_INVERSION');
+
+  const energyGrant = engine.grantTutorialEnergy(finalHit.energyReward);
+  assert.equal(energyGrant.energyGained, 30);
+  assert.equal(energyGrant.energyAfter, 30);
+
+  // STEP_3_INVERSION 中のみ 0.30秒の親切反転窓を有効化
+  assert.equal(tut.isPracticeReversalWindowActive(), true);
+  engine.setTutorialPracticeWindowActive(true);
+  assert.equal(
+    engine.getReversalWindowSec(),
+    VR_COMBAT_CONSTANTS.REVERSAL_WINDOW_PRACTICE_SEC,
+  );
+
+  // 0.301秒前では反転不成立
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'tut_miss_0301',
+      originX: 0,
+      originZ: 0,
+      radiusM: VR_TUTORIAL_CONSTANTS.INVERSION_WAVE_RADIUS_M,
+      impactMissionTimeSec: 1.0,
+    }),
+    300,
+  );
+  advanceExact(engine, 0.699, 0, 0);
+  const earlyDodge = engine.tryStartDodge({
+    eventRunId: 300,
+    moveInputX: 1,
+    moveInputZ: 0,
+    playerYaw: 0,
+    playerX: 0,
+    playerZ: 0,
+  });
+  assert.equal(earlyDodge.started, true);
+  assert.equal(earlyDodge.reversalTriggered, false);
+
+  // 0.300秒ちょうど（IEEE-754 境界含む）で反転成功！
+  advanceExact(engine, 2.0, 0, 0);
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'tut_hit_0300',
+      originX: 0,
+      originZ: 0,
+      radiusM: VR_TUTORIAL_CONSTANTS.INVERSION_WAVE_RADIUS_M,
+      impactMissionTimeSec: 3.0,
+    }),
+    300,
+  );
+  advanceExact(engine, 2.7, 0, 0);
+  const revDodge = engine.tryStartDodge({
+    eventRunId: 300,
+    moveInputX: 1,
+    moveInputZ: 0,
+    playerYaw: 0,
+    playerX: 0,
+    playerZ: 0,
+  });
+  assert.equal(revDodge.started, true);
+  assert.equal(revDodge.reversalTriggered, true);
+  assert.equal(revDodge.energyAfter, 55); // 端末 +30 + 反転 +25
+
+  const invRes = tut.recordInversionReversalSuccess();
+  assert.equal(invRes.completed, true);
+  assert.equal(invRes.step, 'COMPLETE');
+  assert.equal(tut.getCompletionReason(), 'completed');
+  assert.equal(tut.isShowingReadyBanner(), true);
+  assert.equal(tut.getSnapshot().showReadyBanner, true);
+
+  // READY バナーを規定秒数カウントダウンして本番 Wave 1 へ移行
+  let finishedBanner = false;
+  for (let i = 0; i < 40; i += 1) {
+    const tick = tut.tickReadyBanner(0.05);
+    if (tick.bannerJustFinished) {
+      finishedBanner = true;
+      break;
+    }
+  }
+  assert.equal(finishedBanner, true);
+  assert.equal(tut.isShowingReadyBanner(), false);
+  assert.equal(tut.isBlockingMainWaves(), false);
+
+  // 本番 Wave 1 開始遷移: タイマー 0 リセット・シールド全回復・標準 0.18秒窓へ復帰・エネルギー引き継ぎ
+  engine.beginMainWavesAfterTutorial();
+  const postState = engine.getState();
+  assert.equal(postState.missionTimeSec, 0);
+  assert.equal(postState.shield, postState.maxShield);
+  assert.equal(postState.damageTaken, 0);
+  assert.equal(postState.energy, 55);
+  assert.equal(
+    engine.getReversalWindowSec(),
+    VR_COMBAT_CONSTANTS.REVERSAL_WINDOW_STANDARD_SEC,
+  );
+});
+
+// =============================================================================
+// 13. ワンタップスキップでどのステップからでも即 COMPLETE（READY演出省略・本番直行）
+// =============================================================================
+test('13. One-tap skip transitions immediately to COMPLETE from any tutorial step', () => {
+  const stepsToTest: readonly ('STEP_1_MOVE' | 'STEP_2_TERMINAL' | 'STEP_3_INVERSION')[] = [
+    'STEP_1_MOVE',
+    'STEP_2_TERMINAL',
+    'STEP_3_INVERSION',
+  ];
+
+  for (const targetStep of stepsToTest) {
+    const tut = new VrChapter1TutorialStateMachine();
+    tut.start(true);
+    if (targetStep === 'STEP_2_TERMINAL' || targetStep === 'STEP_3_INVERSION') {
+      tut.evaluatePlayerMove(
+        VR_TUTORIAL_CONSTANTS.MOVE_TARGET_X,
+        VR_TUTORIAL_CONSTANTS.MOVE_TARGET_Z,
+      );
+    }
+    if (targetStep === 'STEP_3_INVERSION') {
+      for (let i = 0; i < VR_TUTORIAL_CONSTANTS.TERMINAL_REQUIRED_HITS; i += 1) {
+        tut.recordTerminalPulseHit();
+      }
+    }
+    assert.equal(tut.getStep(), targetStep);
+
+    const skipped = tut.skip();
+    assert.equal(skipped.skipped, true);
+    assert.equal(skipped.step, 'COMPLETE');
+    assert.equal(tut.getCompletionReason(), 'skipped');
+    assert.equal(tut.isActive(), false);
+    assert.equal(tut.isShowingReadyBanner(), false);
+    assert.equal(tut.isBlockingMainWaves(), false);
+
+    // すでに完了済みの再スキップは安全に no-op
+    assert.equal(tut.skip().skipped, false);
+  }
+
+  // 非アクティブ時のスキップも安全に no-op
+  const inactiveTut = new VrChapter1TutorialStateMachine();
+  assert.equal(inactiveTut.skip().skipped, false);
+});
+
+// =============================================================================
+// 14. STEP_3_INVERSION 詰み防止フォールバック（2回失敗で親切補助・3回目で自動突破＋シールド下限保護）
+// =============================================================================
+test('14. Tutorial Step 3 anti-stuck safety fallback and shield floor protection', () => {
+  const tut = new VrChapter1TutorialStateMachine();
+  tut.start(true);
+  tut.evaluatePlayerMove(
+    VR_TUTORIAL_CONSTANTS.MOVE_TARGET_X,
+    VR_TUTORIAL_CONSTANTS.MOVE_TARGET_Z,
+  );
+  for (let i = 0; i < VR_TUTORIAL_CONSTANTS.TERMINAL_REQUIRED_HITS; i += 1) {
+    tut.recordTerminalPulseHit();
+  }
+  assert.equal(tut.getStep(), 'STEP_3_INVERSION');
+
+  // 1回目の失敗: まだ補助オファーなし
+  const miss1 = tut.recordInversionWaveResolvedWithoutReversal();
+  assert.equal(miss1.attemptCount, 1);
+  assert.equal(miss1.showAssistOffer, false);
+  assert.equal(miss1.autoCompleted, false);
+  assert.equal(tut.getSnapshot().showAssistOffer, false);
+
+  // 2回目の失敗: 親切補助オファー表示（「このまま本番へ」選択可能）
+  const miss2 = tut.recordInversionWaveResolvedWithoutReversal();
+  assert.equal(miss2.attemptCount, 2);
+  assert.equal(miss2.showAssistOffer, true);
+  assert.equal(miss2.autoCompleted, false);
+  assert.equal(tut.getSnapshot().showAssistOffer, true);
+
+  // 3回目の失敗: 詰み防止で自動突破（assist_fallback）
+  const miss3 = tut.recordInversionWaveResolvedWithoutReversal();
+  assert.equal(miss3.attemptCount, 3);
+  assert.equal(miss3.autoCompleted, true);
+  assert.equal(miss3.step, 'COMPLETE');
+  assert.equal(tut.getCompletionReason(), 'assist_fallback');
+  assert.equal(tut.isShowingReadyBanner(), true);
+
+  // チュートリアル中シールド下限保護（被弾で敗北しないこと）
+  const engine = new VrCombatLogicEngine();
+  engine.startRun({
+    runId: 305,
+    stageId: 'chapter1_lab',
+    accessMode: 'action',
+  });
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'tut_heavy_hit',
+      damage: 80,
+      impactMissionTimeSec: 0.5,
+    }),
+    305,
+  );
+  advanceExact(engine, 0.55, 0, 0);
+  assert.equal(engine.getState().shield, 20);
+  engine.clampTutorialShieldFloor(50);
+  assert.equal(engine.getState().shield, 50);
+});
+
+// =============================================================================
+// 15. チュートリアル自動省略＆ロビー再選択ロジック（shouldRunChapter1Tutorial）
+// =============================================================================
+test('15. Tutorial auto-omit after completion on rematch/re-entry and explicit lobby re-enable', () => {
+  // 初回の第1章出撃: 自動ON
+  assert.equal(
+    shouldRunChapter1Tutorial({
+      stageId: 'chapter1_lab',
+      tutorialCompletedPreviously: false,
+    }),
+    true,
+  );
+
+  // 完了後の次回出撃: デフォルト自動省略
+  assert.equal(
+    shouldRunChapter1Tutorial({
+      stageId: 'chapter1_lab',
+      tutorialCompletedPreviously: true,
+    }),
+    false,
+  );
+
+  // 完了後の即再戦（リトライ）: 自動省略（ロビーフラグがONでも再戦では省略）
+  assert.equal(
+    shouldRunChapter1Tutorial({
+      stageId: 'chapter1_lab',
+      tutorialCompletedPreviously: true,
+      forceTutorialFromLobby: true,
+      isRematch: true,
+    }),
+    false,
+  );
+
+  // 完了後にロビーで「チュートリアルから始める」を選び直した場合: 実行ON
+  assert.equal(
+    shouldRunChapter1Tutorial({
+      stageId: 'chapter1_lab',
+      tutorialCompletedPreviously: true,
+      forceTutorialFromLobby: true,
+      isRematch: false,
+    }),
+    true,
+  );
+
+  // 初回でもロビーで明示的にOFFにした場合: 省略
+  assert.equal(
+    shouldRunChapter1Tutorial({
+      stageId: 'chapter1_lab',
+      tutorialCompletedPreviously: false,
+      forceTutorialFromLobby: false,
+    }),
+    false,
+  );
+
+  // 抽象練習室では常にOFF
+  assert.equal(
+    shouldRunChapter1Tutorial({
+      stageId: 'practice_abstract',
+      tutorialCompletedPreviously: false,
+      forceTutorialFromLobby: true,
+    }),
+    false,
+  );
 });
 
 console.log(`\nALL ${passed} VR COMBAT LOGIC TESTS PASSED`);

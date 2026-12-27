@@ -59,6 +59,70 @@ export const VR_COMBAT_CONSTANTS = {
   AIM_ASSIST_MIN_DOT: 0.84,
 } as const;
 
+export const VR_TUTORIAL_CONSTANTS = {
+  MOVE_TARGET_X: 0,
+  MOVE_TARGET_Z: 10.2,
+  MOVE_TARGET_RADIUS_M: 2.15,
+  TERMINAL_X: 0,
+  TERMINAL_Z: 5.0,
+  TERMINAL_AIM_HEIGHT_M: 1.45,
+  TERMINAL_HIT_RADIUS_M: 1.15,
+  TERMINAL_REQUIRED_HITS: 4,
+  TERMINAL_ENERGY_REWARD: 30,
+  DRONE_X: 0,
+  DRONE_Y: 1.75,
+  DRONE_Z: -3.4,
+  INVERSION_WAVE_RADIUS_M: 13.5,
+  INVERSION_WAVE_CHARGE_SEC: 1.65,
+  INVERSION_WAVE_INTERVAL_SEC: 1.25,
+  INVERSION_ASSIST_HINT_ATTEMPT: 2,
+  INVERSION_AUTO_PASS_ATTEMPT: 3,
+  READY_BANNER_DURATION_SEC: 1.5,
+} as const;
+
+export type VrTutorialStepId =
+  | 'INACTIVE'
+  | 'STEP_1_MOVE'
+  | 'STEP_2_TERMINAL'
+  | 'STEP_3_INVERSION'
+  | 'COMPLETE';
+
+export type VrTutorialCompletionReason =
+  | 'none'
+  | 'completed'
+  | 'assist_fallback'
+  | 'skipped';
+
+export interface VrTutorialHudSnapshot {
+  readonly active: boolean;
+  readonly step: VrTutorialStepId;
+  readonly stepNumber: number;
+  readonly totalSteps: number;
+  readonly titleJa: string;
+  readonly hintJa: string;
+  readonly terminalProgress01: number;
+  readonly inversionFailedAttempts: number;
+  readonly showAssistOffer: boolean;
+  readonly showReadyBanner: boolean;
+  readonly completionReason: VrTutorialCompletionReason;
+}
+
+export function createInitialVrTutorialHudSnapshot(): VrTutorialHudSnapshot {
+  return {
+    active: false,
+    step: 'INACTIVE',
+    stepNumber: 0,
+    totalSteps: 3,
+    titleJa: '',
+    hintJa: '',
+    terminalProgress01: 0,
+    inversionFailedAttempts: 0,
+    showAssistOffer: false,
+    showReadyBanner: false,
+    completionReason: 'none',
+  };
+}
+
 export type VrCombatActionKind =
   | 'move'
   | 'pulse_fire'
@@ -100,7 +164,8 @@ export type VrBuddyCalloutKind =
   | 'nova_ready'
   | 'shield_low'
   | 'wave_clear'
-  | 'victory';
+  | 'victory'
+  | 'tutorial_step';
 
 export type VrBuddyCalloutEmotion =
   | 'normal'
@@ -507,6 +572,7 @@ export interface VrCombatHudSnapshot {
   readonly hitFlash01: number;
   readonly novaFlash01: number;
   readonly combatResult: VrCombatResultSummary | null;
+  readonly tutorial: VrTutorialHudSnapshot;
 }
 
 export function createInitialVrCombatHudSnapshot(): VrCombatHudSnapshot {
@@ -548,5 +614,6 @@ export function createInitialVrCombatHudSnapshot(): VrCombatHudSnapshot {
     hitFlash01: 0,
     novaFlash01: 0,
     combatResult: null,
+    tutorial: createInitialVrTutorialHudSnapshot(),
   };
 }

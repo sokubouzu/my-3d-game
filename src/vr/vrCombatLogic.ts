@@ -15,6 +15,7 @@ import {
 } from './vrTypes.ts';
 import {
   VR_COMBAT_CONSTANTS,
+  VR_TUTORIAL_CONSTANTS,
   type VrActiveTelegraphState,
   type VrCombatActionCheckInput,
   type VrCombatActionKind,
@@ -32,6 +33,9 @@ import {
   type VrTelegraphStrength,
   type VrTelegraphWaveSpec,
   type VrTerminalAttemptResult,
+  type VrTutorialCompletionReason,
+  type VrTutorialHudSnapshot,
+  type VrTutorialStepId,
   type VrZeroNovaAttemptResult,
 } from './vrCombatTypes.ts';
 
@@ -417,6 +421,7 @@ export class VrCombatLogicEngine {
   private damageTaken = 0;
   private lastHitReason: VrDefeatReasonKind = 'unknown';
   private bestScoreSoFar = 0;
+  private tutorialPracticeWindowActive = false;
 
   private readonly waves: VrActiveTelegraphState[] = [];
   private readonly absorbedAttackIds = new Set<string>();
@@ -526,6 +531,7 @@ export class VrCombatLogicEngine {
       params.bestScoreSoFar > 0
         ? Math.floor(params.bestScoreSoFar)
         : 0;
+    this.tutorialPracticeWindowActive = false;
 
     this.waves.length = 0;
     this.absorbedAttackIds.clear();
@@ -563,6 +569,7 @@ export class VrCombatLogicEngine {
     this.damageTaken = 0;
     this.lastHitReason = 'unknown';
     this.bestScoreSoFar = 0;
+    this.tutorialPracticeWindowActive = false;
 
     this.waves.length = 0;
     this.absorbedAttackIds.clear();
@@ -583,6 +590,7 @@ export class VrCombatLogicEngine {
         this.outcome = 'aborted';
       }
       this.paused = false;
+      this.tutorialPracticeWindowActive = false;
       this.waves.length = 0;
       this.pendingEvents.length = 0;
       if (phase === 'city' || phase === 'returning') {
@@ -608,8 +616,85 @@ export class VrCombatLogicEngine {
     return this.missionTimeSec;
   }
 
+  /**
+   * チュートリアル Step 3（反転初体験）中のみ仕様書どおり 0.30秒の親切判定へ緩和する。
+   */
+  setTutorialPracticeWindowActive(active: boolean): void {
+    this.tutorialPracticeWindowActive = Boolean(active);
+  }
+
+  isTutorialPracticeWindowActive(): boolean {
+    return this.tutorialPracticeWindowActive;
+  }
+
+  /**
+   * チュートリアル停止端末のパルス復旧報酬（仕様書どおり +30 エネルギー）を安全に補給する。
+   */
+  grantTutorialEnergy(amount: number): {
+    energyGained: number;
+    energyAfter: number;
+    novaBecameReady: boolean;
+  } {
+    if (this.phase !== 'stage' || this.outcome !== 'playing') {
+      return {
+        energyGained: 0,
+        energyAfter: this.energy,
+        novaBecameReady: false,
+      };
+    }
+    const safeAmount = Math.max(0, Math.round(sanitizeNonNegativeNumber(amount, 0)));
+    const prevEnergy = this.energy;
+    this.energy = Math.min(this.config.maxEnergy, prevEnergy + safeAmount);
+    const energyGained = this.energy - prevEnergy;
+    const novaBecameReady =
+      prevEnergy < VR_COMBAT_CONSTANTS.ZERO_NOVA_ENERGY_COST &&
+      this.energy >= VR_COMBAT_CONSTANTS.ZERO_NOVA_ENERGY_COST;
+    return {
+      energyGained,
+      energyAfter: this.energy,
+      novaBecameReady,
+    };
+  }
+
+  /**
+   * チュートリアル中の被弾で敗北・詰みが起きないようシールド下限を保護する。
+   */
+  clampTutorialShieldFloor(minShield = 50): void {
+    if (this.phase !== 'stage' || this.outcome !== 'playing') return;
+    const safeMin = Math.max(1, Math.min(this.config.maxShield, Math.round(minShield)));
+    if (this.shield < safeMin) {
+      this.shield = safeMin;
+    }
+  }
+
+  /**
+   * チュートリアル完了／スキップ後に本番 Wave 1 を開始する際のクリーン遷移。
+   * - タイマーは本番 Wave 1 から 0 計測、シールド全回復、被弾ダメージ統計リセット、反転窓を標準 0.18秒へ復帰。
+   * - チュートリアルで端末復旧や反転で獲得したエネルギーはそのまま本番へ持ち越す。
+   */
+  beginMainWavesAfterTutorial(): void {
+    if (this.phase !== 'stage' || this.outcome !== 'playing') return;
+    this.tutorialPracticeWindowActive = false;
+    this.missionTimeSec = 0;
+    this.shield = this.config.maxShield;
+    this.damageTaken = 0;
+    this.lastHitReason = 'unknown';
+    this.comboMultiplier = VR_COMBAT_CONSTANTS.REVERSAL_COMBO_MIN;
+    this.maxComboMultiplier = VR_COMBAT_CONSTANTS.REVERSAL_COMBO_MIN;
+    this.lastReversalMissionTimeSec = null;
+    this.dodgeStartMissionTimeSec = null;
+    this.dodgeCooldownUntilSec = 0;
+    this.dodgeActiveUntilSec = 0;
+    this.invulnUntilSec = 0;
+    this.pulseCooldownUntilSec = 0;
+    this.terminalCooldownUntilSec = 0;
+    this.waves.length = 0;
+    this.absorbedAttackIds.clear();
+    this.pendingEvents.length = 0;
+  }
+
   getReversalWindowSec(): number {
-    if (this.stageId === 'practice_abstract') {
+    if (this.stageId === 'practice_abstract' || this.tutorialPracticeWindowActive) {
       return this.config.reversalWindowPracticeSec;
     }
     return this.config.reversalWindowStandardSec;
@@ -1684,4 +1769,371 @@ export function simulateTimedCombatSequence(
     dodgeResults,
     events,
   };
+}
+
+// =============================================================================
+// PHASE 7-ZF1/ZF2 (UPGRADE-ZF1-VR-INTERIOR-ONBOARD): 0〜1分 実践チュートリアル純粋状態機械
+// =============================================================================
+
+export interface VrTutorialLaunchCheckInput {
+  readonly stageId: VrStageId;
+  readonly tutorialCompletedPreviously: boolean;
+  readonly forceTutorialFromLobby?: boolean;
+  readonly isRematch?: boolean;
+}
+
+/**
+ * 第1章模擬戦（chapter1_lab）開始時に 0〜1分実践チュートリアルを実行するか決定する純粋関数。
+ * - 初回出撃時は自動 ON。
+ * - 完了後の再戦（リトライ）および次回出撃時はデフォルトで自動省略。
+ * - ロビーで「チュートリアルから始める」を選び直した場合のみ再実行可能。
+ */
+export function shouldRunChapter1Tutorial(
+  input: VrTutorialLaunchCheckInput,
+): boolean {
+  if (input.stageId !== 'chapter1_lab') {
+    return false;
+  }
+  if (input.isRematch) {
+    return !input.tutorialCompletedPreviously;
+  }
+  if (input.forceTutorialFromLobby === true) {
+    return true;
+  }
+  if (input.forceTutorialFromLobby === false) {
+    return false;
+  }
+  return !input.tutorialCompletedPreviously;
+}
+
+export interface VrTutorialMoveEvalResult {
+  readonly advanced: boolean;
+  readonly step: VrTutorialStepId;
+}
+
+export interface VrTutorialTerminalHitResult {
+  readonly hit: boolean;
+  readonly completedStep: boolean;
+  readonly progress01: number;
+  readonly energyReward: number;
+  readonly step: VrTutorialStepId;
+}
+
+export interface VrTutorialInversionResult {
+  readonly completed: boolean;
+  readonly step: VrTutorialStepId;
+}
+
+export interface VrTutorialInversionMissResult {
+  readonly attemptCount: number;
+  readonly showAssistOffer: boolean;
+  readonly autoCompleted: boolean;
+  readonly step: VrTutorialStepId;
+}
+
+/**
+ * 仕様書（03/04 DESIGN）準拠「0〜1分 実践チュートリアル」純粋ステートマシン。
+ * - STEP_1_MOVE（発光床へ移動）→ STEP_2_TERMINAL（停止端末パルス起動・エネルギー+30）
+ *   → STEP_3_INVERSION（予告波0.30秒で反転初体験・2回失敗で親切補助／3回目自動突破）→ COMPLETE（READY演出→Wave1）
+ * - ワンタップ skip() でいつでも即座に COMPLETE（本番 Wave 1 直行）へ遷移可能。
+ */
+export class VrChapter1TutorialStateMachine {
+  private step: VrTutorialStepId = 'INACTIVE';
+  private terminalHits = 0;
+  private inversionFailedAttempts = 0;
+  private completionReason: VrTutorialCompletionReason = 'none';
+  private readyBannerRemainingSec = 0;
+
+  start(active: boolean): void {
+    this.terminalHits = 0;
+    this.inversionFailedAttempts = 0;
+    this.completionReason = 'none';
+    this.readyBannerRemainingSec = 0;
+    this.step = active ? 'STEP_1_MOVE' : 'INACTIVE';
+  }
+
+  reset(): void {
+    this.start(false);
+  }
+
+  getStep(): VrTutorialStepId {
+    return this.step;
+  }
+
+  getCompletionReason(): VrTutorialCompletionReason {
+    return this.completionReason;
+  }
+
+  isActive(): boolean {
+    return (
+      this.step === 'STEP_1_MOVE' ||
+      this.step === 'STEP_2_TERMINAL' ||
+      this.step === 'STEP_3_INVERSION'
+    );
+  }
+
+  isPracticeReversalWindowActive(): boolean {
+    return this.step === 'STEP_3_INVERSION';
+  }
+
+  isShowingReadyBanner(): boolean {
+    return this.step === 'COMPLETE' && this.readyBannerRemainingSec > FLOAT_EPS;
+  }
+
+  isBlockingMainWaves(): boolean {
+    return this.isActive() || this.isShowingReadyBanner();
+  }
+
+  getTerminalProgress01(): number {
+    if (this.step === 'STEP_3_INVERSION' || this.step === 'COMPLETE') {
+      return 1;
+    }
+    return Math.max(
+      0,
+      Math.min(1, this.terminalHits / VR_TUTORIAL_CONSTANTS.TERMINAL_REQUIRED_HITS),
+    );
+  }
+
+  evaluatePlayerMove(
+    playerX: number,
+    playerZ: number,
+  ): VrTutorialMoveEvalResult {
+    if (
+      this.step !== 'STEP_1_MOVE' ||
+      !Number.isFinite(playerX) ||
+      !Number.isFinite(playerZ)
+    ) {
+      return { advanced: false, step: this.step };
+    }
+    const dist = Math.hypot(
+      playerX - VR_TUTORIAL_CONSTANTS.MOVE_TARGET_X,
+      playerZ - VR_TUTORIAL_CONSTANTS.MOVE_TARGET_Z,
+    );
+    if (dist <= VR_TUTORIAL_CONSTANTS.MOVE_TARGET_RADIUS_M + FLOAT_EPS) {
+      this.step = 'STEP_2_TERMINAL';
+      this.terminalHits = 0;
+      return { advanced: true, step: this.step };
+    }
+    return { advanced: false, step: this.step };
+  }
+
+  recordTerminalPulseHit(): VrTutorialTerminalHitResult {
+    if (this.step !== 'STEP_2_TERMINAL') {
+      return {
+        hit: false,
+        completedStep: false,
+        progress01: this.getTerminalProgress01(),
+        energyReward: 0,
+        step: this.step,
+      };
+    }
+
+    this.terminalHits = Math.min(
+      VR_TUTORIAL_CONSTANTS.TERMINAL_REQUIRED_HITS,
+      this.terminalHits + 1,
+    );
+    const progress01 =
+      this.terminalHits / VR_TUTORIAL_CONSTANTS.TERMINAL_REQUIRED_HITS;
+    if (this.terminalHits >= VR_TUTORIAL_CONSTANTS.TERMINAL_REQUIRED_HITS) {
+      this.step = 'STEP_3_INVERSION';
+      this.inversionFailedAttempts = 0;
+      return {
+        hit: true,
+        completedStep: true,
+        progress01: 1,
+        energyReward: VR_TUTORIAL_CONSTANTS.TERMINAL_ENERGY_REWARD,
+        step: this.step,
+      };
+    }
+
+    return {
+      hit: true,
+      completedStep: false,
+      progress01,
+      energyReward: 0,
+      step: this.step,
+    };
+  }
+
+  recordInversionReversalSuccess(): VrTutorialInversionResult {
+    if (this.step !== 'STEP_3_INVERSION') {
+      return { completed: false, step: this.step };
+    }
+    this.step = 'COMPLETE';
+    this.completionReason = 'completed';
+    this.readyBannerRemainingSec = VR_TUTORIAL_CONSTANTS.READY_BANNER_DURATION_SEC;
+    return { completed: true, step: this.step };
+  }
+
+  recordInversionWaveResolvedWithoutReversal(): VrTutorialInversionMissResult {
+    if (this.step !== 'STEP_3_INVERSION') {
+      return {
+        attemptCount: this.inversionFailedAttempts,
+        showAssistOffer: false,
+        autoCompleted: false,
+        step: this.step,
+      };
+    }
+
+    this.inversionFailedAttempts += 1;
+    const showAssistOffer =
+      this.inversionFailedAttempts >=
+      VR_TUTORIAL_CONSTANTS.INVERSION_ASSIST_HINT_ATTEMPT;
+
+    if (
+      this.inversionFailedAttempts >=
+      VR_TUTORIAL_CONSTANTS.INVERSION_AUTO_PASS_ATTEMPT
+    ) {
+      this.step = 'COMPLETE';
+      this.completionReason = 'assist_fallback';
+      this.readyBannerRemainingSec =
+        VR_TUTORIAL_CONSTANTS.READY_BANNER_DURATION_SEC;
+      return {
+        attemptCount: this.inversionFailedAttempts,
+        showAssistOffer: true,
+        autoCompleted: true,
+        step: this.step,
+      };
+    }
+
+    return {
+      attemptCount: this.inversionFailedAttempts,
+      showAssistOffer,
+      autoCompleted: false,
+      step: this.step,
+    };
+  }
+
+  skip(): { skipped: boolean; step: VrTutorialStepId } {
+    if (this.step === 'INACTIVE') {
+      return { skipped: false, step: this.step };
+    }
+    if (this.step === 'COMPLETE' && this.readyBannerRemainingSec <= FLOAT_EPS) {
+      return { skipped: false, step: this.step };
+    }
+    this.step = 'COMPLETE';
+    this.completionReason = 'skipped';
+    this.readyBannerRemainingSec = 0;
+    return { skipped: true, step: this.step };
+  }
+
+  tickReadyBanner(dtSec: number): {
+    bannerJustFinished: boolean;
+    remainingSec: number;
+  } {
+    if (
+      this.step !== 'COMPLETE' ||
+      this.readyBannerRemainingSec <= FLOAT_EPS ||
+      typeof dtSec !== 'number' ||
+      !Number.isFinite(dtSec) ||
+      dtSec <= 0
+    ) {
+      return {
+        bannerJustFinished: false,
+        remainingSec: Math.max(0, this.readyBannerRemainingSec),
+      };
+    }
+
+    const safeDt = Math.min(dtSec, VR_COMBAT_CONSTANTS.MAX_DT_SEC);
+    this.readyBannerRemainingSec = Math.max(
+      0,
+      this.readyBannerRemainingSec - safeDt,
+    );
+    const bannerJustFinished = this.readyBannerRemainingSec <= FLOAT_EPS;
+    if (bannerJustFinished) {
+      this.readyBannerRemainingSec = 0;
+    }
+    return {
+      bannerJustFinished,
+      remainingSec: this.readyBannerRemainingSec,
+    };
+  }
+
+  getSnapshot(): VrTutorialHudSnapshot {
+    const showReadyBanner = this.isShowingReadyBanner();
+    const showAssistOffer =
+      this.step === 'STEP_3_INVERSION' &&
+      this.inversionFailedAttempts >=
+        VR_TUTORIAL_CONSTANTS.INVERSION_ASSIST_HINT_ATTEMPT;
+
+    if (this.step === 'STEP_1_MOVE') {
+      return {
+        active: true,
+        step: 'STEP_1_MOVE',
+        stepNumber: 1,
+        totalSteps: 3,
+        titleJa: 'ひかる ゆか へ いどう しよう！',
+        hintJa: 'ひだりスティック（WASD）で まえの シアンこうりん へ すすもう',
+        terminalProgress01: 0,
+        inversionFailedAttempts: 0,
+        showAssistOffer: false,
+        showReadyBanner: false,
+        completionReason: this.completionReason,
+      };
+    }
+
+    if (this.step === 'STEP_2_TERMINAL') {
+      return {
+        active: true,
+        step: 'STEP_2_TERMINAL',
+        stepNumber: 2,
+        totalSteps: 3,
+        titleJa: 'ていしたんまつ を パルスで きどう！',
+        hintJa: 'パルスしゃげき（みぎボタン／J）を あてて でんりょく 100% ＆ エネルギー+30 ほきゅう！',
+        terminalProgress01: this.getTerminalProgress01(),
+        inversionFailedAttempts: 0,
+        showAssistOffer: false,
+        showReadyBanner: false,
+        completionReason: this.completionReason,
+      };
+    }
+
+    if (this.step === 'STEP_3_INVERSION') {
+      return {
+        active: true,
+        step: 'STEP_3_INVERSION',
+        stepNumber: 3,
+        totalSteps: 3,
+        titleJa: 'よこくは で『反転』を たいけん！',
+        hintJa: showAssistOffer
+          ? 'つうじょう かいひ でも よけられるよ！もう1かい 反転 にチャレンジするか、そのまま本番へ！'
+          : 'オレンジの 輪 が 白くひかる しゅんかん（0.30秒）に かいひボタン を おそう！',
+        terminalProgress01: 1,
+        inversionFailedAttempts: this.inversionFailedAttempts,
+        showAssistOffer,
+        showReadyBanner: false,
+        completionReason: this.completionReason,
+      };
+    }
+
+    if (showReadyBanner) {
+      return {
+        active: false,
+        step: 'COMPLETE',
+        stepNumber: 3,
+        totalSteps: 3,
+        titleJa: 'SIMULATION READY // WAVE 1 START',
+        hintJa: 'シールドぜんかいふく！ ほんばん げいげき かいし！',
+        terminalProgress01: 1,
+        inversionFailedAttempts: this.inversionFailedAttempts,
+        showAssistOffer: false,
+        showReadyBanner: true,
+        completionReason: this.completionReason,
+      };
+    }
+
+    return {
+      active: false,
+      step: this.step,
+      stepNumber: this.step === 'COMPLETE' ? 3 : 0,
+      totalSteps: 3,
+      titleJa: '',
+      hintJa: '',
+      terminalProgress01: this.step === 'COMPLETE' ? 1 : 0,
+      inversionFailedAttempts: this.inversionFailedAttempts,
+      showAssistOffer: false,
+      showReadyBanner: false,
+      completionReason: this.completionReason,
+    };
+  }
 }
