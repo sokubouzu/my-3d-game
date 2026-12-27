@@ -31,6 +31,10 @@ export interface VrPbrTexturePack {
   readonly deckTileRoughnessMap: THREE.CanvasTexture;
   readonly deckTileBumpMap: THREE.CanvasTexture;
   readonly softGlowMap: THREE.CanvasTexture;
+  readonly rooftopHoloLogoMap: THREE.CanvasTexture;
+  readonly kacchoHoloFaceMap: THREE.CanvasTexture;
+  readonly conciergePlateMap: THREE.CanvasTexture;
+  readonly conciergeWelcomeMap: THREE.CanvasTexture;
 }
 
 let cachedPack: VrPbrTexturePack | null = null;
@@ -1265,6 +1269,249 @@ function createSoftGlowMap(anisotropy: number): THREE.CanvasTexture {
   return finalizeTexture(canvas, true, false, anisotropy);
 }
 
+// ===========================================================================
+// f) 屋上空間ホログラムロゴ「ZERO FRONTIER」 (1024x384・透明背景 Additive 対応)
+// ===========================================================================
+function createRooftopHoloLogoMap(anisotropy: number): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 384;
+  const { canvas, ctx } = createCanvas2D(w, h);
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+
+    // 淡いホログラム光帯ベース（中央発光グラデーション）
+    const aura = ctx.createRadialGradient(w * 0.5, h * 0.5, 40, w * 0.5, h * 0.5, w * 0.48);
+    aura.addColorStop(0, 'rgba(72, 240, 255, 0.36)');
+    aura.addColorStop(0.52, 'rgba(14, 185, 255, 0.16)');
+    aura.addColorStop(1, 'rgba(0, 110, 255, 0.0)');
+    ctx.fillStyle = aura;
+    ctx.fillRect(0, 0, w, h);
+
+    // 上下サイバーフレーミングライン＆四隅ブラケット
+    ctx.strokeStyle = 'rgba(110, 245, 255, 0.85)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(46, 36);
+    ctx.lineTo(w - 46, 36);
+    ctx.moveTo(46, h - 36);
+    ctx.lineTo(w - 46, h - 36);
+    ctx.stroke();
+
+    const drawCorner = (cx: number, cy: number, dx: number, dy: number): void => {
+      ctx.strokeStyle = '#c8fdff';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(cx + dx * 48, cy);
+      ctx.lineTo(cx, cy);
+      ctx.lineTo(cx, cy + dy * 42);
+      ctx.stroke();
+    };
+    drawCorner(26, 26, 1, 1);
+    drawCorner(w - 26, 26, -1, 1);
+    drawCorner(26, h - 26, 1, -1);
+    drawCorner(w - 26, h - 26, -1, -1);
+
+    // 左右六角形エンブレム装飾
+    for (const sx of [108, w - 108]) {
+      ctx.strokeStyle = 'rgba(84, 242, 255, 0.78)';
+      ctx.lineWidth = 4;
+      drawHexagon(ctx, sx, h * 0.5, 44);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(186, 250, 255, 0.9)';
+      ctx.lineWidth = 2.5;
+      drawHexagon(ctx, sx, h * 0.5, 26);
+      ctx.stroke();
+    }
+
+    // メイン空間ホログラムタイトル「ZERO FRONTIER」
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = '#00e5ff';
+    ctx.shadowBlur = 26;
+    const textGrad = ctx.createLinearGradient(0, 96, 0, 240);
+    textGrad.addColorStop(0, '#ffffff');
+    textGrad.addColorStop(0.45, '#b6fbff');
+    textGrad.addColorStop(1, '#30e6ff');
+    ctx.fillStyle = textGrad;
+    ctx.font = '900 92px "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+    ctx.fillText('ZERO FRONTIER', w * 0.5, 168);
+
+    // 輪郭エッジ発光で遠景視認性を極大化
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(230, 254, 255, 0.85)';
+    ctx.strokeText('ZERO FRONTIER', w * 0.5, 168);
+
+    // サブタイトル帯
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = '#a8f8ff';
+    ctx.font = '800 32px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('NEXT-GEN FULL-DIVE VR ARENA // TAKESHIBA', w * 0.5, 266);
+    ctx.restore();
+
+    // ホログラム走査線エフェクト
+    ctx.fillStyle = 'rgba(180, 252, 255, 0.12)';
+    for (let y = 38; y < h - 38; y += 8) {
+      ctx.fillRect(34, y, w - 68, 2);
+    }
+  }
+  return finalizeTexture(canvas, true, false, anisotropy);
+}
+
+// ===========================================================================
+// g) 屋上カッチョ立体ホログラム用 笑顔バイザーフェイス (256x128)
+// ===========================================================================
+function createKacchoHoloFaceMap(anisotropy: number): THREE.CanvasTexture {
+  const w = 256;
+  const h = 128;
+  const { canvas, ctx } = createCanvas2D(w, h);
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, 'rgba(2, 28, 52, 0.72)');
+    bg.addColorStop(0.5, 'rgba(4, 48, 82, 0.8)');
+    bg.addColorStop(1, 'rgba(2, 24, 46, 0.72)');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // 走査線
+    ctx.fillStyle = 'rgba(110, 246, 255, 0.14)';
+    for (let y = 4; y < h; y += 6) {
+      ctx.fillRect(0, y, w, 2);
+    }
+
+    ctx.save();
+    ctx.strokeStyle = '#9ffaff';
+    ctx.fillStyle = '#9ffaff';
+    ctx.shadowColor = '#00e5ff';
+    ctx.shadowBlur = 16;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // カッチョの嬉しい ^ ^ 笑顔LEDアイ
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.moveTo(58, 62);
+    ctx.quadraticCurveTo(80, 32, 102, 62);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(154, 62);
+    ctx.quadraticCurveTo(176, 32, 198, 62);
+    ctx.stroke();
+
+    // ほっぺのシアン輝点チーク
+    ctx.fillStyle = '#5eeeff';
+    ctx.shadowBlur = 10;
+    for (const cx of [48, 208]) {
+      ctx.beginPath();
+      ctx.arc(cx - 6, 78, 3.5, 0, Math.PI * 2);
+      ctx.arc(cx, 79.5, 3.5, 0, Math.PI * 2);
+      ctx.arc(cx + 6, 78, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 大きく開いた笑顔の口
+    ctx.fillStyle = '#d4fdff';
+    ctx.beginPath();
+    ctx.arc(128, 84, 17, 0.12 * Math.PI, 0.88 * Math.PI);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  return finalizeTexture(canvas, true, false, anisotropy);
+}
+
+// ===========================================================================
+// h) VR受付コンシェルジュ ホロネームプレート ＆ 接近ウェルカムバナー (512x160)
+// ===========================================================================
+function createConciergePlateMap(anisotropy: number): THREE.CanvasTexture {
+  const w = 512;
+  const h = 160;
+  const { canvas, ctx } = createCanvas2D(w, h);
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+
+    drawRoundedRectPath(ctx, 10, 12, w - 20, h - 24, 20);
+    const bg = ctx.createLinearGradient(0, 12, w, h - 12);
+    bg.addColorStop(0, 'rgba(4, 34, 66, 0.82)');
+    bg.addColorStop(0.5, 'rgba(8, 56, 98, 0.86)');
+    bg.addColorStop(1, 'rgba(4, 34, 66, 0.82)');
+    ctx.fillStyle = bg;
+    ctx.fill();
+
+    ctx.strokeStyle = '#5cf2ff';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // 左端シアンステータスバー
+    ctx.fillStyle = '#38f4ff';
+    ctx.fillRect(28, 34, 8, h - 68);
+
+    ctx.save();
+    ctx.shadowColor = '#00e5ff';
+    ctx.shadowBlur = 12;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#7bf5ff';
+    ctx.font = '800 26px "Segoe UI", Arial, monospace';
+    ctx.fillText('CONCIERGE // AI GUIDE', 54, 54);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 44px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
+    ctx.fillText('VRうけつけ', 54, 106);
+    ctx.restore();
+
+    // 右側ミニ六角アイコン
+    ctx.strokeStyle = '#7bf5ff';
+    ctx.lineWidth = 3;
+    drawHexagon(ctx, w - 68, h * 0.5, 30);
+    ctx.stroke();
+    ctx.fillStyle = '#a8fbff';
+    ctx.beginPath();
+    ctx.arc(w - 68, h * 0.5, 9, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return finalizeTexture(canvas, true, false, anisotropy);
+}
+
+function createConciergeWelcomeMap(anisotropy: number): THREE.CanvasTexture {
+  const w = 512;
+  const h = 160;
+  const { canvas, ctx } = createCanvas2D(w, h);
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+
+    drawRoundedRectPath(ctx, 8, 10, w - 16, h - 20, 22);
+    const bg = ctx.createLinearGradient(0, 10, w, h - 10);
+    bg.addColorStop(0, 'rgba(6, 46, 86, 0.88)');
+    bg.addColorStop(0.5, 'rgba(12, 82, 134, 0.92)');
+    bg.addColorStop(1, 'rgba(6, 46, 86, 0.88)');
+    ctx.fillStyle = bg;
+    ctx.fill();
+
+    ctx.strokeStyle = '#8ef8ff';
+    ctx.lineWidth = 4.5;
+    ctx.stroke();
+
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = '#00e5ff';
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = '#8ef8ff';
+    ctx.font = '800 22px "Segoe UI", Arial, monospace';
+    ctx.fillText('WELCOME TO ZERO FRONTIER ARENA', w * 0.5, 48);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 32px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
+    ctx.fillText('ようこそ ZERO FRONTIER へ！', w * 0.5, 104);
+    ctx.restore();
+  }
+  return finalizeTexture(canvas, true, false, anisotropy);
+}
+
 /**
  * ZERO FRONTIER 共有プロシージャル PBR テクスチャパックを初回のみ生成して返す。
  */
@@ -1300,6 +1547,10 @@ export function getOrCreateVrPbrTextures(
         cachedPack.deckTileRoughnessMap,
         cachedPack.deckTileBumpMap,
         cachedPack.softGlowMap,
+        cachedPack.rooftopHoloLogoMap,
+        cachedPack.kacchoHoloFaceMap,
+        cachedPack.conciergePlateMap,
+        cachedPack.conciergeWelcomeMap,
       ];
       for (let i = 0; i < allTex.length; i += 1) {
         allTex[i].anisotropy = anisotropy;
@@ -1319,6 +1570,10 @@ export function getOrCreateVrPbrTextures(
   const cityPromo = createCityPromoBoardSet(anisotropy);
   const deckTile = createDeckTileSet(anisotropy);
   const softGlowMap = createSoftGlowMap(anisotropy);
+  const rooftopHoloLogoMap = createRooftopHoloLogoMap(anisotropy);
+  const kacchoHoloFaceMap = createKacchoHoloFaceMap(anisotropy);
+  const conciergePlateMap = createConciergePlateMap(anisotropy);
+  const conciergeWelcomeMap = createConciergeWelcomeMap(anisotropy);
 
   cachedPack = {
     pearlPanelMap: pearl.map,
@@ -1345,6 +1600,10 @@ export function getOrCreateVrPbrTextures(
     deckTileRoughnessMap: deckTile.roughnessMap,
     deckTileBumpMap: deckTile.bumpMap,
     softGlowMap,
+    rooftopHoloLogoMap,
+    kacchoHoloFaceMap,
+    conciergePlateMap,
+    conciergeWelcomeMap,
   };
 
   return cachedPack;
@@ -1379,6 +1638,10 @@ export function disposeSharedVrPbrTextures(): void {
   cachedPack.deckTileRoughnessMap.dispose();
   cachedPack.deckTileBumpMap.dispose();
   cachedPack.softGlowMap.dispose();
+  cachedPack.rooftopHoloLogoMap.dispose();
+  cachedPack.kacchoHoloFaceMap.dispose();
+  cachedPack.conciergePlateMap.dispose();
+  cachedPack.conciergeWelcomeMap.dispose();
   cachedPack = null;
   cachedAnisotropy = 1;
 }
