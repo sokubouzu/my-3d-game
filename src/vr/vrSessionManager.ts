@@ -22,6 +22,7 @@ import {
   getVrStageTitleJa,
   verifyGuardianMathAnswer,
 } from './vrSafetyGuard.ts';
+import { preloadVrChapter1EnemyModels } from './vrAssetModels';
 
 /**
  * PHASE 7-ZF1 / 7-ZF2: ZERO FRONTIER ARENA VR セッション統合マネージャ。
@@ -516,6 +517,8 @@ export class VrSessionManager {
     this.guardianChallenge = null;
     this.callbacks.clearAllInputs();
     this.audio.playClickSe();
+    // VR ロビー入場時点で第1章模擬戦の小型敵2種 GLB を先行プリロード（Wave 開始時の表示遅延を最小化）
+    void preloadVrChapter1EnemyModels();
     this.notifyStatusChanged();
     return true;
   }
