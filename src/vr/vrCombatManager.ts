@@ -4,6 +4,7 @@ import {
   createNormalizedBoneLookup,
   type LoadedPlayerModel,
 } from '../player/playerModel';
+import { VrCombatPoseController } from '../player/vrCombatPose';
 import {
   VR_STAGE_CATALOG,
   type VrAccessMode,
@@ -23,6 +24,7 @@ import {
   type VrCombatLogicEvent,
   type VrCombatLogicState,
   type VrCombatResultSummary,
+  type VrEnemyKind,
   type VrEnemySnapshot,
   type VrKacchoHudCallout,
   type VrLockOnHudTarget,
@@ -42,12 +44,14 @@ import {
   createVrEnemySystem,
   type VrEnemyDamageResult,
   type VrEnemyNovaResult,
+  type VrEnemyProjectileSpawnSpec,
   type VrEnemySystemHandle,
 } from './vrEnemySystem';
 import {
   createVrCombatAudioEngine,
   type VrCombatAudioHost,
 } from './vrCombatAudio';
+import { VrTacticalSuitController } from './vrTacticalSuit';
 
 /**
  * PHASE 7-ZF2: ZERO FRONTIER VR 戦闘統合マネージャ。
@@ -110,6 +114,26 @@ interface ProjectileSlot {
   ageSec: number;
 }
 
+interface EnemyProjectileSlot {
+  active: boolean;
+  attackId: string;
+  sourceEnemyId: string;
+  sourceKind: VrEnemyKind;
+  x: number;
+  y: number;
+  z: number;
+  dirX: number;
+  dirY: number;
+  dirZ: number;
+  speedMps: number;
+  damage: number;
+  hitRadiusM: number;
+  scale: number;
+  heavy: boolean;
+  traveledM: number;
+  ageSec: number;
+}
+
 interface MutableProjectileRenderItem {
   x: number;
   y: number;
@@ -136,7 +160,9 @@ interface MutableTelegraphRenderItem {
 }
 
 const MAX_PROJECTILES = 48;
+const MAX_ENEMY_PROJECTILES = 32;
 const MAX_TELEGRAPH_RENDER_ITEMS = 24;
+const ENEMY_PROJECTILE_MAX_RANGE_M = 34.0;
 const PLAYER_HEIGHT_M = 1.7;
 const DODGE_MAX_SUBSTEP_M = 0.35;
 const REVERSAL_POPUP_DURATION_SEC = 1.35;
@@ -274,6 +300,9 @@ export class VrCombatManager {
   private readonly projectilePool: ProjectileSlot[] = [];
   private readonly projectileRenderPool: MutableProjectileRenderItem[] = [];
   private readonly projectileRenderBuffer: MutableProjectileRenderItem[] = [];
+  private readonly enemyProjectilePool: EnemyProjectileSlot[] = [];
+  private readonly enemyProjectileRenderPool: MutableProjectileRenderItem[] = [];
+  private readonly enemyProjectileRenderBuffer: MutableProjectileRenderItem[] = [];
   private readonly telegraphRenderPool: MutableTelegraphRenderItem[] = [];
   private readonly telegraphRenderBuffer: MutableTelegraphRenderItem[] = [];
 
@@ -281,6 +310,7 @@ export class VrCombatManager {
   private readonly scratchCamPos = new THREE.Vector3();
   private readonly scratchCamForward = new THREE.Vector3();
   private readonly scratchNdc = new THREE.Vector3();
+  private readonly scratchMuzzleWorld = new THREE.Vector3();
   private readonly scratchPlayerPos = { x: 0, y: 0, z: 0 };
   private readonly scratchKacchoTarget = { x: 0, y: 0, z: 0 };
   private readonly scratchKacchoLookAt = { x: 0, y: 0, z: 0 };
@@ -295,15 +325,25 @@ export class VrCombatManager {
   private hitstopRemainingSec = 0;
   private hitFlash01 = 0;
   private novaFlash01 = 0;
+  private armRecoil01 = 0;
+  private recentFireTimerSec = 0;
+  private novaPose01 = 0;
+  private prevPlayerX = 0;
+  private prevPlayerZ = 0;
+  private hasPrevPlayerPos = false;
+  private playerVelX = 0;
+  private playerVelZ = 0;
   private lastHandledReversalCount = 0;
   private finishedRunId = -1;
   private lastWaveIndex = 1;
   private telegraphWarnEmittedInRun = false;
   private readonly defeatedEnemyIds = new Set<string>();
 
-  // プレイヤー右手ブラスター装着追跡
+  // プレイヤー右手ブラスター・タクティカルVRスーツ・エイム構えIK制御
   private attachedPlayerModel: LoadedPlayerModel | null = null;
   private blasterAttachPending = false;
+  private tacticalSuit: VrTacticalSuitController | null = null;
+  private combatPose: VrCombatPoseController | null = null;
 
   // 照準ロックオン・端末近接・演出ポップアップ
   private lockedEnemySnapshot: VrEnemySnapshot | null = null;
@@ -352,6 +392,37 @@ export class VrCombatManager {
       });
     }
 
+    for (let i = 0; i < MAX_ENEMY_PROJECTILES; i += 1) {
+      this.enemyProjectilePool.push({
+        active: false,
+        attackId: '',
+        sourceEnemyId: '',
+        sourceKind: 'sentinel_02',
+        x: 0,
+        y: 0,
+        z: 0,
+        dirX: 0,
+        dirY: 0,
+        dirZ: 1,
+        speedMps: 22,
+        damage: 16,
+        hitRadiusM: 0.5,
+        scale: 1,
+        heavy: true,
+        traveledM: 0,
+        ageSec: 0,
+      });
+      this.enemyProjectileRenderPool.push({
+        x: 0,
+        y: 0,
+        z: 0,
+        dirX: 0,
+        dirY: 0,
+        dirZ: 1,
+        scale: 1,
+      });
+    }
+
     for (let i = 0; i < MAX_TELEGRAPH_RENDER_ITEMS; i += 1) {
       this.telegraphRenderPool.push({
         attackId: '',
@@ -387,10 +458,29 @@ export class VrCombatManager {
             }
           }
         },
+        onEmitEnemyProjectile: (spec) => {
+          const state = this.logic.getState();
+          if (state.phase !== 'stage' || state.outcome !== 'playing') return;
+          this.spawnEnemyProjectile(spec);
+        },
         onEnemyChargeStart: (_enemy, heavy) => {
           const state = this.logic.getState();
           if (state.phase !== 'stage' || state.outcome !== 'playing') return;
           this.audio.playSe({ kind: 'telegraph_charge', heavy });
+        },
+        onSentinelFootstep: (_enemy, distToPlayerM) => {
+          const state = this.logic.getState();
+          if (state.phase !== 'stage' || state.outcome !== 'playing') return;
+          this.audio.playSe({
+            kind: 'sentinel_footstep',
+            distanceM: distToPlayerM,
+          });
+          // 近距離（約10m以内）での重装ウォーカーの微細なカメラ揺れ（低刺激モード時は無効）
+          if (!this.lowStimulus && distToPlayerM <= 10.5) {
+            const proximity = clamp01(1 - distToPlayerM / 10.5);
+            const shakeIntensity = 0.022 + proximity * 0.048;
+            this.host.addCameraShake?.(shakeIntensity, 10.5);
+          }
         },
         onEnemyDefeated: (enemy) => {
           this.handleEnemyDefeated(enemy);
@@ -460,6 +550,11 @@ export class VrCombatManager {
     this.vfx.setActive(true);
     this.vfx.setLowStimulus(this.lowStimulus);
     this.ensureBlasterAttached(true);
+    this.tacticalSuit?.setActive(true);
+    this.tacticalSuit?.setBoostIntensity(0);
+    this.hasPrevPlayerPos = false;
+    this.playerVelX = 0;
+    this.playerVelZ = 0;
 
     // オーディオ開始（ステージ専用 BGM）
     this.audio.unlockAndResume();
@@ -480,6 +575,9 @@ export class VrCombatManager {
 
     // 端末近接状態初期化
     const pose = this.host.getPlayerPose();
+    this.prevPlayerX = pose.x;
+    this.prevPlayerZ = pose.z;
+    this.hasPrevPlayerPos = true;
     const nearInfo = this.host.isNearStageTerminal(pose.x, pose.z);
     this.nearbyTerminal = nearInfo.near;
     this.nearbyTerminalDistM = nearInfo.distM;
@@ -493,9 +591,16 @@ export class VrCombatManager {
     this.releaseAllCombatInputs();
     this.purgeTransientCombatObjects();
 
-    // ブラスターを確実に非表示・デタッチ（街での残存 0 件を保証）
+    // ブラスター・タクティカルVRスーツ・戦闘構えIKを確実に解除（街での残存 0 件・普段着100%復元）
     this.vfx.setBlasterVisible(false);
     this.vfx.attachPlayerBlaster(null);
+    this.tacticalSuit?.setActive(false);
+    this.combatPose?.reset();
+    const playerModel = this.host.getPlayerModel();
+    if (playerModel) {
+      playerModel.mixer.update(0);
+      playerModel.root.updateMatrixWorld(true);
+    }
     this.attachedPlayerModel = null;
     this.blasterAttachPending = false;
 
@@ -680,6 +785,14 @@ export class VrCombatManager {
         heavy: result.heaviestStrength === 'heavy',
         novaBecameReady: result.novaBecameReady,
       });
+    } else {
+      // 飛来中の敵プラズマ弾が着弾直前ウィンドウ（0.18s/練習0.30s）内ならジャスト反転を成立させる
+      this.tryTriggerEnemyProjectileReversal(
+        effectiveRunId,
+        pose.x,
+        pose.y,
+        pose.z,
+      );
     }
 
     this.hudDirtyFlag = true;
@@ -700,6 +813,13 @@ export class VrCombatManager {
     }
 
     const pose = this.host.getPlayerPose();
+    this.novaPose01 = 1.0;
+    // ZERO NOVA 発動時は飛来中の敵プラズマ弾も一掃する
+    for (let i = 0; i < MAX_ENEMY_PROJECTILES; i += 1) {
+      this.enemyProjectilePool[i].active = false;
+    }
+    this.enemyProjectileRenderBuffer.length = 0;
+    this.vfx.syncEnemyProjectiles(this.enemyProjectileRenderBuffer);
     this.audio.playSe({ kind: 'zero_nova_cast' });
     this.vfx.spawnZeroNovaDome(
       pose.x,
@@ -868,7 +988,9 @@ export class VrCombatManager {
         this.combatSessionActive = false;
         this.vfx.setBlasterVisible(false);
         this.vfx.syncProjectiles([]);
+        this.vfx.syncEnemyProjectiles([]);
         this.vfx.syncTelegraphs([]);
+        this.tacticalSuit?.setBoostIntensity(0);
         this.audio.stopBgm(false);
       }
       const changed =
@@ -892,12 +1014,13 @@ export class VrCombatManager {
       return true;
     }
 
-    // プレイヤーモデル遅延ロード完了後の自動ブラスターアタッチ
+    // プレイヤーモデル遅延ロード完了後の自動ブラスター＆VRスーツアタッチ
     if (
       this.blasterAttachPending ||
       this.attachedPlayerModel !== this.host.getPlayerModel()
     ) {
       this.ensureBlasterAttached(true);
+      this.tacticalSuit?.setActive(true);
     }
 
     // ポーズ中: ロジック・敵・VFX・タイマーを一切進めない
@@ -935,7 +1058,7 @@ export class VrCombatManager {
       visualDt = rawDt * VR_COMBAT_CONSTANTS.REVERSAL_TIME_SCALE;
     }
 
-    // UI演出タイマー減衰
+    // UI演出・リコイルタイマー減衰
     this.stepUiTimers(rawDt);
 
     // 1. 回避ステップ移動 ＆ CollisionWorld 壁/柱/端末衝突解決
@@ -971,6 +1094,20 @@ export class VrCombatManager {
       this.host.setPlayerPositionAndYaw(playerX, playerY, playerZ);
     }
 
+    // プレイヤー水平移動ベクトルを平滑推定（ウォーカー偏差3連プラズマ砲撃の先読みに使用）
+    if (this.hasPrevPlayerPos && rawDt > 1e-4) {
+      const instVx = (playerX - this.prevPlayerX) / rawDt;
+      const instVz = (playerZ - this.prevPlayerZ) / rawDt;
+      const clampedVx = Math.max(-16, Math.min(16, instVx));
+      const clampedVz = Math.max(-16, Math.min(16, instVz));
+      const velBlend = Math.min(1, rawDt * 10.0);
+      this.playerVelX += (clampedVx - this.playerVelX) * velBlend;
+      this.playerVelZ += (clampedVz - this.playerVelZ) * velBlend;
+    }
+    this.prevPlayerX = playerX;
+    this.prevPlayerZ = playerZ;
+    this.hasPrevPlayerPos = true;
+
     // 2. 戦闘ロジック更新（任務タイマー・予告波・被弾・コンボ期限・敗北判定）
     const logicEvents = this.logic.step(
       rawDt,
@@ -994,12 +1131,24 @@ export class VrCombatManager {
       playerX,
       playerY,
       playerZ,
+      this.playerVelX,
+      this.playerVelZ,
     );
 
     // 4. 照準補助（Aim Assist）＆ 壁・柱遮蔽チェック
     this.updateLockOnTarget(playerX, playerY, playerZ);
 
-    // 5. パルス連射（ホールド中自動発射）
+    // 4b. VR戦闘エイム構えポーズ・腕リコイル・回避ブースト・ブラスター銃口追従を確定
+    playerYaw = this.applyCombatPoseAndBlasterAim(
+      rawDt,
+      stateAfter,
+      playerX,
+      playerY,
+      playerZ,
+      playerYaw,
+    );
+
+    // 5. パルス連射（ホールド中自動発射：実銃口ワールド座標から射出）
     if (this.pulseFireHeld) {
       const updatedYaw = this.tryFirePulseShot(
         stateAfter,
@@ -1014,11 +1163,25 @@ export class VrCombatManager {
       }
     }
 
-    // 6. 飛翔中パルス弾の移動・壁衝突・敵ヒット判定
+    // 6. 飛翔中パルス弾＆敵プラズマ弾の移動・壁衝突・ヒット判定
     this.updateProjectiles(rawDt);
+    this.updateEnemyProjectiles(
+      visualDt,
+      stateAfter.runId,
+      playerX,
+      playerY,
+      playerZ,
+    );
+
+    const statePostProj = this.logic.getState();
+    if (statePostProj.outcome !== 'playing') {
+      this.hudDirtyFlag = false;
+      this.rebuildHudSnapshot(statePostProj.phase, accessMode);
+      return true;
+    }
 
     // 7. 予告波ビジュアル同期 & VFX 更新
-    this.syncTelegraphVisuals(stateAfter);
+    this.syncTelegraphVisuals(statePostProj);
     this.scratchPlayerPos.x = playerX;
     this.scratchPlayerPos.y = playerY;
     this.scratchPlayerPos.z = playerZ;
@@ -1046,9 +1209,9 @@ export class VrCombatManager {
     this.audio.setBgmIntensity({
       waveIndex: waveProgress.waveIndex,
       totalWaves: waveProgress.totalWaves,
-      comboMultiplier: stateAfter.comboMultiplier,
+      comboMultiplier: statePostProj.comboMultiplier,
       lowShield:
-        stateAfter.shield <= VR_COMBAT_CONSTANTS.PLAYER_LOW_SHIELD_THRESHOLD,
+        statePostProj.shield <= VR_COMBAT_CONSTANTS.PLAYER_LOW_SHIELD_THRESHOLD,
     });
 
     if (waveProgress.allWavesEnemiesCleared) {
@@ -1060,7 +1223,7 @@ export class VrCombatManager {
     }
 
     // 10. カッチョ VRバトル支援位置＆視線指示
-    this.emitKacchoDirectiveFrame(stateAfter.missionTimeSec);
+    this.emitKacchoDirectiveFrame(statePostProj.missionTimeSec);
 
     // 11. HUD スナップショット更新スロットリング（滑らかさと 60FPS 維持を両立）
     this.hudSyncAccumulatorSec += rawDt;
@@ -1085,6 +1248,10 @@ export class VrCombatManager {
     this.purgeTransientCombatObjects();
     this.vfx.setBlasterVisible(false);
     this.vfx.attachPlayerBlaster(null);
+    this.tacticalSuit?.dispose();
+    this.tacticalSuit = null;
+    this.combatPose?.reset();
+    this.combatPose = null;
     this.attachedPlayerModel = null;
     this.blasterAttachPending = false;
     this.host.onKacchoDirective?.(null);
@@ -1107,9 +1274,21 @@ export class VrCombatManager {
     }
 
     if (this.attachedPlayerModel !== playerModel) {
+      if (this.tacticalSuit) {
+        this.tacticalSuit.dispose();
+        this.tacticalSuit = null;
+      }
+      this.combatPose?.reset();
+      this.combatPose = null;
+
       const boneLookup = createNormalizedBoneLookup(playerModel.model);
       const handNode = boneLookup.find('RightHand') ?? playerModel.root;
       this.vfx.attachPlayerBlaster(handNode);
+      this.tacticalSuit = new VrTacticalSuitController(
+        playerModel,
+        this.host.maxAnisotropy ?? 4,
+      );
+      this.combatPose = new VrCombatPoseController(playerModel.model);
       this.attachedPlayerModel = playerModel;
     }
     this.blasterAttachPending = false;
@@ -1120,6 +1299,12 @@ export class VrCombatManager {
     this.hitstopRemainingSec = 0;
     this.hitFlash01 = 0;
     this.novaFlash01 = 0;
+    this.armRecoil01 = 0;
+    this.recentFireTimerSec = 0;
+    this.novaPose01 = 0;
+    this.hasPrevPlayerPos = false;
+    this.playerVelX = 0;
+    this.playerVelZ = 0;
     this.lockedEnemySnapshot = null;
     this.lockOnHudTarget = null;
     this.nearbyTerminal = false;
@@ -1133,9 +1318,14 @@ export class VrCombatManager {
     for (let i = 0; i < MAX_PROJECTILES; i += 1) {
       this.projectilePool[i].active = false;
     }
+    for (let i = 0; i < MAX_ENEMY_PROJECTILES; i += 1) {
+      this.enemyProjectilePool[i].active = false;
+    }
     this.projectileRenderBuffer.length = 0;
+    this.enemyProjectileRenderBuffer.length = 0;
     this.telegraphRenderBuffer.length = 0;
     this.vfx.syncProjectiles(this.projectileRenderBuffer);
+    this.vfx.syncEnemyProjectiles(this.enemyProjectileRenderBuffer);
     this.vfx.syncTelegraphs(this.telegraphRenderBuffer);
   }
 
@@ -1145,6 +1335,15 @@ export class VrCombatManager {
     }
     if (this.novaFlash01 > 0) {
       this.novaFlash01 = Math.max(0, this.novaFlash01 - dt * 2.1);
+    }
+    if (this.armRecoil01 > 0) {
+      this.armRecoil01 = Math.max(0, this.armRecoil01 - dt * 7.2);
+    }
+    if (this.recentFireTimerSec > 0) {
+      this.recentFireTimerSec = Math.max(0, this.recentFireTimerSec - dt);
+    }
+    if (this.novaPose01 > 0) {
+      this.novaPose01 = Math.max(0, this.novaPose01 - dt * 2.4);
     }
     if (this.reversalPopupRemainingSec > 0) {
       this.reversalPopupRemainingSec = Math.max(
@@ -1404,11 +1603,17 @@ export class VrCombatManager {
     for (let i = 0; i < MAX_PROJECTILES; i += 1) {
       this.projectilePool[i].active = false;
     }
+    for (let i = 0; i < MAX_ENEMY_PROJECTILES; i += 1) {
+      this.enemyProjectilePool[i].active = false;
+    }
     this.projectileRenderBuffer.length = 0;
+    this.enemyProjectileRenderBuffer.length = 0;
     this.telegraphRenderBuffer.length = 0;
     this.vfx.syncProjectiles(this.projectileRenderBuffer);
+    this.vfx.syncEnemyProjectiles(this.enemyProjectileRenderBuffer);
     this.vfx.syncTelegraphs(this.telegraphRenderBuffer);
     this.vfx.setBlasterVisible(false);
+    this.tacticalSuit?.setBoostIntensity(0);
 
     this.audio.stopBgm(false);
     this.audio.playSe({
@@ -1583,15 +1788,7 @@ export class VrCombatManager {
       return null;
     }
 
-    // 右手マズル原点（プレイヤー正面 + 右側オフセット）
-    const sinY = Math.sin(playerYaw);
-    const cosY = Math.cos(playerYaw);
-    const rightX = -cosY;
-    const rightZ = sinY;
-    const muzzleX = playerX + sinY * 0.48 + rightX * 0.24;
-    const muzzleY = playerY + 1.26;
-    const muzzleZ = playerZ + cosY * 0.48 + rightZ * 0.24;
-
+    // 標的ワールド座標を算出（ロックオン対象があれば aimHeightOffsetM 込みの敵中心、無ければカメラ前方照準点）
     let aimX: number;
     let aimY: number;
     let aimZ: number;
@@ -1612,24 +1809,65 @@ export class VrCombatManager {
       aimZ = this.scratchCamPos.z + this.scratchCamForward.z * dist;
     }
 
+    // 射線方向へプレイヤー向きを自然に回頭
+    const horizDx = aimX - playerX;
+    const horizDz = aimZ - playerZ;
+    const fireYaw =
+      horizDx * horizDx + horizDz * horizDz > 1e-4
+        ? Math.atan2(horizDx, horizDz)
+        : playerYaw;
+    const blendedYaw = blendShortestAngle(playerYaw, fireYaw, 0.72);
+    this.host.setPlayerPositionAndYaw(playerX, playerY, playerZ, blendedYaw);
+
+    // 射撃直前に構えポーズ＆ブラスター銃口向きを最新標的へ確定させ、必ず実銃口ワールド座標から射出する
+    const playerModel = this.host.getPlayerModel();
+    if (playerModel && this.combatPose) {
+      this.combatPose.apply(playerModel.root, {
+        dt: 0.016,
+        aimTargetX: aimX,
+        aimTargetY: aimY,
+        aimTargetZ: aimZ,
+        isAiming: true,
+        isFiring: true,
+        recoil01: this.armRecoil01,
+        isDodging: state.dodgeActiveRemainingSec > 0,
+        dodgeDirX: state.dashDirX,
+        dodgeDirZ: state.dashDirZ,
+        novaCast01: this.novaPose01,
+      });
+    }
+    this.vfx.aimBlasterAtWorldTarget(aimX, aimY, aimZ);
+
+    let muzzleX: number;
+    let muzzleY: number;
+    let muzzleZ: number;
+    if (this.vfx.getMuzzleWorldPosition(this.scratchMuzzleWorld)) {
+      muzzleX = this.scratchMuzzleWorld.x;
+      muzzleY = this.scratchMuzzleWorld.y;
+      muzzleZ = this.scratchMuzzleWorld.z;
+    } else {
+      const sinY = Math.sin(blendedYaw);
+      const cosY = Math.cos(blendedYaw);
+      const rightX = -cosY;
+      const rightZ = sinY;
+      muzzleX = playerX + sinY * 0.56 + rightX * 0.22;
+      muzzleY = playerY + 1.26;
+      muzzleZ = playerZ + cosY * 0.56 + rightZ * 0.22;
+    }
+
     let dx = aimX - muzzleX;
     let dy = aimY - muzzleY;
     let dz = aimZ - muzzleZ;
     const len = Math.hypot(dx, dy, dz);
     if (len < 1e-5) {
-      dx = sinY;
+      dx = Math.sin(blendedYaw);
       dy = 0;
-      dz = cosY;
+      dz = Math.cos(blendedYaw);
     } else {
       dx /= len;
       dy /= len;
       dz /= len;
     }
-
-    // 射線方向へプレイヤー向きを自然に回頭
-    const fireYaw = Math.atan2(dx, dz);
-    const blendedYaw = blendShortestAngle(playerYaw, fireYaw, 0.58);
-    this.host.setPlayerPositionAndYaw(playerX, playerY, playerZ, blendedYaw);
 
     // 固定長48発プールから空きスロットを取得（満杯時は最古スロットを再利用）
     let slotIndex = -1;
@@ -1658,10 +1896,326 @@ export class VrCombatManager {
     targetSlot.traveledM = 0;
     targetSlot.ageSec = 0;
 
+    this.armRecoil01 = 1.0;
+    this.recentFireTimerSec = 0.85;
     this.vfx.triggerBlasterRecoil();
     this.audio.playSe({ kind: 'pulse_fire' });
 
     return blendedYaw;
+  }
+
+  private applyCombatPoseAndBlasterAim(
+    dt: number,
+    state: VrCombatLogicState,
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+    playerYaw: number,
+  ): number {
+    const locked = this.lockedEnemySnapshot;
+    const hasLockedEnemy =
+      locked !== null && locked.alive && locked.state !== 'defeated';
+
+    let aimX: number;
+    let aimY: number;
+    let aimZ: number;
+    if (hasLockedEnemy && locked !== null) {
+      aimX = locked.x;
+      aimY = locked.y + locked.aimHeightOffsetM;
+      aimZ = locked.z;
+    } else {
+      const camera = this.host.getCamera();
+      camera.getWorldPosition(this.scratchCamPos);
+      camera.getWorldDirection(this.scratchCamForward);
+      const dist = 22.0;
+      aimX = this.scratchCamPos.x + this.scratchCamForward.x * dist;
+      aimY = Math.max(
+        0.85,
+        this.scratchCamPos.y + this.scratchCamForward.y * dist,
+      );
+      aimZ = this.scratchCamPos.z + this.scratchCamForward.z * dist;
+    }
+
+    const isDodging = state.dodgeActiveRemainingSec > 0;
+    const isAimingNow =
+      hasLockedEnemy ||
+      this.pulseFireHeld ||
+      this.recentFireTimerSec > 0 ||
+      this.novaPose01 > 0.05;
+
+    // 射撃中・ロックオン直後はプレイヤー向きも標的方向へ滑らかに追従
+    let effectiveYaw = playerYaw;
+    if (
+      !isDodging &&
+      (this.pulseFireHeld || this.recentFireTimerSec > 0 || hasLockedEnemy)
+    ) {
+      const dx = aimX - playerX;
+      const dz = aimZ - playerZ;
+      if (dx * dx + dz * dz > 0.04) {
+        const targetYaw = Math.atan2(dx, dz);
+        const turnAlpha = Math.min(
+          1,
+          dt * (this.pulseFireHeld ? 16.0 : hasLockedEnemy ? 7.5 : 10.0),
+        );
+        effectiveYaw = blendShortestAngle(playerYaw, targetYaw, turnAlpha);
+        this.host.setPlayerPositionAndYaw(playerX, playerY, playerZ, effectiveYaw);
+      }
+    }
+
+    const playerModel = this.host.getPlayerModel();
+    if (playerModel && this.combatPose) {
+      this.combatPose.apply(playerModel.root, {
+        dt,
+        aimTargetX: aimX,
+        aimTargetY: aimY,
+        aimTargetZ: aimZ,
+        isAiming: isAimingNow,
+        isFiring: this.pulseFireHeld || this.recentFireTimerSec > 0.15,
+        recoil01: this.armRecoil01,
+        isDodging,
+        dodgeDirX: state.dashDirX,
+        dodgeDirZ: state.dashDirZ,
+        novaCast01: this.novaPose01,
+      });
+    }
+
+    // ブラスター銃身を標的ワールド座標へ 100% 正確に整列
+    this.vfx.aimBlasterAtWorldTarget(aimX, aimY, aimZ);
+
+    // 回避ステップ・ZERO NOVA 発動時の背面スラスター発光強化
+    const boost01 = isDodging
+      ? 1.0
+      : Math.max(this.novaPose01 * 0.9, this.pulseFireHeld ? 0.18 : 0.0);
+    this.tacticalSuit?.setBoostIntensity(boost01);
+
+    return effectiveYaw;
+  }
+
+  private spawnEnemyProjectile(spec: VrEnemyProjectileSpawnSpec): void {
+    let slotIndex = -1;
+    let oldestAge = -1;
+    let oldestIndex = 0;
+    for (let i = 0; i < MAX_ENEMY_PROJECTILES; i += 1) {
+      const slot = this.enemyProjectilePool[i];
+      if (!slot.active) {
+        slotIndex = i;
+        break;
+      }
+      if (slot.ageSec > oldestAge) {
+        oldestAge = slot.ageSec;
+        oldestIndex = i;
+      }
+    }
+    const target =
+      this.enemyProjectilePool[slotIndex >= 0 ? slotIndex : oldestIndex];
+    target.active = true;
+    target.attackId = spec.attackId;
+    target.sourceEnemyId = spec.sourceEnemyId;
+    target.sourceKind = spec.sourceKind;
+    target.x = spec.x;
+    target.y = spec.y;
+    target.z = spec.z;
+    target.dirX = spec.dirX;
+    target.dirY = spec.dirY;
+    target.dirZ = spec.dirZ;
+    target.speedMps = spec.speedMps;
+    target.damage = spec.damage;
+    target.hitRadiusM = spec.hitRadiusM;
+    target.scale = spec.scale;
+    target.heavy = spec.heavy;
+    target.traveledM = 0;
+    target.ageSec = 0;
+
+    this.vfx.spawnHitSparks(
+      spec.x,
+      spec.y,
+      spec.z,
+      'orange',
+      this.lowStimulus ? 3 : 6,
+    );
+    this.audio.playSe({
+      kind: 'enemy_plasma_fire',
+      heavy: spec.heavy,
+    });
+  }
+
+  private tryTriggerEnemyProjectileReversal(
+    eventRunId: number,
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+  ): void {
+    const windowSec = this.logic.getReversalWindowSec();
+    const pCenterY = playerY + 1.02;
+
+    for (let i = 0; i < MAX_ENEMY_PROJECTILES; i += 1) {
+      const p = this.enemyProjectilePool[i];
+      if (!p.active || p.damage <= 0) continue;
+
+      const toPx = playerX - p.x;
+      const toPy = pCenterY - p.y;
+      const toPz = playerZ - p.z;
+      const dist = Math.hypot(toPx, toPy, toPz);
+      const maxWindowDist =
+        p.speedMps * windowSec + p.hitRadiusM + VR_COMBAT_CONSTANTS.PLAYER_RADIUS_M + 0.65;
+      if (dist > maxWindowDist) continue;
+
+      // プレイヤーへ向かって接近中の弾のみジャスト反転対象
+      const approachDot =
+        dist > 1e-4 ? (toPx * p.dirX + toPy * p.dirY + toPz * p.dirZ) / dist : 1;
+      if (approachDot < 0.35 && dist > 1.45) continue;
+
+      const rev = this.logic.triggerProjectileReversal({
+        eventRunId,
+        attackId: p.attackId,
+        heavy: false,
+      });
+      if (!rev.triggered) continue;
+
+      p.active = false;
+      this.handleReversalSuccess({
+        playerX,
+        playerY,
+        playerZ,
+        sourceX: p.x,
+        sourceY: p.y,
+        sourceZ: p.z,
+        energyGain: rev.energyGain,
+        comboMultiplier: rev.comboMultiplierAfter,
+        heavy: false,
+        novaBecameReady: rev.novaBecameReady,
+      });
+      return;
+    }
+  }
+
+  private updateEnemyProjectiles(
+    dt: number,
+    runId: number,
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+  ): void {
+    const colWorld = this.host.getCollisionWorld();
+    const wallSparkCount = this.lowStimulus ? 3 : 6;
+    const pCenterY = playerY + 1.02;
+
+    this.enemyProjectileRenderBuffer.length = 0;
+
+    for (let i = 0; i < MAX_ENEMY_PROJECTILES; i += 1) {
+      const p = this.enemyProjectilePool[i];
+      if (!p.active) continue;
+
+      const stepDist = p.speedMps * dt;
+      const prevX = p.x;
+      const prevY = p.y;
+      const prevZ = p.z;
+      const nextX = prevX + p.dirX * stepDist;
+      const nextY = prevY + p.dirY * stepDist;
+      const nextZ = prevZ + p.dirZ * stepDist;
+
+      // 1. プレイヤー直撃判定（ダメージあり弾のみ）
+      if (p.damage > 0) {
+        const hitR = p.hitRadiusM + VR_COMBAT_CONSTANTS.PLAYER_RADIUS_M;
+        const dSq = segmentPointDistSq3D(
+          prevX,
+          prevY,
+          prevZ,
+          nextX,
+          nextY,
+          nextZ,
+          playerX,
+          pCenterY,
+          playerZ,
+        );
+        if (dSq <= hitR * hitR) {
+          const hitRes = this.logic.applyProjectileHit({
+            eventRunId: runId,
+            attackId: p.attackId,
+            sourceEnemyId: p.sourceEnemyId,
+            sourceKind: p.sourceKind,
+            damage: p.damage,
+          });
+          if (hitRes.hit) {
+            p.active = false;
+            this.hitFlash01 = this.lowStimulus ? 0.35 : 0.82;
+            this.audio.playSe({ kind: 'player_hit' });
+            this.vfx.spawnHitSparks(
+              playerX,
+              playerY + 1.05,
+              playerZ,
+              'orange',
+              this.lowStimulus ? 5 : 10,
+            );
+            if (!this.lowStimulus) {
+              this.host.addCameraShake?.(0.22, 7.8);
+            }
+            if (hitRes.lowShieldNow && !hitRes.defeatedPlayer) {
+              this.audio.playSe({ kind: 'shield_low_warn' });
+              this.triggerKacchoCallout('shield_low');
+            }
+            this.hudDirtyFlag = true;
+            if (hitRes.defeatedPlayer && hitRes.summary !== null) {
+              this.handleCombatFinished(hitRes.summary);
+              return;
+            }
+            continue;
+          }
+        }
+      }
+
+      // 2. 壁・柱・端末への遮蔽ヒット判定
+      const wallHitDist = colWorld.raycastCameraOcclusion(
+        prevX,
+        prevY,
+        prevZ,
+        p.dirX,
+        p.dirY,
+        p.dirZ,
+        stepDist + 0.14,
+        undefined,
+        0.35,
+      );
+      if (wallHitDist !== null) {
+        this.vfx.spawnHitSparks(
+          prevX + p.dirX * wallHitDist,
+          prevY + p.dirY * wallHitDist,
+          prevZ + p.dirZ * wallHitDist,
+          'orange',
+          wallSparkCount,
+        );
+        p.active = false;
+        continue;
+      }
+
+      p.x = nextX;
+      p.y = nextY;
+      p.z = nextZ;
+      p.traveledM += stepDist;
+      p.ageSec += dt;
+
+      if (p.y <= 0.08 || p.traveledM >= ENEMY_PROJECTILE_MAX_RANGE_M) {
+        if (p.y <= 0.08) {
+          this.vfx.spawnHitSparks(p.x, 0.1, p.z, 'orange', wallSparkCount);
+        }
+        p.active = false;
+        continue;
+      }
+
+      const renderItem = this.enemyProjectileRenderPool[i];
+      renderItem.x = p.x;
+      renderItem.y = p.y;
+      renderItem.z = p.z;
+      renderItem.dirX = p.dirX;
+      renderItem.dirY = p.dirY;
+      renderItem.dirZ = p.dirZ;
+      renderItem.scale = p.scale;
+      this.enemyProjectileRenderBuffer.push(renderItem);
+    }
+
+    this.vfx.syncEnemyProjectiles(
+      this.enemyProjectileRenderBuffer as readonly VrPulseProjectileRenderItem[],
+    );
   }
 
   private updateProjectiles(dt: number): void {

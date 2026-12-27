@@ -1267,6 +1267,7 @@ export function startGameEngine(
   };
   let kuroshioToastMessage: string | null = null;
   let kuroshioToastTimerSec = 0;
+  let kuroshioToastTimeoutId: number | null = null;
   let kuroshioPendingPrologueAfterDialogue = false;
   let kuroshioSharkSurgeTimerSec = 0;
   let kuroshioPendingAct3ModalAfterReveal = false;
@@ -3019,9 +3020,33 @@ export function startGameEngine(
     inputManager.clearAllInputs();
   };
 
-  const showKuroshioToast = (msg: string, durationSec = 3.6): void => {
+  const clearKuroshioToast = (emitIfChanged = false): void => {
+    if (kuroshioToastTimeoutId !== null) {
+      window.clearTimeout(kuroshioToastTimeoutId);
+      kuroshioToastTimeoutId = null;
+    }
+    const hadToast =
+      kuroshioToastMessage !== null || kuroshioToastTimerSec > 0;
+    kuroshioToastMessage = null;
+    kuroshioToastTimerSec = 0;
+    if (hadToast && emitIfChanged && !isDisposed) {
+      emitStatusSafe?.();
+    }
+  };
+
+  const showKuroshioToast = (msg: string, durationSec = 2.8): void => {
+    const safeDurationSec =
+      Number.isFinite(durationSec) && durationSec > 0.2 ? durationSec : 2.8;
+    if (kuroshioToastTimeoutId !== null) {
+      window.clearTimeout(kuroshioToastTimeoutId);
+      kuroshioToastTimeoutId = null;
+    }
     kuroshioToastMessage = msg;
-    kuroshioToastTimerSec = durationSec;
+    kuroshioToastTimerSec = safeDurationSec;
+    kuroshioToastTimeoutId = window.setTimeout(() => {
+      kuroshioToastTimeoutId = null;
+      clearKuroshioToast(true);
+    }, Math.round(safeDurationSec * 1000));
   };
 
   const openKuroshioAct3DecodedModalInternal = (): void => {
@@ -3295,8 +3320,7 @@ export function startGameEngine(
     kuroshioNearbyKind = 'none';
     kuroshioNearbyLabel = '';
     kuroshioNearbyVerb = '';
-    kuroshioToastMessage = null;
-    kuroshioToastTimerSec = 0;
+    clearKuroshioToast(false);
     kuroshioPendingPrologueAfterDialogue = false;
     kuroshioSharkSurgeTimerSec = 0;
     kuroshioPendingAct3ModalAfterReveal = false;
@@ -3307,6 +3331,7 @@ export function startGameEngine(
 
   const applyActiveAreaVisibility = (targetArea: WorldAreaId): void => {
     activeWorldArea = targetArea;
+    clearKuroshioToast(false);
     if (streetLifeSystem.isSittingOnBench()) {
       streetLifeSystem.exitBench();
     }
@@ -4053,7 +4078,8 @@ export function startGameEngine(
     if (!vrStageEnv) {
       throw new Error('VR stage environment is not initialized');
     }
-    // 既存の会話・ベンチ・街UIを一掃
+    // 既存の会話・ベンチ・街UI・羅針盤トーストを一掃
+    clearKuroshioToast(false);
     closeNpcDialogueInternal(false);
     if (streetLifeSystem.isSittingOnBench()) {
       standUpFromBench();
@@ -4255,6 +4281,9 @@ export function startGameEngine(
       onVrCombatStart: (params) =>
         vrCombatManager ? vrCombatManager.startStageCombat(params) : false,
       onVrCombatPauseChanged: (paused) => {
+        if (paused) {
+          clearKuroshioToast(false);
+        }
         vrCombatManager?.setPaused(paused);
       },
       onVrCombatTerminalActivate: (runId) =>
@@ -5533,6 +5562,15 @@ export function startGameEngine(
       return;
     }
 
+    // FIX-ZF2: 羅針盤ワープ等の通知トーストは全エリア共通で確実に減衰・自動消滅させる
+    if (kuroshioToastTimerSec > 0) {
+      kuroshioToastTimerSec -= dt;
+      if (kuroshioToastTimerSec <= 0) {
+        clearKuroshioToast(false);
+        modeOrPromptChanged = true;
+      }
+    }
+
     const isArrestCinematicActive = arrestCinematic?.isActive() ?? false;
     const isTitleMode = appScreenMode === 'title';
 
@@ -6000,6 +6038,7 @@ export function startGameEngine(
             vrSessionManager.getStatusSnapshot().nearbyReception &&
             vrSessionManager.openLobby()
           ) {
+            clearKuroshioToast(false);
             modeOrPromptChanged = true;
           } else if (
             baysideCruiseSystem.getNearbyKind() !== 'none' &&
@@ -6208,15 +6247,6 @@ export function startGameEngine(
     } else if (activeWorldArea === 'island') {
       // PHASE 6-ISLAND1a: しおかぜじま滞在中・往復航路中は都市/竹芝の更新を全停止し60FPSを維持
       enforceTakeshibaCityHidden();
-      // PHASE 6-ISLAND3b: トースト減衰は釣り・水上バイク・双眼鏡中も全モードで共通実行
-      if (kuroshioToastTimerSec > 0) {
-        kuroshioToastTimerSec -= dt;
-        if (kuroshioToastTimerSec <= 0) {
-          kuroshioToastTimerSec = 0;
-          kuroshioToastMessage = null;
-          modeOrPromptChanged = true;
-        }
-      }
       const kuroshioAct3ReadyNow = kuroshioMysterySave.stage === 'act3_ready';
       const isNightModeNow = (timeOfDayController?.getMode() ?? 'day') === 'night';
       if (canEnterVehicle || canExitVehicle || nearbyVehicle !== null) {
@@ -10436,7 +10466,7 @@ export function startGameEngine(
         baysideCruiseSystem.markIslandVisited();
       }
       soundManager.playKuroshioDiscoverySe('clue');
-      showKuroshioToast('🧭 蒼海の羅針盤 で すぐ いどう したよ！', 3.8);
+      showKuroshioToast('🧭 蒼海の羅針盤 で すぐ いどう したよ！', 2.8);
       emitStatus();
     },
     enterIslandBinoculars: () => {
@@ -11498,6 +11528,7 @@ export function startGameEngine(
     },
     openVrLobby: () => {
       if (isDisposed || !vrSessionManager) return;
+      clearKuroshioToast(false);
       soundManager.unlock(false);
       vrSessionManager.openLobby();
       emitStatus();
@@ -11509,6 +11540,7 @@ export function startGameEngine(
     },
     startVrStage: (stageId: VrStageId) => {
       if (isDisposed || !vrSessionManager) return;
+      clearKuroshioToast(false);
       soundManager.unlock(false);
       vrSessionManager.startStage(stageId);
       emitStatus();
@@ -11622,6 +11654,7 @@ export function startGameEngine(
     },
     dispose: () => {
       isDisposed = true;
+      clearKuroshioToast(false);
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleResize);
       document.removeEventListener('visibilitychange', handleVisibilityResume);

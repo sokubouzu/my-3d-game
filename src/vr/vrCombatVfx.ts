@@ -19,11 +19,14 @@ export interface VrCombatVfxHandle {
   readonly root: THREE.Group;
   attachPlayerBlaster(handBoneOrParent: THREE.Object3D | null): void;
   setBlasterVisible(visible: boolean): void;
+  aimBlasterAtWorldTarget(targetX: number, targetY: number, targetZ: number): void;
+  getMuzzleWorldPosition(out: THREE.Vector3): boolean;
   triggerBlasterRecoil(): void;
   setLowStimulus(lowStimulus: boolean): void;
   setActive(active: boolean): void;
   resetRun(): void;
   syncProjectiles(items: readonly VrPulseProjectileRenderItem[]): void;
+  syncEnemyProjectiles(items: readonly VrPulseProjectileRenderItem[]): void;
   syncTelegraphs(items: readonly VrTelegraphRenderItem[]): void;
   spawnHitSparks(
     x: number,
@@ -61,6 +64,7 @@ const MAX_RING_OUTER_INSTANCES = MAX_RING_TELEGRAPHS * 2; // normal + heavy 外�
 const MAX_LINE_TELEGRAPHS = 12;
 const MAX_LINE_CORRIDOR_INSTANCES = MAX_LINE_TELEGRAPHS * 2; // normal + heavy 外側ガード枠
 const MAX_PROJECTILES = 48;
+const MAX_ENEMY_PROJECTILES = 32;
 const MAX_HIT_SPARKS = 96;
 const MAX_REVERSAL_BURSTS = 6;
 const MAX_REVERSAL_RINGS = MAX_REVERSAL_BURSTS * 2;
@@ -673,6 +677,7 @@ function createNovaDomeTexture(anisotropy: number): THREE.CanvasTexture {
 interface PulseBlasterRig {
   readonly mount: THREE.Group;
   readonly recoilGroup: THREE.Group;
+  readonly muzzleAnchor: THREE.Object3D;
   readonly muzzleFlashGroup: THREE.Group;
   readonly coilMat: THREE.MeshStandardMaterial;
   readonly muzzleFlashMat: THREE.MeshBasicMaterial;
@@ -864,7 +869,13 @@ function createPulseBlasterRig(
   const muzzleInnerGeo = trackGeo(new THREE.TorusGeometry(0.019, 0.0042, 8, 16));
   addPart(muzzleInnerGeo, coilMat, 0, 0.072, 0.264);
 
-  // 5. マズルフラッシュ（3枚交差スターバースト＋前方エネルギーコーン＋フレア円盤）
+  // 5. 銃口先端アンカー（弾丸・ビーム発射起点の厳密ワールド座標取得用）
+  const muzzleAnchor = new THREE.Object3D();
+  muzzleAnchor.name = 'PulseBlasterMuzzleAnchor';
+  muzzleAnchor.position.set(0, 0.072, 0.285);
+  recoilGroup.add(muzzleAnchor);
+
+  // 6. マズルフラッシュ（3枚交差スターバースト＋前方エネルギーコーン＋フレア円盤）
   const muzzleFlashGroup = new THREE.Group();
   muzzleFlashGroup.name = 'PulseBlasterMuzzleFlash';
   muzzleFlashGroup.position.set(0, 0.072, 0.285);
@@ -893,6 +904,7 @@ function createPulseBlasterRig(
   return {
     mount,
     recoilGroup,
+    muzzleAnchor,
     muzzleFlashGroup,
     coilMat,
     muzzleFlashMat,
@@ -1235,6 +1247,45 @@ export function createVrCombatVfx(
     29,
   );
   let prevProjectileCount = 0;
+
+  // 3b. 敵プラズマ弾プール（2層 InstancedMesh, 最大32発・共有ジオメトリ再利用）
+  const enemyProjCoreMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xfff0d4,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const enemyProjAuraMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xff3b18,
+      map: projAuraTex,
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const enemyProjCoreInst = createPoolInstancedMesh(
+    projCoreGeo,
+    enemyProjCoreMat,
+    MAX_ENEMY_PROJECTILES,
+    'VrEnemyPlasmaCorePool',
+    false,
+    31,
+  );
+  const enemyProjAuraInst = createPoolInstancedMesh(
+    projAuraGeo,
+    enemyProjAuraMat,
+    MAX_ENEMY_PROJECTILES,
+    'VrEnemyPlasmaAuraPool',
+    false,
+    30,
+  );
+  let prevEnemyProjectileCount = 0;
 
   // =========================================================================
   // 4. 着弾・放電スパークプール（最大96粒 InstancedMesh）
@@ -1643,6 +1694,8 @@ export function createVrCombatVfx(
     lineFlashMat.opacity = 0.90 * addFactor;
     projCoreMat.opacity = lowStimulus ? 0.82 : 0.96;
     projAuraMat.opacity = 0.68 * addFactor;
+    enemyProjCoreMat.opacity = lowStimulus ? 0.84 : 0.96;
+    enemyProjAuraMat.opacity = 0.82 * addFactor;
     sparkMat.opacity = 0.94 * addFactor;
     reversalRingMat.opacity = 0.92 * addFactor;
     orbCoreMat.opacity = lowStimulus ? 0.78 : 0.95;
@@ -1798,6 +1851,14 @@ export function createVrCombatVfx(
     projAuraInst.instanceMatrix.needsUpdate = true;
     prevProjectileCount = 0;
 
+    for (let i = 0; i < MAX_ENEMY_PROJECTILES; i += 1) {
+      enemyProjCoreInst.setMatrixAt(i, zeroMatrix);
+      enemyProjAuraInst.setMatrixAt(i, zeroMatrix);
+    }
+    enemyProjCoreInst.instanceMatrix.needsUpdate = true;
+    enemyProjAuraInst.instanceMatrix.needsUpdate = true;
+    prevEnemyProjectileCount = 0;
+
     // 2. 予告波プール退避
     for (let i = 0; i < MAX_RING_TELEGRAPHS; i += 1) {
       ringFillInst.setMatrixAt(i, zeroMatrix);
@@ -1890,6 +1951,15 @@ export function createVrCombatVfx(
   // 公開ハンドルメソッド実装
   // =========================================================================
 
+  // ブラスター照準追従専用スクラッチ（毎フレーム GC 確保ゼロ）
+  const aimBlasterWorldPos = new THREE.Vector3();
+  const aimBlasterFwd = new THREE.Vector3();
+  const aimBlasterRight = new THREE.Vector3();
+  const aimBlasterUp = new THREE.Vector3();
+  const aimBlasterBasis = new THREE.Matrix4();
+  const aimBlasterWorldQuat = new THREE.Quaternion();
+  const aimBlasterParentWorldQuat = new THREE.Quaternion();
+
   const handle: VrCombatVfxHandle = {
     root,
 
@@ -1912,6 +1982,53 @@ export function createVrCombatVfx(
       if (disposed) return;
       blasterVisibleRequested = visible;
       syncBlasterMount();
+    },
+
+    aimBlasterAtWorldTarget(
+      targetX: number,
+      targetY: number,
+      targetZ: number,
+    ): void {
+      if (disposed || !blaster.mount.visible || !blaster.mount.parent) return;
+      const parent = blaster.mount.parent;
+      parent.updateWorldMatrix(true, false);
+      blaster.mount.updateWorldMatrix(false, false);
+      blaster.mount.getWorldPosition(aimBlasterWorldPos);
+
+      aimBlasterFwd.set(
+        targetX - aimBlasterWorldPos.x,
+        targetY - aimBlasterWorldPos.y,
+        targetZ - aimBlasterWorldPos.z,
+      );
+      if (aimBlasterFwd.lengthSq() < 1e-6) return;
+      aimBlasterFwd.normalize();
+
+      // ワールド +Y を基準にブラスターを正立させ、ローカル +Z を厳密に標的へ一致させる
+      aimBlasterRight.crossVectors(AXIS_Y, aimBlasterFwd);
+      if (aimBlasterRight.lengthSq() < 1e-6) {
+        aimBlasterRight.set(1, 0, 0);
+      } else {
+        aimBlasterRight.normalize();
+      }
+      aimBlasterUp.crossVectors(aimBlasterFwd, aimBlasterRight).normalize();
+      aimBlasterBasis.makeBasis(aimBlasterRight, aimBlasterUp, aimBlasterFwd);
+      aimBlasterWorldQuat.setFromRotationMatrix(aimBlasterBasis);
+
+      parent.getWorldQuaternion(aimBlasterParentWorldQuat);
+      blaster.mount.quaternion
+        .copy(aimBlasterParentWorldQuat)
+        .invert()
+        .multiply(aimBlasterWorldQuat);
+      blaster.mount.updateMatrixWorld(true);
+    },
+
+    getMuzzleWorldPosition(out: THREE.Vector3): boolean {
+      if (disposed || !blaster.mount.visible || !blaster.mount.parent) {
+        return false;
+      }
+      blaster.mount.updateMatrixWorld(true);
+      blaster.muzzleAnchor.getWorldPosition(out);
+      return Number.isFinite(out.x) && Number.isFinite(out.y) && Number.isFinite(out.z);
     },
 
     triggerBlasterRecoil(): void {
@@ -1976,6 +2093,40 @@ export function createVrCombatVfx(
         projAuraInst.instanceMatrix.needsUpdate = true;
       }
       prevProjectileCount = count;
+    },
+
+    syncEnemyProjectiles(items: readonly VrPulseProjectileRenderItem[]): void {
+      if (disposed) return;
+      const count = Math.min(items.length, MAX_ENEMY_PROJECTILES);
+
+      for (let i = 0; i < count; i += 1) {
+        const it = items[i];
+        const sc = Number.isFinite(it.scale) && it.scale > 0 ? it.scale : 1.0;
+        alignQuatToDirZ(it.dirX, it.dirY, it.dirZ);
+
+        scratchPos.set(it.x, it.y, it.z);
+        // 敵プラズマ弾は視認性の高い太めのエネルギー塊として描画
+        scratchScale.set(sc * 1.65, sc * 1.65, sc * 1.35);
+        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+        enemyProjCoreInst.setMatrixAt(i, scratchMatrix);
+
+        scratchScale.set(sc * 2.05, sc * 2.05, sc * 1.65);
+        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+        enemyProjAuraInst.setMatrixAt(i, scratchMatrix);
+      }
+
+      if (count < prevEnemyProjectileCount) {
+        for (let i = count; i < prevEnemyProjectileCount; i += 1) {
+          enemyProjCoreInst.setMatrixAt(i, zeroMatrix);
+          enemyProjAuraInst.setMatrixAt(i, zeroMatrix);
+        }
+      }
+
+      if (count > 0 || prevEnemyProjectileCount > 0) {
+        enemyProjCoreInst.instanceMatrix.needsUpdate = true;
+        enemyProjAuraInst.instanceMatrix.needsUpdate = true;
+      }
+      prevEnemyProjectileCount = count;
     },
 
     syncTelegraphs(items: readonly VrTelegraphRenderItem[]): void {
@@ -2408,27 +2559,27 @@ export function createVrCombatVfx(
       const isHeavyUnit = enemyKind === 'sentinel_02';
       const isHolo = enemyKind === 'hologram_target';
       const ringCount = isHeavyUnit ? 3 : 2;
-      const baseRadius = isHeavyUnit ? 2.4 : isHolo ? 1.25 : 1.65;
-      const rawFragCount = isHeavyUnit ? 20 : isHolo ? 10 : 14;
+      const baseRadius = isHeavyUnit ? 3.1 : isHolo ? 1.25 : 1.65;
+      const rawFragCount = isHeavyUnit ? 22 : isHolo ? 10 : 14;
       const fragCount = lowStimulus
         ? Math.max(6, Math.round(rawFragCount * 0.55))
         : rawFragCount;
 
-      // ① クリーンSF 機械ショート火花（非グロテスク・オレンジ＋電撃シアン：SENTINEL-02 は全高 2.0m ボディ中央へ引き上げ）
+      // ① クリーンSF 機械ショート火花（非グロテスク・オレンジ＋電撃シアン：SENTINEL-02 は全高 2.7m ボディ中央へ引き上げ）
       spawnHitSparksImpl(
         x,
-        y + (isHeavyUnit ? 1.15 : 0.7),
+        y + (isHeavyUnit ? 1.55 : 0.7),
         z,
         isHolo ? 'cyan' : 'orange',
-        isHeavyUnit ? 16 : isHolo ? 10 : 12,
+        isHeavyUnit ? 18 : isHolo ? 10 : 12,
       );
       if (!isHolo) {
         spawnHitSparksImpl(
           x,
-          y + (isHeavyUnit ? 1.45 : 0.9),
+          y + (isHeavyUnit ? 2.0 : 0.9),
           z,
           'electric',
-          isHeavyUnit ? 12 : 7,
+          isHeavyUnit ? 14 : 7,
         );
       }
 
@@ -2443,13 +2594,13 @@ export function createVrCombatVfx(
         slot.active = true;
         slot.age = 0;
         slot.delay = i * 0.085;
-        slot.life = isHeavyUnit ? 0.85 : 0.68;
+        slot.life = isHeavyUnit ? 0.9 : 0.68;
         slot.x = x;
-        slot.y = y + (isHeavyUnit ? 0.35 + i * 0.48 : 0.25 + i * 0.32);
+        slot.y = y + (isHeavyUnit ? 0.45 + i * 0.65 : 0.25 + i * 0.32);
         slot.z = z;
-        slot.startRadius = 0.28 + i * 0.12;
+        slot.startRadius = (isHeavyUnit ? 0.42 : 0.28) + i * 0.14;
         slot.endRadius = baseRadius * (1.0 + i * 0.22);
-        slot.riseSpeed = 1.4 + i * 0.55;
+        slot.riseSpeed = (isHeavyUnit ? 1.75 : 1.4) + i * 0.55;
         slot.spinSpeed = (i % 2 === 0 ? 1 : -1) * (2.6 + i * 0.9);
         slot.yaw = nextRand() * Math.PI * 2;
 
@@ -2475,9 +2626,9 @@ export function createVrCombatVfx(
         f.life = 0.55 + nextRand() * 0.42;
 
         const ang = (Math.PI * 2 * i) / fragCount + (nextRand() - 0.5) * 0.4;
-        const radialOffset = 0.15 + nextRand() * (isHeavyUnit ? 0.82 : 0.35);
+        const radialOffset = 0.18 + nextRand() * (isHeavyUnit ? 1.08 : 0.35);
         f.x = x + Math.cos(ang) * radialOffset;
-        f.y = y + (isHeavyUnit ? 0.45 + nextRand() * 1.55 : 0.35 + nextRand() * 0.75);
+        f.y = y + (isHeavyUnit ? 0.55 + nextRand() * 2.05 : 0.35 + nextRand() * 0.75);
         f.z = z + Math.sin(ang) * radialOffset;
 
         const outSpeed = (isHeavyUnit ? 2.2 : 1.45) * (0.55 + nextRand() * 0.85);

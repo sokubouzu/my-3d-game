@@ -1921,10 +1921,19 @@ export function App() {
           </div>
         </div>
       )}
-      {/* 6-ISLAND3a / 3c: 黒潮号ミステリー 手がかり記録・進行・蒼海の羅針盤トースト */}
-      {status.islandPlay.kuroshio.toastMessage && (
+      {/* 6-ISLAND3a / 3c / FIX-ZF2: 黒潮号ミステリー 手がかり記録・進行・蒼海の羅針盤トースト（VR/ポーズ中は非表示・2.8s自動フェードアウト） */}
+      {status.appScreenMode === 'playing' &&
+        status.zeroFrontier.phase === 'city' &&
+        !status.zeroFrontier.lobbyModalOpen &&
+        !status.zeroFrontier.guardianModalOpen &&
+        !status.vrCombat.isPaused &&
+        status.islandPlay.kuroshio.toastMessage && (
         <div
           className={`street-life-toast is-tone-info${
+            status.islandPlay.kuroshio.toastMessage.includes('蒼海の羅針盤')
+              ? ' is-kuroshio-compass-toast'
+              : ''
+          }${
             status.islandPlay.watercraft.riding
               ? ' is-watercraft-toast'
               : hasTopAlertBanner
