@@ -792,6 +792,11 @@ export interface GameEngineHandle {
   triggerVrCombatDodge: () => void;
   triggerVrCombatZeroNova: () => void;
   toggleVrCombatLowStimulus: () => void;
+  /** UPGRADE-ZF1: ZERO FRONTIER 世界観ブリーフィング＆0〜1分実践チュートリアル操作 API */
+  openVrBriefing: () => void;
+  closeVrBriefing: () => void;
+  setVrStartWithTutorial: (enabled: boolean) => void;
+  skipVrTutorial: () => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
   setTouchSprint: (active: boolean) => void;
@@ -4240,6 +4245,12 @@ export function startGameEngine(
     },
     onCombatFinished: (summary) => {
       vrSessionManager?.notifyCombatFinished(summary);
+    },
+    syncTutorialVisual: (state) => {
+      vrStageEnv?.setTutorialVisualState(state);
+    },
+    onTutorialCompleted: () => {
+      vrSessionManager?.markChapter1TutorialCompleted();
     },
     onHudDirty: () => {
       emitStatusSafe?.();
@@ -11651,6 +11662,30 @@ export function startGameEngine(
       vrCombatManager.setLowStimulus(!vrCombatManager.isLowStimulus());
       vrCombatManager.playUiClickSe();
       emitStatus();
+    },
+    openVrBriefing: () => {
+      if (isDisposed || !vrSessionManager) return;
+      soundManager.unlock(false);
+      vrSessionManager.openBriefing();
+      emitStatus();
+    },
+    closeVrBriefing: () => {
+      if (isDisposed || !vrSessionManager) return;
+      vrSessionManager.closeBriefing();
+      emitStatus();
+    },
+    setVrStartWithTutorial: (enabled: boolean) => {
+      if (isDisposed || !vrSessionManager) return;
+      soundManager.unlock(false);
+      vrSessionManager.setStartWithTutorial(enabled);
+      emitStatus();
+    },
+    skipVrTutorial: () => {
+      if (isDisposed || !vrCombatManager) return;
+      soundManager.unlock(false);
+      if (vrCombatManager.skipTutorial()) {
+        emitStatus();
+      }
     },
     dispose: () => {
       isDisposed = true;

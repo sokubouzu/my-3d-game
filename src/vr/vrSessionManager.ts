@@ -23,6 +23,7 @@ import {
   verifyGuardianMathAnswer,
 } from './vrSafetyGuard.ts';
 import { preloadVrChapter1EnemyModels } from './vrAssetModels';
+import { shouldRunChapter1Tutorial } from './vrCombatLogic.ts';
 
 /**
  * PHASE 7-ZF1 / 7-ZF2: ZERO FRONTIER ARENA VR セッション統合マネージャ。
@@ -43,6 +44,7 @@ export interface VrSessionHostCallbacks {
     stageId: VrStageId;
     accessMode: VrAccessMode;
     bestScoreSoFar: number;
+    runTutorial?: boolean;
   }) => boolean;
   readonly onVrCombatPauseChanged?: (paused: boolean) => void;
   readonly onVrCombatTerminalActivate?: (runId: number) => boolean;
@@ -65,7 +67,55 @@ interface ActiveAmbientSynthNodes {
   readonly gain: GainNode;
 }
 
+interface VrOnboardingPrefs {
+  briefingSeen: boolean;
+  chapter1TutorialCompleted: boolean;
+}
+
 const TOAST_DEFAULT_DURATION_MS = 3800;
+const VR_ONBOARDING_STORAGE_KEY = 'zero_frontier_onboarding_v1';
+
+function loadVrOnboardingPrefs(): VrOnboardingPrefs {
+  const fallback: VrOnboardingPrefs = {
+    briefingSeen: false,
+    chapter1TutorialCompleted: false,
+  };
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return fallback;
+  }
+  try {
+    const raw = window.localStorage.getItem(VR_ONBOARDING_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return fallback;
+    }
+    const obj = parsed as Record<string, unknown>;
+    return {
+      briefingSeen: obj.briefingSeen === true,
+      chapter1TutorialCompleted: obj.chapter1TutorialCompleted === true,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveVrOnboardingPrefs(prefs: VrOnboardingPrefs): void {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(
+      VR_ONBOARDING_STORAGE_KEY,
+      JSON.stringify({
+        briefingSeen: prefs.briefingSeen,
+        chapter1TutorialCompleted: prefs.chapter1TutorialCompleted,
+      }),
+    );
+  } catch {
+    // プライベートブラウズや容量制限下でも安全に動作継続
+  }
+}
 
 /**
  * VR 空間専用の軽量手続き型 Web Audio エンジン。
@@ -284,6 +334,10 @@ export class VrSessionManager {
   private terminalActivated = false;
 
   private lobbyModalOpen = false;
+  private briefingModalOpen = false;
+  private briefingSeen = false;
+  private chapter1TutorialCompleted = false;
+  private startWithTutorial = true;
   private guardianModalOpen = false;
   private guardianModalTargetMode: VrAccessMode | null = null;
   private guardianChallenge: GuardianMathChallenge | null = null;
@@ -298,6 +352,17 @@ export class VrSessionManager {
     this.callbacks = callbacks;
     this.guard = new VrSafetyStateMachine(initialSave);
     this.audio = new VrSynthAudioController(callbacks);
+    const prefs = loadVrOnboardingPrefs();
+    this.briefingSeen = prefs.briefingSeen;
+    this.chapter1TutorialCompleted = prefs.chapter1TutorialCompleted;
+    this.startWithTutorial = !prefs.chapter1TutorialCompleted;
+  }
+
+  private persistOnboardingPrefs(): void {
+    saveVrOnboardingPrefs({
+      briefingSeen: this.briefingSeen,
+      chapter1TutorialCompleted: this.chapter1TutorialCompleted,
+    });
   }
 
   private notifyStatusChanged(): void {
@@ -352,6 +417,10 @@ export class VrSessionManager {
       nearbyTerminalDistM: this.nearbyTerminalDistM,
       terminalActivated: this.terminalActivated,
       lobbyModalOpen: this.lobbyModalOpen,
+      briefingModalOpen: this.briefingModalOpen,
+      briefingSeen: this.briefingSeen,
+      chapter1TutorialCompleted: this.chapter1TutorialCompleted,
+      startWithTutorial: this.startWithTutorial,
       guardianModalOpen: this.guardianModalOpen,
       guardianModalTargetMode: this.guardianModalTargetMode,
       resultSnapshot: this.resultSnapshot,
@@ -376,7 +445,12 @@ export class VrSessionManager {
   }
 
   isUiBlockingCity(): boolean {
-    return this.lobbyModalOpen || this.guardianModalOpen || this.isVrActive();
+    return (
+      this.lobbyModalOpen ||
+      this.briefingModalOpen ||
+      this.guardianModalOpen ||
+      this.isVrActive()
+    );
   }
 
   getSaveRecord(): ZeroFrontierSaveRecord {
@@ -512,6 +586,10 @@ export class VrSessionManager {
       }
     }
     this.lobbyModalOpen = true;
+    // 初回ロビー閲覧時は自動で3ステップ世界観＆発展ブリーフィングを表示
+    this.briefingModalOpen = !this.briefingSeen;
+    // チュートリアル完了済みなら次回ロビー入場時はデフォルトOFF（チェックボックスでいつでも再ON可能）
+    this.startWithTutorial = !this.chapter1TutorialCompleted;
     this.guardianModalOpen = false;
     this.guardianModalTargetMode = null;
     this.guardianChallenge = null;
@@ -527,6 +605,7 @@ export class VrSessionManager {
     if (this.disposed) return;
     if (this.isVrActive()) {
       this.lobbyModalOpen = false;
+      this.briefingModalOpen = false;
       this.guardianModalOpen = false;
       this.guardianModalTargetMode = null;
       this.guardianChallenge = null;
@@ -535,11 +614,48 @@ export class VrSessionManager {
     }
     this.guard.closeLobby();
     this.lobbyModalOpen = false;
+    this.briefingModalOpen = false;
     this.guardianModalOpen = false;
     this.guardianModalTargetMode = null;
     this.guardianChallenge = null;
     this.callbacks.clearAllInputs();
     this.audio.playClickSe();
+    this.notifyStatusChanged();
+  }
+
+  openBriefing(): void {
+    if (this.disposed || this.isVrActive()) return;
+    this.briefingModalOpen = true;
+    this.callbacks.clearAllInputs();
+    this.audio.playClickSe();
+    this.notifyStatusChanged();
+  }
+
+  closeBriefing(): void {
+    if (this.disposed) return;
+    this.briefingModalOpen = false;
+    if (!this.briefingSeen) {
+      this.briefingSeen = true;
+      this.persistOnboardingPrefs();
+    }
+    this.audio.playClickSe();
+    this.notifyStatusChanged();
+  }
+
+  setStartWithTutorial(enabled: boolean): void {
+    if (this.disposed) return;
+    this.startWithTutorial = Boolean(enabled);
+    this.audio.playClickSe();
+    this.notifyStatusChanged();
+  }
+
+  markChapter1TutorialCompleted(): void {
+    if (this.disposed) return;
+    if (!this.chapter1TutorialCompleted) {
+      this.chapter1TutorialCompleted = true;
+      this.persistOnboardingPrefs();
+    }
+    this.startWithTutorial = false;
     this.notifyStatusChanged();
   }
 
@@ -725,10 +841,18 @@ export class VrSessionManager {
     this.nearbyReception = false;
     this.nearbyReceptionDistM = Infinity;
     this.lobbyModalOpen = false;
+    this.briefingModalOpen = false;
     this.guardianModalOpen = false;
     this.guardianModalTargetMode = null;
     this.guardianChallenge = null;
     this.blockedBannerMessage = null;
+
+    const runTutorial = shouldRunChapter1Tutorial({
+      stageId,
+      tutorialCompletedPreviously: this.chapter1TutorialCompleted,
+      forceTutorialFromLobby: this.startWithTutorial,
+      isRematch: false,
+    });
 
     try {
       this.callbacks.clearAllInputs();
@@ -747,6 +871,7 @@ export class VrSessionManager {
           stageId,
           accessMode: this.guard.getAccessMode(),
           bestScoreSoFar: this.guard.getSaveRecord().bestPracticeScore,
+          runTutorial,
         });
         if (!combatStarted) {
           throw new Error('VrCombatManager refused stage start');
@@ -778,6 +903,7 @@ export class VrSessionManager {
     this.vrVisualsActive = false;
     this.resetStageRuntimeState();
     this.lobbyModalOpen = false;
+    this.briefingModalOpen = false;
     this.guardianModalOpen = false;
     this.guardianModalTargetMode = null;
     this.guardianChallenge = null;
@@ -923,9 +1049,16 @@ export class VrSessionManager {
 
     this.resetStageRuntimeState();
     this.lobbyModalOpen = false;
+    this.briefingModalOpen = false;
     this.guardianModalOpen = false;
     this.guardianModalTargetMode = null;
     this.guardianChallenge = null;
+
+    const runTutorial = shouldRunChapter1Tutorial({
+      stageId: activeStageId,
+      tutorialCompletedPreviously: this.chapter1TutorialCompleted,
+      isRematch: true,
+    });
 
     this.callbacks.clearAllInputs();
     const spawn = VR_STAGE_CONFIG.spawnPose;
@@ -937,6 +1070,7 @@ export class VrSessionManager {
         stageId: activeStageId,
         accessMode: this.guard.getAccessMode(),
         bestScoreSoFar: this.guard.getSaveRecord().bestPracticeScore,
+        runTutorial,
       });
       this.callbacks.onVrUiClickSe?.();
     } else {
@@ -985,6 +1119,7 @@ export class VrSessionManager {
 
     this.audio.stopAmbient();
     this.resetStageRuntimeState();
+    this.briefingModalOpen = false;
     this.guardianModalOpen = false;
     this.guardianModalTargetMode = null;
     this.guardianChallenge = null;
@@ -1018,6 +1153,7 @@ export class VrSessionManager {
     this.callbacks.onVrBuddyLinkChanged?.(false, '');
     this.callbacks.clearAllInputs();
     this.lobbyModalOpen = this.guard.getPhase() === 'lobby';
+    this.startWithTutorial = !this.chapter1TutorialCompleted;
     if (this.callbacks.onVrUiClickSe) {
       this.callbacks.onVrUiClickSe();
     } else {
@@ -1035,6 +1171,7 @@ export class VrSessionManager {
 
     this.resetStageRuntimeState();
     this.lobbyModalOpen = false;
+    this.briefingModalOpen = false;
     this.guardianModalOpen = false;
     this.guardianModalTargetMode = null;
     this.guardianChallenge = null;

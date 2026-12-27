@@ -22,6 +22,9 @@ export interface VrArenaUiProps {
   readonly fps: number;
   readonly guardianChallenge: GuardianMathChallenge | null;
   readonly onCloseLobby: () => void;
+  readonly onOpenBriefing: () => void;
+  readonly onCloseBriefing: () => void;
+  readonly onSetStartWithTutorial: (enabled: boolean) => void;
   readonly onStartStage: (stageId: VrStageId) => void;
   readonly onRequestAccessMode: (mode: VrAccessMode) => void;
   readonly onOpenGuardianModal: (targetMode: VrAccessMode) => void;
@@ -41,6 +44,113 @@ export interface VrArenaUiProps {
 }
 
 type LobbyTabId = 'dive' | 'workshop' | 'records';
+
+interface VrBriefingCardSpec {
+  readonly id: string;
+  readonly stepBadge: string;
+  readonly categoryJa: string;
+  readonly icon: string;
+  readonly accentColor: string;
+  readonly borderRgba: string;
+  readonly glowRgba: string;
+  readonly titleJa: string;
+  readonly bodyJa: string;
+  readonly points: readonly {
+    readonly icon: string;
+    readonly labelJa: string;
+    readonly descJa: string;
+  }[];
+}
+
+const VR_BRIEFING_CARDS: readonly VrBriefingCardSpec[] = [
+  {
+    id: 'stage_and_mission',
+    stepBadge: 'CARD 01 / 03',
+    categoryJa: '舞台とミッション',
+    icon: '🛰️',
+    accentColor: '#38bdf8',
+    borderRgba: 'rgba(56, 189, 248, 0.72)',
+    glowRgba: 'rgba(14, 165, 233, 0.24)',
+    titleJa: 'ここは次世代フルダイブVRアリーナ『ZERO FRONTIER』！',
+    bodyJa:
+      'ここは竹芝ベイサイドの次世代フルダイブVRアリーナ『ZERO FRONTIER』。暴走した研究所の管理機械たちを止め、施設の電力を復旧するのがキミの任務だ！',
+    points: [
+      {
+        icon: '🏢',
+        labelJa: '竹芝のハイテク試験室',
+        descJa: '白とシアン光が輝く独立VR空間で思い切り戦える！',
+      },
+      {
+        icon: '🤖',
+        labelJa: '暴走ロボットを撃破',
+        descJa: 'ドローンや二脚ウォーカーの波を食い止めよう！',
+      },
+      {
+        icon: '⚡',
+        labelJa: '電力復旧がカギ',
+        descJa: '試験室内の端末を起動するとエネルギーやシールドも回復！',
+      },
+    ],
+  },
+  {
+    id: 'controls_and_inversion',
+    stepBadge: 'CARD 02 / 03',
+    categoryJa: '操作と必殺『反転』',
+    icon: '⚡',
+    accentColor: '#fbbf24',
+    borderRgba: 'rgba(251, 191, 36, 0.75)',
+    glowRgba: 'rgba(245, 158, 11, 0.24)',
+    titleJa: 'ギリギリ回避で決める必殺『反転（インバージョン）』！',
+    bodyJa:
+      '左スティックで移動、パルスで攻撃！ 敵のオレンジ予告波をギリギリで回避すると『反転（インバージョン）』が発動し、エネルギーを奪ってド派手な特殊攻撃を叩き込める！',
+    points: [
+      {
+        icon: '🕹️',
+        labelJa: '左スティック移動＋パルス',
+        descJa: 'ねらい補助つきで敵へどんどん連射できる！',
+      },
+      {
+        icon: '🧡',
+        labelJa: 'オレンジ波をギリギリ回避',
+        descJa: 'タイミング良く回避するとスロー＆閃光で『反転』発動！',
+      },
+      {
+        icon: '💥',
+        labelJa: '奪った力で必殺技！',
+        descJa: 'たまったエネルギーで広範囲攻撃「ゼロ・ノヴァ」炸裂！',
+      },
+    ],
+  },
+  {
+    id: 'roadmap_and_progression',
+    stepBadge: 'CARD 03 / 03',
+    categoryJa: 'これからの発展とやり込み',
+    icon: '🦾',
+    accentColor: '#34d399',
+    borderRgba: 'rgba(52, 211, 153, 0.75)',
+    glowRgba: 'rgba(16, 185, 129, 0.24)',
+    titleJa: '超巨大ボス『ATLAS-01』へ！ 自分だけの最強スタイルを目指せ',
+    bodyJa:
+      '第1章の奥には四脚の超巨大ボス『ATLAS-01』が待ち受ける。戦うたびに能力を進化させ、報酬の「部品」と「円」で工房の新装備（シールド・アーク・光のブレード等）や外観を集めて、自分だけの最強スタイルを目指せ！',
+    points: [
+      {
+        icon: '🕷️',
+        labelJa: '四脚ボス『ATLAS-01』',
+        descJa: '第1章の最深部で待ち構える巨大管理機へ挑め！',
+      },
+      {
+        icon: '🧬',
+        labelJa: '戦うたびに能力進化',
+        descJa: 'クリアを重ねてスピード・火力・反転力をどんどん強化！',
+      },
+      {
+        icon: '🔧',
+        labelJa: '工房で新装備＆外観収集',
+        descJa: '「部品」と「円」でシールド・アーク・光のブレード等を解放！',
+      },
+    ],
+  },
+];
 
 const ACCESS_MODE_ORDER: readonly VrAccessMode[] = [
   'disabled',
@@ -221,6 +331,9 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
     fps,
     guardianChallenge,
     onCloseLobby,
+    onOpenBriefing,
+    onCloseBriefing,
+    onSetStartWithTutorial,
     onStartStage,
     onRequestAccessMode,
     onOpenGuardianModal,
@@ -237,6 +350,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
   } = props;
 
   const [lobbyTab, setLobbyTab] = useState<LobbyTabId>('dive');
+  const [briefingCardIdx, setBriefingCardIdx] = useState<number>(0);
   const [selectedGuardianMode, setSelectedGuardianMode] =
     useState<VrAccessMode>('action');
   const [quizFeedback, setQuizFeedback] = useState<string | null>(null);
@@ -246,6 +360,12 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
       setLobbyTab('dive');
     }
   }, [status.lobbyModalOpen]);
+
+  useEffect(() => {
+    if (status.briefingModalOpen) {
+      setBriefingCardIdx(0);
+    }
+  }, [status.briefingModalOpen]);
 
   useEffect(() => {
     if (status.guardianModalOpen) {
@@ -262,7 +382,11 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
   ]);
 
   useEffect(() => {
-    if (!status.lobbyModalOpen && !status.guardianModalOpen) {
+    if (
+      !status.lobbyModalOpen &&
+      !status.guardianModalOpen &&
+      !status.briefingModalOpen
+    ) {
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
@@ -270,6 +394,8 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
         e.preventDefault();
         if (status.guardianModalOpen) {
           onCancelGuardianModal();
+        } else if (status.briefingModalOpen) {
+          onCloseBriefing();
         } else if (status.lobbyModalOpen) {
           onCloseLobby();
         }
@@ -282,12 +408,16 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
   }, [
     status.lobbyModalOpen,
     status.guardianModalOpen,
+    status.briefingModalOpen,
     onCloseLobby,
+    onCloseBriefing,
     onCancelGuardianModal,
   ]);
 
   const resultSnapshot = status.resultSnapshot;
-  const showLobby = status.lobbyModalOpen && !status.guardianModalOpen;
+  const showBriefing = status.briefingModalOpen && !status.guardianModalOpen;
+  const showLobby =
+    status.lobbyModalOpen && !status.guardianModalOpen && !showBriefing;
   const showGuardian = status.guardianModalOpen && guardianChallenge !== null;
   const showStageHud = !combatHudActive && status.phase === 'stage';
   const showResult =
@@ -297,7 +427,14 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
   const isClearResult =
     resultSnapshot !== null && resultSnapshot.outcome === 'clear';
 
-  if (!showLobby && !showGuardian && !showStageHud && !showResult && !showBanner) {
+  if (
+    !showBriefing &&
+    !showLobby &&
+    !showGuardian &&
+    !showStageHud &&
+    !showResult &&
+    !showBanner
+  ) {
     return null;
   }
 
@@ -802,6 +939,20 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                 </span>
                 <button
                   type="button"
+                  onClick={onOpenBriefing}
+                  style={{
+                    ...SECONDARY_BTN_STYLE,
+                    minHeight: '40px',
+                    padding: '8px 14px',
+                    borderColor: 'rgba(56, 189, 248, 0.7)',
+                    background: 'rgba(14, 116, 144, 0.34)',
+                    color: '#e0f2fe',
+                  }}
+                >
+                  📖 あそびかた / ストーリー
+                </button>
+                <button
+                  type="button"
                   onClick={() =>
                     onOpenGuardianModal(
                       status.accessMode === 'action' ? 'family' : 'action',
@@ -1034,7 +1185,102 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                       </p>
                     </div>
 
-                    <div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {status.accessMode === 'action' && (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={status.startWithTutorial}
+                          onClick={() =>
+                            onSetStartWithTutorial(!status.startWithTutorial)
+                          }
+                          style={{
+                            width: '100%',
+                            minHeight: '40px',
+                            padding: '7px 12px',
+                            borderRadius: '11px',
+                            border: status.startWithTutorial
+                              ? '1.5px solid rgba(56, 189, 248, 0.78)'
+                              : '1px solid rgba(148, 163, 184, 0.38)',
+                            background: status.startWithTutorial
+                              ? 'rgba(14, 116, 144, 0.28)'
+                              : 'rgba(15, 23, 42, 0.62)',
+                            color: '#e0f2fe',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '10px',
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                width: '18px',
+                                height: '18px',
+                                borderRadius: '5px',
+                                border: status.startWithTutorial
+                                  ? '1.5px solid #38bdf8'
+                                  : '1.5px solid rgba(148, 163, 184, 0.65)',
+                                background: status.startWithTutorial
+                                  ? '#0ea5e9'
+                                  : 'rgba(15, 23, 42, 0.8)',
+                                color: '#031222',
+                                fontWeight: 900,
+                                fontSize: '12px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0,
+                              }}
+                            >
+                              {status.startWithTutorial ? '✓' : ''}
+                            </span>
+                            <div>
+                              <div
+                                style={{
+                                  fontSize: '12.5px',
+                                  fontWeight: 800,
+                                  color: status.startWithTutorial
+                                    ? '#e0f2fe'
+                                    : '#cbd5e1',
+                                }}
+                              >
+                                🎓 チュートリアルから始める
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: '11px',
+                                  color: '#94a3b8',
+                                }}
+                              >
+                                {status.chapter1TutorialCompleted
+                                  ? '完了済み（普段は自動で本番Wave 1から開始）'
+                                  : '初回ON（30〜60秒の操作＆『反転』ガイド）'}
+                              </div>
+                            </div>
+                          </div>
+                          <span
+                            style={{
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              fontSize: '11px',
+                              fontWeight: 800,
+                              background: status.startWithTutorial
+                                ? 'rgba(14, 165, 233, 0.35)'
+                                : 'rgba(51, 65, 85, 0.6)',
+                              color: status.startWithTutorial
+                                ? '#7dd3fc'
+                                : '#94a3b8',
+                              flexShrink: 0,
+                            }}
+                          >
+                            {status.startWithTutorial ? 'ON' : 'OFF'}
+                          </span>
+                        </button>
+                      )}
                       {status.accessMode === 'action' ? (
                         <button
                           type="button"
@@ -1869,6 +2115,300 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
           </div>
         </div>
       )}
+      {/* 6. 世界観＆発展ブリーフィング導入モーダル（3ステップ・iPad横画面1画面完結） */}
+      {showBriefing &&
+        (() => {
+          const cardIdx = Math.max(
+            0,
+            Math.min(VR_BRIEFING_CARDS.length - 1, briefingCardIdx),
+          );
+          const card = VR_BRIEFING_CARDS[cardIdx];
+          const isFirst = cardIdx === 0;
+          const isLast = cardIdx === VR_BRIEFING_CARDS.length - 1;
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="ZERO FRONTIER せかいかん＆あそびかた ブリーフィング"
+              onPointerDown={stopPointer}
+              onTouchStart={stopTouch}
+              style={{
+                ...BACKDROP_STYLE,
+                zIndex: 1260,
+              }}
+            >
+              <div
+                onPointerDown={stopPointer}
+                onTouchStart={stopTouch}
+                style={{
+                  ...GLASS_CARD_STYLE,
+                  width: 'min(860px, 94vw)',
+                  maxHeight: 'min(580px, 88vh)',
+                  padding: '20px 24px',
+                  gap: '14px',
+                  border: `1.5px solid ${card.borderRgba}`,
+                  boxShadow: `0 24px 64px rgba(0, 8, 22, 0.78), 0 0 36px ${card.glowRgba}, inset 0 1px 0 rgba(186, 230, 253, 0.28)`,
+                }}
+              >
+                {/* ヘッダー */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                    paddingBottom: '10px',
+                    borderBottom: '1px solid rgba(56, 189, 248, 0.26)',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <span
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: '999px',
+                        fontSize: '11.5px',
+                        fontWeight: 900,
+                        letterSpacing: '0.1em',
+                        background: card.glowRgba,
+                        border: `1px solid ${card.borderRgba}`,
+                        color: card.accentColor,
+                        fontFamily:
+                          'ui-monospace, SFMono-Regular, Menlo, monospace',
+                      }}
+                    >
+                      {card.stepBadge}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '13.5px',
+                        fontWeight: 800,
+                        color: '#bae6fd',
+                        letterSpacing: '0.06em',
+                      }}
+                    >
+                      ZERO FRONTIER BRIEFING // {card.categoryJa}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={onCloseBriefing}
+                    style={{
+                      ...SECONDARY_BTN_STYLE,
+                      minHeight: '36px',
+                      padding: '6px 14px',
+                      fontSize: '12.5px',
+                      color: '#cbd5e1',
+                    }}
+                  >
+                    スキップ ✕
+                  </button>
+                </div>
+
+                {/* メインビジュアル＆解説 */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '16px',
+                    padding: '14px 16px',
+                    borderRadius: '16px',
+                    background: `linear-gradient(135deg, ${card.glowRgba}, rgba(10, 24, 46, 0.78))`,
+                    border: `1px solid ${card.borderRgba}`,
+                  }}
+                >
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      width: '68px',
+                      height: '68px',
+                      borderRadius: '18px',
+                      background: 'rgba(4, 15, 32, 0.78)',
+                      border: `1.5px solid ${card.borderRgba}`,
+                      boxShadow: `0 0 22px ${card.glowRgba}`,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '34px',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {card.icon}
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <h2
+                      style={{
+                        margin: 0,
+                        fontSize: '20px',
+                        lineHeight: 1.3,
+                        fontWeight: 900,
+                        color: '#f8fafc',
+                      }}
+                    >
+                      {card.titleJa}
+                    </h2>
+                    <p
+                      style={{
+                        margin: 0,
+                        fontSize: '14px',
+                        lineHeight: 1.6,
+                        color: '#dbeafe',
+                        fontWeight: 600,
+                      }}
+                    >
+                      {card.bodyJa}
+                    </p>
+                  </div>
+                </div>
+
+                {/* 3ポイントハイライト（横並び1画面完結） */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                    gap: '10px',
+                  }}
+                >
+                  {card.points.map((pt) => (
+                    <div
+                      key={pt.labelJa}
+                      style={{
+                        padding: '12px 13px',
+                        borderRadius: '14px',
+                        background: 'rgba(11, 27, 50, 0.82)',
+                        border: '1px solid rgba(125, 211, 252, 0.28)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '5px',
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '7px',
+                          fontSize: '13.5px',
+                          fontWeight: 900,
+                          color: card.accentColor,
+                        }}
+                      >
+                        <span aria-hidden="true" style={{ fontSize: '18px' }}>
+                          {pt.icon}
+                        </span>
+                        <span>{pt.labelJa}</span>
+                      </div>
+                      <div
+                        style={{
+                          fontSize: '12.5px',
+                          lineHeight: 1.48,
+                          color: '#cbd5e1',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {pt.descJa}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* フッターナビゲーション（もどる・ドット・つぎへ／ロビーへ） */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                    paddingTop: '6px',
+                  }}
+                >
+                  <div style={{ minWidth: '130px', display: 'flex', gap: '8px' }}>
+                    {!isFirst && (
+                      <button
+                        type="button"
+                        onClick={() => setBriefingCardIdx((prev) => Math.max(0, prev - 1))}
+                        style={{
+                          ...SECONDARY_BTN_STYLE,
+                          minHeight: '46px',
+                          padding: '10px 16px',
+                        }}
+                      >
+                        ◀ もどる
+                      </button>
+                    )}
+                  </div>
+
+                  {/* ステップドット */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                    }}
+                  >
+                    {VR_BRIEFING_CARDS.map((c, idx) => {
+                      const active = idx === cardIdx;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          aria-label={`${idx + 1}まいめ: ${c.categoryJa}`}
+                          onClick={() => setBriefingCardIdx(idx)}
+                          style={{
+                            width: active ? '32px' : '12px',
+                            height: '12px',
+                            borderRadius: '999px',
+                            border: 'none',
+                            padding: 0,
+                            cursor: 'pointer',
+                            background: active
+                              ? card.accentColor
+                              : 'rgba(148, 163, 184, 0.42)',
+                            boxShadow: active ? `0 0 12px ${card.accentColor}` : 'none',
+                            transition: 'all 0.16s ease',
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+
+                  <div style={{ minWidth: '180px', display: 'flex', justifyContent: 'flex-end' }}>
+                    {isLast ? (
+                      <button
+                        type="button"
+                        onClick={onCloseBriefing}
+                        style={{
+                          ...PRIMARY_BTN_STYLE,
+                          minHeight: '48px',
+                          padding: '10px 22px',
+                          fontSize: '15.5px',
+                        }}
+                      >
+                        ⚡ ロビーへ すすむ！
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBriefingCardIdx((prev) =>
+                            Math.min(VR_BRIEFING_CARDS.length - 1, prev + 1),
+                          )
+                        }
+                        style={{
+                          ...PRIMARY_BTN_STYLE,
+                          minHeight: '48px',
+                          padding: '10px 22px',
+                          fontSize: '15.5px',
+                        }}
+                      >
+                        つぎへ ▶
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
     </>
   );
 }

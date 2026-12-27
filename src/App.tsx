@@ -1090,6 +1090,18 @@ export function App() {
   const handleToggleVrCombatLowStimulus = useCallback(() => {
     engineRef.current?.toggleVrCombatLowStimulus();
   }, []);
+  const handleOpenVrBriefing = useCallback(() => {
+    engineRef.current?.openVrBriefing();
+  }, []);
+  const handleCloseVrBriefing = useCallback(() => {
+    engineRef.current?.closeVrBriefing();
+  }, []);
+  const handleSetVrStartWithTutorial = useCallback((enabled: boolean) => {
+    engineRef.current?.setVrStartWithTutorial(enabled);
+  }, []);
+  const handleSkipVrTutorial = useCallback(() => {
+    engineRef.current?.skipVrTutorial();
+  }, []);
 
   const arrestCinematic = status.arrestCinematic;
   const isCinematicActive = arrestCinematic.active;
@@ -1127,7 +1139,9 @@ export function App() {
     zeroFrontier.phase === 'result' ||
     zeroFrontier.phase === 'briefing';
   const vrModalOpen =
-    zeroFrontier.lobbyModalOpen || zeroFrontier.guardianModalOpen;
+    zeroFrontier.lobbyModalOpen ||
+    zeroFrontier.guardianModalOpen ||
+    zeroFrontier.briefingModalOpen;
   const isTitleScreen = status.appScreenMode === 'title';
   const isPausedScreen = status.appScreenMode === 'paused';
   const isPlayingScreen = status.appScreenMode === 'playing';
@@ -1271,6 +1285,10 @@ export function App() {
         engineRef.current?.cancelVrGuardianModal();
         return;
       }
+      if (zeroFrontier.briefingModalOpen) {
+        engineRef.current?.closeVrBriefing();
+        return;
+      }
       if (zeroFrontier.lobbyModalOpen) {
         engineRef.current?.closeVrLobby();
         return;
@@ -1367,6 +1385,7 @@ export function App() {
     isTrainInTransit,
     kuroshioUnlockCinematicActive,
     zeroFrontier.guardianModalOpen,
+    zeroFrontier.briefingModalOpen,
     zeroFrontier.lobbyModalOpen,
     zeroFrontier.phase,
     islandBinocularsActive,
@@ -1926,6 +1945,7 @@ export function App() {
         status.zeroFrontier.phase === 'city' &&
         !status.zeroFrontier.lobbyModalOpen &&
         !status.zeroFrontier.guardianModalOpen &&
+        !status.zeroFrontier.briefingModalOpen &&
         !status.vrCombat.isPaused &&
         status.islandPlay.kuroshio.toastMessage && (
         <div
@@ -3783,15 +3803,17 @@ export function App() {
             onActivateTerminal={handleActivateVrTerminal}
             onTogglePause={handleToggleVrStagePause}
             onToggleLowStimulus={handleToggleVrCombatLowStimulus}
+            onSkipTutorial={handleSkipVrTutorial}
             onRestartStage={handleRestartVrStage}
             onAbortStage={handleAbortVrStage}
             onReturnToLobby={handleReturnVrToLobby}
             onExitToCity={handleExitVrToCity}
           />
         )}
-      {/* PHASE 7-ZF1 / 7-ZF2: ZERO FRONTIER VR受付ロビー・保護者確認・安全ブロック＆トーストバナー */}
+      {/* PHASE 7-ZF1 / 7-ZF2: ZERO FRONTIER VR受付ロビー・世界観ブリーフィング・保護者確認・安全ブロック＆トーストバナー */}
       {(showGameplayHud ||
         zeroFrontier.guardianModalOpen ||
+        zeroFrontier.briefingModalOpen ||
         zeroFrontier.blockedBannerMessage !== null) && (
         <VrArenaUiLayer
           status={zeroFrontier}
@@ -3803,6 +3825,9 @@ export function App() {
               : null
           }
           onCloseLobby={handleCloseVrLobby}
+          onOpenBriefing={handleOpenVrBriefing}
+          onCloseBriefing={handleCloseVrBriefing}
+          onSetStartWithTutorial={handleSetVrStartWithTutorial}
           onStartStage={handleStartVrStage}
           onRequestAccessMode={handleRequestVrAccessMode}
           onOpenGuardianModal={handleOpenVrGuardianModal}

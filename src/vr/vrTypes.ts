@@ -136,6 +136,10 @@ export interface ZeroFrontierStatusSnapshot {
   readonly nearbyTerminalDistM: number;
   readonly terminalActivated: boolean;
   readonly lobbyModalOpen: boolean;
+  readonly briefingModalOpen: boolean;
+  readonly briefingSeen: boolean;
+  readonly chapter1TutorialCompleted: boolean;
+  readonly startWithTutorial: boolean;
   readonly guardianModalOpen: boolean;
   readonly guardianModalTargetMode: VrAccessMode | null;
   readonly resultSnapshot: VrResultSnapshot | null;
@@ -460,6 +464,10 @@ export function createInitialZeroFrontierStatus(): ZeroFrontierStatusSnapshot {
     nearbyTerminalDistM: Infinity,
     terminalActivated: false,
     lobbyModalOpen: false,
+    briefingModalOpen: false,
+    briefingSeen: false,
+    chapter1TutorialCompleted: false,
+    startWithTutorial: true,
     guardianModalOpen: false,
     guardianModalTargetMode: null,
     resultSnapshot: null,

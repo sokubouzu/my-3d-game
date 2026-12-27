@@ -35,6 +35,11 @@ export interface VrPbrTexturePack {
   readonly kacchoHoloFaceMap: THREE.CanvasTexture;
   readonly conciergePlateMap: THREE.CanvasTexture;
   readonly conciergeWelcomeMap: THREE.CanvasTexture;
+  readonly holoAnalysisMap: THREE.CanvasTexture;
+  readonly dispatchGateMap: THREE.CanvasTexture;
+  readonly dispatchGateEmissiveMap: THREE.CanvasTexture;
+  readonly floorHatchMap: THREE.CanvasTexture;
+  readonly floorHatchBumpMap: THREE.CanvasTexture;
 }
 
 let cachedPack: VrPbrTexturePack | null = null;
@@ -1512,6 +1517,422 @@ function createConciergeWelcomeMap(anisotropy: number): THREE.CanvasTexture {
   return finalizeTexture(canvas, true, false, anisotropy);
 }
 
+// ===========================================================================
+// i) ホログラム解析モニター（波形・機体スキャン・稼働表示） (512x512, AdditiveBlending対応)
+// ===========================================================================
+function createHoloAnalysisMap(anisotropy: number): THREE.CanvasTexture {
+  const size = 512;
+  const { canvas, ctx } = createCanvas2D(size, size);
+  if (ctx) {
+    // AdditiveBlending 用に完全黒ベースで描画
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, size, size);
+
+    // 淡いホログラム背景発光グラデーション
+    const bg = ctx.createRadialGradient(256, 256, 24, 256, 256, 265);
+    bg.addColorStop(0, 'rgba(0, 218, 255, 0.22)');
+    bg.addColorStop(0.6, 'rgba(6, 118, 180, 0.12)');
+    bg.addColorStop(1, 'rgba(0, 20, 48, 0.02)');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, size, size);
+
+    // 微細スキャンライン＆グリッド
+    ctx.strokeStyle = 'rgba(42, 232, 255, 0.14)';
+    ctx.lineWidth = 1;
+    for (let i = 32; i < size; i += 32) {
+      ctx.beginPath();
+      ctx.moveTo(i, 16);
+      ctx.lineTo(i, size - 16);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(16, i);
+      ctx.lineTo(size - 16, i);
+      ctx.stroke();
+    }
+
+    // 外枠フレーム＆四隅ブラケット
+    ctx.strokeStyle = '#36f0ff';
+    ctx.lineWidth = 4;
+    drawRoundedRectPath(ctx, 14, 14, size - 28, size - 28, 14);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#c8fdff';
+    ctx.lineWidth = 6;
+    const drawCorner = (x: number, y: number, dx: number, dy: number): void => {
+      ctx.beginPath();
+      ctx.moveTo(x + dx * 32, y);
+      ctx.lineTo(x, y);
+      ctx.lineTo(x, y + dy * 32);
+      ctx.stroke();
+    };
+    drawCorner(14, 14, 1, 1);
+    drawCorner(size - 14, 14, -1, 1);
+    drawCorner(14, size - 14, 1, -1);
+    drawCorner(size - 14, size - 14, -1, -1);
+
+    // ヘッダーバー
+    ctx.fillStyle = 'rgba(12, 198, 245, 0.24)';
+    ctx.fillRect(28, 28, size - 56, 36);
+    ctx.fillStyle = '#9ffaff';
+    ctx.font = '900 18px monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('ZERO FRONTIER // LAB TELEMETRY', 38, 46);
+    ctx.fillStyle = '#38f6ff';
+    ctx.fillRect(28, 66, size - 56, 2);
+
+    // 左上: リアルタイム波形解析グラフ
+    drawRoundedRectPath(ctx, 28, 82, 224, 152, 10);
+    ctx.strokeStyle = 'rgba(56, 238, 255, 0.7)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#67e8f9';
+    ctx.font = '800 13px monospace';
+    ctx.fillText('INVERSION WAVEFORM', 40, 100);
+
+    // 2重正弦波
+    ctx.strokeStyle = '#42f5ff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let x = 38; x <= 240; x += 6) {
+      const t = (x - 38) / 202;
+      const y = 158 + Math.sin(t * Math.PI * 6) * 28 * Math.sin(t * Math.PI);
+      if (x === 38) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(186, 252, 255, 0.85)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    for (let x = 38; x <= 240; x += 6) {
+      const t = (x - 38) / 202;
+      const y = 158 + Math.cos(t * Math.PI * 10) * 14 * Math.sin(t * Math.PI);
+      if (x === 38) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // 左下: スペクトラム周波数バー
+    drawRoundedRectPath(ctx, 28, 246, 224, 156, 10);
+    ctx.strokeStyle = 'rgba(56, 238, 255, 0.65)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#67e8f9';
+    ctx.font = '800 13px monospace';
+    ctx.fillText('POWER GRID SPECTRUM', 40, 264);
+
+    const barHeights = [46, 78, 92, 64, 102, 86, 54, 96, 72, 60];
+    for (let i = 0; i < barHeights.length; i += 1) {
+      const bx = 40 + i * 20;
+      const bh = barHeights[i];
+      ctx.fillStyle = i % 3 === 0 ? '#a8fbff' : '#22eaff';
+      ctx.fillRect(bx, 388 - bh, 13, bh);
+    }
+
+    // 右側: 機体スキャン・ワイヤーフレーム図解
+    drawRoundedRectPath(ctx, 264, 82, 220, 320, 10);
+    ctx.strokeStyle = 'rgba(56, 238, 255, 0.72)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#67e8f9';
+    ctx.font = '800 13px monospace';
+    ctx.fillText('MECH SCAN // UNIT-02', 276, 100);
+
+    const mx = 374;
+    const my = 228;
+    // ターゲット円リング
+    ctx.strokeStyle = 'rgba(56, 238, 255, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(mx, my, 82, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(mx, my, 52, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 二足歩行機体ワイヤーフレームシルエット
+    ctx.strokeStyle = '#c4fdff';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    // 胴体六角形
+    ctx.moveTo(mx, my - 56);
+    ctx.lineTo(mx + 34, my - 30);
+    ctx.lineTo(mx + 28, my + 8);
+    ctx.lineTo(mx, my + 20);
+    ctx.lineTo(mx - 28, my + 8);
+    ctx.lineTo(mx - 34, my - 30);
+    ctx.closePath();
+    // 脚部ライン
+    ctx.moveTo(mx - 20, my + 14);
+    ctx.lineTo(mx - 38, my + 56);
+    ctx.lineTo(mx - 26, my + 98);
+    ctx.moveTo(mx + 20, my + 14);
+    ctx.lineTo(mx + 38, my + 56);
+    ctx.lineTo(mx + 26, my + 98);
+    // 左右ポッド
+    ctx.moveTo(mx - 34, my - 22);
+    ctx.lineTo(mx - 58, my - 12);
+    ctx.lineTo(mx - 54, my + 14);
+    ctx.moveTo(mx + 34, my - 22);
+    ctx.lineTo(mx + 58, my - 12);
+    ctx.lineTo(mx + 54, my + 14);
+    ctx.stroke();
+
+    // 機体コア輝点
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(mx, my - 14, 9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // ステータス表示フッター
+    const pills = [
+      { label: 'GRID: ACTIVE', x: 28, w: 146 },
+      { label: 'SYNC: 99.6%', x: 184, w: 144 },
+      { label: 'CHAMBER-01', x: 338, w: 146 },
+    ];
+    for (let i = 0; i < pills.length; i += 1) {
+      const p = pills[i];
+      drawRoundedRectPath(ctx, p.x, 420, p.w, 56, 10);
+      ctx.fillStyle = 'rgba(0, 210, 255, 0.16)';
+      ctx.fill();
+      ctx.strokeStyle = '#38f2ff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#d4fdff';
+      ctx.font = '900 16px monospace';
+      ctx.fillText(p.label, p.x + p.w * 0.5, 448);
+    }
+  }
+  return finalizeTexture(canvas, true, false, anisotropy);
+}
+
+// ===========================================================================
+// j) 敵出撃ゲート・装甲ブラストシャッター (512x512)
+// ===========================================================================
+function createDispatchGateSet(anisotropy: number): {
+  map: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const col = createCanvas2D(size, size);
+  const em = createCanvas2D(size, size);
+
+  if (col.ctx && em.ctx) {
+    const c = col.ctx;
+    const e = em.ctx;
+
+    // ベース: ダークチタン装甲ドア
+    const bg = c.createLinearGradient(0, 0, 0, size);
+    bg.addColorStop(0, '#1e2c3e');
+    bg.addColorStop(0.5, '#2b3e55');
+    bg.addColorStop(1, '#182433');
+    c.fillStyle = bg;
+    c.fillRect(0, 0, size, size);
+
+    e.fillStyle = '#000000';
+    e.fillRect(0, 0, size, size);
+
+    // 水平シャッター装甲リブ
+    for (let y = 84; y < size - 44; y += 44) {
+      c.fillStyle = '#354b66';
+      c.fillRect(16, y, size - 32, 32);
+      c.fillStyle = '#141e2c';
+      c.fillRect(16, y + 32, size - 32, 12);
+      c.fillStyle = 'rgba(186, 230, 253, 0.14)';
+      c.fillRect(16, y, size - 32, 3);
+    }
+
+    // 中央縦分割ブラストシーム
+    c.fillStyle = '#0f172a';
+    c.fillRect(size * 0.5 - 6, 76, 12, size - 110);
+
+    // 上部警戒シアン×ダーク斜線帯
+    c.save();
+    c.beginPath();
+    c.rect(16, 16, size - 32, 48);
+    c.clip();
+    c.fillStyle = '#111d2e';
+    c.fillRect(16, 16, size - 32, 48);
+    c.strokeStyle = 'rgba(56, 232, 255, 0.42)';
+    c.lineWidth = 14;
+    for (let x = -40; x < size + 40; x += 36) {
+      c.beginPath();
+      c.moveTo(x, 68);
+      c.lineTo(x + 28, 12);
+      c.stroke();
+    }
+    c.restore();
+
+    // ゲート識別プレート
+    drawRoundedRectPath(ctxSafe(c), 120, 22, 272, 36, 8);
+    c.fillStyle = '#071627';
+    c.fill();
+    c.strokeStyle = '#38efff';
+    c.lineWidth = 2.5;
+    c.stroke();
+
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillStyle = '#9ffaff';
+    c.font = '900 18px monospace';
+    c.fillText('DISPATCH BAY // UNIT LAUNCH', size * 0.5, 40);
+
+    e.textAlign = 'center';
+    e.textBaseline = 'middle';
+    e.fillStyle = '#22eeff';
+    e.font = '900 18px monospace';
+    e.fillText('DISPATCH BAY // UNIT LAUNCH', size * 0.5, 40);
+
+    // 左右＆中央シアンエネルギーロック発光スリット
+    const slits = [
+      { x: 26, y: 86, w: 10, h: size - 126 },
+      { x: size - 36, y: 86, w: 10, h: size - 126 },
+      { x: size * 0.5 - 3, y: 92, w: 6, h: size - 138 },
+    ];
+    for (let i = 0; i < slits.length; i += 1) {
+      const s = slits[i];
+      c.fillStyle = '#42f4ff';
+      c.fillRect(s.x, s.y, s.w, s.h);
+      e.fillStyle = '#18e6ff';
+      e.fillRect(s.x - 1, s.y, s.w + 2, s.h);
+      e.fillStyle = '#d4fdff';
+      e.fillRect(s.x + 2, s.y, Math.max(2, s.w - 4), s.h);
+    }
+
+    // 中央ロック六角コアマーク
+    c.strokeStyle = '#38f2ff';
+    c.lineWidth = 5;
+    drawHexagon(c, size * 0.5, size * 0.54, 48);
+    c.stroke();
+    e.strokeStyle = '#24eeff';
+    e.lineWidth = 5;
+    drawHexagon(e, size * 0.5, size * 0.54, 48);
+    e.stroke();
+  }
+
+  return {
+    map: finalizeTexture(col.canvas, true, false, anisotropy),
+    emissiveMap: finalizeTexture(em.canvas, true, false, anisotropy),
+  };
+}
+
+function ctxSafe(ctx: CanvasRenderingContext2D): CanvasRenderingContext2D {
+  return ctx;
+}
+
+// ===========================================================================
+// k) 円形フロアハッチ (256x256: color / bump)
+// ===========================================================================
+function createFloorHatchSet(anisotropy: number): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const size = 256;
+  const col = createCanvas2D(size, size);
+  const bump = createCanvas2D(size, size);
+
+  if (col.ctx && bump.ctx) {
+    const c = col.ctx;
+    const b = bump.ctx;
+    const half = size * 0.5;
+
+    c.fillStyle = '#d7e3ef';
+    c.fillRect(0, 0, size, size);
+    b.fillStyle = 'rgb(138,138,138)';
+    b.fillRect(0, 0, size, size);
+
+    // 外周ダークチタンハッチリング
+    c.beginPath();
+    c.arc(half, half, 118, 0, Math.PI * 2);
+    c.fillStyle = '#5a7088';
+    c.fill();
+    b.beginPath();
+    b.arc(half, half, 118, 0, Math.PI * 2);
+    b.fillStyle = 'rgb(76,76,76)';
+    b.fill();
+
+    // 内側パール金属プレート
+    c.beginPath();
+    c.arc(half, half, 102, 0, Math.PI * 2);
+    const pg = c.createRadialGradient(half - 20, half - 20, 12, half, half, 102);
+    pg.addColorStop(0, '#f3f8fd');
+    pg.addColorStop(0.65, '#dce7f3');
+    pg.addColorStop(1, '#bcccd9');
+    c.fillStyle = pg;
+    c.fill();
+    b.beginPath();
+    b.arc(half, half, 102, 0, Math.PI * 2);
+    b.fillStyle = 'rgb(168,168,168)';
+    b.fill();
+
+    // 中央分割線＆ハッチ回転溝
+    c.strokeStyle = '#6c8299';
+    c.lineWidth = 4;
+    b.strokeStyle = 'rgb(44,44,44)';
+    b.lineWidth = 4;
+    for (let i = 0; i < 3; i += 1) {
+      const a = (i * Math.PI) / 3;
+      const x0 = half + Math.cos(a) * 98;
+      const y0 = half + Math.sin(a) * 98;
+      const x1 = half - Math.cos(a) * 98;
+      const y1 = half - Math.sin(a) * 98;
+      c.beginPath();
+      c.moveTo(x0, y0);
+      c.lineTo(x1, y1);
+      c.stroke();
+      b.beginPath();
+      b.moveTo(x0, y0);
+      b.lineTo(x1, y1);
+      b.stroke();
+    }
+
+    // 中央ハブキャップ
+    c.beginPath();
+    c.arc(half, half, 34, 0, Math.PI * 2);
+    c.fillStyle = '#8fa4ba';
+    c.fill();
+    c.beginPath();
+    c.arc(half, half, 24, 0, Math.PI * 2);
+    c.fillStyle = '#e7f1fa';
+    c.fill();
+
+    // シアンステータスアーク（3箇所）
+    c.strokeStyle = '#24e8ff';
+    c.lineWidth = 5;
+    for (let i = 0; i < 3; i += 1) {
+      const a0 = (i * Math.PI * 2) / 3 + 0.18;
+      const a1 = a0 + 0.65;
+      c.beginPath();
+      c.arc(half, half, 82, a0, a1);
+      c.stroke();
+    }
+
+    // 外周8点ボルト
+    for (let i = 0; i < 8; i += 1) {
+      const a = (i * Math.PI) / 4;
+      const bx = half + Math.cos(a) * 110;
+      const by = half + Math.sin(a) * 110;
+      c.fillStyle = '#cbd5e1';
+      c.beginPath();
+      c.arc(bx, by, 4, 0, Math.PI * 2);
+      c.fill();
+      b.fillStyle = 'rgb(210,210,210)';
+      b.beginPath();
+      b.arc(bx, by, 4, 0, Math.PI * 2);
+      b.fill();
+    }
+  }
+
+  return {
+    map: finalizeTexture(col.canvas, true, false, anisotropy),
+    bumpMap: finalizeTexture(bump.canvas, false, false, anisotropy),
+  };
+}
+
 /**
  * ZERO FRONTIER 共有プロシージャル PBR テクスチャパックを初回のみ生成して返す。
  */
@@ -1551,6 +1972,11 @@ export function getOrCreateVrPbrTextures(
         cachedPack.kacchoHoloFaceMap,
         cachedPack.conciergePlateMap,
         cachedPack.conciergeWelcomeMap,
+        cachedPack.holoAnalysisMap,
+        cachedPack.dispatchGateMap,
+        cachedPack.dispatchGateEmissiveMap,
+        cachedPack.floorHatchMap,
+        cachedPack.floorHatchBumpMap,
       ];
       for (let i = 0; i < allTex.length; i += 1) {
         allTex[i].anisotropy = anisotropy;
@@ -1574,6 +2000,9 @@ export function getOrCreateVrPbrTextures(
   const kacchoHoloFaceMap = createKacchoHoloFaceMap(anisotropy);
   const conciergePlateMap = createConciergePlateMap(anisotropy);
   const conciergeWelcomeMap = createConciergeWelcomeMap(anisotropy);
+  const holoAnalysisMap = createHoloAnalysisMap(anisotropy);
+  const dispatchGate = createDispatchGateSet(anisotropy);
+  const floorHatch = createFloorHatchSet(anisotropy);
 
   cachedPack = {
     pearlPanelMap: pearl.map,
@@ -1604,6 +2033,11 @@ export function getOrCreateVrPbrTextures(
     kacchoHoloFaceMap,
     conciergePlateMap,
     conciergeWelcomeMap,
+    holoAnalysisMap,
+    dispatchGateMap: dispatchGate.map,
+    dispatchGateEmissiveMap: dispatchGate.emissiveMap,
+    floorHatchMap: floorHatch.map,
+    floorHatchBumpMap: floorHatch.bumpMap,
   };
 
   return cachedPack;
@@ -1642,6 +2076,11 @@ export function disposeSharedVrPbrTextures(): void {
   cachedPack.kacchoHoloFaceMap.dispose();
   cachedPack.conciergePlateMap.dispose();
   cachedPack.conciergeWelcomeMap.dispose();
+  cachedPack.holoAnalysisMap.dispose();
+  cachedPack.dispatchGateMap.dispose();
+  cachedPack.dispatchGateEmissiveMap.dispose();
+  cachedPack.floorHatchMap.dispose();
+  cachedPack.floorHatchBumpMap.dispose();
   cachedPack = null;
   cachedAnisotropy = 1;
 }
