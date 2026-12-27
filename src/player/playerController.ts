@@ -364,6 +364,24 @@ export class PlayerController {
   }
 
   /**
+   * PHASE 7-ZF2: VR空間の回避ステップ移動および照準補助回頭時に、
+   * 再生中の Walk / Run アニメーションをリセットせず位置・向きのみを滑らかに反映する。
+   */
+  public nudgeHorizontalPose(
+    x: number,
+    y: number,
+    z: number,
+    yaw?: number,
+  ): void {
+    this.player.root.position.set(x, y, z);
+    if (yaw !== undefined && Number.isFinite(yaw)) {
+      this.yaw = normalizeAngle(yaw);
+      this.player.root.rotation.order = 'XYZ';
+      this.player.root.rotation.set(0, this.yaw, 0);
+    }
+  }
+
+  /**
    * PHASE 5-C2 / PHASE 4-C: 逮捕・確保演出専用の自然立ち・歩行ポーズ更新。
    * - 不自然な背面拘束（両腕の強制ねじり・頭下げ）を廃止し、通常の直立 Idle / Walking アニメーションを再生する。
    * - 終了時は通常 update / teleportTo へ戻るだけで副作用が残らない。

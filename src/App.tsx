@@ -83,11 +83,13 @@ import { TIME_OF_DAY_LABELS, type TimeOfDayMode } from './world/timeOfDay';
 import { WEATHER_LABELS } from './world/weather';
 import type { BaysideCruiseCourseId } from './world/takeshibaBaysideConfig';
 import { VrArenaUiLayer } from './ui/VrArenaModals';
+import { VrCombatHud } from './ui/VrCombatHud';
 import {
   createInitialZeroFrontierStatus,
   type VrAccessMode,
   type VrStageId,
 } from './vr/vrTypes';
+import { createInitialVrCombatHudSnapshot } from './vr/vrCombatTypes';
 
 const INITIAL_ISLAND_PLAY_STATUS: IslandPlayStatusSnapshot = {
   discoveredIds: [],
@@ -430,6 +432,7 @@ function createInitialStatus(): EngineStatus {
   islandPlay: INITIAL_ISLAND_PLAY_STATUS,
   buddy: createInitialBuddyStatusSnapshot(),
   zeroFrontier: createInitialZeroFrontierStatus(),
+  vrCombat: createInitialVrCombatHudSnapshot(),
   };
 }
 
@@ -1072,6 +1075,21 @@ export function App() {
   const handleDismissVrBanner = useCallback(() => {
     engineRef.current?.dismissVrBanner();
   }, []);
+  const handleVrCombatMoveInput = useCallback((x: number, y: number) => {
+    engineRef.current?.setVrCombatMoveInput(x, y);
+  }, []);
+  const handleVrCombatPulseFireChange = useCallback((held: boolean) => {
+    engineRef.current?.setVrCombatPulseFireHeld(held);
+  }, []);
+  const handleVrCombatDodgePress = useCallback(() => {
+    engineRef.current?.triggerVrCombatDodge();
+  }, []);
+  const handleVrCombatZeroNovaPress = useCallback(() => {
+    engineRef.current?.triggerVrCombatZeroNova();
+  }, []);
+  const handleToggleVrCombatLowStimulus = useCallback(() => {
+    engineRef.current?.toggleVrCombatLowStimulus();
+  }, []);
 
   const arrestCinematic = status.arrestCinematic;
   const isCinematicActive = arrestCinematic.active;
@@ -1395,10 +1413,12 @@ export function App() {
     };
   }, [canOpenFullMap, fullMapOpen]);
 
-  // 5-LOOP1: PC の J キーでミッションメニュー開閉（プレイ中のみ・連打リピート・入力中・連行演出中・各種モーダル中は無視）
+  // 5-LOOP1: PC の J キーでミッションメニュー開閉（プレイ中のみ・連打リピート・入力中・連行演出中・各種モーダル・VR中は無視）
   useEffect(() => {
     if (
       !isPlayingScreen ||
+      isVrActive ||
+      vrModalOpen ||
       isCinematicActive ||
       isTrainInTransit ||
       fullMapOpen ||
@@ -1430,6 +1450,8 @@ export function App() {
     };
   }, [
     isPlayingScreen,
+    isVrActive,
+    vrModalOpen,
     isCinematicActive,
     isTrainInTransit,
     fullMapOpen,
@@ -1444,6 +1466,8 @@ export function App() {
   useEffect(() => {
     if (
       !isPlayingScreen ||
+      isVrActive ||
+      vrModalOpen ||
       !status.buddy.enabled ||
       status.controlMode !== 'foot' ||
       isCinematicActive ||
@@ -1499,6 +1523,8 @@ export function App() {
     };
   }, [
     isPlayingScreen,
+    isVrActive,
+    vrModalOpen,
     status.buddy.enabled,
     status.controlMode,
     isCinematicActive,
@@ -1624,7 +1650,7 @@ export function App() {
         !isTrainCabinView &&
         !islandBinocularsActive &&
         !vrModalOpen &&
-        !(isVrActive && (zeroFrontier.isStagePaused || zeroFrontier.phase === 'result')) && (
+        !isVrActive && (
         <TouchControls
           controlMode={status.controlMode}
           canEnterVehicle={status.canEnterVehicle}
@@ -1751,6 +1777,7 @@ export function App() {
         !islandWatercraftMenuOpen &&
         !islandFishingModalOpen &&
         !fullMapOpen &&
+        !isVrActive &&
         activeSubModal === 'none' &&
         status.buddy.enabled &&
         status.buddy.speechText !== null && (
@@ -3733,13 +3760,34 @@ export function App() {
           onCookFish={handleFishingCookFish}
         />
       )}
-      {/* PHASE 7-ZF1: ZERO FRONTIER VR受付ロビー・保護者確認・VR専用HUD・仮結果・ブロックバナー */}
+      {/* PHASE 7-ZF2: ZERO FRONTIER iPad横画面専用 VRバトルHUD ＆ リッチ戦闘リザルト（1タップ即再戦） */}
+      {showGameplayHud &&
+        (zeroFrontier.phase === 'stage' || zeroFrontier.phase === 'result') && (
+          <VrCombatHud
+            hud={status.vrCombat}
+            fps={status.fps}
+            onMoveInput={handleVrCombatMoveInput}
+            onLookDelta={handleLookDelta}
+            onPulseFireChange={handleVrCombatPulseFireChange}
+            onDodgePress={handleVrCombatDodgePress}
+            onZeroNovaPress={handleVrCombatZeroNovaPress}
+            onActivateTerminal={handleActivateVrTerminal}
+            onTogglePause={handleToggleVrStagePause}
+            onToggleLowStimulus={handleToggleVrCombatLowStimulus}
+            onRestartStage={handleRestartVrStage}
+            onAbortStage={handleAbortVrStage}
+            onReturnToLobby={handleReturnVrToLobby}
+            onExitToCity={handleExitVrToCity}
+          />
+        )}
+      {/* PHASE 7-ZF1 / 7-ZF2: ZERO FRONTIER VR受付ロビー・保護者確認・安全ブロック＆トーストバナー */}
       {(showGameplayHud ||
         zeroFrontier.guardianModalOpen ||
         zeroFrontier.blockedBannerMessage !== null) && (
         <VrArenaUiLayer
           status={zeroFrontier}
           fps={status.fps}
+          combatHudActive={status.vrCombat.active}
           guardianChallenge={
             zeroFrontier.guardianModalOpen
               ? (engineRef.current?.getVrGuardianChallenge() ?? null)
@@ -3761,7 +3809,7 @@ export function App() {
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 7-ZF1
+        BUILD: PHASE 7-ZF2
       </div>
     </div>
   );

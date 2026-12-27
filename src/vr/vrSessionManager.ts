@@ -5,12 +5,14 @@ import {
   type VrAccessMode,
   type VrCityReturnSnapshot,
   type VrDirectEntryCheckResult,
+  type VrResultOutcome,
   type VrResultSnapshot,
   type VrScenePhase,
   type VrStageId,
   type ZeroFrontierSaveRecord,
   type ZeroFrontierStatusSnapshot,
 } from './vrTypes.ts';
+import type { VrCombatResultSummary } from './vrCombatTypes.ts';
 import {
   VrSafetyStateMachine,
   canExecuteVrAction,
@@ -22,12 +24,11 @@ import {
 } from './vrSafetyGuard.ts';
 
 /**
- * PHASE 7-ZF1: ZERO FRONTIER ARENA VR セッション統合マネージャ。
+ * PHASE 7-ZF1 / 7-ZF2: ZERO FRONTIER ARENA VR セッション統合マネージャ。
  * - 竹芝 VR 受付ロビー / 保護者確認ゲート / 独立 VR 試験室への入場・再戦・ポーズ・結果・安全退場を一元管理する。
  * - VR 入場時の例外発生でも即座に VR 音を停止し、街スナップショットへ復元して黒画面・操作不能を防ぐ。
  * - 復帰時に街の財布残高を上書きする処理は一切行わない（walletBalanceAtEntryRef は参照ログ専用）。
- * - 外部音声ファイル不要・Web Audio API 手続き型アンビエントシンセ＆SF効果音を内蔵し、
- *   退場・ポーズ・dispose 時に全 AudioNode を確実に stop/disconnect してリーク 0 を保証する。
+ * - PHASE 7-ZF2 の VrCombatManager（戦闘・動的BGM・多層SE・結果集計）と単一 runId で同期する。
  */
 export interface VrSessionHostCallbacks {
   readonly captureCitySnapshot: () => VrCityReturnSnapshot;
@@ -36,6 +37,20 @@ export interface VrSessionHostCallbacks {
   readonly clearAllInputs: () => void;
   readonly teleportPlayerInVr: (x: number, y: number, z: number, yaw: number) => void;
   readonly onVrBuddyLinkChanged?: (linked: boolean, stageTitleJa: string) => void;
+  readonly onVrCombatStart?: (params: {
+    runId: number;
+    stageId: VrStageId;
+    accessMode: VrAccessMode;
+    bestScoreSoFar: number;
+  }) => boolean;
+  readonly onVrCombatPauseChanged?: (paused: boolean) => void;
+  readonly onVrCombatTerminalActivate?: (runId: number) => boolean;
+  readonly onVrCombatAbort?: () => VrCombatResultSummary | null;
+  readonly onVrCombatStopAndPurge?: (
+    phase: VrScenePhase,
+    accessMode: VrAccessMode,
+  ) => void;
+  readonly onVrUiClickSe?: () => void;
   readonly onSaveDirty?: () => void;
   readonly onStatusChanged?: () => void;
   readonly getAudioContext?: () => AudioContext | null;
@@ -614,9 +629,17 @@ export class VrSessionManager {
     this.guardianModalTargetMode = null;
     this.guardianChallenge = null;
     if (res.changed) {
+      this.callbacks.onVrCombatStopAndPurge?.(
+        this.guard.getPhase(),
+        this.guard.getAccessMode(),
+      );
       this.callbacks.onSaveDirty?.();
     }
-    this.audio.playClickSe();
+    if (this.callbacks.onVrUiClickSe) {
+      this.callbacks.onVrUiClickSe();
+    } else {
+      this.audio.playClickSe();
+    }
     this.setToast(
       nextMode === 'disabled'
         ? 'VRモード を「VRむこう」に しました。'
@@ -624,6 +647,51 @@ export class VrSessionManager {
     );
     this.notifyStatusChanged();
     return true;
+  }
+
+  syncCombatElapsedMs(elapsedMs: number): void {
+    if (this.disposed || this.guard.getPhase() !== 'stage') return;
+    if (Number.isFinite(elapsedMs) && elapsedMs >= 0) {
+      this.stageElapsedMs = elapsedMs;
+    }
+  }
+
+  notifyCombatFinished(summary: VrCombatResultSummary): void {
+    if (this.disposed || this.guard.getPhase() !== 'stage') {
+      return;
+    }
+    if (summary.runId !== this.guard.getActiveRunId()) {
+      return;
+    }
+
+    const mappedOutcome: VrResultOutcome =
+      summary.outcome === 'victory'
+        ? 'clear'
+        : summary.outcome === 'defeat'
+          ? 'failed'
+          : 'aborted';
+
+    const result = this.guard.completeStage(
+      mappedOutcome,
+      summary.missionTimeMs,
+      summary.totalScore,
+    );
+    if (!result) {
+      return;
+    }
+
+    this.stageElapsedMs = summary.missionTimeMs;
+    this.nearbyTerminal = false;
+    this.nearbyTerminalDistM = Infinity;
+    this.isStagePaused = false;
+    this.resultSnapshot = result;
+
+    this.audio.stopAmbient();
+    this.callbacks.clearAllInputs();
+    if (mappedOutcome === 'clear') {
+      this.callbacks.onSaveDirty?.();
+    }
+    this.notifyStatusChanged();
   }
 
   startStage(stageId: VrStageId): boolean {
@@ -667,13 +735,25 @@ export class VrSessionManager {
       const spawn = VR_STAGE_CONFIG.spawnPose;
       this.callbacks.teleportPlayerInVr(spawn.x, spawn.y, spawn.z, spawn.yaw);
 
-      this.audio.startAmbient();
-      this.audio.playDiveStartSe();
-
       const titleJa = getVrStageTitleJa(stageId);
       this.callbacks.onVrBuddyLinkChanged?.(true, titleJa);
-      this.callbacks.onSaveDirty?.();
 
+      if (this.callbacks.onVrCombatStart) {
+        const combatStarted = this.callbacks.onVrCombatStart({
+          runId: entry.runId,
+          stageId,
+          accessMode: this.guard.getAccessMode(),
+          bestScoreSoFar: this.guard.getSaveRecord().bestPracticeScore,
+        });
+        if (!combatStarted) {
+          throw new Error('VrCombatManager refused stage start');
+        }
+      } else {
+        this.audio.startAmbient();
+        this.audio.playDiveStartSe();
+      }
+
+      this.callbacks.onSaveDirty?.();
       this.setToast(`${titleJa} に ダイブ したよ！`);
       this.notifyStatusChanged();
       return true;
@@ -704,6 +784,14 @@ export class VrSessionManager {
     this.fallbackCitySnapshot = null;
 
     try {
+      this.callbacks.onVrCombatStopAndPurge?.(
+        'city',
+        this.guard.getAccessMode(),
+      );
+    } catch {
+      // ignore
+    }
+    try {
       // 街の見た目・座標のみ復元（財布残高は絶対に上書きしない）
       this.callbacks.restoreCityWorldVisuals(snapshot);
     } catch (restoreErr) {
@@ -729,7 +817,7 @@ export class VrSessionManager {
   }
 
   activateStageTerminal(): boolean {
-    if (this.disposed || this.isStagePaused || this.terminalActivated) {
+    if (this.disposed || this.isStagePaused) {
       return false;
     }
 
@@ -745,6 +833,18 @@ export class VrSessionManager {
     });
 
     if (!check.allowed) {
+      return false;
+    }
+
+    if (this.callbacks.onVrCombatTerminalActivate) {
+      const activated = this.callbacks.onVrCombatTerminalActivate(activeRunId);
+      if (activated) {
+        this.notifyStatusChanged();
+      }
+      return activated;
+    }
+
+    if (this.terminalActivated) {
       return false;
     }
 
@@ -784,13 +884,22 @@ export class VrSessionManager {
     }
 
     this.isStagePaused = paused;
-    if (paused) {
+    if (this.callbacks.onVrCombatPauseChanged) {
+      if (paused) {
+        this.callbacks.clearAllInputs();
+      }
+      this.callbacks.onVrCombatPauseChanged(paused);
+    } else if (paused) {
       this.audio.stopAmbient();
       this.callbacks.clearAllInputs();
     } else {
       this.audio.startAmbient();
     }
-    this.audio.playClickSe();
+    if (this.callbacks.onVrUiClickSe) {
+      this.callbacks.onVrUiClickSe();
+    } else {
+      this.audio.playClickSe();
+    }
     this.notifyStatusChanged();
   }
 
@@ -804,6 +913,11 @@ export class VrSessionManager {
       return false;
     }
 
+    const activeStageId = this.guard.getActiveStageId();
+    if (!activeStageId) {
+      return false;
+    }
+
     this.resetStageRuntimeState();
     this.lobbyModalOpen = false;
     this.guardianModalOpen = false;
@@ -814,8 +928,18 @@ export class VrSessionManager {
     const spawn = VR_STAGE_CONFIG.spawnPose;
     this.callbacks.teleportPlayerInVr(spawn.x, spawn.y, spawn.z, spawn.yaw);
 
-    this.audio.startAmbient();
-    this.audio.playDiveStartSe();
+    if (this.callbacks.onVrCombatStart) {
+      this.callbacks.onVrCombatStart({
+        runId: restarted.runId,
+        stageId: activeStageId,
+        accessMode: this.guard.getAccessMode(),
+        bestScoreSoFar: this.guard.getSaveRecord().bestPracticeScore,
+      });
+      this.callbacks.onVrUiClickSe?.();
+    } else {
+      this.audio.startAmbient();
+      this.audio.playDiveStartSe();
+    }
     this.callbacks.onSaveDirty?.();
     this.setToast('スタートパッド から もういちど！');
     this.notifyStatusChanged();
@@ -831,6 +955,16 @@ export class VrSessionManager {
     this.nearbyTerminal = false;
     this.nearbyTerminalDistM = Infinity;
     this.audio.stopAmbient();
+
+    if (this.callbacks.onVrCombatAbort) {
+      const summary = this.callbacks.onVrCombatAbort();
+      if (summary && this.guard.getPhase() === 'stage') {
+        this.notifyCombatFinished(summary);
+      }
+      this.callbacks.clearAllInputs();
+      this.notifyStatusChanged();
+      return;
+    }
 
     const result = this.guard.completeStage('aborted', this.stageElapsedMs, 0);
     this.resultSnapshot = result;
@@ -859,6 +993,11 @@ export class VrSessionManager {
       this.guard.openLobby();
     }
 
+    this.callbacks.onVrCombatStopAndPurge?.(
+      this.guard.getPhase(),
+      this.guard.getAccessMode(),
+    );
+
     if (this.vrVisualsActive && snapshot) {
       this.vrVisualsActive = false;
       try {
@@ -876,7 +1015,11 @@ export class VrSessionManager {
     this.callbacks.onVrBuddyLinkChanged?.(false, '');
     this.callbacks.clearAllInputs();
     this.lobbyModalOpen = this.guard.getPhase() === 'lobby';
-    this.audio.playReturnSe();
+    if (this.callbacks.onVrUiClickSe) {
+      this.callbacks.onVrUiClickSe();
+    } else {
+      this.audio.playReturnSe();
+    }
     this.notifyStatusChanged();
   }
 
@@ -892,6 +1035,11 @@ export class VrSessionManager {
     this.guardianModalOpen = false;
     this.guardianModalTargetMode = null;
     this.guardianChallenge = null;
+
+    this.callbacks.onVrCombatStopAndPurge?.(
+      'city',
+      this.guard.getAccessMode(),
+    );
 
     const wasInVr = this.vrVisualsActive;
     if (this.vrVisualsActive && snapshot) {
@@ -932,6 +1080,7 @@ export class VrSessionManager {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.callbacks.onVrCombatStopAndPurge?.('city', 'family');
     this.audio.dispose();
     this.guard.dispose();
     this.vrVisualsActive = false;

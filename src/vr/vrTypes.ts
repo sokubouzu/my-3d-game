@@ -35,7 +35,7 @@ export type VrTargetKind =
   | 'city_vehicle'
   | 'city_building';
 
-export type VrResultOutcome = 'clear' | 'aborted';
+export type VrResultOutcome = 'clear' | 'failed' | 'aborted';
 
 export type VrActionDenyReason =
   | 'ok'
@@ -162,7 +162,7 @@ export const VR_STAGE_CATALOG: readonly VrStageCatalogEntry[] = [
     subtitleJa: 'VR CLEAN SF TEST CHAMBER',
     badgeJa: 'ファミリーOK・むりょう 0円',
     descriptionJa:
-      'しろと シアンの きれいな VRくうかんで、いどう・たんまつきどう・ポーズ・そくさいせん を あんぜんに たいけんできるよ！',
+      'しろと シアンの きれいな VRくうかんで、パルスしゃげき・かいひ・0.30びょう ジャストはんてん・せいぎょたんまつ を あんぜんに れんしゅう できるよ！',
     requiredMode: 'family',
     entryFeeYen: 0,
     isPreviewBuild: false,
@@ -170,13 +170,13 @@ export const VR_STAGE_CATALOG: readonly VrStageCatalogEntry[] = [
   {
     id: 'chapter1_lab',
     titleJa: '第1章：ぼうそう けんきゅうじょ',
-    subtitleJa: 'CHAPTER 1: RUNAWAY LAB',
-    badgeJa: 'アクションモード限定（準備テスト室）',
+    subtitleJa: 'CHAPTER 1: SECURITY MECH INTERCEPT',
+    badgeJa: 'アクションモード限定（模擬戦：警備機械迎撃）',
     descriptionJa:
-      'ほごしゃ かくにん で アクションモード を かいほうすると にゅうじょう できるよ！（STEP 1 じゅんびテスト室）',
+      'けいびドローン SEC-DRONE-01 と 二足歩行センチネル SENTINEL-02 を げいげき！ 0.18びょうの ジャストかいひ「はんてん」と こうはんいパルス で 全3ウェーブを とっぱしよう！',
     requiredMode: 'action',
     entryFeeYen: 0,
-    isPreviewBuild: true,
+    isPreviewBuild: false,
   },
 ];
 

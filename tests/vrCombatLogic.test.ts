@@ -1,0 +1,1367 @@
+import assert from 'node:assert/strict';
+import {
+  VrCombatLogicEngine,
+  buildVrDefeatHint,
+  canExecuteVrCombatAction,
+  computeVrCombatScoreAndRank,
+  isPointInsideTelegraphHazard,
+  simulateTimedCombatSequence,
+  type VrTimedCombatCommand,
+} from '../src/vr/vrCombatLogic.ts';
+import {
+  VR_COMBAT_CONSTANTS,
+  type VrCombatActionKind,
+  type VrCombatResultSummary,
+  type VrDefeatReasonKind,
+  type VrTelegraphWaveSpec,
+} from '../src/vr/vrCombatTypes.ts';
+import type {
+  VrAccessMode,
+  VrScenePhase,
+  VrStageId,
+  VrTargetKind,
+} from '../src/vr/vrTypes.ts';
+
+let passed = 0;
+
+function test(name: string, fn: () => void): void {
+  fn();
+  passed += 1;
+  console.log(`PASS: ${name}`);
+}
+
+function makeWave(
+  patch: Partial<VrTelegraphWaveSpec> & {
+    attackId: string;
+    impactMissionTimeSec: number;
+  },
+): VrTelegraphWaveSpec {
+  return {
+    sourceEnemyId: 'enemy_1',
+    sourceKind: 'sentinel_02',
+    shape: 'ring',
+    strength: 'normal',
+    originX: 0,
+    originY: 0,
+    originZ: 0,
+    dirX: 0,
+    dirZ: 1,
+    radiusM: 4.0,
+    lengthM: 0,
+    spawnMissionTimeSec: Math.max(0, patch.impactMissionTimeSec - 1.0),
+    damage: 25,
+    ...patch,
+  };
+}
+
+function advanceExact(
+  engine: VrCombatLogicEngine,
+  targetSec: number,
+  playerX = 0,
+  playerZ = 0,
+): void {
+  while (engine.getMissionTimeSec() + VR_COMBAT_CONSTANTS.FLOAT_EPS < targetSec) {
+    const remaining = targetSec - engine.getMissionTimeSec();
+    const dt = Math.min(VR_COMBAT_CONSTANTS.MAX_DT_SEC, remaining);
+    engine.step(dt, playerX, playerZ);
+  }
+}
+
+// =============================================================================
+// 1. 回避クールダウン 0.8s、クールダウン中の連打で無敵時間が延長されないこと
+// =============================================================================
+test('1. Dodge cooldown 0.8s & mashing during cooldown never extends invulnerability', () => {
+  const engine = new VrCombatLogicEngine();
+  assert.equal(
+    engine.startRun({
+      runId: 1,
+      stageId: 'chapter1_lab',
+      accessMode: 'action',
+    }),
+    true,
+  );
+
+  // 移動入力ありの回避（正規化方向確認）
+  const first = engine.tryStartDodge({
+    eventRunId: 1,
+    moveInputX: 3,
+    moveInputZ: 4,
+    playerYaw: 0,
+    playerX: 0,
+    playerZ: 0,
+  });
+  assert.equal(first.started, true);
+  assert.equal(first.reason, 'ok');
+  assert.ok(Math.abs(first.dashDirX - 0.6) < 1e-9);
+  assert.ok(Math.abs(first.dashDirZ - 0.8) < 1e-9);
+
+  const state0 = engine.getState();
+  assert.ok(
+    Math.abs(state0.dodgeCooldownRemainingSec - 0.8) < 1e-6,
+    `Expected 0.8s cooldown, got ${state0.dodgeCooldownRemainingSec}`,
+  );
+  assert.ok(
+    Math.abs(state0.invulnRemainingSec - VR_COMBAT_CONSTANTS.DODGE_INVULN_SEC) <
+      1e-6,
+  );
+
+  // 0.15s 経過後（無敵残り 0.09s、クールダウン残り 0.65s）に連打しても無敵が一切延長されない
+  advanceExact(engine, 0.15);
+  const invulnBeforeMash = engine.getState().invulnRemainingSec;
+  assert.ok(Math.abs(invulnBeforeMash - 0.09) < 1e-6);
+
+  for (let i = 0; i < 10; i += 1) {
+    const mash = engine.tryStartDodge({
+      eventRunId: 1,
+      moveInputX: 1,
+      moveInputZ: 0,
+      playerYaw: 0,
+      playerX: 0,
+      playerZ: 0,
+    });
+    assert.equal(mash.started, false);
+    assert.equal(mash.reason, 'cooldown');
+  }
+  const invulnAfterMash = engine.getState().invulnRemainingSec;
+  assert.equal(invulnAfterMash, invulnBeforeMash);
+
+  // 0.25s 経過（無敵終了済み・クールダウン残り 0.55s）での連打でも無敵が復活しない
+  advanceExact(engine, 0.25);
+  assert.equal(engine.getState().invulnRemainingSec, 0);
+  const mashAfterInvuln = engine.tryStartDodge({
+    eventRunId: 1,
+    moveInputX: 0,
+    moveInputZ: 0,
+    playerYaw: Math.PI / 2,
+    playerX: 0,
+    playerZ: 0,
+  });
+  assert.equal(mashAfterInvuln.started, false);
+  assert.equal(mashAfterInvuln.reason, 'cooldown');
+  assert.equal(engine.getState().invulnRemainingSec, 0);
+
+  // 0.79s ではまだクールダウン中
+  advanceExact(engine, 0.79);
+  const at079 = engine.tryStartDodge({
+    eventRunId: 1,
+    moveInputX: 0,
+    moveInputZ: 0,
+    playerYaw: 0,
+    playerX: 0,
+    playerZ: 0,
+  });
+  assert.equal(at079.started, false);
+  assert.equal(at079.reason, 'cooldown');
+
+  // 0.80s 到達で再度回避可能＆無入力時はプレイヤー後方 (-sin(yaw), -cos(yaw))
+  advanceExact(engine, 0.8);
+  const second = engine.tryStartDodge({
+    eventRunId: 1,
+    moveInputX: 0.01,
+    moveInputZ: 0.01,
+    playerYaw: Math.PI / 2,
+    playerX: 0,
+    playerZ: 0,
+  });
+  assert.equal(second.started, true);
+  assert.equal(second.reason, 'ok');
+  assert.ok(Math.abs(second.dashDirX - -1) < 1e-9);
+  assert.ok(Math.abs(second.dashDirZ - 0) < 1e-9);
+});
+
+// =============================================================================
+// 2. ジャスト反転境界テスト（標準: 0.181/0.180/0.179/0.000, 練習: 0.301/0.300/0.299）
+// =============================================================================
+test('2. Reversal window boundary precision (standard 0.18s & practice 0.30s including IEEE-754 edge)', () => {
+  const runBoundaryCase = (
+    stageId: VrStageId,
+    accessMode: VrAccessMode,
+    dodgeAtSec: number,
+    impactAtSec: number,
+    expectedReversal: boolean,
+    label: string,
+  ): void => {
+    const engine = new VrCombatLogicEngine();
+    assert.equal(engine.startRun({ runId: 10, stageId, accessMode }), true);
+    const registered = engine.registerTelegraphWave(
+      makeWave({
+        attackId: `atk_${label}`,
+        sourceKind:
+          stageId === 'practice_abstract' ? 'hologram_target' : 'sentinel_02',
+        impactMissionTimeSec: impactAtSec,
+      }),
+      10,
+    );
+    assert.equal(registered, true);
+
+    advanceExact(engine, dodgeAtSec, 0, 0);
+    // 0.000s 境界の直前テスト用: impactAtSec === dodgeAtSec の場合、step で解決される前の状態で検証するため
+    // 新規波を現在時刻そのままの impactMissionTimeSec で登録するケースにも対応
+    const res = engine.tryStartDodge({
+      eventRunId: 10,
+      moveInputX: 1,
+      moveInputZ: 0,
+      playerYaw: 0,
+      playerX: 0,
+      playerZ: 0,
+    });
+    assert.equal(res.started, true, `${label}: dodge should start`);
+    assert.equal(
+      res.reversalTriggered,
+      expectedReversal,
+      `${label}: expected reversal=${String(expectedReversal)}, got ${String(res.reversalTriggered)} (t=${engine.getMissionTimeSec()}, impact=${impactAtSec})`,
+    );
+  };
+
+  // 標準 (chapter1_lab): window = 0.18s
+  runBoundaryCase('chapter1_lab', 'action', 0.819, 1.0, false, 'std_0181');
+  runBoundaryCase('chapter1_lab', 'action', 0.82, 1.0, true, 'std_0180');
+  runBoundaryCase('chapter1_lab', 'action', 0.821, 1.0, true, 'std_0179');
+
+  // 標準 0.000s 境界（timeToImpact === 0.000）
+  {
+    const engine = new VrCombatLogicEngine();
+    assert.equal(
+      engine.startRun({
+        runId: 11,
+        stageId: 'chapter1_lab',
+        accessMode: 'action',
+      }),
+      true,
+    );
+    advanceExact(engine, 1.0, 0, 0);
+    const now = engine.getMissionTimeSec();
+    assert.equal(
+      engine.registerTelegraphWave(
+        makeWave({
+          attackId: 'atk_std_0000',
+          impactMissionTimeSec: now,
+        }),
+        11,
+      ),
+      true,
+    );
+    assert.equal(engine.isAnyWaveInReversalWindow(0, 0), true);
+    const res = engine.tryStartDodge({
+      eventRunId: 11,
+      moveInputX: 0,
+      moveInputZ: 1,
+      playerYaw: 0,
+      playerX: 0,
+      playerZ: 0,
+    });
+    assert.equal(res.reversalTriggered, true);
+    assert.deepEqual(res.reversedAttackIds, ['atk_std_0000']);
+  }
+
+  // 練習 (practice_abstract): window = 0.30s（1.0 - 0.7 = 0.30000000000000004 の IEEE-754 誤差含む）
+  runBoundaryCase(
+    'practice_abstract',
+    'family',
+    0.699,
+    1.0,
+    false,
+    'prac_0301',
+  );
+  runBoundaryCase(
+    'practice_abstract',
+    'family',
+    0.7,
+    1.0,
+    true,
+    'prac_0300_ieee754',
+  );
+  runBoundaryCase(
+    'practice_abstract',
+    'family',
+    0.701,
+    1.0,
+    true,
+    'prac_0299',
+  );
+
+  // 範囲外では反転ウィンドウ内であっても反転不成立
+  {
+    const engine = new VrCombatLogicEngine();
+    engine.startRun({
+      runId: 12,
+      stageId: 'chapter1_lab',
+      accessMode: 'action',
+    });
+    engine.registerTelegraphWave(
+      makeWave({
+        attackId: 'atk_outside',
+        originX: 0,
+        originZ: 0,
+        radiusM: 3.0,
+        impactMissionTimeSec: 1.0,
+      }),
+      12,
+    );
+    advanceExact(engine, 0.9, 10, 10);
+    assert.equal(engine.isAnyWaveInReversalWindow(10, 10), false);
+    const res = engine.tryStartDodge({
+      eventRunId: 12,
+      moveInputX: 1,
+      moveInputZ: 0,
+      playerYaw: 0,
+      playerX: 10,
+      playerZ: 10,
+    });
+    assert.equal(res.started, true);
+    assert.equal(res.reversalTriggered, false);
+    assert.equal(res.totalEnergyGained, 0);
+  }
+});
+
+// =============================================================================
+// 3. 同一 attackId への重複接触・重複試行でエネルギーが二重加算されないこと（通常+25/大技+50/上限100）
+// =============================================================================
+test('3. Same attackId never double-absorbs; normal +25, heavy +50, energy capped at 100', () => {
+  // クールダウン 0 設定でも同一 attackId で重複吸収されないことを検証
+  const engine = new VrCombatLogicEngine({ dodgeCooldownSec: 0 });
+  assert.equal(
+    engine.startRun({
+      runId: 20,
+      stageId: 'chapter1_lab',
+      accessMode: 'action',
+    }),
+    true,
+  );
+
+  // 同一 attackId を共有する2つの重複セグメント波
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'dup_normal_1',
+      strength: 'normal',
+      impactMissionTimeSec: 1.0,
+    }),
+    20,
+  );
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'dup_normal_1',
+      strength: 'normal',
+      impactMissionTimeSec: 1.0,
+    }),
+    20,
+  );
+
+  advanceExact(engine, 0.9);
+  const firstRev = engine.tryStartDodge({
+    eventRunId: 20,
+    moveInputX: 1,
+    moveInputZ: 0,
+    playerYaw: 0,
+    playerX: 0,
+    playerZ: 0,
+  });
+  assert.equal(firstRev.reversalTriggered, true);
+  assert.deepEqual(firstRev.reversedAttackIds, ['dup_normal_1']);
+  assert.equal(firstRev.totalEnergyGained, 25);
+  assert.equal(firstRev.energyAfter, 25);
+
+  // 同一 attackId を再登録して再回避しても二重加算されない
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'dup_normal_1',
+      strength: 'normal',
+      impactMissionTimeSec: 1.05,
+    }),
+    20,
+  );
+  const dupAttempt = engine.tryStartDodge({
+    eventRunId: 20,
+    moveInputX: 1,
+    moveInputZ: 0,
+    playerYaw: 0,
+    playerX: 0,
+    playerZ: 0,
+  });
+  assert.equal(dupAttempt.started, true);
+  assert.equal(dupAttempt.reversalTriggered, false);
+  assert.equal(dupAttempt.totalEnergyGained, 0);
+  assert.equal(dupAttempt.energyAfter, 25);
+
+  // 大技 (heavy) で +50 → 75（現在時刻 0.90s に対し 1.05s = 残り 0.15s <= 0.18s）
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'heavy_1',
+      strength: 'heavy',
+      impactMissionTimeSec: 1.05,
+    }),
+    20,
+  );
+  const heavyRev = engine.tryStartDodge({
+    eventRunId: 20,
+    moveInputX: 1,
+    moveInputZ: 0,
+    playerYaw: 0,
+    playerX: 0,
+    playerZ: 0,
+  });
+  assert.equal(heavyRev.reversalTriggered, true);
+  assert.equal(heavyRev.totalEnergyGained, 50);
+  assert.equal(heavyRev.energyAfter, 75);
+  assert.equal(heavyRev.heaviestStrength, 'heavy');
+  assert.equal(heavyRev.novaBecameReady, false);
+
+  // もう一度大技 (heavy) で 75 + 50 → 上限 100 クランプ（獲得 25、novaBecameReady = true）
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'heavy_2',
+      strength: 'heavy',
+      impactMissionTimeSec: 1.06,
+    }),
+    20,
+  );
+  const capRev = engine.tryStartDodge({
+    eventRunId: 20,
+    moveInputX: 1,
+    moveInputZ: 0,
+    playerYaw: 0,
+    playerX: 0,
+    playerZ: 0,
+  });
+  assert.equal(capRev.reversalTriggered, true);
+  assert.equal(capRev.totalEnergyGained, 25);
+  assert.equal(capRev.energyAfter, 100);
+  assert.equal(capRev.novaBecameReady, true);
+});
+
+// =============================================================================
+// 4. 3.0s 以内の連続反転でコンボ倍率が 1.0 → 1.1 → 1.2 → 1.3 → 1.4 → 1.5 で頭打ち、3.0s 超で 1.0 リセット
+// =============================================================================
+test('4. Reversal combo scales 1.0 -> 1.5 within 3.0s, caps at 1.5, and resets to 1.0 after > 3.0s', () => {
+  const engine = new VrCombatLogicEngine();
+  engine.startRun({
+    runId: 30,
+    stageId: 'chapter1_lab',
+    accessMode: 'action',
+  });
+
+  const expectedMultipliers = [1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.5];
+  let nextTime = 1.0;
+
+  for (let i = 0; i < expectedMultipliers.length; i += 1) {
+    const impactTime = nextTime + 0.1;
+    engine.registerTelegraphWave(
+      makeWave({
+        attackId: `combo_atk_${i}`,
+        impactMissionTimeSec: impactTime,
+      }),
+      30,
+    );
+    advanceExact(engine, nextTime);
+    const res = engine.tryStartDodge({
+      eventRunId: 30,
+      moveInputX: 1,
+      moveInputZ: 0,
+      playerYaw: 0,
+      playerX: 0,
+      playerZ: 0,
+    });
+    assert.equal(res.reversalTriggered, true, `step ${i} should reverse`);
+    assert.equal(
+      res.comboMultiplierAfter,
+      expectedMultipliers[i],
+      `step ${i} combo expected ${expectedMultipliers[i]}, got ${res.comboMultiplierAfter}`,
+    );
+    // 1.0s 間隔（>= 0.8s 回避クールダウン、<= 3.0s コンボ維持）
+    nextTime += 1.0;
+  }
+
+  assert.equal(engine.getState().maxComboMultiplier, 1.5);
+
+  // 最後の反転（t = 7.0）からちょうど 3.0s 後（t = 10.0）ではまだ期限切れではない
+  advanceExact(engine, 10.0);
+  assert.equal(engine.getState().comboMultiplier, 1.5);
+
+  // 3.0s を超えた瞬間（t = 10.02）に combo_expired が発火して 1.0 へリセットされる
+  const expireEvents = engine.step(0.02, 0, 0);
+  assert.ok(
+    expireEvents.some((ev) => ev.type === 'combo_expired'),
+    'Expected combo_expired event after > 3.0s',
+  );
+  assert.equal(engine.getState().comboMultiplier, 1.0);
+  assert.equal(engine.getState().comboRemainingSec, 0);
+
+  // リセット後の反転は 1.0× から再スタート
+  const tAfterReset = engine.getMissionTimeSec() + 0.1;
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'combo_after_reset',
+      impactMissionTimeSec: tAfterReset,
+    }),
+    30,
+  );
+  const afterReset = engine.tryStartDodge({
+    eventRunId: 30,
+    moveInputX: 0,
+    moveInputZ: 1,
+    playerYaw: 0,
+    playerX: 0,
+    playerZ: 0,
+  });
+  assert.equal(afterReset.reversalTriggered, true);
+  assert.equal(afterReset.comboMultiplierAfter, 1.0);
+});
+
+// =============================================================================
+// 5. ZERO NOVA 発動時のエネルギー 100 消費＋周囲予告波一掃と、発動失敗時の未消費
+// =============================================================================
+test('5. ZERO NOVA consumes 100 energy and clears waves on success; consumes 0 on any failure', () => {
+  const engine = new VrCombatLogicEngine({ dodgeCooldownSec: 0 });
+  engine.startRun({
+    runId: 40,
+    stageId: 'chapter1_lab',
+    accessMode: 'action',
+  });
+
+  // エネルギー 75（不足）での発動失敗 → 未消費
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'charge_1',
+      strength: 'heavy',
+      impactMissionTimeSec: 0.1,
+    }),
+    40,
+  );
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'charge_2',
+      strength: 'normal',
+      impactMissionTimeSec: 0.1,
+    }),
+    40,
+  );
+  const chargeRes = engine.tryStartDodge({
+    eventRunId: 40,
+    moveInputX: 1,
+    moveInputZ: 0,
+    playerYaw: 0,
+    playerX: 0,
+    playerZ: 0,
+  });
+  assert.equal(chargeRes.energyAfter, 75);
+
+  const failLow = engine.tryCastZeroNova({ eventRunId: 40 });
+  assert.equal(failLow.activated, false);
+  assert.equal(failLow.reason, 'insufficient_energy');
+  assert.equal(failLow.energyAfter, 75);
+  assert.equal(engine.getState().energy, 75);
+
+  // さらに +25 で 100 到達
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'charge_3',
+      strength: 'normal',
+      impactMissionTimeSec: 0.1,
+    }),
+    40,
+  );
+  engine.tryStartDodge({
+    eventRunId: 40,
+    moveInputX: 1,
+    moveInputZ: 0,
+    playerYaw: 0,
+    playerX: 0,
+    playerZ: 0,
+  });
+  assert.equal(engine.getState().energy, 100);
+
+  // 周囲にアクティブ予告波を3本登録
+  engine.registerTelegraphWave(
+    makeWave({ attackId: 'active_w1', impactMissionTimeSec: 1.5 }),
+    40,
+  );
+  engine.registerTelegraphWave(
+    makeWave({ attackId: 'active_w2', impactMissionTimeSec: 1.8 }),
+    40,
+  );
+  engine.registerTelegraphWave(
+    makeWave({ attackId: 'active_w3', impactMissionTimeSec: 2.0 }),
+    40,
+  );
+  assert.equal(engine.getState().activeWaves.length, 3);
+
+  // ポーズ中は失敗＆エネルギー未消費・波も維持
+  engine.setPaused(true);
+  const failPaused = engine.tryCastZeroNova({ eventRunId: 40 });
+  assert.equal(failPaused.activated, false);
+  assert.equal(failPaused.reason, 'paused');
+  assert.equal(failPaused.energyAfter, 100);
+  assert.equal(engine.getState().activeWaves.length, 3);
+  engine.setPaused(false);
+
+  // 古い runId は失敗＆エネルギー未消費
+  const failStale = engine.tryCastZeroNova({ eventRunId: 39 });
+  assert.equal(failStale.activated, false);
+  assert.equal(failStale.reason, 'stale_run_id');
+  assert.equal(failStale.energyAfter, 100);
+  assert.equal(engine.getState().activeWaves.length, 3);
+
+  // 正常発動 → エネルギー 100 消費＋予告波 3 本一掃
+  const castOk = engine.tryCastZeroNova({ eventRunId: 40 });
+  assert.equal(castOk.activated, true);
+  assert.equal(castOk.reason, 'ok');
+  assert.equal(castOk.energyAfter, 0);
+  assert.equal(castOk.clearedWaveCount, 3);
+  assert.equal(engine.getState().energy, 0);
+  assert.equal(engine.getState().activeWaves.length, 0);
+  assert.equal(engine.getState().zeroNovaUsedCount, 1);
+
+  // 直後の2回目連打は残量不足で拒否
+  const secondCast = engine.tryCastZeroNova({ eventRunId: 40 });
+  assert.equal(secondCast.activated, false);
+  assert.equal(secondCast.reason, 'insufficient_energy');
+
+  // 非 stage（city）での発動も拒否＆未消費
+  engine.resetToCity();
+  const failCity = engine.tryCastZeroNova({ eventRunId: 40 });
+  assert.equal(failCity.activated, false);
+  assert.equal(failCity.reason, 'inactive_phase');
+});
+
+// =============================================================================
+// 6. 制御端末起動によるエネルギー +35 補給＆シールド回復（反転なし初心者別解）
+// =============================================================================
+test('6. Control terminal grants +35 energy & +40 shield, enabling 0-reversal ZERO NOVA route', () => {
+  const engine = new VrCombatLogicEngine();
+  engine.startRun({
+    runId: 50,
+    stageId: 'chapter1_lab',
+    accessMode: 'action',
+  });
+
+  // わざと被弾してシールド 100 -> 45 にする
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'dmg_wave',
+      damage: 55,
+      impactMissionTimeSec: 0.5,
+    }),
+    50,
+  );
+  advanceExact(engine, 0.55);
+  assert.equal(engine.getState().shield, 45);
+  assert.equal(engine.getState().reversalCount, 0);
+
+  // 1回目端末起動: エネルギー 0 -> 35、シールド 45 -> 85
+  const t1 = engine.tryActivateTerminal({ eventRunId: 50 });
+  assert.equal(t1.activated, true);
+  assert.equal(t1.energyGained, 35);
+  assert.equal(t1.shieldHealed, 40);
+  assert.equal(t1.energyAfter, 35);
+  assert.equal(t1.shieldAfter, 85);
+  assert.equal(t1.novaBecameReady, false);
+
+  // クールダウン中は拒否
+  const tCooldown = engine.tryActivateTerminal({ eventRunId: 50 });
+  assert.equal(tCooldown.activated, false);
+  assert.equal(tCooldown.reason, 'terminal_cooldown');
+
+  // 12.0s 経過後に2回目起動: エネルギー 35 -> 70、シールド 85 -> 100（回復 15）
+  advanceExact(
+    engine,
+    engine.getMissionTimeSec() +
+      VR_COMBAT_CONSTANTS.TERMINAL_RECHARGE_COOLDOWN_SEC,
+  );
+  const t2 = engine.tryActivateTerminal({ eventRunId: 50 });
+  assert.equal(t2.activated, true);
+  assert.equal(t2.energyGained, 35);
+  assert.equal(t2.shieldHealed, 15);
+  assert.equal(t2.energyAfter, 70);
+  assert.equal(t2.shieldAfter, 100);
+  assert.equal(t2.novaBecameReady, false);
+
+  // さらに 12.0s 経過後に3回目起動: エネルギー 70 -> 100（novaBecameReady = true）
+  advanceExact(
+    engine,
+    engine.getMissionTimeSec() +
+      VR_COMBAT_CONSTANTS.TERMINAL_RECHARGE_COOLDOWN_SEC,
+  );
+  const t3 = engine.tryActivateTerminal({ eventRunId: 50 });
+  assert.equal(t3.activated, true);
+  assert.equal(t3.energyGained, 30);
+  assert.equal(t3.shieldHealed, 0);
+  assert.equal(t3.energyAfter, 100);
+  assert.equal(t3.novaBecameReady, true);
+
+  // 反転 0 回のまま ZERO NOVA 発動可能！
+  assert.equal(engine.getState().reversalCount, 0);
+  const nova = engine.tryCastZeroNova({ eventRunId: 50 });
+  assert.equal(nova.activated, true);
+  assert.equal(nova.energyAfter, 0);
+});
+
+// =============================================================================
+// 7. 30FPS (dt=1/30) と 60FPS (dt=1/60) で同一入力シーケンスが完全一致すること
+// =============================================================================
+test('7. 30FPS and 60FPS deterministic replay produce identical reversals, energy, combo, shield, and score', () => {
+  const commands: VrTimedCombatCommand[] = [
+    // Wave 1 (normal ring): 反転成功 (+25, combo 1.0)
+    {
+      atSec: 0.4,
+      type: 'register_wave',
+      wave: makeWave({
+        attackId: 'det_w1',
+        shape: 'ring',
+        strength: 'normal',
+        impactMissionTimeSec: 1.5,
+      }),
+    },
+    { atSec: 1.4, type: 'dodge', moveInputX: 1, moveInputZ: 0 },
+    // Wave 2 (heavy line): 反転成功 (+50 -> 75, combo 1.1)
+    {
+      atSec: 1.8,
+      type: 'register_wave',
+      wave: makeWave({
+        attackId: 'det_w2',
+        sourceKind: 'sec_drone_01',
+        shape: 'line',
+        strength: 'heavy',
+        originX: 0,
+        originZ: -6,
+        dirX: 0,
+        dirZ: 1,
+        radiusM: 1.2,
+        lengthM: 14,
+        impactMissionTimeSec: 3.0,
+      }),
+    },
+    { atSec: 2.9, type: 'dodge', moveInputX: 1, moveInputZ: 0 },
+    // Wave 3 (normal ring): 反転成功 (+25 -> 100, combo 1.2)
+    {
+      atSec: 3.2,
+      type: 'register_wave',
+      wave: makeWave({
+        attackId: 'det_w3',
+        shape: 'ring',
+        strength: 'normal',
+        impactMissionTimeSec: 4.3,
+      }),
+    },
+    { atSec: 4.2, type: 'dodge', moveInputX: -1, moveInputZ: 0 },
+    // Wave 4 を出して ZERO NOVA で一掃
+    {
+      atSec: 4.5,
+      type: 'register_wave',
+      wave: makeWave({
+        attackId: 'det_w4_nova_clear',
+        impactMissionTimeSec: 5.5,
+      }),
+    },
+    { atSec: 4.6, type: 'zero_nova' },
+    // Wave 5: 反転ウィンドウ外だが無敵時間 (0.24s) 内で純粋回避（被弾ゼロ）
+    {
+      atSec: 5.0,
+      type: 'register_wave',
+      wave: makeWave({
+        attackId: 'det_w5_iframe',
+        impactMissionTimeSec: 6.0,
+        damage: 30,
+      }),
+    },
+    { atSec: 5.8, type: 'dodge', moveInputX: 0, moveInputZ: 1 },
+    // 敵撃破＆勝利
+    { atSec: 6.2, type: 'defeat_target', enemyKind: 'sec_drone_01' },
+    { atSec: 6.3, type: 'defeat_target', enemyKind: 'sec_drone_01' },
+    { atSec: 6.4, type: 'defeat_target', enemyKind: 'sentinel_02' },
+    { atSec: 6.5, type: 'victory' },
+  ];
+
+  const sim30 = simulateTimedCombatSequence({
+    runId: 77,
+    stageId: 'chapter1_lab',
+    accessMode: 'action',
+    fps: 30,
+    durationSec: 6.5,
+    playerX: 0,
+    playerZ: 0,
+    commands,
+  });
+
+  const sim60 = simulateTimedCombatSequence({
+    runId: 77,
+    stageId: 'chapter1_lab',
+    accessMode: 'action',
+    fps: 60,
+    durationSec: 6.5,
+    playerX: 0,
+    playerZ: 0,
+    commands,
+  });
+
+  assert.ok(sim30.summary !== null, '30FPS summary must exist');
+  assert.ok(sim60.summary !== null, '60FPS summary must exist');
+
+  // 各回避の反転成否が完全一致
+  assert.deepEqual(
+    sim30.dodgeResults.map((d) => ({
+      started: d.started,
+      reversalTriggered: d.reversalTriggered,
+      reversedAttackIds: d.reversedAttackIds,
+      energyAfter: d.energyAfter,
+      comboMultiplierAfter: d.comboMultiplierAfter,
+    })),
+    sim60.dodgeResults.map((d) => ({
+      started: d.started,
+      reversalTriggered: d.reversalTriggered,
+      reversedAttackIds: d.reversedAttackIds,
+      energyAfter: d.energyAfter,
+      comboMultiplierAfter: d.comboMultiplierAfter,
+    })),
+  );
+
+  // 最終状態・スコア・ランクが完全一致
+  assert.equal(sim30.state.shield, 100);
+  assert.equal(sim60.state.shield, 100);
+  assert.equal(sim30.state.energy, sim60.state.energy);
+  assert.equal(sim30.state.comboMultiplier, sim60.state.comboMultiplier);
+  assert.equal(sim30.state.maxComboMultiplier, 1.2);
+  assert.equal(sim60.state.maxComboMultiplier, 1.2);
+  assert.equal(sim30.state.reversalCount, 3);
+  assert.equal(sim60.state.reversalCount, 3);
+  assert.equal(sim30.summary.missionTimeMs, sim60.summary.missionTimeMs);
+  assert.equal(sim30.summary.totalScore, sim60.summary.totalScore);
+  assert.equal(sim30.summary.rank, sim60.summary.rank);
+});
+
+// =============================================================================
+// 8. ポーズ中および巨大 dt（バックグラウンド復帰 5.0s 等）に対する任務時刻停止＆クランプ保護
+// =============================================================================
+test('8. Pause halts mission clock/actions & huge dt spike (5.0s) is clamped to MAX_DT_SEC (0.1s)', () => {
+  const engine = new VrCombatLogicEngine();
+  engine.startRun({
+    runId: 80,
+    stageId: 'chapter1_lab',
+    accessMode: 'action',
+  });
+
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'pause_wave',
+      impactMissionTimeSec: 0.5,
+      damage: 40,
+    }),
+    80,
+  );
+
+  advanceExact(engine, 0.2);
+  assert.ok(Math.abs(engine.getMissionTimeSec() - 0.2) < 1e-9);
+
+  // ポーズ中は何度 step しても時刻・被弾・アクションが一切進まない
+  engine.setPaused(true);
+  assert.equal(engine.isPaused(), true);
+  const pauseEvents = engine.step(2.0, 0, 0);
+  assert.equal(pauseEvents.length, 0);
+  assert.ok(Math.abs(engine.getMissionTimeSec() - 0.2) < 1e-9);
+  assert.equal(engine.getState().shield, 100);
+  assert.equal(engine.tryFirePulse({ eventRunId: 80 }).reason, 'paused');
+  assert.equal(
+    engine.tryStartDodge({
+      eventRunId: 80,
+      moveInputX: 1,
+      moveInputZ: 0,
+      playerYaw: 0,
+      playerX: 0,
+      playerZ: 0,
+    }).reason,
+    'paused',
+  );
+  assert.equal(engine.tryActivateTerminal({ eventRunId: 80 }).reason, 'paused');
+
+  // ポーズ解除後、バックグラウンド復帰相当の巨大 dt = 5.0s は MAX_DT_SEC (0.1s) にクランプされる
+  engine.setPaused(false);
+  assert.equal(engine.isPaused(), false);
+  engine.step(5.0, 0, 0);
+  assert.ok(
+    Math.abs(engine.getMissionTimeSec() - 0.3) < 1e-9,
+    `Expected clamped missionTimeSec=0.3, got ${engine.getMissionTimeSec()}`,
+  );
+  // まだ 0.5s に達していないため被弾しない
+  assert.equal(engine.getState().shield, 100);
+
+  // 0 または負の dt・NaN は無視
+  engine.step(0, 0, 0);
+  engine.step(-1.0, 0, 0);
+  engine.step(Number.NaN, 0, 0);
+  assert.ok(Math.abs(engine.getMissionTimeSec() - 0.3) < 1e-9);
+});
+
+// =============================================================================
+// 9. 街（city/lobby/result/returning）、disabled、family 機械戦、古い runId が 100% 拒否
+// =============================================================================
+test('9. Safety gate strictly blocks city/non-stage phases, city targets, disabled, family lab/drone, and stale runId', () => {
+  const nonStagePhases: readonly VrScenePhase[] = [
+    'city',
+    'lobby',
+    'briefing',
+    'result',
+    'returning',
+  ];
+  const allModes: readonly VrAccessMode[] = ['disabled', 'family', 'action'];
+  const allStages: readonly (VrStageId | null)[] = [
+    'practice_abstract',
+    'chapter1_lab',
+    null,
+  ];
+  const allActions: readonly VrCombatActionKind[] = [
+    'move',
+    'pulse_fire',
+    'dodge_step',
+    'zero_nova',
+    'activate_terminal',
+    'pause',
+  ];
+  const allTargets: readonly VrTargetKind[] = [
+    'none',
+    'vr_terminal',
+    'vr_dummy',
+    'vr_drone',
+    'city_npc',
+    'city_vehicle',
+    'city_building',
+  ];
+
+  // 非 stage フェーズは 100% 拒否
+  for (const phase of nonStagePhases) {
+    for (const accessMode of allModes) {
+      for (const stageId of allStages) {
+        for (const action of allActions) {
+          for (const targetKind of allTargets) {
+            const res = canExecuteVrCombatAction({
+              phase,
+              activeRunId: 5,
+              eventRunId: 5,
+              accessMode,
+              stageId,
+              action,
+              targetKind,
+            });
+            assert.equal(res.allowed, false);
+            assert.equal(res.reason, 'inactive_phase');
+          }
+        }
+      }
+    }
+  }
+
+  // 古い runId・0・負数・小数は 100% 拒否
+  for (const [activeRunId, eventRunId] of [
+    [5, 4],
+    [5, 0],
+    [0, 0],
+    [-1, -1],
+    [1.5, 1.5],
+  ] as const) {
+    const res = canExecuteVrCombatAction({
+      phase: 'stage',
+      activeRunId,
+      eventRunId,
+      accessMode: 'action',
+      stageId: 'chapter1_lab',
+      action: 'pulse_fire',
+      targetKind: 'vr_drone',
+    });
+    assert.equal(res.allowed, false);
+    assert.equal(res.reason, 'stale_run_id');
+  }
+
+  // 街ターゲットおよび未知ターゲットは 100% 拒否
+  for (const targetKind of [
+    'city_npc',
+    'city_vehicle',
+    'city_building',
+    'unknown_entity' as VrTargetKind,
+  ]) {
+    const res = canExecuteVrCombatAction({
+      phase: 'stage',
+      activeRunId: 5,
+      eventRunId: 5,
+      accessMode: 'action',
+      stageId: 'chapter1_lab',
+      action: 'pulse_fire',
+      targetKind,
+    });
+    assert.equal(res.allowed, false);
+    assert.equal(res.reason, 'forbidden_city_target');
+  }
+
+  // disabled モードは全拒否
+  for (const stageId of ['practice_abstract', 'chapter1_lab'] as const) {
+    for (const action of allActions) {
+      const res = canExecuteVrCombatAction({
+        phase: 'stage',
+        activeRunId: 5,
+        eventRunId: 5,
+        accessMode: 'disabled',
+        stageId,
+        action,
+        targetKind: 'none',
+      });
+      assert.equal(res.allowed, false);
+      assert.equal(res.reason, 'mode_disabled');
+    }
+  }
+
+  // stageId null は invalid_stage
+  assert.deepEqual(
+    canExecuteVrCombatAction({
+      phase: 'stage',
+      activeRunId: 5,
+      eventRunId: 5,
+      accessMode: 'action',
+      stageId: null,
+      action: 'move',
+      targetKind: 'none',
+    }),
+    { allowed: false, reason: 'invalid_stage' },
+  );
+
+  // family モード: chapter1_lab と vr_drone は拒否、practice_abstract の非機械ターゲットは全6アクション許可
+  for (const action of allActions) {
+    assert.deepEqual(
+      canExecuteVrCombatAction({
+        phase: 'stage',
+        activeRunId: 5,
+        eventRunId: 5,
+        accessMode: 'family',
+        stageId: 'chapter1_lab',
+        action,
+        targetKind: 'none',
+      }),
+      { allowed: false, reason: 'mode_restricted' },
+    );
+    assert.deepEqual(
+      canExecuteVrCombatAction({
+        phase: 'stage',
+        activeRunId: 5,
+        eventRunId: 5,
+        accessMode: 'family',
+        stageId: 'practice_abstract',
+        action,
+        targetKind: 'vr_drone',
+      }),
+      { allowed: false, reason: 'mode_restricted' },
+    );
+    for (const safeTarget of ['none', 'vr_terminal', 'vr_dummy'] as const) {
+      assert.deepEqual(
+        canExecuteVrCombatAction({
+          phase: 'stage',
+          activeRunId: 5,
+          eventRunId: 5,
+          accessMode: 'family',
+          stageId: 'practice_abstract',
+          action,
+          targetKind: safeTarget,
+        }),
+        { allowed: true, reason: 'ok' },
+      );
+    }
+  }
+
+  // action モード: 両ステージの全有効VRターゲット許可
+  for (const stageId of ['practice_abstract', 'chapter1_lab'] as const) {
+    for (const targetKind of [
+      'none',
+      'vr_terminal',
+      'vr_dummy',
+      'vr_drone',
+    ] as const) {
+      for (const action of allActions) {
+        assert.deepEqual(
+          canExecuteVrCombatAction({
+            phase: 'stage',
+            activeRunId: 5,
+            eventRunId: 5,
+            accessMode: 'action',
+            stageId,
+            action,
+            targetKind,
+          }),
+          { allowed: true, reason: 'ok' },
+        );
+      }
+    }
+  }
+
+  // Engine レベルでも startRun / setPhaseAndMode / stale eventRunId を完全防御
+  const engine = new VrCombatLogicEngine();
+  assert.equal(
+    engine.startRun({
+      runId: 0,
+      stageId: 'practice_abstract',
+      accessMode: 'family',
+    }),
+    false,
+  );
+  assert.equal(
+    engine.startRun({
+      runId: 1,
+      stageId: 'practice_abstract',
+      accessMode: 'disabled',
+    }),
+    false,
+  );
+  assert.equal(
+    engine.startRun({
+      runId: 1,
+      stageId: 'chapter1_lab',
+      accessMode: 'family',
+    }),
+    false,
+  );
+
+  // action で chapter1_lab 開始 → 途中で family へ切替 → 即座に安全停止
+  assert.equal(
+    engine.startRun({
+      runId: 2,
+      stageId: 'chapter1_lab',
+      accessMode: 'action',
+    }),
+    true,
+  );
+  engine.registerTelegraphWave(
+    makeWave({ attackId: 'mid_run_wave', impactMissionTimeSec: 1.0 }),
+    2,
+  );
+  engine.setPhaseAndMode('stage', 'family');
+  assert.equal(engine.getState().activeWaves.length, 0);
+  assert.equal(engine.getState().outcome, 'aborted');
+  assert.equal(engine.tryFirePulse({ eventRunId: 2 }).reason, 'mode_restricted');
+  assert.equal(engine.step(0.05, 0, 0).length, 0);
+});
+
+// =============================================================================
+// 10. 勝利・敗北（シールド0＋具体ヒント）・手動中断・即再戦（新 runId ＆ 一時状態全リセット）
+// =============================================================================
+test('10. Victory, defeat with concrete hint, manual abort, and instant rematch full state reset', () => {
+  const engine = new VrCombatLogicEngine();
+
+  // (a) 敗北遷移（ドローン直線パルスでシールド 0 → defeat + 具体ヒント）
+  assert.equal(
+    engine.startRun({
+      runId: 100,
+      stageId: 'chapter1_lab',
+      accessMode: 'action',
+      bestScoreSoFar: 500,
+    }),
+    true,
+  );
+  engine.recordTargetDefeated({ eventRunId: 100, enemyKind: 'sec_drone_01' });
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'lethal_line',
+      sourceKind: 'sec_drone_01',
+      shape: 'line',
+      originX: 0,
+      originZ: -5,
+      dirX: 0,
+      dirZ: 1,
+      radiusM: 1.0,
+      lengthM: 10,
+      damage: 100,
+      impactMissionTimeSec: 0.4,
+    }),
+    100,
+  );
+
+  let defeatSummary: VrCombatResultSummary | null = null;
+  for (let i = 0; i < 6; i += 1) {
+    const evs = engine.step(0.1, 0, 0);
+    for (const ev of evs) {
+      if (ev.type === 'run_finished') {
+        defeatSummary = ev.summary;
+      }
+    }
+  }
+  assert.equal(engine.getState().outcome, 'defeat');
+  assert.equal(engine.getState().shield, 0);
+  assert.ok(defeatSummary !== null);
+  assert.equal(defeatSummary.outcome, 'defeat');
+  assert.equal(defeatSummary.rank, 'D');
+  assert.ok(defeatSummary.totalScore > 0);
+  assert.equal(defeatSummary.isNewBest, false);
+  assert.equal(
+    defeatSummary.defeatHintTitleJa,
+    buildVrDefeatHint('drone_line_pulse').titleJa,
+  );
+  assert.ok(
+    defeatSummary.defeatHintBodyJa !== null &&
+      defeatSummary.defeatHintBodyJa.length > 10,
+  );
+
+  // 敗北後のアクションは拒否
+  assert.equal(engine.tryFirePulse({ eventRunId: 100 }).reason, 'not_playing');
+
+  // (b) 即再戦（新 runId = 101）で全一時状態・absorbedAttackIds が完全リセット
+  assert.equal(
+    engine.startRun({
+      runId: 101,
+      stageId: 'chapter1_lab',
+      accessMode: 'action',
+      bestScoreSoFar: 1000,
+    }),
+    true,
+  );
+  const fresh = engine.getState();
+  assert.equal(fresh.runId, 101);
+  assert.equal(fresh.outcome, 'playing');
+  assert.equal(fresh.shield, 100);
+  assert.equal(fresh.energy, 0);
+  assert.equal(fresh.comboMultiplier, 1.0);
+  assert.equal(fresh.missionTimeSec, 0);
+  assert.equal(fresh.defeatedCount, 0);
+  assert.equal(fresh.reversalCount, 0);
+  assert.equal(fresh.damageTaken, 0);
+  assert.equal(fresh.activeWaves.length, 0);
+
+  // 旧 runId (100) からの遅延イベントは完全拒否
+  assert.equal(engine.tryFirePulse({ eventRunId: 100 }).reason, 'stale_run_id');
+  assert.equal(engine.completeVictory(100), null);
+
+  // 勝利遷移（新ベスト更新確認）
+  engine.recordTargetDefeated({ eventRunId: 101, enemyKind: 'sec_drone_01' });
+  engine.recordTargetDefeated({ eventRunId: 101, enemyKind: 'sentinel_02' });
+  advanceExact(engine, 5.0);
+  const victorySummary = engine.completeVictory(101);
+  assert.ok(victorySummary !== null);
+  assert.equal(victorySummary.outcome, 'victory');
+  assert.equal(victorySummary.runId, 101);
+  assert.equal(victorySummary.defeatedCount, 2);
+  assert.equal(victorySummary.isNewBest, true);
+  assert.equal(victorySummary.defeatHintTitleJa, null);
+  assert.equal(victorySummary.defeatHintBodyJa, null);
+  assert.equal(engine.getState().outcome, 'victory');
+
+  // (c) 手動中断（runId = 102）
+  assert.equal(
+    engine.startRun({
+      runId: 102,
+      stageId: 'practice_abstract',
+      accessMode: 'family',
+    }),
+    true,
+  );
+  advanceExact(engine, 2.0);
+  const abortSummary = engine.abortRun(102);
+  assert.ok(abortSummary !== null);
+  assert.equal(abortSummary.outcome, 'aborted');
+  assert.equal(abortSummary.rank, 'D');
+  assert.equal(engine.getState().outcome, 'aborted');
+  // 二重中断は null
+  assert.equal(engine.abortRun(102), null);
+});
+
+// =============================================================================
+// 11. 追加検証: 幾何判定 (ring/line カプセル)・全4種ヒント・スコア算出・パルス連射間隔・敵別波削除
+// =============================================================================
+test('11. Hazard geometry (ring & line capsule), pulse fire interval, enemy wave removal, and all defeat hints', () => {
+  // ring 幾何
+  const ring = makeWave({
+    attackId: 'geo_ring',
+    shape: 'ring',
+    originX: 2,
+    originZ: -3,
+    radiusM: 3.0,
+    impactMissionTimeSec: 1.0,
+  });
+  assert.equal(isPointInsideTelegraphHazard(5.42, -3, 0.42, ring), true);
+  assert.equal(isPointInsideTelegraphHazard(5.43, -3, 0.42, ring), false);
+
+  // line カプセル幾何（非正規化方向ベクトル (3, 4) でも正しく正規化）
+  const line = makeWave({
+    attackId: 'geo_line',
+    shape: 'line',
+    originX: 0,
+    originZ: 0,
+    dirX: 3,
+    dirZ: 4,
+    radiusM: 0.8,
+    lengthM: 10.0,
+    impactMissionTimeSec: 1.0,
+  });
+  // 線分終点 (6, 8) 上は命中
+  assert.equal(isPointInsideTelegraphHazard(6, 8, 0.42, line), true);
+  // 終点のさらに前方 1.22m 以内 (6 + 0.6*1.2, 8 + 0.8*1.2) = (6.72, 8.96) は命中
+  assert.equal(isPointInsideTelegraphHazard(6.72, 8.96, 0.42, line), true);
+  // 終点の前方 1.5m は外れ
+  assert.equal(isPointInsideTelegraphHazard(6.9, 9.2, 0.42, line), false);
+  // 始点の後方 1.5m は外れ
+  assert.equal(isPointInsideTelegraphHazard(-0.9, -1.2, 0.42, line), false);
+  // 中間点 (3, 4) の法線方向 (-0.8, 0.6) へ 1.20m は命中、1.30m は外れ
+  assert.equal(
+    isPointInsideTelegraphHazard(3 - 0.8 * 1.2, 4 + 0.6 * 1.2, 0.42, line),
+    true,
+  );
+  assert.equal(
+    isPointInsideTelegraphHazard(3 - 0.8 * 1.3, 4 + 0.6 * 1.3, 0.42, line),
+    false,
+  );
+
+  // 全4種 defeat hint 非空検証
+  const reasons: readonly VrDefeatReasonKind[] = [
+    'drone_line_pulse',
+    'sentinel_shockwave',
+    'practice_wave',
+    'unknown',
+  ];
+  for (const reason of reasons) {
+    const hint = buildVrDefeatHint(reason);
+    assert.ok(hint.titleJa.length > 0);
+    assert.ok(hint.bodyJa.length > 0);
+  }
+
+  // スコア＆ランク S / D 決定論検証
+  const sRank = computeVrCombatScoreAndRank({
+    stageId: 'chapter1_lab',
+    outcome: 'victory',
+    missionTimeMs: 30_000,
+    defeatedCount: 6,
+    reversalCount: 4,
+    maxComboMultiplier: 1.3,
+    zeroNovaUsedCount: 1,
+    damageTaken: 0,
+  });
+  assert.equal(sRank.rank, 'S');
+  assert.ok(sRank.totalScore >= 4800);
+
+  // パルス連射間隔＆敵別波削除
+  const engine = new VrCombatLogicEngine();
+  engine.startRun({
+    runId: 200,
+    stageId: 'chapter1_lab',
+    accessMode: 'action',
+  });
+  assert.equal(engine.tryFirePulse({ eventRunId: 200 }).fired, true);
+  assert.equal(
+    engine.tryFirePulse({ eventRunId: 200 }).reason,
+    'fire_interval',
+  );
+  advanceExact(engine, VR_COMBAT_CONSTANTS.PULSE_FIRE_INTERVAL_SEC);
+  assert.equal(engine.tryFirePulse({ eventRunId: 200 }).fired, true);
+
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'e1_w',
+      sourceEnemyId: 'drone_a',
+      impactMissionTimeSec: 2.0,
+    }),
+    200,
+  );
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'e2_w',
+      sourceEnemyId: 'drone_b',
+      impactMissionTimeSec: 2.0,
+    }),
+    200,
+  );
+  engine.removeWavesByEnemy('drone_a');
+  assert.equal(engine.getState().activeWaves.length, 1);
+  assert.equal(engine.getState().activeWaves[0].sourceEnemyId, 'drone_b');
+});
+
+console.log(`\nALL ${passed} VR COMBAT LOGIC TESTS PASSED`);

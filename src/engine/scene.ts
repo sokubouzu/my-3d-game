@@ -344,6 +344,11 @@ import {
 } from '../vr/vrStageEnvironment';
 import { VrSessionManager } from '../vr/vrSessionManager';
 import {
+  createInitialVrCombatHudSnapshot,
+  type VrCombatHudSnapshot,
+} from '../vr/vrCombatTypes';
+import { VrCombatManager } from '../vr/vrCombatManager';
+import {
   ArrestCinematicController,
   POLICE_CRUISER_GLB_URL,
   PoliceSystem,
@@ -490,6 +495,8 @@ export interface EngineStatus {
   buddy: BuddyStatusSnapshot;
   /** PHASE 7-ZF1: ZERO FRONTIER VRアリーナ＆独立VR試験室状態 */
   zeroFrontier: ZeroFrontierStatusSnapshot;
+  /** PHASE 7-ZF2: ZERO FRONTIER VR戦闘＆iPad専用バトルHUD状態 */
+  vrCombat: VrCombatHudSnapshot;
 }
 
 export interface IslandDiscoveryCardSnapshot {
@@ -779,6 +786,12 @@ export interface GameEngineHandle {
   returnVrToLobby: () => void;
   exitVrToCity: () => void;
   dismissVrBanner: () => void;
+  /** PHASE 7-ZF2: ZERO FRONTIER VR戦闘アクション＆低刺激モード操作 API */
+  setVrCombatMoveInput: (x: number, y: number) => void;
+  setVrCombatPulseFireHeld: (held: boolean) => void;
+  triggerVrCombatDodge: () => void;
+  triggerVrCombatZeroNova: () => void;
+  toggleVrCombatLowStimulus: () => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
   setTouchSprint: (active: boolean) => void;
@@ -908,11 +921,21 @@ export function startGameEngine(
     CITY_METRICS.worldHalfExtent,
     CITY_METRICS.worldBounds,
   );
-  // PHASE 6-TRAIN1a / 6-ISLAND1a / PHASE 7-ZF1: 隔離ワールド・VR コントローラ参照（emitStatus より上で宣言し TDZ を完全防止）
+  // PHASE 6-TRAIN1a / 6-ISLAND1a / PHASE 7-ZF1 / PHASE 7-ZF2: 隔離ワールド・VR コントローラ参照（emitStatus より上で宣言し TDZ を完全防止）
   let takeshibaArea: TakeshibaAreaHandle | null = null;
   let islandArea: IslandAreaHandle | null = null;
   let vrStageEnv: VrStageEnvironmentHandle | null = null;
   let vrSessionManager: VrSessionManager | null = null;
+  let vrCombatManager: VrCombatManager | null = null;
+  const vrPlayerPoseScratch = { x: 0, y: 0, z: 0, yaw: 0 };
+  const vrKacchoTargetPosScratch = { x: 0, y: 0, z: 0 };
+  const vrKacchoLookAtScratch = { x: 0, y: 0, z: 0 };
+  const vrKacchoDirectiveScratch: BuddyExternalDirective = {
+    overrideEmotion: null,
+    lookAtTarget: null,
+    suppressChatter: true,
+    overrideTargetPos: null,
+  };
   let cityVrPromoBoard: CityVrPromoBoardHandle | null = null;
   let activeWorldArea: WorldAreaId = 'city';
   let fullMapOpen = false;
@@ -1987,6 +2010,9 @@ export function startGameEngine(
       zeroFrontier: vrSessionManager
         ? vrSessionManager.getStatusSnapshot()
         : createInitialZeroFrontierStatus(),
+      vrCombat: vrCombatManager
+        ? vrCombatManager.getHudSnapshot()
+        : createInitialVrCombatHudSnapshot(),
     });
   };
   emitStatusSafe = emitStatus;
@@ -4117,6 +4143,84 @@ export function startGameEngine(
     lastFrameTime = performance.now();
   };
 
+  vrCombatManager = new VrCombatManager({
+    stageRoot: vrStageEnv.root,
+    getCollisionWorld: () =>
+      vrStageEnv ? vrStageEnv.collisionWorld : collisionWorld,
+    getCamera: () => camera,
+    getPlayerModel: () => loadedPlayer,
+    getPlayerPose: () => {
+      if (playerController) {
+        playerController.getPosition(playerPos);
+        vrPlayerPoseScratch.x = playerPos.x;
+        vrPlayerPoseScratch.y = playerPos.y;
+        vrPlayerPoseScratch.z = playerPos.z;
+        vrPlayerPoseScratch.yaw = playerController.getYaw();
+      } else {
+        vrPlayerPoseScratch.x = playerPos.x;
+        vrPlayerPoseScratch.y = playerPos.y;
+        vrPlayerPoseScratch.z = playerPos.z;
+        vrPlayerPoseScratch.yaw = 0;
+      }
+      return vrPlayerPoseScratch;
+    },
+    setPlayerPositionAndYaw: (x, y, z, yaw) => {
+      if (playerController) {
+        playerController.nudgeHorizontalPose(x, y, z, yaw);
+        playerController.getPosition(playerPos);
+        focusPos.copy(playerPos);
+      } else {
+        playerPos.set(x, y, z);
+        focusPos.copy(playerPos);
+      }
+    },
+    isNearStageTerminal: (px, pz) =>
+      vrStageEnv
+        ? vrStageEnv.isPlayerNearTerminal(px, pz)
+        : { near: false, distM: Infinity },
+    triggerStageTerminalVisual: () => {
+      vrStageEnv?.triggerTerminalActivated();
+    },
+    addCameraShake: (intensity, decayRate) => {
+      tpsCamera.addShake(intensity, decayRate);
+    },
+    getAudioContext: () => soundManager.getAudioContext(),
+    isAudioMuted: () => soundManager.isMuted(),
+    getMasterVolume01: () => soundManager.getMasterVolume(),
+    onKacchoDirective: (directive) => {
+      if (!buddyManager) return;
+      if (!directive) {
+        buddyManager.setExternalDirective(null);
+        return;
+      }
+      vrKacchoTargetPosScratch.x = directive.targetPos.x;
+      vrKacchoTargetPosScratch.y = directive.targetPos.y;
+      vrKacchoTargetPosScratch.z = directive.targetPos.z;
+      vrKacchoDirectiveScratch.overrideEmotion = directive.emotion;
+      vrKacchoDirectiveScratch.overrideTargetPos = vrKacchoTargetPosScratch;
+      vrKacchoDirectiveScratch.suppressChatter = true;
+      if (directive.lookAt) {
+        vrKacchoLookAtScratch.x = directive.lookAt.x;
+        vrKacchoLookAtScratch.y = directive.lookAt.y;
+        vrKacchoLookAtScratch.z = directive.lookAt.z;
+        vrKacchoDirectiveScratch.lookAtTarget = vrKacchoLookAtScratch;
+      } else {
+        vrKacchoDirectiveScratch.lookAtTarget = null;
+      }
+      buddyManager.setExternalDirective(vrKacchoDirectiveScratch);
+      if (directive.spin) {
+        buddyManager.triggerVrSupportSpin();
+      }
+    },
+    onCombatFinished: (summary) => {
+      vrSessionManager?.notifyCombatFinished(summary);
+    },
+    onHudDirty: () => {
+      emitStatusSafe?.();
+    },
+    maxAnisotropy,
+  });
+
   vrSessionManager = new VrSessionManager(
     {
       captureCitySnapshot: captureVrCitySnapshot,
@@ -4126,6 +4230,7 @@ export function startGameEngine(
       restoreCityWorldVisuals,
       clearAllInputs: () => {
         inputManager.clearAllInputs();
+        vrCombatManager?.releaseAllCombatInputs();
       },
       teleportPlayerInVr: (x, y, z, yaw) => {
         vrStageEnv?.resetStageRun();
@@ -4143,8 +4248,24 @@ export function startGameEngine(
       },
       onVrBuddyLinkChanged: (linked) => {
         if (!linked) {
+          buddyManager?.setExternalDirective(null);
           buddyManager?.setVrLinkMode(false);
         }
+      },
+      onVrCombatStart: (params) =>
+        vrCombatManager ? vrCombatManager.startStageCombat(params) : false,
+      onVrCombatPauseChanged: (paused) => {
+        vrCombatManager?.setPaused(paused);
+      },
+      onVrCombatTerminalActivate: (runId) =>
+        vrCombatManager ? vrCombatManager.triggerTerminalActivate(runId) : false,
+      onVrCombatAbort: () =>
+        vrCombatManager ? vrCombatManager.abortRun() : null,
+      onVrCombatStopAndPurge: (phase, accessMode) => {
+        vrCombatManager?.stopAndPurgeAll(phase, accessMode);
+      },
+      onVrUiClickSe: () => {
+        vrCombatManager?.playUiClickSe();
       },
       onSaveDirty: persistZeroFrontierSaveImmediate,
       onStatusChanged: () => {
@@ -5541,7 +5662,7 @@ export function startGameEngine(
         modeOrPromptChanged = true;
       }
     } else if (vrSessionManager?.isVrActive() && vrStageEnv) {
-      // PHASE 7-ZF1 (9-A1〜A3): 独立VRクリーンSF試験室専用ループ（街・竹芝・島・NPC・交通・天候・時計を完全隔離）
+      // PHASE 7-ZF1 / 7-ZF2 (9-A1〜A3): 独立VRクリーンSF試験室＆バトル専用ループ（街・竹芝・島・NPC・交通・天候・時計を完全隔離）
       const vrStatusNow = vrSessionManager.getStatusSnapshot();
       const vrCanControl =
         vrStatusNow.phase === 'stage' &&
@@ -5560,11 +5681,30 @@ export function startGameEngine(
         input.zoomDelta = 0;
         soundManager.updateFootsteps(dt, false, 0, false);
       } else {
+        // VR戦闘中は Space キーを回避ステップに割り当てるためジャンプを抑制し、スティック中〜大入力で軽快に疾走
+        input.jumpPressed = false;
+        if (Math.hypot(input.moveX, input.moveY) > 0.52) {
+          input.sprint = true;
+        }
+        vrCombatManager?.setMoveInput(input.moveX, input.moveY);
+
         tpsCamera.applyLookDelta(input.lookDeltaX, input.lookDeltaY);
         tpsCamera.applyZoomDelta(input.zoomDelta);
         if (playerController) {
           playerController.setSpeedMultiplier(1.0);
           playerController.update(dt, input, tpsCamera.getYaw());
+          playerController.getPosition(playerPos);
+        }
+        if (
+          vrCombatManager?.update(
+            dt,
+            vrStatusNow.phase,
+            vrStatusNow.accessMode,
+          )
+        ) {
+          modeOrPromptChanged = true;
+        }
+        if (playerController) {
           playerController.getPosition(playerPos);
         }
         focusPos.copy(playerPos);
@@ -5589,24 +5729,36 @@ export function startGameEngine(
           playerPos.x,
           playerPos.z,
         );
+        if (vrCombatManager) {
+          vrSessionManager.syncCombatElapsedMs(
+            vrCombatManager.getHudSnapshot().missionTimeMs,
+          );
+        }
         if (
           vrSessionManager.updateStageTick(
-            dt,
+            0,
             termCheck.near,
             termCheck.distM,
           )
         ) {
           modeOrPromptChanged = true;
         }
-        if (
-          input.interactPressed &&
-          termCheck.near &&
-          !vrStageEnv.isTerminalActivated()
-        ) {
+        if (input.interactPressed && termCheck.near) {
           if (vrSessionManager.activateStageTerminal()) {
-            vrStageEnv.triggerTerminalActivated();
             modeOrPromptChanged = true;
           }
+        }
+      }
+
+      if (!vrCanControl && vrCombatManager) {
+        if (
+          vrCombatManager.update(
+            dt,
+            vrStatusNow.phase,
+            vrStatusNow.accessMode,
+          )
+        ) {
+          modeOrPromptChanged = true;
         }
       }
 
@@ -9557,6 +9709,13 @@ export function startGameEngine(
     },
     returnToTitle: () => {
       if (arrestCinematic?.isActive()) return;
+      if (vrSessionManager) {
+        if (vrSessionManager.isVrActive()) {
+          vrSessionManager.exitVrToCity();
+        }
+        vrSessionManager.closeLobby();
+        vrSessionManager.cancelGuardianModal();
+      }
       closeNpcDialogueInternal(false);
       resetIslandPlayTransient();
       kuroshioNewsTickerText = null;
@@ -11427,6 +11586,40 @@ export function startGameEngine(
       vrSessionManager.dismissBanner();
       emitStatus();
     },
+    setVrCombatMoveInput: (x: number, y: number) => {
+      if (isDisposed) return;
+      inputManager.setTouchMove(x, y);
+      vrCombatManager?.setMoveInput(x, y);
+    },
+    setVrCombatPulseFireHeld: (held: boolean) => {
+      if (isDisposed || !vrCombatManager) return;
+      if (held) {
+        soundManager.unlock(false);
+      }
+      vrCombatManager.setPulseFireHeld(held);
+      emitStatus();
+    },
+    triggerVrCombatDodge: () => {
+      if (isDisposed || !vrCombatManager) return;
+      soundManager.unlock(false);
+      if (vrCombatManager.triggerDodge()) {
+        emitStatus();
+      }
+    },
+    triggerVrCombatZeroNova: () => {
+      if (isDisposed || !vrCombatManager) return;
+      soundManager.unlock(false);
+      if (vrCombatManager.triggerZeroNova()) {
+        emitStatus();
+      }
+    },
+    toggleVrCombatLowStimulus: () => {
+      if (isDisposed || !vrCombatManager) return;
+      soundManager.unlock(false);
+      vrCombatManager.setLowStimulus(!vrCombatManager.isLowStimulus());
+      vrCombatManager.playUiClickSe();
+      emitStatus();
+    },
     dispose: () => {
       isDisposed = true;
       cancelAnimationFrame(rafId);
@@ -11460,6 +11653,8 @@ export function startGameEngine(
       policeSystem?.dispose();
       policeSystem = null;
       closeNpcDialogueInternal(false);
+      vrCombatManager?.dispose();
+      vrCombatManager = null;
       vrSessionManager?.dispose();
       vrSessionManager = null;
       vrStageEnv?.dispose();

@@ -115,8 +115,9 @@ export class BuddyManager {
   private petLockRemainingSec = 0;
   private petFlippedTriggered = false;
 
-  // うなずき演出（はなす等）
+  // うなずき演出（はなす等）＆ VRジャスト反転応援スピン
   private nodAnimRemainingSec = 0;
+  private vrSpinRemainingSec = 0;
 
   // ゼロアロケーション用スクラッチ
   private readonly targetScratch: BuddyTargetResult = {
@@ -500,17 +501,28 @@ export class BuddyManager {
     } else {
       this.initializedPosition = false;
     }
+    if (!active) {
+      this.vrSpinRemainingSec = 0;
+      this.speechText = null;
+      this.speechRemainingSec = 0;
+    }
     if (!this.save.enabled) return;
     if (active) {
+      this.speechText = null;
+      this.speechRemainingSec = 0;
       this.audio.playVoice('excited');
       this.visual.spawnBurst('excited', this.posX, this.posY, this.posZ);
-      this.showDirectSpeech(
-        'VRリンク かんりょう！ここは しけんしつ だよ！',
-        'excited',
-        5.0,
-      );
     }
     this.hudDirty = true;
+  }
+
+  /**
+   * PHASE 7-ZF2: VR戦闘中のジャスト回避『反転』・100%充填・勝利時にカッチョが星目＋小回転で応援する。
+   */
+  public triggerVrSupportSpin(): void {
+    if (!this.save.enabled || this.vrSpinRemainingSec > 0.15) return;
+    this.vrSpinRemainingSec = 0.65;
+    this.visual.spawnBurst('excited', this.posX, this.posY, this.posZ);
   }
 
   public notifyFishBite(): void {
@@ -870,11 +882,21 @@ export class BuddyManager {
     this.currentPitch += (desiredPitch - this.currentPitch) * Math.min(1, dt * 8.0);
     this.currentRoll += (desiredRoll - this.currentRoll) * Math.min(1, dt * 6.5);
 
-    // 宙返り・うなずき・警戒ブルブル上乗せ
+    // 宙返り・うなずき・VR応援小回転・警戒ブルブル上乗せ
     let extraPitch = 0;
+    let extraYaw = 0;
     let extraRoll = 0;
     let extraY = 0;
     let flapBoost01 = 0;
+
+    if (this.vrSpinRemainingSec > 0) {
+      this.vrSpinRemainingSec = Math.max(0, this.vrSpinRemainingSec - dt);
+      const spinT = 1 - this.vrSpinRemainingSec / 0.65;
+      const smoothSpin = spinT * spinT * (3 - 2 * spinT);
+      extraYaw = smoothSpin * Math.PI * 2;
+      extraY += Math.sin(spinT * Math.PI) * 0.16;
+      flapBoost01 = Math.max(flapBoost01, 0.9);
+    }
 
     if (this.petAnimRemainingSec > 0) {
       const p = 1 - this.petAnimRemainingSec / this.petAnimTotalSec;
@@ -889,7 +911,7 @@ export class BuddyManager {
     } else if (this.nodAnimRemainingSec > 0) {
       const nodT = 1 - this.nodAnimRemainingSec / 0.7;
       extraPitch = Math.sin(nodT * Math.PI * 4) * 0.24 * (1 - nodT);
-      flapBoost01 = 0.45 * (1 - nodT);
+      flapBoost01 = Math.max(flapBoost01, 0.45 * (1 - nodT));
     }
 
     if (effectiveEmotion === 'alert') {
@@ -900,7 +922,7 @@ export class BuddyManager {
     this.visual.bodyPivot.position.set(this.posX, finalY, this.posZ);
     this.visual.bodyPivot.rotation.set(
       this.currentPitch + extraPitch,
-      this.currentYaw,
+      this.currentYaw + extraYaw,
       this.currentRoll + extraRoll,
     );
 
