@@ -2414,16 +2414,22 @@ export function createVrCombatVfx(
         ? Math.max(6, Math.round(rawFragCount * 0.55))
         : rawFragCount;
 
-      // ① クリーンSF 機械ショート火花（非グロテスク・オレンジ＋電撃シアン）
+      // ① クリーンSF 機械ショート火花（非グロテスク・オレンジ＋電撃シアン：SENTINEL-02 は全高 2.0m ボディ中央へ引き上げ）
       spawnHitSparksImpl(
         x,
-        y + 0.7,
+        y + (isHeavyUnit ? 1.15 : 0.7),
         z,
         isHolo ? 'cyan' : 'orange',
         isHeavyUnit ? 16 : isHolo ? 10 : 12,
       );
       if (!isHolo) {
-        spawnHitSparksImpl(x, y + 0.9, z, 'electric', isHeavyUnit ? 12 : 7);
+        spawnHitSparksImpl(
+          x,
+          y + (isHeavyUnit ? 1.45 : 0.9),
+          z,
+          'electric',
+          isHeavyUnit ? 12 : 7,
+        );
       }
 
       // ② 回転しながら上昇分解するシアンホログラムリング
@@ -2439,7 +2445,7 @@ export function createVrCombatVfx(
         slot.delay = i * 0.085;
         slot.life = isHeavyUnit ? 0.85 : 0.68;
         slot.x = x;
-        slot.y = y + 0.25 + i * 0.32;
+        slot.y = y + (isHeavyUnit ? 0.35 + i * 0.48 : 0.25 + i * 0.32);
         slot.z = z;
         slot.startRadius = 0.28 + i * 0.12;
         slot.endRadius = baseRadius * (1.0 + i * 0.22);
@@ -2469,9 +2475,9 @@ export function createVrCombatVfx(
         f.life = 0.55 + nextRand() * 0.42;
 
         const ang = (Math.PI * 2 * i) / fragCount + (nextRand() - 0.5) * 0.4;
-        const radialOffset = 0.15 + nextRand() * (isHeavyUnit ? 0.65 : 0.35);
+        const radialOffset = 0.15 + nextRand() * (isHeavyUnit ? 0.82 : 0.35);
         f.x = x + Math.cos(ang) * radialOffset;
-        f.y = y + 0.35 + nextRand() * (isHeavyUnit ? 1.25 : 0.75);
+        f.y = y + (isHeavyUnit ? 0.45 + nextRand() * 1.55 : 0.35 + nextRand() * 0.75);
         f.z = z + Math.sin(ang) * radialOffset;
 
         const outSpeed = (isHeavyUnit ? 2.2 : 1.45) * (0.55 + nextRand() * 0.85);

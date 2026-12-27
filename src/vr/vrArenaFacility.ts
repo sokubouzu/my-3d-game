@@ -11,6 +11,10 @@ import type { CollisionWorld } from '../world/collisionWorld';
 import { mergeSimpleGeometries } from '../world/infraGeometry';
 import { PlacementRegistry } from '../world/placementHelper';
 import { getOrCreateVrPbrTextures } from './vrPbrTextures';
+import {
+  createVrHeroMechModel,
+  type VrClonedModelInstance,
+} from './vrAssetModels';
 import { VR_ARENA_PLACEMENT } from './vrTypes';
 
 export interface VrRoofMechLoaderOptions {
@@ -1326,12 +1330,12 @@ export function buildTakeshibaVrArenaFacility(
   arenaGroup.add(roofPedestalGroup);
 
   const pedParts: THREE.BufferGeometry[] = [];
-  const pedLower = new THREE.CylinderGeometry(5.2, 5.8, 0.34, 24);
-  scaleGeometryUvs(pedLower, 4.0, 0.5);
+  const pedLower = new THREE.CylinderGeometry(5.6, 6.2, 0.34, 24);
+  scaleGeometryUvs(pedLower, 4.2, 0.5);
   pedLower.translate(0, 0.17, 0);
   pedParts.push(pedLower);
-  const pedUpper = new THREE.CylinderGeometry(3.4, 4.0, 0.24, 24);
-  scaleGeometryUvs(pedUpper, 3.0, 0.4);
+  const pedUpper = new THREE.CylinderGeometry(4.4, 4.9, 0.24, 24);
+  scaleGeometryUvs(pedUpper, 3.4, 0.4);
   pedUpper.translate(0, 0.44, 0);
   pedParts.push(pedUpper);
   addStaticMesh(
@@ -1341,9 +1345,9 @@ export function buildTakeshibaVrArenaFacility(
     'VrRoofProjectorBase',
   );
 
-  // 投影レンズ発光リング（Y=0.58 で台座天面 Y=0.56 から 2cm 分離）
+  // 投影レンズ発光リング（Y=0.58 で台座天面 Y=0.56 から 2cm 分離、15m 守護神機の足元外周を囲む径）
   const emitterRing = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(3.25, 0.09, 10, 40)),
+    trackGeo(new THREE.TorusGeometry(4.32, 0.085, 10, 48)),
     cyanNeonMat,
   );
   emitterRing.rotation.x = Math.PI * 0.5;
@@ -1352,15 +1356,15 @@ export function buildTakeshibaVrArenaFacility(
   roofPedestalGroup.add(emitterRing);
 
   const emitterDisk = new THREE.Mesh(
-    trackGeo(new THREE.CircleGeometry(2.6, 32)),
+    trackGeo(new THREE.CircleGeometry(4.12, 36)),
     holoRingCyanMat,
   );
   emitterDisk.rotation.x = -Math.PI * 0.5;
-  emitterDisk.position.y = 0.585;
+  emitterDisk.position.y = 0.582;
   emitterDisk.castShadow = false;
   roofPedestalGroup.add(emitterDisk);
 
-  // 屋上巨大回転立体ロゴリング＆多重シアンエネルギーリング（常設演出・GLB装着時も周囲を回転）
+  // 屋上巨大回転立体ロゴリング＆多重シアンエネルギーリング（常設演出・GLB装着時は15m立像の外周へ自動拡張）
   const roofHaloGroup = new THREE.Group();
   roofHaloGroup.name = 'VrRoofEnergyHalos';
   roofHaloGroup.position.set(mountLocal.x, mountLocal.y + 4.3, mountLocal.z);
@@ -1399,13 +1403,16 @@ export function buildTakeshibaVrArenaFacility(
   holoBeamCone.castShadow = false;
   arenaGroup.add(holoBeamCone);
 
-  // 専用マウント `roofMechMount`（将来の Blender GLB 差し替え先）
+  // 専用マウント `roofMechMount`（台座天面 mountLocal.y - 0.5 + 0.56 = mountLocal.y + 0.06 に厳密接地）
+  const ROOF_PEDESTAL_TOP_Y = mountLocal.y + 0.06;
+  // アリーナ正面・広場・受付側（-X 向き）を見下ろすための Y 回転（モデル正面 +Z → -X）
+  const ROOF_MECH_FACING_YAW = -Math.PI * 0.5;
   const roofMechMount = new THREE.Group();
   roofMechMount.name = 'vrRoofMechMount';
-  roofMechMount.position.set(mountLocal.x, mountLocal.y, mountLocal.z);
+  roofMechMount.position.set(mountLocal.x, ROOF_PEDESTAL_TOP_Y, mountLocal.z);
   arenaGroup.add(roofMechMount);
 
-  // 未配置時フォールバック: スタイリッシュな多層幾何学サイバーコア＋回転エネルギーウィングホログラム
+  // 未配置／ロード中フォールバック: スタイリッシュな多層幾何学サイバーコア＋回転エネルギーウィングホログラム
   const fallbackHoloGroup = new THREE.Group();
   fallbackHoloGroup.name = 'VrRoofFallbackCyberCore';
   fallbackHoloGroup.position.y = 4.2;
@@ -1474,10 +1481,69 @@ export function buildTakeshibaVrArenaFacility(
     wingBlades.push(blade);
   }
 
-  // GLB 差し替え管理
+  // GLB 差し替え管理（既定で zf_hero_mech_hq.glb 全高 15.0m を非同期配備）
+  let loadedMechInstance: VrClonedModelInstance | null = null;
   let loadedMechGlbRoot: THREE.Object3D | null = null;
   let glbLoadToken = 0;
   let isDisposed = false;
+  let latestNightFactorForMech = 0;
+
+  const applyHeroMechLighting = (factor: number): void => {
+    latestNightFactorForMech = clamp01(factor);
+    if (!loadedMechInstance) return;
+    const mats = loadedMechInstance.materials;
+    for (let i = 0; i < mats.length; i += 1) {
+      const rec = mats[i];
+      // 元のシアン Emissive マップを活かし、朝・夕・夜で暗く沈まない発光＆環境反射へ調整
+      rec.material.emissive.copy(rec.baseEmissive);
+      rec.material.emissiveIntensity =
+        rec.baseEmissiveIntensity * (0.95 + latestNightFactorForMech * 0.55);
+      rec.material.envMapIntensity =
+        Math.max(rec.baseEnvMapIntensity, 1.15) - latestNightFactorForMech * 0.08;
+    }
+  };
+
+  const applyHeroMechFraming = (): void => {
+    // 15.0m 守護神機の足元・翼と干渉しない位置・スケールへ回転ホログラムリングと光柱を最適化
+    roofHaloGroup.position.set(mountLocal.x, ROOF_PEDESTAL_TOP_Y + 1.15, mountLocal.z);
+    roofHaloGroup.scale.setScalar(1.52);
+    holoBeamCone.scale.set(1.42, 1.0, 1.42);
+  };
+
+  const clearLoadedRoofMech = (): void => {
+    if (loadedMechInstance) {
+      loadedMechInstance.dispose();
+      loadedMechInstance = null;
+    }
+    if (loadedMechGlbRoot) {
+      roofMechMount.remove(loadedMechGlbRoot);
+      disposeObjectSubtreeResources(loadedMechGlbRoot);
+      loadedMechGlbRoot = null;
+    }
+  };
+
+  const loadDefaultHeroMechGlb = async (): Promise<boolean> => {
+    if (isDisposed) return false;
+    const token = ++glbLoadToken;
+    const instance = await createVrHeroMechModel();
+    if (!instance) return false;
+    if (isDisposed || token !== glbLoadToken) {
+      instance.dispose();
+      return false;
+    }
+
+    clearLoadedRoofMech();
+    instance.root.name = 'VrRoofLoadedHeroMechGlb';
+    instance.root.position.set(0, 0, 0);
+    instance.root.rotation.set(0, ROOF_MECH_FACING_YAW, 0);
+    roofMechMount.add(instance.root);
+    loadedMechInstance = instance;
+
+    fallbackHoloGroup.visible = false;
+    applyHeroMechFraming();
+    applyHeroMechLighting(latestNightFactorForMech);
+    return true;
+  };
 
   const loadOptionalRoofMechGlb = async (glbUrl: string): Promise<boolean> => {
     if (isDisposed || !glbUrl || glbUrl.trim().length === 0) return false;
@@ -1492,39 +1558,37 @@ export function buildTakeshibaVrArenaFacility(
       const mechScene = gltf.scene;
       sanitizeLoadedMechGlb(mechScene);
 
-      // Box3 実測による minY = 0 接地正規化＆X/Z 中央合わせ
+      // Box3 実測による全高 15.0m 正規化＆min.y = 0 接地＆X/Z 中央合わせ
       mechScene.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(mechScene);
+      const mechWrapper = new THREE.Group();
+      mechWrapper.name = 'VrRoofLoadedMechGlb';
+      mechWrapper.rotation.y = ROOF_MECH_FACING_YAW;
       if (!box.isEmpty()) {
         const size = new THREE.Vector3();
         const center = new THREE.Vector3();
         box.getSize(size);
         box.getCenter(center);
 
-        // 極端に巨大・極小な GLB を屋上展示サイズ（約 7.6m）へ安全正規化
-        const maxDim = Math.max(size.x, size.y, size.z);
-        let scaleFactor = 1.0;
-        if (maxDim > 11.5 || maxDim < 1.2) {
-          scaleFactor = 7.6 / Math.max(0.01, maxDim);
-        }
-        mechScene.scale.multiplyScalar(scaleFactor);
-        mechScene.position.set(
+        const scaleFactor = 15.0 / Math.max(0.01, size.y);
+        const normGroup = new THREE.Group();
+        normGroup.scale.setScalar(scaleFactor);
+        normGroup.position.set(
           -center.x * scaleFactor,
           -box.min.y * scaleFactor,
           -center.z * scaleFactor,
         );
+        normGroup.add(mechScene);
+        mechWrapper.add(normGroup);
+      } else {
+        mechWrapper.add(mechScene);
       }
 
-      if (loadedMechGlbRoot) {
-        roofMechMount.remove(loadedMechGlbRoot);
-        disposeObjectSubtreeResources(loadedMechGlbRoot);
-        loadedMechGlbRoot = null;
-      }
-
+      clearLoadedRoofMech();
       fallbackHoloGroup.visible = false;
-      mechScene.name = 'VrRoofLoadedMechGlb';
-      roofMechMount.add(mechScene);
-      loadedMechGlbRoot = mechScene;
+      applyHeroMechFraming();
+      roofMechMount.add(mechWrapper);
+      loadedMechGlbRoot = mechWrapper;
       return true;
     } catch (err) {
       console.warn('[vrArenaFacility] Optional roof mech GLB load failed, keeping hologram:', err);
@@ -1534,6 +1598,8 @@ export function buildTakeshibaVrArenaFacility(
 
   if (options?.glbUrl) {
     void loadOptionalRoofMechGlb(options.glbUrl);
+  } else {
+    void loadDefaultHeroMechGlb();
   }
 
   // =========================================================================
@@ -1827,6 +1893,7 @@ export function buildTakeshibaVrArenaFacility(
     holoBeamMat.opacity = 0.14 + nightFactor * 0.18;
     particleMat.opacity = 0.64 + nightFactor * 0.32;
     treeCanopyMat.emissiveIntensity = 0.15 + nightFactor * 0.48;
+    applyHeroMechLighting(nightFactor);
   };
   applyNightFactor(0);
 
@@ -1879,6 +1946,14 @@ export function buildTakeshibaVrArenaFacility(
         for (let w = 0; w < wingBlades.length; w += 1) {
           wingBlades[w].rotation.z = 0.28 + Math.sin(elapsedSec * 2.1 + w * 1.05) * 0.11;
         }
+      } else if (loadedMechInstance) {
+        // 守護神機 GLB のシアン Emissive を朝・夕・夜で沈まない強度で穏やかに呼吸させる
+        const mechPulse = 0.94 + Math.sin(elapsedSec * 2.1) * 0.06;
+        const mechMult = (0.95 + nightFactor * 0.55) * mechPulse;
+        const mats = loadedMechInstance.materials;
+        for (let i = 0; i < mats.length; i += 1) {
+          mats[i].material.emissiveIntensity = mats[i].baseEmissiveIntensity * mechMult;
+        }
       }
 
       // ショールーム VR ダイブポッド 4 基の回転リング
@@ -1903,11 +1978,7 @@ export function buildTakeshibaVrArenaFacility(
       collisionWorld.removeWalkableSurface(deckWalkableId);
       registry.dispose();
 
-      if (loadedMechGlbRoot) {
-        roofMechMount.remove(loadedMechGlbRoot);
-        disposeObjectSubtreeResources(loadedMechGlbRoot);
-        loadedMechGlbRoot = null;
-      }
+      clearLoadedRoofMech();
 
       group.parent?.remove(group);
       for (let i = 0; i < ownedGeos.length; i += 1) {

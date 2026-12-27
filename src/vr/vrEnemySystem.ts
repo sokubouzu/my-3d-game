@@ -16,6 +16,12 @@ import {
   type VrEnemyWaveProgress,
   type VrTelegraphWaveSpec,
 } from './vrCombatTypes';
+import {
+  createVrAssetModelSync,
+  isVrAssetModelReady,
+  preloadVrChapter1EnemyModels,
+  type VrClonedModelInstance,
+} from './vrAssetModels';
 import { getOrCreateVrPbrTextures, type VrPbrTexturePack } from './vrPbrTextures';
 import {
   VR_STAGE_CONFIG,
@@ -209,8 +215,9 @@ interface EnemyRuntime {
   readonly shadowMesh: THREE.Mesh;
   readonly ownedMaterials: THREE.Material[];
   readonly holoParts: HologramRigParts | null;
-  readonly droneParts: DroneRigParts | null;
-  readonly sentinelParts: SentinelRigParts | null;
+  droneParts: DroneRigParts | null;
+  sentinelParts: SentinelRigParts | null;
+  glbInstance: VrClonedModelInstance | null;
   readonly snapshot: MutableEnemySnapshot;
   x: number;
   y: number;
@@ -1956,13 +1963,13 @@ export function createVrEnemySystem(
     modelWrapper.name = `VrEnemyModel_${id}`;
     rootGroup.add(modelWrapper);
 
-    // 接地丸影 AO デカール（全個体共通・浮遊感＆接地感）
+    // 接地丸影 AO デカール（全個体共通・浮遊感＆接地感：SENTINEL-02 は全高 2.0m 幅広スタンスへ拡張）
     const baseShadowScale =
       spec.kind === 'hologram_target'
         ? 0.92
         : spec.kind === 'sentinel_02'
-          ? 0.88
-          : 0.64;
+          ? 1.12
+          : 0.78;
     const shadowMesh = new THREE.Mesh(geos.groundAoGeo, sharedGroundAoMat);
     shadowMesh.position.y = 0.015;
     shadowMesh.scale.set(baseShadowScale, 1, baseShadowScale);
@@ -1974,8 +1981,9 @@ export function createVrEnemySystem(
     let holoParts: HologramRigParts | null = null;
     let droneParts: DroneRigParts | null = null;
     let sentinelParts: SentinelRigParts | null = null;
+    let glbInstance: VrClonedModelInstance | null = null;
 
-    // 将来の Blender 製 GLB 差し替えフックを最優先評価
+    // 外部テスト用 GLB フックを最優先し、未指定時は PHASE 7-ZF2-ASSETS の実 GLB を適用（未読込時はプロシージャルでフォールバック）
     const overrideObj = glbOverrideFactory ? glbOverrideFactory(spec.kind) : null;
     if (overrideObj) {
       disableShadowsRecursive(overrideObj);
@@ -1983,9 +1991,21 @@ export function createVrEnemySystem(
     } else if (spec.kind === 'hologram_target') {
       holoParts = buildHologramVisual(modelWrapper, ownedMaterials);
     } else if (spec.kind === 'sec_drone_01') {
-      droneParts = buildSecDroneVisual(modelWrapper, ownedMaterials);
+      glbInstance = createVrAssetModelSync('sec_drone_01');
+      if (glbInstance) {
+        modelWrapper.add(glbInstance.root);
+      } else {
+        droneParts = buildSecDroneVisual(modelWrapper, ownedMaterials);
+        void preloadVrChapter1EnemyModels();
+      }
     } else {
-      sentinelParts = buildSentinelVisual(modelWrapper, ownedMaterials);
+      glbInstance = createVrAssetModelSync('sentinel_02');
+      if (glbInstance) {
+        modelWrapper.add(glbInstance.root);
+      } else {
+        sentinelParts = buildSentinelVisual(modelWrapper, ownedMaterials);
+        void preloadVrChapter1EnemyModels();
+      }
     }
 
     root.add(rootGroup);
@@ -1996,18 +2016,19 @@ export function createVrEnemySystem(
         : spec.kind === 'sec_drone_01'
           ? DRONE_HP
           : SENTINEL_HP;
+    // SENTINEL-02 は全高 2.0m ボディに合わせ照準・頭上HPリング・ヒット球中心を 1.32m / 半径 0.88m へ引き上げ
     const aimHeightOffsetM =
       spec.kind === 'hologram_target'
         ? 1.28
         : spec.kind === 'sec_drone_01'
           ? DRONE_HOVER_Y
-          : 1.05;
+          : 1.32;
     const hitRadiusM =
       spec.kind === 'hologram_target'
         ? 0.72
         : spec.kind === 'sec_drone_01'
-          ? 0.62
-          : 0.68;
+          ? 0.72
+          : 0.88;
 
     const initialYaw = Math.atan2(
       VR_STAGE_CONFIG.spawnPose.x - spec.x,
@@ -2046,6 +2067,7 @@ export function createVrEnemySystem(
       holoParts,
       droneParts,
       sentinelParts,
+      glbInstance,
       snapshot,
       x: spec.x,
       y: VR_STAGE_CONFIG.floorY,
@@ -2142,8 +2164,43 @@ export function createVrEnemySystem(
     waveProgressCache.practiceReversalDone = practiceReversalDone;
   }
 
+  function tryPromoteEnemyToGlb(e: EnemyRuntime): void {
+    if (
+      e.glbInstance !== null ||
+      glbOverrideFactory !== null ||
+      !e.alive ||
+      e.state === 'defeated'
+    ) {
+      return;
+    }
+    if (e.kind !== 'sec_drone_01' && e.kind !== 'sentinel_02') {
+      return;
+    }
+    if (!isVrAssetModelReady(e.kind)) {
+      return;
+    }
+    const glb = createVrAssetModelSync(e.kind);
+    if (!glb) return;
+
+    while (e.modelWrapper.children.length > 0) {
+      e.modelWrapper.remove(e.modelWrapper.children[0]);
+    }
+    for (let m = 0; m < e.ownedMaterials.length; m += 1) {
+      e.ownedMaterials[m].dispose();
+    }
+    e.ownedMaterials.length = 0;
+    e.droneParts = null;
+    e.sentinelParts = null;
+    e.glbInstance = glb;
+    e.modelWrapper.add(glb.root);
+  }
+
   function disposeSingleEnemyRuntime(e: EnemyRuntime): void {
     root.remove(e.rootGroup);
+    if (e.glbInstance) {
+      e.glbInstance.dispose();
+      e.glbInstance = null;
+    }
     for (let m = 0; m < e.ownedMaterials.length; m += 1) {
       e.ownedMaterials[m].dispose();
     }
@@ -2729,6 +2786,15 @@ export function createVrEnemySystem(
         enemy.sentinelParts.coreMat.emissive.copy(COLOR_DARK_OFF);
         enemy.sentinelParts.visorMat.emissiveIntensity = 0.2 * (1 - p);
         enemy.sentinelParts.coreMat.emissiveIntensity = 0.2 * (1 - p);
+      } else if (enemy.glbInstance) {
+        const mats = enemy.glbInstance.materials;
+        for (let m = 0; m < mats.length; m += 1) {
+          const rec = mats[m];
+          SCRATCH_COLOR_A.copy(rec.baseColor).lerp(COLOR_DARK_OFF, p * 0.72);
+          rec.material.color.copy(SCRATCH_COLOR_A);
+          rec.material.emissive.copy(COLOR_DARK_OFF);
+          rec.material.emissiveIntensity = rec.baseEmissiveIntensity * 0.15 * (1 - p);
+        }
       }
       return;
     }
@@ -3115,15 +3181,117 @@ export function createVrEnemySystem(
       return;
     }
 
-    // 外部 GLB オーバーライド時の汎用演出（浮遊／接地影維持）
+    // 実 GLB（または外部オーバーライド）時の行動演出：ホバリング・移動傾き・接地保護・赤発光テレグラフ・被弾フラッシュ
+    let glbShadowMult = 1.0;
     if (enemy.kind === 'sec_drone_01') {
-      enemy.modelWrapper.position.y = Math.sin(t * 3.0) * 0.08;
-    } else if (enemy.kind === 'hologram_target') {
-      enemy.modelWrapper.position.y = Math.sin(t * 2.5) * 0.06;
+      const bob = Math.sin(t * 3.1) * 0.085;
+      let recoilZ = 0;
+      let pitchX = 0;
+      let rollZ = 0;
+
+      if (enemy.state === 'hover') {
+        const rightVel =
+          enemy.vx * Math.cos(enemy.yaw) - enemy.vz * Math.sin(enemy.yaw);
+        rollZ = Math.max(-0.26, Math.min(0.26, -rightVel * 0.055));
+        pitchX = 0.06;
+      } else if (enemy.state === 'telegraph_charge') {
+        rollZ = Math.sin(t * 42) * 0.035 * chargeProgress01;
+        pitchX = -0.09 * chargeProgress01;
+      } else if (enemy.state === 'attack_release') {
+        const rp = clamp01(enemy.stateTimer / Math.max(0.01, enemy.stateDuration));
+        const kick = Math.sin(rp * Math.PI);
+        recoilZ = -0.22 * kick;
+        pitchX = -0.22 * kick;
+      } else if (enemy.state === 'recovery') {
+        pitchX = 0.14;
+        rollZ = Math.sin(t * 2.2) * 0.05;
+      } else if (enemy.state === 'stunned') {
+        pitchX = 0.2 + Math.cos(t * 40) * 0.06;
+        rollZ = Math.sin(t * 52) * 0.16;
+      }
+
+      // 中心原点の 0.95m ドローン GLB を DRONE_HOVER_Y (1.35m) へ空中ホバリング配置
+      enemy.modelWrapper.position.set(0, DRONE_HOVER_Y + bob, recoilZ);
+      enemy.modelWrapper.rotation.set(pitchX, 0, rollZ);
+      glbShadowMult = 1 - bob * 0.6;
+    } else if (enemy.kind === 'sentinel_02') {
+      // 全高 2.0m（min.y = 0）コンバットウォーカー：足が床へめり込まない接地保護リフト付きモーション
+      let strideLift = 0;
+      let pitchX = 0;
+      let rollZ = 0;
+
+      if (enemy.state === 'patrol' || enemy.state === 'spawn') {
+        const speed = Math.hypot(enemy.vx, enemy.vz);
+        const strideAmp = Math.min(1, speed / 3.0);
+        const sinW = Math.sin(enemy.walkCyclePhase);
+        strideLift = Math.abs(sinW) * 0.055 * strideAmp;
+        rollZ = sinW * 0.042 * strideAmp;
+        pitchX = 0.045 * strideAmp;
+      } else if (enemy.state === 'telegraph_charge') {
+        const lift = 1 - (1 - chargeProgress01) * (1 - chargeProgress01);
+        pitchX = -0.065 * lift;
+        rollZ = Math.sin(t * 38) * 0.025 * chargeProgress01;
+      } else if (enemy.state === 'attack_release') {
+        const rp = clamp01(enemy.stateTimer / Math.max(0.01, enemy.stateDuration));
+        const slam = rp < 0.35 ? rp / 0.35 : 1 - (rp - 0.35) / 0.65;
+        pitchX = 0.095 * slam;
+      } else if (enemy.state === 'recovery') {
+        pitchX = 0.075 + Math.sin(t * 5.0) * 0.015;
+      } else if (enemy.state === 'stunned') {
+        pitchX = 0.05 + Math.sin(t * 36) * 0.03;
+        rollZ = Math.cos(t * 42) * 0.055;
+      }
+
+      // 2.0m モデルの足元半幅 (0.79m) / 半奥行 (0.42m) に応じて傾斜分の床めり込みを自動補正
+      const tiltGroundGuard = Math.abs(rollZ) * 0.79 + Math.abs(pitchX) * 0.42;
+      enemy.modelWrapper.position.set(0, Math.max(0, strideLift + tiltGroundGuard), 0);
+      enemy.modelWrapper.rotation.set(pitchX, 0, rollZ);
     } else {
-      enemy.modelWrapper.position.y = 0;
+      enemy.modelWrapper.position.set(0, Math.sin(t * 2.5) * 0.06, 0);
     }
-    const shadowS = enemy.baseShadowScale * spawnScale;
+
+    // 個体独立クローン済み GLB マテリアルへの攻撃テレグラフ赤発光・スタン・被弾フラッシュ適用（他個体へ非波及）
+    if (enemy.glbInstance) {
+      const mats = enemy.glbInstance.materials;
+      for (let m = 0; m < mats.length; m += 1) {
+        const rec = mats[m];
+        SCRATCH_COLOR_A.copy(rec.baseColor);
+        SCRATCH_COLOR_B.copy(rec.baseEmissive);
+        let emIntensity = rec.baseEmissiveIntensity * (0.92 + Math.sin(t * 4.5) * 0.1);
+
+        if (enemy.state === 'telegraph_charge') {
+          const strobe = 0.5 + 0.5 * Math.sin(t * (16 + chargeProgress01 * 30));
+          SCRATCH_COLOR_A.lerp(COLOR_RED_HOT, 0.2 + strobe * 0.26);
+          SCRATCH_COLOR_B.lerp(COLOR_RED_HOT, 0.78);
+          emIntensity =
+            rec.baseEmissiveIntensity * (2.1 + strobe * 1.9 + chargeProgress01 * 0.9);
+        } else if (enemy.state === 'stunned') {
+          const spark = 0.5 + 0.5 * Math.sin(t * 42);
+          SCRATCH_COLOR_A.lerp(COLOR_ELECTRIC_STUN, 0.26 + spark * 0.28);
+          SCRATCH_COLOR_B.copy(COLOR_ELECTRIC_STUN);
+          emIntensity = rec.baseEmissiveIntensity * (0.75 + spark * 1.15);
+        } else if (enemy.state === 'recovery') {
+          const pulse = 0.5 + 0.5 * Math.sin(t * 9.0);
+          SCRATCH_COLOR_A.lerp(
+            COLOR_SENTINEL_VULN,
+            enemy.kind === 'sentinel_02' ? 0.22 + pulse * 0.14 : 0.1,
+          );
+          emIntensity = rec.baseEmissiveIntensity * (0.55 + pulse * 0.35);
+        }
+
+        if (flash01 > 0) {
+          SCRATCH_COLOR_A.lerp(COLOR_WHITE_FLASH, flash01 * 0.85);
+          SCRATCH_COLOR_B.lerp(COLOR_WHITE_FLASH, flash01 * 0.75);
+          emIntensity += flash01 * 2.4;
+        }
+
+        rec.material.color.copy(SCRATCH_COLOR_A);
+        rec.material.emissive.copy(SCRATCH_COLOR_B);
+        rec.material.emissiveIntensity = emIntensity;
+      }
+    }
+
+    const shadowS = enemy.baseShadowScale * spawnScale * glbShadowMult;
     enemy.shadowMesh.scale.set(shadowS, 1, shadowS);
   }
 
@@ -3191,6 +3359,11 @@ export function createVrEnemySystem(
     // ファミリーモードでは機械戦ステージおよび機械敵を 100% 拒否
     if (params.accessMode === 'family' && params.stageId === 'chapter1_lab') {
       return false;
+    }
+
+    // 第1章模擬戦では小型敵2種 GLB を事前プリロード（既に完了済みなら即時キャッシュから展開）
+    if (params.stageId === 'chapter1_lab') {
+      void preloadVrChapter1EnemyModels();
     }
 
     isRunning = true;
@@ -3381,6 +3554,7 @@ export function createVrEnemySystem(
         stopAndClearAll();
         return;
       }
+      tryPromoteEnemyToGlb(e);
       updateEnemyAi(e, safeDt, lastKnownMissionTimeSec, playerX, playerZ);
       updateEnemyVisual(e, lastKnownMissionTimeSec);
       syncEnemySnapshotInPlace(e);
