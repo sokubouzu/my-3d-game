@@ -266,7 +266,7 @@ export const VR_ARENA_PLACEMENT = {
     depthX: 22.0,
     widthZ: 30.0,
     heightY: 15.5,
-    hologramPeakY: 24.8,
+    hologramPeakY: 28.8,
     label: 'VRアリーナ',
   },
   /** エントランス大アーチ前 受付カウンター＆専任スタッフNPC */
@@ -298,11 +298,11 @@ export const VR_ARENA_PLACEMENT = {
     centerZ: 42.0,
     radiusM: 22.0,
   },
-  /** 将来の Blender 製 GLB 差し替え用 屋上メカマウント座標（アリーナローカル基準） */
+  /** 15.0m 守護神機 GLB 屋上メインテラス配置座標（アリーナローカル基準：正面視認性最大化の中央〜やや左寄り前方テラス） */
   roofMechMountLocal: {
-    x: 0.0,
-    y: 16.0,
-    z: 0.0,
+    x: -4.6,
+    y: 13.8,
+    z: -6.0,
   },
   /** 元の街・さくら中央駅前 サイバー告知ボード（黒潮ニュースビジョン (-20.5, 86.2) の東側対称位置） */
   cityPromoBoard: {

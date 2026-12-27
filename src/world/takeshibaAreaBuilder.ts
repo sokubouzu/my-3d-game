@@ -329,7 +329,7 @@ export function createTakeshibaAreaController(
     ) => {
       if (!root.visible || isDisposed) return;
       baysideStructures?.update(dt);
-      vrArenaFacility?.update(dt);
+      vrArenaFacility?.update(dt, playerX, playerZ);
       oceanVisuals?.update(dt);
       const oceanTime = oceanVisuals?.getElapsedSec() ?? 0;
       baysideLife?.update(dt, playerX, playerZ);
