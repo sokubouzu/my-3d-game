@@ -870,6 +870,12 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
       case 'vr_ui_click':
         this.playSeUiClick(ctx, now);
         break;
+      case 'sentinel_footstep':
+        this.playSeSentinelFootstep(ctx, now, event.distanceM ?? 8);
+        break;
+      case 'enemy_plasma_fire':
+        this.playSeEnemyPlasmaFire(ctx, now, Boolean(event.heavy));
+        break;
     }
   }
 
@@ -1274,6 +1280,10 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
         return 0.28;
       case 'vr_ui_click':
         return 0.03;
+      case 'sentinel_footstep':
+        return 0.14;
+      case 'enemy_plasma_fire':
+        return 0.055;
     }
   }
 
@@ -3521,6 +3531,97 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
       [harmTrim, env, bp, tickEnv],
       osc,
     );
+  }
+
+  /** 15. SENTINEL-02 重装ウォーカー足音: 重低音サブドスン＋油圧金属サーボ（距離減衰付き） */
+  private playSeSentinelFootstep(
+    ctx: AudioContext,
+    now: number,
+    distanceM: number,
+  ): void {
+    if (!this.seBus || !this.sharedBuffers) return;
+    const dist = Number.isFinite(distanceM) ? Math.max(0, distanceM) : 10;
+    if (dist > 22) return;
+    const atten = clamp(1 - dist / 22, 0.14, 1.0);
+    const gainScale = atten * atten;
+
+    const sub = ctx.createOscillator();
+    const subEnv = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(76, now);
+    sub.frequency.exponentialRampToValueAtTime(28, now + 0.19);
+
+    subEnv.gain.setValueAtTime(EPS_GAIN, now);
+    subEnv.gain.linearRampToValueAtTime(0.46 * gainScale, now + 0.012);
+    subEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.24);
+
+    sub.connect(subEnv);
+    subEnv.connect(this.seBus);
+
+    // 金属床接地アタック（ローパス付きピンクノイズ）
+    const thud = ctx.createBufferSource();
+    thud.buffer = this.sharedBuffers.pinkNoise;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(420, now);
+    lp.frequency.exponentialRampToValueAtTime(110, now + 0.14);
+    const thudEnv = ctx.createGain();
+    thudEnv.gain.setValueAtTime(0.28 * gainScale, now);
+    thudEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.16);
+
+    thud.connect(lp);
+    lp.connect(thudEnv);
+    thudEnv.connect(this.seBus);
+
+    sub.start(now);
+    thud.start(now, Math.random() * 0.7, 0.18);
+    sub.stop(now + 0.26);
+
+    this.registerVoice('se', 5, [sub, thud], [subEnv, lp, thudEnv], sub);
+  }
+
+  /** 16. 敵プラズマ砲撃／ドローンエネルギー弾発射音 */
+  private playSeEnemyPlasmaFire(
+    ctx: AudioContext,
+    now: number,
+    heavy: boolean,
+  ): void {
+    if (!this.seBus || !this.seWetSend || !this.sharedBuffers) return;
+
+    const osc = ctx.createOscillator();
+    const sub = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const env = ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(heavy ? 460 : 680, now);
+    osc.frequency.exponentialRampToValueAtTime(heavy ? 115 : 190, now + 0.14);
+
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(heavy ? 150 : 210, now);
+    sub.frequency.exponentialRampToValueAtTime(heavy ? 54 : 88, now + 0.13);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(heavy ? 2400 : 3200, now);
+    filter.frequency.exponentialRampToValueAtTime(380, now + 0.15);
+    filter.Q.value = 3.2;
+
+    env.gain.setValueAtTime(EPS_GAIN, now);
+    env.gain.linearRampToValueAtTime(heavy ? 0.34 : 0.24, now + 0.008);
+    env.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.17);
+
+    osc.connect(filter);
+    sub.connect(filter);
+    filter.connect(env);
+    env.connect(this.seBus);
+    env.connect(this.seWetSend);
+
+    osc.start(now);
+    sub.start(now);
+    osc.stop(now + 0.19);
+    sub.stop(now + 0.19);
+
+    this.registerVoice('se', 7, [osc, sub], [filter, env], osc);
   }
 }
 

@@ -2158,6 +2158,27 @@ body,
 .street-life-toast.is-stacked {
   top: calc(env(safe-area-inset-top, 0px) + 172px);
 }
+.street-life-toast.is-kuroshio-compass-toast {
+  animation: kuroshio-compass-toast-life 2.8s ease-out forwards;
+}
+@keyframes kuroshio-compass-toast-life {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+  10% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  85% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+}
 .street-life-toast.is-watercraft-toast {
   top: calc(env(safe-area-inset-top, 0px) + 156px);
 }

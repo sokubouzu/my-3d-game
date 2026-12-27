@@ -65,7 +65,7 @@ export const VR_ASSET_MODEL_SPECS: Readonly<Record<VrAssetModelKey, VrAssetModel
   sentinel_02: {
     key: 'sentinel_02',
     relativePath: 'assets/vr/zf_enemy_sentinel02.glb',
-    targetHeightM: 2.0,
+    targetHeightM: 2.7,
     anchorMode: 'grounded',
     facingYawOffset: VR_MODEL_FACING_YAW_OFFSET.sentinel_02,
     minEnvMapIntensity: 1.08,
@@ -394,7 +394,7 @@ export function createVrSecDrone01Model(): Promise<VrClonedModelInstance | null>
   return createVrAssetModelAsync('sec_drone_01');
 }
 
-/** 第1章模擬戦 二足歩行コンバットウォーカー SENTINEL-02（全高 2.0m・min.y = 0 厳密接地）を生成 */
+/** 第1章模擬戦 二足歩行コンバットウォーカー SENTINEL-02（全高 2.7m・min.y = 0 厳密接地）を生成 */
 export function createVrSentinel02Model(): Promise<VrClonedModelInstance | null> {
   return createVrAssetModelAsync('sentinel_02');
 }

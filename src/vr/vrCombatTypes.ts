@@ -403,7 +403,9 @@ export type VrCombatSeKind =
   | 'shield_low_warn'
   | 'terminal_activate'
   | 'result_fanfare'
-  | 'vr_ui_click';
+  | 'vr_ui_click'
+  | 'sentinel_footstep'
+  | 'enemy_plasma_fire';
 
 export interface VrCombatSePayload {
   readonly kind: VrCombatSeKind;
@@ -414,6 +416,7 @@ export interface VrCombatSePayload {
   readonly enemyKind?: VrEnemyKind;
   readonly outcome?: 'victory' | 'defeat' | 'aborted';
   readonly rank?: VrCombatRank;
+  readonly distanceM?: number;
 }
 
 export interface VrCombatBgmIntensityParams {

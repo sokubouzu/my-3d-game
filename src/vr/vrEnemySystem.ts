@@ -34,9 +34,31 @@ import {
 // 公開インターフェース契約（Agent D 統合用）
 // =============================================================================
 
+export interface VrEnemyProjectileSpawnSpec {
+  readonly attackId: string;
+  readonly sourceEnemyId: string;
+  readonly sourceKind: VrEnemyKind;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly dirX: number;
+  readonly dirY: number;
+  readonly dirZ: number;
+  readonly speedMps: number;
+  readonly damage: number;
+  readonly hitRadiusM: number;
+  readonly scale: number;
+  readonly heavy: boolean;
+}
+
 export interface VrEnemySystemCallbacks {
   readonly onEmitTelegraph?: (wave: VrTelegraphWaveSpec) => void;
+  readonly onEmitEnemyProjectile?: (spec: VrEnemyProjectileSpawnSpec) => void;
   readonly onEnemyChargeStart?: (enemy: VrEnemySnapshot, heavy: boolean) => void;
+  readonly onSentinelFootstep?: (
+    enemy: VrEnemySnapshot,
+    distToPlayerM: number,
+  ) => void;
   readonly onEnemyDefeated?: (enemy: VrEnemySnapshot) => void;
 }
 
@@ -88,6 +110,8 @@ export interface VrEnemySystemHandle {
     playerX: number,
     playerY: number,
     playerZ: number,
+    playerVx?: number,
+    playerVz?: number,
   ): void;
   dispose(): void;
 }
@@ -250,34 +274,49 @@ interface EnemyRuntime {
   chargeDirZ: number;
   currentAttackId: string | null;
   baseShadowScale: number;
+  sentinelAttackMode: 'plasma_burst' | 'shockwave_ring';
+  sentinelLastAttackMode: 'plasma_burst' | 'shockwave_ring';
+  burstRemaining: number;
+  burstCooldownSec: number;
+  burstShotIndex: number;
+  lastFootstepIndex: number;
+  orbitFlipTimerSec: number;
 }
 
 const ARENA_MIN_CENTER_RADIUS_M = 3.45;
 const ARENA_MAX_RADIUS_M = 18.6;
-const ENEMY_SEPARATION_RADIUS_M = 2.75;
+const ENEMY_SEPARATION_RADIUS_M = 3.0;
 
 const HOLOGRAM_HP = 40;
 const HOLOGRAM_TELEGRAPH_CHARGE_SEC = 1.35;
 const HOLOGRAM_TELEGRAPH_RADIUS_M = 6.5;
 const HOLOGRAM_TELEGRAPH_DAMAGE = 10;
 
-const DRONE_HP = 60;
+const DRONE_HP = 110;
 const DRONE_HOVER_Y = 1.35;
-const DRONE_TELEGRAPH_CHARGE_SEC = 1.15;
-const DRONE_TELEGRAPH_HALF_WIDTH_M = 0.95;
-const DRONE_TELEGRAPH_LENGTH_M = 18.0;
-const DRONE_TELEGRAPH_DAMAGE = 16;
-const DRONE_ATTACK_RELEASE_SEC = 0.30;
-const DRONE_RECOVERY_SEC = 1.40;
+const DRONE_TELEGRAPH_CHARGE_SEC = 0.82;
+const DRONE_TELEGRAPH_HALF_WIDTH_M = 1.05;
+const DRONE_TELEGRAPH_LENGTH_M = 20.0;
+const DRONE_TELEGRAPH_DAMAGE = 18;
+const DRONE_ATTACK_RELEASE_SEC = 0.24;
+const DRONE_RECOVERY_SEC = 0.78;
+const DRONE_BOLT_SPEED_MPS = 28.0;
 
-const SENTINEL_HP = 130;
-const SENTINEL_TELEGRAPH_CHARGE_SEC = 1.40;
-const SENTINEL_TELEGRAPH_RADIUS_M = 6.2;
-const SENTINEL_TELEGRAPH_DAMAGE = 26;
-const SENTINEL_ATTACK_RELEASE_SEC = 0.36;
-const SENTINEL_RECOVERY_SEC = 1.80;
-const SENTINEL_ARMOR_DAMAGE_MULT = 0.75;
-const SENTINEL_VULNERABLE_DAMAGE_MULT = 1.25;
+const SENTINEL_HP = 320;
+const SENTINEL_TELEGRAPH_CHARGE_SEC = 0.85;
+const SENTINEL_TELEGRAPH_RADIUS_M = 10.0;
+const SENTINEL_TELEGRAPH_DAMAGE = 28;
+const SENTINEL_ATTACK_RELEASE_SEC = 0.34;
+const SENTINEL_RECOVERY_SEC = 1.15;
+const SENTINEL_ARMOR_DAMAGE_MULT = 0.62;
+const SENTINEL_VULNERABLE_DAMAGE_MULT = 1.40;
+const SENTINEL_PLASMA_CHARGE_SEC = 0.55;
+const SENTINEL_PLASMA_BURST_COUNT = 3;
+const SENTINEL_PLASMA_BURST_INTERVAL_SEC = 0.24;
+const SENTINEL_PLASMA_SPEED_MPS = 22.0;
+const SENTINEL_PLASMA_DAMAGE = 16;
+const SENTINEL_PLASMA_MUZZLE_Y = 1.92;
+const SENTINEL_PLASMA_RECOVERY_SEC = 0.85;
 
 const PRACTICE_STEP3_OBJECTIVE_TARGETS =
   'STEP 3/3：ターゲットを こわして ちゅうおうの たんまつ を きどうしよう！';
@@ -382,24 +421,24 @@ const CHAPTER1_WAVES: readonly WaveConfig[] = [
   {
     waveIndex: 1,
     objectiveJa:
-      'WAVE 1/3：けいびドローン 2たい を げいげき！よこくは で 反転を ねらおう',
+      'WAVE 1/3：けいびドローン 2たい を げいげき！レーザーよこく を かいひ・反転しよう',
     spawns: [
       {
         kind: 'sec_drone_01',
         x: -6.8,
         z: -4.2,
-        initialDelaySec: 1.5,
+        initialDelaySec: 0.75,
         canTelegraph: true,
-        telegraphIntervalSec: 2.5,
+        telegraphIntervalSec: 1.55,
         orbitSign: 1,
       },
       {
         kind: 'sec_drone_01',
         x: 6.8,
         z: -4.2,
-        initialDelaySec: 2.7,
+        initialDelaySec: 1.45,
         canTelegraph: true,
-        telegraphIntervalSec: 2.7,
+        telegraphIntervalSec: 1.70,
         orbitSign: -1,
       },
     ],
@@ -407,33 +446,33 @@ const CHAPTER1_WAVES: readonly WaveConfig[] = [
   {
     waveIndex: 2,
     objectiveJa:
-      'WAVE 2/3：センチネル しゅつげん！大リング波は 反転で エネルギー+50！',
+      'WAVE 2/3：大型ウォーカー しゅつげん！3れんプラズマと 大リング波を 反転で きりぬけろ！',
     spawns: [
       {
         kind: 'sentinel_02',
         x: 0.0,
         z: -8.6,
-        initialDelaySec: 1.9,
+        initialDelaySec: 0.70,
         canTelegraph: true,
-        telegraphIntervalSec: 2.8,
+        telegraphIntervalSec: 1.35,
         orbitSign: 1,
       },
       {
         kind: 'sec_drone_01',
-        x: -9.4,
+        x: -9.2,
         z: -2.4,
-        initialDelaySec: 1.4,
+        initialDelaySec: 0.90,
         canTelegraph: true,
-        telegraphIntervalSec: 2.6,
+        telegraphIntervalSec: 1.65,
         orbitSign: 1,
       },
       {
         kind: 'sec_drone_01',
-        x: 9.4,
+        x: 9.2,
         z: -2.4,
-        initialDelaySec: 2.9,
+        initialDelaySec: 1.65,
         canTelegraph: true,
-        telegraphIntervalSec: 2.8,
+        telegraphIntervalSec: 1.80,
         orbitSign: -1,
       },
     ],
@@ -441,42 +480,42 @@ const CHAPTER1_WAVES: readonly WaveConfig[] = [
   {
     waveIndex: 3,
     objectiveJa:
-      'WAVE 3/3：さいしゅう ぼうえいせん！こうはんいパルスで いっそうしよう！',
+      'WAVE 3/3：さいしゅう ぼうえいせん！反転で エネルギーを ためて ZERO NOVA で いっそう！',
     spawns: [
       {
         kind: 'sentinel_02',
-        x: -6.0,
-        z: -8.2,
-        initialDelaySec: 1.8,
+        x: -5.8,
+        z: -8.0,
+        initialDelaySec: 0.65,
         canTelegraph: true,
-        telegraphIntervalSec: 2.9,
+        telegraphIntervalSec: 1.40,
         orbitSign: 1,
       },
       {
         kind: 'sentinel_02',
-        x: 6.0,
-        z: -8.2,
-        initialDelaySec: 3.3,
+        x: 5.8,
+        z: -8.0,
+        initialDelaySec: 1.55,
         canTelegraph: true,
-        telegraphIntervalSec: 3.0,
+        telegraphIntervalSec: 1.55,
         orbitSign: -1,
       },
       {
         kind: 'sec_drone_01',
-        x: -10.8,
+        x: -10.4,
         z: 1.4,
-        initialDelaySec: 1.5,
+        initialDelaySec: 0.95,
         canTelegraph: true,
-        telegraphIntervalSec: 2.6,
+        telegraphIntervalSec: 1.75,
         orbitSign: -1,
       },
       {
         kind: 'sec_drone_01',
-        x: 10.8,
+        x: 10.4,
         z: 1.4,
-        initialDelaySec: 2.8,
+        initialDelaySec: 1.75,
         canTelegraph: true,
-        telegraphIntervalSec: 2.8,
+        telegraphIntervalSec: 1.90,
         orbitSign: 1,
       },
     ],
@@ -1963,12 +2002,12 @@ export function createVrEnemySystem(
     modelWrapper.name = `VrEnemyModel_${id}`;
     rootGroup.add(modelWrapper);
 
-    // 接地丸影 AO デカール（全個体共通・浮遊感＆接地感：SENTINEL-02 は全高 2.0m 幅広スタンスへ拡張）
+    // 接地丸影 AO デカール（全個体共通・浮遊感＆接地感：SENTINEL-02 は全高 2.7m 重装スタンスへ拡張）
     const baseShadowScale =
       spec.kind === 'hologram_target'
         ? 0.92
         : spec.kind === 'sentinel_02'
-          ? 1.12
+          ? 1.52
           : 0.78;
     const shadowMesh = new THREE.Mesh(geos.groundAoGeo, sharedGroundAoMat);
     shadowMesh.position.y = 0.015;
@@ -2016,19 +2055,19 @@ export function createVrEnemySystem(
         : spec.kind === 'sec_drone_01'
           ? DRONE_HP
           : SENTINEL_HP;
-    // SENTINEL-02 は全高 2.0m ボディに合わせ照準・頭上HPリング・ヒット球中心を 1.32m / 半径 0.88m へ引き上げ
+    // SENTINEL-02 は全高 2.7m ボディに合わせ照準・頭上HPリング・ヒット球中心を 1.75m / 半径 1.15m へ引き上げ
     const aimHeightOffsetM =
       spec.kind === 'hologram_target'
         ? 1.28
         : spec.kind === 'sec_drone_01'
           ? DRONE_HOVER_Y
-          : 1.32;
+          : 1.75;
     const hitRadiusM =
       spec.kind === 'hologram_target'
         ? 0.72
         : spec.kind === 'sec_drone_01'
           ? 0.72
-          : 0.88;
+          : 1.15;
 
     const initialYaw = Math.atan2(
       VR_STAGE_CONFIG.spawnPose.x - spec.x,
@@ -2038,7 +2077,7 @@ export function createVrEnemySystem(
     modelWrapper.scale.set(0.05, 0.05, 0.05);
 
     const isArmored = spec.kind === 'sentinel_02';
-    const spawnDuration = spec.kind === 'sentinel_02' ? 0.45 : 0.36;
+    const spawnDuration = spec.kind === 'sentinel_02' ? 0.42 : 0.34;
 
     const snapshot: MutableEnemySnapshot = {
       id,
@@ -2057,6 +2096,7 @@ export function createVrEnemySystem(
       alive: true,
     };
 
+    const initialWalkPhase = enemySeq * 0.9;
     const runtime: EnemyRuntime = {
       id,
       kind: spec.kind,
@@ -2089,7 +2129,7 @@ export function createVrEnemySystem(
       telegraphIntervalSec: spec.telegraphIntervalSec,
       orbitSign: spec.orbitSign,
       animPhase: enemySeq * 1.37,
-      walkCyclePhase: enemySeq * 0.9,
+      walkCyclePhase: initialWalkPhase,
       hitFlashTimer: 0,
       hitShakeTimer: 0,
       defeatAnimTimer: 0,
@@ -2100,6 +2140,13 @@ export function createVrEnemySystem(
       chargeDirZ: Math.cos(initialYaw),
       currentAttackId: null,
       baseShadowScale,
+      sentinelAttackMode: 'plasma_burst',
+      sentinelLastAttackMode: 'shockwave_ring',
+      burstRemaining: 0,
+      burstCooldownSec: 0,
+      burstShotIndex: 0,
+      lastFootstepIndex: Math.floor(initialWalkPhase / Math.PI),
+      orbitFlipTimerSec: 2.6 + (enemySeq % 3) * 0.7,
     };
 
     enemies.push(runtime);
@@ -2290,11 +2337,138 @@ export function createVrEnemySystem(
   // 予告波（Telegraph Wave）発火ヘルパー
   // =========================================================================
 
+  function beginSentinelPlasmaCharge(
+    enemy: EnemyRuntime,
+    missionTimeSec: number,
+    playerX: number,
+    playerZ: number,
+  ): void {
+    enemy.sentinelAttackMode = 'plasma_burst';
+    enemy.sentinelLastAttackMode = 'plasma_burst';
+    enemy.state = 'telegraph_charge';
+    enemy.stateTimer = 0;
+    enemy.stateDuration = SENTINEL_PLASMA_CHARGE_SEC;
+    enemy.chargeSpawnMissionTimeSec = missionTimeSec;
+    enemy.chargeImpactMissionTimeSec = missionTimeSec + SENTINEL_PLASMA_CHARGE_SEC;
+    enemy.burstRemaining = SENTINEL_PLASMA_BURST_COUNT;
+    enemy.burstCooldownSec = 0;
+    enemy.burstShotIndex = 0;
+
+    const dx = playerX - enemy.x;
+    const dz = playerZ - enemy.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 0.001) {
+      enemy.yaw = Math.atan2(dx, dz);
+      enemy.chargeDirX = dx / dist;
+      enemy.chargeDirZ = dz / dist;
+    }
+
+    syncEnemySnapshotInPlace(enemy);
+    callbacks?.onEnemyChargeStart?.(cloneSnapshot(enemy), false);
+  }
+
+  function emitSentinelPlasmaShot(
+    enemy: EnemyRuntime,
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+    playerVx: number,
+    playerVz: number,
+  ): void {
+    const shotIdx = enemy.burstShotIndex;
+    enemy.burstShotIndex += 1;
+
+    // 1発目は直撃コース寄り、2・3発目は移動ベクトル先読みを増やして単調な横歩きだけでは当たりやすくする
+    const leadSec = shotIdx === 0 ? 0.16 : shotIdx === 1 ? 0.30 : 0.42;
+    const predX = playerX + playerVx * leadSec;
+    const predY = playerY + 1.05;
+    const predZ = playerZ + playerVz * leadSec;
+
+    const sinY = Math.sin(enemy.yaw);
+    const cosY = Math.cos(enemy.yaw);
+    const rightX = -cosY;
+    const rightZ = sinY;
+    const side = shotIdx % 2 === 0 ? 0.68 : -0.68;
+    const muzzleX = enemy.x + sinY * 0.85 + rightX * side;
+    const muzzleY = enemy.y + SENTINEL_PLASMA_MUZZLE_Y;
+    const muzzleZ = enemy.z + cosY * 0.85 + rightZ * side;
+
+    let dx = predX - muzzleX;
+    let dy = predY - muzzleY;
+    let dz = predZ - muzzleZ;
+    const len = Math.hypot(dx, dy, dz);
+    if (len > 1e-4) {
+      dx /= len;
+      dy /= len;
+      dz /= len;
+    } else {
+      dx = sinY;
+      dy = -0.08;
+      dz = cosY;
+    }
+    enemy.yaw = Math.atan2(dx, dz);
+
+    attackSeq += 1;
+    const attackId = `zf_plasma_${activeRunId}_${attackSeq}_${enemy.id}`;
+    callbacks?.onEmitEnemyProjectile?.({
+      attackId,
+      sourceEnemyId: enemy.id,
+      sourceKind: enemy.kind,
+      x: muzzleX,
+      y: muzzleY,
+      z: muzzleZ,
+      dirX: dx,
+      dirY: dy,
+      dirZ: dz,
+      speedMps: SENTINEL_PLASMA_SPEED_MPS,
+      damage: SENTINEL_PLASMA_DAMAGE,
+      hitRadiusM: 0.52,
+      scale: 1.15,
+      heavy: true,
+    });
+  }
+
+  function emitDroneVisualBolt(
+    enemy: EnemyRuntime,
+    playerY: number,
+  ): void {
+    const dirX = enemy.chargeDirX;
+    const dirZ = enemy.chargeDirZ;
+    const muzzleX = enemy.x + dirX * 0.55;
+    const muzzleY = enemy.y + DRONE_HOVER_Y;
+    const muzzleZ = enemy.z + dirZ * 0.55;
+    const targetY = playerY + 1.02;
+    const approxDist = 8.0;
+    const rawDy = (targetY - muzzleY) / approxDist;
+    const norm = Math.hypot(dirX, rawDy, dirZ) || 1;
+
+    attackSeq += 1;
+    callbacks?.onEmitEnemyProjectile?.({
+      attackId: enemy.currentAttackId ?? `zf_drone_bolt_${activeRunId}_${attackSeq}`,
+      sourceEnemyId: enemy.id,
+      sourceKind: enemy.kind,
+      x: muzzleX,
+      y: muzzleY,
+      z: muzzleZ,
+      dirX: dirX / norm,
+      dirY: rawDy / norm,
+      dirZ: dirZ / norm,
+      speedMps: DRONE_BOLT_SPEED_MPS,
+      // ライン予告波がダメージ＆反転を担うため、視覚エネルギー弾は二重ダメージ防止で damage = 0
+      damage: 0,
+      hitRadiusM: 0.35,
+      scale: 0.85,
+      heavy: false,
+    });
+  }
+
   function beginTelegraphCharge(
     enemy: EnemyRuntime,
     missionTimeSec: number,
     playerX: number,
     playerZ: number,
+    playerVx = 0,
+    playerVz = 0,
   ): void {
     enemy.state = 'telegraph_charge';
     enemy.stateTimer = 0;
@@ -2320,8 +2494,11 @@ export function createVrEnemySystem(
       lengthM = DRONE_TELEGRAPH_LENGTH_M;
       chargeSec = DRONE_TELEGRAPH_CHARGE_SEC;
       damage = DRONE_TELEGRAPH_DAMAGE;
-      const dx = playerX - enemy.x;
-      const dz = playerZ - enemy.z;
+      // プレイヤーの移動ベクトルを軽く先読みしてレーザー照準線を引く（単調横歩きで避けにくくする）
+      const leadX = playerX + playerVx * 0.24;
+      const leadZ = playerZ + playerVz * 0.24;
+      const dx = leadX - enemy.x;
+      const dz = leadZ - enemy.z;
       const dist = Math.hypot(dx, dz);
       if (dist > 0.001) {
         dirX = dx / dist;
@@ -2334,6 +2511,8 @@ export function createVrEnemySystem(
       enemy.chargeDirX = dirX;
       enemy.chargeDirZ = dirZ;
     } else if (enemy.kind === 'sentinel_02') {
+      enemy.sentinelAttackMode = 'shockwave_ring';
+      enemy.sentinelLastAttackMode = 'shockwave_ring';
       shape = 'ring';
       strength = 'heavy';
       heavy = true;
@@ -2454,6 +2633,7 @@ export function createVrEnemySystem(
       enemy.stunRemainingSec = 0;
       enemy.defeatAnimTimer = 0;
       enemy.currentAttackId = null;
+      enemy.burstRemaining = 0;
 
       syncEnemySnapshotInPlace(enemy);
       const defeatedSnap = cloneSnapshot(enemy);
@@ -2479,6 +2659,7 @@ export function createVrEnemySystem(
       enemy.stateDuration = enemy.stunRemainingSec;
       enemy.isArmored = false;
       enemy.currentAttackId = null;
+      enemy.burstRemaining = 0;
     }
 
     syncEnemySnapshotInPlace(enemy);
@@ -2499,7 +2680,10 @@ export function createVrEnemySystem(
     dt: number,
     missionTimeSec: number,
     playerX: number,
+    playerY: number,
     playerZ: number,
+    playerVx: number,
+    playerVz: number,
   ): void {
     enemy.animPhase += dt;
     if (enemy.hitFlashTimer > 0) {
@@ -2519,7 +2703,7 @@ export function createVrEnemySystem(
     if (enemy.state === 'spawn') {
       enemy.stateTimer += dt;
       if (enemy.stateTimer >= enemy.stateDuration) {
-        const initialDelay = Math.max(0.4, enemy.initialAttackDelaySec);
+        const initialDelay = Math.max(0.35, enemy.initialAttackDelaySec);
         enemy.stateTimer = 0;
         if (enemy.kind === 'sentinel_02') {
           enemy.state = 'patrol';
@@ -2543,11 +2727,11 @@ export function createVrEnemySystem(
         enemy.stateTimer = 0;
         if (enemy.kind === 'sentinel_02') {
           enemy.state = 'patrol';
-          enemy.stateDuration = 1.9;
+          enemy.stateDuration = 1.0;
           enemy.isArmored = true;
         } else {
           enemy.state = 'hover';
-          enemy.stateDuration = enemy.canTelegraph ? 1.7 : 9999;
+          enemy.stateDuration = enemy.canTelegraph ? 1.15 : 9999;
           enemy.isArmored = false;
         }
       }
@@ -2601,33 +2785,39 @@ export function createVrEnemySystem(
     }
 
     // -----------------------------------------------------------------------
-    // 2) 小型浮遊警備ドローン SEC-DRONE-01 AI
+    // 2) 小型浮遊警備ドローン SEC-DRONE-01 AI（側面高速旋回＋レーザー照準→エネルギー弾）
     // -----------------------------------------------------------------------
     if (enemy.kind === 'sec_drone_01') {
       enemy.stateTimer += dt;
 
       if (enemy.state === 'hover') {
         enemy.isArmored = false;
-        enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 5.2);
+        enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 6.8);
 
-        // プレイヤー周囲 7〜11m を滑らかにホバリング周回
+        // 一定間隔で側面旋回方向を反転し棒立ち・単調軌道を排除
+        enemy.orbitFlipTimerSec -= dt;
+        if (enemy.orbitFlipTimerSec <= 0) {
+          enemy.orbitSign = enemy.orbitSign === 1 ? -1 : 1;
+          enemy.orbitFlipTimerSec = 2.4 + (enemy.animPhase % 1.4);
+        }
+
         const nx = distToPlayer > 0.001 ? toPlayerX / distToPlayer : 0;
         const nz = distToPlayer > 0.001 ? toPlayerZ / distToPlayer : 1;
         const tx = -nz * enemy.orbitSign;
         const tz = nx * enemy.orbitSign;
 
         let radialSpeed = 0;
-        if (distToPlayer > 10.6) {
-          radialSpeed = 3.6;
-        } else if (distToPlayer < 7.4) {
-          radialSpeed = -3.4;
+        if (distToPlayer > 11.2) {
+          radialSpeed = 4.6;
+        } else if (distToPlayer < 6.4) {
+          radialSpeed = -4.0;
         } else {
-          radialSpeed = (distToPlayer - 9.0) * 0.65;
+          radialSpeed = (distToPlayer - 8.6) * 0.75;
         }
-        const orbitSpeed = 3.4;
+        const orbitSpeed = 4.65;
         const targetVx = nx * radialSpeed + tx * orbitSpeed;
         const targetVz = nz * radialSpeed + tz * orbitSpeed;
-        const blend = Math.min(1, dt * 4.5);
+        const blend = Math.min(1, dt * 5.8);
         enemy.vx += (targetVx - enemy.vx) * blend;
         enemy.vz += (targetVz - enemy.vz) * blend;
         enemy.x += enemy.vx * dt;
@@ -2635,15 +2825,24 @@ export function createVrEnemySystem(
         clampEnemyPositionInArena(enemy);
 
         if (enemy.stateTimer >= enemy.stateDuration) {
-          beginTelegraphCharge(enemy, missionTimeSec, playerX, playerZ);
+          beginTelegraphCharge(
+            enemy,
+            missionTimeSec,
+            playerX,
+            playerZ,
+            playerVx,
+            playerVz,
+          );
         }
       } else if (enemy.state === 'telegraph_charge') {
-        enemy.vx *= Math.max(0, 1 - dt * 8.0);
-        enemy.vz *= Math.max(0, 1 - dt * 8.0);
+        // チャージ中もわずかに側面ホバー維持で臨場感を演出
+        enemy.vx *= Math.max(0, 1 - dt * 6.5);
+        enemy.vz *= Math.max(0, 1 - dt * 6.5);
         if (
           missionTimeSec >= enemy.chargeImpactMissionTimeSec ||
           enemy.stateTimer >= enemy.stateDuration
         ) {
+          emitDroneVisualBolt(enemy, playerY);
           enemy.state = 'attack_release';
           enemy.stateTimer = 0;
           enemy.stateDuration = DRONE_ATTACK_RELEASE_SEC;
@@ -2656,7 +2855,7 @@ export function createVrEnemySystem(
           enemy.stateDuration = DRONE_RECOVERY_SEC;
         }
       } else if (enemy.state === 'recovery') {
-        enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 2.0);
+        enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 3.2);
         if (enemy.stateTimer >= enemy.stateDuration) {
           enemy.state = 'hover';
           enemy.stateTimer = 0;
@@ -2667,13 +2866,15 @@ export function createVrEnemySystem(
     }
 
     // -----------------------------------------------------------------------
-    // 3) 二足歩行巡回センチネル SENTINEL-02 AI
+    // 3) 二足歩行重装コンバットウォーカー SENTINEL-02 AI
+    //    パターン①: 偏差3連プラズマ砲撃（0.55s赤発光＆チャージ音→先読み3連射）
+    //    パターン②: 広域赤衝撃波リング（0.85s高視認リング予告→半径10m展開・ジャスト反転狙い目）
     // -----------------------------------------------------------------------
     enemy.stateTimer += dt;
 
     if (enemy.state === 'patrol') {
       enemy.isArmored = true;
-      enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 3.8);
+      enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 4.8);
 
       const nx = distToPlayer > 0.001 ? toPlayerX / distToPlayer : 0;
       const nz = distToPlayer > 0.001 ? toPlayerZ / distToPlayer : 1;
@@ -2682,20 +2883,20 @@ export function createVrEnemySystem(
 
       let moveSpeed = 0;
       let strafeSpeed = 0;
-      if (distToPlayer > 6.6) {
-        moveSpeed = 3.5;
-        strafeSpeed = 0.7;
-      } else if (distToPlayer < 4.5) {
-        moveSpeed = -1.2;
-        strafeSpeed = 2.0;
+      if (distToPlayer > 8.5) {
+        moveSpeed = 4.65;
+        strafeSpeed = 0.9;
+      } else if (distToPlayer < 4.2) {
+        moveSpeed = -0.8;
+        strafeSpeed = 2.2;
       } else {
-        moveSpeed = 0.6;
+        moveSpeed = 2.15;
         strafeSpeed = 1.65;
       }
 
       const targetVx = nx * moveSpeed + tx * strafeSpeed;
       const targetVz = nz * moveSpeed + tz * strafeSpeed;
-      const blend = Math.min(1, dt * 5.0);
+      const blend = Math.min(1, dt * 5.2);
       enemy.vx += (targetVx - enemy.vx) * blend;
       enemy.vz += (targetVz - enemy.vz) * blend;
       enemy.x += enemy.vx * dt;
@@ -2703,30 +2904,86 @@ export function createVrEnemySystem(
       clampEnemyPositionInArena(enemy);
 
       const horizSpeed = Math.hypot(enemy.vx, enemy.vz);
-      enemy.walkCyclePhase += dt * (2.6 + horizSpeed * 1.45);
+      enemy.walkCyclePhase += dt * (2.2 + horizSpeed * 1.15);
+      const stepIdx = Math.floor(enemy.walkCyclePhase / Math.PI);
+      if (stepIdx !== enemy.lastFootstepIndex && horizSpeed > 0.85) {
+        enemy.lastFootstepIndex = stepIdx;
+        syncEnemySnapshotInPlace(enemy);
+        callbacks?.onSentinelFootstep?.(cloneSnapshot(enemy), distToPlayer);
+      }
 
-      const readyToStomp =
-        (enemy.stateTimer >= enemy.stateDuration && distToPlayer <= 8.6) ||
-        enemy.stateTimer >= enemy.stateDuration + 1.8;
-      if (readyToStomp) {
-        beginTelegraphCharge(enemy, missionTimeSec, playerX, playerZ);
+      // クールダウン完了で距離にかかわらず必ず能動攻撃へ遷移（遠距離空振り・攻撃停止を根治）
+      if (enemy.stateTimer >= enemy.stateDuration) {
+        const shouldShockwave =
+          distToPlayer <= 10.6 &&
+          (enemy.sentinelLastAttackMode === 'plasma_burst' || distToPlayer <= 7.2);
+        if (shouldShockwave) {
+          beginTelegraphCharge(enemy, missionTimeSec, playerX, playerZ);
+        } else {
+          beginSentinelPlasmaCharge(enemy, missionTimeSec, playerX, playerZ);
+        }
       }
     } else if (enemy.state === 'telegraph_charge') {
       enemy.isArmored = true;
       enemy.vx *= Math.max(0, 1 - dt * 10.0);
       enemy.vz *= Math.max(0, 1 - dt * 10.0);
+      if (enemy.sentinelAttackMode === 'plasma_burst') {
+        enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 6.5);
+      }
       if (
         missionTimeSec >= enemy.chargeImpactMissionTimeSec ||
         enemy.stateTimer >= enemy.stateDuration
       ) {
         enemy.state = 'attack_release';
         enemy.stateTimer = 0;
-        enemy.stateDuration = SENTINEL_ATTACK_RELEASE_SEC;
         enemy.currentAttackId = null;
+        if (enemy.sentinelAttackMode === 'plasma_burst') {
+          enemy.stateDuration =
+            SENTINEL_PLASMA_BURST_INTERVAL_SEC * SENTINEL_PLASMA_BURST_COUNT + 0.14;
+          // 1発目を即座に発射
+          emitSentinelPlasmaShot(
+            enemy,
+            playerX,
+            playerY,
+            playerZ,
+            playerVx,
+            playerVz,
+          );
+          enemy.burstRemaining = Math.max(0, enemy.burstRemaining - 1);
+          enemy.burstCooldownSec = SENTINEL_PLASMA_BURST_INTERVAL_SEC;
+        } else {
+          enemy.stateDuration = SENTINEL_ATTACK_RELEASE_SEC;
+          // 衝撃波踏み下ろし時の重低音ステップ＆カメラ揺れも連動
+          syncEnemySnapshotInPlace(enemy);
+          callbacks?.onSentinelFootstep?.(cloneSnapshot(enemy), Math.min(distToPlayer, 4.0));
+        }
       }
     } else if (enemy.state === 'attack_release') {
       enemy.isArmored = true;
-      if (enemy.stateTimer >= enemy.stateDuration) {
+      if (enemy.sentinelAttackMode === 'plasma_burst') {
+        enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 7.2);
+        if (enemy.burstRemaining > 0) {
+          enemy.burstCooldownSec -= dt;
+          if (enemy.burstCooldownSec <= 0) {
+            emitSentinelPlasmaShot(
+              enemy,
+              playerX,
+              playerY,
+              playerZ,
+              playerVx,
+              playerVz,
+            );
+            enemy.burstRemaining -= 1;
+            enemy.burstCooldownSec = SENTINEL_PLASMA_BURST_INTERVAL_SEC;
+          }
+        }
+        if (enemy.burstRemaining <= 0 && enemy.stateTimer >= enemy.stateDuration) {
+          enemy.state = 'recovery';
+          enemy.stateTimer = 0;
+          enemy.stateDuration = SENTINEL_PLASMA_RECOVERY_SEC;
+          enemy.isArmored = false;
+        }
+      } else if (enemy.stateTimer >= enemy.stateDuration) {
         enemy.state = 'recovery';
         enemy.stateTimer = 0;
         enemy.stateDuration = SENTINEL_RECOVERY_SEC;
@@ -2734,7 +2991,7 @@ export function createVrEnemySystem(
       }
     } else if (enemy.state === 'recovery') {
       enemy.isArmored = false;
-      enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 1.4);
+      enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 2.2);
       if (enemy.stateTimer >= enemy.stateDuration) {
         enemy.state = 'patrol';
         enemy.stateTimer = 0;
@@ -2819,14 +3076,17 @@ export function createVrEnemySystem(
     enemy.rootGroup.position.set(enemy.x + shakeX, enemy.y, enemy.z + shakeZ);
     enemy.rootGroup.rotation.y = enemy.yaw;
 
-    // スポーンポップインスケール
+    // スポーンポップインスケール（プロシージャル SENTINEL フォールバックは 1.66x で 2.7m 全高へ整合）
     let spawnScale = 1.0;
     if (enemy.state === 'spawn') {
       const p = clamp01(enemy.stateTimer / Math.max(0.01, enemy.stateDuration));
       // わずかにオーバーシュートする洗練されたホロ出現
       spawnScale = 0.08 + 0.92 * (1 - (1 - p) * (1 - p) * (1 - p));
     }
-    enemy.modelWrapper.scale.set(spawnScale, spawnScale, spawnScale);
+    const baseHeightScale =
+      enemy.kind === 'sentinel_02' && enemy.sentinelParts !== null ? 1.66 : 1.0;
+    const finalModelScale = spawnScale * baseHeightScale;
+    enemy.modelWrapper.scale.set(finalModelScale, finalModelScale, finalModelScale);
     enemy.modelWrapper.rotation.set(0, 0, 0);
 
     const chargeProgress01 =
@@ -3215,35 +3475,35 @@ export function createVrEnemySystem(
       enemy.modelWrapper.rotation.set(pitchX, 0, rollZ);
       glbShadowMult = 1 - bob * 0.6;
     } else if (enemy.kind === 'sentinel_02') {
-      // 全高 2.0m（min.y = 0）コンバットウォーカー：足が床へめり込まない接地保護リフト付きモーション
+      // 全高 2.7m（min.y = 0）コンバットウォーカー：足が床へめり込まない接地保護リフト付きモーション
       let strideLift = 0;
       let pitchX = 0;
       let rollZ = 0;
 
       if (enemy.state === 'patrol' || enemy.state === 'spawn') {
         const speed = Math.hypot(enemy.vx, enemy.vz);
-        const strideAmp = Math.min(1, speed / 3.0);
+        const strideAmp = Math.min(1, speed / 3.2);
         const sinW = Math.sin(enemy.walkCyclePhase);
-        strideLift = Math.abs(sinW) * 0.055 * strideAmp;
-        rollZ = sinW * 0.042 * strideAmp;
-        pitchX = 0.045 * strideAmp;
+        strideLift = Math.abs(sinW) * 0.075 * strideAmp;
+        rollZ = sinW * 0.044 * strideAmp;
+        pitchX = 0.05 * strideAmp;
       } else if (enemy.state === 'telegraph_charge') {
         const lift = 1 - (1 - chargeProgress01) * (1 - chargeProgress01);
-        pitchX = -0.065 * lift;
+        pitchX = enemy.sentinelAttackMode === 'plasma_burst' ? -0.04 * lift : -0.075 * lift;
         rollZ = Math.sin(t * 38) * 0.025 * chargeProgress01;
       } else if (enemy.state === 'attack_release') {
         const rp = clamp01(enemy.stateTimer / Math.max(0.01, enemy.stateDuration));
         const slam = rp < 0.35 ? rp / 0.35 : 1 - (rp - 0.35) / 0.65;
-        pitchX = 0.095 * slam;
+        pitchX = enemy.sentinelAttackMode === 'plasma_burst' ? -0.055 * slam : 0.105 * slam;
       } else if (enemy.state === 'recovery') {
-        pitchX = 0.075 + Math.sin(t * 5.0) * 0.015;
+        pitchX = 0.08 + Math.sin(t * 5.0) * 0.015;
       } else if (enemy.state === 'stunned') {
-        pitchX = 0.05 + Math.sin(t * 36) * 0.03;
+        pitchX = 0.055 + Math.sin(t * 36) * 0.03;
         rollZ = Math.cos(t * 42) * 0.055;
       }
 
-      // 2.0m モデルの足元半幅 (0.79m) / 半奥行 (0.42m) に応じて傾斜分の床めり込みを自動補正
-      const tiltGroundGuard = Math.abs(rollZ) * 0.79 + Math.abs(pitchX) * 0.42;
+      // 2.7m モデルの足元半幅 (1.08m) / 半奥行 (0.58m) に応じて傾斜分の床めり込みを自動補正
+      const tiltGroundGuard = Math.abs(rollZ) * 1.08 + Math.abs(pitchX) * 0.58;
       enemy.modelWrapper.position.set(0, Math.max(0, strideLift + tiltGroundGuard), 0);
       enemy.modelWrapper.rotation.set(pitchX, 0, rollZ);
     } else {
@@ -3517,8 +3777,10 @@ export function createVrEnemySystem(
     dt: number,
     missionTimeSec: number,
     playerX: number,
-    _playerY: number,
+    playerY: number,
     playerZ: number,
+    playerVx = 0,
+    playerVz = 0,
   ): void {
     lastKnownMissionTimeSec = missionTimeSec;
 
@@ -3545,6 +3807,9 @@ export function createVrEnemySystem(
     const safeDt = Math.min(Math.max(dt, 0), VR_COMBAT_CONSTANTS.MAX_DT_SEC);
     if (safeDt <= 0) return;
 
+    const safePvx = Number.isFinite(playerVx) ? playerVx : 0;
+    const safePvz = Number.isFinite(playerVz) ? playerVz : 0;
+
     for (let i = 0; i < enemies.length; i += 1) {
       const e = enemies[i];
       if (
@@ -3555,7 +3820,16 @@ export function createVrEnemySystem(
         return;
       }
       tryPromoteEnemyToGlb(e);
-      updateEnemyAi(e, safeDt, lastKnownMissionTimeSec, playerX, playerZ);
+      updateEnemyAi(
+        e,
+        safeDt,
+        lastKnownMissionTimeSec,
+        playerX,
+        playerY,
+        playerZ,
+        safePvx,
+        safePvz,
+      );
       updateEnemyVisual(e, lastKnownMissionTimeSec);
       syncEnemySnapshotInPlace(e);
     }

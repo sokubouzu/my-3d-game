@@ -1245,6 +1245,167 @@ export class VrCombatLogicEngine {
     return events;
   }
 
+  /**
+   * 敵プラズマ弾の直撃判定を正規ダメージ・無敵・敗北パイプラインへ適用する（既存テスト互換）。
+   */
+  applyProjectileHit(params: {
+    eventRunId: number;
+    attackId: string;
+    sourceEnemyId: string;
+    sourceKind: VrEnemyKind;
+    damage: number;
+  }): {
+    hit: boolean;
+    defeatedPlayer: boolean;
+    shieldAfter: number;
+    lowShieldNow: boolean;
+    summary: VrCombatResultSummary | null;
+  } {
+    if (
+      this.paused ||
+      this.phase !== 'stage' ||
+      this.outcome !== 'playing' ||
+      params.eventRunId !== this.runId ||
+      this.runId <= 0
+    ) {
+      return {
+        hit: false,
+        defeatedPlayer: false,
+        shieldAfter: this.shield,
+        lowShieldNow: false,
+        summary: null,
+      };
+    }
+
+    if (this.absorbedAttackIds.has(params.attackId)) {
+      return {
+        hit: false,
+        defeatedPlayer: false,
+        shieldAfter: this.shield,
+        lowShieldNow: false,
+        summary: null,
+      };
+    }
+
+    const invulnerableNow =
+      this.dodgeStartMissionTimeSec !== null &&
+      this.missionTimeSec >= this.dodgeStartMissionTimeSec - FLOAT_EPS &&
+      this.missionTimeSec - this.dodgeStartMissionTimeSec <=
+        this.config.dodgeInvulnSec + FLOAT_EPS;
+    if (invulnerableNow) {
+      return {
+        hit: false,
+        defeatedPlayer: false,
+        shieldAfter: this.shield,
+        lowShieldNow: false,
+        summary: null,
+      };
+    }
+
+    const damage = Math.max(
+      0,
+      Math.round(sanitizeNonNegativeNumber(params.damage, 0)),
+    );
+    this.shield = Math.max(0, this.shield - damage);
+    this.damageTaken += damage;
+    this.lastHitReason =
+      params.sourceKind === 'sentinel_02'
+        ? 'sentinel_shockwave'
+        : params.sourceKind === 'sec_drone_01'
+          ? 'drone_line_pulse'
+          : 'practice_wave';
+
+    const defeatedPlayer = this.shield <= 0;
+    const lowShieldNow =
+      !defeatedPlayer &&
+      this.shield <= VR_COMBAT_CONSTANTS.PLAYER_LOW_SHIELD_THRESHOLD;
+
+    let summary: VrCombatResultSummary | null = null;
+    if (defeatedPlayer) {
+      this.outcome = 'defeat';
+      this.paused = false;
+      this.waves.length = 0;
+      summary = this.buildResultSummary('defeat');
+    }
+
+    return {
+      hit: true,
+      defeatedPlayer,
+      shieldAfter: this.shield,
+      lowShieldNow,
+      summary,
+    };
+  }
+
+  /**
+   * 飛来する敵プラズマ弾に対する直前ジャスト回避『反転』を正規コンボ＆エネルギー規則で評価する。
+   */
+  triggerProjectileReversal(params: {
+    eventRunId: number;
+    attackId: string;
+    heavy?: boolean;
+  }): {
+    triggered: boolean;
+    energyGain: number;
+    comboMultiplierAfter: number;
+    novaBecameReady: boolean;
+  } {
+    if (
+      this.paused ||
+      this.phase !== 'stage' ||
+      this.outcome !== 'playing' ||
+      params.eventRunId !== this.runId ||
+      this.runId <= 0 ||
+      this.absorbedAttackIds.has(params.attackId)
+    ) {
+      return {
+        triggered: false,
+        energyGain: 0,
+        comboMultiplierAfter: this.comboMultiplier,
+        novaBecameReady: false,
+      };
+    }
+
+    this.absorbedAttackIds.add(params.attackId);
+
+    if (
+      this.lastReversalMissionTimeSec !== null &&
+      this.missionTimeSec - this.lastReversalMissionTimeSec <=
+        this.config.reversalComboWindowSec + FLOAT_EPS
+    ) {
+      this.comboMultiplier = Math.min(
+        VR_COMBAT_CONSTANTS.REVERSAL_COMBO_MAX,
+        roundTenth(
+          this.comboMultiplier + VR_COMBAT_CONSTANTS.REVERSAL_COMBO_STEP,
+        ),
+      );
+    } else {
+      this.comboMultiplier = VR_COMBAT_CONSTANTS.REVERSAL_COMBO_MIN;
+    }
+    this.lastReversalMissionTimeSec = this.missionTimeSec;
+    if (this.comboMultiplier > this.maxComboMultiplier) {
+      this.maxComboMultiplier = this.comboMultiplier;
+    }
+    this.reversalCount += 1;
+
+    const rawGain = params.heavy
+      ? VR_COMBAT_CONSTANTS.REVERSAL_ENERGY_HEAVY
+      : VR_COMBAT_CONSTANTS.REVERSAL_ENERGY_NORMAL;
+    const prevEnergy = this.energy;
+    this.energy = Math.min(this.config.maxEnergy, prevEnergy + rawGain);
+    const energyGain = this.energy - prevEnergy;
+    const novaBecameReady =
+      prevEnergy < VR_COMBAT_CONSTANTS.ZERO_NOVA_ENERGY_COST &&
+      this.energy >= VR_COMBAT_CONSTANTS.ZERO_NOVA_ENERGY_COST;
+
+    return {
+      triggered: true,
+      energyGain,
+      comboMultiplierAfter: this.comboMultiplier,
+      novaBecameReady,
+    };
+  }
+
   completeVictory(eventRunId?: number): VrCombatResultSummary | null {
     if (
       this.phase !== 'stage' ||
