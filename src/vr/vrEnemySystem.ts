@@ -1057,6 +1057,8 @@ interface SharedEnemyGeometries {
   readonly droneHingeGeo: THREE.BufferGeometry;
   readonly droneThrusterNozzleGeo: THREE.BufferGeometry;
   readonly droneThrusterGlowGeo: THREE.BufferGeometry;
+  readonly droneJetOuterGeo: THREE.BufferGeometry;
+  readonly droneJetCoreGeo: THREE.BufferGeometry;
 
   // SENTINEL-02
   readonly sentPelvisHubGeo: THREE.BufferGeometry;
