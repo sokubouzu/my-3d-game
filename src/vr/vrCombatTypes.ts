@@ -405,7 +405,8 @@ export type VrCombatSeKind =
   | 'result_fanfare'
   | 'vr_ui_click'
   | 'sentinel_footstep'
-  | 'enemy_plasma_fire';
+  | 'enemy_plasma_fire'
+  | 'enemy_projectile_impact';
 
 export interface VrCombatSePayload {
   readonly kind: VrCombatSeKind;

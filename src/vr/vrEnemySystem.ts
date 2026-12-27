@@ -58,6 +58,8 @@ export interface VrEnemySystemCallbacks {
   readonly onSentinelFootstep?: (
     enemy: VrEnemySnapshot,
     distToPlayerM: number,
+    footX?: number,
+    footZ?: number,
   ) => void;
   readonly onEnemyDefeated?: (enemy: VrEnemySnapshot) => void;
 }
@@ -231,6 +233,34 @@ interface SentinelRigParts {
   readonly coreMat: THREE.MeshStandardMaterial;
 }
 
+type SentinelAnimClipKey =
+  | 'idle'
+  | 'walk'
+  | 'attack_shoot'
+  | 'attack_shockwave'
+  | 'hit';
+
+interface SentinelAnimRig {
+  readonly mixer: THREE.AnimationMixer;
+  readonly animRoot: THREE.Object3D;
+  readonly actions: Partial<Record<SentinelAnimClipKey, THREE.AnimationAction>>;
+  readonly walkDurationSec: number;
+  currentKey: SentinelAnimClipKey | null;
+  prevWalkPhase01: number;
+  hitReactRemainingSec: number;
+  hitReactCooldownSec: number;
+}
+
+interface DroneThrusterRig {
+  readonly group: THREE.Group;
+  readonly rearOuterMesh: THREE.Mesh;
+  readonly rearCoreMesh: THREE.Mesh;
+  readonly hoverOuterMesh: THREE.Mesh;
+  readonly hoverCoreMesh: THREE.Mesh;
+  readonly outerMat: THREE.MeshBasicMaterial;
+  readonly coreMat: THREE.MeshBasicMaterial;
+}
+
 interface EnemyRuntime {
   readonly id: string;
   readonly kind: VrEnemyKind;
@@ -242,13 +272,21 @@ interface EnemyRuntime {
   droneParts: DroneRigParts | null;
   sentinelParts: SentinelRigParts | null;
   glbInstance: VrClonedModelInstance | null;
+  sentinelAnim: SentinelAnimRig | null;
+  droneThruster: DroneThrusterRig | null;
   readonly snapshot: MutableEnemySnapshot;
   x: number;
   y: number;
   z: number;
   vx: number;
   vz: number;
+  prevVx: number;
+  prevVz: number;
   yaw: number;
+  prevYaw: number;
+  flightPitchX: number;
+  flightRollZ: number;
+  thrusterBoost01: number;
   hp: number;
   maxHp: number;
   aimHeightOffsetM: number;
@@ -1196,6 +1234,15 @@ function createSharedEnemyGeometries(): SharedEnemyGeometries {
   const droneThrusterGlowGeo = track(new THREE.CircleGeometry(0.105, 16));
   droneThrusterGlowGeo.rotateX(Math.PI * 0.5);
 
+  // ドローン背面・下部スラスター噴射コーン（底面 y=0 → 先端 y=-height、軽量10分割共有ジオメトリ）
+  const droneJetOuterGeo = track(new THREE.ConeGeometry(0.118, 0.58, 10, 1, true));
+  droneJetOuterGeo.rotateX(Math.PI);
+  droneJetOuterGeo.translate(0, -0.29, 0);
+
+  const droneJetCoreGeo = track(new THREE.ConeGeometry(0.058, 0.36, 8, 1, true));
+  droneJetCoreGeo.rotateX(Math.PI);
+  droneJetCoreGeo.translate(0, -0.18, 0);
+
   // --- SENTINEL-02（全高 ~1.62m・二足歩行巡回センチネル） ---
   const sentPelvisHubGeo = track(new THREE.CylinderGeometry(0.20, 0.16, 0.16, 8));
   const sentSkirtPlateGeo = track(new THREE.BoxGeometry(0.16, 0.14, 0.055));
@@ -1348,6 +1395,8 @@ function createSharedEnemyGeometries(): SharedEnemyGeometries {
     droneHingeGeo,
     droneThrusterNozzleGeo,
     droneThrusterGlowGeo,
+    droneJetOuterGeo,
+    droneJetCoreGeo,
     sentPelvisHubGeo,
     sentSkirtPlateGeo,
     sentChestCarapaceGeo,
@@ -2022,6 +2071,9 @@ export function createVrEnemySystem(
     let sentinelParts: SentinelRigParts | null = null;
     let glbInstance: VrClonedModelInstance | null = null;
 
+    let sentinelAnim: SentinelAnimRig | null = null;
+    let droneThruster: DroneThrusterRig | null = null;
+
     // 外部テスト用 GLB フックを最優先し、未指定時は PHASE 7-ZF2-ASSETS の実 GLB を適用（未読込時はプロシージャルでフォールバック）
     const overrideObj = glbOverrideFactory ? glbOverrideFactory(spec.kind) : null;
     if (overrideObj) {
@@ -2033,6 +2085,7 @@ export function createVrEnemySystem(
       glbInstance = createVrAssetModelSync('sec_drone_01');
       if (glbInstance) {
         modelWrapper.add(glbInstance.root);
+        droneThruster = attachDroneThrusterRig(modelWrapper, ownedMaterials);
       } else {
         droneParts = buildSecDroneVisual(modelWrapper, ownedMaterials);
         void preloadVrChapter1EnemyModels();
@@ -2041,6 +2094,7 @@ export function createVrEnemySystem(
       glbInstance = createVrAssetModelSync('sentinel_02');
       if (glbInstance) {
         modelWrapper.add(glbInstance.root);
+        sentinelAnim = createSentinelAnimRig(glbInstance);
       } else {
         sentinelParts = buildSentinelVisual(modelWrapper, ownedMaterials);
         void preloadVrChapter1EnemyModels();
@@ -2108,13 +2162,21 @@ export function createVrEnemySystem(
       droneParts,
       sentinelParts,
       glbInstance,
+      sentinelAnim,
+      droneThruster,
       snapshot,
       x: spec.x,
       y: VR_STAGE_CONFIG.floorY,
       z: spec.z,
       vx: 0,
       vz: 0,
+      prevVx: 0,
+      prevVz: 0,
       yaw: initialYaw,
+      prevYaw: initialYaw,
+      flightPitchX: 0,
+      flightRollZ: 0,
+      thrusterBoost01: 0,
       hp: maxHp,
       maxHp,
       aimHeightOffsetM,
@@ -2151,6 +2213,211 @@ export function createVrEnemySystem(
 
     enemies.push(runtime);
     return runtime;
+  }
+
+  // =========================================================================
+  // SENTINEL-02 AnimationMixer ＆ SEC-DRONE-01 スラスター噴射ビルダー
+  // =========================================================================
+
+  function findClipByCanonicalName(
+    clips: readonly THREE.AnimationClip[],
+    targetName: string,
+  ): THREE.AnimationClip | null {
+    const exact = clips.find((c) => c.name === targetName);
+    if (exact) return exact;
+    const lower = targetName.toLowerCase();
+    return clips.find((c) => c.name.trim().toLowerCase() === lower) ?? null;
+  }
+
+  function createSentinelAnimRig(
+    glb: VrClonedModelInstance,
+  ): SentinelAnimRig | null {
+    if (!glb.animations || glb.animations.length === 0) {
+      return null;
+    }
+
+    const mixer = new THREE.AnimationMixer(glb.animationRoot);
+    const actions: Partial<Record<SentinelAnimClipKey, THREE.AnimationAction>> = {};
+
+    const clipDefs: ReadonlyArray<readonly [SentinelAnimClipKey, string]> = [
+      ['idle', 'Idle'],
+      ['walk', 'Walk'],
+      ['attack_shoot', 'Attack_Shoot'],
+      ['attack_shockwave', 'Attack_Shockwave'],
+      ['hit', 'Hit'],
+    ];
+
+    let foundCount = 0;
+    let walkDurationSec = 1.2;
+    for (let i = 0; i < clipDefs.length; i += 1) {
+      const [key, name] = clipDefs[i];
+      const clip = findClipByCanonicalName(glb.animations, name);
+      if (!clip) continue;
+      const action = mixer.clipAction(clip);
+      actions[key] = action;
+      foundCount += 1;
+      if (key === 'walk' && clip.duration > 0.05) {
+        walkDurationSec = clip.duration;
+      }
+    }
+
+    if (foundCount === 0) {
+      mixer.stopAllAction();
+      mixer.uncacheRoot(glb.animationRoot);
+      return null;
+    }
+
+    const rig: SentinelAnimRig = {
+      mixer,
+      animRoot: glb.animationRoot,
+      actions,
+      walkDurationSec,
+      currentKey: null,
+      prevWalkPhase01: 0,
+      hitReactRemainingSec: 0,
+      hitReactCooldownSec: 0,
+    };
+
+    const initialKey: SentinelAnimClipKey = actions.idle
+      ? 'idle'
+      : actions.walk
+        ? 'walk'
+        : (Object.keys(actions)[0] as SentinelAnimClipKey);
+    transitionSentinelAnim(rig, initialKey, 0.01, true);
+    mixer.update(0);
+    return rig;
+  }
+
+  function disposeSentinelAnimRig(anim: SentinelAnimRig | null): void {
+    if (!anim) return;
+    anim.mixer.stopAllAction();
+    anim.mixer.uncacheRoot(anim.animRoot);
+  }
+
+  function transitionSentinelAnim(
+    anim: SentinelAnimRig,
+    nextKey: SentinelAnimClipKey,
+    fadeSec: number,
+    forceRestart = false,
+  ): void {
+    const resolvedKey: SentinelAnimClipKey = anim.actions[nextKey]
+      ? nextKey
+      : anim.actions.idle
+        ? 'idle'
+        : anim.currentKey ?? 'idle';
+    const nextAction = anim.actions[resolvedKey];
+    if (!nextAction) return;
+
+    if (!forceRestart && anim.currentKey === resolvedKey) {
+      return;
+    }
+
+    const prevAction =
+      anim.currentKey !== null ? anim.actions[anim.currentKey] : undefined;
+
+    const isOneShot =
+      resolvedKey === 'attack_shoot' ||
+      resolvedKey === 'attack_shockwave' ||
+      resolvedKey === 'hit';
+    if (isOneShot) {
+      nextAction.setLoop(THREE.LoopOnce, 1);
+      nextAction.clampWhenFinished = true;
+    } else {
+      nextAction.setLoop(THREE.LoopRepeat, Infinity);
+      nextAction.clampWhenFinished = false;
+    }
+
+    nextAction.enabled = true;
+    nextAction.setEffectiveTimeScale(1.0);
+    nextAction.setEffectiveWeight(1.0);
+    nextAction.reset();
+
+    if (prevAction && prevAction !== nextAction && fadeSec > 0.01) {
+      nextAction.play();
+      prevAction.crossFadeTo(nextAction, fadeSec, false);
+    } else {
+      if (prevAction && prevAction !== nextAction) {
+        prevAction.stop();
+      }
+      nextAction.play();
+    }
+
+    if (resolvedKey === 'walk') {
+      anim.prevWalkPhase01 = 0;
+    }
+    anim.currentKey = resolvedKey;
+  }
+
+  function attachDroneThrusterRig(
+    parent: THREE.Group,
+    ownedMaterials: THREE.Material[],
+  ): DroneThrusterRig {
+    const group = new THREE.Group();
+    group.name = 'VrDroneGlbThrusterJetGroup';
+
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0x1eeeff,
+      map: vrPbr.softGlowMap,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xe6ffff,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    ownedMaterials.push(outerMat, coreMat);
+
+    // 背面メイン推進スラスター（-Z 後方へ噴射）
+    const rearOuterMesh = new THREE.Mesh(geos.droneJetOuterGeo, outerMat);
+    rearOuterMesh.position.set(0, -0.04, -0.52);
+    rearOuterMesh.rotation.set(Math.PI * 0.5, 0, 0);
+    rearOuterMesh.castShadow = false;
+    rearOuterMesh.receiveShadow = false;
+    rearOuterMesh.renderOrder = 28;
+    group.add(rearOuterMesh);
+
+    const rearCoreMesh = new THREE.Mesh(geos.droneJetCoreGeo, coreMat);
+    rearCoreMesh.position.set(0, -0.04, -0.50);
+    rearCoreMesh.rotation.set(Math.PI * 0.5, 0, 0);
+    rearCoreMesh.castShadow = false;
+    rearCoreMesh.receiveShadow = false;
+    rearCoreMesh.renderOrder = 29;
+    group.add(rearCoreMesh);
+
+    // 下部ホバーリフトスラスター（-Y 下方へ噴射）
+    const hoverOuterMesh = new THREE.Mesh(geos.droneJetOuterGeo, outerMat);
+    hoverOuterMesh.position.set(0, -0.44, -0.04);
+    hoverOuterMesh.scale.set(0.82, 0.74, 0.82);
+    hoverOuterMesh.castShadow = false;
+    hoverOuterMesh.receiveShadow = false;
+    hoverOuterMesh.renderOrder = 28;
+    group.add(hoverOuterMesh);
+
+    const hoverCoreMesh = new THREE.Mesh(geos.droneJetCoreGeo, coreMat);
+    hoverCoreMesh.position.set(0, -0.42, -0.04);
+    hoverCoreMesh.scale.set(0.75, 0.68, 0.75);
+    hoverCoreMesh.castShadow = false;
+    hoverCoreMesh.receiveShadow = false;
+    hoverCoreMesh.renderOrder = 29;
+    group.add(hoverCoreMesh);
+
+    parent.add(group);
+    return {
+      group,
+      rearOuterMesh,
+      rearCoreMesh,
+      hoverOuterMesh,
+      hoverCoreMesh,
+      outerMat,
+      coreMat,
+    };
   }
 
   // =========================================================================
@@ -2238,12 +2505,25 @@ export function createVrEnemySystem(
     e.ownedMaterials.length = 0;
     e.droneParts = null;
     e.sentinelParts = null;
+    disposeSentinelAnimRig(e.sentinelAnim);
+    e.sentinelAnim = null;
+    e.droneThruster = null;
     e.glbInstance = glb;
     e.modelWrapper.add(glb.root);
+    if (e.kind === 'sentinel_02') {
+      e.sentinelAnim = createSentinelAnimRig(glb);
+    } else if (e.kind === 'sec_drone_01') {
+      e.droneThruster = attachDroneThrusterRig(e.modelWrapper, e.ownedMaterials);
+    }
   }
 
   function disposeSingleEnemyRuntime(e: EnemyRuntime): void {
     root.remove(e.rootGroup);
+    if (e.sentinelAnim) {
+      disposeSentinelAnimRig(e.sentinelAnim);
+      e.sentinelAnim = null;
+    }
+    e.droneThruster = null;
     if (e.glbInstance) {
       e.glbInstance.dispose();
       e.glbInstance = null;
@@ -2634,6 +2914,11 @@ export function createVrEnemySystem(
       enemy.defeatAnimTimer = 0;
       enemy.currentAttackId = null;
       enemy.burstRemaining = 0;
+      if (enemy.sentinelAnim) {
+        enemy.sentinelAnim.mixer.stopAllAction();
+        enemy.sentinelAnim.currentKey = null;
+        enemy.sentinelAnim.hitReactRemainingSec = 0;
+      }
 
       syncEnemySnapshotInPlace(enemy);
       const defeatedSnap = cloneSnapshot(enemy);
@@ -2662,6 +2947,20 @@ export function createVrEnemySystem(
       enemy.burstRemaining = 0;
     }
 
+    // リグ付き SENTINEL-02 の被弾怯み（Hit）トリガー（攻撃モーション中は上書きせず、短クールダウンで連射時の頭出しループを防止）
+    if (enemy.sentinelAnim && enemy.sentinelAnim.actions.hit) {
+      const canFlinch =
+        stunSec > 0 ||
+        (enemy.sentinelAnim.hitReactCooldownSec <= 0 &&
+          enemy.state !== 'telegraph_charge' &&
+          enemy.state !== 'attack_release');
+      if (canFlinch) {
+        enemy.sentinelAnim.hitReactRemainingSec = 0.34;
+        enemy.sentinelAnim.hitReactCooldownSec = 0.68;
+        transitionSentinelAnim(enemy.sentinelAnim, 'hit', 0.14, true);
+      }
+    }
+
     syncEnemySnapshotInPlace(enemy);
     return {
       hit: true,
@@ -2669,6 +2968,110 @@ export function createVrEnemySystem(
       armored: wasArmored,
       enemy: cloneSnapshot(enemy),
     };
+  }
+
+  // =========================================================================
+  // リグ付き SENTINEL-02 AnimationMixer 更新＆足音位相同期（0.0=左足 / 0.5=右足）
+  // =========================================================================
+
+  function updateSentinelRiggedAnimation(
+    enemy: EnemyRuntime,
+    dt: number,
+    distToPlayer: number,
+  ): void {
+    const anim = enemy.sentinelAnim;
+    if (!anim) return;
+
+    if (anim.hitReactCooldownSec > 0) {
+      anim.hitReactCooldownSec = Math.max(0, anim.hitReactCooldownSec - dt);
+    }
+    if (anim.hitReactRemainingSec > 0) {
+      anim.hitReactRemainingSec = Math.max(0, anim.hitReactRemainingSec - dt);
+    }
+
+    const horizSpeed = Math.hypot(enemy.vx, enemy.vz);
+
+    // 状態機械から目標クリップを決定し 0.14〜0.22s で滑らかに crossFadeTo
+    let desiredKey: SentinelAnimClipKey = 'idle';
+    let fadeSec = 0.18;
+    let desiredTimeScale = 1.0;
+
+    if (anim.hitReactRemainingSec > 0 && anim.actions.hit) {
+      desiredKey = 'hit';
+      fadeSec = 0.14;
+      desiredTimeScale = 1.15;
+    } else if (
+      enemy.state === 'telegraph_charge' ||
+      enemy.state === 'attack_release'
+    ) {
+      if (enemy.sentinelAttackMode === 'plasma_burst') {
+        desiredKey = 'attack_shoot';
+        fadeSec = 0.14;
+        desiredTimeScale = 0.78;
+      } else {
+        desiredKey = 'attack_shockwave';
+        fadeSec = 0.15;
+        desiredTimeScale = 1.16;
+      }
+    } else if (enemy.state === 'patrol' && horizSpeed > 0.35) {
+      desiredKey = 'walk';
+      fadeSec = 0.18;
+      // 移動速度に比例して歩行再生速度を滑らかに調整（足滑りを排除）
+      desiredTimeScale = Math.max(0.72, Math.min(1.95, 0.68 + horizSpeed * 0.24));
+    } else {
+      desiredKey = 'idle';
+      fadeSec = 0.20;
+      desiredTimeScale = enemy.state === 'stunned' ? 0.55 : 1.0;
+    }
+
+    if (anim.currentKey !== desiredKey) {
+      transitionSentinelAnim(anim, desiredKey, fadeSec, false);
+    }
+
+    const activeAction =
+      anim.currentKey !== null ? anim.actions[anim.currentKey] : undefined;
+    if (activeAction) {
+      activeAction.setEffectiveTimeScale(desiredTimeScale);
+    }
+
+    anim.mixer.update(dt);
+
+    // Walk クリップの正規化位相が 0.0（左足接地）と 0.5（右足接地）を跨いだ瞬間に足音＆接地ダストを発火
+    if (anim.currentKey === 'walk' && horizSpeed > 0.35) {
+      const walkAction = anim.actions.walk;
+      if (walkAction && anim.walkDurationSec > 0.05) {
+        const dur = anim.walkDurationSec;
+        const wrappedTime = ((walkAction.time % dur) + dur) % dur;
+        const nextPhase01 = wrappedTime / dur;
+        const prevPhase01 = anim.prevWalkPhase01;
+
+        let struckFootSide = 0; // +1 = 左足 (+X), -1 = 右足 (-X)
+        if (nextPhase01 < prevPhase01) {
+          // 0.0 を跨いだ瞬間（左足接地）
+          struckFootSide = 1;
+        } else if (prevPhase01 < 0.5 && nextPhase01 >= 0.5) {
+          // 0.5 を跨いだ瞬間（右足接地）
+          struckFootSide = -1;
+        }
+
+        anim.prevWalkPhase01 = nextPhase01;
+
+        if (struckFootSide !== 0) {
+          const footOffsetX = struckFootSide * 0.69;
+          const cosY = Math.cos(enemy.yaw);
+          const sinY = Math.sin(enemy.yaw);
+          const footX = enemy.x + footOffsetX * cosY;
+          const footZ = enemy.z - footOffsetX * sinY;
+          syncEnemySnapshotInPlace(enemy);
+          callbacks?.onSentinelFootstep?.(
+            cloneSnapshot(enemy),
+            distToPlayer,
+            footX,
+            footZ,
+          );
+        }
+      }
+    }
   }
 
   // =========================================================================
@@ -2715,6 +3118,10 @@ export function createVrEnemySystem(
           enemy.isArmored = false;
         }
       }
+      if (enemy.kind === 'sentinel_02' && enemy.sentinelAnim) {
+        const dSpawn = Math.hypot(playerX - enemy.x, playerZ - enemy.z);
+        updateSentinelRiggedAnimation(enemy, dt, dSpawn);
+      }
       return;
     }
 
@@ -2734,6 +3141,10 @@ export function createVrEnemySystem(
           enemy.stateDuration = enemy.canTelegraph ? 1.15 : 9999;
           enemy.isArmored = false;
         }
+      }
+      if (enemy.kind === 'sentinel_02' && enemy.sentinelAnim) {
+        const dStun = Math.hypot(playerX - enemy.x, playerZ - enemy.z);
+        updateSentinelRiggedAnimation(enemy, dt, dStun);
       }
       return;
     }
@@ -2905,11 +3316,22 @@ export function createVrEnemySystem(
 
       const horizSpeed = Math.hypot(enemy.vx, enemy.vz);
       enemy.walkCyclePhase += dt * (2.2 + horizSpeed * 1.15);
-      const stepIdx = Math.floor(enemy.walkCyclePhase / Math.PI);
-      if (stepIdx !== enemy.lastFootstepIndex && horizSpeed > 0.85) {
-        enemy.lastFootstepIndex = stepIdx;
-        syncEnemySnapshotInPlace(enemy);
-        callbacks?.onSentinelFootstep?.(cloneSnapshot(enemy), distToPlayer);
+      // リグ未搭載フォールバック時のみ walkCyclePhase ベースで足音発火（リグ搭載時は Walk 位相 0.0/0.5 で厳密同期）
+      if (!enemy.sentinelAnim) {
+        const stepIdx = Math.floor(enemy.walkCyclePhase / Math.PI);
+        if (stepIdx !== enemy.lastFootstepIndex && horizSpeed > 0.85) {
+          enemy.lastFootstepIndex = stepIdx;
+          const footSide = stepIdx % 2 === 0 ? 1 : -1;
+          const footX = enemy.x + footSide * 0.65 * Math.cos(enemy.yaw);
+          const footZ = enemy.z - footSide * 0.65 * Math.sin(enemy.yaw);
+          syncEnemySnapshotInPlace(enemy);
+          callbacks?.onSentinelFootstep?.(
+            cloneSnapshot(enemy),
+            distToPlayer,
+            footX,
+            footZ,
+          );
+        }
       }
 
       // クールダウン完了で距離にかかわらず必ず能動攻撃へ遷移（遠距離空振り・攻撃停止を根治）
@@ -2999,58 +3421,106 @@ export function createVrEnemySystem(
         enemy.isArmored = true;
       }
     }
+
+    if (enemy.sentinelAnim) {
+      updateSentinelRiggedAnimation(enemy, dt, distToPlayer);
+    }
   }
 
   // =========================================================================
   // 3D ビジュアル＆関節アニメーション更新（毎フレーム GC ゼロ）
   // =========================================================================
 
-  function updateEnemyVisual(enemy: EnemyRuntime, missionTimeSec: number): void {
+  function updateEnemyVisual(
+    enemy: EnemyRuntime,
+    missionTimeSec: number,
+    dt: number,
+  ): void {
     const t = enemy.animPhase;
     const hp01 = enemy.maxHp > 0 ? clamp01(enemy.hp / enemy.maxHp) : 0;
     const flash01 = enemy.hitFlashTimer > 0 ? clamp01(enemy.hitFlashTimer / 0.14) : 0;
 
-    // 撃破パワーダウン非グロテスク消滅演出
+    // 撃破シーケンス：一瞬の赤熱過負荷フラッシュ（0.075s）→ 爆散消失
     if (!enemy.alive || enemy.state === 'defeated') {
       const dur = enemy.kind === 'sentinel_02' ? 0.65 : 0.55;
+      const flashPhaseSec = enemy.kind === 'hologram_target' ? 0.04 : 0.085;
+      const vanishEndSec = enemy.kind === 'sentinel_02' ? 0.28 : 0.22;
       const p = clamp01(enemy.defeatAnimTimer / dur);
-      if (p >= 1) {
+      if (p >= 1 || enemy.defeatAnimTimer >= vanishEndSec) {
         enemy.rootGroup.visible = false;
+        if (enemy.droneThruster) {
+          enemy.droneThruster.group.visible = false;
+        }
         return;
       }
-      const easeOut = 1 - (1 - p) * (1 - p);
-      const shrink = Math.max(0.01, 1 - easeOut * 0.92);
-      enemy.modelWrapper.scale.set(shrink, shrink * (1 - easeOut * 0.35), shrink);
-      enemy.modelWrapper.rotation.x = easeOut * 0.55;
-      enemy.modelWrapper.rotation.z = Math.sin(p * 18) * 0.08 * (1 - p);
+
+      const inRedFlash = enemy.defeatAnimTimer < flashPhaseSec;
+      const vanishT = inRedFlash
+        ? 0
+        : clamp01((enemy.defeatAnimTimer - flashPhaseSec) / Math.max(0.01, vanishEndSec - flashPhaseSec));
+      const baseHeightScale =
+        enemy.kind === 'sentinel_02' && enemy.sentinelParts !== null ? 1.66 : 1.0;
+
+      if (inRedFlash) {
+        const swell = (1.0 + (enemy.defeatAnimTimer / flashPhaseSec) * 0.06) * baseHeightScale;
+        enemy.modelWrapper.scale.set(swell, swell, swell);
+        enemy.modelWrapper.rotation.z = Math.sin(enemy.defeatAnimTimer * 180) * 0.045;
+      } else {
+        const easeOut = 1 - (1 - vanishT) * (1 - vanishT);
+        const shrink = Math.max(0.01, (1 - easeOut * 0.96) * baseHeightScale);
+        enemy.modelWrapper.scale.set(shrink, shrink * (1 - easeOut * 0.25), shrink);
+        enemy.modelWrapper.rotation.x = easeOut * 0.42;
+        enemy.modelWrapper.rotation.z = Math.sin(vanishT * 24) * 0.09 * (1 - vanishT);
+      }
+
+      const shadowShrink = Math.max(0.01, 1 - vanishT);
       enemy.shadowMesh.scale.set(
-        enemy.baseShadowScale * shrink,
+        enemy.baseShadowScale * shadowShrink,
         1,
-        enemy.baseShadowScale * shrink,
+        enemy.baseShadowScale * shadowShrink,
       );
 
+      if (enemy.droneThruster) {
+        enemy.droneThruster.group.visible = !inRedFlash ? false : true;
+        enemy.droneThruster.outerMat.opacity = inRedFlash ? 0.35 : 0;
+        enemy.droneThruster.coreMat.opacity = inRedFlash ? 0.45 : 0;
+      }
+
+      const hotMix = inRedFlash ? 1.0 : Math.max(0, 1 - vanishT * 1.4);
       if (enemy.holoParts) {
-        enemy.holoParts.coreMat.emissive.copy(COLOR_DARK_OFF);
-        enemy.holoParts.coreMat.emissiveIntensity = 0.2 * (1 - p);
-        enemy.holoParts.ringMat.opacity = 0.7 * (1 - p);
-        enemy.holoParts.beamMat.opacity = 0.16 * (1 - p);
+        enemy.holoParts.coreMat.emissive.copy(inRedFlash ? COLOR_WHITE_FLASH : COLOR_DARK_OFF);
+        enemy.holoParts.coreMat.emissiveIntensity = inRedFlash ? 3.4 : 0.2 * (1 - vanishT);
+        enemy.holoParts.ringMat.opacity = 0.7 * (1 - vanishT);
+        enemy.holoParts.beamMat.opacity = 0.16 * (1 - vanishT);
       } else if (enemy.droneParts) {
-        enemy.droneParts.visorMat.emissive.copy(COLOR_DARK_OFF);
-        enemy.droneParts.visorMat.emissiveIntensity = 0.25 * (1 - p);
-        enemy.droneParts.thrusterMat.opacity = 0.6 * (1 - p);
+        enemy.droneParts.visorMat.emissive.copy(inRedFlash ? COLOR_RED_HOT : COLOR_DARK_OFF);
+        enemy.droneParts.visorMat.emissiveIntensity = inRedFlash ? 3.8 : 0.25 * (1 - vanishT);
+        enemy.droneParts.armorMat.emissive.copy(COLOR_RED_HOT);
+        enemy.droneParts.armorMat.emissiveIntensity = hotMix * 2.6;
+        enemy.droneParts.thrusterMat.opacity = 0.5 * (1 - vanishT);
       } else if (enemy.sentinelParts) {
-        enemy.sentinelParts.visorMat.emissive.copy(COLOR_DARK_OFF);
-        enemy.sentinelParts.coreMat.emissive.copy(COLOR_DARK_OFF);
-        enemy.sentinelParts.visorMat.emissiveIntensity = 0.2 * (1 - p);
-        enemy.sentinelParts.coreMat.emissiveIntensity = 0.2 * (1 - p);
+        enemy.sentinelParts.visorMat.emissive.copy(inRedFlash ? COLOR_WHITE_FLASH : COLOR_RED_HOT);
+        enemy.sentinelParts.coreMat.emissive.copy(COLOR_RED_HOT);
+        enemy.sentinelParts.visorMat.emissiveIntensity = inRedFlash ? 4.0 : 1.0 * (1 - vanishT);
+        enemy.sentinelParts.coreMat.emissiveIntensity = inRedFlash ? 4.2 : 1.2 * (1 - vanishT);
+        enemy.sentinelParts.armorMat.emissive.copy(COLOR_RED_HOT);
+        enemy.sentinelParts.armorMat.emissiveIntensity = hotMix * 2.8;
       } else if (enemy.glbInstance) {
         const mats = enemy.glbInstance.materials;
         for (let m = 0; m < mats.length; m += 1) {
           const rec = mats[m];
-          SCRATCH_COLOR_A.copy(rec.baseColor).lerp(COLOR_DARK_OFF, p * 0.72);
-          rec.material.color.copy(SCRATCH_COLOR_A);
-          rec.material.emissive.copy(COLOR_DARK_OFF);
-          rec.material.emissiveIntensity = rec.baseEmissiveIntensity * 0.15 * (1 - p);
+          if (inRedFlash) {
+            const flashProg = enemy.defeatAnimTimer / flashPhaseSec;
+            SCRATCH_COLOR_A.copy(COLOR_RED_HOT).lerp(COLOR_WHITE_FLASH, flashProg * 0.55);
+            rec.material.color.copy(SCRATCH_COLOR_A);
+            rec.material.emissive.copy(SCRATCH_COLOR_A);
+            rec.material.emissiveIntensity = 3.2 + flashProg * 2.0;
+          } else {
+            SCRATCH_COLOR_A.copy(COLOR_ORANGE_ALERT).lerp(COLOR_DARK_OFF, vanishT);
+            rec.material.color.copy(SCRATCH_COLOR_A);
+            rec.material.emissive.copy(COLOR_RED_HOT);
+            rec.material.emissiveIntensity = 2.4 * (1 - vanishT);
+          }
         }
       }
       return;
@@ -3441,71 +3911,130 @@ export function createVrEnemySystem(
       return;
     }
 
-    // 実 GLB（または外部オーバーライド）時の行動演出：ホバリング・移動傾き・接地保護・赤発光テレグラフ・被弾フラッシュ
+    // 実 GLB（または外部オーバーライド）時の行動演出：ホバリング・移動傾き・スラスター噴射・リグ接地同期・赤発光テレグラフ・被弾フラッシュ
     let glbShadowMult = 1.0;
     if (enemy.kind === 'sec_drone_01') {
       const bob = Math.sin(t * 3.1) * 0.085;
+      const safeDt = Math.max(0.004, dt);
+      const sinY = Math.sin(enemy.yaw);
+      const cosY = Math.cos(enemy.yaw);
+      // ドローンローカル座標系の前進速度 (+Z) と右方向速度 (-cosY, +sinY)
+      const fwdVel = enemy.vx * sinY + enemy.vz * cosY;
+      const rightVel = -enemy.vx * cosY + enemy.vz * sinY;
+      const accelMag = Math.hypot(
+        (enemy.vx - enemy.prevVx) / safeDt,
+        (enemy.vz - enemy.prevVz) / safeDt,
+      );
+      const yawRate = wrapAngleRad(enemy.yaw - enemy.prevYaw) / safeDt;
+      const speedMag = Math.hypot(enemy.vx, enemy.vz);
+
       let recoilZ = 0;
-      let pitchX = 0;
-      let rollZ = 0;
+      let targetPitchX = 0;
+      let targetRollZ = 0;
+      let targetBoost01 = clamp01(
+        speedMag / 6.2 + Math.min(0.65, accelMag / 14.0) + Math.min(0.45, Math.abs(yawRate) / 5.5),
+      );
 
       if (enemy.state === 'hover') {
-        const rightVel =
-          enemy.vx * Math.cos(enemy.yaw) - enemy.vz * Math.sin(enemy.yaw);
-        rollZ = Math.max(-0.26, Math.min(0.26, -rightVel * 0.055));
-        pitchX = 0.06;
+        // 移動速度ベクトルに応じた進行方向への前傾ピッチ＆旋回・横移動時の滑らかなバンク角
+        targetPitchX = Math.max(-0.24, Math.min(0.32, fwdVel * 0.058 + 0.04));
+        targetRollZ = Math.max(
+          -0.40,
+          Math.min(0.40, rightVel * 0.064 + yawRate * 0.052),
+        );
       } else if (enemy.state === 'telegraph_charge') {
-        rollZ = Math.sin(t * 42) * 0.035 * chargeProgress01;
-        pitchX = -0.09 * chargeProgress01;
+        targetRollZ = Math.sin(t * 42) * 0.035 * chargeProgress01;
+        targetPitchX = -0.11 * chargeProgress01;
+        targetBoost01 = Math.max(targetBoost01, 0.55 + chargeProgress01 * 0.45);
       } else if (enemy.state === 'attack_release') {
         const rp = clamp01(enemy.stateTimer / Math.max(0.01, enemy.stateDuration));
         const kick = Math.sin(rp * Math.PI);
         recoilZ = -0.22 * kick;
-        pitchX = -0.22 * kick;
+        targetPitchX = -0.24 * kick;
+        targetRollZ = 0;
+        targetBoost01 = Math.max(targetBoost01, 0.9 * kick);
       } else if (enemy.state === 'recovery') {
-        pitchX = 0.14;
-        rollZ = Math.sin(t * 2.2) * 0.05;
+        targetPitchX = 0.14;
+        targetRollZ = Math.sin(t * 2.2) * 0.06;
+        targetBoost01 = 0.25;
       } else if (enemy.state === 'stunned') {
-        pitchX = 0.2 + Math.cos(t * 40) * 0.06;
-        rollZ = Math.sin(t * 52) * 0.16;
+        targetPitchX = 0.22 + Math.cos(t * 40) * 0.07;
+        targetRollZ = Math.sin(t * 52) * 0.18;
+        targetBoost01 = 0.1;
       }
+
+      const tiltBlend = 1 - Math.exp(-safeDt * 8.2);
+      enemy.flightPitchX += (targetPitchX - enemy.flightPitchX) * tiltBlend;
+      enemy.flightRollZ += (targetRollZ - enemy.flightRollZ) * tiltBlend;
+      enemy.thrusterBoost01 += (targetBoost01 - enemy.thrusterBoost01) * (1 - Math.exp(-safeDt * 10.5));
+      enemy.prevVx = enemy.vx;
+      enemy.prevVz = enemy.vz;
+      enemy.prevYaw = enemy.yaw;
 
       // 中心原点の 0.95m ドローン GLB を DRONE_HOVER_Y (1.35m) へ空中ホバリング配置
       enemy.modelWrapper.position.set(0, DRONE_HOVER_Y + bob, recoilZ);
-      enemy.modelWrapper.rotation.set(pitchX, 0, rollZ);
+      enemy.modelWrapper.rotation.set(enemy.flightPitchX, 0, enemy.flightRollZ);
       glbShadowMult = 1 - bob * 0.6;
-    } else if (enemy.kind === 'sentinel_02') {
-      // 全高 2.7m（min.y = 0）コンバットウォーカー：足が床へめり込まない接地保護リフト付きモーション
-      let strideLift = 0;
-      let pitchX = 0;
-      let rollZ = 0;
 
-      if (enemy.state === 'patrol' || enemy.state === 'spawn') {
-        const speed = Math.hypot(enemy.vx, enemy.vz);
-        const strideAmp = Math.min(1, speed / 3.2);
-        const sinW = Math.sin(enemy.walkCyclePhase);
-        strideLift = Math.abs(sinW) * 0.075 * strideAmp;
-        rollZ = sinW * 0.044 * strideAmp;
-        pitchX = 0.05 * strideAmp;
-      } else if (enemy.state === 'telegraph_charge') {
-        const lift = 1 - (1 - chargeProgress01) * (1 - chargeProgress01);
-        pitchX = enemy.sentinelAttackMode === 'plasma_burst' ? -0.04 * lift : -0.075 * lift;
-        rollZ = Math.sin(t * 38) * 0.025 * chargeProgress01;
-      } else if (enemy.state === 'attack_release') {
-        const rp = clamp01(enemy.stateTimer / Math.max(0.01, enemy.stateDuration));
-        const slam = rp < 0.35 ? rp / 0.35 : 1 - (rp - 0.35) / 0.65;
-        pitchX = enemy.sentinelAttackMode === 'plasma_burst' ? -0.055 * slam : 0.105 * slam;
-      } else if (enemy.state === 'recovery') {
-        pitchX = 0.08 + Math.sin(t * 5.0) * 0.015;
-      } else if (enemy.state === 'stunned') {
-        pitchX = 0.055 + Math.sin(t * 36) * 0.03;
-        rollZ = Math.cos(t * 42) * 0.055;
+      // 背面＆下部シアン発光スラスター噴射コーン（加速・旋回で伸長＆高輝度化）
+      if (enemy.droneThruster) {
+        const th = enemy.droneThruster;
+        th.group.visible = true;
+        const boost = enemy.thrusterBoost01;
+        const flicker = 0.92 + Math.sin(t * 46.0) * 0.08 + Math.cos(t * 71.0) * 0.05;
+        const stunnedFactor = enemy.state === 'stunned' ? 0.28 : 1.0;
+
+        const rearLen = (0.65 + boost * 1.15) * flicker * stunnedFactor;
+        const rearRad = (0.78 + boost * 0.34) * (0.96 + Math.sin(t * 38.0) * 0.04);
+        th.rearOuterMesh.scale.set(rearRad, rearLen, rearRad);
+        th.rearCoreMesh.scale.set(rearRad * 0.85, rearLen * 0.92, rearRad * 0.85);
+
+        const hoverLen = (0.62 + boost * 0.42 + Math.max(0, -bob) * 1.4) * flicker * stunnedFactor;
+        const hoverRad = 0.78 + boost * 0.16;
+        th.hoverOuterMesh.scale.set(hoverRad, hoverLen, hoverRad);
+        th.hoverCoreMesh.scale.set(hoverRad * 0.8, hoverLen * 0.85, hoverRad * 0.8);
+
+        th.outerMat.opacity = clamp01((0.46 + boost * 0.46) * stunnedFactor);
+        th.coreMat.opacity = clamp01((0.68 + boost * 0.30) * stunnedFactor);
       }
+    } else if (enemy.kind === 'sentinel_02') {
+      if (enemy.sentinelAnim) {
+        // リグ付き 11ボーン SENTINEL-02：骨格アニメーション自体が接地歩行・砲撃・衝撃波・怯みを表現するため
+        // 外側 wrapper は厳密接地 (0, 0, 0)・無回転を維持して足滑りや床浮きをゼロにする
+        enemy.modelWrapper.position.set(0, 0, 0);
+        enemy.modelWrapper.rotation.set(0, 0, 0);
+      } else {
+        // クリップ未検出時のフォールバック：接地保護リフト付きプロシージャル揺れ
+        let strideLift = 0;
+        let pitchX = 0;
+        let rollZ = 0;
 
-      // 2.7m モデルの足元半幅 (1.08m) / 半奥行 (0.58m) に応じて傾斜分の床めり込みを自動補正
-      const tiltGroundGuard = Math.abs(rollZ) * 1.08 + Math.abs(pitchX) * 0.58;
-      enemy.modelWrapper.position.set(0, Math.max(0, strideLift + tiltGroundGuard), 0);
-      enemy.modelWrapper.rotation.set(pitchX, 0, rollZ);
+        if (enemy.state === 'patrol' || enemy.state === 'spawn') {
+          const speed = Math.hypot(enemy.vx, enemy.vz);
+          const strideAmp = Math.min(1, speed / 3.2);
+          const sinW = Math.sin(enemy.walkCyclePhase);
+          strideLift = Math.abs(sinW) * 0.075 * strideAmp;
+          rollZ = sinW * 0.044 * strideAmp;
+          pitchX = 0.05 * strideAmp;
+        } else if (enemy.state === 'telegraph_charge') {
+          const lift = 1 - (1 - chargeProgress01) * (1 - chargeProgress01);
+          pitchX = enemy.sentinelAttackMode === 'plasma_burst' ? -0.04 * lift : -0.075 * lift;
+          rollZ = Math.sin(t * 38) * 0.025 * chargeProgress01;
+        } else if (enemy.state === 'attack_release') {
+          const rp = clamp01(enemy.stateTimer / Math.max(0.01, enemy.stateDuration));
+          const slam = rp < 0.35 ? rp / 0.35 : 1 - (rp - 0.35) / 0.65;
+          pitchX = enemy.sentinelAttackMode === 'plasma_burst' ? -0.055 * slam : 0.105 * slam;
+        } else if (enemy.state === 'recovery') {
+          pitchX = 0.08 + Math.sin(t * 5.0) * 0.015;
+        } else if (enemy.state === 'stunned') {
+          pitchX = 0.055 + Math.sin(t * 36) * 0.03;
+          rollZ = Math.cos(t * 42) * 0.055;
+        }
+
+        const tiltGroundGuard = Math.abs(rollZ) * 1.08 + Math.abs(pitchX) * 0.58;
+        enemy.modelWrapper.position.set(0, Math.max(0, strideLift + tiltGroundGuard), 0);
+        enemy.modelWrapper.rotation.set(pitchX, 0, rollZ);
+      }
     } else {
       enemy.modelWrapper.position.set(0, Math.sin(t * 2.5) * 0.06, 0);
     }
@@ -3830,7 +4359,7 @@ export function createVrEnemySystem(
         safePvx,
         safePvz,
       );
-      updateEnemyVisual(e, lastKnownMissionTimeSec);
+      updateEnemyVisual(e, lastKnownMissionTimeSec, safeDt);
       syncEnemySnapshotInPlace(e);
     }
 

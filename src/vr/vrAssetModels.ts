@@ -8,6 +8,7 @@
  * - M1 iPad Air 最適化：全メッシュ `castShadow = false` / `receiveShadow = false`、`transmission = 0` 強制リセット。
  */
 import * as THREE from 'three';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { getGltfLoader } from '../engine/loaders';
 
 export type VrAssetModelKey =
@@ -93,6 +94,12 @@ export interface VrClonedModelInstance {
   readonly key: VrAssetModelKey;
   /** 外側ピボット（ローカル +Z 正面、grounded は min.y = 0、centered は中心 (0, 0, 0)） */
   readonly root: THREE.Group;
+  /** クローン済み GLB シーンルート（`THREE.AnimationMixer` のバインド先） */
+  readonly animationRoot: THREE.Object3D;
+  /** テンプレート共有アニメーションクリップ一覧（未リグモデルは空配列） */
+  readonly animations: readonly THREE.AnimationClip[];
+  /** SkinnedMesh を含むリグ付きモデルか */
+  readonly hasSkinnedMesh: boolean;
   /** 個体独立クローン済みの PBR マテリアル一覧（被弾フラッシュ・赤発光・昼夜調整用） */
   readonly materials: readonly VrClonedMaterialRecord[];
   /** `dispose()` 時に解放する個体固有マテリアル参照 */
@@ -110,6 +117,8 @@ export interface VrClonedModelInstance {
 interface CachedVrModelTemplate {
   readonly spec: VrAssetModelSpec;
   readonly scene: THREE.Object3D;
+  readonly animations: readonly THREE.AnimationClip[];
+  readonly hasSkinnedMesh: boolean;
   readonly scaleFactor: number;
   readonly offsetX: number;
   readonly offsetY: number;
@@ -189,6 +198,13 @@ function loadTemplateInternal(
       const sceneRoot = gltf.scene;
       sanitizeTemplateScene(sceneRoot, spec);
 
+      let hasSkinnedMesh = false;
+      sceneRoot.traverse((obj) => {
+        if ((obj as THREE.SkinnedMesh).isSkinnedMesh) {
+          hasSkinnedMesh = true;
+        }
+      });
+
       sceneRoot.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(sceneRoot);
 
@@ -219,9 +235,15 @@ function loadTemplateInternal(
         sizeZ = size.z * scaleFactor;
       }
 
+      const animations: readonly THREE.AnimationClip[] = Array.isArray(gltf.animations)
+        ? gltf.animations
+        : [];
+
       const template: CachedVrModelTemplate = {
         spec,
         scene: sceneRoot,
+        animations,
+        hasSkinnedMesh,
         scaleFactor,
         offsetX,
         offsetY,
@@ -264,8 +286,12 @@ function instantiateFromTemplate(
   normGroup.position.set(template.offsetX, template.offsetY, template.offsetZ);
   facingGroup.add(normGroup);
 
-  // ジオメトリ・テクスチャはテンプレートと 100% 共有しつつノードツリーを複製
-  const clonedScene = template.scene.clone(true);
+  // SkinnedMesh を含むリグ付きモデル（SENTINEL-02 / BOSS ATLAS-01 等）は SkeletonUtils.clone で
+  // 個体独立の骨格バインドを生成し、複数体同時出現でのボーン混線・消失を完全防止する。
+  // ジオメトリ・テクスチャはテンプレートと 100% 共有。
+  const clonedScene = template.hasSkinnedMesh
+    ? SkeletonUtils.clone(template.scene)
+    : template.scene.clone(true);
   normGroup.add(clonedScene);
 
   // マテリアルのみ個体独立クローン（同一テンプレート内で共有されていた元マテリアルは個体単位で1回だけ複製）
@@ -314,6 +340,10 @@ function instantiateFromTemplate(
     if (!mesh.isMesh) return;
     mesh.castShadow = false;
     mesh.receiveShadow = false;
+    if ((mesh as THREE.SkinnedMesh).isSkinnedMesh) {
+      // 骨格変形でバインドポーズ境界球から外れてもフラスタムカリングで消えないように保護
+      mesh.frustumCulled = false;
+    }
     if (Array.isArray(mesh.material)) {
       mesh.material = mesh.material.map((m) => cloneMaterialOnce(m));
     } else if (mesh.material) {
@@ -326,6 +356,9 @@ function instantiateFromTemplate(
   return {
     key: spec.key,
     root,
+    animationRoot: clonedScene,
+    animations: template.animations,
+    hasSkinnedMesh: template.hasSkinnedMesh,
     materials: materialRecords,
     ownedMaterials,
     measuredSize: template.measuredSize,

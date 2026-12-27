@@ -51,6 +51,23 @@ export interface VrCombatVfxHandle {
     z: number,
     enemyKind: VrEnemyKind,
   ): void;
+  spawnEnemyMuzzleFlash(
+    x: number,
+    y: number,
+    z: number,
+    heavy: boolean,
+  ): void;
+  spawnProjectileImpactExplosion(params: {
+    x: number;
+    y: number;
+    z: number;
+    heavy: boolean;
+    isFloor: boolean;
+    normalX?: number;
+    normalY?: number;
+    normalZ?: number;
+  }): void;
+  spawnFootstepDust(x: number, y: number, z: number): void;
   update(dt: number, playerPos: { x: number; y: number; z: number }): void;
   dispose(): void;
 }
@@ -72,6 +89,10 @@ const MAX_REVERSAL_ORBS = 48;
 const MAX_NOVA_DOMES = 3;
 const MAX_DEFEAT_RINGS = 24;
 const MAX_DEFEAT_FRAGS = 96;
+const MAX_EXPLOSION_FLASHES = 24;
+const MAX_BLAST_RINGS = 32;
+const MAX_SMOKE_PUFFS = 56;
+const MAX_SCORCH_MARKS = 16;
 
 const MAX_SAFE_DT = 0.1;
 
@@ -82,6 +103,9 @@ const TELEGRAPH_Y_RING_OUTER = 0.044;
 const TELEGRAPH_Y_LINE_GAUGE = 0.048;
 const TELEGRAPH_Y_RING_CONVERGE = 0.050;
 const TELEGRAPH_Y_REVERSAL_FLASH = 0.055;
+// 着弾焦げリング・足元ダストリング Y オフセット（予告波 0.036m〜 と 2cm 近く分離して干渉ゼロ）
+const SCORCH_Y_FLOOR = 0.022;
+const DUST_Y_FLOOR = 0.028;
 
 const AXIS_Y = new THREE.Vector3(0, 1, 0);
 const AXIS_Z = new THREE.Vector3(0, 0, 1);
@@ -107,6 +131,13 @@ const COL_HOLO_CYAN_A = new THREE.Color(0x38f6ff);
 const COL_HOLO_CYAN_B = new THREE.Color(0xbefcff);
 const COL_HOLO_CYAN_DEEP = new THREE.Color(0x0ea5e9);
 const COL_WHITE = new THREE.Color(0xffffff);
+const COL_BLAST_CORE = new THREE.Color(0xfff6d4);
+const COL_BLAST_FIRE = new THREE.Color(0xff7b1c);
+const COL_BLAST_RED = new THREE.Color(0xd9260a);
+const COL_EMBER_DARK = new THREE.Color(0x3b150c);
+const COL_SMOKE_DARK = new THREE.Color(0x1f2530);
+const COL_SMOKE_MID = new THREE.Color(0x374151);
+const COL_DUST_RING = new THREE.Color(0xc8dce8);
 
 // =============================================================================
 // 内部プールスロット型
@@ -199,6 +230,7 @@ interface DefeatRingSlot {
 interface DefeatFragSlot {
   active: boolean;
   age: number;
+  delay: number;
   life: number;
   x: number;
   y: number;
@@ -213,6 +245,75 @@ interface DefeatFragSlot {
   spinY: number;
   spinZ: number;
   baseScale: number;
+  gravity: number;
+  isHotDebris: boolean;
+}
+
+interface ExplosionFlashSlot {
+  active: boolean;
+  age: number;
+  delay: number;
+  life: number;
+  x: number;
+  y: number;
+  z: number;
+  startRadius: number;
+  endRadius: number;
+  isMuzzle: boolean;
+}
+
+interface BlastRingSlot {
+  active: boolean;
+  age: number;
+  delay: number;
+  life: number;
+  x: number;
+  y: number;
+  z: number;
+  startRadius: number;
+  endRadius: number;
+  tiltX: number;
+  tiltZ: number;
+  yaw: number;
+  spinSpeed: number;
+  kind: 'fire' | 'dust';
+  hasCustomNormal: boolean;
+  nx: number;
+  ny: number;
+  nz: number;
+}
+
+interface SmokePuffSlot {
+  active: boolean;
+  age: number;
+  delay: number;
+  life: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  startScale: number;
+  endScale: number;
+  rotX: number;
+  rotY: number;
+  spinY: number;
+}
+
+interface ScorchMarkSlot {
+  active: boolean;
+  age: number;
+  life: number;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  yaw: number;
+  isFloor: boolean;
+  nx: number;
+  ny: number;
+  nz: number;
 }
 
 // =============================================================================
@@ -670,6 +771,69 @@ function createNovaDomeTexture(anisotropy: number): THREE.CanvasTexture {
   return finalizeLocalTexture(canvas, true, true, anisotropy);
 }
 
+/** 爆発・着弾・足元ダスト共用の白ベース衝撃波リングテクスチャ (128x128) */
+function createBlastRingTexture(anisotropy: number): THREE.CanvasTexture {
+  const size = 128;
+  const { canvas, ctx } = createCanvas2D(size, size);
+  if (ctx) {
+    const h = size * 0.5;
+    ctx.clearRect(0, 0, size, size);
+
+    const grad = ctx.createRadialGradient(h, h, h * 0.42, h, h, h);
+    grad.addColorStop(0.0, 'rgba(255,255,255,0.0)');
+    grad.addColorStop(0.55, 'rgba(255,255,255,0.22)');
+    grad.addColorStop(0.80, 'rgba(255,255,255,0.92)');
+    grad.addColorStop(0.90, 'rgba(255,255,255,1.0)');
+    grad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(h, h, h, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(h, h, h * 0.83, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  return finalizeLocalTexture(canvas, true, false, anisotropy);
+}
+
+/** 砲弾着弾時の赤熱焦げリング＆クレーターテクスチャ (128x128) */
+function createScorchRingTexture(anisotropy: number): THREE.CanvasTexture {
+  const size = 128;
+  const { canvas, ctx } = createCanvas2D(size, size);
+  if (ctx) {
+    const h = size * 0.5;
+    ctx.clearRect(0, 0, size, size);
+
+    // 中心の焦げ黒クレーター＋外周の赤熱リング
+    const grad = ctx.createRadialGradient(h, h, 2, h, h, h - 1);
+    grad.addColorStop(0.0, 'rgba(28, 22, 20, 0.88)');
+    grad.addColorStop(0.48, 'rgba(42, 28, 22, 0.72)');
+    grad.addColorStop(0.68, 'rgba(255, 118, 36, 0.92)');
+    grad.addColorStop(0.80, 'rgba(255, 196, 92, 0.85)');
+    grad.addColorStop(0.90, 'rgba(180, 48, 16, 0.42)');
+    grad.addColorStop(1.0, 'rgba(20, 14, 12, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(h, h, h - 1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 放射状の焦げ亀裂ディテール
+    ctx.strokeStyle = 'rgba(255, 140, 44, 0.52)';
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 10; i += 1) {
+      const a = (Math.PI * 2 * i) / 10 + (i % 2) * 0.14;
+      ctx.beginPath();
+      ctx.moveTo(h + Math.cos(a) * (h * 0.28), h + Math.sin(a) * (h * 0.28));
+      ctx.lineTo(h + Math.cos(a) * (h * 0.78), h + Math.sin(a) * (h * 0.78));
+      ctx.stroke();
+    }
+  }
+  return finalizeLocalTexture(canvas, true, false, anisotropy);
+}
+
 // =============================================================================
 // 携行非致死装備「パルスブラスター MK-I」構築
 // =============================================================================
@@ -968,6 +1132,8 @@ export function createVrCombatVfx(
   const projAuraTex = regTex(createProjectileAuraTexture(anisotropy));
   const shockwaveRingTex = regTex(createShockwaveRingTexture(anisotropy));
   const novaDomeTex = regTex(createNovaDomeTexture(anisotropy));
+  const blastRingTex = regTex(createBlastRingTexture(anisotropy));
+  const scorchRingTex = regTex(createScorchRingTexture(anisotropy));
 
   // =========================================================================
   // ゼロアロケーション用スクラッチオブジェクト群
@@ -1248,22 +1414,39 @@ export function createVrCombatVfx(
   );
   let prevProjectileCount = 0;
 
-  // 3b. 敵プラズマ弾プール（2層 InstancedMesh, 最大32発・共有ジオメトリ再利用）
+  // 3b. 敵プラズマ弾プール（3層 InstancedMesh：発光弾頭コア＋オーラ＋光尾トレイル, 最大32発）
+  const enemyProjTrailGeo = regGeo(
+    new THREE.CylinderGeometry(0.085, 0.012, 1.95, 8, 1, true),
+  );
+  enemyProjTrailGeo.rotateX(Math.PI * 0.5);
+  enemyProjTrailGeo.translate(0, 0, -1.02);
+
   const enemyProjCoreMat = regMat(
     new THREE.MeshBasicMaterial({
-      color: 0xfff0d4,
+      color: 0xfff5dc,
       transparent: true,
-      opacity: 0.96,
+      opacity: 0.98,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
   );
   const enemyProjAuraMat = regMat(
     new THREE.MeshBasicMaterial({
-      color: 0xff3b18,
+      color: 0xff4c18,
       map: projAuraTex,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const enemyProjTrailMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xff6b22,
+      map: projAuraTex,
+      transparent: true,
+      opacity: 0.68,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -1284,6 +1467,14 @@ export function createVrCombatVfx(
     'VrEnemyPlasmaAuraPool',
     false,
     30,
+  );
+  const enemyProjTrailInst = createPoolInstancedMesh(
+    enemyProjTrailGeo,
+    enemyProjTrailMat,
+    MAX_ENEMY_PROJECTILES,
+    'VrEnemyPlasmaTrailPool',
+    false,
+    29,
   );
   let prevEnemyProjectileCount = 0;
 
@@ -1642,6 +1833,7 @@ export function createVrCombatVfx(
     defeatFragSlots.push({
       active: false,
       age: 0,
+      delay: 0,
       life: 0.85,
       x: 0,
       y: 0,
@@ -1656,10 +1848,182 @@ export function createVrCombatVfx(
       spinY: 0,
       spinZ: 0,
       baseScale: 1,
+      gravity: 0,
+      isHotDebris: false,
     });
   }
   let defeatFragCursor = 0;
   let activeDefeatFragCount = 0;
+
+  // =========================================================================
+  // 8. リアル大爆発＆砲撃着弾「ドカン！」プール（フラッシュ球・2重衝撃リング・黒煙パフ・赤熱焦げリング）
+  // =========================================================================
+  const explosionFlashGeo = regGeo(new THREE.IcosahedronGeometry(0.55, 1));
+  const explosionFlashMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  const explosionFlashInst = createPoolInstancedMesh(
+    explosionFlashGeo,
+    explosionFlashMat,
+    MAX_EXPLOSION_FLASHES,
+    'VrExplosionFlashSpherePool',
+    true,
+    37,
+  );
+  const explosionFlashSlots: ExplosionFlashSlot[] = [];
+  for (let i = 0; i < MAX_EXPLOSION_FLASHES; i += 1) {
+    explosionFlashSlots.push({
+      active: false,
+      age: 0,
+      delay: 0,
+      life: 0.28,
+      x: 0,
+      y: 0,
+      z: 0,
+      startRadius: 0.35,
+      endRadius: 2.2,
+      isMuzzle: false,
+    });
+  }
+  let explosionFlashCursor = 0;
+  let activeExplosionFlashCount = 0;
+
+  const blastRingMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: blastRingTex,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -4,
+    }),
+  );
+  const blastRingInst = createPoolInstancedMesh(
+    flatUnitDiscGeo,
+    blastRingMat,
+    MAX_BLAST_RINGS,
+    'VrBlastShockRingPool',
+    true,
+    35,
+  );
+  const blastRingSlots: BlastRingSlot[] = [];
+  for (let i = 0; i < MAX_BLAST_RINGS; i += 1) {
+    blastRingSlots.push({
+      active: false,
+      age: 0,
+      delay: 0,
+      life: 0.45,
+      x: 0,
+      y: 0,
+      z: 0,
+      startRadius: 0.3,
+      endRadius: 3.2,
+      tiltX: 0,
+      tiltZ: 0,
+      yaw: 0,
+      spinSpeed: 2.2,
+      kind: 'fire',
+      hasCustomNormal: false,
+      nx: 0,
+      ny: 1,
+      nz: 0,
+    });
+  }
+  let blastRingCursor = 0;
+  let activeBlastRingCount = 0;
+
+  const smokePuffGeo = regGeo(new THREE.IcosahedronGeometry(0.42, 1));
+  const smokePuffMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.46,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+    }),
+  );
+  const smokePuffInst = createPoolInstancedMesh(
+    smokePuffGeo,
+    smokePuffMat,
+    MAX_SMOKE_PUFFS,
+    'VrExplosionSmokePuffPool',
+    true,
+    27,
+  );
+  const smokePuffSlots: SmokePuffSlot[] = [];
+  for (let i = 0; i < MAX_SMOKE_PUFFS; i += 1) {
+    smokePuffSlots.push({
+      active: false,
+      age: 0,
+      delay: 0,
+      life: 0.95,
+      x: 0,
+      y: 0,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      startScale: 0.5,
+      endScale: 2.0,
+      rotX: 0,
+      rotY: 0,
+      spinY: 0,
+    });
+  }
+  let smokePuffCursor = 0;
+  let activeSmokePuffCount = 0;
+
+  const scorchMarkMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: scorchRingTex,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+  const scorchMarkInst = createPoolInstancedMesh(
+    flatUnitDiscGeo,
+    scorchMarkMat,
+    MAX_SCORCH_MARKS,
+    'VrImpactScorchMarkPool',
+    true,
+    19,
+  );
+  const scorchMarkSlots: ScorchMarkSlot[] = [];
+  for (let i = 0; i < MAX_SCORCH_MARKS; i += 1) {
+    scorchMarkSlots.push({
+      active: false,
+      age: 0,
+      life: 2.1,
+      x: 0,
+      y: 0,
+      z: 0,
+      radius: 1.0,
+      yaw: 0,
+      isFloor: true,
+      nx: 0,
+      ny: 1,
+      nz: 0,
+    });
+  }
+  let scorchMarkCursor = 0;
+  let activeScorchMarkCount = 0;
 
   // =========================================================================
   // 状態管理＆内部ユーティリティ
@@ -1694,14 +2058,19 @@ export function createVrCombatVfx(
     lineFlashMat.opacity = 0.90 * addFactor;
     projCoreMat.opacity = lowStimulus ? 0.82 : 0.96;
     projAuraMat.opacity = 0.68 * addFactor;
-    enemyProjCoreMat.opacity = lowStimulus ? 0.84 : 0.96;
-    enemyProjAuraMat.opacity = 0.82 * addFactor;
+    enemyProjCoreMat.opacity = lowStimulus ? 0.86 : 0.98;
+    enemyProjAuraMat.opacity = 0.88 * addFactor;
+    enemyProjTrailMat.opacity = 0.68 * addFactor;
     sparkMat.opacity = 0.94 * addFactor;
     reversalRingMat.opacity = 0.92 * addFactor;
     orbCoreMat.opacity = lowStimulus ? 0.78 : 0.95;
     orbAuraMat.opacity = 0.48 * addFactor;
     defeatRingMat.opacity = 0.88 * addFactor;
-    defeatFragMat.opacity = 0.88 * addFactor;
+    defeatFragMat.opacity = 0.92 * addFactor;
+    explosionFlashMat.opacity = 0.94 * addFactor;
+    blastRingMat.opacity = 0.92 * addFactor;
+    smokePuffMat.opacity = lowStimulus ? 0.34 : 0.48;
+    scorchMarkMat.opacity = lowStimulus ? 0.72 : 0.92;
     blaster.muzzleFlashMat.opacity = 0.92 * addFactor;
   };
   applyLowStimulusMaterialParams();
@@ -1841,6 +2210,139 @@ export function createVrCombatVfx(
     }
   };
 
+  /** 法線方向へ +Y 軸を安全整列（壁面着弾リング・焦げマーク用、ゼロアロケーション） */
+  const alignQuatToUpNormal = (nx: number, ny: number, nz: number): void => {
+    const lenSq = nx * nx + ny * ny + nz * nz;
+    if (lenSq < 1e-10) {
+      scratchQuat.identity();
+      return;
+    }
+    const invLen = 1.0 / Math.sqrt(lenSq);
+    scratchDir.set(nx * invLen, ny * invLen, nz * invLen);
+    if (scratchDir.y < -0.9998) {
+      scratchQuat.setFromAxisAngle(AXIS_Z, Math.PI);
+    } else {
+      scratchQuat.setFromUnitVectors(AXIS_Y, scratchDir);
+    }
+  };
+
+  const spawnExplosionFlashSlot = (
+    x: number,
+    y: number,
+    z: number,
+    startRadius: number,
+    endRadius: number,
+    life: number,
+    delay: number,
+    isMuzzle: boolean,
+  ): void => {
+    const idx = explosionFlashCursor;
+    explosionFlashCursor = (explosionFlashCursor + 1) % MAX_EXPLOSION_FLASHES;
+    const slot = explosionFlashSlots[idx];
+    if (!slot.active) {
+      activeExplosionFlashCount += 1;
+    }
+    slot.active = true;
+    slot.age = 0;
+    slot.delay = delay;
+    slot.life = life;
+    slot.x = x;
+    slot.y = y;
+    slot.z = z;
+    slot.startRadius = startRadius;
+    slot.endRadius = endRadius;
+    slot.isMuzzle = isMuzzle;
+  };
+
+  const spawnBlastRingSlot = (params: {
+    x: number;
+    y: number;
+    z: number;
+    startRadius: number;
+    endRadius: number;
+    life: number;
+    delay: number;
+    tiltX: number;
+    tiltZ: number;
+    spinSpeed: number;
+    kind: 'fire' | 'dust';
+    hasCustomNormal?: boolean;
+    nx?: number;
+    ny?: number;
+    nz?: number;
+  }): void => {
+    const idx = blastRingCursor;
+    blastRingCursor = (blastRingCursor + 1) % MAX_BLAST_RINGS;
+    const slot = blastRingSlots[idx];
+    if (!slot.active) {
+      activeBlastRingCount += 1;
+    }
+    slot.active = true;
+    slot.age = 0;
+    slot.delay = params.delay;
+    slot.life = params.life;
+    slot.x = params.x;
+    slot.y = params.y;
+    slot.z = params.z;
+    slot.startRadius = params.startRadius;
+    slot.endRadius = params.endRadius;
+    slot.tiltX = params.tiltX;
+    slot.tiltZ = params.tiltZ;
+    slot.yaw = nextRand() * Math.PI * 2;
+    slot.spinSpeed = params.spinSpeed;
+    slot.kind = params.kind;
+    slot.hasCustomNormal = params.hasCustomNormal === true;
+    slot.nx = params.nx ?? 0;
+    slot.ny = params.ny ?? 1;
+    slot.nz = params.nz ?? 0;
+  };
+
+  const spawnSmokePuffs = (
+    x: number,
+    y: number,
+    z: number,
+    count: number,
+    spreadRadius: number,
+    baseScale: number,
+    baseDelay: number,
+  ): void => {
+    const finalCount = lowStimulus
+      ? Math.max(2, Math.round(count * 0.55))
+      : count;
+    for (let i = 0; i < finalCount; i += 1) {
+      const idx = smokePuffCursor;
+      smokePuffCursor = (smokePuffCursor + 1) % MAX_SMOKE_PUFFS;
+      const p = smokePuffSlots[idx];
+      if (!p.active) {
+        activeSmokePuffCount += 1;
+      }
+      const ang = (Math.PI * 2 * i) / finalCount + (nextRand() - 0.5) * 0.65;
+      const rOff = (0.2 + nextRand() * 0.8) * spreadRadius;
+      p.active = true;
+      p.age = 0;
+      p.delay = baseDelay + nextRand() * 0.09;
+      p.life = 0.68 + nextRand() * 0.55;
+      p.x = x + Math.cos(ang) * rOff;
+      p.y = y + (nextRand() - 0.25) * spreadRadius * 0.6;
+      p.z = z + Math.sin(ang) * rOff;
+      const outV = (0.75 + nextRand() * 1.45) * Math.max(0.8, spreadRadius);
+      p.vx = Math.cos(ang) * outV;
+      p.vy = 1.15 + nextRand() * 1.85;
+      p.vz = Math.sin(ang) * outV;
+      p.startScale = baseScale * (0.45 + nextRand() * 0.35);
+      p.endScale = baseScale * (1.45 + nextRand() * 0.85);
+      p.rotX = nextRand() * Math.PI * 2;
+      p.rotY = nextRand() * Math.PI * 2;
+      p.spinY = (nextRand() - 0.5) * 2.4;
+
+      scratchColor.copy(COL_SMOKE_DARK).lerp(COL_SMOKE_MID, nextRand());
+      smokePuffInst.setColorAt(idx, scratchColor);
+    }
+    if (smokePuffInst.instanceColor) {
+      smokePuffInst.instanceColor.needsUpdate = true;
+    }
+  };
+
   const resetAllPools = (): void => {
     // 1. 光弾プール退避
     for (let i = 0; i < MAX_PROJECTILES; i += 1) {
@@ -1854,9 +2356,11 @@ export function createVrCombatVfx(
     for (let i = 0; i < MAX_ENEMY_PROJECTILES; i += 1) {
       enemyProjCoreInst.setMatrixAt(i, zeroMatrix);
       enemyProjAuraInst.setMatrixAt(i, zeroMatrix);
+      enemyProjTrailInst.setMatrixAt(i, zeroMatrix);
     }
     enemyProjCoreInst.instanceMatrix.needsUpdate = true;
     enemyProjAuraInst.instanceMatrix.needsUpdate = true;
+    enemyProjTrailInst.instanceMatrix.needsUpdate = true;
     prevEnemyProjectileCount = 0;
 
     // 2. 予告波プール退避
@@ -1939,7 +2443,36 @@ export function createVrCombatVfx(
     defeatFragInst.instanceMatrix.needsUpdate = true;
     activeDefeatFragCount = 0;
 
-    // 7. ブラスター一時演出リセット
+    // 7. 爆発フラッシュ・衝撃リング・黒煙パフ・焦げリング退避
+    for (let i = 0; i < MAX_EXPLOSION_FLASHES; i += 1) {
+      explosionFlashSlots[i].active = false;
+      explosionFlashInst.setMatrixAt(i, zeroMatrix);
+    }
+    explosionFlashInst.instanceMatrix.needsUpdate = true;
+    activeExplosionFlashCount = 0;
+
+    for (let i = 0; i < MAX_BLAST_RINGS; i += 1) {
+      blastRingSlots[i].active = false;
+      blastRingInst.setMatrixAt(i, zeroMatrix);
+    }
+    blastRingInst.instanceMatrix.needsUpdate = true;
+    activeBlastRingCount = 0;
+
+    for (let i = 0; i < MAX_SMOKE_PUFFS; i += 1) {
+      smokePuffSlots[i].active = false;
+      smokePuffInst.setMatrixAt(i, zeroMatrix);
+    }
+    smokePuffInst.instanceMatrix.needsUpdate = true;
+    activeSmokePuffCount = 0;
+
+    for (let i = 0; i < MAX_SCORCH_MARKS; i += 1) {
+      scorchMarkSlots[i].active = false;
+      scorchMarkInst.setMatrixAt(i, zeroMatrix);
+    }
+    scorchMarkInst.instanceMatrix.needsUpdate = true;
+    activeScorchMarkCount = 0;
+
+    // 8. ブラスター一時演出リセット
     blasterRecoilAmount = 0;
     blasterMuzzleFlashTimer = 0;
     blaster.recoilGroup.position.set(0, 0, 0);
@@ -2105,26 +2638,32 @@ export function createVrCombatVfx(
         alignQuatToDirZ(it.dirX, it.dirY, it.dirZ);
 
         scratchPos.set(it.x, it.y, it.z);
-        // 敵プラズマ弾は視認性の高い太めのエネルギー塊として描画
-        scratchScale.set(sc * 1.65, sc * 1.65, sc * 1.35);
+        // 敵プラズマ弾は視認性の高い発光弾頭＋オーラ＋後方光尾トレイルの3層構成
+        scratchScale.set(sc * 1.85, sc * 1.85, sc * 1.45);
         scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
         enemyProjCoreInst.setMatrixAt(i, scratchMatrix);
 
-        scratchScale.set(sc * 2.05, sc * 2.05, sc * 1.65);
+        scratchScale.set(sc * 2.35, sc * 2.35, sc * 1.85);
         scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
         enemyProjAuraInst.setMatrixAt(i, scratchMatrix);
+
+        scratchScale.set(sc * 1.55, sc * 1.55, sc * 1.25);
+        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+        enemyProjTrailInst.setMatrixAt(i, scratchMatrix);
       }
 
       if (count < prevEnemyProjectileCount) {
         for (let i = count; i < prevEnemyProjectileCount; i += 1) {
           enemyProjCoreInst.setMatrixAt(i, zeroMatrix);
           enemyProjAuraInst.setMatrixAt(i, zeroMatrix);
+          enemyProjTrailInst.setMatrixAt(i, zeroMatrix);
         }
       }
 
       if (count > 0 || prevEnemyProjectileCount > 0) {
         enemyProjCoreInst.instanceMatrix.needsUpdate = true;
         enemyProjAuraInst.instanceMatrix.needsUpdate = true;
+        enemyProjTrailInst.instanceMatrix.needsUpdate = true;
       }
       prevEnemyProjectileCount = count;
     },
@@ -2558,62 +3097,185 @@ export function createVrCombatVfx(
 
       const isHeavyUnit = enemyKind === 'sentinel_02';
       const isHolo = enemyKind === 'hologram_target';
-      const ringCount = isHeavyUnit ? 3 : 2;
-      const baseRadius = isHeavyUnit ? 3.1 : isHolo ? 1.25 : 1.65;
-      const rawFragCount = isHeavyUnit ? 22 : isHolo ? 10 : 14;
-      const fragCount = lowStimulus
-        ? Math.max(6, Math.round(rawFragCount * 0.55))
-        : rawFragCount;
+      const centerY = y + (isHeavyUnit ? 1.55 : isHolo ? 1.15 : 1.28);
 
-      // ① クリーンSF 機械ショート火花（非グロテスク・オレンジ＋電撃シアン：SENTINEL-02 は全高 2.7m ボディ中央へ引き上げ）
+      // ホログラム練習ターゲット（ファミリーモード）：明るく透明感のあるシアン分解演出を維持
+      if (isHolo) {
+        const ringCount = 2;
+        const fragCount = lowStimulus ? 6 : 10;
+        spawnHitSparksImpl(x, centerY, z, 'cyan', 10);
+
+        for (let i = 0; i < ringCount; i += 1) {
+          const idx = defeatRingCursor;
+          defeatRingCursor = (defeatRingCursor + 1) % MAX_DEFEAT_RINGS;
+          const slot = defeatRingSlots[idx];
+          if (!slot.active) activeDefeatRingCount += 1;
+          slot.active = true;
+          slot.age = 0;
+          slot.delay = i * 0.085;
+          slot.life = 0.68;
+          slot.x = x;
+          slot.y = y + 0.25 + i * 0.32;
+          slot.z = z;
+          slot.startRadius = 0.28 + i * 0.14;
+          slot.endRadius = 1.25 * (1.0 + i * 0.22);
+          slot.riseSpeed = 1.4 + i * 0.55;
+          slot.spinSpeed = (i % 2 === 0 ? 1 : -1) * (2.6 + i * 0.9);
+          slot.yaw = nextRand() * Math.PI * 2;
+          defeatRingInst.setColorAt(idx, i === 0 ? COL_HOLO_CYAN_B : COL_HOLO_CYAN_A);
+        }
+        if (defeatRingInst.instanceColor) defeatRingInst.instanceColor.needsUpdate = true;
+
+        for (let i = 0; i < fragCount; i += 1) {
+          const idx = defeatFragCursor;
+          defeatFragCursor = (defeatFragCursor + 1) % MAX_DEFEAT_FRAGS;
+          const f = defeatFragSlots[idx];
+          if (!f.active) activeDefeatFragCount += 1;
+          f.active = true;
+          f.age = 0;
+          f.delay = 0;
+          f.life = 0.55 + nextRand() * 0.42;
+          const ang = (Math.PI * 2 * i) / fragCount + (nextRand() - 0.5) * 0.4;
+          const radialOffset = 0.18 + nextRand() * 0.35;
+          f.x = x + Math.cos(ang) * radialOffset;
+          f.y = y + 0.35 + nextRand() * 0.75;
+          f.z = z + Math.sin(ang) * radialOffset;
+          const outSpeed = 1.45 * (0.55 + nextRand() * 0.85);
+          f.vx = Math.cos(ang) * outSpeed;
+          f.vy = 1.6 + nextRand() * 1.9;
+          f.vz = Math.sin(ang) * outSpeed;
+          f.rotX = nextRand() * Math.PI * 2;
+          f.rotY = nextRand() * Math.PI * 2;
+          f.rotZ = nextRand() * Math.PI * 2;
+          f.spinX = (nextRand() - 0.5) * 11.0;
+          f.spinY = (nextRand() - 0.5) * 11.0;
+          f.spinZ = (nextRand() - 0.5) * 11.0;
+          f.baseScale = 0.95 * (0.65 + nextRand() * 0.65);
+          f.gravity = 0;
+          f.isHotDebris = false;
+          scratchColor
+            .copy(i % 3 === 0 ? COL_HOLO_CYAN_B : COL_HOLO_CYAN_A)
+            .lerp(COL_HOLO_CYAN_DEEP, nextRand() * 0.35);
+          defeatFragInst.setColorAt(idx, scratchColor);
+        }
+        if (defeatFragInst.instanceColor) defeatFragInst.instanceColor.needsUpdate = true;
+        return;
+      }
+
+      // =====================================================================
+      // 敵機撃破リアル多段大爆発シーケンス（ドローン／大型ウォーカー）:
+      //  ① 中心の高輝度フラッシュ球（ウォーカーは二段大爆炎）
+      //  ② 水平＆斜めの2重衝撃リング（ウォーカーは足元衝撃波も追加）
+      //  ③ 回転しながら飛び散る赤熱装甲破片＆オレンジ/シアン火花メッシュ
+      //  ④ 遅れて広がり薄れる黒煙パフ
+      // =====================================================================
+
+      // ① 高輝度中心フラッシュ球（赤熱フラッシュ直後 0.03s 遅れで炸裂）
+      spawnExplosionFlashSlot(
+        x,
+        centerY,
+        z,
+        isHeavyUnit ? 0.55 : 0.32,
+        isHeavyUnit ? 3.85 : 2.15,
+        isHeavyUnit ? 0.42 : 0.28,
+        0.03,
+        false,
+      );
+      if (isHeavyUnit) {
+        // ウォーカーは肩・胸部コアの二次爆炎も重ねて豪快に爆散
+        spawnExplosionFlashSlot(
+          x + (nextRand() - 0.5) * 0.85,
+          centerY + 0.52,
+          z + (nextRand() - 0.5) * 0.85,
+          0.42,
+          2.85,
+          0.38,
+          0.11,
+          false,
+        );
+      }
+
+      // ② 水平＆斜めの2重衝撃リング
+      spawnBlastRingSlot({
+        x,
+        y: centerY,
+        z,
+        startRadius: isHeavyUnit ? 0.65 : 0.38,
+        endRadius: isHeavyUnit ? 5.2 : 2.9,
+        life: isHeavyUnit ? 0.52 : 0.38,
+        delay: 0.035,
+        tiltX: 0,
+        tiltZ: 0,
+        spinSpeed: 2.2,
+        kind: 'fire',
+      });
+      spawnBlastRingSlot({
+        x,
+        y: centerY,
+        z,
+        startRadius: isHeavyUnit ? 0.55 : 0.32,
+        endRadius: isHeavyUnit ? 4.4 : 2.55,
+        life: isHeavyUnit ? 0.48 : 0.36,
+        delay: 0.055,
+        tiltX: 0.62,
+        tiltZ: -0.44,
+        spinSpeed: -3.2,
+        kind: 'fire',
+      });
+      if (isHeavyUnit) {
+        // ウォーカー撃破時の地面衝撃波＋床焦げリング
+        spawnBlastRingSlot({
+          x,
+          y: y + DUST_Y_FLOOR,
+          z,
+          startRadius: 0.75,
+          endRadius: 6.2,
+          life: 0.58,
+          delay: 0.04,
+          tiltX: 0,
+          tiltZ: 0,
+          spinSpeed: -1.6,
+          kind: 'fire',
+        });
+        const scIdx = scorchMarkCursor;
+        scorchMarkCursor = (scorchMarkCursor + 1) % MAX_SCORCH_MARKS;
+        const sc = scorchMarkSlots[scIdx];
+        if (!sc.active) activeScorchMarkCount += 1;
+        sc.active = true;
+        sc.age = 0;
+        sc.life = 2.6;
+        sc.x = x;
+        sc.y = y + SCORCH_Y_FLOOR;
+        sc.z = z;
+        sc.radius = 2.25;
+        sc.yaw = nextRand() * Math.PI * 2;
+        sc.isFloor = true;
+        sc.nx = 0;
+        sc.ny = 1;
+        sc.nz = 0;
+      }
+
+      // ③ 回転しながら飛び散る赤熱装甲破片＆高密度火花
       spawnHitSparksImpl(
         x,
-        y + (isHeavyUnit ? 1.55 : 0.7),
+        centerY,
         z,
-        isHolo ? 'cyan' : 'orange',
-        isHeavyUnit ? 18 : isHolo ? 10 : 12,
+        'orange',
+        isHeavyUnit ? 26 : 16,
       );
-      if (!isHolo) {
-        spawnHitSparksImpl(
-          x,
-          y + (isHeavyUnit ? 2.0 : 0.9),
-          z,
-          'electric',
-          isHeavyUnit ? 14 : 7,
-        );
-      }
+      spawnHitSparksImpl(
+        x,
+        centerY + (isHeavyUnit ? 0.35 : 0.12),
+        z,
+        'electric',
+        isHeavyUnit ? 14 : 8,
+      );
 
-      // ② 回転しながら上昇分解するシアンホログラムリング
-      for (let i = 0; i < ringCount; i += 1) {
-        const idx = defeatRingCursor;
-        defeatRingCursor = (defeatRingCursor + 1) % MAX_DEFEAT_RINGS;
-        const slot = defeatRingSlots[idx];
-        if (!slot.active) {
-          activeDefeatRingCount += 1;
-        }
-        slot.active = true;
-        slot.age = 0;
-        slot.delay = i * 0.085;
-        slot.life = isHeavyUnit ? 0.9 : 0.68;
-        slot.x = x;
-        slot.y = y + (isHeavyUnit ? 0.45 + i * 0.65 : 0.25 + i * 0.32);
-        slot.z = z;
-        slot.startRadius = (isHeavyUnit ? 0.42 : 0.28) + i * 0.14;
-        slot.endRadius = baseRadius * (1.0 + i * 0.22);
-        slot.riseSpeed = (isHeavyUnit ? 1.75 : 1.4) + i * 0.55;
-        slot.spinSpeed = (i % 2 === 0 ? 1 : -1) * (2.6 + i * 0.9);
-        slot.yaw = nextRand() * Math.PI * 2;
+      const rawFragCount = isHeavyUnit ? 28 : 16;
+      const fragCount = lowStimulus
+        ? Math.max(8, Math.round(rawFragCount * 0.55))
+        : rawFragCount;
 
-        defeatRingInst.setColorAt(
-          idx,
-          i === 0 ? COL_HOLO_CYAN_B : COL_HOLO_CYAN_A,
-        );
-      }
-      if (defeatRingInst.instanceColor) {
-        defeatRingInst.instanceColor.needsUpdate = true;
-      }
-
-      // ③ 回転しながら分解上昇して消えるシアン多面体ホログラムフラグメント
       for (let i = 0; i < fragCount; i += 1) {
         const idx = defeatFragCursor;
         defeatFragCursor = (defeatFragCursor + 1) % MAX_DEFEAT_FRAGS;
@@ -2623,35 +3285,206 @@ export function createVrCombatVfx(
         }
         f.active = true;
         f.age = 0;
-        f.life = 0.55 + nextRand() * 0.42;
+        f.delay = 0.03;
+        f.life = (isHeavyUnit ? 0.75 : 0.58) + nextRand() * 0.45;
 
-        const ang = (Math.PI * 2 * i) / fragCount + (nextRand() - 0.5) * 0.4;
-        const radialOffset = 0.18 + nextRand() * (isHeavyUnit ? 1.08 : 0.35);
+        const ang = (Math.PI * 2 * i) / fragCount + (nextRand() - 0.5) * 0.48;
+        const radialOffset = 0.18 + nextRand() * (isHeavyUnit ? 0.95 : 0.35);
         f.x = x + Math.cos(ang) * radialOffset;
-        f.y = y + (isHeavyUnit ? 0.55 + nextRand() * 2.05 : 0.35 + nextRand() * 0.75);
+        f.y = centerY + (nextRand() - 0.45) * (isHeavyUnit ? 1.45 : 0.6);
         f.z = z + Math.sin(ang) * radialOffset;
 
-        const outSpeed = (isHeavyUnit ? 2.2 : 1.45) * (0.55 + nextRand() * 0.85);
+        const outSpeed = (isHeavyUnit ? 6.2 : 4.2) * (0.55 + nextRand() * 0.95);
         f.vx = Math.cos(ang) * outSpeed;
-        f.vy = 1.6 + nextRand() * (isHeavyUnit ? 2.6 : 1.9);
+        f.vy = (isHeavyUnit ? 3.8 : 2.8) + nextRand() * (isHeavyUnit ? 4.8 : 3.2);
         f.vz = Math.sin(ang) * outSpeed;
 
         f.rotX = nextRand() * Math.PI * 2;
         f.rotY = nextRand() * Math.PI * 2;
         f.rotZ = nextRand() * Math.PI * 2;
-        f.spinX = (nextRand() - 0.5) * 11.0;
-        f.spinY = (nextRand() - 0.5) * 11.0;
-        f.spinZ = (nextRand() - 0.5) * 11.0;
-        f.baseScale = (isHeavyUnit ? 1.35 : 0.95) * (0.65 + nextRand() * 0.65);
+        f.spinX = (nextRand() - 0.5) * 16.0;
+        f.spinY = (nextRand() - 0.5) * 16.0;
+        f.spinZ = (nextRand() - 0.5) * 16.0;
+        f.baseScale = (isHeavyUnit ? 1.55 : 1.05) * (0.65 + nextRand() * 0.75);
+        f.gravity = 13.8;
+        f.isHotDebris = true;
 
         scratchColor
-          .copy(i % 3 === 0 ? COL_HOLO_CYAN_B : COL_HOLO_CYAN_A)
-          .lerp(COL_HOLO_CYAN_DEEP, nextRand() * 0.35);
+          .copy(i % 3 === 0 ? COL_BLAST_CORE : COL_BLAST_FIRE)
+          .lerp(COL_BLAST_RED, nextRand() * 0.45);
         defeatFragInst.setColorAt(idx, scratchColor);
       }
       if (defeatFragInst.instanceColor) {
         defeatFragInst.instanceColor.needsUpdate = true;
       }
+
+      // ④ 遅れて広がり薄れる黒煙パフ
+      spawnSmokePuffs(
+        x,
+        centerY,
+        z,
+        isHeavyUnit ? 11 : 6,
+        isHeavyUnit ? 1.15 : 0.55,
+        isHeavyUnit ? 1.65 : 1.05,
+        0.09,
+      );
+    },
+
+    spawnEnemyMuzzleFlash(
+      x: number,
+      y: number,
+      z: number,
+      heavy: boolean,
+    ): void {
+      if (disposed || !isActive) return;
+      spawnExplosionFlashSlot(
+        x,
+        y,
+        z,
+        heavy ? 0.24 : 0.16,
+        heavy ? 0.92 : 0.56,
+        heavy ? 0.14 : 0.10,
+        0,
+        true,
+      );
+      spawnHitSparksImpl(x, y, z, 'orange', heavy ? 8 : 4);
+    },
+
+    spawnProjectileImpactExplosion(params: {
+      x: number;
+      y: number;
+      z: number;
+      heavy: boolean;
+      isFloor: boolean;
+      normalX?: number;
+      normalY?: number;
+      normalZ?: number;
+    }): void {
+      if (disposed || !isActive) return;
+      const { x, y, z, heavy, isFloor } = params;
+      const nx = params.normalX ?? 0;
+      const ny = params.normalY ?? 1;
+      const nz = params.normalZ ?? 0;
+
+      // ① オレンジ〜白の着弾爆炎球
+      spawnExplosionFlashSlot(
+        x,
+        isFloor ? y + 0.18 : y,
+        z,
+        heavy ? 0.34 : 0.22,
+        heavy ? 2.15 : 1.25,
+        heavy ? 0.32 : 0.22,
+        0,
+        false,
+      );
+
+      // ② 地面または壁面に沿った着弾ショックリング
+      spawnBlastRingSlot({
+        x: isFloor ? x : x + nx * 0.06,
+        y: isFloor ? Math.max(y, 0) + DUST_Y_FLOOR : y,
+        z: isFloor ? z : z + nz * 0.06,
+        startRadius: heavy ? 0.35 : 0.22,
+        endRadius: heavy ? 3.25 : 1.85,
+        life: heavy ? 0.42 : 0.30,
+        delay: 0.01,
+        tiltX: 0,
+        tiltZ: 0,
+        spinSpeed: 2.8,
+        kind: 'fire',
+        hasCustomNormal: !isFloor,
+        nx,
+        ny,
+        nz,
+      });
+
+      // ③ 飛散火花＆赤熱破片
+      spawnHitSparksImpl(
+        x,
+        isFloor ? y + 0.16 : y,
+        z,
+        'orange',
+        heavy ? 16 : 8,
+      );
+
+      if (heavy) {
+        const debrisCount = lowStimulus ? 4 : 8;
+        for (let i = 0; i < debrisCount; i += 1) {
+          const idx = defeatFragCursor;
+          defeatFragCursor = (defeatFragCursor + 1) % MAX_DEFEAT_FRAGS;
+          const f = defeatFragSlots[idx];
+          if (!f.active) activeDefeatFragCount += 1;
+          f.active = true;
+          f.age = 0;
+          f.delay = 0;
+          f.life = 0.38 + nextRand() * 0.32;
+          const ang = (Math.PI * 2 * i) / debrisCount + nextRand() * 0.5;
+          f.x = x;
+          f.y = isFloor ? y + 0.15 : y;
+          f.z = z;
+          const spd = 3.2 + nextRand() * 4.5;
+          f.vx = (isFloor ? Math.cos(ang) : nx * 0.8 + Math.cos(ang) * 0.5) * spd;
+          f.vy = (isFloor ? 3.2 : 1.6) + nextRand() * 3.8;
+          f.vz = (isFloor ? Math.sin(ang) : nz * 0.8 + Math.sin(ang) * 0.5) * spd;
+          f.rotX = nextRand() * Math.PI * 2;
+          f.rotY = nextRand() * Math.PI * 2;
+          f.rotZ = nextRand() * Math.PI * 2;
+          f.spinX = (nextRand() - 0.5) * 14.0;
+          f.spinY = (nextRand() - 0.5) * 14.0;
+          f.spinZ = (nextRand() - 0.5) * 14.0;
+          f.baseScale = 0.72 + nextRand() * 0.55;
+          f.gravity = 14.5;
+          f.isHotDebris = true;
+          scratchColor.copy(COL_BLAST_FIRE).lerp(COL_BLAST_CORE, nextRand() * 0.5);
+          defeatFragInst.setColorAt(idx, scratchColor);
+        }
+        if (defeatFragInst.instanceColor) defeatFragInst.instanceColor.needsUpdate = true;
+
+        // ④ 黒煙パフ（控えめな3〜4粒で着弾の重量感を強調）
+        spawnSmokePuffs(
+          x,
+          isFloor ? y + 0.32 : y,
+          z,
+          4,
+          0.45,
+          0.82,
+          0.04,
+        );
+      }
+
+      // ⑤ 短時間残る赤熱焦げリング（床／壁面対応）
+      const scIdx = scorchMarkCursor;
+      scorchMarkCursor = (scorchMarkCursor + 1) % MAX_SCORCH_MARKS;
+      const sc = scorchMarkSlots[scIdx];
+      if (!sc.active) activeScorchMarkCount += 1;
+      sc.active = true;
+      sc.age = 0;
+      sc.life = heavy ? 2.2 : 1.3;
+      sc.x = isFloor ? x : x + nx * 0.04;
+      sc.y = isFloor ? Math.max(y, 0) + SCORCH_Y_FLOOR : y;
+      sc.z = isFloor ? z : z + nz * 0.04;
+      sc.radius = heavy ? 1.35 : 0.78;
+      sc.yaw = nextRand() * Math.PI * 2;
+      sc.isFloor = isFloor;
+      sc.nx = nx;
+      sc.ny = ny;
+      sc.nz = nz;
+    },
+
+    spawnFootstepDust(x: number, y: number, z: number): void {
+      if (disposed || !isActive) return;
+      spawnBlastRingSlot({
+        x,
+        y: y + DUST_Y_FLOOR,
+        z,
+        startRadius: 0.24,
+        endRadius: 1.28,
+        life: 0.36,
+        delay: 0,
+        tiltX: 0,
+        tiltZ: 0,
+        spinSpeed: 1.4,
+        kind: 'dust',
+      });
     },
 
     update(dt: number, playerPos: { x: number; y: number; z: number }): void {
@@ -2948,39 +3781,270 @@ export function createVrCombatVfx(
         }
       }
 
-      // 7. 敵撃破：回転分解上昇ホログラム多面体フラグメント更新
+      // 7. 敵撃破：ホログラム多面体＆回転飛散する赤熱装甲破片更新
       if (activeDefeatFragCount > 0) {
-        const drag = Math.exp(-1.9 * safeDt);
+        const drag = Math.exp(-1.6 * safeDt);
+        let colorDirty = false;
         for (let i = 0; i < MAX_DEFEAT_FRAGS; i += 1) {
           const f = defeatFragSlots[i];
           if (!f.active) continue;
           f.age += safeDt;
-          if (f.age >= f.life) {
+          if (f.age < f.delay) {
+            defeatFragInst.setMatrixAt(i, zeroMatrix);
+            continue;
+          }
+          const localAge = f.age - f.delay;
+          if (localAge >= f.life) {
             f.active = false;
             activeDefeatFragCount -= 1;
             defeatFragInst.setMatrixAt(i, zeroMatrix);
             continue;
           }
 
-          const t = f.age / f.life;
+          const t = localAge / f.life;
           f.vx *= drag;
           f.vz *= drag;
+          if (f.gravity > 0) {
+            f.vy -= f.gravity * safeDt;
+          }
           f.x += f.vx * safeDt;
           f.y += f.vy * safeDt;
           f.z += f.vz * safeDt;
+          if (f.isHotDebris && f.y < 0.06) {
+            f.y = 0.06;
+            f.vy = Math.abs(f.vy) * 0.42;
+            f.vx *= 0.72;
+            f.vz *= 0.72;
+          }
           f.rotX += f.spinX * safeDt;
           f.rotY += f.spinY * safeDt;
           f.rotZ += f.spinZ * safeDt;
 
-          const shrink = (1.0 - t * t) * f.baseScale;
+          const shrink = Math.max(0.02, (1.0 - t * t) * f.baseScale);
           scratchEuler.set(f.rotX, f.rotY, f.rotZ, 'YXZ');
           scratchQuat.setFromEuler(scratchEuler);
           scratchPos.set(f.x, f.y, f.z);
-          scratchScale.set(shrink, shrink * 1.25, shrink);
+          scratchScale.set(
+            f.isHotDebris ? shrink * 1.45 : shrink,
+            f.isHotDebris ? shrink * 0.62 : shrink * 1.25,
+            shrink,
+          );
           scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
           defeatFragInst.setMatrixAt(i, scratchMatrix);
+
+          if (f.isHotDebris) {
+            // 白熱 → オレンジ → 赤熱 → 暗赤へと冷却フェード
+            if (t < 0.35) {
+              scratchColor.copy(COL_BLAST_CORE).lerp(COL_BLAST_FIRE, t / 0.35);
+            } else {
+              scratchColor
+                .copy(COL_BLAST_FIRE)
+                .lerp(COL_EMBER_DARK, (t - 0.35) / 0.65);
+            }
+            scratchColor.multiplyScalar(Math.max(0.0, 1.0 - t * 0.85));
+            defeatFragInst.setColorAt(i, scratchColor);
+            colorDirty = true;
+          }
         }
         defeatFragInst.instanceMatrix.needsUpdate = true;
+        if (colorDirty && defeatFragInst.instanceColor) {
+          defeatFragInst.instanceColor.needsUpdate = true;
+        }
+      }
+
+      // 8. 爆発＆マズルフラッシュ球更新
+      if (activeExplosionFlashCount > 0) {
+        for (let i = 0; i < MAX_EXPLOSION_FLASHES; i += 1) {
+          const fl = explosionFlashSlots[i];
+          if (!fl.active) continue;
+          fl.age += safeDt;
+          if (fl.age < fl.delay) {
+            explosionFlashInst.setMatrixAt(i, zeroMatrix);
+            continue;
+          }
+          const localAge = fl.age - fl.delay;
+          if (localAge >= fl.life) {
+            fl.active = false;
+            activeExplosionFlashCount -= 1;
+            explosionFlashInst.setMatrixAt(i, zeroMatrix);
+            continue;
+          }
+
+          const t = localAge / fl.life;
+          const easeOut = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);
+          const rad = fl.startRadius + (fl.endRadius - fl.startRadius) * easeOut;
+          const fade = Math.max(0.0, (1.0 - t) * (1.0 - t));
+
+          scratchQuat.setFromAxisAngle(AXIS_Y, elapsedTime * 4.5 + i);
+          scratchPos.set(fl.x, fl.y, fl.z);
+          scratchScale.setScalar(rad);
+          scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+          explosionFlashInst.setMatrixAt(i, scratchMatrix);
+
+          if (fl.isMuzzle) {
+            scratchColor
+              .copy(COL_BLAST_CORE)
+              .lerp(COL_BLAST_FIRE, t)
+              .multiplyScalar(fade);
+          } else if (t < 0.28) {
+            scratchColor
+              .copy(COL_BLAST_CORE)
+              .lerp(COL_BLAST_FIRE, t / 0.28)
+              .multiplyScalar(0.95 + (1 - t) * 0.2);
+          } else {
+            scratchColor
+              .copy(COL_BLAST_FIRE)
+              .lerp(COL_BLAST_RED, (t - 0.28) / 0.72)
+              .multiplyScalar(fade * 1.15);
+          }
+          explosionFlashInst.setColorAt(i, scratchColor);
+        }
+        explosionFlashInst.instanceMatrix.needsUpdate = true;
+        if (explosionFlashInst.instanceColor) {
+          explosionFlashInst.instanceColor.needsUpdate = true;
+        }
+      }
+
+      // 9. 爆発2重衝撃リング・着弾ショックリング・足元ダストリング更新
+      if (activeBlastRingCount > 0) {
+        for (let i = 0; i < MAX_BLAST_RINGS; i += 1) {
+          const r = blastRingSlots[i];
+          if (!r.active) continue;
+          r.age += safeDt;
+          if (r.age < r.delay) {
+            blastRingInst.setMatrixAt(i, zeroMatrix);
+            continue;
+          }
+          const localAge = r.age - r.delay;
+          if (localAge >= r.life) {
+            r.active = false;
+            activeBlastRingCount -= 1;
+            blastRingInst.setMatrixAt(i, zeroMatrix);
+            continue;
+          }
+
+          const t = localAge / r.life;
+          const easeOut = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);
+          const rad = r.startRadius + (r.endRadius - r.startRadius) * easeOut;
+          const fade = Math.max(0.0, 1.0 - t * t);
+          r.yaw += r.spinSpeed * safeDt;
+
+          if (r.hasCustomNormal) {
+            alignQuatToUpNormal(r.nx, r.ny, r.nz);
+          } else {
+            scratchEuler.set(r.tiltX, r.yaw, r.tiltZ, 'YXZ');
+            scratchQuat.setFromEuler(scratchEuler);
+          }
+          scratchPos.set(r.x, r.y, r.z);
+          scratchScale.set(rad, 1, rad);
+          scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+          blastRingInst.setMatrixAt(i, scratchMatrix);
+
+          if (r.kind === 'dust') {
+            scratchColor.copy(COL_DUST_RING).multiplyScalar(fade * 0.58);
+          } else if (t < 0.25) {
+            scratchColor
+              .copy(COL_BLAST_CORE)
+              .lerp(COL_BLAST_FIRE, t / 0.25)
+              .multiplyScalar(fade);
+          } else {
+            scratchColor
+              .copy(COL_BLAST_FIRE)
+              .lerp(COL_BLAST_RED, (t - 0.25) / 0.75)
+              .multiplyScalar(fade);
+          }
+          blastRingInst.setColorAt(i, scratchColor);
+        }
+        blastRingInst.instanceMatrix.needsUpdate = true;
+        if (blastRingInst.instanceColor) {
+          blastRingInst.instanceColor.needsUpdate = true;
+        }
+      }
+
+      // 10. 遅れて広がり薄れる黒煙パフ更新
+      if (activeSmokePuffCount > 0) {
+        const drag = Math.exp(-1.5 * safeDt);
+        for (let i = 0; i < MAX_SMOKE_PUFFS; i += 1) {
+          const p = smokePuffSlots[i];
+          if (!p.active) continue;
+          p.age += safeDt;
+          if (p.age < p.delay) {
+            smokePuffInst.setMatrixAt(i, zeroMatrix);
+            continue;
+          }
+          const localAge = p.age - p.delay;
+          if (localAge >= p.life) {
+            p.active = false;
+            activeSmokePuffCount -= 1;
+            smokePuffInst.setMatrixAt(i, zeroMatrix);
+            continue;
+          }
+
+          const t = localAge / p.life;
+          p.vx *= drag;
+          p.vz *= drag;
+          p.vy *= Math.exp(-0.65 * safeDt);
+          p.x += p.vx * safeDt;
+          p.y += p.vy * safeDt;
+          p.z += p.vz * safeDt;
+          p.rotY += p.spinY * safeDt;
+
+          // 序盤は大きく膨らみ、終盤は薄れながら縮小消滅
+          const expandT = Math.min(1.0, t / 0.55);
+          const shrinkT = t > 0.6 ? (t - 0.6) / 0.4 : 0;
+          const sc =
+            (p.startScale + (p.endScale - p.startScale) * (1 - (1 - expandT) * (1 - expandT))) *
+            Math.max(0.02, 1.0 - shrinkT * shrinkT);
+
+          scratchEuler.set(p.rotX, p.rotY, 0, 'YXZ');
+          scratchQuat.setFromEuler(scratchEuler);
+          scratchPos.set(p.x, p.y, p.z);
+          scratchScale.setScalar(sc);
+          scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+          smokePuffInst.setMatrixAt(i, scratchMatrix);
+        }
+        smokePuffInst.instanceMatrix.needsUpdate = true;
+      }
+
+      // 11. 着弾赤熱焦げリング更新（短時間残って冷却＆消滅）
+      if (activeScorchMarkCount > 0) {
+        for (let i = 0; i < MAX_SCORCH_MARKS; i += 1) {
+          const sc = scorchMarkSlots[i];
+          if (!sc.active) continue;
+          sc.age += safeDt;
+          if (sc.age >= sc.life) {
+            sc.active = false;
+            activeScorchMarkCount -= 1;
+            scorchMarkInst.setMatrixAt(i, zeroMatrix);
+            continue;
+          }
+
+          const t = sc.age / sc.life;
+          const fadeOut = t > 0.65 ? Math.max(0.02, 1.0 - (t - 0.65) / 0.35) : 1.0;
+          const r = sc.radius * (0.85 + Math.min(0.15, t * 1.5)) * (0.65 + 0.35 * fadeOut);
+
+          if (sc.isFloor) {
+            scratchQuat.setFromAxisAngle(AXIS_Y, sc.yaw);
+          } else {
+            alignQuatToUpNormal(sc.nx, sc.ny, sc.nz);
+          }
+          scratchPos.set(sc.x, sc.y, sc.z);
+          scratchScale.set(r, 1, r);
+          scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+          scorchMarkInst.setMatrixAt(i, scratchMatrix);
+
+          // 序盤は赤熱ハイライト、後半は落ち着いた焦げ色へ冷却
+          const cool = Math.min(1.0, t * 1.35);
+          scratchColor
+            .copy(COL_WHITE)
+            .lerp(COL_SMOKE_MID, cool * 0.55)
+            .multiplyScalar(fadeOut);
+          scorchMarkInst.setColorAt(i, scratchColor);
+        }
+        scorchMarkInst.instanceMatrix.needsUpdate = true;
+        if (scorchMarkInst.instanceColor) {
+          scorchMarkInst.instanceColor.needsUpdate = true;
+        }
       }
     },
 
