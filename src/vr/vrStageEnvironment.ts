@@ -1687,7 +1687,7 @@ export function createVrStageEnvironment(
   };
 
   const triggerTerminalActivated = (): void => {
-    if (isDisposed || terminalActivated) return;
+    if (isDisposed) return;
     terminalActivated = true;
     celebrationPulseAge = 0;
     pulseRing0.visible = true;

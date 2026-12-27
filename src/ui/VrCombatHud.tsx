@@ -1,0 +1,2489 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type ReactElement,
+  type TouchEvent as ReactTouchEvent,
+} from 'react';
+import {
+  VR_ACCESS_MODE_LABELS,
+  type VrAccessMode,
+} from '../vr/vrTypes';
+import {
+  VR_COMBAT_CONSTANTS,
+  type VrBuddyCalloutEmotion,
+  type VrCombatHudSnapshot,
+  type VrCombatRank,
+} from '../vr/vrCombatTypes';
+
+export interface VrCombatHudProps {
+  readonly hud: VrCombatHudSnapshot;
+  readonly fps: number;
+  readonly onMoveInput: (x: number, y: number) => void;
+  readonly onLookDelta: (dx: number, dy: number) => void;
+  readonly onPulseFireChange: (held: boolean) => void;
+  readonly onDodgePress: () => void;
+  readonly onZeroNovaPress: () => void;
+  readonly onActivateTerminal: () => void;
+  readonly onTogglePause: () => void;
+  readonly onToggleLowStimulus: () => void;
+  readonly onRestartStage: () => void;
+  readonly onAbortStage: () => void;
+  readonly onReturnToLobby: () => void;
+  readonly onExitToCity: () => void;
+}
+
+const FONT_FAMILY =
+  "'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', 'Noto Sans JP', system-ui, -apple-system, sans-serif";
+const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+const STICK_MAX_RADIUS_PX = 44;
+const STICK_DEADZONE = 0.06;
+
+const HUD_KEYFRAMES_CSS = `
+@keyframes zf2NovaPulse {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 22px rgba(251, 191, 36, 0.72), 0 0 40px rgba(34, 211, 238, 0.45); }
+  50% { transform: scale(1.06); box-shadow: 0 0 34px rgba(251, 191, 36, 0.95), 0 0 56px rgba(56, 189, 248, 0.72); }
+}
+@keyframes zf2ReversalPop {
+  0% { opacity: 0; transform: translate(-50%, 12px) scale(0.84); }
+  18% { opacity: 1; transform: translate(-50%, 0px) scale(1.06); }
+  32% { opacity: 1; transform: translate(-50%, 0px) scale(1); }
+  85% { opacity: 1; transform: translate(-50%, -4px) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -14px) scale(0.96); }
+}
+@keyframes zf2WindowBlink {
+  0%, 100% { box-shadow: 0 0 18px rgba(216, 255, 255, 0.9), 0 0 34px rgba(56, 246, 255, 0.75); }
+  50% { box-shadow: 0 0 30px rgba(255, 255, 255, 1), 0 0 48px rgba(56, 246, 255, 0.95); }
+}
+@keyframes zf2CalloutIn {
+  0% { opacity: 0; transform: translate(-50%, -8px) scale(0.96); }
+  100% { opacity: 1; transform: translate(-50%, 0px) scale(1); }
+}
+`;
+
+function formatVrTimeMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '00:00.0';
+  const totalTenths = Math.floor(ms / 100);
+  const tenths = totalTenths % 10;
+  const totalSec = Math.floor(totalTenths / 10);
+  const sec = totalSec % 60;
+  const min = Math.floor(totalSec / 60);
+  return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${tenths}`;
+}
+
+function getFpsColor(fps: number): string {
+  if (fps >= 45) return '#34d399';
+  if (fps >= 28) return '#fbbf24';
+  return '#fb7185';
+}
+
+function getModeStyle(mode: VrAccessMode): {
+  readonly icon: string;
+  readonly bg: string;
+  readonly border: string;
+  readonly color: string;
+} {
+  if (mode === 'action') {
+    return {
+      icon: '⚡',
+      bg: 'linear-gradient(135deg, rgba(14, 165, 233, 0.36), rgba(99, 102, 241, 0.42))',
+      border: '1px solid rgba(56, 189, 248, 0.85)',
+      color: '#e0f2fe',
+    };
+  }
+  if (mode === 'family') {
+    return {
+      icon: '🛡️',
+      bg: 'linear-gradient(135deg, rgba(16, 185, 129, 0.3), rgba(6, 182, 212, 0.3))',
+      border: '1px solid rgba(52, 211, 153, 0.75)',
+      color: '#d1fae5',
+    };
+  }
+  return {
+    icon: '🔒',
+    bg: 'rgba(71, 85, 105, 0.48)',
+    border: '1px solid rgba(148, 163, 184, 0.55)',
+    color: '#cbd5e1',
+  };
+}
+
+function getRankVisual(rank: VrCombatRank): {
+  readonly bg: string;
+  readonly border: string;
+  readonly color: string;
+  readonly shadow: string;
+  readonly subtitle: string;
+} {
+  switch (rank) {
+    case 'S':
+      return {
+        bg: 'linear-gradient(135deg, rgba(251, 191, 36, 0.35), rgba(34, 211, 238, 0.35))',
+        border: '2px solid #fde047',
+        color: '#fef08a',
+        shadow: '0 0 28px rgba(250, 204, 21, 0.52), 0 0 42px rgba(34, 211, 238, 0.35)',
+        subtitle: 'PERFECT LINK!',
+      };
+    case 'A':
+      return {
+        bg: 'linear-gradient(135deg, rgba(14, 165, 233, 0.34), rgba(56, 189, 248, 0.25))',
+        border: '2px solid #38bdf8',
+        color: '#bae6fd',
+        shadow: '0 0 22px rgba(56, 189, 248, 0.42)',
+        subtitle: 'GREAT WORK!',
+      };
+    case 'B':
+      return {
+        bg: 'linear-gradient(135deg, rgba(16, 185, 129, 0.3), rgba(6, 182, 212, 0.24))',
+        border: '2px solid #34d399',
+        color: '#a7f3d0',
+        shadow: '0 0 18px rgba(52, 211, 153, 0.32)',
+        subtitle: 'NICE RUN!',
+      };
+    case 'C':
+      return {
+        bg: 'rgba(51, 65, 85, 0.65)',
+        border: '2px solid rgba(148, 163, 184, 0.72)',
+        color: '#e2e8f0',
+        shadow: '0 0 14px rgba(148, 163, 184, 0.25)',
+        subtitle: 'GOOD TRY!',
+      };
+    case 'D':
+      return {
+        bg: 'rgba(120, 53, 15, 0.38)',
+        border: '2px solid rgba(251, 146, 60, 0.72)',
+        color: '#fed7aa',
+        shadow: '0 0 14px rgba(251, 146, 60, 0.28)',
+        subtitle: 'NEXT TIME!',
+      };
+  }
+}
+
+function KacchoFaceIcon({
+  emotion,
+}: {
+  readonly emotion: VrBuddyCalloutEmotion;
+}): ReactElement {
+  const visorColor =
+    emotion === 'alert'
+      ? '#fb923c'
+      : emotion === 'excited' || emotion === 'proud'
+        ? '#fde047'
+        : '#38f6ff';
+  const shellStroke = emotion === 'alert' ? '#fdba74' : '#7dd3fc';
+
+  return (
+    <svg
+      width="34"
+      height="34"
+      viewBox="0 0 36 36"
+      aria-hidden="true"
+      style={{ flexShrink: 0 }}
+    >
+      {/* アンテナ */}
+      <line
+        x1="18"
+        y1="3"
+        x2="18"
+        y2="8"
+        stroke={shellStroke}
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+      <circle cx="18" cy="3" r="2.2" fill={visorColor} />
+      {/* ドローン本体シェル */}
+      <rect
+        x="4"
+        y="8"
+        width="28"
+        height="22"
+        rx="10"
+        fill="#0b1f38"
+        stroke={shellStroke}
+        strokeWidth="1.8"
+      />
+      {/* 顔バイザー */}
+      <rect x="7.5" y="12" width="21" height="14" rx="6" fill="#04101f" />
+      {emotion === 'excited' || emotion === 'proud' ? (
+        <>
+          {/* 星目 */}
+          <path
+            d="M13 15.2 L14 17.5 L16.4 17.8 L14.5 19.3 L15 21.7 L13 20.4 L11 21.7 L11.5 19.3 L9.6 17.8 L12 17.5 Z"
+            fill={visorColor}
+          />
+          <path
+            d="M23 15.2 L24 17.5 L26.4 17.8 L24.5 19.3 L25 21.7 L23 20.4 L21 21.7 L21.5 19.3 L19.6 17.8 L22 17.5 Z"
+            fill={visorColor}
+          />
+        </>
+      ) : emotion === 'happy' ? (
+        <>
+          {/* にっこり目 */}
+          <path
+            d="M10.5 19.5 Q13 15.5 15.5 19.5"
+            fill="none"
+            stroke={visorColor}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+          />
+          <path
+            d="M20.5 19.5 Q23 15.5 25.5 19.5"
+            fill="none"
+            stroke={visorColor}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+          />
+        </>
+      ) : emotion === 'alert' ? (
+        <>
+          {/* 警戒目 */}
+          <path
+            d="M10.5 16.5 L15.5 18.5 L10.5 20.5"
+            fill="none"
+            stroke={visorColor}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M25.5 16.5 L20.5 18.5 L25.5 20.5"
+            fill="none"
+            stroke={visorColor}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </>
+      ) : (
+        <>
+          <circle cx="13" cy="18.8" r="2.3" fill={visorColor} />
+          <circle cx="23" cy="18.8" r="2.3" fill={visorColor} />
+        </>
+      )}
+    </svg>
+  );
+}
+
+const MODAL_BACKDROP_STYLE: CSSProperties = {
+  position: 'fixed',
+  inset: 0,
+  zIndex: 1240,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: '16px',
+  background:
+    'radial-gradient(circle at 50% 25%, rgba(14, 116, 144, 0.28), rgba(4, 10, 22, 0.8))',
+  backdropFilter: 'blur(9px)',
+  WebkitBackdropFilter: 'blur(9px)',
+  fontFamily: FONT_FAMILY,
+  color: '#f0f9ff',
+  boxSizing: 'border-box',
+  userSelect: 'none',
+  WebkitUserSelect: 'none',
+  pointerEvents: 'auto',
+};
+
+const MODAL_CARD_STYLE: CSSProperties = {
+  width: 'min(520px, 94vw)',
+  maxHeight: '92vh',
+  overflowY: 'auto',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '12px',
+  padding: '20px 22px',
+  borderRadius: '20px',
+  background:
+    'linear-gradient(155deg, rgba(9, 23, 42, 0.96) 0%, rgba(5, 14, 28, 0.97) 100%)',
+  border: '1.5px solid rgba(56, 189, 248, 0.56)',
+  boxShadow:
+    '0 24px 64px rgba(0, 8, 22, 0.78), inset 0 1px 0 rgba(186, 230, 253, 0.24)',
+  boxSizing: 'border-box',
+};
+
+const PRIMARY_BTN_STYLE: CSSProperties = {
+  minHeight: '50px',
+  padding: '12px 18px',
+  borderRadius: '14px',
+  border: '1.5px solid rgba(125, 211, 252, 0.95)',
+  background:
+    'linear-gradient(135deg, rgba(14, 165, 233, 0.96), rgba(6, 182, 212, 0.96))',
+  color: '#031222',
+  fontWeight: 900,
+  fontSize: '15.5px',
+  cursor: 'pointer',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: '8px',
+  boxShadow: '0 6px 22px rgba(14, 165, 233, 0.38)',
+};
+
+const SECONDARY_BTN_STYLE: CSSProperties = {
+  minHeight: '46px',
+  padding: '10px 16px',
+  borderRadius: '13px',
+  border: '1px solid rgba(125, 211, 252, 0.44)',
+  background: 'rgba(15, 37, 64, 0.86)',
+  color: '#e0f2fe',
+  fontWeight: 800,
+  fontSize: '14px',
+  cursor: 'pointer',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: '8px',
+};
+
+const AMBER_BTN_STYLE: CSSProperties = {
+  minHeight: '46px',
+  padding: '10px 16px',
+  borderRadius: '13px',
+  border: '1.5px solid rgba(251, 191, 36, 0.8)',
+  background:
+    'linear-gradient(135deg, rgba(245, 158, 11, 0.26), rgba(217, 119, 6, 0.34))',
+  color: '#fef3c7',
+  fontWeight: 800,
+  fontSize: '14px',
+  cursor: 'pointer',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: '8px',
+};
+
+const DANGER_BTN_STYLE: CSSProperties = {
+  minHeight: '46px',
+  padding: '10px 16px',
+  borderRadius: '13px',
+  border: '1px solid rgba(251, 113, 133, 0.64)',
+  background: 'rgba(136, 19, 55, 0.36)',
+  color: '#ffe4e6',
+  fontWeight: 800,
+  fontSize: '14px',
+  cursor: 'pointer',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: '8px',
+};
+
+/**
+ * PHASE 7-ZF2: VR ステージ戦闘専用マルチタッチ HUD ＆ リッチリザルト UI。
+ * - iPad 横画面（1024×768）での左手移動スティック＋右手視点ドラッグ＋親指アクション同時入力を完全分離。
+ * - pointercancel / blur / visibilitychange / 回転 / ポーズ / 退場 / アンマウント時に全押下を 100% 即時解除。
+ */
+export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
+  const {
+    hud,
+    fps,
+    onMoveInput,
+    onLookDelta,
+    onPulseFireChange,
+    onDodgePress,
+    onZeroNovaPress,
+    onActivateTerminal,
+    onTogglePause,
+    onToggleLowStimulus,
+    onRestartStage,
+    onAbortStage,
+    onReturnToLobby,
+    onExitToCity,
+  } = props;
+
+  // マルチタッチ専用ポインタID分離追跡（押しっぱなし残留ゼロ保証）
+  const stickZoneRef = useRef<HTMLDivElement | null>(null);
+  const stickPointerIdRef = useRef<number | null>(null);
+  const stickCenterRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const lookPointerIdRef = useRef<number | null>(null);
+  const lookLastPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const firePointerIdRef = useRef<number | null>(null);
+  const keyboardFireHeldRef = useRef<boolean>(false);
+
+  const [knobOffset, setKnobOffset] = useState<{ x: number; y: number }>({
+    x: 0,
+    y: 0,
+  });
+  const [stickActive, setStickActive] = useState(false);
+
+  // 最新コールバック参照（グローバルリスナーやアンマウント時にも安全）
+  const callbacksRef = useRef({
+    onMoveInput,
+    onLookDelta,
+    onPulseFireChange,
+    onDodgePress,
+    onZeroNovaPress,
+    onActivateTerminal,
+    onTogglePause,
+  });
+  callbacksRef.current = {
+    onMoveInput,
+    onLookDelta,
+    onPulseFireChange,
+    onDodgePress,
+    onZeroNovaPress,
+    onActivateTerminal,
+    onTogglePause,
+  };
+
+  const releaseAllInputs = useCallback(() => {
+    const hadStick = stickPointerIdRef.current !== null;
+    stickPointerIdRef.current = null;
+    lookPointerIdRef.current = null;
+    const hadFire =
+      firePointerIdRef.current !== null || keyboardFireHeldRef.current;
+    firePointerIdRef.current = null;
+    keyboardFireHeldRef.current = false;
+
+    setStickActive(false);
+    setKnobOffset({ x: 0, y: 0 });
+
+    if (hadStick) {
+      callbacksRef.current.onMoveInput(0, 0);
+    }
+    if (hadFire) {
+      callbacksRef.current.onPulseFireChange(false);
+    }
+  }, []);
+
+  // ポーズ・フェーズ変化・アンマウント時に全入力を 100% 解除
+  useEffect(() => {
+    if (hud.phase !== 'stage' || hud.isPaused) {
+      releaseAllInputs();
+    }
+  }, [hud.phase, hud.isPaused, releaseAllInputs]);
+
+  useEffect(() => {
+    const onBlur = () => releaseAllInputs();
+    const onVisibility = () => {
+      if (document.hidden) {
+        releaseAllInputs();
+      }
+    };
+    const onResizeOrOrient = () => releaseAllInputs();
+
+    window.addEventListener('blur', onBlur);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('orientationchange', onResizeOrOrient);
+    window.addEventListener('resize', onResizeOrOrient);
+
+    return () => {
+      window.removeEventListener('blur', onBlur);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('orientationchange', onResizeOrOrient);
+      window.removeEventListener('resize', onResizeOrOrient);
+      releaseAllInputs();
+    };
+  }, [releaseAllInputs]);
+
+  // PC キーボード補助（WASD移動は既存 InputManager と完全両立）
+  const hudFlagsRef = useRef({
+    phase: hud.phase,
+    isPaused: hud.isPaused,
+    nearbyTerminal: hud.nearbyTerminal,
+    terminalAvailable: hud.terminalAvailable,
+  });
+  hudFlagsRef.current = {
+    phase: hud.phase,
+    isPaused: hud.isPaused,
+    nearbyTerminal: hud.nearbyTerminal,
+    terminalAvailable: hud.terminalAvailable,
+  };
+
+  useEffect(() => {
+    if (hud.phase !== 'stage') return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const flags = hudFlagsRef.current;
+      if (flags.phase !== 'stage' || flags.isPaused) return;
+
+      if (
+        (e.code === 'Space' ||
+          e.code === 'ShiftLeft' ||
+          e.code === 'ShiftRight') &&
+        !e.repeat
+      ) {
+        e.preventDefault();
+        callbacksRef.current.onDodgePress();
+        return;
+      }
+
+      if (e.code === 'KeyJ' && !e.repeat) {
+        e.preventDefault();
+        keyboardFireHeldRef.current = true;
+        callbacksRef.current.onPulseFireChange(true);
+        return;
+      }
+
+      if (e.code === 'KeyQ' && !e.repeat) {
+        e.preventDefault();
+        callbacksRef.current.onZeroNovaPress();
+        return;
+      }
+
+      if ((e.code === 'KeyE' || e.code === 'KeyF') && !e.repeat) {
+        if (flags.nearbyTerminal && flags.terminalAvailable) {
+          e.preventDefault();
+          callbacksRef.current.onActivateTerminal();
+        }
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'KeyJ' && keyboardFireHeldRef.current) {
+        keyboardFireHeldRef.current = false;
+        if (firePointerIdRef.current === null) {
+          callbacksRef.current.onPulseFireChange(false);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [hud.phase]);
+
+  const showStageHud = hud.phase === 'stage';
+  const showResultModal = hud.phase === 'result' && hud.combatResult !== null;
+
+  if (!showStageHud && !showResultModal) {
+    return null;
+  }
+
+  const stopPointerProp = (e: ReactPointerEvent<HTMLElement>) => {
+    e.stopPropagation();
+  };
+  const stopTouchProp = (e: ReactTouchEvent<HTMLElement>) => {
+    e.stopPropagation();
+  };
+
+  // --- 左下仮想ジョイスティック制御 ---
+  const updateStickFromClient = (clientX: number, clientY: number) => {
+    const dx = clientX - stickCenterRef.current.x;
+    const dy = clientY - stickCenterRef.current.y;
+    const dist = Math.hypot(dx, dy);
+    const clampedDist = Math.min(dist, STICK_MAX_RADIUS_PX);
+    const nx = dist > 1e-4 ? (dx / dist) * clampedDist : 0;
+    const ny = dist > 1e-4 ? (dy / dist) * clampedDist : 0;
+
+    setKnobOffset({ x: nx, y: ny });
+
+    const normMag = clampedDist / STICK_MAX_RADIUS_PX;
+    if (normMag < STICK_DEADZONE) {
+      onMoveInput(0, 0);
+    } else {
+      const scaled = (normMag - STICK_DEADZONE) / (1 - STICK_DEADZONE);
+      const outX = (nx / clampedDist) * scaled;
+      // 画面上方向(-Y)が前進(+1)
+      const outY = (-ny / clampedDist) * scaled;
+      onMoveInput(outX, outY);
+    }
+  };
+
+  const handleStickDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (hud.isPaused || stickPointerIdRef.current !== null) return;
+    const el = stickZoneRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    stickCenterRef.current = {
+      x: rect.left + rect.width * 0.5,
+      y: rect.top + rect.height * 0.5,
+    };
+    stickPointerIdRef.current = e.pointerId;
+    setStickActive(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Safari 一部状況での pointerCapture 例外を安全吸収
+    }
+    updateStickFromClient(e.clientX, e.clientY);
+  };
+
+  const handleStickMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (stickPointerIdRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    updateStickFromClient(e.clientX, e.clientY);
+  };
+
+  const handleStickEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (stickPointerIdRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    stickPointerIdRef.current = null;
+    setStickActive(false);
+    setKnobOffset({ x: 0, y: 0 });
+    onMoveInput(0, 0);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  // --- 右側・空き領域ドラッグ視点回転 ---
+  const handleLookDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (hud.isPaused) return;
+    if (lookPointerIdRef.current !== null) return;
+    if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
+    lookPointerIdRef.current = e.pointerId;
+    lookLastPosRef.current = { x: e.clientX, y: e.clientY };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleLookMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (lookPointerIdRef.current !== e.pointerId) return;
+    const dx = e.clientX - lookLastPosRef.current.x;
+    const dy = e.clientY - lookLastPosRef.current.y;
+    lookLastPosRef.current = { x: e.clientX, y: e.clientY };
+    if (dx !== 0 || dy !== 0) {
+      onLookDelta(dx, dy);
+    }
+  };
+
+  const handleLookEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (lookPointerIdRef.current !== e.pointerId) return;
+    lookPointerIdRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  // --- パルス連射ボタン ---
+  const handleFireDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (hud.isPaused) return;
+    firePointerIdRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    onPulseFireChange(true);
+  };
+
+  const handleFireEnd = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (firePointerIdRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    firePointerIdRef.current = null;
+    if (!keyboardFireHeldRef.current) {
+      onPulseFireChange(false);
+    }
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  // --- 各種ゲージ・進捗算出 ---
+  const modeInfo = VR_ACCESS_MODE_LABELS[hud.accessMode];
+  const modeStyle = getModeStyle(hud.accessMode);
+  const shieldPct =
+    hud.maxShield > 0
+      ? Math.max(0, Math.min(100, (hud.shield / hud.maxShield) * 100))
+      : 0;
+  const isLowShield =
+    hud.shield <= VR_COMBAT_CONSTANTS.PLAYER_LOW_SHIELD_THRESHOLD;
+  const energyPct =
+    hud.maxEnergy > 0
+      ? Math.max(0, Math.min(100, (hud.energy / hud.maxEnergy) * 100))
+      : 0;
+
+  const dodgeCdRatio =
+    hud.dodgeCooldownTotalSec > 0
+      ? Math.max(
+          0,
+          Math.min(1, hud.dodgeCooldownRemainingSec / hud.dodgeCooldownTotalSec),
+        )
+      : 0;
+  const dodgeReady = dodgeCdRatio <= 0.001;
+  const dodgeRingCircumference = 2 * Math.PI * 33;
+  const dodgeRingOffset = dodgeRingCircumference * (1 - dodgeCdRatio);
+
+  const novaRingCircumference = 2 * Math.PI * 35;
+  const novaRingOffset = novaRingCircumference * (1 - energyPct / 100);
+
+  const comboTimeRatio = Math.max(
+    0,
+    Math.min(
+      1,
+      hud.comboRemainingSec / VR_COMBAT_CONSTANTS.REVERSAL_COMBO_WINDOW_SEC,
+    ),
+  );
+  const showComboBadge = hud.comboMultiplier > 1.001 || hud.comboRemainingSec > 0;
+  const waveTag = hud.stageId === 'practice_abstract' ? 'STEP' : 'WAVE';
+
+  const result = hud.combatResult;
+
+  return (
+    <>
+      <style>{HUD_KEYFRAMES_CSS}</style>
+
+      {/* ================================================================= */}
+      {/* 1. VR ステージ戦闘 HUD（phase === 'stage'）                        */}
+      {/* ================================================================= */}
+      {showStageHud && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1170,
+            pointerEvents: 'none',
+            fontFamily: FONT_FAMILY,
+            color: '#f0f9ff',
+            userSelect: 'none',
+            WebkitUserSelect: 'none',
+            touchAction: 'none',
+          }}
+        >
+          {/* 被弾シールド周辺ビネット（低刺激時は控えめ） */}
+          {hud.hitFlash01 > 0.01 && (
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                inset: 0,
+                pointerEvents: 'none',
+                boxShadow: `inset 0 0 ${hud.lowStimulus ? 65 : 110}px rgba(251, 146, 60, ${
+                  hud.hitFlash01 * (hud.lowStimulus ? 0.36 : 0.62)
+                })`,
+                background: `radial-gradient(circle at 50% 50%, transparent 56%, rgba(234, 88, 12, ${
+                  hud.hitFlash01 * (hud.lowStimulus ? 0.14 : 0.26)
+                }) 100%)`,
+              }}
+            />
+          )}
+
+          {/* ZERO NOVA 発動瞬間フラッシュ */}
+          {hud.novaFlash01 > 0.01 && (
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                inset: 0,
+                pointerEvents: 'none',
+                background: `radial-gradient(circle at 50% 50%, rgba(186, 250, 255, ${
+                  hud.novaFlash01 * (hud.lowStimulus ? 0.16 : 0.34)
+                }) 0%, rgba(14, 165, 233, ${
+                  hud.novaFlash01 * (hud.lowStimulus ? 0.08 : 0.2)
+                }) 55%, transparent 100%)`,
+              }}
+            />
+          )}
+
+          {/* 空き領域ドラッグ視点回転レイヤー（ボタン・スティックより背面に配置） */}
+          {!hud.isPaused && (
+            <div
+              aria-label="してん そうさ エリア"
+              onPointerDown={handleLookDown}
+              onPointerMove={handleLookMove}
+              onPointerUp={handleLookEnd}
+              onPointerCancel={handleLookEnd}
+              onLostPointerCapture={handleLookEnd}
+              style={{
+                position: 'absolute',
+                inset: 0,
+                pointerEvents: 'auto',
+                touchAction: 'none',
+                zIndex: 1,
+              }}
+            />
+          )}
+
+          {/* 中央クロスヘア ＆ 3D ターゲット投影ロックオンレティクル */}
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              pointerEvents: 'none',
+              zIndex: 2,
+            }}
+          >
+            {/* 常時表示の控えめ中央クロスヘア */}
+            <div
+              style={{
+                position: 'absolute',
+                left: '50%',
+                top: '50%',
+                transform: 'translate(-50%, -50%)',
+                width: '26px',
+                height: '26px',
+                opacity: hud.lockOnTarget ? 0.35 : 0.58,
+              }}
+            >
+              <svg width="26" height="26" viewBox="0 0 26 26">
+                <circle
+                  cx="13"
+                  cy="13"
+                  r="9"
+                  fill="none"
+                  stroke="#7dd3fc"
+                  strokeWidth="1.2"
+                  strokeDasharray="4 4"
+                />
+                <circle cx="13" cy="13" r="1.8" fill="#e0f2fe" />
+              </svg>
+            </div>
+
+            {/* 3D ロックオンレティクル */}
+            {hud.lockOnTarget !== null && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: `${hud.lockOnTarget.screenX01 * 100}%`,
+                  top: `${hud.lockOnTarget.screenY01 * 100}%`,
+                  transform: 'translate(-50%, -50%)',
+                  width: '74px',
+                  height: '74px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <svg width="74" height="74" viewBox="0 0 74 74">
+                  {/* サイバーダイヤモンド照準 */}
+                  <polygon
+                    points="37,6 68,37 37,68 6,37"
+                    fill="none"
+                    stroke={
+                      hud.lockOnTarget.isStunned ? '#fde047' : '#38f6ff'
+                    }
+                    strokeWidth="2.2"
+                    strokeDasharray="10 6"
+                  />
+                  {/* HP ミニアーク背景 */}
+                  <circle
+                    cx="37"
+                    cy="37"
+                    r="24"
+                    fill="none"
+                    stroke="rgba(15, 23, 42, 0.72)"
+                    strokeWidth="4"
+                  />
+                  {/* HP ミニアーク残量 */}
+                  <circle
+                    cx="37"
+                    cy="37"
+                    r="24"
+                    fill="none"
+                    stroke={
+                      hud.lockOnTarget.isStunned
+                        ? '#fde047'
+                        : hud.lockOnTarget.hp01 > 0.35
+                          ? '#22d3ee'
+                          : '#fb923c'
+                    }
+                    strokeWidth="3.6"
+                    strokeLinecap="round"
+                    strokeDasharray={`${2 * Math.PI * 24}`}
+                    strokeDashoffset={`${
+                      2 * Math.PI * 24 * (1 - hud.lockOnTarget.hp01)
+                    }`}
+                    transform="rotate(-90 37 37)"
+                  />
+                  <circle cx="37" cy="37" r="2.6" fill="#ffffff" />
+                </svg>
+                <div
+                  style={{
+                    position: 'absolute',
+                    bottom: '-15px',
+                    left: '50%',
+                    transform: 'translateX(-50%)',
+                    whiteSpace: 'nowrap',
+                    padding: '1px 7px',
+                    borderRadius: '999px',
+                    background: 'rgba(4, 15, 30, 0.85)',
+                    border: `1px solid ${
+                      hud.lockOnTarget.isStunned
+                        ? 'rgba(253, 224, 71, 0.85)'
+                        : 'rgba(56, 246, 255, 0.7)'
+                    }`,
+                    fontSize: '10.5px',
+                    fontWeight: 900,
+                    fontFamily: MONO_FONT,
+                    color: hud.lockOnTarget.isStunned ? '#fef08a' : '#cffafe',
+                  }}
+                >
+                  {hud.lockOnTarget.isStunned
+                    ? '⚡ STUN'
+                    : `LOCK ${hud.lockOnTarget.distanceM.toFixed(0)}m`}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 上部左: FPS・モード・ステージ名・タイマー・Wave/Step進捗＆目標 */}
+          <div
+            onPointerDown={stopPointerProp}
+            onTouchStart={stopTouchProp}
+            style={{
+              position: 'absolute',
+              top: 'max(12px, env(safe-area-inset-top))',
+              left: 'max(14px, env(safe-area-inset-left))',
+              zIndex: 5,
+              pointerEvents: 'auto',
+              maxWidth: 'min(340px, 34vw)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '5px',
+              padding: '9px 12px',
+              borderRadius: '14px',
+              background: 'rgba(6, 19, 36, 0.84)',
+              border: '1.5px solid rgba(56, 189, 248, 0.5)',
+              backdropFilter: 'blur(9px)',
+              WebkitBackdropFilter: 'blur(9px)',
+              boxShadow: '0 8px 24px rgba(0, 10, 24, 0.45)',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                flexWrap: 'wrap',
+              }}
+            >
+              <span
+                style={{
+                  fontFamily: MONO_FONT,
+                  fontVariantNumeric: 'tabular-nums',
+                  fontWeight: 900,
+                  fontSize: '11.5px',
+                  padding: '2px 7px',
+                  borderRadius: '7px',
+                  background: 'rgba(2, 12, 26, 0.8)',
+                  border: '1px solid rgba(148, 163, 184, 0.36)',
+                  color: getFpsColor(fps),
+                }}
+              >
+                {Math.round(fps)} FPS
+              </span>
+              <span
+                style={{
+                  background: modeStyle.bg,
+                  border: modeStyle.border,
+                  color: modeStyle.color,
+                  padding: '2px 8px',
+                  borderRadius: '999px',
+                  fontSize: '11px',
+                  fontWeight: 800,
+                }}
+              >
+                {modeStyle.icon} {modeInfo.shortJa}
+              </span>
+              <span
+                style={{
+                  fontSize: '11.5px',
+                  fontWeight: 800,
+                  color: '#bae6fd',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {hud.stageTitleJa}
+              </span>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px' }}>
+                <span
+                  style={{
+                    fontSize: '10.5px',
+                    color: '#7dd3fc',
+                    fontWeight: 800,
+                    letterSpacing: '0.06em',
+                  }}
+                >
+                  TIME
+                </span>
+                <span
+                  style={{
+                    fontFamily: MONO_FONT,
+                    fontVariantNumeric: 'tabular-nums',
+                    fontSize: '20px',
+                    fontWeight: 900,
+                    color: hud.isPaused ? '#fde68a' : '#f0f9ff',
+                  }}
+                >
+                  {formatVrTimeMs(hud.missionTimeMs)}
+                </span>
+              </div>
+
+              <span
+                style={{
+                  padding: '2px 9px',
+                  borderRadius: '999px',
+                  background: 'rgba(14, 165, 233, 0.24)',
+                  border: '1px solid rgba(56, 189, 248, 0.65)',
+                  fontSize: '11.5px',
+                  fontWeight: 900,
+                  color: '#e0f2fe',
+                  fontFamily: MONO_FONT,
+                }}
+              >
+                {waveTag} {hud.waveIndex}/{hud.totalWaves}
+              </span>
+            </div>
+
+            {hud.waveObjectiveJa && (
+              <div
+                style={{
+                  fontSize: '11.5px',
+                  fontWeight: 700,
+                  lineHeight: 1.35,
+                  color: '#e0f2fe',
+                  padding: '4px 8px',
+                  borderRadius: '8px',
+                  background: 'rgba(14, 116, 144, 0.24)',
+                  borderLeft: '3px solid #38bdf8',
+                }}
+              >
+                {hud.waveObjectiveJa}
+              </div>
+            )}
+          </div>
+
+          {/* 上部中央: シールドバー・エネルギーゲージ(25%目盛り)・連続反転コンボ */}
+          <div
+            onPointerDown={stopPointerProp}
+            onTouchStart={stopTouchProp}
+            style={{
+              position: 'absolute',
+              top: 'max(12px, env(safe-area-inset-top))',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 5,
+              pointerEvents: 'auto',
+              width: 'min(330px, 34vw)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px',
+              padding: '9px 13px',
+              borderRadius: '14px',
+              background: 'rgba(6, 19, 36, 0.84)',
+              border: isLowShield
+                ? '1.5px solid rgba(251, 146, 60, 0.88)'
+                : '1.5px solid rgba(56, 189, 248, 0.5)',
+              backdropFilter: 'blur(9px)',
+              WebkitBackdropFilter: 'blur(9px)',
+              boxShadow: isLowShield
+                ? '0 0 20px rgba(251, 146, 60, 0.34)'
+                : '0 8px 24px rgba(0, 10, 24, 0.45)',
+            }}
+          >
+            {/* シールドゲージ */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  fontSize: '11.5px',
+                  fontWeight: 800,
+                }}
+              >
+                <span style={{ color: isLowShield ? '#fdba74' : '#a7f3d0' }}>
+                  {isLowShield ? '⚠️ シールド ちゅうい' : '🛡️ シールド'}
+                </span>
+                <span
+                  style={{
+                    fontFamily: MONO_FONT,
+                    fontVariantNumeric: 'tabular-nums',
+                    color: isLowShield ? '#fed7aa' : '#f0f9ff',
+                  }}
+                >
+                  {hud.shield} / {hud.maxShield}
+                </span>
+              </div>
+              <div
+                style={{
+                  height: '10px',
+                  borderRadius: '999px',
+                  background: 'rgba(15, 23, 42, 0.9)',
+                  border: '1px solid rgba(148, 163, 184, 0.34)',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    width: `${shieldPct}%`,
+                    height: '100%',
+                    borderRadius: '999px',
+                    background: isLowShield
+                      ? 'linear-gradient(90deg, #ea580c, #fb923c)'
+                      : 'linear-gradient(90deg, #10b981, #38bdf8)',
+                    transition: 'width 0.12s ease-out',
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* エネルギーゲージ（0〜100%・25%区切り目盛り付き） */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  fontSize: '11.5px',
+                  fontWeight: 800,
+                }}
+              >
+                <span
+                  style={{
+                    color: hud.isNovaReady ? '#fde047' : '#7dd3fc',
+                  }}
+                >
+                  {hud.isNovaReady
+                    ? '⚡ ZERO NOVA じゅんびOK!'
+                    : '⚡ エネルギー'}
+                </span>
+                <span
+                  style={{
+                    fontFamily: MONO_FONT,
+                    fontVariantNumeric: 'tabular-nums',
+                    color: hud.isNovaReady ? '#fef08a' : '#e0f2fe',
+                  }}
+                >
+                  {hud.energy}%
+                </span>
+              </div>
+              <div
+                style={{
+                  position: 'relative',
+                  height: '11px',
+                  borderRadius: '999px',
+                  background: 'rgba(15, 23, 42, 0.92)',
+                  border: hud.isNovaReady
+                    ? '1px solid rgba(253, 224, 71, 0.9)'
+                    : '1px solid rgba(56, 189, 248, 0.45)',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    width: `${energyPct}%`,
+                    height: '100%',
+                    borderRadius: '999px',
+                    background: hud.isNovaReady
+                      ? 'linear-gradient(90deg, #f59e0b, #fde047, #38f6ff)'
+                      : 'linear-gradient(90deg, #0284c7, #22d3ee)',
+                    transition: 'width 0.1s ease-out',
+                  }}
+                />
+                {/* 25% / 50% / 75% 区切り目盛り */}
+                <span
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    left: '25%',
+                    top: 0,
+                    bottom: 0,
+                    width: '1.5px',
+                    background: 'rgba(2, 12, 26, 0.72)',
+                  }}
+                />
+                <span
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    left: '50%',
+                    top: 0,
+                    bottom: 0,
+                    width: '1.5px',
+                    background: 'rgba(2, 12, 26, 0.72)',
+                  }}
+                />
+                <span
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    left: '75%',
+                    top: 0,
+                    bottom: 0,
+                    width: '1.5px',
+                    background: 'rgba(2, 12, 26, 0.72)',
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* 連続反転コンボバッジ */}
+            {showComboBadge && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  padding: '3px 9px',
+                  borderRadius: '9px',
+                  background:
+                    'linear-gradient(135deg, rgba(14, 165, 233, 0.3), rgba(250, 204, 21, 0.24))',
+                  border: '1px solid rgba(253, 224, 71, 0.72)',
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 900,
+                    color: '#fef08a',
+                  }}
+                >
+                  ⚡ 反転コンボ ×{hud.comboMultiplier.toFixed(1)}
+                </span>
+                <div
+                  style={{
+                    flex: 1,
+                    height: '5px',
+                    borderRadius: '999px',
+                    background: 'rgba(2, 12, 26, 0.75)',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${comboTimeRatio * 100}%`,
+                      height: '100%',
+                      background: 'linear-gradient(90deg, #38f6ff, #fde047)',
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 上部右: 低刺激 ON/OFF 切替 ＋ ポーズボタン */}
+          <div
+            onPointerDown={stopPointerProp}
+            onTouchStart={stopTouchProp}
+            style={{
+              position: 'absolute',
+              top: 'max(12px, env(safe-area-inset-top))',
+              right: 'max(14px, env(safe-area-inset-right))',
+              zIndex: 5,
+              pointerEvents: 'auto',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+            }}
+          >
+            <button
+              type="button"
+              onClick={onToggleLowStimulus}
+              aria-pressed={hud.lowStimulus}
+              style={{
+                minHeight: '44px',
+                padding: '8px 13px',
+                borderRadius: '13px',
+                border: hud.lowStimulus
+                  ? '1.5px solid rgba(52, 211, 153, 0.88)'
+                  : '1.5px solid rgba(125, 211, 252, 0.5)',
+                background: hud.lowStimulus
+                  ? 'rgba(6, 78, 59, 0.88)'
+                  : 'rgba(8, 24, 46, 0.86)',
+                backdropFilter: 'blur(9px)',
+                WebkitBackdropFilter: 'blur(9px)',
+                color: hud.lowStimulus ? '#d1fae5' : '#e0f2fe',
+                fontWeight: 800,
+                fontSize: '12.5px',
+                cursor: 'pointer',
+                boxShadow: '0 6px 18px rgba(0, 10, 24, 0.42)',
+              }}
+            >
+              ✨ 低刺激 {hud.lowStimulus ? 'ON' : 'OFF'}
+            </button>
+            <button
+              type="button"
+              onClick={onTogglePause}
+              style={{
+                minHeight: '44px',
+                padding: '8px 15px',
+                borderRadius: '13px',
+                border: '1.5px solid rgba(56, 189, 248, 0.68)',
+                background: 'rgba(8, 24, 46, 0.88)',
+                backdropFilter: 'blur(9px)',
+                WebkitBackdropFilter: 'blur(9px)',
+                color: '#f0f9ff',
+                fontWeight: 900,
+                fontSize: '13.5px',
+                cursor: 'pointer',
+                boxShadow: '0 6px 18px rgba(0, 10, 24, 0.42)',
+              }}
+            >
+              ⏸ ポーズ
+            </button>
+          </div>
+
+          {/* カッチョ VR応援コールバナー（上部中央の下・非干渉） */}
+          {hud.kacchoCallout !== null && !hud.isPaused && (
+            <div
+              key={`kaccho-${hud.kacchoCallout.seq}`}
+              aria-live="polite"
+              style={{
+                position: 'absolute',
+                top: showComboBadge ? '122px' : '98px',
+                left: '50%',
+                transform: 'translateX(-50%)',
+                zIndex: 4,
+                pointerEvents: 'none',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '10px',
+                maxWidth: 'min(480px, 76vw)',
+                padding: '6px 14px 6px 8px',
+                borderRadius: '999px',
+                background:
+                  hud.kacchoCallout.emotion === 'alert'
+                    ? 'rgba(67, 20, 7, 0.9)'
+                    : 'rgba(6, 26, 48, 0.9)',
+                border:
+                  hud.kacchoCallout.emotion === 'alert'
+                    ? '1.5px solid rgba(251, 146, 60, 0.85)'
+                    : hud.kacchoCallout.emotion === 'excited' ||
+                        hud.kacchoCallout.emotion === 'proud'
+                      ? '1.5px solid rgba(253, 224, 71, 0.88)'
+                      : '1.5px solid rgba(56, 189, 248, 0.72)',
+                boxShadow: '0 8px 24px rgba(0, 10, 26, 0.48)',
+                animation: hud.lowStimulus
+                  ? 'none'
+                  : 'zf2CalloutIn 0.2s ease-out',
+              }}
+            >
+              <KacchoFaceIcon emotion={hud.kacchoCallout.emotion} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
+                <span
+                  style={{
+                    fontSize: '10px',
+                    fontWeight: 900,
+                    letterSpacing: '0.08em',
+                    color:
+                      hud.kacchoCallout.emotion === 'alert'
+                        ? '#fdba74'
+                        : '#7dd3fc',
+                  }}
+                >
+                  カッチョ // VR LINK
+                </span>
+                <span
+                  style={{
+                    fontSize: '13px',
+                    fontWeight: 800,
+                    color: '#f0f9ff',
+                    lineHeight: 1.25,
+                  }}
+                >
+                  {hud.kacchoCallout.textJa}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* ジャスト反転成功ポップアップ（画面中央やや上） */}
+          {hud.reversalPopup !== null && !hud.isPaused && (
+            <div
+              key={`rev-${hud.reversalPopup.seq}`}
+              aria-live="assertive"
+              style={{
+                position: 'absolute',
+                top: '31%',
+                left: '50%',
+                transform: 'translateX(-50%)',
+                zIndex: 6,
+                pointerEvents: 'none',
+                padding: '9px 22px',
+                borderRadius: '999px',
+                background:
+                  'linear-gradient(135deg, rgba(8, 47, 73, 0.94), rgba(14, 116, 144, 0.94))',
+                border: '2px solid #a5f3fc',
+                boxShadow: hud.lowStimulus
+                  ? '0 6px 20px rgba(0, 14, 30, 0.5)'
+                  : '0 0 28px rgba(56, 246, 255, 0.78), 0 8px 24px rgba(0, 14, 30, 0.55)',
+                color: '#ecfeff',
+                fontSize: '18px',
+                fontWeight: 900,
+                letterSpacing: '0.04em',
+                whiteSpace: 'nowrap',
+                animation: hud.lowStimulus
+                  ? 'none'
+                  : 'zf2ReversalPop 1.35s ease-out forwards',
+              }}
+            >
+              ⚡ {hud.reversalPopup.labelJa}
+            </div>
+          )}
+
+          {/* 左下: VR 専用移動仮想ジョイスティック（独立ポインタID） */}
+          {!hud.isPaused && (
+            <div
+              ref={stickZoneRef}
+              role="application"
+              aria-label="いどう スティック"
+              onPointerDown={handleStickDown}
+              onPointerMove={handleStickMove}
+              onPointerUp={handleStickEnd}
+              onPointerCancel={handleStickEnd}
+              onLostPointerCapture={handleStickEnd}
+              onTouchStart={stopTouchProp}
+              style={{
+                position: 'absolute',
+                left: 'max(22px, env(safe-area-inset-left))',
+                bottom: 'max(22px, env(safe-area-inset-bottom))',
+                zIndex: 6,
+                width: '134px',
+                height: '134px',
+                borderRadius: '50%',
+                pointerEvents: 'auto',
+                touchAction: 'none',
+                background: stickActive
+                  ? 'radial-gradient(circle, rgba(14, 165, 233, 0.24), rgba(6, 20, 38, 0.72))'
+                  : 'radial-gradient(circle, rgba(15, 37, 64, 0.48), rgba(6, 20, 38, 0.62))',
+                border: stickActive
+                  ? '2px solid rgba(56, 246, 255, 0.88)'
+                  : '2px solid rgba(125, 211, 252, 0.45)',
+                boxShadow: stickActive
+                  ? '0 0 24px rgba(34, 211, 238, 0.36)'
+                  : '0 8px 24px rgba(0, 10, 24, 0.42)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              {/* 方向ガイドドット */}
+              <span
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  top: '10px',
+                  width: '6px',
+                  height: '6px',
+                  borderRadius: '50%',
+                  background: 'rgba(125, 211, 252, 0.55)',
+                }}
+              />
+              <span
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  bottom: '10px',
+                  width: '6px',
+                  height: '6px',
+                  borderRadius: '50%',
+                  background: 'rgba(125, 211, 252, 0.4)',
+                }}
+              />
+              <span
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  left: '10px',
+                  width: '6px',
+                  height: '6px',
+                  borderRadius: '50%',
+                  background: 'rgba(125, 211, 252, 0.4)',
+                }}
+              />
+              <span
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  right: '10px',
+                  width: '6px',
+                  height: '6px',
+                  borderRadius: '50%',
+                  background: 'rgba(125, 211, 252, 0.4)',
+                }}
+              />
+
+              {/* スティックノブ */}
+              <div
+                style={{
+                  width: '54px',
+                  height: '54px',
+                  borderRadius: '50%',
+                  transform: `translate3d(${knobOffset.x}px, ${knobOffset.y}px, 0)`,
+                  background: stickActive
+                    ? 'radial-gradient(circle at 35% 30%, #e0f2fe, #22d3ee 62%, #0284c7)'
+                    : 'radial-gradient(circle at 35% 30%, rgba(186, 230, 253, 0.9), rgba(14, 165, 233, 0.72))',
+                  border: '2px solid rgba(224, 242, 254, 0.9)',
+                  boxShadow: stickActive
+                    ? '0 0 18px rgba(56, 246, 255, 0.72)'
+                    : '0 4px 12px rgba(0, 12, 28, 0.45)',
+                  pointerEvents: 'none',
+                }}
+              />
+            </div>
+          )}
+
+          {/* 中央下〜右寄り: 制御端末近接アクションボタン */}
+          {hud.nearbyTerminal && !hud.isPaused && (
+            <div
+              onPointerDown={stopPointerProp}
+              onTouchStart={stopTouchProp}
+              style={{
+                position: 'absolute',
+                left: '50%',
+                bottom: 'max(26px, env(safe-area-inset-bottom))',
+                transform: 'translateX(-50%)',
+                zIndex: 6,
+                pointerEvents: 'auto',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: '5px',
+              }}
+            >
+              {hud.terminalAvailable ? (
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onActivateTerminal();
+                  }}
+                  style={{
+                    minHeight: '56px',
+                    padding: '12px 24px',
+                    borderRadius: '18px',
+                    border: '2px solid #a5f3fc',
+                    background:
+                      'linear-gradient(135deg, rgba(16, 185, 129, 0.95), rgba(6, 182, 212, 0.95))',
+                    color: '#021521',
+                    fontSize: '16px',
+                    fontWeight: 900,
+                    cursor: 'pointer',
+                    boxShadow:
+                      '0 0 26px rgba(34, 211, 238, 0.56), 0 8px 22px rgba(0, 14, 30, 0.5)',
+                  }}
+                >
+                  ⚡ たんまつ きどう（回復＆+35%）
+                </button>
+              ) : (
+                <div
+                  style={{
+                    padding: '10px 18px',
+                    borderRadius: '14px',
+                    background: 'rgba(15, 23, 42, 0.86)',
+                    border: '1px solid rgba(148, 163, 184, 0.5)',
+                    color: '#cbd5e1',
+                    fontSize: '13px',
+                    fontWeight: 800,
+                  }}
+                >
+                  ⚡ たんまつ じゅうでんちゅう（あと{' '}
+                  {hud.terminalCooldownRemainingSec.toFixed(1)}s）
+                </div>
+              )}
+              {Number.isFinite(hud.nearbyTerminalDistM) && (
+                <span
+                  style={{
+                    padding: '2px 10px',
+                    borderRadius: '999px',
+                    background: 'rgba(4, 15, 30, 0.82)',
+                    border: '1px solid rgba(56, 189, 248, 0.42)',
+                    fontSize: '11px',
+                    color: '#bae6fd',
+                    fontWeight: 700,
+                  }}
+                >
+                  せいぎょ たんまつ まで {hud.nearbyTerminalDistM.toFixed(1)}m
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* 右下アクションボタン群（iPad 親指エルゴノミクス配置・誤タップ防止間隔） */}
+          {!hud.isPaused && (
+            <div
+              onPointerDown={stopPointerProp}
+              onTouchStart={stopTouchProp}
+              style={{
+                position: 'absolute',
+                right: 'max(22px, env(safe-area-inset-right))',
+                bottom: 'max(22px, env(safe-area-inset-bottom))',
+                zIndex: 6,
+                width: '214px',
+                height: '198px',
+                pointerEvents: 'none',
+              }}
+            >
+              {/* とくしゅ（ZERO NOVA）ボタン：左上配置 */}
+              <button
+                type="button"
+                aria-label="とくしゅ ZERO NOVA"
+                disabled={!hud.isNovaReady}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  if (hud.isNovaReady) {
+                    onZeroNovaPress();
+                  }
+                }}
+                style={{
+                  position: 'absolute',
+                  top: '0px',
+                  right: '18px',
+                  width: '80px',
+                  height: '80px',
+                  borderRadius: hud.isNovaReady ? '22px' : '50%',
+                  pointerEvents: 'auto',
+                  touchAction: 'none',
+                  padding: 0,
+                  border: hud.isNovaReady
+                    ? '2.5px solid #fde047'
+                    : '2px solid rgba(125, 211, 252, 0.42)',
+                  background: hud.isNovaReady
+                    ? 'linear-gradient(135deg, rgba(245, 158, 11, 0.94), rgba(14, 165, 233, 0.94))'
+                    : 'rgba(8, 22, 42, 0.82)',
+                  color: hud.isNovaReady ? '#041221' : '#bae6fd',
+                  cursor: hud.isNovaReady ? 'pointer' : 'default',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: hud.isNovaReady
+                    ? '0 0 28px rgba(251, 191, 36, 0.72), 0 0 42px rgba(34, 211, 238, 0.46)'
+                    : '0 6px 18px rgba(0, 10, 24, 0.45)',
+                  animation:
+                    hud.isNovaReady && !hud.lowStimulus
+                      ? 'zf2NovaPulse 1.3s ease-in-out infinite'
+                      : 'none',
+                  transition: 'border-radius 0.2s ease, background 0.2s ease',
+                }}
+              >
+                {!hud.isNovaReady && (
+                  <svg
+                    width="80"
+                    height="80"
+                    viewBox="0 0 80 80"
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      inset: -2,
+                      pointerEvents: 'none',
+                    }}
+                  >
+                    <circle
+                      cx="40"
+                      cy="40"
+                      r="35"
+                      fill="none"
+                      stroke="rgba(56, 189, 248, 0.16)"
+                      strokeWidth="4"
+                    />
+                    <circle
+                      cx="40"
+                      cy="40"
+                      r="35"
+                      fill="none"
+                      stroke="#38bdf8"
+                      strokeWidth="4"
+                      strokeLinecap="round"
+                      strokeDasharray={`${novaRingCircumference}`}
+                      strokeDashoffset={`${novaRingOffset}`}
+                      transform="rotate(-90 40 40)"
+                    />
+                  </svg>
+                )}
+                <span
+                  style={{
+                    fontSize: hud.isNovaReady ? '14px' : '11.5px',
+                    fontWeight: 900,
+                    lineHeight: 1.15,
+                  }}
+                >
+                  {hud.isNovaReady ? '⚡ NOVA' : 'とくしゅ'}
+                </span>
+                <span
+                  style={{
+                    fontFamily: MONO_FONT,
+                    fontSize: hud.isNovaReady ? '11.5px' : '13px',
+                    fontWeight: 900,
+                    marginTop: '2px',
+                  }}
+                >
+                  {hud.isNovaReady ? 'MAX!!' : `${hud.energy}%`}
+                </span>
+              </button>
+
+              {/* かいひ（回避・ジャスト反転）ボタン：左下寄り配置 */}
+              <button
+                type="button"
+                aria-label="かいひ"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  onDodgePress();
+                }}
+                style={{
+                  position: 'absolute',
+                  left: '0px',
+                  bottom: '22px',
+                  width: '78px',
+                  height: '78px',
+                  borderRadius: '50%',
+                  pointerEvents: 'auto',
+                  touchAction: 'none',
+                  padding: 0,
+                  border: hud.isInReversalFlashWindow
+                    ? '3px solid #ecfeff'
+                    : dodgeReady
+                      ? '2px solid rgba(56, 246, 255, 0.85)'
+                      : '2px solid rgba(148, 163, 184, 0.45)',
+                  background: hud.isInReversalFlashWindow
+                    ? 'linear-gradient(135deg, rgba(165, 243, 252, 0.92), rgba(14, 165, 233, 0.92))'
+                    : dodgeReady
+                      ? 'linear-gradient(145deg, rgba(14, 58, 96, 0.9), rgba(8, 30, 56, 0.92))'
+                      : 'rgba(15, 23, 42, 0.78)',
+                  color: hud.isInReversalFlashWindow
+                    ? '#021521'
+                    : dodgeReady
+                      ? '#e0f2fe'
+                      : '#94a3b8',
+                  cursor: dodgeReady ? 'pointer' : 'default',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: hud.isInReversalFlashWindow
+                    ? '0 0 26px rgba(216, 255, 255, 0.95), 0 0 42px rgba(56, 246, 255, 0.82)'
+                    : '0 6px 18px rgba(0, 10, 24, 0.45)',
+                  animation:
+                    hud.isInReversalFlashWindow && !hud.lowStimulus
+                      ? 'zf2WindowBlink 0.36s ease-in-out infinite'
+                      : 'none',
+                }}
+              >
+                <svg
+                  width="78"
+                  height="78"
+                  viewBox="0 0 78 78"
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    inset: -2,
+                    pointerEvents: 'none',
+                  }}
+                >
+                  {!dodgeReady && (
+                    <circle
+                      cx="39"
+                      cy="39"
+                      r="33"
+                      fill="none"
+                      stroke="#38bdf8"
+                      strokeWidth="4.5"
+                      strokeLinecap="round"
+                      strokeDasharray={`${dodgeRingCircumference}`}
+                      strokeDashoffset={`${dodgeRingOffset}`}
+                      transform="rotate(-90 39 39)"
+                    />
+                  )}
+                </svg>
+                <span
+                  style={{
+                    fontSize: hud.isInReversalFlashWindow ? '13.5px' : '13px',
+                    fontWeight: 900,
+                    lineHeight: 1.15,
+                  }}
+                >
+                  {hud.isInReversalFlashWindow ? '今！反転' : 'かいひ'}
+                </span>
+                <span
+                  style={{
+                    fontFamily: MONO_FONT,
+                    fontSize: '10.5px',
+                    fontWeight: 800,
+                    marginTop: '2px',
+                    opacity: 0.9,
+                  }}
+                >
+                  {dodgeReady
+                    ? hud.isInReversalFlashWindow
+                      ? '⚡ JUST'
+                      : 'STEP'
+                    : `${hud.dodgeCooldownRemainingSec.toFixed(1)}s`}
+                </span>
+              </button>
+
+              {/* パルス（主攻撃連射）ボタン：右下ホームポジション */}
+              <button
+                type="button"
+                aria-label="パルス はっしゃ"
+                onPointerDown={handleFireDown}
+                onPointerUp={handleFireEnd}
+                onPointerCancel={handleFireEnd}
+                onLostPointerCapture={handleFireEnd}
+                style={{
+                  position: 'absolute',
+                  right: '0px',
+                  bottom: '0px',
+                  width: '92px',
+                  height: '92px',
+                  borderRadius: '50%',
+                  pointerEvents: 'auto',
+                  touchAction: 'none',
+                  padding: 0,
+                  border: hud.isFiringPulse
+                    ? '3px solid #a5f3fc'
+                    : '2.5px solid rgba(56, 189, 248, 0.9)',
+                  background: hud.isFiringPulse
+                    ? 'radial-gradient(circle at 38% 32%, #67e8f9, #0284c7 68%, #0c4a6e)'
+                    : 'radial-gradient(circle at 38% 32%, rgba(34, 211, 238, 0.92), rgba(2, 132, 199, 0.9) 70%, rgba(12, 74, 110, 0.94))',
+                  color: '#031222',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: hud.isFiringPulse
+                    ? '0 0 32px rgba(56, 246, 255, 0.9), inset 0 0 18px rgba(255, 255, 255, 0.45)'
+                    : '0 0 20px rgba(14, 165, 233, 0.48), 0 8px 22px rgba(0, 12, 28, 0.5)',
+                  transform: hud.isFiringPulse ? 'scale(0.95)' : 'scale(1)',
+                  transition: 'transform 0.08s ease, box-shadow 0.1s ease',
+                }}
+              >
+                <span style={{ fontSize: '18px', fontWeight: 900, lineHeight: 1 }}>
+                  ✦
+                </span>
+                <span
+                  style={{
+                    fontSize: '14.5px',
+                    fontWeight: 900,
+                    marginTop: '3px',
+                    letterSpacing: '0.03em',
+                  }}
+                >
+                  パルス
+                </span>
+                <span
+                  style={{
+                    fontSize: '10px',
+                    fontWeight: 800,
+                    opacity: 0.85,
+                  }}
+                >
+                  {hud.isFiringPulse ? 'FIRING' : 'HOLD'}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {/* ポーズメニューモーダル（hud.isPaused） */}
+          {hud.isPaused && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="VR ポーズメニュー"
+              onPointerDown={stopPointerProp}
+              onTouchStart={stopTouchProp}
+              style={MODAL_BACKDROP_STYLE}
+            >
+              <div style={MODAL_CARD_STYLE}>
+                <div style={{ textAlign: 'center' }}>
+                  <div
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 900,
+                      letterSpacing: '0.16em',
+                      color: '#38bdf8',
+                    }}
+                  >
+                    ZERO FRONTIER // PAUSED
+                  </div>
+                  <h2
+                    style={{
+                      margin: '4px 0 6px',
+                      fontSize: '22px',
+                      fontWeight: 900,
+                      color: '#f0f9ff',
+                    }}
+                  >
+                    ⏸ VR ポーズメニュー
+                  </h2>
+                  <div style={{ fontSize: '13.5px', color: '#bae6fd' }}>
+                    {hud.stageTitleJa} ・ タイム{' '}
+                    <strong style={{ fontFamily: MONO_FONT }}>
+                      {formatVrTimeMs(hud.missionTimeMs)}
+                    </strong>
+                    （ていしちゅう）
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '10px',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={onTogglePause}
+                    style={{ ...PRIMARY_BTN_STYLE, width: '100%' }}
+                  >
+                    ▶ つづける
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onRestartStage}
+                    style={{ ...SECONDARY_BTN_STYLE, width: '100%' }}
+                  >
+                    🔄 もういちど（そくさいせん）
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onToggleLowStimulus}
+                    style={{
+                      ...SECONDARY_BTN_STYLE,
+                      width: '100%',
+                      border: hud.lowStimulus
+                        ? '1.5px solid rgba(52, 211, 153, 0.85)'
+                        : SECONDARY_BTN_STYLE.border,
+                      background: hud.lowStimulus
+                        ? 'rgba(6, 78, 59, 0.62)'
+                        : SECONDARY_BTN_STYLE.background,
+                      color: hud.lowStimulus ? '#d1fae5' : '#e0f2fe',
+                    }}
+                  >
+                    ✨ 発光・揺れ弱め（低刺激）：
+                    {hud.lowStimulus ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onAbortStage}
+                    style={{ ...AMBER_BTN_STYLE, width: '100%' }}
+                  >
+                    🏁 ちゅうだん して けっかへ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onExitToCity}
+                    style={{ ...DANGER_BTN_STYLE, width: '100%' }}
+                  >
+                    🏙️ まち（たけしば）へ でる
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* 2. リッチ戦闘リザルト画面（phase === 'result' && combatResult）    */}
+      {/* ================================================================= */}
+      {showResultModal && result !== null && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="VR せんとう リザルト"
+          onPointerDown={stopPointerProp}
+          onTouchStart={stopTouchProp}
+          style={{ ...MODAL_BACKDROP_STYLE, zIndex: 1260 }}
+        >
+          {(() => {
+            const isVictory = result.outcome === 'victory';
+            const isDefeat = result.outcome === 'defeat';
+            const rankVis = getRankVisual(result.rank);
+
+            const badgeBg = isVictory
+              ? 'rgba(16, 185, 129, 0.25)'
+              : isDefeat
+                ? 'rgba(234, 88, 12, 0.26)'
+                : 'rgba(245, 158, 11, 0.24)';
+            const badgeBorder = isVictory
+              ? '1px solid rgba(52, 211, 153, 0.82)'
+              : isDefeat
+                ? '1px solid rgba(251, 146, 60, 0.85)'
+                : '1px solid rgba(251, 191, 36, 0.78)';
+            const badgeColor = isVictory
+              ? '#d1fae5'
+              : isDefeat
+                ? '#fed7aa'
+                : '#fef3c7';
+            const badgeText = isVictory
+              ? '✨ MISSION CLEAR'
+              : isDefeat
+                ? '🛡️ SHIELD DOWN'
+                : '⏹ MISSION ABORTED';
+            const titleText = isVictory
+              ? 'にんむ せいこう！（CLEAR）'
+              : isDefeat
+                ? 'シールドダウン（SHIELD DOWN）'
+                : 'ちゅうだん（ABORTED）';
+            const titleColor = isVictory
+              ? '#6ee7b7'
+              : isDefeat
+                ? '#fdba74'
+                : '#fde68a';
+
+            return (
+              <div
+                style={{
+                  ...MODAL_CARD_STYLE,
+                  width: 'min(670px, 95vw)',
+                  padding: '22px 24px',
+                  gap: '14px',
+                }}
+              >
+                {/* ヘッダー：勝敗タイトル ＋ ランクバッジ */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '14px',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: '220px' }}>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '4px 12px',
+                        borderRadius: '999px',
+                        fontSize: '12px',
+                        fontWeight: 900,
+                        background: badgeBg,
+                        border: badgeBorder,
+                        color: badgeColor,
+                      }}
+                    >
+                      {badgeText}
+                    </span>
+                    <h2
+                      style={{
+                        margin: '8px 0 4px',
+                        fontSize: '25px',
+                        fontWeight: 900,
+                        color: titleColor,
+                        lineHeight: 1.2,
+                      }}
+                    >
+                      {titleText}
+                    </h2>
+                    <div
+                      style={{
+                        fontSize: '13.5px',
+                        color: '#bae6fd',
+                        fontWeight: 700,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span>{result.stageTitleJa}</span>
+                      {result.isNewBest && isVictory && (
+                        <span
+                          style={{
+                            padding: '2px 9px',
+                            borderRadius: '999px',
+                            background: 'rgba(250, 204, 21, 0.25)',
+                            border: '1px solid rgba(250, 204, 21, 0.85)',
+                            color: '#fef08a',
+                            fontSize: '11.5px',
+                            fontWeight: 900,
+                          }}
+                        >
+                          🏆 NEW BEST!
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* ランクバッジ（S/A/B/C/D） */}
+                  <div
+                    style={{
+                      minWidth: '104px',
+                      padding: '10px 16px',
+                      borderRadius: '18px',
+                      background: rankVis.bg,
+                      border: rankVis.border,
+                      boxShadow: rankVis.shadow,
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: '10.5px',
+                        fontWeight: 900,
+                        letterSpacing: '0.14em',
+                        color: rankVis.color,
+                        opacity: 0.9,
+                      }}
+                    >
+                      RANK
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: MONO_FONT,
+                        fontSize: '42px',
+                        fontWeight: 900,
+                        lineHeight: 1,
+                        color: rankVis.color,
+                        marginTop: '2px',
+                      }}
+                    >
+                      {result.rank}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '9.5px',
+                        fontWeight: 800,
+                        letterSpacing: '0.08em',
+                        color: rankVis.color,
+                        marginTop: '3px',
+                      }}
+                    >
+                      {rankVis.subtitle}
+                    </div>
+                  </div>
+                </div>
+
+                {/* トータルスコア ＋ クリアタイム */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                    gap: '10px',
+                  }}
+                >
+                  <div
+                    style={{
+                      padding: '12px 14px',
+                      borderRadius: '14px',
+                      background: 'rgba(14, 34, 60, 0.84)',
+                      border: '1px solid rgba(56, 189, 248, 0.42)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: '11.5px',
+                        color: '#7dd3fc',
+                        fontWeight: 800,
+                      }}
+                    >
+                      トータルスコア
+                    </span>
+                    <span
+                      style={{
+                        fontFamily: MONO_FONT,
+                        fontVariantNumeric: 'tabular-nums',
+                        fontSize: '26px',
+                        fontWeight: 900,
+                        color: '#f0f9ff',
+                        marginTop: '2px',
+                      }}
+                    >
+                      {result.totalScore.toLocaleString()}{' '}
+                      <span style={{ fontSize: '13px', color: '#7dd3fc' }}>
+                        pt
+                      </span>
+                    </span>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: '12px 14px',
+                      borderRadius: '14px',
+                      background: 'rgba(14, 34, 60, 0.84)',
+                      border: '1px solid rgba(56, 189, 248, 0.42)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: '11.5px',
+                        color: '#7dd3fc',
+                        fontWeight: 800,
+                      }}
+                    >
+                      クリアタイム
+                    </span>
+                    <span
+                      style={{
+                        fontFamily: MONO_FONT,
+                        fontVariantNumeric: 'tabular-nums',
+                        fontSize: '26px',
+                        fontWeight: 900,
+                        color: '#f0f9ff',
+                        marginTop: '2px',
+                      }}
+                    >
+                      {formatVrTimeMs(result.missionTimeMs)}
+                    </span>
+                  </div>
+                </div>
+
+                {/* スコア内訳 4グリッド */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                    gap: '8px',
+                  }}
+                >
+                  <div
+                    style={{
+                      padding: '10px 8px',
+                      borderRadius: '12px',
+                      background: 'rgba(10, 25, 46, 0.86)',
+                      border: '1px solid rgba(56, 189, 248, 0.3)',
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: '11px',
+                        color: '#93c5fd',
+                        fontWeight: 700,
+                      }}
+                    >
+                      撃破数
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: MONO_FONT,
+                        fontSize: '20px',
+                        fontWeight: 900,
+                        marginTop: '3px',
+                      }}
+                    >
+                      {result.defeatedCount}
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: '10px 8px',
+                      borderRadius: '12px',
+                      background: 'rgba(10, 25, 46, 0.86)',
+                      border: '1px solid rgba(56, 189, 248, 0.3)',
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: '11px',
+                        color: '#93c5fd',
+                        fontWeight: 700,
+                      }}
+                    >
+                      ジャスト反転
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: MONO_FONT,
+                        fontSize: '20px',
+                        fontWeight: 900,
+                        color: '#67e8f9',
+                        marginTop: '3px',
+                      }}
+                    >
+                      {result.reversalCount}
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: '10px 8px',
+                      borderRadius: '12px',
+                      background: 'rgba(10, 25, 46, 0.86)',
+                      border: '1px solid rgba(56, 189, 248, 0.3)',
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: '11px',
+                        color: '#93c5fd',
+                        fontWeight: 700,
+                      }}
+                    >
+                      最大コンボ
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: MONO_FONT,
+                        fontSize: '20px',
+                        fontWeight: 900,
+                        color: '#fde047',
+                        marginTop: '3px',
+                      }}
+                    >
+                      ×{result.maxComboMultiplier.toFixed(1)}
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: '10px 8px',
+                      borderRadius: '12px',
+                      background: 'rgba(10, 25, 46, 0.86)',
+                      border: '1px solid rgba(56, 189, 248, 0.3)',
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: '11px',
+                        color: '#93c5fd',
+                        fontWeight: 700,
+                      }}
+                    >
+                      広範囲パルス
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: MONO_FONT,
+                        fontSize: '20px',
+                        fontWeight: 900,
+                        color: '#a5f3fc',
+                        marginTop: '3px',
+                      }}
+                    >
+                      {result.zeroNovaUsedCount}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 失敗時専用ヒントカード（outcome === 'defeat'） */}
+                {isDefeat &&
+                  (result.defeatHintTitleJa !== null ||
+                    result.defeatHintBodyJa !== null) && (
+                    <div
+                      style={{
+                        padding: '12px 15px',
+                        borderRadius: '14px',
+                        background:
+                          'linear-gradient(135deg, rgba(120, 53, 15, 0.38), rgba(30, 41, 59, 0.82))',
+                        border: '1.5px solid rgba(251, 191, 36, 0.72)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '4px',
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontSize: '13.5px',
+                          fontWeight: 900,
+                          color: '#fde68a',
+                        }}
+                      >
+                        💡 {result.defeatHintTitleJa ?? 'つぎの こうりゃくヒント'}
+                      </div>
+                      {result.defeatHintBodyJa !== null && (
+                        <div
+                          style={{
+                            fontSize: '13px',
+                            lineHeight: 1.5,
+                            color: '#fef3c7',
+                            fontWeight: 600,
+                          }}
+                        >
+                          {result.defeatHintBodyJa}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                {/* 仮リザルト注記 */}
+                <div
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: '10px',
+                    background: 'rgba(30, 41, 59, 0.72)',
+                    border: '1px solid rgba(148, 163, 184, 0.34)',
+                    fontSize: '12px',
+                    color: '#cbd5e1',
+                    textAlign: 'center',
+                    lineHeight: 1.45,
+                  }}
+                >
+                  ※ かりリザルトきろく（街のおさいふ・しょじきんは へんこうされません）
+                  {result.mockRewardLabel ? ` ／ ${result.mockRewardLabel}` : ''}
+                </div>
+
+                {/* アクションボタン（1タップ即再戦を最優先プライマリ配置） */}
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '10px',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={onRestartStage}
+                    style={{
+                      ...PRIMARY_BTN_STYLE,
+                      width: '100%',
+                      minHeight: '54px',
+                      fontSize: '16.5px',
+                    }}
+                  >
+                    🔄 もういちど（1タップそくさいせん）
+                  </button>
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                      gap: '10px',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={onReturnToLobby}
+                      style={{ ...SECONDARY_BTN_STYLE, minHeight: '48px' }}
+                    >
+                      🏛️ うけつけへ もどる
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onExitToCity}
+                      style={{ ...SECONDARY_BTN_STYLE, minHeight: '48px' }}
+                    >
+                      🏙️ まちへ もどる
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+    </>
+  );
+}

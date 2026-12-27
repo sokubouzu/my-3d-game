@@ -36,6 +36,8 @@ export interface VrArenaUiProps {
   readonly onReturnToLobby: () => void;
   readonly onExitToCity: () => void;
   readonly onDismissBanner: () => void;
+  /** PHASE 7-ZF2: true の場合は stage HUD ＆ result 画面を VrCombatHud へ委譲し重複表示を防ぐ */
+  readonly combatHudActive?: boolean;
 }
 
 type LobbyTabId = 'dive' | 'workshop' | 'records';
@@ -231,6 +233,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
     onReturnToLobby,
     onExitToCity,
     onDismissBanner,
+    combatHudActive = false,
   } = props;
 
   const [lobbyTab, setLobbyTab] = useState<LobbyTabId>('dive');
@@ -286,8 +289,9 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
   const resultSnapshot = status.resultSnapshot;
   const showLobby = status.lobbyModalOpen && !status.guardianModalOpen;
   const showGuardian = status.guardianModalOpen && guardianChallenge !== null;
-  const showStageHud = status.phase === 'stage';
-  const showResult = status.phase === 'result' && resultSnapshot !== null;
+  const showStageHud = !combatHudActive && status.phase === 'stage';
+  const showResult =
+    !combatHudActive && status.phase === 'result' && resultSnapshot !== null;
   const showBanner =
     status.blockedBannerMessage !== null || status.toastMessage !== null;
   const isClearResult =

@@ -1,0 +1,1959 @@
+import * as THREE from 'three';
+import type { CollisionWorld } from '../world/collisionWorld';
+import {
+  createNormalizedBoneLookup,
+  type LoadedPlayerModel,
+} from '../player/playerModel';
+import {
+  VR_STAGE_CATALOG,
+  type VrAccessMode,
+  type VrScenePhase,
+  type VrStageId,
+  type VrTargetKind,
+} from './vrTypes';
+import {
+  VR_COMBAT_CONSTANTS,
+  createInitialVrCombatHudSnapshot,
+  type IVrCombatAudioEngine,
+  type VrActiveTelegraphState,
+  type VrBuddyCalloutEmotion,
+  type VrBuddyCalloutKind,
+  type VrCombatBgmTrackId,
+  type VrCombatHudSnapshot,
+  type VrCombatLogicEvent,
+  type VrCombatLogicState,
+  type VrCombatResultSummary,
+  type VrEnemySnapshot,
+  type VrKacchoHudCallout,
+  type VrLockOnHudTarget,
+  type VrPulseProjectileRenderItem,
+  type VrReversalPopupSnapshot,
+  type VrTelegraphRenderItem,
+} from './vrCombatTypes';
+import {
+  VrCombatLogicEngine,
+  canExecuteVrCombatAction,
+} from './vrCombatLogic';
+import {
+  createVrCombatVfx,
+  type VrCombatVfxHandle,
+} from './vrCombatVfx';
+import {
+  createVrEnemySystem,
+  type VrEnemyDamageResult,
+  type VrEnemyNovaResult,
+  type VrEnemySystemHandle,
+} from './vrEnemySystem';
+import {
+  createVrCombatAudioEngine,
+  type VrCombatAudioHost,
+} from './vrCombatAudio';
+
+/**
+ * PHASE 7-ZF2: ZERO FRONTIER VR 戦闘統合マネージャ。
+ * - Logic (Agent A) / VFX (Agent B) / Enemies (Agent C) / Audio (Agent E) を単一の実行ライフサイクルへ統合する。
+ * - 街フェーズ・無効モード・退場時にはブラスター・敵・弾・予告波・BGM/SE・入力状態を 100% パージし残存物ゼロを保証する。
+ * - 毎フレームの GC アロケーション（Vector3・配列・レンダリング項目）を抑えたゼロアロケーション固定プール設計。
+ */
+
+export interface VrKacchoDirective {
+  readonly textJa?: string;
+  readonly emotion: VrBuddyCalloutEmotion;
+  readonly spin?: boolean;
+  readonly targetPos: { x: number; y: number; z: number };
+  readonly lookAt: { x: number; y: number; z: number } | null;
+}
+
+export interface VrCombatManagerHost {
+  readonly stageRoot: THREE.Group;
+  readonly getCollisionWorld: () => CollisionWorld;
+  readonly getCamera: () => THREE.PerspectiveCamera;
+  readonly getPlayerModel: () => LoadedPlayerModel | null;
+  readonly getPlayerPose: () => { x: number; y: number; z: number; yaw: number };
+  readonly setPlayerPositionAndYaw: (
+    x: number,
+    y: number,
+    z: number,
+    yaw?: number,
+  ) => void;
+  readonly isNearStageTerminal: (
+    px: number,
+    pz: number,
+  ) => { near: boolean; distM: number };
+  readonly triggerStageTerminalVisual: () => void;
+  readonly addCameraShake?: (intensity: number, decayRate?: number) => void;
+  readonly getAudioContext: () => AudioContext | null;
+  readonly isAudioMuted: () => boolean;
+  readonly getMasterVolume01: () => number;
+  readonly onKacchoDirective?: (directive: VrKacchoDirective | null) => void;
+  readonly onCombatFinished?: (summary: VrCombatResultSummary) => void;
+  readonly onHudDirty?: () => void;
+  readonly maxAnisotropy?: number;
+}
+
+export interface StartVrStageCombatParams {
+  readonly runId: number;
+  readonly stageId: VrStageId;
+  readonly accessMode: VrAccessMode;
+  readonly bestScoreSoFar: number;
+}
+
+interface ProjectileSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  dirX: number;
+  dirY: number;
+  dirZ: number;
+  traveledM: number;
+  ageSec: number;
+}
+
+interface MutableProjectileRenderItem {
+  x: number;
+  y: number;
+  z: number;
+  dirX: number;
+  dirY: number;
+  dirZ: number;
+  scale: number;
+}
+
+interface MutableTelegraphRenderItem {
+  attackId: string;
+  shape: 'ring' | 'line';
+  strength: 'normal' | 'heavy';
+  originX: number;
+  originY: number;
+  originZ: number;
+  dirX: number;
+  dirZ: number;
+  radiusM: number;
+  lengthM: number;
+  progress01: number;
+  isInReversalWindow: boolean;
+}
+
+const MAX_PROJECTILES = 48;
+const MAX_TELEGRAPH_RENDER_ITEMS = 24;
+const PLAYER_HEIGHT_M = 1.7;
+const DODGE_MAX_SUBSTEP_M = 0.35;
+const REVERSAL_POPUP_DURATION_SEC = 1.35;
+const HUD_SYNC_INTERVAL_SEC = 0.045;
+const HUD_LOCKON_SYNC_INTERVAL_SEC = 0.032;
+
+const KACCHO_CALLOUT_TEXT: Readonly<
+  Record<
+    VrBuddyCalloutKind,
+    {
+      readonly textJa: string;
+      readonly emotion: VrBuddyCalloutEmotion;
+      readonly durationSec: number;
+      readonly cooldownSec: number;
+      readonly spin: boolean;
+    }
+  >
+> = {
+  battle_start: {
+    textJa: 'リンク かんりょう！いっしょに がんばろう！',
+    emotion: 'happy',
+    durationSec: 3.2,
+    cooldownSec: 0,
+    spin: false,
+  },
+  telegraph_warn: {
+    textJa: 'よこく は だ！タイミングを みて かいひ！',
+    emotion: 'alert',
+    durationSec: 2.8,
+    cooldownSec: 11.0,
+    spin: false,
+  },
+  reversal_success: {
+    textJa: 'ナイス はんてん！！エネルギー チャージ！',
+    emotion: 'excited',
+    durationSec: 2.5,
+    cooldownSec: 2.2,
+    spin: true,
+  },
+  nova_ready: {
+    textJa: 'エネルギー まんたん！とくしゅ わざ が つかえるよ！',
+    emotion: 'excited',
+    durationSec: 3.2,
+    cooldownSec: 8.5,
+    spin: true,
+  },
+  shield_low: {
+    textJa: 'シールド ちゅうい！たんまつ でも かいふく できるよ！',
+    emotion: 'alert',
+    durationSec: 3.4,
+    cooldownSec: 9.5,
+    spin: false,
+  },
+  wave_clear: {
+    textJa: 'いい ちょうし！つぎの ウェーブ に そなえよう！',
+    emotion: 'happy',
+    durationSec: 2.6,
+    cooldownSec: 4.0,
+    spin: false,
+  },
+  victory: {
+    textJa: 'やったね！！にんむ クリア だー！！',
+    emotion: 'proud',
+    durationSec: 4.0,
+    cooldownSec: 0,
+    spin: true,
+  },
+};
+
+function clamp01(value: number): number {
+  if (value <= 0) return 0;
+  if (value >= 1) return 1;
+  return value;
+}
+
+function resolveStageTitleJa(stageId: VrStageId | null): string {
+  if (stageId === null) return '';
+  for (let i = 0; i < VR_STAGE_CATALOG.length; i += 1) {
+    if (VR_STAGE_CATALOG[i].id === stageId) {
+      return VR_STAGE_CATALOG[i].titleJa;
+    }
+  }
+  return '';
+}
+
+function blendShortestAngle(currentYaw: number, targetYaw: number, alpha: number): number {
+  let diff = targetYaw - currentYaw;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  if (Math.abs(diff) < 0.03) return targetYaw;
+  return currentYaw + diff * alpha;
+}
+
+/**
+ * 線分 (ax, ay, az) -> (bx, by, bz) と点 (cx, cy, cz) の最短距離の二乗を返す（ゼロアロケーション）。
+ */
+function segmentPointDistSq3D(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  cx: number,
+  cy: number,
+  cz: number,
+): number {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const abz = bz - az;
+  const lenSq = abx * abx + aby * aby + abz * abz;
+  let t = 0;
+  if (lenSq > 1e-8) {
+    t = ((cx - ax) * abx + (cy - ay) * aby + (cz - az) * abz) / lenSq;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+  }
+  const px = ax + abx * t;
+  const py = ay + aby * t;
+  const pz = az + abz * t;
+  const dx = cx - px;
+  const dy = cy - py;
+  const dz = cz - pz;
+  return dx * dx + dy * dy + dz * dz;
+}
+
+export class VrCombatManager {
+  private readonly host: VrCombatManagerHost;
+  private readonly logic: VrCombatLogicEngine;
+  private readonly vfx: VrCombatVfxHandle;
+  private readonly enemies: VrEnemySystemHandle;
+  private readonly audio: IVrCombatAudioEngine;
+
+  // 固定長プール（毎フレーム GC 確保ゼロ）
+  private readonly projectilePool: ProjectileSlot[] = [];
+  private readonly projectileRenderPool: MutableProjectileRenderItem[] = [];
+  private readonly projectileRenderBuffer: MutableProjectileRenderItem[] = [];
+  private readonly telegraphRenderPool: MutableTelegraphRenderItem[] = [];
+  private readonly telegraphRenderBuffer: MutableTelegraphRenderItem[] = [];
+
+  // 事前確保スクラッチ（毎フレーム GC 確保ゼロ）
+  private readonly scratchCamPos = new THREE.Vector3();
+  private readonly scratchCamForward = new THREE.Vector3();
+  private readonly scratchNdc = new THREE.Vector3();
+  private readonly scratchPlayerPos = { x: 0, y: 0, z: 0 };
+  private readonly scratchKacchoTarget = { x: 0, y: 0, z: 0 };
+  private readonly scratchKacchoLookAt = { x: 0, y: 0, z: 0 };
+
+  // 実行中ラン状態
+  private disposed = false;
+  private combatSessionActive = false;
+  private lowStimulus = false;
+  private moveInputX = 0;
+  private moveInputY = 0;
+  private pulseFireHeld = false;
+  private hitstopRemainingSec = 0;
+  private hitFlash01 = 0;
+  private novaFlash01 = 0;
+  private lastHandledReversalCount = 0;
+  private finishedRunId = -1;
+  private lastWaveIndex = 1;
+  private telegraphWarnEmittedInRun = false;
+  private readonly defeatedEnemyIds = new Set<string>();
+
+  // プレイヤー右手ブラスター装着追跡
+  private attachedPlayerModel: LoadedPlayerModel | null = null;
+  private blasterAttachPending = false;
+
+  // 照準ロックオン・端末近接・演出ポップアップ
+  private lockedEnemySnapshot: VrEnemySnapshot | null = null;
+  private lockOnHudTarget: VrLockOnHudTarget | null = null;
+  private nearbyTerminal = false;
+  private nearbyTerminalDistM = Infinity;
+
+  private reversalPopupSeq = 0;
+  private reversalPopup: VrReversalPopupSnapshot | null = null;
+  private reversalPopupRemainingSec = 0;
+
+  private kacchoCalloutSeq = 0;
+  private kacchoCallout: VrKacchoHudCallout | null = null;
+  private kacchoCalloutRemainingSec = 0;
+  private kacchoSpinRemainingSec = 0;
+  private readonly kacchoCooldowns = new Map<VrBuddyCalloutKind, number>();
+
+  private lastResultSummary: VrCombatResultSummary | null = null;
+  private hudSnapshot: VrCombatHudSnapshot = createInitialVrCombatHudSnapshot();
+  private hudDirtyFlag = true;
+  private hudSyncAccumulatorSec = 0;
+
+  constructor(host: VrCombatManagerHost) {
+    this.host = host;
+
+    for (let i = 0; i < MAX_PROJECTILES; i += 1) {
+      this.projectilePool.push({
+        active: false,
+        x: 0,
+        y: 0,
+        z: 0,
+        dirX: 0,
+        dirY: 0,
+        dirZ: 1,
+        traveledM: 0,
+        ageSec: 0,
+      });
+      this.projectileRenderPool.push({
+        x: 0,
+        y: 0,
+        z: 0,
+        dirX: 0,
+        dirY: 0,
+        dirZ: 1,
+        scale: 1,
+      });
+    }
+
+    for (let i = 0; i < MAX_TELEGRAPH_RENDER_ITEMS; i += 1) {
+      this.telegraphRenderPool.push({
+        attackId: '',
+        shape: 'ring',
+        strength: 'normal',
+        originX: 0,
+        originY: 0,
+        originZ: 0,
+        dirX: 0,
+        dirZ: 1,
+        radiusM: 1,
+        lengthM: 0,
+        progress01: 0,
+        isInReversalWindow: false,
+      });
+    }
+
+    this.logic = new VrCombatLogicEngine();
+    this.vfx = createVrCombatVfx(host.stageRoot, host.maxAnisotropy);
+    this.enemies = createVrEnemySystem(
+      host.stageRoot,
+      {
+        onEmitTelegraph: (wave) => {
+          const state = this.logic.getState();
+          if (state.phase !== 'stage' || state.outcome !== 'playing') return;
+          const registered = this.logic.registerTelegraphWave(wave, state.runId);
+          if (registered) {
+            const isLowShield =
+              state.shield <= VR_COMBAT_CONSTANTS.PLAYER_LOW_SHIELD_THRESHOLD + 20;
+            if (!this.telegraphWarnEmittedInRun || isLowShield) {
+              this.telegraphWarnEmittedInRun = true;
+              this.triggerKacchoCallout('telegraph_warn');
+            }
+          }
+        },
+        onEnemyChargeStart: (_enemy, heavy) => {
+          const state = this.logic.getState();
+          if (state.phase !== 'stage' || state.outcome !== 'playing') return;
+          this.audio.playSe({ kind: 'telegraph_charge', heavy });
+        },
+        onEnemyDefeated: (enemy) => {
+          this.handleEnemyDefeated(enemy);
+        },
+      },
+      host.maxAnisotropy,
+    );
+
+    const audioHost: VrCombatAudioHost = {
+      getAudioContext: host.getAudioContext,
+      isAudioMuted: host.isAudioMuted,
+      getMasterVolume01: host.getMasterVolume01,
+    };
+    this.audio = createVrCombatAudioEngine(audioHost);
+    this.vfx.setActive(false);
+    this.vfx.setBlasterVisible(false);
+  }
+
+  public startStageCombat(params: StartVrStageCombatParams): boolean {
+    if (this.disposed) return false;
+
+    // 前ランの敵・弾・予告波・VFX・音・ヒットストップ・入力フラグを 100% 破棄
+    this.purgeTransientCombatObjects();
+    this.audio.stopAllImmediate();
+    this.enemies.stopAndClearAll();
+    this.vfx.resetRun();
+    this.lastResultSummary = null;
+    this.finishedRunId = -1;
+    this.lastHandledReversalCount = 0;
+    this.lastWaveIndex = 1;
+    this.telegraphWarnEmittedInRun = false;
+    this.defeatedEnemyIds.clear();
+    this.kacchoCooldowns.clear();
+
+    const logicStarted = this.logic.startRun({
+      runId: params.runId,
+      stageId: params.stageId,
+      accessMode: params.accessMode,
+      bestScoreSoFar: params.bestScoreSoFar,
+    });
+    if (!logicStarted) {
+      this.combatSessionActive = false;
+      this.vfx.setActive(false);
+      this.vfx.setBlasterVisible(false);
+      this.rebuildHudSnapshot('city', params.accessMode);
+      this.notifyHudDirty();
+      return false;
+    }
+
+    const enemiesStarted = this.enemies.startStageRun({
+      runId: params.runId,
+      stageId: params.stageId,
+      accessMode: params.accessMode,
+      missionTimeSec: 0,
+    });
+    if (!enemiesStarted) {
+      this.logic.resetToCity();
+      this.combatSessionActive = false;
+      this.vfx.setActive(false);
+      this.vfx.setBlasterVisible(false);
+      this.rebuildHudSnapshot('city', params.accessMode);
+      this.notifyHudDirty();
+      return false;
+    }
+
+    this.combatSessionActive = true;
+    this.vfx.setActive(true);
+    this.vfx.setLowStimulus(this.lowStimulus);
+    this.ensureBlasterAttached(true);
+
+    // オーディオ開始（ステージ専用 BGM）
+    this.audio.unlockAndResume();
+    this.audio.syncMasterAudio(
+      this.host.isAudioMuted(),
+      this.host.getMasterVolume01(),
+    );
+    this.audio.setPaused(false);
+    const trackId: VrCombatBgmTrackId =
+      params.stageId === 'practice_abstract'
+        ? 'clean_lab_pulse'
+        : 'zero_frontier_engage';
+    this.audio.startBgm(trackId, 1);
+
+    // カッチョ開始コール発火
+    this.triggerKacchoCallout('battle_start', true);
+    this.emitKacchoDirectiveFrame(0);
+
+    // 端末近接状態初期化
+    const pose = this.host.getPlayerPose();
+    const nearInfo = this.host.isNearStageTerminal(pose.x, pose.z);
+    this.nearbyTerminal = nearInfo.near;
+    this.nearbyTerminalDistM = nearInfo.distM;
+
+    this.rebuildHudSnapshot('stage', params.accessMode);
+    this.notifyHudDirty();
+    return true;
+  }
+
+  public stopAndPurgeAll(phase: VrScenePhase, accessMode: VrAccessMode): void {
+    this.releaseAllCombatInputs();
+    this.purgeTransientCombatObjects();
+
+    // ブラスターを確実に非表示・デタッチ（街での残存 0 件を保証）
+    this.vfx.setBlasterVisible(false);
+    this.vfx.attachPlayerBlaster(null);
+    this.attachedPlayerModel = null;
+    this.blasterAttachPending = false;
+
+    this.enemies.enforceSafetyMode(phase, accessMode);
+    this.enemies.stopAndClearAll();
+    this.vfx.resetRun();
+    this.vfx.setActive(false);
+    this.audio.stopAllImmediate();
+
+    if (phase === 'city' || phase === 'returning' || accessMode === 'disabled') {
+      this.logic.resetToCity();
+    } else {
+      this.logic.setPhaseAndMode(phase, accessMode);
+    }
+
+    if (phase !== 'result') {
+      this.lastResultSummary = null;
+    }
+
+    this.combatSessionActive = false;
+    this.defeatedEnemyIds.clear();
+    this.host.onKacchoDirective?.(null);
+
+    this.rebuildHudSnapshot(phase, accessMode);
+    this.notifyHudDirty();
+  }
+
+  public setPaused(paused: boolean): void {
+    if (paused) {
+      this.releaseAllCombatInputs();
+      this.hitstopRemainingSec = 0;
+    }
+    this.logic.setPaused(paused);
+    this.audio.setPaused(paused);
+    const st = this.logic.getState();
+    this.rebuildHudSnapshot(st.phase, st.accessMode);
+    this.notifyHudDirty();
+  }
+
+  public setLowStimulus(lowStimulus: boolean): void {
+    if (this.lowStimulus === lowStimulus) return;
+    this.lowStimulus = lowStimulus;
+    this.vfx.setLowStimulus(lowStimulus);
+    const st = this.logic.getState();
+    this.rebuildHudSnapshot(st.phase, st.accessMode);
+    this.notifyHudDirty();
+  }
+
+  public isLowStimulus(): boolean {
+    return this.lowStimulus;
+  }
+
+  public setMoveInput(x: number, y: number): void {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      this.moveInputX = 0;
+      this.moveInputY = 0;
+      return;
+    }
+    const len = Math.hypot(x, y);
+    if (len > 1) {
+      this.moveInputX = x / len;
+      this.moveInputY = y / len;
+    } else {
+      this.moveInputX = x;
+      this.moveInputY = y;
+    }
+  }
+
+  public getMoveInput(): { x: number; y: number } {
+    return { x: this.moveInputX, y: this.moveInputY };
+  }
+
+  public setPulseFireHeld(held: boolean, eventRunId?: number): void {
+    if (!held) {
+      if (this.pulseFireHeld) {
+        this.pulseFireHeld = false;
+        this.hudDirtyFlag = true;
+      }
+      return;
+    }
+
+    const st = this.logic.getState();
+    const effectiveRunId = eventRunId ?? st.runId;
+    if (
+      st.phase !== 'stage' ||
+      st.outcome !== 'playing' ||
+      st.isPaused ||
+      effectiveRunId !== st.runId ||
+      st.runId <= 0
+    ) {
+      this.pulseFireHeld = false;
+      return;
+    }
+
+    this.audio.unlockAndResume();
+    if (!this.pulseFireHeld) {
+      this.pulseFireHeld = true;
+      this.hudDirtyFlag = true;
+      // 押下直後に即座に初弾を試行し、iPad 単タップ連射でも高い応答性を確保
+      const pose = this.host.getPlayerPose();
+      this.tryFirePulseShot(
+        st,
+        pose.x,
+        pose.y,
+        pose.z,
+        pose.yaw,
+        effectiveRunId,
+      );
+    }
+  }
+
+  public triggerDodge(eventRunId?: number): boolean {
+    const st = this.logic.getState();
+    if (st.phase !== 'stage' || st.outcome !== 'playing' || st.isPaused) {
+      return false;
+    }
+
+    this.audio.unlockAndResume();
+    const effectiveRunId = eventRunId ?? st.runId;
+    const pose = this.host.getPlayerPose();
+
+    // カメラ基準の仮想スティック移動ベクトルをワールド XZ へ投影
+    let worldMoveX = 0;
+    let worldMoveZ = 0;
+    const stickMag = Math.hypot(this.moveInputX, this.moveInputY);
+    if (stickMag > 0.05) {
+      const cam = this.host.getCamera();
+      cam.getWorldDirection(this.scratchCamForward);
+      let fx = this.scratchCamForward.x;
+      let fz = this.scratchCamForward.z;
+      const fLen = Math.hypot(fx, fz);
+      if (fLen > 1e-5) {
+        fx /= fLen;
+        fz /= fLen;
+      } else {
+        fx = Math.sin(pose.yaw);
+        fz = Math.cos(pose.yaw);
+      }
+      // 右手系 Y-up: right = forward × up = (-fz, 0, fx)
+      const rx = -fz;
+      const rz = fx;
+      worldMoveX = rx * this.moveInputX + fx * this.moveInputY;
+      worldMoveZ = rz * this.moveInputX + fz * this.moveInputY;
+    }
+
+    // 反転成立時に吸収元座標を取得できるよう、tryStartDodge 実行前にアクティブ波座標を控える
+    const preWaves = st.activeWaves;
+
+    const result = this.logic.tryStartDodge({
+      eventRunId: effectiveRunId,
+      moveInputX: worldMoveX,
+      moveInputZ: worldMoveZ,
+      playerYaw: pose.yaw,
+      playerX: pose.x,
+      playerZ: pose.z,
+      playerRadiusM: VR_COMBAT_CONSTANTS.PLAYER_RADIUS_M,
+    });
+
+    if (!result.started) {
+      return false;
+    }
+
+    this.audio.playSe({ kind: 'dodge_step' });
+
+    if (result.reversalTriggered) {
+      const sourcePos = this.findWaveSourcePosition(
+        preWaves,
+        result.reversedAttackIds,
+        pose.x,
+        pose.y,
+        pose.z,
+      );
+      this.handleReversalSuccess({
+        playerX: pose.x,
+        playerY: pose.y,
+        playerZ: pose.z,
+        sourceX: sourcePos.x,
+        sourceY: sourcePos.y,
+        sourceZ: sourcePos.z,
+        energyGain: result.totalEnergyGained,
+        comboMultiplier: result.comboMultiplierAfter,
+        heavy: result.heaviestStrength === 'heavy',
+        novaBecameReady: result.novaBecameReady,
+      });
+    }
+
+    this.hudDirtyFlag = true;
+    return true;
+  }
+
+  public triggerZeroNova(eventRunId?: number): boolean {
+    const st = this.logic.getState();
+    if (st.phase !== 'stage' || st.outcome !== 'playing' || st.isPaused) {
+      return false;
+    }
+
+    this.audio.unlockAndResume();
+    const effectiveRunId = eventRunId ?? st.runId;
+    const result = this.logic.tryCastZeroNova({ eventRunId: effectiveRunId });
+    if (!result.activated) {
+      return false;
+    }
+
+    const pose = this.host.getPlayerPose();
+    this.audio.playSe({ kind: 'zero_nova_cast' });
+    this.vfx.spawnZeroNovaDome(
+      pose.x,
+      pose.y,
+      pose.z,
+      VR_COMBAT_CONSTANTS.ZERO_NOVA_RADIUS_M,
+    );
+    this.novaFlash01 = this.lowStimulus ? 0.34 : 0.78;
+
+    const novaRes: VrEnemyNovaResult = this.enemies.applyAreaNova(
+      pose.x,
+      pose.z,
+      VR_COMBAT_CONSTANTS.ZERO_NOVA_RADIUS_M,
+      VR_COMBAT_CONSTANTS.ZERO_NOVA_DAMAGE,
+      VR_COMBAT_CONSTANTS.ZERO_NOVA_STUN_SEC,
+    );
+
+    const sparkCount = this.lowStimulus ? 5 : 10;
+    for (let i = 0; i < novaRes.hitEnemies.length; i += 1) {
+      const hitEnemy = novaRes.hitEnemies[i];
+      this.vfx.spawnHitSparks(
+        hitEnemy.x,
+        hitEnemy.y + hitEnemy.aimHeightOffsetM,
+        hitEnemy.z,
+        'electric',
+        sparkCount,
+      );
+    }
+
+    if (!this.lowStimulus) {
+      this.host.addCameraShake?.(0.32, 6.5);
+    }
+
+    this.checkVictoryCompletion();
+    this.hudDirtyFlag = true;
+    this.rebuildHudSnapshot('stage', st.accessMode);
+    this.notifyHudDirty();
+    return true;
+  }
+
+  public triggerTerminalActivate(eventRunId?: number): boolean {
+    const st = this.logic.getState();
+    if (st.phase !== 'stage' || st.outcome !== 'playing' || st.isPaused) {
+      return false;
+    }
+
+    const pose = this.host.getPlayerPose();
+    const nearInfo = this.host.isNearStageTerminal(pose.x, pose.z);
+    this.nearbyTerminal = nearInfo.near;
+    this.nearbyTerminalDistM = nearInfo.distM;
+    if (!nearInfo.near) {
+      return false;
+    }
+
+    this.audio.unlockAndResume();
+    const effectiveRunId = eventRunId ?? st.runId;
+    const result = this.logic.tryActivateTerminal({ eventRunId: effectiveRunId });
+    if (!result.activated) {
+      return false;
+    }
+
+    this.host.triggerStageTerminalVisual();
+    this.enemies.notifyTerminalActivated(this.logic.getMissionTimeSec());
+    this.audio.playSe({ kind: 'terminal_activate' });
+    this.vfx.spawnHitSparks(
+      pose.x,
+      pose.y + 1.15,
+      pose.z,
+      'cyan',
+      this.lowStimulus ? 6 : 12,
+    );
+
+    if (result.novaBecameReady) {
+      this.audio.playSe({ kind: 'nova_ready' });
+      this.triggerKacchoCallout('nova_ready');
+    }
+
+    this.checkVictoryCompletion();
+    this.hudDirtyFlag = true;
+    this.rebuildHudSnapshot(this.logic.getState().phase, st.accessMode);
+    this.notifyHudDirty();
+    return true;
+  }
+
+  public releaseAllCombatInputs(): void {
+    const hadAny =
+      this.moveInputX !== 0 || this.moveInputY !== 0 || this.pulseFireHeld;
+    this.moveInputX = 0;
+    this.moveInputY = 0;
+    this.pulseFireHeld = false;
+    if (hadAny) {
+      this.hudDirtyFlag = true;
+    }
+  }
+
+  public playUiClickSe(): void {
+    if (this.disposed) return;
+    this.audio.unlockAndResume();
+    this.audio.syncMasterAudio(
+      this.host.isAudioMuted(),
+      this.host.getMasterVolume01(),
+    );
+    this.audio.playSe({ kind: 'vr_ui_click' });
+  }
+
+  public abortRun(): VrCombatResultSummary | null {
+    const st = this.logic.getState();
+    const summary = this.logic.abortRun(st.runId);
+    if (!summary) {
+      return null;
+    }
+    this.handleCombatFinished(summary);
+    return summary;
+  }
+
+  public getHudSnapshot(): VrCombatHudSnapshot {
+    return this.hudSnapshot;
+  }
+
+  public update(
+    dt: number,
+    phase: VrScenePhase,
+    accessMode: VrAccessMode,
+  ): boolean {
+    if (this.disposed) return false;
+
+    this.audio.syncMasterAudio(
+      this.host.isAudioMuted(),
+      this.host.getMasterVolume01(),
+    );
+
+    // 街・ロビー・退場中・VR無効時は 100% パージ維持
+    if (
+      phase === 'city' ||
+      phase === 'returning' ||
+      phase === 'lobby' ||
+      phase === 'briefing' ||
+      accessMode === 'disabled'
+    ) {
+      const needsPurge =
+        this.combatSessionActive ||
+        this.attachedPlayerModel !== null ||
+        this.pulseFireHeld ||
+        this.lastResultSummary !== null;
+      if (needsPurge) {
+        this.stopAndPurgeAll(phase, accessMode);
+        return true;
+      }
+      if (
+        this.hudSnapshot.phase !== phase ||
+        this.hudSnapshot.accessMode !== accessMode ||
+        this.hudSnapshot.active
+      ) {
+        this.rebuildHudSnapshot(phase, accessMode);
+        return true;
+      }
+      return false;
+    }
+
+    // リザルト表示中: 結果データのみ維持し戦闘アクションは完全停止
+    if (phase === 'result') {
+      if (this.pulseFireHeld || this.moveInputX !== 0 || this.moveInputY !== 0) {
+        this.releaseAllCombatInputs();
+      }
+      if (this.combatSessionActive) {
+        this.combatSessionActive = false;
+        this.vfx.setBlasterVisible(false);
+        this.vfx.syncProjectiles([]);
+        this.vfx.syncTelegraphs([]);
+        this.audio.stopBgm(false);
+      }
+      const changed =
+        this.hudDirtyFlag ||
+        this.hudSnapshot.phase !== 'result' ||
+        this.hudSnapshot.accessMode !== accessMode;
+      if (changed) {
+        this.hudDirtyFlag = false;
+        this.rebuildHudSnapshot('result', accessMode);
+        return true;
+      }
+      return false;
+    }
+
+    // phase === 'stage'
+    const stateBefore = this.logic.getState();
+
+    // 途中モード制限チェック（family で chapter1_lab が残るのを防ぐ）
+    if (accessMode === 'family' && stateBefore.stageId === 'chapter1_lab') {
+      this.stopAndPurgeAll('lobby', accessMode);
+      return true;
+    }
+
+    // プレイヤーモデル遅延ロード完了後の自動ブラスターアタッチ
+    if (
+      this.blasterAttachPending ||
+      this.attachedPlayerModel !== this.host.getPlayerModel()
+    ) {
+      this.ensureBlasterAttached(true);
+    }
+
+    // ポーズ中: ロジック・敵・VFX・タイマーを一切進めない
+    if (stateBefore.isPaused) {
+      if (this.pulseFireHeld) {
+        this.releaseAllCombatInputs();
+      }
+      this.hitstopRemainingSec = 0;
+      if (this.hudDirtyFlag || !this.hudSnapshot.isPaused) {
+        this.hudDirtyFlag = false;
+        this.rebuildHudSnapshot('stage', accessMode);
+        return true;
+      }
+      return false;
+    }
+
+    if (stateBefore.outcome !== 'playing') {
+      if (this.hudDirtyFlag) {
+        this.hudDirtyFlag = false;
+        this.rebuildHudSnapshot('stage', accessMode);
+        return true;
+      }
+      return false;
+    }
+
+    const rawDt = Math.min(
+      Math.max(Number.isFinite(dt) ? dt : 0, 0),
+      VR_COMBAT_CONSTANTS.MAX_DT_SEC,
+    );
+
+    // ヒットストップ／スロー演出（ジャスト反転成立時 0.09s 間 0.15x）
+    let visualDt = rawDt;
+    if (this.hitstopRemainingSec > 0) {
+      this.hitstopRemainingSec = Math.max(0, this.hitstopRemainingSec - rawDt);
+      visualDt = rawDt * VR_COMBAT_CONSTANTS.REVERSAL_TIME_SCALE;
+    }
+
+    // UI演出タイマー減衰
+    this.stepUiTimers(rawDt);
+
+    // 1. 回避ステップ移動 ＆ CollisionWorld 壁/柱/端末衝突解決
+    const pose = this.host.getPlayerPose();
+    let playerX = pose.x;
+    let playerY = pose.y;
+    let playerZ = pose.z;
+    let playerYaw = pose.yaw;
+
+    if (stateBefore.dodgeActiveRemainingSec > 0 && rawDt > 0) {
+      const colWorld = this.host.getCollisionWorld();
+      const totalStepM = VR_COMBAT_CONSTANTS.DODGE_SPEED_MPS * rawDt;
+      const substeps =
+        totalStepM > DODGE_MAX_SUBSTEP_M
+          ? Math.min(4, Math.ceil(totalStepM / DODGE_MAX_SUBSTEP_M))
+          : 1;
+      const stepPerSub = totalStepM / substeps;
+
+      for (let s = 0; s < substeps; s += 1) {
+        const nextX = playerX + stateBefore.dashDirX * stepPerSub;
+        const nextZ = playerZ + stateBefore.dashDirZ * stepPerSub;
+        const resolved = colWorld.resolveHorizontalCollision(
+          nextX,
+          playerY,
+          nextZ,
+          VR_COMBAT_CONSTANTS.PLAYER_RADIUS_M,
+          PLAYER_HEIGHT_M,
+        );
+        playerX = resolved.x;
+        playerZ = resolved.z;
+      }
+      playerY = colWorld.getGroundHeightAtY(playerX, playerZ, playerY);
+      this.host.setPlayerPositionAndYaw(playerX, playerY, playerZ);
+    }
+
+    // 2. 戦闘ロジック更新（任務タイマー・予告波・被弾・コンボ期限・敗北判定）
+    const logicEvents = this.logic.step(
+      rawDt,
+      playerX,
+      playerZ,
+      VR_COMBAT_CONSTANTS.PLAYER_RADIUS_M,
+    );
+    this.processLogicEvents(logicEvents, playerX, playerY, playerZ);
+
+    const stateAfter = this.logic.getState();
+    if (stateAfter.outcome !== 'playing') {
+      this.hudDirtyFlag = false;
+      this.rebuildHudSnapshot(stateAfter.phase, accessMode);
+      return true;
+    }
+
+    // 3. 敵AI＆アニメーション更新（ヒットストップ時は visualDt = 0.15x）
+    this.enemies.update(
+      visualDt,
+      stateAfter.missionTimeSec,
+      playerX,
+      playerY,
+      playerZ,
+    );
+
+    // 4. 照準補助（Aim Assist）＆ 壁・柱遮蔽チェック
+    this.updateLockOnTarget(playerX, playerY, playerZ);
+
+    // 5. パルス連射（ホールド中自動発射）
+    if (this.pulseFireHeld) {
+      const updatedYaw = this.tryFirePulseShot(
+        stateAfter,
+        playerX,
+        playerY,
+        playerZ,
+        playerYaw,
+        stateAfter.runId,
+      );
+      if (updatedYaw !== null) {
+        playerYaw = updatedYaw;
+      }
+    }
+
+    // 6. 飛翔中パルス弾の移動・壁衝突・敵ヒット判定
+    this.updateProjectiles(rawDt);
+
+    // 7. 予告波ビジュアル同期 & VFX 更新
+    this.syncTelegraphVisuals(stateAfter);
+    this.scratchPlayerPos.x = playerX;
+    this.scratchPlayerPos.y = playerY;
+    this.scratchPlayerPos.z = playerZ;
+    this.vfx.update(visualDt, this.scratchPlayerPos);
+
+    // 8. 端末近接状態更新
+    const nearInfo = this.host.isNearStageTerminal(playerX, playerZ);
+    if (
+      nearInfo.near !== this.nearbyTerminal ||
+      Math.abs(nearInfo.distM - this.nearbyTerminalDistM) > 0.15
+    ) {
+      this.nearbyTerminal = nearInfo.near;
+      this.nearbyTerminalDistM = nearInfo.distM;
+      this.hudDirtyFlag = true;
+    }
+
+    // 9. ウェーブ進捗・BGM 動的強度・勝利判定
+    const waveProgress = this.enemies.getWaveProgress();
+    if (waveProgress.waveIndex > this.lastWaveIndex) {
+      this.lastWaveIndex = waveProgress.waveIndex;
+      this.triggerKacchoCallout('wave_clear');
+      this.hudDirtyFlag = true;
+    }
+
+    this.audio.setBgmIntensity({
+      waveIndex: waveProgress.waveIndex,
+      totalWaves: waveProgress.totalWaves,
+      comboMultiplier: stateAfter.comboMultiplier,
+      lowShield:
+        stateAfter.shield <= VR_COMBAT_CONSTANTS.PLAYER_LOW_SHIELD_THRESHOLD,
+    });
+
+    if (waveProgress.allWavesEnemiesCleared) {
+      this.checkVictoryCompletion();
+      const postWin = this.logic.getState();
+      this.hudDirtyFlag = false;
+      this.rebuildHudSnapshot(postWin.phase, accessMode);
+      return true;
+    }
+
+    // 10. カッチョ VRバトル支援位置＆視線指示
+    this.emitKacchoDirectiveFrame(stateAfter.missionTimeSec);
+
+    // 11. HUD スナップショット更新スロットリング（滑らかさと 60FPS 維持を両立）
+    this.hudSyncAccumulatorSec += rawDt;
+    const syncInterval =
+      this.lockOnHudTarget !== null
+        ? HUD_LOCKON_SYNC_INTERVAL_SEC
+        : HUD_SYNC_INTERVAL_SEC;
+    if (this.hudDirtyFlag || this.hudSyncAccumulatorSec >= syncInterval) {
+      this.hudDirtyFlag = false;
+      this.hudSyncAccumulatorSec = 0;
+      this.rebuildHudSnapshot('stage', accessMode);
+      return true;
+    }
+
+    return false;
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.releaseAllCombatInputs();
+    this.purgeTransientCombatObjects();
+    this.vfx.setBlasterVisible(false);
+    this.vfx.attachPlayerBlaster(null);
+    this.attachedPlayerModel = null;
+    this.blasterAttachPending = false;
+    this.host.onKacchoDirective?.(null);
+    this.enemies.dispose();
+    this.vfx.dispose();
+    this.audio.dispose();
+    this.defeatedEnemyIds.clear();
+    this.kacchoCooldowns.clear();
+  }
+
+  // =========================================================================
+  // 内部ヘルパー
+  // =========================================================================
+
+  private ensureBlasterAttached(visible: boolean): void {
+    const playerModel = this.host.getPlayerModel();
+    if (!playerModel) {
+      this.blasterAttachPending = true;
+      return;
+    }
+
+    if (this.attachedPlayerModel !== playerModel) {
+      const boneLookup = createNormalizedBoneLookup(playerModel.model);
+      const handNode = boneLookup.find('RightHand') ?? playerModel.root;
+      this.vfx.attachPlayerBlaster(handNode);
+      this.attachedPlayerModel = playerModel;
+    }
+    this.blasterAttachPending = false;
+    this.vfx.setBlasterVisible(visible);
+  }
+
+  private purgeTransientCombatObjects(): void {
+    this.hitstopRemainingSec = 0;
+    this.hitFlash01 = 0;
+    this.novaFlash01 = 0;
+    this.lockedEnemySnapshot = null;
+    this.lockOnHudTarget = null;
+    this.nearbyTerminal = false;
+    this.nearbyTerminalDistM = Infinity;
+    this.reversalPopup = null;
+    this.reversalPopupRemainingSec = 0;
+    this.kacchoCallout = null;
+    this.kacchoCalloutRemainingSec = 0;
+    this.kacchoSpinRemainingSec = 0;
+
+    for (let i = 0; i < MAX_PROJECTILES; i += 1) {
+      this.projectilePool[i].active = false;
+    }
+    this.projectileRenderBuffer.length = 0;
+    this.telegraphRenderBuffer.length = 0;
+    this.vfx.syncProjectiles(this.projectileRenderBuffer);
+    this.vfx.syncTelegraphs(this.telegraphRenderBuffer);
+  }
+
+  private stepUiTimers(dt: number): void {
+    if (this.hitFlash01 > 0) {
+      this.hitFlash01 = Math.max(0, this.hitFlash01 - dt * 2.8);
+    }
+    if (this.novaFlash01 > 0) {
+      this.novaFlash01 = Math.max(0, this.novaFlash01 - dt * 2.1);
+    }
+    if (this.reversalPopupRemainingSec > 0) {
+      this.reversalPopupRemainingSec = Math.max(
+        0,
+        this.reversalPopupRemainingSec - dt,
+      );
+      if (this.reversalPopupRemainingSec <= 0) {
+        this.reversalPopup = null;
+        this.hudDirtyFlag = true;
+      }
+    }
+    if (this.kacchoCalloutRemainingSec > 0) {
+      this.kacchoCalloutRemainingSec = Math.max(
+        0,
+        this.kacchoCalloutRemainingSec - dt,
+      );
+      if (this.kacchoCalloutRemainingSec <= 0) {
+        this.kacchoCallout = null;
+        this.hudDirtyFlag = true;
+      }
+    }
+    if (this.kacchoSpinRemainingSec > 0) {
+      this.kacchoSpinRemainingSec = Math.max(
+        0,
+        this.kacchoSpinRemainingSec - dt,
+      );
+    }
+    if (this.kacchoCooldowns.size > 0) {
+      for (const [kind, rem] of this.kacchoCooldowns) {
+        const next = rem - dt;
+        if (next <= 0) {
+          this.kacchoCooldowns.delete(kind);
+        } else {
+          this.kacchoCooldowns.set(kind, next);
+        }
+      }
+    }
+  }
+
+  private triggerKacchoCallout(
+    kind: VrBuddyCalloutKind,
+    force = false,
+  ): void {
+    const spec = KACCHO_CALLOUT_TEXT[kind];
+    if (!force && (this.kacchoCooldowns.get(kind) ?? 0) > 0) {
+      return;
+    }
+    if (spec.cooldownSec > 0) {
+      this.kacchoCooldowns.set(kind, spec.cooldownSec);
+    }
+    this.kacchoCalloutSeq += 1;
+    this.kacchoCallout = {
+      seq: this.kacchoCalloutSeq,
+      kind,
+      textJa: spec.textJa,
+      emotion: spec.emotion,
+    };
+    this.kacchoCalloutRemainingSec = spec.durationSec;
+    if (spec.spin) {
+      this.kacchoSpinRemainingSec = 0.85;
+    }
+    this.hudDirtyFlag = true;
+  }
+
+  private findWaveSourcePosition(
+    waves: readonly VrActiveTelegraphState[],
+    attackIds: readonly string[],
+    fallbackX: number,
+    fallbackY: number,
+    fallbackZ: number,
+  ): { x: number; y: number; z: number } {
+    if (attackIds.length > 0) {
+      const targetId = attackIds[0];
+      for (let i = 0; i < waves.length; i += 1) {
+        const w = waves[i];
+        if (w.attackId === targetId) {
+          return { x: w.originX, y: w.originY + 0.9, z: w.originZ };
+        }
+      }
+    }
+    return { x: fallbackX, y: fallbackY + 0.9, z: fallbackZ };
+  }
+
+  private handleReversalSuccess(params: {
+    playerX: number;
+    playerY: number;
+    playerZ: number;
+    sourceX: number;
+    sourceY: number;
+    sourceZ: number;
+    energyGain: number;
+    comboMultiplier: number;
+    heavy: boolean;
+    novaBecameReady: boolean;
+  }): void {
+    const currentCount = this.logic.getState().reversalCount;
+    if (currentCount > 0 && currentCount === this.lastHandledReversalCount) {
+      return;
+    }
+    this.lastHandledReversalCount = currentCount;
+
+    this.hitstopRemainingSec = VR_COMBAT_CONSTANTS.REVERSAL_HITSTOP_SEC;
+    this.audio.triggerReversalDucking();
+    this.audio.playSe({
+      kind: 'reversal_success',
+      comboMultiplier: params.comboMultiplier,
+      energyGain: params.energyGain,
+      heavy: params.heavy,
+    });
+    this.vfx.spawnReversalBurst({
+      playerX: params.playerX,
+      playerY: params.playerY,
+      playerZ: params.playerZ,
+      sourceX: params.sourceX,
+      sourceY: params.sourceY,
+      sourceZ: params.sourceZ,
+      heavy: params.heavy,
+    });
+    this.enemies.notifyReversalSucceeded(this.logic.getMissionTimeSec());
+
+    this.reversalPopupSeq += 1;
+    const comboStr = params.comboMultiplier.toFixed(1);
+    this.reversalPopup = {
+      seq: this.reversalPopupSeq,
+      energyGain: params.energyGain,
+      comboMultiplier: params.comboMultiplier,
+      labelJa: `JUST 反転! +${params.energyGain}（×${comboStr}）`,
+    };
+    this.reversalPopupRemainingSec = REVERSAL_POPUP_DURATION_SEC;
+
+    if (!this.lowStimulus) {
+      this.host.addCameraShake?.(0.14, 9.0);
+    }
+
+    if (params.novaBecameReady) {
+      this.audio.playSe({ kind: 'nova_ready' });
+      this.triggerKacchoCallout('nova_ready', true);
+    } else {
+      this.triggerKacchoCallout('reversal_success');
+    }
+
+    this.hudDirtyFlag = true;
+  }
+
+  private handleEnemyDefeated(enemy: VrEnemySnapshot): void {
+    if (this.defeatedEnemyIds.has(enemy.id)) {
+      return;
+    }
+    this.defeatedEnemyIds.add(enemy.id);
+
+    const st = this.logic.getState();
+    this.logic.removeWavesByEnemy(enemy.id);
+    this.logic.recordTargetDefeated({
+      eventRunId: st.runId,
+      enemyKind: enemy.kind,
+    });
+    this.vfx.spawnEnemyDefeatEffect(enemy.x, enemy.y, enemy.z, enemy.kind);
+    this.audio.playSe({
+      kind: 'enemy_defeat',
+      enemyKind: enemy.kind,
+    });
+
+    if (this.lockedEnemySnapshot?.id === enemy.id) {
+      this.lockedEnemySnapshot = null;
+      this.lockOnHudTarget = null;
+    }
+    this.hudDirtyFlag = true;
+  }
+
+  private processLogicEvents(
+    events: readonly VrCombatLogicEvent[],
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+  ): void {
+    for (let i = 0; i < events.length; i += 1) {
+      const ev = events[i];
+      switch (ev.type) {
+        case 'reversal_window_entered':
+          this.audio.playSe({
+            kind: 'reversal_window_cue',
+            heavy: ev.strength === 'heavy',
+          });
+          this.hudDirtyFlag = true;
+          break;
+        case 'reversal_succeeded':
+          this.handleReversalSuccess({
+            playerX,
+            playerY,
+            playerZ,
+            sourceX: playerX,
+            sourceY: playerY + 0.9,
+            sourceZ: playerZ,
+            energyGain: ev.energyGain,
+            comboMultiplier: ev.comboMultiplier,
+            heavy: ev.heavy,
+            novaBecameReady: ev.novaBecameReady,
+          });
+          break;
+        case 'combo_expired':
+          this.hudDirtyFlag = true;
+          break;
+        case 'player_hit':
+          this.hitFlash01 = this.lowStimulus ? 0.35 : 0.82;
+          this.audio.playSe({ kind: 'player_hit' });
+          this.vfx.spawnHitSparks(
+            playerX,
+            playerY + 1.05,
+            playerZ,
+            'orange',
+            this.lowStimulus ? 5 : 10,
+          );
+          if (!this.lowStimulus) {
+            this.host.addCameraShake?.(0.24, 7.5);
+          }
+          if (ev.lowShieldNow && !ev.defeatedPlayer) {
+            this.audio.playSe({ kind: 'shield_low_warn' });
+            this.triggerKacchoCallout('shield_low');
+          }
+          this.hudDirtyFlag = true;
+          break;
+        case 'wave_expired_harmless':
+          break;
+        case 'zero_nova_cast':
+          break;
+        case 'terminal_activated':
+          break;
+        case 'run_finished':
+          this.handleCombatFinished(ev.summary);
+          break;
+      }
+    }
+  }
+
+  private checkVictoryCompletion(): void {
+    const st = this.logic.getState();
+    if (st.phase !== 'stage' || st.outcome !== 'playing') return;
+    const waveProgress = this.enemies.getWaveProgress();
+    if (!waveProgress.allWavesEnemiesCleared) return;
+    const summary = this.logic.completeVictory(st.runId);
+    if (summary) {
+      this.handleCombatFinished(summary);
+    }
+  }
+
+  private handleCombatFinished(summary: VrCombatResultSummary): void {
+    if (this.finishedRunId === summary.runId) {
+      return;
+    }
+    this.finishedRunId = summary.runId;
+    this.lastResultSummary = summary;
+    this.combatSessionActive = false;
+
+    this.releaseAllCombatInputs();
+    this.hitstopRemainingSec = 0;
+
+    for (let i = 0; i < MAX_PROJECTILES; i += 1) {
+      this.projectilePool[i].active = false;
+    }
+    this.projectileRenderBuffer.length = 0;
+    this.telegraphRenderBuffer.length = 0;
+    this.vfx.syncProjectiles(this.projectileRenderBuffer);
+    this.vfx.syncTelegraphs(this.telegraphRenderBuffer);
+    this.vfx.setBlasterVisible(false);
+
+    this.audio.stopBgm(false);
+    this.audio.playSe({
+      kind: 'result_fanfare',
+      outcome: summary.outcome,
+      rank: summary.rank,
+    });
+
+    if (summary.outcome === 'victory') {
+      this.triggerKacchoCallout('victory', true);
+    }
+
+    const st = this.logic.getState();
+    this.rebuildHudSnapshot('result', st.accessMode);
+    this.host.onCombatFinished?.(summary);
+    this.notifyHudDirty();
+  }
+
+  private updateLockOnTarget(
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+  ): void {
+    const camera = this.host.getCamera();
+    const colWorld = this.host.getCollisionWorld();
+    const activeEnemies = this.enemies.getActiveEnemies();
+
+    camera.getWorldPosition(this.scratchCamPos);
+    camera.getWorldDirection(this.scratchCamForward);
+
+    const camX = this.scratchCamPos.x;
+    const camY = this.scratchCamPos.y;
+    const camZ = this.scratchCamPos.z;
+    const fwdX = this.scratchCamForward.x;
+    const fwdY = this.scratchCamForward.y;
+    const fwdZ = this.scratchCamForward.z;
+
+    let bestEnemy: VrEnemySnapshot | null = null;
+    let bestScore = -Infinity;
+    let bestDistPlayer = Infinity;
+    let bestScreenX01 = 0.5;
+    let bestScreenY01 = 0.5;
+
+    for (let i = 0; i < activeEnemies.length; i += 1) {
+      const enemy = activeEnemies[i];
+      if (!enemy.alive || enemy.state === 'defeated') continue;
+
+      const tx = enemy.x;
+      const ty = enemy.y + enemy.aimHeightOffsetM;
+      const tz = enemy.z;
+
+      const distPlayer = Math.hypot(tx - playerX, tz - playerZ);
+      if (distPlayer > VR_COMBAT_CONSTANTS.AIM_ASSIST_MAX_DIST_M) continue;
+
+      const cdx = tx - camX;
+      const cdy = ty - camY;
+      const cdz = tz - camZ;
+      const camDist = Math.hypot(cdx, cdy, cdz);
+      if (camDist < 0.08) continue;
+
+      const invCamDist = 1 / camDist;
+      const ndx = cdx * invCamDist;
+      const ndy = cdy * invCamDist;
+      const ndz = cdz * invCamDist;
+      const dot = ndx * fwdX + ndy * fwdY + ndz * fwdZ;
+      if (dot < VR_COMBAT_CONSTANTS.AIM_ASSIST_MIN_DOT) continue;
+
+      // 壁・柱・中央端末の遮蔽判定（カメラ視線 ＆ プレイヤー射線）
+      const camOccluded = colWorld.raycastCameraOcclusion(
+        camX,
+        camY,
+        camZ,
+        ndx,
+        ndy,
+        ndz,
+        Math.max(0.1, camDist - 0.35),
+        undefined,
+        0.8,
+      );
+      if (camOccluded !== null) continue;
+
+      const pOriginY = playerY + 1.25;
+      const pdx = tx - playerX;
+      const pdy = ty - pOriginY;
+      const pdz = tz - playerZ;
+      const pDist = Math.hypot(pdx, pdy, pdz);
+      if (pDist > 0.5) {
+        const invPDist = 1 / pDist;
+        const playerOccluded = colWorld.raycastCameraOcclusion(
+          playerX,
+          pOriginY,
+          playerZ,
+          pdx * invPDist,
+          pdy * invPDist,
+          pdz * invPDist,
+          Math.max(0.1, pDist - 0.35),
+          undefined,
+          0.8,
+        );
+        if (playerOccluded !== null) continue;
+      }
+
+      // NDC スクリーン投影（事前確保 Vector3 使用）
+      this.scratchNdc.set(tx, ty, tz).project(camera);
+      if (this.scratchNdc.z < -1 || this.scratchNdc.z > 1) continue;
+      const sx01 = (this.scratchNdc.x + 1) * 0.5;
+      const sy01 = (1 - this.scratchNdc.y) * 0.5;
+      if (sx01 < 0.02 || sx01 > 0.98 || sy01 < 0.02 || sy01 > 0.98) continue;
+
+      const score = dot - distPlayer * 0.004;
+      if (score > bestScore) {
+        bestScore = score;
+        bestEnemy = enemy;
+        bestDistPlayer = distPlayer;
+        bestScreenX01 = sx01;
+        bestScreenY01 = sy01;
+      }
+    }
+
+    const prevId = this.lockedEnemySnapshot?.id ?? null;
+    this.lockedEnemySnapshot = bestEnemy;
+    if (bestEnemy !== null) {
+      this.lockOnHudTarget = {
+        enemyId: bestEnemy.id,
+        kind: bestEnemy.kind,
+        screenX01: bestScreenX01,
+        screenY01: bestScreenY01,
+        hp01: bestEnemy.maxHp > 0 ? clamp01(bestEnemy.hp / bestEnemy.maxHp) : 0,
+        distanceM: bestDistPlayer,
+        isStunned: bestEnemy.state === 'stunned' || bestEnemy.stunRemainingSec > 0,
+      };
+    } else {
+      this.lockOnHudTarget = null;
+    }
+
+    if ((bestEnemy?.id ?? null) !== prevId) {
+      this.hudDirtyFlag = true;
+    }
+  }
+
+  private tryFirePulseShot(
+    state: VrCombatLogicState,
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+    playerYaw: number,
+    eventRunId: number,
+  ): number | null {
+    const locked = this.lockedEnemySnapshot;
+    const targetKind: VrTargetKind =
+      locked === null
+        ? 'none'
+        : locked.kind === 'hologram_target'
+          ? 'vr_dummy'
+          : 'vr_drone';
+
+    const safety = canExecuteVrCombatAction({
+      phase: state.phase,
+      activeRunId: state.runId,
+      eventRunId,
+      accessMode: state.accessMode,
+      stageId: state.stageId,
+      action: 'pulse_fire',
+      targetKind,
+    });
+    if (!safety.allowed) {
+      return null;
+    }
+
+    const attempt = this.logic.tryFirePulse({ eventRunId });
+    if (!attempt.fired) {
+      return null;
+    }
+
+    // 右手マズル原点（プレイヤー正面 + 右側オフセット）
+    const sinY = Math.sin(playerYaw);
+    const cosY = Math.cos(playerYaw);
+    const rightX = -cosY;
+    const rightZ = sinY;
+    const muzzleX = playerX + sinY * 0.48 + rightX * 0.24;
+    const muzzleY = playerY + 1.26;
+    const muzzleZ = playerZ + cosY * 0.48 + rightZ * 0.24;
+
+    let aimX: number;
+    let aimY: number;
+    let aimZ: number;
+    if (locked !== null && locked.alive && locked.state !== 'defeated') {
+      aimX = locked.x;
+      aimY = locked.y + locked.aimHeightOffsetM;
+      aimZ = locked.z;
+    } else {
+      const camera = this.host.getCamera();
+      camera.getWorldPosition(this.scratchCamPos);
+      camera.getWorldDirection(this.scratchCamForward);
+      const dist = VR_COMBAT_CONSTANTS.PULSE_MAX_RANGE_M;
+      aimX = this.scratchCamPos.x + this.scratchCamForward.x * dist;
+      aimY = Math.max(
+        0.55,
+        this.scratchCamPos.y + this.scratchCamForward.y * dist,
+      );
+      aimZ = this.scratchCamPos.z + this.scratchCamForward.z * dist;
+    }
+
+    let dx = aimX - muzzleX;
+    let dy = aimY - muzzleY;
+    let dz = aimZ - muzzleZ;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1e-5) {
+      dx = sinY;
+      dy = 0;
+      dz = cosY;
+    } else {
+      dx /= len;
+      dy /= len;
+      dz /= len;
+    }
+
+    // 射線方向へプレイヤー向きを自然に回頭
+    const fireYaw = Math.atan2(dx, dz);
+    const blendedYaw = blendShortestAngle(playerYaw, fireYaw, 0.58);
+    this.host.setPlayerPositionAndYaw(playerX, playerY, playerZ, blendedYaw);
+
+    // 固定長48発プールから空きスロットを取得（満杯時は最古スロットを再利用）
+    let slotIndex = -1;
+    let oldestAge = -1;
+    let oldestIndex = 0;
+    for (let i = 0; i < MAX_PROJECTILES; i += 1) {
+      const slot = this.projectilePool[i];
+      if (!slot.active) {
+        slotIndex = i;
+        break;
+      }
+      if (slot.ageSec > oldestAge) {
+        oldestAge = slot.ageSec;
+        oldestIndex = i;
+      }
+    }
+    const targetSlot =
+      this.projectilePool[slotIndex >= 0 ? slotIndex : oldestIndex];
+    targetSlot.active = true;
+    targetSlot.x = muzzleX;
+    targetSlot.y = muzzleY;
+    targetSlot.z = muzzleZ;
+    targetSlot.dirX = dx;
+    targetSlot.dirY = dy;
+    targetSlot.dirZ = dz;
+    targetSlot.traveledM = 0;
+    targetSlot.ageSec = 0;
+
+    this.vfx.triggerBlasterRecoil();
+    this.audio.playSe({ kind: 'pulse_fire' });
+
+    return blendedYaw;
+  }
+
+  private updateProjectiles(dt: number): void {
+    const colWorld = this.host.getCollisionWorld();
+    const activeEnemies = this.enemies.getActiveEnemies();
+    const stepDist = VR_COMBAT_CONSTANTS.PULSE_SPEED_MPS * dt;
+    const hitSparkCount = this.lowStimulus ? 4 : 8;
+    const wallSparkCount = this.lowStimulus ? 3 : 5;
+
+    this.projectileRenderBuffer.length = 0;
+
+    for (let i = 0; i < MAX_PROJECTILES; i += 1) {
+      const p = this.projectilePool[i];
+      if (!p.active) continue;
+
+      const prevX = p.x;
+      const prevY = p.y;
+      const prevZ = p.z;
+      const nextX = prevX + p.dirX * stepDist;
+      const nextY = prevY + p.dirY * stepDist;
+      const nextZ = prevZ + p.dirZ * stepDist;
+
+      // 1. 敵ヒット判定（線分 vs 球）
+      let hitEnemy: VrEnemySnapshot | null = null;
+      let closestEnemyDistSq = Infinity;
+      for (let eIdx = 0; eIdx < activeEnemies.length; eIdx += 1) {
+        const enemy = activeEnemies[eIdx];
+        if (!enemy.alive || enemy.state === 'defeated') continue;
+        const ex = enemy.x;
+        const ey = enemy.y + enemy.aimHeightOffsetM;
+        const ez = enemy.z;
+        const hitR = enemy.hitRadiusM + VR_COMBAT_CONSTANTS.PULSE_HIT_RADIUS_M;
+        const dSq = segmentPointDistSq3D(
+          prevX,
+          prevY,
+          prevZ,
+          nextX,
+          nextY,
+          nextZ,
+          ex,
+          ey,
+          ez,
+        );
+        if (dSq <= hitR * hitR && dSq < closestEnemyDistSq) {
+          closestEnemyDistSq = dSq;
+          hitEnemy = enemy;
+        }
+      }
+
+      if (hitEnemy !== null) {
+        const dmgRes: VrEnemyDamageResult = this.enemies.applyDamageToEnemy(
+          hitEnemy.id,
+          VR_COMBAT_CONSTANTS.PULSE_DAMAGE,
+        );
+        this.vfx.spawnHitSparks(
+          nextX,
+          nextY,
+          nextZ,
+          dmgRes.armored ? 'orange' : 'cyan',
+          hitSparkCount,
+        );
+        this.audio.playSe({
+          kind: 'pulse_hit',
+          armored: dmgRes.armored,
+        });
+        p.active = false;
+        this.hudDirtyFlag = true;
+        continue;
+      }
+
+      // 2. 壁・柱・端末への遮蔽ヒット判定
+      const wallHitDist = colWorld.raycastCameraOcclusion(
+        prevX,
+        prevY,
+        prevZ,
+        p.dirX,
+        p.dirY,
+        p.dirZ,
+        stepDist + 0.12,
+        undefined,
+        0.35,
+      );
+      if (wallHitDist !== null) {
+        const hx = prevX + p.dirX * wallHitDist;
+        const hy = prevY + p.dirY * wallHitDist;
+        const hz = prevZ + p.dirZ * wallHitDist;
+        this.vfx.spawnHitSparks(hx, hy, hz, 'cyan', wallSparkCount);
+        p.active = false;
+        continue;
+      }
+
+      // 3. 床接触または最大射程到達
+      p.x = nextX;
+      p.y = nextY;
+      p.z = nextZ;
+      p.traveledM += stepDist;
+      p.ageSec += dt;
+
+      if (
+        p.y <= 0.06 ||
+        p.traveledM >= VR_COMBAT_CONSTANTS.PULSE_MAX_RANGE_M
+      ) {
+        if (p.y <= 0.06) {
+          this.vfx.spawnHitSparks(p.x, 0.08, p.z, 'cyan', wallSparkCount);
+        }
+        p.active = false;
+        continue;
+      }
+
+      const renderItem = this.projectileRenderPool[i];
+      renderItem.x = p.x;
+      renderItem.y = p.y;
+      renderItem.z = p.z;
+      renderItem.dirX = p.dirX;
+      renderItem.dirY = p.dirY;
+      renderItem.dirZ = p.dirZ;
+      renderItem.scale = 1.0;
+      this.projectileRenderBuffer.push(renderItem);
+    }
+
+    this.vfx.syncProjectiles(
+      this.projectileRenderBuffer as readonly VrPulseProjectileRenderItem[],
+    );
+  }
+
+  private syncTelegraphVisuals(state: VrCombatLogicState): void {
+    const waves = state.activeWaves;
+    const nowSec = state.missionTimeSec;
+    const windowSec = this.logic.getReversalWindowSec();
+    const eps = VR_COMBAT_CONSTANTS.FLOAT_EPS;
+
+    this.telegraphRenderBuffer.length = 0;
+    let outIdx = 0;
+
+    for (let i = 0; i < waves.length; i += 1) {
+      if (outIdx >= MAX_TELEGRAPH_RENDER_ITEMS) break;
+      const w = waves[i];
+      if (w.resolved || w.absorbed) continue;
+
+      const duration = Math.max(
+        0.05,
+        w.impactMissionTimeSec - w.spawnMissionTimeSec,
+      );
+      const progress01 = clamp01((nowSec - w.spawnMissionTimeSec) / duration);
+      const timeToImpact = w.impactMissionTimeSec - nowSec;
+      const isInReversalWindow =
+        timeToImpact >= -eps && timeToImpact <= windowSec + eps;
+
+      const item = this.telegraphRenderPool[outIdx];
+      item.attackId = w.attackId;
+      item.shape = w.shape;
+      item.strength = w.strength;
+      item.originX = w.originX;
+      item.originY = w.originY;
+      item.originZ = w.originZ;
+      item.dirX = w.dirX;
+      item.dirZ = w.dirZ;
+      item.radiusM = w.radiusM;
+      item.lengthM = w.lengthM;
+      item.progress01 = progress01;
+      item.isInReversalWindow = isInReversalWindow;
+      this.telegraphRenderBuffer.push(item);
+      outIdx += 1;
+    }
+
+    this.vfx.syncTelegraphs(
+      this.telegraphRenderBuffer as readonly VrTelegraphRenderItem[],
+    );
+  }
+
+  private emitKacchoDirectiveFrame(missionTimeSec: number): void {
+    const cb = this.host.onKacchoDirective;
+    if (!cb) return;
+
+    const pose = this.host.getPlayerPose();
+    const camera = this.host.getCamera();
+    camera.getWorldDirection(this.scratchCamForward);
+    let fx = this.scratchCamForward.x;
+    let fz = this.scratchCamForward.z;
+    const fLen = Math.hypot(fx, fz);
+    if (fLen > 1e-5) {
+      fx /= fLen;
+      fz /= fLen;
+    } else {
+      fx = Math.sin(pose.yaw);
+      fz = Math.cos(pose.yaw);
+    }
+    const rx = -fz;
+    const rz = fx;
+
+    // プレイヤー右斜め後ろ上（照準・敵弾を邪魔しない定位置）
+    this.scratchKacchoTarget.x = pose.x + rx * 0.95 - fx * 0.85;
+    this.scratchKacchoTarget.y =
+      pose.y + 1.85 + Math.sin(missionTimeSec * 2.6) * 0.08;
+    this.scratchKacchoTarget.z = pose.z + rz * 0.95 - fz * 0.85;
+
+    if (this.lockedEnemySnapshot !== null && this.lockedEnemySnapshot.alive) {
+      this.scratchKacchoLookAt.x = this.lockedEnemySnapshot.x;
+      this.scratchKacchoLookAt.y =
+        this.lockedEnemySnapshot.y + this.lockedEnemySnapshot.aimHeightOffsetM;
+      this.scratchKacchoLookAt.z = this.lockedEnemySnapshot.z;
+    } else {
+      this.scratchKacchoLookAt.x = pose.x + fx * 10.0;
+      this.scratchKacchoLookAt.y = pose.y + 1.4;
+      this.scratchKacchoLookAt.z = pose.z + fz * 10.0;
+    }
+
+    const st = this.logic.getState();
+    const isLowShield =
+      st.shield <= VR_COMBAT_CONSTANTS.PLAYER_LOW_SHIELD_THRESHOLD;
+    const emotion: VrBuddyCalloutEmotion =
+      this.kacchoCallout !== null
+        ? this.kacchoCallout.emotion
+        : isLowShield
+          ? 'alert'
+          : 'normal';
+
+    cb({
+      textJa: this.kacchoCallout?.textJa,
+      emotion,
+      spin: this.kacchoSpinRemainingSec > 0,
+      targetPos: this.scratchKacchoTarget,
+      lookAt: this.scratchKacchoLookAt,
+    });
+  }
+
+  private rebuildHudSnapshot(
+    phase: VrScenePhase,
+    accessMode: VrAccessMode,
+  ): void {
+    const st = this.logic.getState();
+    const wave = this.enemies.getWaveProgress();
+    const pose = this.host.getPlayerPose();
+
+    const isStageActive = phase === 'stage' && this.combatSessionActive;
+    const isInReversalFlashWindow = isStageActive
+      ? this.logic.isAnyWaveInReversalWindow(
+          pose.x,
+          pose.z,
+          VR_COMBAT_CONSTANTS.PLAYER_RADIUS_M,
+        )
+      : false;
+
+    this.hudSnapshot = {
+      active: isStageActive || (phase === 'result' && this.lastResultSummary !== null),
+      runId: st.runId,
+      phase,
+      accessMode,
+      stageId: st.stageId ?? this.lastResultSummary?.stageId ?? null,
+      stageTitleJa:
+        resolveStageTitleJa(st.stageId) ||
+        this.lastResultSummary?.stageTitleJa ||
+        '',
+      isPaused: st.isPaused,
+      lowStimulus: this.lowStimulus,
+      missionTimeMs: Math.round(st.missionTimeSec * 1000),
+      shield: Math.max(0, Math.round(st.shield)),
+      maxShield: st.maxShield,
+      energy: Math.max(0, Math.min(st.maxEnergy, Math.round(st.energy))),
+      maxEnergy: st.maxEnergy,
+      isNovaReady: st.energy >= VR_COMBAT_CONSTANTS.ZERO_NOVA_ENERGY_COST,
+      comboMultiplier: st.comboMultiplier,
+      comboRemainingSec: st.comboRemainingSec,
+      reversalCount: st.reversalCount,
+      defeatedCount: st.defeatedCount,
+      dodgeCooldownRemainingSec: st.dodgeCooldownRemainingSec,
+      dodgeCooldownTotalSec: VR_COMBAT_CONSTANTS.DODGE_COOLDOWN_SEC,
+      isFiringPulse: this.pulseFireHeld && isStageActive && !st.isPaused,
+      isDodging: st.dodgeActiveRemainingSec > 0,
+      isInReversalFlashWindow,
+      waveIndex: wave.waveIndex,
+      totalWaves: wave.totalWaves,
+      waveObjectiveJa: wave.waveObjectiveJa,
+      remainingTargetsInWave: wave.remainingTargetsInWave,
+      terminalAvailable:
+        isStageActive &&
+        !st.isPaused &&
+        st.terminalCooldownRemainingSec <= VR_COMBAT_CONSTANTS.FLOAT_EPS,
+      terminalCooldownRemainingSec: st.terminalCooldownRemainingSec,
+      nearbyTerminal: isStageActive && this.nearbyTerminal,
+      nearbyTerminalDistM: this.nearbyTerminalDistM,
+      lockOnTarget: isStageActive ? this.lockOnHudTarget : null,
+      reversalPopup: isStageActive ? this.reversalPopup : null,
+      kacchoCallout:
+        isStageActive || phase === 'result' ? this.kacchoCallout : null,
+      hitFlash01: isStageActive ? this.hitFlash01 : 0,
+      novaFlash01: isStageActive ? this.novaFlash01 : 0,
+      combatResult: phase === 'result' ? this.lastResultSummary : null,
+    };
+  }
+
+  private notifyHudDirty(): void {
+    this.host.onHudDirty?.();
+  }
+}
