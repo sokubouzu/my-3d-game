@@ -7,6 +7,7 @@ import {
 import { VrCombatPoseController } from '../player/vrCombatPose';
 import {
   VR_STAGE_CATALOG,
+  VR_STAGE_CONFIG,
   type VrAccessMode,
   type VrScenePhase,
   type VrStageId,
@@ -468,13 +469,18 @@ export class VrCombatManager {
           if (state.phase !== 'stage' || state.outcome !== 'playing') return;
           this.audio.playSe({ kind: 'telegraph_charge', heavy });
         },
-        onSentinelFootstep: (_enemy, distToPlayerM) => {
+        onSentinelFootstep: (enemy, distToPlayerM, footX, footZ) => {
           const state = this.logic.getState();
           if (state.phase !== 'stage' || state.outcome !== 'playing') return;
           this.audio.playSe({
             kind: 'sentinel_footstep',
             distanceM: distToPlayerM,
           });
+          this.vfx.spawnFootstepDust(
+            footX ?? enemy.x,
+            VR_STAGE_CONFIG.floorY,
+            footZ ?? enemy.z,
+          );
           // 近距離（約10m以内）での重装ウォーカーの微細なカメラ揺れ（低刺激モード時は無効）
           if (!this.lowStimulus && distToPlayerM <= 10.5) {
             const proximity = clamp01(1 - distToPlayerM / 10.5);
@@ -1500,6 +1506,24 @@ export class VrCombatManager {
       eventRunId: st.runId,
       enemyKind: enemy.kind,
     });
+
+    // 撃破瞬間の 0.055秒ヒットストップ（タイマー整合・入力応答は壊さず視覚演出のみ瞬間停止）
+    const killHitstopSec = enemy.kind === 'hologram_target' ? 0.032 : 0.055;
+    if (killHitstopSec > this.hitstopRemainingSec) {
+      this.hitstopRemainingSec = killHitstopSec;
+    }
+
+    // 爽快な撃破カメラ揺れ（低刺激モード時は無効）
+    if (!this.lowStimulus) {
+      if (enemy.kind === 'sentinel_02') {
+        this.host.addCameraShake?.(0.36, 5.8);
+      } else if (enemy.kind === 'sec_drone_01') {
+        this.host.addCameraShake?.(0.20, 7.8);
+      } else {
+        this.host.addCameraShake?.(0.08, 10.0);
+      }
+    }
+
     this.vfx.spawnEnemyDefeatEffect(enemy.x, enemy.y, enemy.z, enemy.kind);
     this.audio.playSe({
       kind: 'enemy_defeat',
@@ -2026,17 +2050,46 @@ export class VrCombatManager {
     target.traveledM = 0;
     target.ageSec = 0;
 
-    this.vfx.spawnHitSparks(
-      spec.x,
-      spec.y,
-      spec.z,
-      'orange',
-      this.lowStimulus ? 3 : 6,
-    );
+    this.vfx.spawnEnemyMuzzleFlash(spec.x, spec.y, spec.z, spec.heavy);
     this.audio.playSe({
       kind: 'enemy_plasma_fire',
       heavy: spec.heavy,
     });
+  }
+
+  private triggerEnemyProjectileImpact(
+    ix: number,
+    iy: number,
+    iz: number,
+    heavy: boolean,
+    isFloor: boolean,
+    normalX: number,
+    normalY: number,
+    normalZ: number,
+    playerX: number,
+    playerZ: number,
+  ): void {
+    this.vfx.spawnProjectileImpactExplosion({
+      x: ix,
+      y: iy,
+      z: iz,
+      heavy,
+      isFloor,
+      normalX,
+      normalY,
+      normalZ,
+    });
+    const distToPlayer = Math.hypot(ix - playerX, iz - playerZ);
+    this.audio.playSe({
+      kind: 'enemy_projectile_impact',
+      distanceM: distToPlayer,
+      heavy,
+    });
+    // 紙一重で避けたすぐ横で大爆発した際の臨場感カメラ揺れ（低刺激モード時は無効）
+    if (!this.lowStimulus && heavy && distToPlayer <= 9.0) {
+      const prox = clamp01(1 - distToPlayer / 9.0);
+      this.host.addCameraShake?.(0.065 + prox * 0.145, 8.5);
+    }
   }
 
   private tryTriggerEnemyProjectileReversal(
@@ -2097,8 +2150,9 @@ export class VrCombatManager {
     playerZ: number,
   ): void {
     const colWorld = this.host.getCollisionWorld();
-    const wallSparkCount = this.lowStimulus ? 3 : 6;
     const pCenterY = playerY + 1.02;
+    const floorY = VR_STAGE_CONFIG.floorY;
+    const arenaWallRadius = VR_STAGE_CONFIG.innerWalkableRadiusM + 0.55;
 
     this.enemyProjectileRenderBuffer.length = 0;
 
@@ -2164,7 +2218,7 @@ export class VrCombatManager {
         }
       }
 
-      // 2. 壁・柱・端末への遮蔽ヒット判定
+      // 2. 壁・柱・中央端末への着弾「ドカン！」爆発判定
       const wallHitDist = colWorld.raycastCameraOcclusion(
         prevX,
         prevY,
@@ -2177,12 +2231,69 @@ export class VrCombatManager {
         0.35,
       );
       if (wallHitDist !== null) {
-        this.vfx.spawnHitSparks(
-          prevX + p.dirX * wallHitDist,
-          prevY + p.dirY * wallHitDist,
-          prevZ + p.dirZ * wallHitDist,
-          'orange',
-          wallSparkCount,
+        const ix = prevX + p.dirX * wallHitDist;
+        const iy = prevY + p.dirY * wallHitDist;
+        const iz = prevZ + p.dirZ * wallHitDist;
+        const horizLen = Math.hypot(p.dirX, p.dirZ);
+        const nx = horizLen > 1e-4 ? -p.dirX / horizLen : 0;
+        const nz = horizLen > 1e-4 ? -p.dirZ / horizLen : 1;
+        this.triggerEnemyProjectileImpact(
+          ix,
+          iy,
+          iz,
+          p.heavy,
+          false,
+          nx,
+          0,
+          nz,
+          playerX,
+          playerZ,
+        );
+        p.active = false;
+        continue;
+      }
+
+      // 3. 床への着弾「ドカン！」爆発判定（正確な交点補間）
+      if (nextY <= floorY + 0.09) {
+        const denom = prevY - nextY;
+        const frac = denom > 1e-4 ? clamp01((prevY - floorY) / denom) : 1.0;
+        const ix = prevX + (nextX - prevX) * frac;
+        const iz = prevZ + (nextZ - prevZ) * frac;
+        this.triggerEnemyProjectileImpact(
+          ix,
+          floorY,
+          iz,
+          p.heavy,
+          true,
+          0,
+          1,
+          0,
+          playerX,
+          playerZ,
+        );
+        p.active = false;
+        continue;
+      }
+
+      // 4. アリーナ外周壁境界への着弾「ドカン！」爆発判定（すり抜け消滅を完全防止）
+      const nextRadial = Math.hypot(nextX, nextZ);
+      if (nextRadial >= arenaWallRadius) {
+        const invR = nextRadial > 1e-4 ? 1 / nextRadial : 1;
+        const ix = nextX * invR * arenaWallRadius;
+        const iz = nextZ * invR * arenaWallRadius;
+        const nx = -nextX * invR;
+        const nz = -nextZ * invR;
+        this.triggerEnemyProjectileImpact(
+          ix,
+          Math.max(floorY + 0.25, nextY),
+          iz,
+          p.heavy,
+          false,
+          nx,
+          0,
+          nz,
+          playerX,
+          playerZ,
         );
         p.active = false;
         continue;
@@ -2194,10 +2305,7 @@ export class VrCombatManager {
       p.traveledM += stepDist;
       p.ageSec += dt;
 
-      if (p.y <= 0.08 || p.traveledM >= ENEMY_PROJECTILE_MAX_RANGE_M) {
-        if (p.y <= 0.08) {
-          this.vfx.spawnHitSparks(p.x, 0.1, p.z, 'orange', wallSparkCount);
-        }
+      if (p.traveledM >= ENEMY_PROJECTILE_MAX_RANGE_M) {
         p.active = false;
         continue;
       }

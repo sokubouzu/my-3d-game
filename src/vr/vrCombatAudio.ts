@@ -59,10 +59,14 @@ const EPS_GAIN = 0.0001;
 /** D Major Pentatonic 上昇ルート（コンボ倍率 1.0 -> 1.5 に応じて 6 段階上昇） */
 const REVERSAL_PENTATONIC_ROOTS_MIDI = [62, 64, 66, 69, 71, 74] as const;
 
+type WaveShaperCurve = NonNullable<WaveShaperNode['curve']>;
+
 interface SharedAudioBuffers {
   readonly whiteNoise: AudioBuffer;
   readonly pinkNoise: AudioBuffer;
   readonly reverbIr: AudioBuffer;
+  readonly softSatCurve: WaveShaperCurve;
+  readonly heavySatCurve: WaveShaperCurve;
 }
 
 interface TrackedVoice {
@@ -449,9 +453,44 @@ function getOrCreateSharedBuffers(ctx: AudioContext): SharedAudioBuffers {
     irR[i] += lpR * decayEnv * 0.48;
   }
 
-  const bundle: SharedAudioBuffers = { whiteNoise, pinkNoise, reverbIr };
+  // 4. サチュレーション／ウェーブシェイパー用共有ソフトクリップ曲線（iPad スピーカー音圧強化＆クリッピング防止）
+  const buildSatCurve = (drive: number): WaveShaperCurve => {
+    const samples = 256;
+    const curve = new Float32Array(samples);
+    const norm = Math.tanh(drive);
+    for (let i = 0; i < samples; i += 1) {
+      const x = (i * 2) / (samples - 1) - 1;
+      curve[i] = Math.tanh(x * drive) / norm;
+    }
+    return curve;
+  };
+  const softSatCurve = buildSatCurve(2.2);
+  const heavySatCurve = buildSatCurve(4.4);
+
+  const bundle: SharedAudioBuffers = {
+    whiteNoise,
+    pinkNoise,
+    reverbIr,
+    softSatCurve,
+    heavySatCurve,
+  };
   SHARED_BUFFER_CACHE.set(ctx, bundle);
   return bundle;
+}
+
+function createSafeShaper(
+  ctx: AudioContext,
+  curve: WaveShaperCurve,
+): AudioNode {
+  if (typeof ctx.createWaveShaper === 'function') {
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = curve;
+    shaper.oversample = '2x';
+    return shaper;
+  }
+  const fallback = ctx.createGain();
+  fallback.gain.value = 1;
+  return fallback;
 }
 
 function createSafePanner(ctx: AudioContext, pan: number): AudioNode {
@@ -537,6 +576,8 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
   private readonly activeBgmVoices = new Set<TrackedVoice>();
   private readonly lastSeTimeByKind = new Map<VrCombatSeKind, number>();
   private lastShieldLowWarnTime = -Infinity;
+  private pulseHitStreak = 0;
+  private lastPulseHitTime = -Infinity;
 
   // タブ可視性リスナー管理
   private visibilityListenerAttached = false;
@@ -876,6 +917,14 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
       case 'enemy_plasma_fire':
         this.playSeEnemyPlasmaFire(ctx, now, Boolean(event.heavy));
         break;
+      case 'enemy_projectile_impact':
+        this.playSeEnemyProjectileImpact(
+          ctx,
+          now,
+          event.distanceM ?? 10,
+          Boolean(event.heavy),
+        );
+        break;
     }
   }
 
@@ -907,6 +956,8 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     this.stopVoiceSet(this.activeSeVoices, true);
     this.lastSeTimeByKind.clear();
     this.lastShieldLowWarnTime = -Infinity;
+    this.pulseHitStreak = 0;
+    this.lastPulseHitTime = -Infinity;
 
     if (this.ctx && this.bgmBus && this.bgmDuckFilter && this.bgmDuckGain) {
       const now = this.ctx.currentTime;
@@ -967,13 +1018,13 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     this.ctx = hostCtx;
     this.sharedBuffers = getOrCreateSharedBuffers(hostCtx);
 
-    // マスターリミッター / コンプレッサー（絶対クリッピング防止）
+    // マスターリミッター / コンプレッサー（音割れ防止＆iPad内蔵スピーカーでの音圧強化）
     const compressor = hostCtx.createDynamicsCompressor();
-    compressor.threshold.value = -10;
-    compressor.knee.value = 12;
-    compressor.ratio.value = 6;
-    compressor.attack.value = 0.003;
-    compressor.release.value = 0.14;
+    compressor.threshold.value = -12;
+    compressor.knee.value = 10;
+    compressor.ratio.value = 6.5;
+    compressor.attack.value = 0.002;
+    compressor.release.value = 0.12;
 
     const masterGain = hostCtx.createGain();
     const initMasterGain = this.computeEffectiveMasterGain();
@@ -1284,6 +1335,8 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
         return 0.14;
       case 'enemy_plasma_fire':
         return 0.055;
+      case 'enemy_projectile_impact':
+        return 0.045;
     }
   }
 
@@ -2125,207 +2178,213 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
   // 全14種の多層プロシージャル戦闘 SE
   // ===========================================================================
 
-  /** 1. パルス射撃: ±4% ピッチゆらぎ + シアンレーザースイープ + 電磁クリック + 短ステレオエコー */
+  /**
+   * 1. プレイヤー射撃音（シネマティックSF 3層合成）:
+   *  層1: 硬質な金属クリック（高域アタック）
+   *  層2: バンドパスノイズのプラズマ電磁音＋微細サチュレーション
+   *  層3: 胸に響くキック低音（90Hz→32Hz＋iPad用倍音ボディ）
+   *  発射ごとの微細ピッチ揺らぎで機械的な連射感を排除
+   */
   private playSePulseFire(ctx: AudioContext, now: number): void {
     if (!this.seBus || !this.seWetSend || !this.sharedBuffers) return;
 
-    const pitchScale = 0.96 + Math.random() * 0.08;
-    const pan = (Math.random() * 2 - 1) * 0.18;
-
-    // 層1: 高域シアンレーザー FM スイープ
-    const carrier = ctx.createOscillator();
-    const mod = ctx.createOscillator();
-    const modGain = ctx.createGain();
-    const bp = ctx.createBiquadFilter();
-    const env = ctx.createGain();
+    const pitchScale = 0.965 + Math.random() * 0.07;
+    const pan = (Math.random() * 2 - 1) * 0.14;
     const panner = createSafePanner(ctx, pan);
-
-    carrier.type = 'triangle';
-    carrier.frequency.setValueAtTime(1920 * pitchScale, now);
-    carrier.frequency.exponentialRampToValueAtTime(430 * pitchScale, now + 0.072);
-
-    mod.type = 'sine';
-    mod.frequency.setValueAtTime(2480 * pitchScale, now);
-    mod.frequency.exponentialRampToValueAtTime(620 * pitchScale, now + 0.065);
-    modGain.gain.setValueAtTime(520 * pitchScale, now);
-    modGain.gain.exponentialRampToValueAtTime(20, now + 0.065);
-
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(2200 * pitchScale, now);
-    bp.frequency.exponentialRampToValueAtTime(860 * pitchScale, now + 0.072);
-    bp.Q.value = 1.1;
-
-    env.gain.setValueAtTime(EPS_GAIN, now);
-    env.gain.linearRampToValueAtTime(0.23, now + 0.003);
-    env.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.082);
-
-    mod.connect(modGain);
-    modGain.connect(carrier.frequency);
-    carrier.connect(bp);
-    bp.connect(env);
-    env.connect(panner);
     panner.connect(this.seBus);
 
-    // 層2: 電磁クリックアタック（ノイズ + マイクロパンチ）
+    // 層1: 硬質な金属ボルトクリック（高域アタック 14ms）
     const clickNoise = ctx.createBufferSource();
     clickNoise.buffer = this.sharedBuffers.whiteNoise;
     const clickBp = ctx.createBiquadFilter();
     clickBp.type = 'bandpass';
-    clickBp.frequency.value = 3400 * pitchScale;
-    clickBp.Q.value = 2.0;
+    clickBp.frequency.setValueAtTime(4600 * pitchScale, now);
+    clickBp.frequency.exponentialRampToValueAtTime(2400 * pitchScale, now + 0.014);
+    clickBp.Q.value = 2.6;
     const clickEnv = ctx.createGain();
-    clickEnv.gain.setValueAtTime(0.18, now);
-    clickEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.016);
+    clickEnv.gain.setValueAtTime(EPS_GAIN, now);
+    clickEnv.gain.linearRampToValueAtTime(0.32, now + 0.0015);
+    clickEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.018);
 
     clickNoise.connect(clickBp);
     clickBp.connect(clickEnv);
-    clickEnv.connect(this.seBus);
+    clickEnv.connect(panner);
 
-    // 層3: 短い反対側ステレオエコー感（耳疲れ防止＆空間広がり）
-    const echoTime = now + 0.038;
-    const echoOsc = ctx.createOscillator();
-    const echoEnv = ctx.createGain();
-    const echoPan = createSafePanner(ctx, -pan * 1.6);
+    // 層2: バンドパスノイズのプラズマ電磁放電＋サチュレーション
+    const plasmaNoise = ctx.createBufferSource();
+    plasmaNoise.buffer = this.sharedBuffers.pinkNoise;
+    const plasmaBp = ctx.createBiquadFilter();
+    plasmaBp.type = 'bandpass';
+    plasmaBp.frequency.setValueAtTime(3200 * pitchScale, now);
+    plasmaBp.frequency.exponentialRampToValueAtTime(580 * pitchScale, now + 0.088);
+    plasmaBp.Q.value = 1.9;
 
-    echoOsc.type = 'sine';
-    echoOsc.frequency.setValueAtTime(1480 * pitchScale, echoTime);
-    echoOsc.frequency.exponentialRampToValueAtTime(640 * pitchScale, echoTime + 0.055);
-    echoEnv.gain.setValueAtTime(EPS_GAIN, echoTime);
-    echoEnv.gain.linearRampToValueAtTime(0.055, echoTime + 0.004);
-    echoEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, echoTime + 0.068);
+    const plasmaCore = ctx.createOscillator();
+    plasmaCore.type = 'sawtooth';
+    plasmaCore.frequency.setValueAtTime(520 * pitchScale, now);
+    plasmaCore.frequency.exponentialRampToValueAtTime(145 * pitchScale, now + 0.075);
+    const plasmaCoreTrim = ctx.createGain();
+    plasmaCoreTrim.gain.value = 0.24;
 
-    echoOsc.connect(echoEnv);
-    echoEnv.connect(echoPan);
-    echoPan.connect(this.seWetSend);
+    const plasmaShaper = createSafeShaper(ctx, this.sharedBuffers.softSatCurve);
+    const plasmaEnv = ctx.createGain();
+    plasmaEnv.gain.setValueAtTime(EPS_GAIN, now);
+    plasmaEnv.gain.linearRampToValueAtTime(0.30, now + 0.003);
+    plasmaEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.098);
 
-    carrier.start(now);
-    mod.start(now);
-    clickNoise.start(now, Math.random() * 0.8, 0.022);
-    echoOsc.start(echoTime);
+    plasmaNoise.connect(plasmaBp);
+    plasmaCore.connect(plasmaCoreTrim);
+    plasmaCoreTrim.connect(plasmaBp);
+    plasmaBp.connect(plasmaShaper);
+    plasmaShaper.connect(plasmaEnv);
+    plasmaEnv.connect(panner);
+    plasmaEnv.connect(this.seWetSend);
 
-    carrier.stop(now + 0.09);
-    mod.stop(now + 0.09);
-    echoOsc.stop(echoTime + 0.075);
+    // 層3: 胸に響くキック低音（90Hz -> 32Hz ＋ iPad 内蔵スピーカー向け 180Hz 倍音ボディ）
+    const kickSub = ctx.createOscillator();
+    kickSub.type = 'sine';
+    kickSub.frequency.setValueAtTime(90 * pitchScale, now);
+    kickSub.frequency.exponentialRampToValueAtTime(32 * pitchScale, now + 0.095);
+
+    const kickPunch = ctx.createOscillator();
+    kickPunch.type = 'triangle';
+    kickPunch.frequency.setValueAtTime(185 * pitchScale, now);
+    kickPunch.frequency.exponentialRampToValueAtTime(64 * pitchScale, now + 0.068);
+    const kickPunchTrim = ctx.createGain();
+    kickPunchTrim.gain.value = 0.42;
+
+    const kickEnv = ctx.createGain();
+    kickEnv.gain.setValueAtTime(EPS_GAIN, now);
+    kickEnv.gain.linearRampToValueAtTime(0.42, now + 0.003);
+    kickEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.115);
+
+    kickSub.connect(kickEnv);
+    kickPunch.connect(kickPunchTrim);
+    kickPunchTrim.connect(kickEnv);
+    kickEnv.connect(panner);
+
+    clickNoise.start(now, Math.random() * 0.75, 0.022);
+    plasmaNoise.start(now, Math.random() * 0.7, 0.11);
+    plasmaCore.start(now);
+    kickSub.start(now);
+    kickPunch.start(now);
+
+    plasmaCore.stop(now + 0.105);
+    kickSub.stop(now + 0.125);
+    kickPunch.stop(now + 0.125);
 
     this.registerVoice(
       'se',
       2,
-      [carrier, mod, clickNoise, echoOsc],
-      [modGain, bp, env, panner, clickBp, clickEnv, echoEnv, echoPan],
-      echoOsc,
+      [clickNoise, plasmaNoise, plasmaCore, kickSub, kickPunch],
+      [
+        panner,
+        clickBp,
+        clickEnv,
+        plasmaBp,
+        plasmaCoreTrim,
+        plasmaShaper,
+        plasmaEnv,
+        kickPunchTrim,
+        kickEnv,
+      ],
+      kickSub,
     );
   }
 
-  /** 2. パルス着弾: armored 時は硬質メタリック共鳴クリック＋低スパーク、通常時はクリスタル着弾 */
+  /**
+   * 2. 敵装甲への命中音:
+   *  - 硬質な金属インパクト（非整数倍音クラン＋低中域ボディ衝撃）＋高域スパーク
+   *  - 連続ヒット時はわずかに音程を上げて爽快な手応えを演出
+   */
   private playSePulseHit(ctx: AudioContext, now: number, armored: boolean): void {
     if (!this.seBus || !this.sharedBuffers) return;
-    const jitter = 0.97 + Math.random() * 0.06;
 
-    if (armored) {
-      // 硬質メタリック非整数倍音 FM クラン＋低スパーク
-      const c1 = ctx.createOscillator();
-      const mod = ctx.createOscillator();
-      const modGain = ctx.createGain();
-      const env = ctx.createGain();
-
-      c1.type = 'triangle';
-      c1.frequency.setValueAtTime(640 * jitter, now);
-      c1.frequency.exponentialRampToValueAtTime(420 * jitter, now + 0.085);
-
-      mod.type = 'square';
-      mod.frequency.setValueAtTime(640 * 2.76 * jitter, now);
-      modGain.gain.setValueAtTime(780, now);
-      modGain.gain.exponentialRampToValueAtTime(30, now + 0.075);
-
-      env.gain.setValueAtTime(EPS_GAIN, now);
-      env.gain.linearRampToValueAtTime(0.24, now + 0.002);
-      env.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.095);
-
-      mod.connect(modGain);
-      modGain.connect(c1.frequency);
-      c1.connect(env);
-      env.connect(this.seBus);
-
-      const spark = ctx.createBufferSource();
-      spark.buffer = this.sharedBuffers.pinkNoise;
-      const sparkBp = ctx.createBiquadFilter();
-      sparkBp.type = 'bandpass';
-      sparkBp.frequency.value = 1950 * jitter;
-      sparkBp.Q.value = 2.6;
-      const sparkEnv = ctx.createGain();
-      sparkEnv.gain.setValueAtTime(0.18, now);
-      sparkEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.06);
-
-      spark.connect(sparkBp);
-      sparkBp.connect(sparkEnv);
-      sparkEnv.connect(this.seBus);
-
-      c1.start(now);
-      mod.start(now);
-      spark.start(now, Math.random() * 0.8, 0.065);
-      c1.stop(now + 0.105);
-      mod.stop(now + 0.105);
-
-      this.registerVoice(
-        'se',
-        3,
-        [c1, mod, spark],
-        [modGain, env, sparkBp, sparkEnv],
-        c1,
-      );
-      return;
+    if (now - this.lastPulseHitTime <= 0.85) {
+      this.pulseHitStreak = Math.min(8, this.pulseHitStreak + 1);
+    } else {
+      this.pulseHitStreak = 0;
     }
+    this.lastPulseHitTime = now;
 
-    // 通常時: 小気味よいクリスタル着弾パルス＋5度倍音＋マイクロスパーク
-    const osc1 = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    const env = ctx.createGain();
+    const streakPitch = 1.0 + this.pulseHitStreak * 0.032;
+    const jitter = (0.975 + Math.random() * 0.05) * streakPitch;
 
-    osc1.type = 'sine';
-    osc1.frequency.setValueAtTime(1080 * jitter, now);
-    osc1.frequency.exponentialRampToValueAtTime(540 * jitter, now + 0.068);
+    // 層1: 硬質な金属装甲インパクト（ボディ衝撃＋非整数倍音金属共鳴）
+    const bodyOsc = ctx.createOscillator();
+    bodyOsc.type = 'triangle';
+    bodyOsc.frequency.setValueAtTime((armored ? 210 : 285) * jitter, now);
+    bodyOsc.frequency.exponentialRampToValueAtTime(
+      (armored ? 72 : 108) * jitter,
+      now + 0.068,
+    );
 
-    osc2.type = 'triangle';
-    osc2.frequency.setValueAtTime(1620 * jitter, now);
-    osc2.frequency.exponentialRampToValueAtTime(1080 * jitter, now + 0.062);
+    const metalCarrier = ctx.createOscillator();
+    const metalMod = ctx.createOscillator();
+    const metalModGain = ctx.createGain();
+    metalCarrier.type = 'sine';
+    metalCarrier.frequency.setValueAtTime((armored ? 680 : 940) * jitter, now);
+    metalCarrier.frequency.exponentialRampToValueAtTime(
+      (armored ? 440 : 620) * jitter,
+      now + 0.078,
+    );
+    metalMod.type = 'square';
+    metalMod.frequency.setValueAtTime((armored ? 1840 : 2420) * jitter, now);
+    metalModGain.gain.setValueAtTime(armored ? 760 : 540, now);
+    metalModGain.gain.exponentialRampToValueAtTime(24, now + 0.065);
 
-    const osc2Trim = ctx.createGain();
-    osc2Trim.gain.value = 0.45;
+    const metalBp = ctx.createBiquadFilter();
+    metalBp.type = 'bandpass';
+    metalBp.frequency.value = (armored ? 1480 : 2250) * jitter;
+    metalBp.Q.value = armored ? 2.4 : 1.7;
 
-    env.gain.setValueAtTime(EPS_GAIN, now);
-    env.gain.linearRampToValueAtTime(0.24, now + 0.003);
-    env.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.078);
+    const impactShaper = createSafeShaper(ctx, this.sharedBuffers.softSatCurve);
+    const impactEnv = ctx.createGain();
+    impactEnv.gain.setValueAtTime(EPS_GAIN, now);
+    impactEnv.gain.linearRampToValueAtTime(armored ? 0.30 : 0.32, now + 0.002);
+    impactEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.092);
 
-    osc1.connect(env);
-    osc2.connect(osc2Trim);
-    osc2Trim.connect(env);
-    env.connect(this.seBus);
+    metalMod.connect(metalModGain);
+    metalModGain.connect(metalCarrier.frequency);
+    bodyOsc.connect(impactShaper);
+    metalCarrier.connect(metalBp);
+    metalBp.connect(impactShaper);
+    impactShaper.connect(impactEnv);
+    impactEnv.connect(this.seBus);
 
-    const tick = ctx.createBufferSource();
-    tick.buffer = this.sharedBuffers.whiteNoise;
-    const hp = ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.value = 4400;
-    const tickEnv = ctx.createGain();
-    tickEnv.gain.setValueAtTime(0.12, now);
-    tickEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.025);
+    // 層2: 高域スパーク放電クラック
+    const spark = ctx.createBufferSource();
+    spark.buffer = this.sharedBuffers.whiteNoise;
+    const sparkHp = ctx.createBiquadFilter();
+    sparkHp.type = 'bandpass';
+    sparkHp.frequency.setValueAtTime((armored ? 3600 : 5100) * jitter, now);
+    sparkHp.frequency.exponentialRampToValueAtTime(2100 * jitter, now + 0.055);
+    sparkHp.Q.value = 1.9;
 
-    tick.connect(hp);
-    hp.connect(tickEnv);
-    tickEnv.connect(this.seBus);
+    const sparkEnv = ctx.createGain();
+    sparkEnv.gain.setValueAtTime(EPS_GAIN, now);
+    sparkEnv.gain.linearRampToValueAtTime(armored ? 0.24 : 0.21, now + 0.0015);
+    sparkEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.064);
 
-    osc1.start(now);
-    osc2.start(now);
-    tick.start(now, Math.random() * 0.8, 0.03);
-    osc1.stop(now + 0.088);
-    osc2.stop(now + 0.088);
+    spark.connect(sparkHp);
+    sparkHp.connect(sparkEnv);
+    sparkEnv.connect(this.seBus);
+
+    bodyOsc.start(now);
+    metalCarrier.start(now);
+    metalMod.start(now);
+    spark.start(now, Math.random() * 0.78, 0.07);
+
+    bodyOsc.stop(now + 0.10);
+    metalCarrier.stop(now + 0.10);
+    metalMod.stop(now + 0.10);
 
     this.registerVoice(
       'se',
       3,
-      [osc1, osc2, tick],
-      [osc2Trim, env, hp, tickEnv],
-      osc1,
+      [bodyOsc, metalCarrier, metalMod, spark],
+      [metalModGain, metalBp, impactShaper, impactEnv, sparkHp, sparkEnv],
+      metalCarrier,
     );
   }
 
@@ -2714,6 +2773,32 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
       }
     }
 
+    // --- 層4: 空間放電スパーククラック（反転解放のキレを強調） ---
+    const dischargeStart = now + 0.056;
+    for (let s = 0; s < 2; s += 1) {
+      const dt0 = dischargeStart + s * 0.045;
+      const crack = ctx.createBufferSource();
+      crack.buffer = this.sharedBuffers.whiteNoise;
+      const crackBp = ctx.createBiquadFilter();
+      crackBp.type = 'bandpass';
+      crackBp.frequency.setValueAtTime(5200 - s * 900, dt0);
+      crackBp.frequency.exponentialRampToValueAtTime(1600, dt0 + 0.065);
+      crackBp.Q.value = 2.4;
+      const crackEnv = ctx.createGain();
+      crackEnv.gain.setValueAtTime(EPS_GAIN, dt0);
+      crackEnv.gain.linearRampToValueAtTime(heavy ? 0.24 : 0.18, dt0 + 0.002);
+      crackEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, dt0 + 0.072);
+      const crackPan = createSafePanner(ctx, s === 0 ? -0.42 : 0.42);
+
+      crack.connect(crackBp);
+      crackBp.connect(crackEnv);
+      crackEnv.connect(crackPan);
+      crackPan.connect(this.seBus);
+      crack.start(dt0, Math.random() * 0.7, 0.08);
+      sources.push(crack);
+      nodes.push(crackBp, crackEnv, crackPan);
+    }
+
     // 最後の和音の方が遅く終わる場合はそちらを onended 基準に
     const endTrigger =
       chordStart + chordDur > sparkleStart + sparkleIntervals.length * 0.032 + 0.24
@@ -2918,7 +3003,14 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     this.registerVoice('se', 10, sources, nodes, endOsc);
   }
 
-  /** 9. 敵撃破: enemyKind に応じた重量感 + 電子ショート火花 + パワーダウン + 撃破確認クリスタルベル */
+  /**
+   * 9. 敵撃破大爆発:
+   *  - ホログラム練習ターゲット: 透明感のあるクリスタル破砕＋軽快なサブポップ
+   *  - ドローン／ウォーカー:
+   *    ① t=0.00s: トドメの甲高い装甲破砕音（金属破裂クラック＋高域スパーク）
+   *    ② t=+0.04s: 地響きのような重低音大爆発（WaveShaper サチュレーション＋ローパスノイズ掃引＋55Hz→20Hzサブドロップ＋iPad用中低域パンチ）
+   *    ③ t=+0.13s..: 左右ステレオ破片クラックル（ウォーカーは一回り重厚で長い残響）
+   */
   private playSeEnemyDefeat(
     ctx: AudioContext,
     now: number,
@@ -2927,117 +3019,211 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     if (!this.seBus || !this.seWetSend || !this.sharedBuffers) return;
     const isHeavy = enemyKind === 'sentinel_02';
     const isHolo = enemyKind === 'hologram_target';
-    const dur = isHeavy ? 0.62 : isHolo ? 0.34 : 0.46;
 
     const sources: AudioScheduledSourceNode[] = [];
     const nodes: AudioNode[] = [];
 
-    // 層1: 非グロテスク電子ショート火花ノイズ
-    const spark = ctx.createBufferSource();
-    spark.buffer = this.sharedBuffers.whiteNoise;
-    const sparkBp = ctx.createBiquadFilter();
-    sparkBp.type = 'bandpass';
-    sparkBp.frequency.setValueAtTime(isHolo ? 4200 : isHeavy ? 1850 : 2800, now);
-    sparkBp.Q.value = 1.8;
-    const sparkEnv = ctx.createGain();
-    sparkEnv.gain.setValueAtTime(EPS_GAIN, now);
-    sparkEnv.gain.linearRampToValueAtTime(isHeavy ? 0.28 : 0.2, now + 0.004);
-    sparkEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + (isHeavy ? 0.22 : 0.14));
+    if (isHolo) {
+      // ファミリー練習用ホログラムターゲット：爽快なクリスタル破砕＋軽快サブポップ
+      const shatter = ctx.createBufferSource();
+      shatter.buffer = this.sharedBuffers.whiteNoise;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(4800, now);
+      bp.frequency.exponentialRampToValueAtTime(1600, now + 0.16);
+      bp.Q.value = 1.6;
+      const shEnv = ctx.createGain();
+      shEnv.gain.setValueAtTime(EPS_GAIN, now);
+      shEnv.gain.linearRampToValueAtTime(0.26, now + 0.003);
+      shEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.19);
+      shatter.connect(bp);
+      bp.connect(shEnv);
+      shEnv.connect(this.seBus);
+      shEnv.connect(this.seWetSend);
+      shatter.start(now, Math.random() * 0.65, 0.21);
+      sources.push(shatter);
+      nodes.push(bp, shEnv);
 
-    spark.connect(sparkBp);
-    sparkBp.connect(sparkEnv);
-    sparkEnv.connect(this.seBus);
-    spark.start(now, Math.random() * 0.6, 0.24);
-    sources.push(spark);
-    nodes.push(sparkBp, sparkEnv);
+      const pop = ctx.createOscillator();
+      const popEnv = ctx.createGain();
+      pop.type = 'sine';
+      pop.frequency.setValueAtTime(165, now);
+      pop.frequency.exponentialRampToValueAtTime(52, now + 0.18);
+      popEnv.gain.setValueAtTime(EPS_GAIN, now);
+      popEnv.gain.linearRampToValueAtTime(0.32, now + 0.004);
+      popEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.22);
+      pop.connect(popEnv);
+      popEnv.connect(this.seBus);
+      pop.start(now);
+      pop.stop(now + 0.24);
+      sources.push(pop);
+      nodes.push(popEnv);
 
-    // 層2: パワーダウン下降シンセ（sentinel_02 は重厚サブ付き）
-    const downOsc = ctx.createOscillator();
-    const downLpf = ctx.createBiquadFilter();
-    const downEnv = ctx.createGain();
+      const chime = ctx.createOscillator();
+      const chimeEnv = ctx.createGain();
+      chime.type = 'triangle';
+      chime.frequency.setValueAtTime(midiToFreq(86), now + 0.03);
+      chime.frequency.exponentialRampToValueAtTime(midiToFreq(93), now + 0.18);
+      chimeEnv.gain.setValueAtTime(EPS_GAIN, now + 0.03);
+      chimeEnv.gain.linearRampToValueAtTime(0.14, now + 0.036);
+      chimeEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.26);
+      chime.connect(chimeEnv);
+      chimeEnv.connect(this.seBus);
+      chimeEnv.connect(this.seWetSend);
+      chime.start(now + 0.03);
+      chime.stop(now + 0.29);
+      sources.push(chime);
+      nodes.push(chimeEnv);
 
-    downOsc.type = isHolo ? 'triangle' : 'sawtooth';
-    downOsc.frequency.setValueAtTime(isHolo ? 740 : isHeavy ? 320 : 480, now);
-    downOsc.frequency.exponentialRampToValueAtTime(
-      isHolo ? 210 : isHeavy ? 52 : 95,
-      now + dur * 0.85,
-    );
-
-    downLpf.type = 'lowpass';
-    downLpf.frequency.setValueAtTime(isHolo ? 3600 : 1800, now);
-    downLpf.frequency.exponentialRampToValueAtTime(220, now + dur * 0.85);
-
-    downEnv.gain.setValueAtTime(EPS_GAIN, now);
-    downEnv.gain.linearRampToValueAtTime(isHeavy ? 0.28 : 0.2, now + 0.008);
-    downEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + dur * 0.9);
-
-    downOsc.connect(downLpf);
-    downLpf.connect(downEnv);
-    downEnv.connect(this.seBus);
-    downOsc.start(now);
-    downOsc.stop(now + dur);
-    sources.push(downOsc);
-    nodes.push(downLpf, downEnv);
-
-    if (isHeavy) {
-      const subThud = ctx.createOscillator();
-      const subEnv = ctx.createGain();
-      subThud.type = 'sine';
-      subThud.frequency.setValueAtTime(124, now);
-      subThud.frequency.exponentialRampToValueAtTime(38, now + 0.34);
-      subEnv.gain.setValueAtTime(EPS_GAIN, now);
-      subEnv.gain.linearRampToValueAtTime(0.36, now + 0.006);
-      subEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.38);
-      subThud.connect(subEnv);
-      subEnv.connect(this.seBus);
-      subThud.start(now);
-      subThud.stop(now + 0.4);
-      sources.push(subThud);
-      nodes.push(subEnv);
+      this.registerVoice('se', 7, sources, nodes, chime);
+      return;
     }
 
-    // 層3: 爽快な撃破確認クリスタルベル
-    const bellT = now + 0.055;
-    const bellMidi = isHeavy ? 86 : isHolo ? 88 : 81; // D6 / E6 / A5
-    const bellOsc = ctx.createOscillator();
-    const bellHarm = ctx.createOscillator();
-    const bellEnv = ctx.createGain();
+    // --- 段階1 (t=0.00s): トドメの甲高い装甲破砕・コア臨界クラック ---
+    const crackNoise = ctx.createBufferSource();
+    crackNoise.buffer = this.sharedBuffers.whiteNoise;
+    const crackHp = ctx.createBiquadFilter();
+    crackHp.type = 'bandpass';
+    crackHp.frequency.setValueAtTime(isHeavy ? 2800 : 3500, now);
+    crackHp.frequency.exponentialRampToValueAtTime(1100, now + 0.065);
+    crackHp.Q.value = 2.0;
+    const crackEnv = ctx.createGain();
+    crackEnv.gain.setValueAtTime(EPS_GAIN, now);
+    crackEnv.gain.linearRampToValueAtTime(isHeavy ? 0.44 : 0.36, now + 0.002);
+    crackEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.075);
 
-    bellOsc.type = 'sine';
-    bellOsc.frequency.setValueAtTime(midiToFreq(bellMidi), bellT);
-    bellHarm.type = 'sine';
-    bellHarm.frequency.setValueAtTime(midiToFreq(bellMidi + 7), bellT);
+    crackNoise.connect(crackHp);
+    crackHp.connect(crackEnv);
+    crackEnv.connect(this.seBus);
+    crackNoise.start(now, Math.random() * 0.7, 0.085);
+    sources.push(crackNoise);
+    nodes.push(crackHp, crackEnv);
 
-    const harmTrim = ctx.createGain();
-    harmTrim.gain.value = 0.45;
+    // 金属装甲破砕 FM シャッター（甲高い金属裂断音）
+    const shatterCar = ctx.createOscillator();
+    const shatterMod = ctx.createOscillator();
+    const shatterModGain = ctx.createGain();
+    const shatterEnv = ctx.createGain();
+    shatterCar.type = 'triangle';
+    shatterCar.frequency.setValueAtTime(isHeavy ? 1180 : 1480, now);
+    shatterCar.frequency.exponentialRampToValueAtTime(340, now + 0.085);
+    shatterMod.type = 'square';
+    shatterMod.frequency.setValueAtTime(isHeavy ? 2950 : 3420, now);
+    shatterModGain.gain.setValueAtTime(1600, now);
+    shatterModGain.gain.exponentialRampToValueAtTime(60, now + 0.075);
+    shatterEnv.gain.setValueAtTime(EPS_GAIN, now);
+    shatterEnv.gain.linearRampToValueAtTime(isHeavy ? 0.32 : 0.26, now + 0.002);
+    shatterEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.095);
 
-    const bellDur = isHeavy ? 0.46 : 0.3;
-    bellEnv.gain.setValueAtTime(EPS_GAIN, bellT);
-    bellEnv.gain.linearRampToValueAtTime(0.19, bellT + 0.005);
-    bellEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, bellT + bellDur);
+    shatterMod.connect(shatterModGain);
+    shatterModGain.connect(shatterCar.frequency);
+    shatterCar.connect(shatterEnv);
+    shatterEnv.connect(this.seBus);
+    shatterCar.start(now);
+    shatterMod.start(now);
+    shatterCar.stop(now + 0.105);
+    shatterMod.stop(now + 0.105);
+    sources.push(shatterCar, shatterMod);
+    nodes.push(shatterModGain, shatterEnv);
 
-    bellOsc.connect(bellEnv);
-    bellHarm.connect(harmTrim);
-    harmTrim.connect(bellEnv);
-    bellEnv.connect(this.seBus);
-    bellEnv.connect(this.seWetSend);
+    // --- 段階2 (t=+0.04s): 地響き大爆発（サチュレーション＋ローパスノイズ掃引＋55Hz→20Hzサブドロップ） ---
+    const blastT = now + 0.04;
+    const blastDur = isHeavy ? 1.05 : 0.68;
 
-    const bellStop = bellT + bellDur + 0.02;
-    bellOsc.start(bellT);
-    bellHarm.start(bellT);
-    bellOsc.stop(bellStop);
-    bellHarm.stop(bellStop);
+    // 爆発ノイズ本体（ピンクノイズ → WaveShaper 飽和 → 低域掃引ローパス）
+    const boomNoise = ctx.createBufferSource();
+    boomNoise.buffer = this.sharedBuffers.pinkNoise;
+    const boomDrive = ctx.createGain();
+    boomDrive.gain.value = isHeavy ? 2.4 : 1.85;
+    const boomShaper = createSafeShaper(ctx, this.sharedBuffers.heavySatCurve);
+    const boomLpf = ctx.createBiquadFilter();
+    boomLpf.type = 'lowpass';
+    boomLpf.frequency.setValueAtTime(isHeavy ? 2800 : 3200, blastT);
+    boomLpf.frequency.exponentialRampToValueAtTime(isHeavy ? 130 : 180, blastT + blastDur * 0.88);
+    boomLpf.Q.value = 1.4;
+    const boomEnv = ctx.createGain();
+    boomEnv.gain.setValueAtTime(EPS_GAIN, blastT);
+    boomEnv.gain.linearRampToValueAtTime(isHeavy ? 0.54 : 0.44, blastT + 0.008);
+    boomEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, blastT + blastDur);
 
-    sources.push(bellOsc, bellHarm);
-    nodes.push(harmTrim, bellEnv);
+    boomNoise.connect(boomDrive);
+    boomDrive.connect(boomShaper);
+    boomShaper.connect(boomLpf);
+    boomLpf.connect(boomEnv);
+    boomEnv.connect(this.seBus);
+    boomEnv.connect(this.seWetSend);
+    boomNoise.start(blastT, Math.random() * 0.25, Math.min(0.98, blastDur));
+    sources.push(boomNoise);
+    nodes.push(boomDrive, boomShaper, boomLpf, boomEnv);
 
-    this.registerVoice(
-      'se',
-      7,
-      sources,
-      nodes,
-      bellStop > now + dur ? bellOsc : downOsc,
-    );
+    // 重低音 55Hz→20Hz サブドロップ ＋ iPad 内蔵スピーカーで体幹に響く 150Hz→44Hz パンチボディ
+    const subDrop = ctx.createOscillator();
+    subDrop.type = 'sine';
+    subDrop.frequency.setValueAtTime(isHeavy ? 55 : 68, blastT);
+    subDrop.frequency.exponentialRampToValueAtTime(isHeavy ? 20 : 24, blastT + (isHeavy ? 0.78 : 0.48));
+
+    const midPunch = ctx.createOscillator();
+    midPunch.type = 'triangle';
+    midPunch.frequency.setValueAtTime(isHeavy ? 148 : 176, blastT);
+    midPunch.frequency.exponentialRampToValueAtTime(isHeavy ? 40 : 52, blastT + (isHeavy ? 0.44 : 0.28));
+    const midPunchTrim = ctx.createGain();
+    midPunchTrim.gain.value = 0.52;
+
+    const subShaper = createSafeShaper(ctx, this.sharedBuffers.softSatCurve);
+    const subEnv = ctx.createGain();
+    subEnv.gain.setValueAtTime(EPS_GAIN, blastT);
+    subEnv.gain.linearRampToValueAtTime(isHeavy ? 0.56 : 0.45, blastT + 0.008);
+    subEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, blastT + (isHeavy ? 0.88 : 0.54));
+
+    subDrop.connect(subShaper);
+    midPunch.connect(midPunchTrim);
+    midPunchTrim.connect(subShaper);
+    subShaper.connect(subEnv);
+    subEnv.connect(this.seBus);
+
+    const subStop = blastT + (isHeavy ? 0.92 : 0.58);
+    subDrop.start(blastT);
+    midPunch.start(blastT);
+    subDrop.stop(subStop);
+    midPunch.stop(subStop);
+    sources.push(subDrop, midPunch);
+    nodes.push(midPunchTrim, subShaper, subEnv);
+
+    // --- 段階3 (+0.13s..): 飛び散る赤熱破片＆二次小爆発クラック ---
+    const debrisCount = isHeavy ? 3 : 2;
+    let endSource: AudioScheduledSourceNode = subDrop;
+    let longestStop = subStop;
+
+    for (let d = 0; d < debrisCount; d += 1) {
+      const dt0 = blastT + 0.095 + d * (isHeavy ? 0.11 : 0.08);
+      const deb = ctx.createBufferSource();
+      deb.buffer = this.sharedBuffers.whiteNoise;
+      const debBp = ctx.createBiquadFilter();
+      debBp.type = 'bandpass';
+      debBp.frequency.setValueAtTime(1600 + d * 620, dt0);
+      debBp.frequency.exponentialRampToValueAtTime(480, dt0 + 0.12);
+      debBp.Q.value = 1.8;
+      const debEnv = ctx.createGain();
+      debEnv.gain.setValueAtTime(EPS_GAIN, dt0);
+      debEnv.gain.linearRampToValueAtTime(isHeavy ? 0.22 : 0.16, dt0 + 0.004);
+      debEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, dt0 + 0.15);
+      const debPan = createSafePanner(ctx, d % 2 === 0 ? -0.45 : 0.45);
+
+      deb.connect(debBp);
+      debBp.connect(debEnv);
+      debEnv.connect(debPan);
+      debPan.connect(this.seBus);
+      debPan.connect(this.seWetSend);
+      deb.start(dt0, Math.random() * 0.7, 0.17);
+      sources.push(deb);
+      nodes.push(debBp, debEnv, debPan);
+      if (dt0 + 0.17 > longestStop) {
+        longestStop = dt0 + 0.17;
+        endSource = deb;
+      }
+    }
+
+    this.registerVoice('se', 9, sources, nodes, endSource);
   }
 
   /** 10. プレイヤー被弾: シールドが衝撃を受け止める重めの電磁バリアガード音（高域ローパス丸め） */
@@ -3533,7 +3719,7 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     );
   }
 
-  /** 15. SENTINEL-02 重装ウォーカー足音: 重低音サブドスン＋油圧金属サーボ（距離減衰付き） */
+  /** 15. SENTINEL-02 重装ウォーカー足音: 油圧サーボ＋鉄足メタリック接地＋地響きサブドスン（距離減衰付き） */
   private playSeSentinelFootstep(
     ctx: AudioContext,
     now: number,
@@ -3541,87 +3727,258 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
   ): void {
     if (!this.seBus || !this.sharedBuffers) return;
     const dist = Number.isFinite(distanceM) ? Math.max(0, distanceM) : 10;
-    if (dist > 22) return;
-    const atten = clamp(1 - dist / 22, 0.14, 1.0);
+    if (dist > 24) return;
+    const atten = clamp(1 - dist / 24, 0.16, 1.0);
     const gainScale = atten * atten;
+    const jitter = 0.94 + Math.random() * 0.12;
 
+    // 層1: 地響き重低音サブドスン（84Hz→24Hz + iPad用160Hz倍音ボディ）
     const sub = ctx.createOscillator();
+    const punch = ctx.createOscillator();
+    const punchTrim = ctx.createGain();
     const subEnv = ctx.createGain();
     sub.type = 'sine';
-    sub.frequency.setValueAtTime(76, now);
-    sub.frequency.exponentialRampToValueAtTime(28, now + 0.19);
+    sub.frequency.setValueAtTime(84 * jitter, now);
+    sub.frequency.exponentialRampToValueAtTime(24, now + 0.21);
+
+    punch.type = 'triangle';
+    punch.frequency.setValueAtTime(162 * jitter, now);
+    punch.frequency.exponentialRampToValueAtTime(52, now + 0.12);
+    punchTrim.gain.value = 0.44;
 
     subEnv.gain.setValueAtTime(EPS_GAIN, now);
-    subEnv.gain.linearRampToValueAtTime(0.46 * gainScale, now + 0.012);
-    subEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.24);
+    subEnv.gain.linearRampToValueAtTime(0.52 * gainScale, now + 0.009);
+    subEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.26);
 
     sub.connect(subEnv);
+    punch.connect(punchTrim);
+    punchTrim.connect(subEnv);
     subEnv.connect(this.seBus);
 
-    // 金属床接地アタック（ローパス付きピンクノイズ）
+    // 層2: 鉄足メタリック床衝撃（バンドパスピンクノイズ）
     const thud = ctx.createBufferSource();
     thud.buffer = this.sharedBuffers.pinkNoise;
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(420, now);
-    lp.frequency.exponentialRampToValueAtTime(110, now + 0.14);
+    lp.frequency.setValueAtTime(580 * jitter, now);
+    lp.frequency.exponentialRampToValueAtTime(115, now + 0.16);
     const thudEnv = ctx.createGain();
-    thudEnv.gain.setValueAtTime(0.28 * gainScale, now);
-    thudEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.16);
+    thudEnv.gain.setValueAtTime(EPS_GAIN, now);
+    thudEnv.gain.linearRampToValueAtTime(0.34 * gainScale, now + 0.005);
+    thudEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.18);
 
     thud.connect(lp);
     lp.connect(thudEnv);
     thudEnv.connect(this.seBus);
 
-    sub.start(now);
-    thud.start(now, Math.random() * 0.7, 0.18);
-    sub.stop(now + 0.26);
+    // 層3: 油圧アクチュエータ／金属サーボ圧縮音（高域短スチーム）
+    const hydro = ctx.createBufferSource();
+    hydro.buffer = this.sharedBuffers.whiteNoise;
+    const hydroBp = ctx.createBiquadFilter();
+    hydroBp.type = 'bandpass';
+    hydroBp.frequency.setValueAtTime(2150 * jitter, now);
+    hydroBp.frequency.exponentialRampToValueAtTime(860 * jitter, now + 0.09);
+    hydroBp.Q.value = 3.1;
+    const hydroEnv = ctx.createGain();
+    hydroEnv.gain.setValueAtTime(EPS_GAIN, now);
+    hydroEnv.gain.linearRampToValueAtTime(0.14 * gainScale, now + 0.012);
+    hydroEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.105);
 
-    this.registerVoice('se', 5, [sub, thud], [subEnv, lp, thudEnv], sub);
+    hydro.connect(hydroBp);
+    hydroBp.connect(hydroEnv);
+    hydroEnv.connect(this.seBus);
+
+    sub.start(now);
+    punch.start(now);
+    thud.start(now, Math.random() * 0.65, 0.2);
+    hydro.start(now, Math.random() * 0.75, 0.12);
+    sub.stop(now + 0.28);
+    punch.stop(now + 0.16);
+
+    this.registerVoice(
+      'se',
+      5,
+      [sub, punch, thud, hydro],
+      [punchTrim, subEnv, lp, thudEnv, hydroBp, hydroEnv],
+      sub,
+    );
   }
 
-  /** 16. 敵プラズマ砲撃／ドローンエネルギー弾発射音 */
+  /** 16. ウォーカーツイン砲撃／ドローンエネルギー弾 重厚発射音（サチュレーション＋砲身キック） */
   private playSeEnemyPlasmaFire(
     ctx: AudioContext,
     now: number,
     heavy: boolean,
   ): void {
     if (!this.seBus || !this.seWetSend || !this.sharedBuffers) return;
+    const jitter = 0.96 + Math.random() * 0.08;
 
+    // 層1: 砲身電磁放電バースト（ピンクノイズ＋ノコギリ波 → WaveShaper 飽和 → フィルター掃引）
     const osc = ctx.createOscillator();
-    const sub = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const env = ctx.createGain();
-
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(heavy ? 460 : 680, now);
-    osc.frequency.exponentialRampToValueAtTime(heavy ? 115 : 190, now + 0.14);
+    osc.frequency.setValueAtTime((heavy ? 380 : 620) * jitter, now);
+    osc.frequency.exponentialRampToValueAtTime((heavy ? 88 : 165) * jitter, now + 0.17);
 
-    sub.type = 'triangle';
-    sub.frequency.setValueAtTime(heavy ? 150 : 210, now);
-    sub.frequency.exponentialRampToValueAtTime(heavy ? 54 : 88, now + 0.13);
+    const burstNoise = ctx.createBufferSource();
+    burstNoise.buffer = this.sharedBuffers.pinkNoise;
+    const noiseTrim = ctx.createGain();
+    noiseTrim.gain.value = heavy ? 0.85 : 0.55;
 
+    const shaper = createSafeShaper(ctx, this.sharedBuffers.softSatCurve);
+    const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(heavy ? 2400 : 3200, now);
-    filter.frequency.exponentialRampToValueAtTime(380, now + 0.15);
-    filter.Q.value = 3.2;
+    filter.frequency.setValueAtTime(heavy ? 3100 : 3800, now);
+    filter.frequency.exponentialRampToValueAtTime(heavy ? 320 : 480, now + 0.19);
+    filter.Q.value = 2.6;
 
+    const env = ctx.createGain();
     env.gain.setValueAtTime(EPS_GAIN, now);
-    env.gain.linearRampToValueAtTime(heavy ? 0.34 : 0.24, now + 0.008);
-    env.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.17);
+    env.gain.linearRampToValueAtTime(heavy ? 0.42 : 0.28, now + 0.005);
+    env.gain.exponentialRampToValueAtTime(EPS_GAIN, now + (heavy ? 0.23 : 0.17));
 
-    osc.connect(filter);
-    sub.connect(filter);
+    osc.connect(shaper);
+    burstNoise.connect(noiseTrim);
+    noiseTrim.connect(shaper);
+    shaper.connect(filter);
     filter.connect(env);
     env.connect(this.seBus);
     env.connect(this.seWetSend);
 
+    // 層2: 砲撃サブキック（150Hz→38Hz）
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime((heavy ? 148 : 195) * jitter, now);
+    sub.frequency.exponentialRampToValueAtTime(heavy ? 38 : 68, now + 0.16);
+    const subEnv = ctx.createGain();
+    subEnv.gain.setValueAtTime(EPS_GAIN, now);
+    subEnv.gain.linearRampToValueAtTime(heavy ? 0.44 : 0.24, now + 0.004);
+    subEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + (heavy ? 0.22 : 0.15));
+
+    sub.connect(subEnv);
+    subEnv.connect(this.seBus);
+
+    const stopAt = now + (heavy ? 0.25 : 0.19);
     osc.start(now);
     sub.start(now);
-    osc.stop(now + 0.19);
-    sub.stop(now + 0.19);
+    burstNoise.start(now, Math.random() * 0.6, heavy ? 0.24 : 0.18);
+    osc.stop(stopAt);
+    sub.stop(stopAt);
 
-    this.registerVoice('se', 7, [osc, sub], [filter, env], osc);
+    this.registerVoice(
+      'se',
+      7,
+      [osc, sub, burstNoise],
+      [noiseTrim, shaper, filter, env, subEnv],
+      osc,
+    );
+  }
+
+  /**
+   * 17. 敵砲弾の床・壁着弾爆発音（「ドカン！」距離減衰付き）:
+   *  - 紙一重で避けた横で着弾炸裂する臨場感を iPad スピーカーでも迫力満点に再現
+   */
+  private playSeEnemyProjectileImpact(
+    ctx: AudioContext,
+    now: number,
+    distanceM: number,
+    heavy: boolean,
+  ): void {
+    if (!this.seBus || !this.seWetSend || !this.sharedBuffers) return;
+    const dist = Number.isFinite(distanceM) ? Math.max(0, distanceM) : 12;
+    const maxAudibleDist = heavy ? 30 : 22;
+    if (dist > maxAudibleDist) return;
+
+    const atten = clamp(1 - dist / maxAudibleDist, 0.18, 1.0);
+    const gainScale = Math.pow(atten, 1.35) * (heavy ? 1.0 : 0.65);
+    const jitter = 0.94 + Math.random() * 0.12;
+    const dur = heavy ? 0.64 : 0.38;
+
+    // 層1: 衝撃着弾クラック（床・壁への直撃アタック）
+    const crack = ctx.createBufferSource();
+    crack.buffer = this.sharedBuffers.whiteNoise;
+    const crackBp = ctx.createBiquadFilter();
+    crackBp.type = 'bandpass';
+    crackBp.frequency.setValueAtTime((heavy ? 2400 : 3200) * jitter, now);
+    crackBp.frequency.exponentialRampToValueAtTime(520, now + 0.085);
+    crackBp.Q.value = 1.6;
+    const crackEnv = ctx.createGain();
+    crackEnv.gain.setValueAtTime(EPS_GAIN, now);
+    crackEnv.gain.linearRampToValueAtTime(0.38 * gainScale, now + 0.002);
+    crackEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.095);
+
+    crack.connect(crackBp);
+    crackBp.connect(crackEnv);
+    crackEnv.connect(this.seBus);
+
+    // 層2: 「ドカン！」サチュレーション爆風（ピンクノイズ → WaveShaper → ローパス掃引）
+    const blast = ctx.createBufferSource();
+    blast.buffer = this.sharedBuffers.pinkNoise;
+    const blastDrive = ctx.createGain();
+    blastDrive.gain.value = heavy ? 2.1 : 1.5;
+    const blastShaper = createSafeShaper(ctx, this.sharedBuffers.heavySatCurve);
+    const blastLpf = ctx.createBiquadFilter();
+    blastLpf.type = 'lowpass';
+    blastLpf.frequency.setValueAtTime((heavy ? 2200 : 2600) * jitter, now);
+    blastLpf.frequency.exponentialRampToValueAtTime(140, now + dur * 0.85);
+    blastLpf.Q.value = 1.3;
+    const blastEnv = ctx.createGain();
+    blastEnv.gain.setValueAtTime(EPS_GAIN, now);
+    blastEnv.gain.linearRampToValueAtTime(0.48 * gainScale, now + 0.006);
+    blastEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + dur);
+
+    blast.connect(blastDrive);
+    blastDrive.connect(blastShaper);
+    blastShaper.connect(blastLpf);
+    blastLpf.connect(blastEnv);
+    blastEnv.connect(this.seBus);
+    blastEnv.connect(this.seWetSend);
+
+    // 層3: 重低音着弾サブドロップ（72Hz→24Hz + iPad用 144Hz→48Hz ボディ）
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime((heavy ? 72 : 95) * jitter, now);
+    sub.frequency.exponentialRampToValueAtTime(heavy ? 24 : 36, now + dur * 0.72);
+
+    const mid = ctx.createOscillator();
+    mid.type = 'triangle';
+    mid.frequency.setValueAtTime((heavy ? 152 : 190) * jitter, now);
+    mid.frequency.exponentialRampToValueAtTime(46, now + dur * 0.45);
+    const midTrim = ctx.createGain();
+    midTrim.gain.value = 0.48;
+
+    const subEnv = ctx.createGain();
+    subEnv.gain.setValueAtTime(EPS_GAIN, now);
+    subEnv.gain.linearRampToValueAtTime(0.50 * gainScale, now + 0.005);
+    subEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + dur * 0.86);
+
+    sub.connect(subEnv);
+    mid.connect(midTrim);
+    midTrim.connect(subEnv);
+    subEnv.connect(this.seBus);
+
+    crack.start(now, Math.random() * 0.7, 0.11);
+    blast.start(now, Math.random() * 0.3, dur + 0.02);
+    sub.start(now);
+    mid.start(now);
+    sub.stop(now + dur + 0.03);
+    mid.stop(now + dur * 0.65);
+
+    this.registerVoice(
+      'se',
+      8,
+      [crack, blast, sub, mid],
+      [
+        crackBp,
+        crackEnv,
+        blastDrive,
+        blastShaper,
+        blastLpf,
+        blastEnv,
+        midTrim,
+        subEnv,
+      ],
+      sub,
+    );
   }
 }
 
