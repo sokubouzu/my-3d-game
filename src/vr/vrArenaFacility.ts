@@ -1,13 +1,14 @@
 /**
- * PHASE 7-ZF1 (UPGRADE-ZF1-ARENA-EXTERIOR):
- * 竹芝ベイサイド『ZERO FRONTIER ARENA』大型流線型ガラスアリーナ ＆ 屋上スペクタクル ＆ 元の街駅前サイバー告知ボード。
- * - 配置座標・敷地・開放口・受付インタラクト・復帰座標は `src/vr/vrTypes.ts` (`VR_ARENA_PLACEMENT`) に厳密準拠。
- * - 多層交差ホワイト曲線シェルリボン＋シアン/アイスブルーネオン縁取り＋曲面ガラスカーテンウォール（transmission: 0 厳守）＋
- *   3層暖色間接照明アトリウム＋1階左右ガラス張りVRダイブポッド展示パビリオン＋視界クリアな統合ファサードロゴを標準 PBR で高品位造形。
- * - 屋上は15.0m守護神機（中央〜やや左寄り前方テラス・視線遮蔽ゼロ）＋中央空間ホログラムロゴ「ZERO FRONTIER」＋
- *   右翼大型カッチョ立体ホログラム＋周回ホログラム戦闘機3機を配置。
- * - VR受付カウンター内側へ案内アンドロイド（`createVrConciergeAndroid`）を常駐させ、7m接近挨拶＆ウェルカムホロ連動。
- * - 禁止API（カスタムシェーダ・点群・アセット直書きパス・castShadow 追加・毎フレーム GC 確保）はすべてゼロ。
+ * PHASE 7-ZF1 (UPGRADE-ZF1-ARENA-GLB-BUILDING):
+ * 竹芝ベイサイド『ZERO FRONTIER ARENA』流線型スタジアム GLB（`zf_arena_building_hq.glb`）＆透過発光文字ロゴ＆屋上スペクタクル＆受付アンドロイド。
+ * - 配置座標・敷地・開放口・受付インタラクト・復帰座標・屋上3大台座は `src/vr/vrTypes.ts` (`VR_ARENA_PLACEMENT`) に厳密準拠。
+ * - `zf_arena_building_hq.glb`（ホワイト曲線シェル・透明ダークブルー曲面ガラス・紫間接光・1〜2F暖色アトリウム・1F展示パビリオン＆ダイブポッド・屋上3大台座）を主役建物として非同期ロードし、
+ *   読込中・失敗時のみ既存プロシージャル外観へ安全フォールバックする。
+ * - 正面大アーチ内「ZERO FRONTIER / ARENA」および屋上中央「ZERO / FRONTIER」は四角い紺看板プレートを完全撤去し、
+ *   完全背景透過の発光文字ロゴとして空間に浮かべる。
+ * - 屋上3大台座へ15.0m守護神機（`zf_hero_mech_hq.glb`）・透過ホロ文字ロゴ・大型カッチョ立体ホロ＋周回戦闘機3機を精密合体し、
+ *   1F受付カウンター内側へ案内アンドロイド（`createVrConciergeAndroid`）を常駐させる。
+ * - 禁止API（カスタムシェーダ・点群・アセット直書きパス・castShadow 追加・transmission > 0・毎フレーム GC 確保）はすべてゼロ。
  */
 import * as THREE from 'three';
 import { getGltfLoader } from '../engine/loaders';
@@ -16,7 +17,9 @@ import { mergeSimpleGeometries } from '../world/infraGeometry';
 import { PlacementRegistry } from '../world/placementHelper';
 import { getOrCreateVrPbrTextures } from './vrPbrTextures';
 import {
+  createVrArenaBuildingModel,
   createVrHeroMechModel,
+  disposeVrAssetModelEntry,
   type VrClonedModelInstance,
 } from './vrAssetModels';
 import {
@@ -233,6 +236,7 @@ function createCurvedArcPlaneGeometry(
   height: number,
   arcSpanRad: number,
   segU = 24,
+  centerZ = 0,
 ): THREE.BufferGeometry {
   const halfH = height * 0.5;
   const startAngle = -Math.PI * 0.5 - arcSpanRad * 0.5;
@@ -248,7 +252,7 @@ function createCurvedArcPlaneGeometry(
     const sinA = Math.sin(angle);
     const cosA = Math.cos(angle);
     const px = centerX + sinA * radius;
-    const pz = cosA * radius;
+    const pz = centerZ + cosA * radius;
 
     // 下頂点 (v = 0)
     const iBot = i * 2;
@@ -660,19 +664,6 @@ export function buildTakeshibaVrArenaFacility(
     }),
   );
 
-  const signBackPanelMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x0b2244,
-      map: vrTex.pearlPanelMap,
-      roughnessMap: vrTex.pearlPanelRoughnessMap,
-      emissive: new THREE.Color(0x0c3064),
-      emissiveIntensity: 0.46,
-      roughness: 0.36,
-      metalness: 0.18,
-      envMapIntensity: 0.92,
-    }),
-  );
-
   const cleanFloorMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xf4f9ff,
@@ -791,16 +782,22 @@ export function buildTakeshibaVrArenaFacility(
     }),
   );
 
+  // 正面大アーチ内 透過発光文字ロゴ（背景完全透明・紺プレート完全撤去・文字のみ空間発光）
   const logoSignMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: vrTex.arenaLogoSignMap,
       emissive: new THREE.Color(0xffffff),
       emissiveMap: vrTex.arenaLogoSignEmissiveMap,
-      emissiveIntensity: 0.86,
-      roughness: 0.26,
-      metalness: 0.06,
-      envMapIntensity: 0.88,
+      emissiveIntensity: 0.92,
+      roughness: 0.2,
+      metalness: 0.04,
+      transparent: true,
+      opacity: 0.98,
+      alphaTest: 0.01,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+      envMapIntensity: 0.8,
     }),
   );
 
@@ -871,12 +868,14 @@ export function buildTakeshibaVrArenaFacility(
     }),
   );
 
+  // 屋上中央 透過ホログラム文字ロゴ（背景完全透明・紺プレート撤去・昼空高コントラスト）
   const rooftopHoloLogoMat = trackMat(
     new THREE.MeshBasicMaterial({
       map: vrTex.rooftopHoloLogoMap,
       color: 0xffffff,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.96,
+      alphaTest: 0.01,
       depthWrite: false,
       blending: THREE.NormalBlending,
       side: THREE.DoubleSide,
@@ -1176,15 +1175,43 @@ export function buildTakeshibaVrArenaFacility(
   arenaGroup.position.set(bld.centerX, topY, bld.centerZ);
   group.add(arenaGroup);
 
-  // 建物本体 OBB コライダー（X∈[94.0, 117.6], Z∈[26.0, 57.2]：受付 X=93.3・外周手すり・樹木と完全非干渉）
+  // 新スタジアム GLB（zf_arena_building_hq.glb）読込中・失敗時のみ表示する既存プロシージャル外殻コンテナ
+  const proceduralExteriorGroup = new THREE.Group();
+  proceduralExteriorGroup.name = 'VrArenaProceduralFallbackShell';
+  arenaGroup.add(proceduralExteriorGroup);
+
+  // 新スタジアム GLB 実測 1F フットプリント準拠 OBB コライダー 3 分割：
+  // 1) スタジアム主躯体（X∈[96.10, 111.00], Z∈[28.40, 53.60]）：受付カウンター内側〜正面大アーチ開口 (X∈[92.8, 96.1], Z∈[36.0, 48.2]) を完全開放
   registerBoxCollider(
     bld.id,
-    105.8,
-    41.6,
-    23.6,
-    31.2,
+    103.55,
+    41.0,
+    14.9,
+    25.2,
     topY,
-    topY + 16.0,
+    topY + 15.8,
+    0,
+  );
+  // 2) 1F 左手前（北側 -Z）VR ダイブポッド展示パビリオン実測フットプリント（X∈[92.96, 96.68], Z∈[29.01, 35.97]）
+  registerBoxCollider(
+    'vr_arena_dive_pavilion_north',
+    94.82,
+    32.49,
+    3.72,
+    6.96,
+    topY,
+    topY + 4.1,
+    0,
+  );
+  // 3) 1F 右奥（南側 +Z）ガラスラウンジ実測フットプリント（X∈[94.73, 97.67], Z∈[48.23, 53.47]）
+  registerBoxCollider(
+    'vr_arena_dive_pavilion_south',
+    96.2,
+    50.85,
+    2.94,
+    5.24,
+    topY,
+    topY + 3.9,
     0,
   );
 
@@ -1474,20 +1501,20 @@ export function buildTakeshibaVrArenaFacility(
   cyanTubeParts.push(new THREE.TubeGeometry(rearCrestNeonCurve, 32, 0.09, 7, false));
 
   addStaticMesh(
-    arenaGroup,
+    proceduralExteriorGroup,
     mergeSimpleGeometries(pearlShellParts, true),
     pearlPanelMat,
     'VrArenaPearlAeroShells',
     true,
   );
   addStaticMesh(
-    arenaGroup,
+    proceduralExteriorGroup,
     mergeSimpleGeometries(cyanTubeParts, true),
     cyanNeonMat,
     'VrArenaCyanNeonRibbons',
   );
   addStaticMesh(
-    arenaGroup,
+    proceduralExteriorGroup,
     mergeSimpleGeometries(iceBlueTubeParts, true),
     iceBlueNeonMat,
     'VrArenaIceBlueNeonRibbons',
@@ -1510,7 +1537,7 @@ export function buildTakeshibaVrArenaFacility(
     facadeArcAngle,
   );
   facadeGlassGeo.translate(facadeCenterX, facadeHeight * 0.5 + 0.08, 0);
-  addStaticMesh(arenaGroup, facadeGlassGeo, facadeGlassMat, 'VrArenaCurvedGlassFacade');
+  addStaticMesh(proceduralExteriorGroup, facadeGlassGeo, facadeGlassMat, 'VrArenaCurvedGlassFacade');
 
   const mullionParts: THREE.BufferGeometry[] = [];
   const verticalMullionCount = 15;
@@ -1541,13 +1568,13 @@ export function buildTakeshibaVrArenaFacility(
     mullionParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.065, 6, false));
   }
   addStaticMesh(
-    arenaGroup,
+    proceduralExteriorGroup,
     mergeSimpleGeometries(mullionParts, true),
     darkTitaniumMat,
     'VrArenaFacadeMullions',
   );
 
-  // --- (iii) 3層吹き抜け暖色アトリウム内部奥行き構造（夕方〜夜間に曲面ガラス越しに高級感と賑わいが透ける） ---
+  // --- (iii) 3層吹き抜け暖色アトリウム内部奥行き構造（フォールバック用） ---
   const interiorFloorParts: THREE.BufferGeometry[] = [];
   // 1F グランドコンコース床（デッキ topY から +0.032m 分離）
   const lobbyFloor1F = new THREE.BoxGeometry(19.4, 0.04, 27.6);
@@ -1581,7 +1608,7 @@ export function buildTakeshibaVrArenaFacility(
     interiorFloorParts.push(frontBalcony);
   }
   addStaticMesh(
-    arenaGroup,
+    proceduralExteriorGroup,
     mergeSimpleGeometries(interiorFloorParts, true),
     cleanFloorMat,
     'VrArenaAtriumMultiLevelFloors',
@@ -1605,7 +1632,7 @@ export function buildTakeshibaVrArenaFacility(
     mezGlassParts.push(gFront);
   }
   addStaticMesh(
-    arenaGroup,
+    proceduralExteriorGroup,
     mergeSimpleGeometries(mezGlassParts, true),
     railGlassMat,
     'VrArenaAtriumBalustrades',
@@ -1644,7 +1671,7 @@ export function buildTakeshibaVrArenaFacility(
     warmCoveParts.push(soffitBar);
   }
   addStaticMesh(
-    arenaGroup,
+    proceduralExteriorGroup,
     mergeSimpleGeometries(warmCoveParts, true),
     warmCoveMat,
     'VrArenaWarmAtriumLighting',
@@ -1671,7 +1698,7 @@ export function buildTakeshibaVrArenaFacility(
     labInteriorParts.push(colGeo);
   }
   addStaticMesh(
-    arenaGroup,
+    proceduralExteriorGroup,
     mergeSimpleGeometries(labInteriorParts, true),
     labWallMat,
     'VrArenaAtriumColumnsAndBackWall',
@@ -1686,13 +1713,13 @@ export function buildTakeshibaVrArenaFacility(
     warmPanelParts.push(stripPanel);
   }
   addStaticMesh(
-    arenaGroup,
+    proceduralExteriorGroup,
     mergeSimpleGeometries(warmPanelParts, true),
     atriumWarmPanelMat,
     'VrArenaWarmInteriorPanels',
   );
 
-  // 2F 吹き抜け背面ホログラムモニター 2 基（ガラス越し視認）
+  // 2F 吹き抜け背面ホログラムモニター 2 基（ガラス越し視認・フォールバック用）
   for (const [idx, mz] of [
     [0, -4.4],
     [1, 4.0],
@@ -1702,76 +1729,49 @@ export function buildTakeshibaVrArenaFacility(
     mon.position.set(8.46, 6.6, mz);
     mon.rotation.y = -Math.PI * 0.5;
     mon.castShadow = false;
-    arenaGroup.add(mon);
+    proceduralExteriorGroup.add(mon);
   }
 
-  // --- (iv) 視界クリアな統合曲面ファサードロゴ「ZERO FRONTIER ARENA」 ---
-  // 正面リボン外縁（X≈-11.2m）より明確に手前（X≈-11.82m, Y=6.35..8.85m）へ配置し、
-  // 濃いネイビー発光バックパネル＋白立体文字＋上下シアンラインで昼夜クッキリ視認＆屋上15m守護神機の視線を 100% クリアにする。
-  const signArcSpan = 0.42; // 幅約 11.8m
-  const signCenterY = 7.6;
-  const signFrameBack = createCurvedArcPlaneGeometry(
-    facadeCenterX,
-    facadeRadius + 1.48,
-    signCenterY,
-    2.74,
-    signArcSpan + 0.03,
-    24,
-  );
-  addStaticMesh(arenaGroup, signFrameBack, signBackPanelMat, 'VrArenaIntegratedLogoBacking');
-
+  // --- (iv) 正面大アーチ内側上部 透過発光文字ロゴ「ZERO FRONTIER / ARENA」 ---
+  // 四角い紺看板プレート・上下枠を完全撤去し、新スタジアム GLB 正面大アーチ内側上部
+  // （暗い曲面ガラス＆紫アッパー光の前面、Y∈[9.83, 12.21], 干渉頂点0）へ文字だけを空間浮遊させる。
+  const signArcRadius = 16.5;
+  const signApexX = -10.683;
+  const signCenterZ = -0.786; // GLB 正面中央 (X=0) に完全一致
+  const signCenterY = 11.02;
+  const signArcSpan = 0.48; // 弧長約 7.92m × 高さ 2.38m
   const signFaceGeo = createCurvedArcPlaneGeometry(
-    facadeCenterX,
-    facadeRadius + 1.62,
+    signApexX + signArcRadius,
+    signArcRadius,
     signCenterY,
-    2.44,
+    2.38,
     signArcSpan,
     24,
+    signCenterZ,
   );
-  addStaticMesh(arenaGroup, signFaceGeo, logoSignMat, 'VrArenaIntegratedLogoFace');
-
-  // 曲面ロゴ上下のシアン発光トリムチューブ
-  const signTrimParts: THREE.BufferGeometry[] = [];
-  for (const ty of [signCenterY + 1.38, signCenterY - 1.38]) {
-    const pts: THREE.Vector3[] = [];
-    const sAngle = -Math.PI * 0.5 - (signArcSpan + 0.032) * 0.5;
-    for (let i = 0; i <= 20; i += 1) {
-      const a = sAngle + (signArcSpan + 0.032) * (i / 20);
-      pts.push(
-        new THREE.Vector3(
-          facadeCenterX + Math.sin(a) * (facadeRadius + 1.64),
-          ty,
-          Math.cos(a) * (facadeRadius + 1.64),
-        ),
-      );
-    }
-    signTrimParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 22, 0.072, 6, false));
-  }
-  addStaticMesh(
+  const signFaceMesh = addStaticMesh(
     arenaGroup,
-    mergeSimpleGeometries(signTrimParts, true),
-    cyanNeonMat,
-    'VrArenaIntegratedLogoTrim',
+    signFaceGeo,
+    logoSignMat,
+    'VrArenaIntegratedLogoFace',
   );
+  signFaceMesh.renderOrder = 3;
 
   // --- (v) 1階エントランス脇 ガラス張り「VRダイブポッド展示パビリオン」左右2棟（計4基展示） ---
   // 北棟: World X∈[90.8, 94.2], Z∈[27.2, 35.4] / 南棟: World X∈[90.8, 94.2], Z∈[48.6, 56.2]
   // 中央エントランス動線 Z∈[35.4, 48.6] (幅 13.2m) を完全に開放しつつショーケース感を実現
   interface DivePavilionSpec {
-    readonly id: string;
     readonly localCenterZ: number;
     readonly widthZ: number;
     readonly podOffsetsZ: readonly [number, number];
   }
   const pavilionSpecs: readonly DivePavilionSpec[] = [
     {
-      id: 'vr_arena_dive_pavilion_north',
       localCenterZ: -10.7, // World Z = 31.3 (Z∈[27.2, 35.4])
       widthZ: 8.2,
       podOffsetsZ: [-2.05, 2.05],
     },
     {
-      id: 'vr_arena_dive_pavilion_south',
       localCenterZ: 10.4, // World Z = 52.4 (Z∈[48.6, 56.2])
       widthZ: 7.6,
       podOffsetsZ: [-1.85, 1.85],
@@ -1863,26 +1863,14 @@ export function buildTakeshibaVrArenaFacility(
     baseLedFront.translate(pavCenterLocalX - pavDepthX * 0.5 - 0.02, 0.21, cz);
     pavNeonParts.push(baseLedFront);
 
-    // パビリオン OBB コライダー登録（プレイヤーがガラス展示前まで近づけて中へめり込まない）
-    registerBoxCollider(
-      pv.id,
-      bld.centerX + pavCenterLocalX,
-      bld.centerZ + cz,
-      pavDepthX,
-      wz,
-      topY,
-      topY + pavHeightY + 0.3,
-      0,
-    );
-
-    // パビリオン内部の VR ダイブポッド 2 基
+    // パビリオン内部の VR ダイブポッド 2 基（フォールバック外観用）
     for (let j = 0; j < pv.podOffsetsZ.length; j += 1) {
       podSerial += 1;
       const podGroup = new THREE.Group();
       podGroup.name = `VrExhibitionDivePod_${podSerial}`;
       podGroup.position.set(pavCenterLocalX + 0.12, 0.224, cz + pv.podOffsetsZ[j]);
       podGroup.rotation.y = -Math.PI * 0.5 + (p === 0 ? 0.14 : -0.14);
-      arenaGroup.add(podGroup);
+      proceduralExteriorGroup.add(podGroup);
 
       const base = new THREE.Mesh(podBaseGeo, darkTitaniumMat);
       base.position.y = 0.08;
@@ -1927,26 +1915,26 @@ export function buildTakeshibaVrArenaFacility(
   }
 
   addStaticMesh(
-    arenaGroup,
+    proceduralExteriorGroup,
     mergeSimpleGeometries(pavWhiteParts, true),
     pearlPanelMat,
     'VrDivePavilionRoofs',
     true,
   );
   addStaticMesh(
-    arenaGroup,
+    proceduralExteriorGroup,
     mergeSimpleGeometries(pavDarkParts, true),
     darkTitaniumMat,
     'VrDivePavilionFrames',
   );
   addStaticMesh(
-    arenaGroup,
+    proceduralExteriorGroup,
     mergeSimpleGeometries(pavGlassParts, true),
     pavilionGlassMat,
     'VrDivePavilionGlass',
   );
   addStaticMesh(
-    arenaGroup,
+    proceduralExteriorGroup,
     mergeSimpleGeometries(pavNeonParts, true),
     cyanNeonMat,
     'VrDivePavilionNeon',
@@ -2019,15 +2007,19 @@ export function buildTakeshibaVrArenaFacility(
   });
 
   // =========================================================================
-  // 1-D. 屋上スペクタクル演出（15m守護神機 × 中央ホロロゴ × 右翼カッチョ立体ホロ × 周回戦闘機）
+  // 1-D. 屋上スペクタクル演出（15m守護神機 × 中央透過ホロロゴ × 右翼カッチョ立体ホロ × 周回戦闘機）
+  //      ＆ 新スタジアム GLB（zf_arena_building_hq.glb）非同期差し替え管理
   // =========================================================================
   const mountLocal = VR_ARENA_PLACEMENT.roofMechMountLocal;
+  const logoProj = VR_ARENA_PLACEMENT.roofLogoPedestalLocal;
+  const kacchoProj = VR_ARENA_PLACEMENT.roofKacchoPedestalLocal;
 
-  // --- (1) 15.0m 守護神機（中央〜やや左寄り前方テラス: x=-4.6, y=13.8, z=-6.0） ---
+  // --- (1) 左側最大台座: 15.0m 守護神機（GLB 左側プロジェクター台座天面 y=13.92m 厳密接地） ---
+  // フォールバック専用プロシージャル台座（新スタジアム GLB ロード完了時は GLB 側台座のみ表示し重複・Z-fighting 回避）
   const roofPedestalGroup = new THREE.Group();
   roofPedestalGroup.name = 'VrRoofHologramProjector';
-  roofPedestalGroup.position.set(mountLocal.x, mountLocal.y - 0.52, mountLocal.z);
-  arenaGroup.add(roofPedestalGroup);
+  roofPedestalGroup.position.set(mountLocal.x, mountLocal.y - 0.56, mountLocal.z);
+  proceduralExteriorGroup.add(roofPedestalGroup);
 
   const pedParts: THREE.BufferGeometry[] = [];
   const pedLower = new THREE.CylinderGeometry(5.1, 5.7, 0.34, 24);
@@ -2053,7 +2045,7 @@ export function buildTakeshibaVrArenaFacility(
     'VrRoofProjectorBase',
   );
 
-  // 台座天面 Y=0.56 から +2.2cm 分離したシアン発光リング＆投影ディスク
+  // 台座天面 Y=0.56 から +2.2cm 分離したシアン発光リング＆投影ディスク（フォールバック用）
   const emitterRing = new THREE.Mesh(
     trackGeo(new THREE.TorusGeometry(4.1, 0.095, 10, 48)),
     cyanNeonMat,
@@ -2081,14 +2073,14 @@ export function buildTakeshibaVrArenaFacility(
   emitterDisk.castShadow = false;
   roofPedestalGroup.add(emitterDisk);
 
-  // 守護神機足元〜腰回りの多重回転エネルギーリング
+  // 守護神機足元〜腰回りの多重回転エネルギーリング（新 GLB 台座上でも常時稼働）
   const roofHaloGroup = new THREE.Group();
   roofHaloGroup.name = 'VrRoofEnergyHalos';
   roofHaloGroup.position.set(mountLocal.x, mountLocal.y + 3.6, mountLocal.z);
   arenaGroup.add(roofHaloGroup);
 
   const outerEnergyRing = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(5.6, 0.12, 10, 52)),
+    trackGeo(new THREE.TorusGeometry(5.2, 0.11, 10, 52)),
     holoRingBlueMat,
   );
   outerEnergyRing.rotation.set(0.32, 0, 0.24);
@@ -2096,7 +2088,7 @@ export function buildTakeshibaVrArenaFacility(
   roofHaloGroup.add(outerEnergyRing);
 
   const midLogoRing = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(4.35, 0.1, 10, 44)),
+    trackGeo(new THREE.TorusGeometry(4.1, 0.095, 10, 44)),
     holoRingCyanMat,
   );
   midLogoRing.rotation.set(-0.42, 0.3, -0.18);
@@ -2104,7 +2096,7 @@ export function buildTakeshibaVrArenaFacility(
   roofHaloGroup.add(midLogoRing);
 
   const innerOrbitRing = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(3.2, 0.08, 8, 36)),
+    trackGeo(new THREE.TorusGeometry(3.0, 0.075, 8, 36)),
     cyanNeonMat,
   );
   innerOrbitRing.rotation.set(Math.PI * 0.5 - 0.16, 0, 0);
@@ -2112,15 +2104,15 @@ export function buildTakeshibaVrArenaFacility(
   roofHaloGroup.add(innerOrbitRing);
 
   const holoBeamCone = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(3.9, 1.5, 8.6, 24, 1, true)),
+    trackGeo(new THREE.CylinderGeometry(3.5, 1.45, 8.6, 24, 1, true)),
     holoBeamMat,
   );
   holoBeamCone.position.set(mountLocal.x, mountLocal.y + 4.3, mountLocal.z);
   holoBeamCone.castShadow = false;
   arenaGroup.add(holoBeamCone);
 
-  // 専用マウント `roofMechMount`（台座天面 mountLocal.y - 0.52 + 0.56 = mountLocal.y + 0.04 へ厳密接地）
-  const ROOF_PEDESTAL_TOP_Y = mountLocal.y + 0.04;
+  // 専用マウント `roofMechMount`（GLB 左側プロジェクター台座天面 y=13.92m へ min.y = 0 で厳密接地）
+  const ROOF_PEDESTAL_TOP_Y = mountLocal.y;
   // アリーナ正面・広場・受付側（-X 向き）を見下ろすための Y 回転（モデル正面 +Z → -X）
   const ROOF_MECH_FACING_YAW = -Math.PI * 0.5;
   const roofMechMount = new THREE.Group();
@@ -2196,97 +2188,100 @@ export function buildTakeshibaVrArenaFacility(
     wingBlades.push(blade);
   }
 
-  // --- (2) 屋上中央の空間ホログラムロゴ「ZERO FRONTIER」（プロジェクターリング＋光柱＋浮遊立体サイン） ---
-  const logoProjX = -4.2;
-  const logoProjY = 13.6;
-  const logoProjZ = 1.65;
+  // --- (2) 屋上中央台座: 透過空間ホログラム文字ロゴ「ZERO / FRONTIER」（紺プレート撤去＋淡い光柱＋2段ホロ文字） ---
+  const logoProjX = logoProj.x;
+  const logoProjY = logoProj.y;
+  const logoProjZ = logoProj.z;
 
+  // フォールバック専用の中央台座ベース（GLB ロード後は GLB 側中央台座リングを使用）
   const roofLogoProjBase = new THREE.Mesh(
-    trackGeo(scaleGeometryUvs(new THREE.CylinderGeometry(2.45, 2.85, 0.3, 20), 2.5, 0.4)),
+    trackGeo(scaleGeometryUvs(new THREE.CylinderGeometry(2.15, 2.45, 0.3, 20), 2.5, 0.4)),
     darkTitaniumMat,
   );
   roofLogoProjBase.name = 'VrRoofCenterHoloProjectorBase';
-  roofLogoProjBase.position.set(logoProjX, logoProjY + 0.15, logoProjZ);
+  roofLogoProjBase.position.set(logoProjX, logoProjY - 0.15, logoProjZ);
   roofLogoProjBase.castShadow = false;
-  arenaGroup.add(roofLogoProjBase);
+  proceduralExteriorGroup.add(roofLogoProjBase);
 
   const roofLogoProjRing = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(2.32, 0.075, 8, 36)),
+    trackGeo(new THREE.TorusGeometry(2.05, 0.07, 8, 36)),
     cyanNeonMat,
   );
   roofLogoProjRing.rotation.x = Math.PI * 0.5;
-  roofLogoProjRing.position.set(logoProjX, logoProjY + 0.325, logoProjZ);
+  roofLogoProjRing.position.set(logoProjX, logoProjY + 0.02, logoProjZ);
   roofLogoProjRing.castShadow = false;
-  arenaGroup.add(roofLogoProjRing);
+  proceduralExteriorGroup.add(roofLogoProjRing);
 
   const roofLogoBeam = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(3.4, 1.45, 7.6, 20, 1, true)),
+    trackGeo(new THREE.CylinderGeometry(2.45, 1.35, 6.8, 20, 1, true)),
     holoBeamMat,
   );
   roofLogoBeam.name = 'VrRoofCenterHoloBeam';
-  roofLogoBeam.position.set(logoProjX, logoProjY + 4.1, logoProjZ);
+  roofLogoBeam.position.set(logoProjX, logoProjY + 3.4, logoProjZ);
   roofLogoBeam.castShadow = false;
   arenaGroup.add(roofLogoBeam);
 
   const roofHoloLogoGroup = new THREE.Group();
   roofHoloLogoGroup.name = 'VrRoofFloatingHoloLogo';
-  const roofHoloLogoBaseY = logoProjY + 6.95;
+  const roofHoloLogoBaseY = logoProjY + 5.75;
   roofHoloLogoGroup.position.set(logoProjX, roofHoloLogoBaseY, logoProjZ);
   roofHoloLogoGroup.rotation.y = -Math.PI * 0.5;
   arenaGroup.add(roofHoloLogoGroup);
 
-  const roofLogoPlaneGeo = trackGeo(new THREE.PlaneGeometry(9.2, 3.45));
+  // 2段組「ZERO / FRONTIER」透過ホロ文字（5.8m × 2.9m：左の守護神機＆右のカッチョと非干渉で鮮明視認）
+  const roofLogoPlaneGeo = trackGeo(new THREE.PlaneGeometry(5.8, 2.9));
   const roofLogoFront = new THREE.Mesh(roofLogoPlaneGeo, rooftopHoloLogoMat);
   roofLogoFront.position.z = 0;
-  roofLogoFront.renderOrder = 2;
+  roofLogoFront.renderOrder = 3;
   roofLogoFront.castShadow = false;
   roofHoloLogoGroup.add(roofLogoFront);
 
   const roofLogoScanRing = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(4.6, 0.045, 6, 48)),
+    trackGeo(new THREE.TorusGeometry(2.45, 0.04, 6, 44)),
     holoRingCyanMat,
   );
   roofLogoScanRing.rotation.x = Math.PI * 0.5;
-  roofLogoScanRing.position.y = -1.78;
+  roofLogoScanRing.position.y = -1.62;
   roofLogoScanRing.scale.set(1.0, 0.35, 1.0);
   roofLogoScanRing.castShadow = false;
   roofHoloLogoGroup.add(roofLogoScanRing);
 
-  // --- (3) 屋上右翼の大型カッチョ立体ホログラム（サブプロジェクター台座＋丸型ボディ＋うさ耳＋笑顔バイザー） ---
-  const kacchoProjX = -4.4;
-  const kacchoProjY = 13.6;
-  const kacchoProjZ = 9.45;
+  // --- (3) 屋上右側台座: 大型カッチョ立体ホログラム（GLB 右側台座へ精密合体・昼空高コントラスト維持） ---
+  const kacchoProjX = kacchoProj.x;
+  const kacchoProjY = kacchoProj.y;
+  const kacchoProjZ = kacchoProj.z;
 
+  // フォールバック専用の右側台座ベース（GLB ロード後は GLB 側右側台座リングを使用）
   const kacchoPedBase = new THREE.Mesh(
-    trackGeo(scaleGeometryUvs(new THREE.CylinderGeometry(2.8, 3.25, 0.32, 22), 2.8, 0.4)),
+    trackGeo(scaleGeometryUvs(new THREE.CylinderGeometry(2.15, 2.45, 0.32, 22), 2.8, 0.4)),
     darkTitaniumMat,
   );
   kacchoPedBase.name = 'VrRoofKacchoProjectorBase';
-  kacchoPedBase.position.set(kacchoProjX, kacchoProjY + 0.16, kacchoProjZ);
+  kacchoPedBase.position.set(kacchoProjX, kacchoProjY - 0.16, kacchoProjZ);
   kacchoPedBase.castShadow = false;
-  arenaGroup.add(kacchoPedBase);
+  proceduralExteriorGroup.add(kacchoPedBase);
 
   const kacchoPedRing = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(2.68, 0.08, 8, 40)),
+    trackGeo(new THREE.TorusGeometry(2.05, 0.075, 8, 40)),
     cyanNeonMat,
   );
   kacchoPedRing.rotation.x = Math.PI * 0.5;
-  kacchoPedRing.position.set(kacchoProjX, kacchoProjY + 0.345, kacchoProjZ);
+  kacchoPedRing.position.set(kacchoProjX, kacchoProjY + 0.02, kacchoProjZ);
   kacchoPedRing.castShadow = false;
-  arenaGroup.add(kacchoPedRing);
+  proceduralExteriorGroup.add(kacchoPedRing);
 
   const kacchoBeam = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(2.85, 1.35, 6.4, 20, 1, true)),
+    trackGeo(new THREE.CylinderGeometry(2.4, 1.3, 6.2, 20, 1, true)),
     holoBeamMat,
   );
   kacchoBeam.name = 'VrRoofKacchoHoloBeam';
-  kacchoBeam.position.set(kacchoProjX, kacchoProjY + 3.5, kacchoProjZ);
+  kacchoBeam.position.set(kacchoProjX, kacchoProjY + 3.1, kacchoProjZ);
   kacchoBeam.castShadow = false;
   arenaGroup.add(kacchoBeam);
 
   const kacchoHoloRoot = new THREE.Group();
   kacchoHoloRoot.name = 'VrRoofKacchoHoloStatue';
-  const kacchoHoloBaseY = kacchoProjY + 6.45;
+  const kacchoHoloBaseY = kacchoProjY + 6.1;
   kacchoHoloRoot.position.set(kacchoProjX, kacchoHoloBaseY, kacchoProjZ);
   // 正面 -X かつ広場中央へ優しく向けた角度
   const kacchoBaseYaw = -Math.PI * 0.5 - 0.18;
@@ -2386,9 +2381,9 @@ export function buildTakeshibaVrArenaFacility(
   // --- (4) 上空周回ホログラム戦闘機／ドローン 3 機（InstancedMesh 1 DC・ゼロアロケーション） ---
   const fighterOrbits: readonly HoloFighterOrbitSpec[] = [
     {
-      centerX: mountLocal.x + 1.0,
-      centerY: mountLocal.y + 13.8,
-      centerZ: mountLocal.z + 3.5,
+      centerX: logoProjX + 0.5,
+      centerY: logoProjY + 13.8,
+      centerZ: logoProjZ,
       radiusX: 11.5,
       radiusZ: 14.5,
       bobAmp: 1.15,
@@ -2397,9 +2392,9 @@ export function buildTakeshibaVrArenaFacility(
       scale: 1.05,
     },
     {
-      centerX: mountLocal.x + 0.5,
-      centerY: mountLocal.y + 15.6,
-      centerZ: mountLocal.z + 4.5,
+      centerX: logoProjX,
+      centerY: logoProjY + 15.6,
+      centerZ: logoProjZ + 0.8,
       radiusX: 13.2,
       radiusZ: 16.0,
       bobAmp: 1.35,
@@ -2408,9 +2403,9 @@ export function buildTakeshibaVrArenaFacility(
       scale: 0.92,
     },
     {
-      centerX: mountLocal.x + 1.5,
-      centerY: mountLocal.y + 12.2,
-      centerZ: mountLocal.z + 2.5,
+      centerX: logoProjX + 1.0,
+      centerY: logoProjY + 12.2,
+      centerZ: logoProjZ - 0.6,
       radiusX: 9.8,
       radiusZ: 12.8,
       bobAmp: 0.9,
@@ -2431,31 +2426,185 @@ export function buildTakeshibaVrArenaFacility(
   holoFighterInst.frustumCulled = false;
   arenaGroup.add(holoFighterInst);
 
-  // --- GLB 差し替え管理（既定で zf_hero_mech_hq.glb 全高 15.0m を非同期配備） ---
+  // --- 新スタジアム GLB（zf_arena_building_hq.glb）＆ 屋上15m守護神機 GLB の非同期差し替え管理 ---
+  const ARENA_BUILDING_FACING_YAW = -Math.PI * 0.5;
+  const ARENA_BUILDING_LOCAL_OFFSET_X = -2.4;
+  const ARENA_BUILDING_LOCAL_OFFSET_Z = -1.15;
+
+  let loadedArenaBuildingInstance: VrClonedModelInstance | null = null;
   let loadedMechInstance: VrClonedModelInstance | null = null;
   let loadedMechGlbRoot: THREE.Object3D | null = null;
   let glbLoadToken = 0;
+  let buildingLoadToken = 0;
   let isDisposed = false;
-  let latestNightFactorForMech = 0;
+  let latestNightFactorForGlb = 0;
+
+  const configureArenaBuildingMaterials = (instance: VrClonedModelInstance): void => {
+    instance.root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (let i = 0; i < mats.length; i += 1) {
+        const m = mats[i];
+        if (!m) continue;
+        if (m.name === 'ZF_CurvedGlass' || m.name === 'ZF_PavilionGlass') {
+          // 透過ガラスを renderOrder=1 とし、前面の透過発光文字ロゴ (renderOrder=3) が確実に手前描画されるようにする
+          mesh.renderOrder = 1;
+        }
+      }
+    });
+
+    const records = instance.materials;
+    for (let i = 0; i < records.length; i += 1) {
+      const rec = records[i];
+      const std = rec.material;
+      const phys = std as THREE.MeshPhysicalMaterial;
+      if (typeof phys.transmission === 'number' && phys.transmission > 0) {
+        phys.transmission = 0;
+        phys.needsUpdate = true;
+      }
+
+      if (
+        rec.name === 'ZF_WhiteShell' ||
+        rec.name === 'ZF_ShellTrim' ||
+        rec.name === 'ZF_DarkFrame' ||
+        rec.name === 'ZF_RoofDeck'
+      ) {
+        // 白シェル・トリム・フレーム・屋上床は夜間にベタ光りさせず、建築本来の立体陰影を活かす
+        std.emissive.setHex(0x000000);
+        std.emissiveIntensity = 0;
+      } else if (rec.name === 'ZF_CurvedGlass') {
+        std.transparent = true;
+        std.depthWrite = false;
+        std.opacity = 0.34;
+        std.needsUpdate = true;
+      } else if (rec.name === 'ZF_PavilionGlass') {
+        std.transparent = true;
+        std.depthWrite = false;
+        std.opacity = 0.24;
+        std.needsUpdate = true;
+      }
+    }
+  };
+
+  const applyArenaBuildingLighting = (factor: number): void => {
+    latestNightFactorForGlb = clamp01(factor);
+    if (!loadedArenaBuildingInstance) return;
+    const nf = latestNightFactorForGlb;
+    const records = loadedArenaBuildingInstance.materials;
+    for (let i = 0; i < records.length; i += 1) {
+      const rec = records[i];
+      const std = rec.material;
+      switch (rec.name) {
+        case 'ZF_WhiteShell':
+          std.emissiveIntensity = 0;
+          std.envMapIntensity = 0.92 - nf * 0.24;
+          break;
+        case 'ZF_ShellTrim':
+          std.emissiveIntensity = 0;
+          std.envMapIntensity = 0.95 - nf * 0.24;
+          break;
+        case 'ZF_DarkFrame':
+          std.emissiveIntensity = 0;
+          std.envMapIntensity = 0.9 - nf * 0.2;
+          break;
+        case 'ZF_RoofDeck':
+          std.emissiveIntensity = 0;
+          std.envMapIntensity = 0.86 - nf * 0.2;
+          break;
+        case 'ZF_CurvedGlass':
+          std.opacity = 0.34 - nf * 0.04;
+          std.envMapIntensity = 1.16 - nf * 0.18;
+          break;
+        case 'ZF_PavilionGlass':
+          std.opacity = 0.24 - nf * 0.03;
+          std.envMapIntensity = 1.1 - nf * 0.16;
+          break;
+        case 'ZF_CyanNeon':
+          std.emissive.copy(rec.baseEmissive);
+          std.emissiveIntensity = rec.baseEmissiveIntensity * (0.58 + nf * 0.62);
+          break;
+        case 'ZF_PurpleNeon':
+          std.emissive.copy(rec.baseEmissive);
+          std.emissiveIntensity = rec.baseEmissiveIntensity * (0.52 + nf * 0.72);
+          break;
+        case 'ZF_WarmAtrium':
+          std.emissive.copy(rec.baseEmissive);
+          std.emissiveIntensity = rec.baseEmissiveIntensity * (0.56 + nf * 0.66);
+          break;
+        case 'ZF_AtriumWall':
+          std.emissive.copy(rec.baseEmissive);
+          std.emissiveIntensity = rec.baseEmissiveIntensity * (0.65 + nf * 0.85);
+          break;
+        case 'ZF_DarkAtrium':
+          std.emissive.copy(rec.baseEmissive);
+          std.emissiveIntensity = rec.baseEmissiveIntensity * (0.6 + nf * 0.9);
+          break;
+        default:
+          break;
+      }
+    }
+  };
+
+  const clearLoadedArenaBuilding = (): void => {
+    if (loadedArenaBuildingInstance) {
+      loadedArenaBuildingInstance.dispose();
+      loadedArenaBuildingInstance = null;
+    }
+  };
+
+  const loadArenaBuildingGlb = async (): Promise<boolean> => {
+    if (isDisposed) return false;
+    const token = ++buildingLoadToken;
+    const instance = await createVrArenaBuildingModel();
+    if (!instance) return false;
+    if (isDisposed || token !== buildingLoadToken) {
+      instance.dispose();
+      if (isDisposed) {
+        disposeVrAssetModelEntry('arena_building');
+      }
+      return false;
+    }
+
+    clearLoadedArenaBuilding();
+    instance.root.name = 'VrLoadedArenaBuildingGlb';
+    // min.y = 0 で竹芝拡張デッキ天面 (arenaGroup Y=0) へ厳密接地、正面 -X 向き (-Math.PI * 0.5)
+    instance.root.position.set(
+      ARENA_BUILDING_LOCAL_OFFSET_X,
+      0,
+      ARENA_BUILDING_LOCAL_OFFSET_Z,
+    );
+    instance.root.rotation.set(0, ARENA_BUILDING_FACING_YAW, 0);
+    configureArenaBuildingMaterials(instance);
+    arenaGroup.add(instance.root);
+    loadedArenaBuildingInstance = instance;
+
+    // 新スタジアム GLB が完了したら旧プロシージャル外殻・旧パビリオン・旧台座ベースを非表示へ切替
+    proceduralExteriorGroup.visible = false;
+    applyArenaBuildingLighting(latestNightFactorForGlb);
+    return true;
+  };
 
   const applyHeroMechLighting = (factor: number): void => {
-    latestNightFactorForMech = clamp01(factor);
+    latestNightFactorForGlb = clamp01(factor);
     if (!loadedMechInstance) return;
     const mats = loadedMechInstance.materials;
     for (let i = 0; i < mats.length; i += 1) {
       const rec = mats[i];
       rec.material.emissive.copy(rec.baseEmissive);
       rec.material.emissiveIntensity =
-        rec.baseEmissiveIntensity * (0.95 + latestNightFactorForMech * 0.55);
+        rec.baseEmissiveIntensity * (0.95 + latestNightFactorForGlb * 0.55);
       rec.material.envMapIntensity =
-        Math.max(rec.baseEnvMapIntensity, 1.15) - latestNightFactorForMech * 0.08;
+        Math.max(rec.baseEnvMapIntensity, 1.15) - latestNightFactorForGlb * 0.08;
     }
   };
 
   const applyHeroMechFraming = (): void => {
     roofHaloGroup.position.set(mountLocal.x, ROOF_PEDESTAL_TOP_Y + 1.15, mountLocal.z);
-    roofHaloGroup.scale.setScalar(1.38);
-    holoBeamCone.scale.set(1.32, 1.0, 1.32);
+    roofHaloGroup.scale.setScalar(1.26);
+    holoBeamCone.scale.set(1.22, 1.0, 1.22);
   };
 
   const clearLoadedRoofMech = (): void => {
@@ -2489,7 +2638,7 @@ export function buildTakeshibaVrArenaFacility(
 
     fallbackHoloGroup.visible = false;
     applyHeroMechFraming();
-    applyHeroMechLighting(latestNightFactorForMech);
+    applyHeroMechLighting(latestNightFactorForGlb);
     return true;
   };
 
@@ -2543,6 +2692,8 @@ export function buildTakeshibaVrArenaFacility(
     }
   };
 
+  // 新スタジアム GLB と屋上 15m 守護神機 GLB を並列非同期ロード（失敗時は既存プロシージャルへ無停止フォールバック）
+  void loadArenaBuildingGlb();
   if (options?.glbUrl) {
     void loadOptionalRoofMechGlb(options.glbUrl);
   } else {
@@ -2580,10 +2731,10 @@ export function buildTakeshibaVrArenaFacility(
     const baseZ = bucket === 0 ? mountLocal.z : bucket === 1 ? logoProjZ : kacchoProjZ;
     particleSeeds.push({
       baseX,
-      baseY: 13.9,
+      baseY: mountLocal.y + 0.08,
       baseZ,
-      orbitRadius: 2.2 + (i % 4) * 0.95,
-      riseHeight: bucket === 0 ? 11.5 : 8.6,
+      orbitRadius: 2.0 + (i % 4) * 0.85,
+      riseHeight: bucket === 0 ? 11.5 : 8.4,
       speed: 0.15 + (i % 5) * 0.04,
       phase: ratio * Math.PI * 2,
       scale: 0.8 + (i % 3) * 0.32,
@@ -2824,7 +2975,6 @@ export function buildTakeshibaVrArenaFacility(
     pearlPanelMat.emissiveIntensity = 0.34 - nightFactor * 0.08;
     counterTopMat.emissiveIntensity = 0.34 - nightFactor * 0.06;
     darkTitaniumMat.emissiveIntensity = 0.22 - nightFactor * 0.04;
-    signBackPanelMat.emissiveIntensity = 0.44 + nightFactor * 0.26;
     cleanFloorMat.emissiveIntensity = 0.28 + nightFactor * 0.14;
     labWallMat.emissiveIntensity = 0.42 + nightFactor * 0.42;
     atriumWarmPanelMat.emissiveIntensity = 0.72 + nightFactor * 0.62;
@@ -2833,14 +2983,14 @@ export function buildTakeshibaVrArenaFacility(
     cyanNeonMat.emissiveIntensity = 1.08 + nightFactor * 0.85;
     iceBlueNeonMat.emissiveIntensity = 0.96 + nightFactor * 0.78;
     warmCoveMat.emissiveIntensity = 1.05 + nightFactor * 0.75;
-    logoSignMat.emissiveIntensity = 0.86 + nightFactor * 0.48;
+    logoSignMat.emissiveIntensity = 0.92 + nightFactor * 0.56;
     bigVisionMat.emissiveIntensity = 0.78 + nightFactor * 0.42;
     holoMonitorMat.emissiveIntensity = 0.92 + nightFactor * 0.45;
     holoRingCyanMat.emissiveIntensity = 1.05 + nightFactor * 0.68;
     holoRingBlueMat.emissiveIntensity = 0.96 + nightFactor * 0.62;
     coreCrystalMat.emissiveIntensity = 1.2 + nightFactor * 0.75;
-    holoBeamMat.opacity = 0.14 + nightFactor * 0.08;
-    rooftopHoloLogoMat.opacity = 0.92 + nightFactor * 0.06;
+    holoBeamMat.opacity = 0.13 + nightFactor * 0.08;
+    rooftopHoloLogoMat.opacity = 0.96 + nightFactor * 0.03;
     kacchoHoloShellMat.emissiveIntensity = 0.62 + nightFactor * 0.48;
     kacchoHoloAccentMat.emissiveIntensity = 0.56 + nightFactor * 0.46;
     kacchoHoloFaceMat.opacity = 0.96;
@@ -2848,6 +2998,7 @@ export function buildTakeshibaVrArenaFacility(
     holoFighterMat.opacity = 0.88 + nightFactor * 0.08;
     particleMat.opacity = 0.42 + nightFactor * 0.36;
     treeCanopyMat.emissiveIntensity = 0.15 + nightFactor * 0.48;
+    applyArenaBuildingLighting(nightFactor);
     applyHeroMechLighting(nightFactor);
     conciergeAndroid.setNightFactor(nightFactor);
   };
@@ -2919,7 +3070,7 @@ export function buildTakeshibaVrArenaFacility(
       midLogoRing.rotation.x = -0.42 + Math.cos(elapsedSec * 0.9) * 0.1;
       innerOrbitRing.rotation.z += safeDt * 0.82;
 
-      // 屋上中央「ZERO FRONTIER」空間ホログラムロゴの穏やかな浮遊＆呼吸
+      // 屋上中央「ZERO / FRONTIER」透過空間ホログラムロゴの穏やかな浮遊＆呼吸
       roofHoloLogoGroup.position.y =
         roofHoloLogoBaseY + Math.sin(elapsedSec * 1.15) * 0.32;
       roofHoloLogoGroup.rotation.y =
@@ -2956,11 +3107,13 @@ export function buildTakeshibaVrArenaFacility(
         }
       }
 
-      // 展示パビリオン VR ダイブポッド 4 基の回転リング
-      for (let i = 0; i < podOuterRings.length; i += 1) {
-        const dir = i % 2 === 0 ? 1 : -1;
-        podOuterRings[i].rotation.y += safeDt * 0.85 * dir;
-        podInnerRings[i].rotation.y -= safeDt * 1.25 * dir;
+      // フォールバック表示時のみ旧展示パビリオン VR ダイブポッド 4 基の回転リングを更新
+      if (proceduralExteriorGroup.visible) {
+        for (let i = 0; i < podOuterRings.length; i += 1) {
+          const dir = i % 2 === 0 ? 1 : -1;
+          podOuterRings[i].rotation.y += safeDt * 0.85 * dir;
+          podInnerRings[i].rotation.y -= safeDt * 1.25 * dir;
+        }
       }
 
       // 呼吸するネオンパルス
@@ -2978,11 +3131,14 @@ export function buildTakeshibaVrArenaFacility(
       if (isDisposed) return;
       isDisposed = true;
       glbLoadToken += 1;
+      buildingLoadToken += 1;
 
       conciergeAndroid.dispose();
       collisionWorld.removeWalkableSurface(deckWalkableId);
       registry.dispose();
 
+      clearLoadedArenaBuilding();
+      disposeVrAssetModelEntry('arena_building');
       clearLoadedRoofMech();
 
       group.parent?.remove(group);

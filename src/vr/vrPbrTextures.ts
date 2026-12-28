@@ -579,146 +579,141 @@ function createLabWallSet(anisotropy: number): {
 }
 
 // ===========================================================================
-// d-1) 高精細サイバーロゴ看板「ZERO FRONTIER ARENA」 (1024x512)
+// d-1) 正面大アーチ内 透過発光文字ロゴ「ZERO FRONTIER / ARENA」 (1024x384)
+// - 背景完全透明（rgba(0,0,0,0)）・四角い看板プレート撤去。
+// - 文字輪郭だけの濃いネイビーソフト影＋外縁ストロークで昼の逆光でも視認性を確保し、
+//   高輝度ホワイト〜シアンのシャープな2段発光文字を空間へ直接浮かべる。
 // ===========================================================================
 function createArenaLogoSignSet(anisotropy: number): {
   map: THREE.CanvasTexture;
   emissiveMap: THREE.CanvasTexture;
 } {
   const w = 1024;
-  const h = 512;
+  const h = 384;
   const col = createCanvas2D(w, h);
   const em = createCanvas2D(w, h);
 
-  const drawSign = (ctx: CanvasRenderingContext2D, isEmissive: boolean): void => {
+  const drawSpacedText = (
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    centerX: number,
+    y: number,
+    letterSpacing: number,
+    mode: 'stroke' | 'fill',
+  ): void => {
+    const chars = Array.from(text);
+    const widths: number[] = [];
+    let totalW = 0;
+    for (let i = 0; i < chars.length; i += 1) {
+      const cw = ctx.measureText(chars[i]).width;
+      widths.push(cw);
+      totalW += cw;
+      if (i < chars.length - 1) totalW += letterSpacing;
+    }
+    let cursorX = centerX - totalW * 0.5;
+    ctx.textAlign = 'left';
+    for (let i = 0; i < chars.length; i += 1) {
+      if (mode === 'stroke') ctx.strokeText(chars[i], cursorX, y);
+      else ctx.fillText(chars[i], cursorX, y);
+      cursorX += widths[i] + letterSpacing;
+    }
+  };
+
+  const drawLogo = (ctx: CanvasRenderingContext2D, isEmissive: boolean): void => {
     if (isEmissive) {
+      // emissiveMap は黒背景（非文字領域の加算発光を完全ゼロ化）
       ctx.fillStyle = '#000000';
       ctx.fillRect(0, 0, w, h);
     } else {
-      const bg = ctx.createLinearGradient(0, 0, w, h);
-      bg.addColorStop(0, '#040e21');
-      bg.addColorStop(0.5, '#092246');
-      bg.addColorStop(1, '#041024');
-      ctx.fillStyle = bg;
-      ctx.fillRect(0, 0, w, h);
-
-      // 背景の微細サイバーハニカム格子
-      ctx.strokeStyle = 'rgba(56, 232, 255, 0.08)';
-      ctx.lineWidth = 1.5;
-      for (let gy = 24; gy < h; gy += 48) {
-        for (let gx = 24; gx < w; gx += 56) {
-          drawHexagon(ctx, gx + ((gy / 48) % 2) * 28, gy, 22);
-          ctx.stroke();
-        }
-      }
+      // カラーマップは完全透明背景（四角い背景板・枠線を一切描かない）
+      ctx.clearRect(0, 0, w, h);
     }
 
-    // 放射シアン光輪オーラ
-    const aura = ctx.createRadialGradient(220, 256, 18, 220, 256, 220);
-    aura.addColorStop(0, isEmissive ? 'rgba(0, 228, 255, 0.42)' : 'rgba(56, 238, 255, 0.38)');
-    aura.addColorStop(0.55, isEmissive ? 'rgba(37, 99, 235, 0.16)' : 'rgba(37, 99, 235, 0.18)');
-    aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = aura;
-    ctx.fillRect(0, 0, w, h);
+    const cx = w * 0.5;
+    const titleY = 148;
+    const subY = 278;
 
-    // 外周ネオンフレーム＆コーナーブラケット
-    ctx.strokeStyle = isEmissive ? '#00d8ff' : '#38e8ff';
-    ctx.lineWidth = 6;
-    drawRoundedRectPath(ctx, 18, 18, w - 36, h - 36, 26);
-    ctx.stroke();
-
-    ctx.strokeStyle = isEmissive ? '#2563eb' : 'rgba(96, 165, 250, 0.65)';
-    ctx.lineWidth = 2.5;
-    drawRoundedRectPath(ctx, 32, 32, w - 64, h - 64, 18);
-    ctx.stroke();
-
-    // 左側サイバーエンブレム（多層六角形＋軌道リング＋コアダイヤ）
-    const ex = 192;
-    const ey = 256;
-    ctx.save();
-    ctx.strokeStyle = '#38efff';
-    ctx.lineWidth = 7;
-    drawHexagon(ctx, ex, ey, 118);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#60a5fa';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.ellipse(ex, ey, 134, 48, -0.35, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#a5f8ff';
-    ctx.lineWidth = 3.5;
-    ctx.beginPath();
-    ctx.ellipse(ex, ey, 134, 48, 0.35, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // 中央発光コア
-    ctx.fillStyle = '#e0fcff';
-    ctx.beginPath();
-    ctx.moveTo(ex, ey - 54);
-    ctx.lineTo(ex + 42, ey);
-    ctx.lineTo(ex, ey + 54);
-    ctx.lineTo(ex - 42, ey);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = '#00d8ff';
-    ctx.beginPath();
-    ctx.arc(ex, ey, 16, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    // メインタイトル「ZERO FRONTIER」
-    ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
 
-    const titleGrad = ctx.createLinearGradient(350, 120, 960, 250);
-    titleGrad.addColorStop(0, '#ffffff');
-    titleGrad.addColorStop(0.55, '#a8f6ff');
-    titleGrad.addColorStop(1, '#38e2ff');
+    // --- 1段目: メイン発光タイトル「ZERO FRONTIER」 ---
+    ctx.font = '900 100px "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+    if (!isEmissive) {
+      // 文字輪郭のみの濃いネイビーソフト影＋薄い外縁ストローク（昼間の白飛び防止）
+      ctx.save();
+      ctx.shadowColor = 'rgba(4, 14, 34, 0.94)';
+      ctx.shadowBlur = 20;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 6;
+      ctx.strokeStyle = 'rgba(5, 18, 44, 0.94)';
+      ctx.lineWidth = 11;
+      drawSpacedText(ctx, 'ZERO FRONTIER', cx, titleY, 4, 'stroke');
+      ctx.restore();
+    }
 
+    // シアン発光アウターグロウ（文字輪郭沿いのみ）
     ctx.save();
-    ctx.shadowColor = '#00d8ff';
-    ctx.shadowBlur = isEmissive ? 22 : 16;
+    ctx.shadowColor = isEmissive ? '#00e5ff' : 'rgba(0, 224, 255, 0.9)';
+    ctx.shadowBlur = isEmissive ? 24 : 18;
+    ctx.strokeStyle = isEmissive ? '#38f0ff' : 'rgba(90, 242, 255, 0.78)';
+    ctx.lineWidth = isEmissive ? 3.5 : 2.5;
+    drawSpacedText(ctx, 'ZERO FRONTIER', cx, titleY, 4, 'stroke');
+
+    // 高輝度ホワイト〜シアンのシャープなメイン塗り
+    const titleGrad = ctx.createLinearGradient(0, titleY - 56, 0, titleY + 56);
+    titleGrad.addColorStop(0, '#ffffff');
+    titleGrad.addColorStop(0.58, '#e8fcff');
+    titleGrad.addColorStop(1, '#7cf2ff');
     ctx.fillStyle = titleGrad;
-    ctx.font = '900 78px "Segoe UI", "Helvetica Neue", Arial, sans-serif';
-    ctx.fillText('ZERO FRONTIER', 352, 186);
+    ctx.shadowColor = '#00d8ff';
+    ctx.shadowBlur = isEmissive ? 18 : 12;
+    drawSpacedText(ctx, 'ZERO FRONTIER', cx, titleY, 4, 'fill');
     ctx.restore();
 
-    // サブバー「ARENA」バッジ＋英語副題
-    drawRoundedRectPath(ctx, 354, 248, 198, 56, 12);
-    ctx.fillStyle = isEmissive ? '#00c4f0' : '#0ea5e9';
-    ctx.fill();
+    // --- 2段目: 小さめタイポグラフィ「ARENA」＋両脇フェード光ライン ---
+    const drawFadeAccentLine = (x0: number, x1: number, y: number): void => {
+      const grad = ctx.createLinearGradient(x0, y, x1, y);
+      grad.addColorStop(0, 'rgba(0, 228, 255, 0)');
+      grad.addColorStop(0.5, isEmissive ? 'rgba(64, 244, 255, 0.92)' : 'rgba(130, 248, 255, 0.88)');
+      grad.addColorStop(1, 'rgba(0, 228, 255, 0)');
+      ctx.save();
+      ctx.fillStyle = grad;
+      ctx.shadowColor = '#00e5ff';
+      ctx.shadowBlur = isEmissive ? 12 : 8;
+      ctx.fillRect(Math.min(x0, x1), y - 2, Math.abs(x1 - x0), 4);
+      ctx.restore();
+    };
+    drawFadeAccentLine(136, 336, subY);
+    drawFadeAccentLine(w - 336, w - 136, subY);
 
-    ctx.fillStyle = '#041226';
-    ctx.font = '900 34px "Segoe UI", Arial, sans-serif';
-    ctx.fillText('ARENA', 392, 278);
+    ctx.font = '800 50px "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+    if (!isEmissive) {
+      ctx.save();
+      ctx.shadowColor = 'rgba(4, 14, 34, 0.92)';
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 4;
+      ctx.strokeStyle = 'rgba(5, 18, 44, 0.94)';
+      ctx.lineWidth = 8;
+      drawSpacedText(ctx, 'ARENA', cx, subY, 18, 'stroke');
+      ctx.restore();
+    }
 
-    ctx.fillStyle = '#bae6fd';
-    ctx.font = '700 24px "Segoe UI", Arial, sans-serif';
-    ctx.fillText('TAKESHIBA BAYSIDE VR DOME', 572, 278);
-
-    // 水平発光セパレータ
-    const lineGrad = ctx.createLinearGradient(354, 0, 964, 0);
-    lineGrad.addColorStop(0, '#38efff');
-    lineGrad.addColorStop(0.75, '#3b82f6');
-    lineGrad.addColorStop(1, 'rgba(59, 130, 246, 0)');
-    ctx.fillStyle = lineGrad;
-    ctx.fillRect(354, 326, 610, 4);
-
-    // 日本語サブコピー
-    ctx.fillStyle = '#f0f9ff';
-    ctx.font = '700 30px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
-    ctx.fillText('次世代フルダイブVR体験アリーナ・入場無料', 354, 376);
-
-    ctx.fillStyle = '#67e8f9';
-    ctx.font = '700 20px monospace';
-    ctx.fillText('FULL-DIVE SIMULATOR // OPEN NOW // FAMILY & ACTION', 354, 424);
+    ctx.save();
+    ctx.shadowColor = '#00e5ff';
+    ctx.shadowBlur = isEmissive ? 20 : 14;
+    const subGrad = ctx.createLinearGradient(0, subY - 28, 0, subY + 28);
+    subGrad.addColorStop(0, '#f4feff');
+    subGrad.addColorStop(0.55, '#a8f8ff');
+    subGrad.addColorStop(1, '#36ecff');
+    ctx.fillStyle = subGrad;
+    drawSpacedText(ctx, 'ARENA', cx, subY, 18, 'fill');
+    ctx.restore();
   };
 
-  if (col.ctx) drawSign(col.ctx, false);
-  if (em.ctx) drawSign(em.ctx, true);
+  if (col.ctx) drawLogo(col.ctx, false);
+  if (em.ctx) drawLogo(em.ctx, true);
 
   return {
     map: finalizeTexture(col.canvas, true, false, anisotropy),
@@ -1275,117 +1270,115 @@ function createSoftGlowMap(anisotropy: number): THREE.CanvasTexture {
 }
 
 // ===========================================================================
-// f) 屋上空間ホログラムロゴ「ZERO FRONTIER」 (1024x384・昼空 NormalBlending 鮮明視認設計)
+// f) 屋上空間ホログラムロゴ「ZERO / FRONTIER」 (1024x512・完全背景透過・昼空高コントラスト)
+// - 紺プレート・長方形枠を完全撤去し、文字輪郭の濃いディープブルー縁取り＋シアン発光グロー＋
+//   鮮明な2段組ホロ文字（ZERO / FRONTIER）のみを空中へ浮かべる。
 // ===========================================================================
 function createRooftopHoloLogoMap(anisotropy: number): THREE.CanvasTexture {
   const w = 1024;
-  const h = 384;
+  const h = 512;
   const { canvas, ctx } = createCanvas2D(w, h);
   if (ctx) {
+    // 背景完全透明（プレート・枠線ゼロ）
     ctx.clearRect(0, 0, w, h);
 
-    // 昼の青空背景でも白飛びせず文字がクッキリ読める濃紺〜ダークシアン半透明ホロフレーム
-    drawRoundedRectPath(ctx, 18, 22, w - 36, h - 44, 28);
-    const panelBg = ctx.createLinearGradient(0, 22, 0, h - 22);
-    panelBg.addColorStop(0, 'rgba(4, 22, 52, 0.86)');
-    panelBg.addColorStop(0.5, 'rgba(7, 40, 82, 0.82)');
-    panelBg.addColorStop(1, 'rgba(4, 20, 48, 0.88)');
-    ctx.fillStyle = panelBg;
-    ctx.fill();
+    const cx = w * 0.5;
+    const line1Y = 176;
+    const line2Y = 344;
 
-    // 中心のシアンホログラムバックライト（控えめにして文字コントラストを保護）
-    const aura = ctx.createRadialGradient(w * 0.5, h * 0.46, 30, w * 0.5, h * 0.46, w * 0.46);
-    aura.addColorStop(0, 'rgba(0, 220, 255, 0.24)');
-    aura.addColorStop(0.6, 'rgba(14, 130, 235, 0.10)');
-    aura.addColorStop(1, 'rgba(0, 20, 60, 0.0)');
-    ctx.fillStyle = aura;
-    ctx.fill();
-
-    // 外枠ネオンボーダー（鮮やかエレクトリックシアン＋内側ブルーライン）
-    ctx.strokeStyle = '#00e5ff';
-    ctx.lineWidth = 6;
-    drawRoundedRectPath(ctx, 18, 22, w - 36, h - 44, 28);
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
-    ctx.lineWidth = 2.5;
-    drawRoundedRectPath(ctx, 32, 34, w - 64, h - 68, 20);
-    ctx.stroke();
-
-    // 四隅サイバーコーナーブラケット
-    const drawCorner = (cx: number, cy: number, dx: number, dy: number): void => {
-      ctx.strokeStyle = '#b8fbff';
-      ctx.lineWidth = 7;
-      ctx.beginPath();
-      ctx.moveTo(cx + dx * 52, cy);
-      ctx.lineTo(cx, cy);
-      ctx.lineTo(cx, cy + dy * 44);
-      ctx.stroke();
-    };
-    drawCorner(22, 26, 1, 1);
-    drawCorner(w - 22, 26, -1, 1);
-    drawCorner(22, h - 26, 1, -1);
-    drawCorner(w - 22, h - 26, -1, -1);
-
-    // 左右六角形エンブレム装飾
-    for (const sx of [96, w - 96]) {
-      ctx.fillStyle = 'rgba(0, 212, 255, 0.16)';
-      drawHexagon(ctx, sx, h * 0.5, 42);
-      ctx.fill();
-      ctx.strokeStyle = '#28f0ff';
-      ctx.lineWidth = 4;
-      drawHexagon(ctx, sx, h * 0.5, 42);
-      ctx.stroke();
-      ctx.strokeStyle = '#d8fdff';
-      ctx.lineWidth = 2.5;
-      drawHexagon(ctx, sx, h * 0.5, 24);
-      ctx.stroke();
-    }
-
-    // ホログラム走査線（文字の下層に薄く配置して視認性維持）
-    ctx.fillStyle = 'rgba(56, 238, 255, 0.08)';
-    for (let y = 40; y < h - 40; y += 8) {
-      ctx.fillRect(36, y, w - 72, 2);
-    }
-
-    // メイン空間ホログラムタイトル「ZERO FRONTIER」（濃紺縁取り＋強ドロップシャドウ＋鮮やか白〜シアン文字）
-    ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '900 88px "Segoe UI", "Helvetica Neue", Arial, sans-serif';
-
-    // 濃紺アウトライン＋ドロップシャドウ
-    ctx.shadowColor = 'rgba(2, 10, 28, 0.95)';
-    ctx.shadowBlur = 14;
-    ctx.shadowOffsetY = 5;
     ctx.lineJoin = 'round';
-    ctx.lineWidth = 12;
-    ctx.strokeStyle = '#03122a';
-    ctx.strokeText('ZERO FRONTIER', w * 0.5, 162);
+    ctx.lineCap = 'round';
 
-    // 鮮やかな白〜シアン塗り＋シアン発光グロウ
-    ctx.shadowColor = '#00d8ff';
-    ctx.shadowBlur = 16;
-    ctx.shadowOffsetY = 0;
-    const textGrad = ctx.createLinearGradient(0, 104, 0, 224);
-    textGrad.addColorStop(0, '#ffffff');
-    textGrad.addColorStop(0.5, '#d8fbff');
-    textGrad.addColorStop(1, '#38efff');
-    ctx.fillStyle = textGrad;
-    ctx.fillText('ZERO FRONTIER', w * 0.5, 162);
+    const drawHoloLine = (
+      text: string,
+      y: number,
+      fontSpec: string,
+      outlineW: number,
+      topColor: string,
+      midColor: string,
+      botColor: string,
+      halfGradH: number,
+    ): void => {
+      ctx.font = fontSpec;
 
-    // サブタイトル帯（濃いネイビーピル＋高コントラスト文字）
-    drawRoundedRectPath(ctx, 180, 240, w - 360, 56, 14);
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = 'rgba(2, 18, 42, 0.85)';
-    ctx.fill();
-    ctx.strokeStyle = '#00e5ff';
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
+      // 1) 昼の青空でも白飛びしない濃いディープブルー輪郭＋ソフト影（文字輪郭のみ）
+      ctx.save();
+      ctx.shadowColor = 'rgba(2, 12, 36, 0.96)';
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 6;
+      ctx.strokeStyle = '#041a42';
+      ctx.lineWidth = outlineW;
+      ctx.strokeText(text, cx, y);
+      ctx.restore();
 
-    ctx.fillStyle = '#a8f8ff';
-    ctx.font = '800 28px "Segoe UI", Arial, sans-serif';
-    ctx.fillText('TAKESHIBA FULL-DIVE VR ARENA', w * 0.5, 269);
+      // 2) エレクトリックシアン発光ホログラムグロウ（文字輪郭沿いのみ）
+      ctx.save();
+      ctx.shadowColor = '#00e5ff';
+      ctx.shadowBlur = 26;
+      ctx.strokeStyle = '#40f4ff';
+      ctx.lineWidth = 4;
+      ctx.strokeText(text, cx, y);
+
+      // 3) 高輝度ホワイト〜シアングラデーション本体塗り
+      const grad = ctx.createLinearGradient(0, y - halfGradH, 0, y + halfGradH);
+      grad.addColorStop(0, topColor);
+      grad.addColorStop(0.5, midColor);
+      grad.addColorStop(1, botColor);
+      ctx.fillStyle = grad;
+      ctx.shadowColor = '#00d8ff';
+      ctx.shadowBlur = 16;
+      ctx.fillText(text, cx, y);
+      ctx.restore();
+    };
+
+    // 1段目: 大見出し「ZERO」
+    drawHoloLine(
+      'ZERO',
+      line1Y,
+      '900 176px "Segoe UI", "Helvetica Neue", Arial, sans-serif',
+      20,
+      '#ffffff',
+      '#d8fcff',
+      '#34eeff',
+      84,
+    );
+
+    // 2段目: 「FRONTIER」
+    drawHoloLine(
+      'FRONTIER',
+      line2Y,
+      '900 128px "Segoe UI", "Helvetica Neue", Arial, sans-serif',
+      16,
+      '#f5feff',
+      '#aef8ff',
+      '#1ae4ff',
+      64,
+    );
+
+    // 文字内部にだけ繊細なホログラム走査線を重ねる（背景の完全透明 alpha=0 は一切汚さない）
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.fillStyle = 'rgba(180, 252, 255, 0.14)';
+    for (let y = 32; y < h - 32; y += 10) {
+      ctx.fillRect(0, y, w, 2.5);
+    }
+    ctx.restore();
+
+    // 文字下部に両端フェード消滅する極細ホログラム光線（枠・プレートではない純粋な光スジ）
+    ctx.save();
+    const beamGrad = ctx.createLinearGradient(140, 0, w - 140, 0);
+    beamGrad.addColorStop(0, 'rgba(0, 228, 255, 0)');
+    beamGrad.addColorStop(0.25, 'rgba(56, 240, 255, 0.72)');
+    beamGrad.addColorStop(0.5, 'rgba(220, 254, 255, 0.96)');
+    beamGrad.addColorStop(0.75, 'rgba(56, 240, 255, 0.72)');
+    beamGrad.addColorStop(1, 'rgba(0, 228, 255, 0)');
+    ctx.fillStyle = beamGrad;
+    ctx.shadowColor = '#00e5ff';
+    ctx.shadowBlur = 14;
+    ctx.fillRect(140, 434, w - 280, 5);
     ctx.restore();
   }
   return finalizeTexture(canvas, true, false, anisotropy);
