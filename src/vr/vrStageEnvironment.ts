@@ -39,6 +39,7 @@ export interface VrStageEnvironmentHandle {
   readonly root: THREE.Group;
   readonly collisionWorld: CollisionWorld;
   readonly envMap: THREE.Texture | null;
+  readonly ensureEnvironmentReady: (forceRebuild?: boolean) => THREE.Texture | null;
   readonly setActive: (active: boolean) => void;
   readonly resetStageRun: () => void;
   readonly setThemeOverride?: (override: VrStageThemeOverride | null) => void;
@@ -231,6 +232,24 @@ function acquireVrLabEnvTarget(
   }
   pmremCacheByRenderer.set(renderer, { target, refCount: 1 });
   return target;
+}
+
+function rebuildVrLabEnvTarget(
+  renderer: THREE.WebGLRenderer,
+): THREE.WebGLRenderTarget | null {
+  const nextTarget = buildVrLabPmremTarget(renderer);
+  if (!nextTarget) {
+    return pmremCacheByRenderer.get(renderer)?.target ?? null;
+  }
+  const existing = pmremCacheByRenderer.get(renderer);
+  if (existing) {
+    const prevTarget = existing.target;
+    existing.target = nextTarget;
+    prevTarget.dispose();
+    return nextTarget;
+  }
+  pmremCacheByRenderer.set(renderer, { target: nextTarget, refCount: 1 });
+  return nextTarget;
 }
 
 function releaseVrLabEnvTarget(renderer: THREE.WebGLRenderer): void {
@@ -665,8 +684,8 @@ export function createVrStageEnvironment(
   maxAnisotropy: number,
 ): VrStageEnvironmentHandle {
   const textures = getOrCreateVrPbrTextures(maxAnisotropy);
-  const envTarget = acquireVrLabEnvTarget(renderer);
-  const envMap: THREE.Texture | null = envTarget ? envTarget.texture : null;
+  let envTarget = acquireVrLabEnvTarget(renderer);
+  let envMap: THREE.Texture | null = envTarget ? envTarget.texture : null;
 
   const root = new THREE.Group();
   root.name = VR_STAGE_CONFIG.rootName;
@@ -725,28 +744,39 @@ export function createVrStageEnvironment(
   );
 
   // =========================================================================
-  // 2. VR 専用ライティング（root 配下・すべて castShadow = false）
+  // 2. VR 専用ライティング（root 配下・すべて castShadow = false・入室0フレーム目から明るい白×シアンラボ）
   // =========================================================================
+  const VR_BASE_HEMI_INTENSITY = 1.48;
+  const VR_BASE_KEY_DIR_INTENSITY = 1.65;
+  const VR_BASE_FILL_DIR_INTENSITY = 0.94;
   const vrLights: THREE.Light[] = [];
 
-  const hemiLight = new THREE.HemisphereLight(0xf3f9ff, 0x8bb6d4, 0.92);
+  const hemiLight = new THREE.HemisphereLight(
+    0xf8fcff,
+    0xb2d0e6,
+    VR_BASE_HEMI_INTENSITY,
+  );
   hemiLight.position.set(0, VR_STAGE_CONFIG.ceilingHeightM, 0);
   hemiLight.visible = false;
   root.add(hemiLight);
   vrLights.push(hemiLight);
 
-  const keyDirLight = new THREE.DirectionalLight(0xfcffff, 1.04);
-  keyDirLight.position.set(9.5, VR_STAGE_CONFIG.ceilingHeightM, 11.5);
+  const keyDirLight = new THREE.DirectionalLight(0xffffff, VR_BASE_KEY_DIR_INTENSITY);
+  keyDirLight.position.set(10.5, VR_STAGE_CONFIG.ceilingHeightM, 13.5);
+  keyDirLight.target.position.set(0, 1.0, 0);
   keyDirLight.castShadow = false;
   keyDirLight.visible = false;
   root.add(keyDirLight);
+  root.add(keyDirLight.target);
   vrLights.push(keyDirLight);
 
-  const cyanFillLight = new THREE.DirectionalLight(0x74e8ff, 0.42);
-  cyanFillLight.position.set(-11.5, 7.6, -9.5);
+  const cyanFillLight = new THREE.DirectionalLight(0xc4f2ff, VR_BASE_FILL_DIR_INTENSITY);
+  cyanFillLight.position.set(-12.5, 9.2, -11.5);
+  cyanFillLight.target.position.set(0, 1.0, 0);
   cyanFillLight.castShadow = false;
   cyanFillLight.visible = false;
   root.add(cyanFillLight);
+  root.add(cyanFillLight.target);
   vrLights.push(cyanFillLight);
 
   const terminalPointLight = new THREE.PointLight(0x28e6ff, 1.4, 20, 1.55);
@@ -761,78 +791,77 @@ export function createVrStageEnvironment(
   vrLights.push(terminalPointLight);
 
   // =========================================================================
-  // 3. 共有 PBR マテリアル群（全 StandardMaterial に vrPbrTextures 付与・ベタ塗りゼロ）
+  // 3. 共有 PBR マテリアル群（全 StandardMaterial に vrPbrTextures 付与・低 metalness＋クールホワイト補助発光で初期暗転ゼロ）
   // =========================================================================
   const floorMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: 0xf7fbff,
       map: textures.cleanFloorMap,
       roughnessMap: textures.cleanFloorRoughnessMap,
       bumpMap: textures.cleanFloorBumpMap,
-      emissiveMap: textures.cleanFloorEmissiveMap,
-      emissive: new THREE.Color(0x3ad8ff),
-      emissiveIntensity: 0.28,
-      roughness: 0.34,
-      metalness: 0.14,
-      bumpScale: 0.014,
+      emissive: new THREE.Color(0x2d435a),
+      emissiveIntensity: 0.32,
+      roughness: 0.36,
+      metalness: 0.08,
+      bumpScale: 0.01,
       envMapIntensity: 1.05,
     }),
   );
 
   const labWallMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: 0xf6fbff,
       map: textures.labWallMap,
       roughnessMap: textures.labWallRoughnessMap,
       bumpMap: textures.labWallBumpMap,
-      emissiveMap: textures.labWallEmissiveMap,
-      emissive: new THREE.Color(0x2cd6ff),
-      emissiveIntensity: 0.34,
+      emissive: new THREE.Color(0x293f56),
+      emissiveIntensity: 0.3,
       roughness: 0.42,
-      metalness: 0.18,
-      bumpScale: 0.018,
-      envMapIntensity: 0.92,
+      metalness: 0.1,
+      bumpScale: 0.014,
+      envMapIntensity: 0.98,
     }),
   );
 
   const pearlPanelMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xf7fbff,
+      color: 0xf8fcff,
       map: textures.pearlPanelMap,
       roughnessMap: textures.pearlPanelRoughnessMap,
       bumpMap: textures.pearlPanelBumpMap,
-      emissiveMap: textures.pearlPanelEmissiveMap,
-      emissive: new THREE.Color(0x34d8ff),
-      emissiveIntensity: 0.18,
-      roughness: 0.30,
-      metalness: 0.22,
-      bumpScale: 0.012,
-      envMapIntensity: 1.0,
+      emissive: new THREE.Color(0x2a4058),
+      emissiveIntensity: 0.32,
+      roughness: 0.34,
+      metalness: 0.12,
+      bumpScale: 0.01,
+      envMapIntensity: 1.05,
     }),
   );
 
   const darkTrimMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x3b4f66,
+      color: 0x526b86,
       map: textures.pearlPanelMap,
       roughnessMap: textures.pearlPanelRoughnessMap,
       bumpMap: textures.pearlPanelBumpMap,
-      emissive: new THREE.Color(0x0c2438),
-      emissiveIntensity: 0.16,
-      roughness: 0.36,
-      metalness: 0.56,
-      bumpScale: 0.012,
-      envMapIntensity: 1.12,
+      emissive: new THREE.Color(0x182b40),
+      emissiveIntensity: 0.26,
+      roughness: 0.42,
+      metalness: 0.22,
+      bumpScale: 0.01,
+      envMapIntensity: 1.02,
     }),
   );
 
   const floorWhiteRingMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xf4f9ff,
+      color: 0xf6fbff,
       map: textures.pearlPanelMap,
       roughnessMap: textures.pearlPanelRoughnessMap,
-      roughness: 0.24,
-      metalness: 0.18,
+      emissive: new THREE.Color(0x2c445c),
+      emissiveIntensity: 0.32,
+      roughness: 0.32,
+      metalness: 0.1,
       envMapIntensity: 1.05,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -842,12 +871,14 @@ export function createVrStageEnvironment(
 
   const floorHatchMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: 0xf4f9ff,
       map: textures.floorHatchMap,
       bumpMap: textures.floorHatchBumpMap,
-      bumpScale: 0.016,
-      roughness: 0.34,
-      metalness: 0.36,
+      emissive: new THREE.Color(0x243950),
+      emissiveIntensity: 0.28,
+      bumpScale: 0.014,
+      roughness: 0.38,
+      metalness: 0.18,
       envMapIntensity: 1.0,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -857,14 +888,14 @@ export function createVrStageEnvironment(
 
   const dispatchGateMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: 0xe6f0fa,
       map: textures.dispatchGateMap,
       emissiveMap: textures.dispatchGateEmissiveMap,
       emissive: new THREE.Color(0x38ecff),
       emissiveIntensity: 0.85,
-      roughness: 0.38,
-      metalness: 0.45,
-      envMapIntensity: 0.95,
+      roughness: 0.42,
+      metalness: 0.22,
+      envMapIntensity: 0.96,
     }),
   );
 
@@ -2539,6 +2570,24 @@ export function createVrStageEnvironment(
     pulseRingMat1.opacity = 0;
   };
 
+  const ensureEnvironmentReady = (forceRebuild = false): THREE.Texture | null => {
+    if (isDisposed) return null;
+    if (forceRebuild || !envTarget) {
+      envTarget = forceRebuild
+        ? rebuildVrLabEnvTarget(renderer)
+        : acquireVrLabEnvTarget(renderer);
+      envMap = envTarget ? envTarget.texture : null;
+    }
+    return envMap;
+  };
+
+  const applyVrLightIntensitiesImmediate = (): void => {
+    hemiLight.intensity = VR_BASE_HEMI_INTENSITY * themeLightIntensityScale;
+    keyDirLight.intensity = VR_BASE_KEY_DIR_INTENSITY * themeLightIntensityScale;
+    cyanFillLight.intensity = VR_BASE_FILL_DIR_INTENSITY * themeLightIntensityScale;
+    terminalPointLight.intensity = 1.4 * themeLightIntensityScale;
+  };
+
   const setThemeOverride = (override: VrStageThemeOverride | null): void => {
     if (isDisposed) return;
     if (override === null) {
@@ -2560,10 +2609,8 @@ export function createVrStageEnvironment(
         themeLightIntensityScale = override.lightIntensityScale;
       }
     }
-    hemiLight.intensity = 0.92 * themeLightIntensityScale;
-    keyDirLight.intensity = 1.04 * themeLightIntensityScale;
-    cyanFillLight.color.copy(colorThemeAccent);
-    cyanFillLight.intensity = 0.42 * themeLightIntensityScale;
+    cyanFillLight.color.setHex(0xc4f2ff).lerp(colorThemeAccent, 0.28);
+    applyVrLightIntensitiesImmediate();
     applyStandbyVisualState();
   };
 
@@ -2617,7 +2664,11 @@ export function createVrStageEnvironment(
     for (let i = 0; i < vrLights.length; i += 1) {
       vrLights[i].visible = active;
     }
-    if (!active) {
+    if (active) {
+      // 入室 0 フレーム目から即座に明るい白×シアンラボ照明＆ワールド行列を確定（補間ゼロ）
+      applyVrLightIntensitiesImmediate();
+      root.updateMatrixWorld(true);
+    } else {
       setTutorialVisualState(null);
     }
   };
@@ -2914,7 +2965,10 @@ export function createVrStageEnvironment(
   return {
     root,
     collisionWorld,
-    envMap,
+    get envMap() {
+      return envMap;
+    },
+    ensureEnvironmentReady,
     setActive,
     resetStageRun,
     setThemeOverride,

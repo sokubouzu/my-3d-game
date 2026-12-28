@@ -266,60 +266,66 @@ export function createVrConciergeAndroid(
     return mesh;
   };
 
-  // --- マテリアル群（全マテリアルに PBR テクスチャまたは発光/透過を指定） ---
+  // --- マテリアル群（逆光・庇下でも黒潰れしない明るいパールホワイト×ライトシルバー×鮮やかシアン仕上げ） ---
   const ceramicWhiteMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: 0xf6fbff,
       map: vrTex.pearlPanelMap,
       roughnessMap: vrTex.pearlPanelRoughnessMap,
       bumpMap: vrTex.pearlPanelBumpMap,
-      bumpScale: 0.006,
-      roughness: 0.32,
-      metalness: 0.22,
+      bumpScale: 0.005,
+      emissive: new THREE.Color(0x23384f),
+      emissiveIntensity: 0.36,
+      roughness: 0.34,
+      metalness: 0.1,
       envMapIntensity: 1.05,
     }),
   );
 
   const pearlSilverMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xb6c7d9,
+      color: 0xd9e8f6,
       map: vrTex.pearlPanelMap,
       roughnessMap: vrTex.pearlPanelRoughnessMap,
-      roughness: 0.34,
-      metalness: 0.68,
+      emissive: new THREE.Color(0x1d3147),
+      emissiveIntensity: 0.3,
+      roughness: 0.36,
+      metalness: 0.18,
       envMapIntensity: 1.05,
     }),
   );
 
   const darkJointMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x203246,
+      color: 0x48627f,
       map: vrTex.pearlPanelMap,
       roughnessMap: vrTex.pearlPanelRoughnessMap,
-      roughness: 0.52,
-      metalness: 0.64,
-      envMapIntensity: 0.92,
+      emissive: new THREE.Color(0x16283c),
+      emissiveIntensity: 0.24,
+      roughness: 0.44,
+      metalness: 0.22,
+      envMapIntensity: 0.96,
     }),
   );
 
   const visorObsidianMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x091728,
-      emissive: new THREE.Color(0x062844),
-      emissiveIntensity: 0.34,
-      roughness: 0.1,
-      metalness: 0.45,
-      envMapIntensity: 1.2,
+      color: 0x0b223d,
+      emissive: new THREE.Color(0x0b3962),
+      emissiveIntensity: 0.42,
+      roughness: 0.18,
+      metalness: 0.18,
+      envMapIntensity: 1.12,
     }),
   );
 
   const cyanGlowMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xb8fbff,
+      color: 0x8ef8ff,
       emissive: new THREE.Color(0x00e5ff),
-      emissiveIntensity: 1.3,
-      roughness: 0.16,
-      metalness: 0.12,
+      emissiveIntensity: 1.25,
+      roughness: 0.18,
+      metalness: 0.06,
     }),
   );
 

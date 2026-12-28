@@ -219,27 +219,28 @@ export class VrTacticalSuitController {
     this.textures = createSuitTextures(anisotropy);
 
     this.whiteArmorMat = new THREE.MeshStandardMaterial({
-      color: 0xf4f9ff,
+      color: 0xf7fbff,
       map: vrPbr.pearlPanelMap,
       roughnessMap: vrPbr.pearlPanelRoughnessMap,
       bumpMap: vrPbr.pearlPanelBumpMap,
-      emissiveMap: vrPbr.pearlPanelEmissiveMap,
-      emissive: new THREE.Color(0x1eeeff),
-      emissiveIntensity: 0.24,
-      roughness: 0.3,
-      metalness: 0.24,
-      bumpScale: 0.008,
-      envMapIntensity: 1.05,
+      emissive: new THREE.Color(0x283f58),
+      emissiveIntensity: 0.36,
+      roughness: 0.34,
+      metalness: 0.12,
+      bumpScale: 0.006,
+      envMapIntensity: 1.08,
     });
     this.darkArmorMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: 0xdce6f2,
       map: this.textures.darkArmorMap,
       roughnessMap: this.textures.darkArmorRoughnessMap,
       bumpMap: this.textures.darkArmorBumpMap,
-      roughness: 0.46,
-      metalness: 0.52,
-      bumpScale: 0.01,
-      envMapIntensity: 0.94,
+      emissive: new THREE.Color(0x182738),
+      emissiveIntensity: 0.3,
+      roughness: 0.44,
+      metalness: 0.22,
+      bumpScale: 0.008,
+      envMapIntensity: 0.98,
     });
     this.visorMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -247,9 +248,9 @@ export class VrTacticalSuitController {
       emissiveMap: this.textures.visorEmissiveMap,
       emissive: new THREE.Color(0x38f4ff),
       emissiveIntensity: 1.65,
-      roughness: 0.14,
-      metalness: 0.22,
-      envMapIntensity: 1.25,
+      roughness: 0.16,
+      metalness: 0.14,
+      envMapIntensity: 1.2,
     });
     this.cyanTrimMat = new THREE.MeshStandardMaterial({
       color: 0xc2fcff,
@@ -257,8 +258,8 @@ export class VrTacticalSuitController {
       emissiveMap: this.textures.visorEmissiveMap,
       emissive: new THREE.Color(0x28f2ff),
       emissiveIntensity: 1.55,
-      roughness: 0.16,
-      metalness: 0.14,
+      roughness: 0.18,
+      metalness: 0.1,
       envMapIntensity: 1.15,
     });
     this.thrusterFlameMat = new THREE.MeshBasicMaterial({

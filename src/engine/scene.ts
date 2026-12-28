@@ -930,8 +930,35 @@ export function startGameEngine(
   let takeshibaArea: TakeshibaAreaHandle | null = null;
   let islandArea: IslandAreaHandle | null = null;
   let vrStageEnv: VrStageEnvironmentHandle | null = null;
+  let vrVisualsIsolated = false;
+  let applyVrStageLightingImmediate:
+    | ((options?: { rebuildEnv?: boolean }) => void)
+    | null = null;
   let vrSessionManager: VrSessionManager | null = null;
   let vrCombatManager: VrCombatManager | null = null;
+  const SAFE_GAMEPLAY_CAMERA_MIN_FOV_DEG = 45;
+  const SAFE_GAMEPLAY_CAMERA_MAX_FOV_DEG = 78;
+  const clampGameplayCameraFov = (targetFovDeg: number): number => {
+    if (!Number.isFinite(targetFovDeg)) {
+      return BINOCULAR_DEFAULT_TPS_FOV_DEG;
+    }
+    return Math.max(
+      SAFE_GAMEPLAY_CAMERA_MIN_FOV_DEG,
+      Math.min(SAFE_GAMEPLAY_CAMERA_MAX_FOV_DEG, targetFovDeg),
+    );
+  };
+  const resetGameplayCameraFovAndZoom = (resetDistance = true): void => {
+    if (resetDistance) {
+      tpsCamera.resetZoomAndDistance();
+    }
+    camera.fov = BINOCULAR_DEFAULT_TPS_FOV_DEG;
+    camera.updateProjectionMatrix();
+  };
+  const resetViewportScrollSafe = (): void => {
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo(0, 0);
+    }
+  };
   const vrPlayerPoseScratch = { x: 0, y: 0, z: 0, yaw: 0 };
   const vrKacchoTargetPosScratch = { x: 0, y: 0, z: 0 };
   const vrKacchoLookAtScratch = { x: 0, y: 0, z: 0 };
@@ -2093,6 +2120,11 @@ export function startGameEngine(
   };
 
   syncLightingAndTone = (options?: { rebuildEnv?: boolean }): void => {
+    // FIX-ZF-VISUAL-LIGHT-ZOOM: VR 試験室滞在中の動的 DPR 調整・リサイズ・復帰時に街ライトや夜間露出が誤上書きされないよう完全隔離
+    if (vrVisualsIsolated && applyVrStageLightingImmediate) {
+      applyVrStageLightingImmediate(options);
+      return;
+    }
     if (options?.rebuildEnv) {
       cityEnv.rebuildEnvironment();
     } else {
@@ -4044,13 +4076,33 @@ export function startGameEngine(
   let vrSavedBackground: THREE.Color | THREE.Texture | THREE.CubeTexture | null = null;
   let vrSavedFog: THREE.Fog | THREE.FogExp2 | null = null;
   let vrSavedEnvironment: THREE.Texture | null = null;
+  let vrSavedEnvironmentIntensity = scene.environmentIntensity;
   let vrSavedExposure = renderer.toneMappingExposure;
-  let vrVisualsIsolated = false;
   const vrBgColor = new THREE.Color(VR_STAGE_CONFIG.backgroundColorHex);
   const vrFogInstance = new THREE.FogExp2(
     VR_STAGE_CONFIG.fogColorHex,
     VR_STAGE_CONFIG.fogDensity,
   );
+
+  applyVrStageLightingImmediate = (options?: { rebuildEnv?: boolean }): void => {
+    if (!vrStageEnv) return;
+    // 街ライト・車両スポットを確実に遮断し、VR 試験室専用の明るい照明・環境・露出を補間ゼロで即時確定
+    dirLight.visible = false;
+    hemiLight.visible = false;
+    playerHeadlightSpot.intensity = 0;
+    vrStageEnv.setActive(true);
+    scene.background = vrBgColor;
+    scene.fog = vrFogInstance;
+    const vrEnvTex = vrStageEnv.ensureEnvironmentReady(Boolean(options?.rebuildEnv));
+    if (vrEnvTex) {
+      scene.environment = vrEnvTex;
+    } else {
+      cityEnv.ensureEnvironmentAttached();
+    }
+    scene.environmentIntensity = 1.15;
+    rendererBundle.syncColorManagement(1.16);
+    vrStageEnv.root.updateMatrixWorld(true);
+  };
 
   const persistZeroFrontierSaveImmediate = (): void => {
     if (!vrSessionManager) return;
@@ -4109,22 +4161,16 @@ export function startGameEngine(
       vrSavedBackground = scene.background;
       vrSavedFog = scene.fog;
       vrSavedEnvironment = scene.environment;
+      vrSavedEnvironmentIntensity = scene.environmentIntensity;
       vrSavedExposure = renderer.toneMappingExposure;
       vrVisualsIsolated = true;
     }
 
     vrStageEnv.resetStageRun();
-    vrStageEnv.setActive(true);
-    scene.background = vrBgColor;
-    scene.fog = vrFogInstance;
-    if (vrStageEnv.envMap) {
-      scene.environment = vrStageEnv.envMap;
-    }
-    rendererBundle.syncColorManagement(1.06);
+    applyVrStageLightingImmediate?.();
     soundManager.setVrAudioSuspended(true);
-    tpsCamera.setIndoorConstraint(false);
-    camera.fov = BINOCULAR_DEFAULT_TPS_FOV_DEG;
-    camera.updateProjectionMatrix();
+    resetGameplayCameraFovAndZoom(true);
+    resetViewportScrollSafe();
   };
 
   const restoreCityWorldVisuals = (snapshot: VrCityReturnSnapshot): void => {
@@ -4139,11 +4185,15 @@ export function startGameEngine(
       scene.background = vrSavedBackground;
       scene.fog = vrSavedFog;
       scene.environment = vrSavedEnvironment;
+      scene.environmentIntensity = vrSavedEnvironmentIntensity;
       rendererBundle.syncColorManagement(vrSavedExposure);
       vrVisualsIsolated = false;
     }
 
     soundManager.setVrAudioSuspended(false);
+
+    // VR 退室時に必ず基準 FOV (55°)・基準カメラ距離・ビューポート位置へ強制リセット
+    resetGameplayCameraFovAndZoom(true);
 
     // 受付前安全座標（竹芝エリアからのダイブ時は必ず受付前、それ以外は元座標）へ復元
     // ※財布残高は絶対にスナップショットで上書きしない
@@ -4171,6 +4221,7 @@ export function startGameEngine(
 
     syncLightingAndTone();
     inputManager.clearAllInputs();
+    resetViewportScrollSafe();
     lastFrameTime = performance.now();
   };
 
@@ -4244,6 +4295,8 @@ export function startGameEngine(
       }
     },
     onCombatFinished: (summary) => {
+      resetGameplayCameraFovAndZoom(false);
+      resetViewportScrollSafe();
       vrSessionManager?.notifyCombatFinished(summary);
     },
     syncTutorialVisual: (state) => {
@@ -4271,6 +4324,11 @@ export function startGameEngine(
       },
       teleportPlayerInVr: (x, y, z, yaw) => {
         vrStageEnv?.resetStageRun();
+        if (vrVisualsIsolated) {
+          applyVrStageLightingImmediate?.();
+        }
+        resetGameplayCameraFovAndZoom(true);
+        resetViewportScrollSafe();
         if (playerController) {
           playerController.teleportTo(x, y, z, yaw);
           playerController.setVisible(true);
@@ -4294,6 +4352,9 @@ export function startGameEngine(
       onVrCombatPauseChanged: (paused) => {
         if (paused) {
           clearKuroshioToast(false);
+        } else {
+          resetGameplayCameraFovAndZoom(false);
+          resetViewportScrollSafe();
         }
         vrCombatManager?.setPaused(paused);
       },
@@ -5520,26 +5581,33 @@ export function startGameEngine(
     });
 
   const handleResize = () => {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const w = Math.max(1, window.innerWidth);
+    const h = Math.max(1, window.innerHeight);
     camera.aspect = w / h;
+    if (!islandBinocularsActive) {
+      camera.fov = clampGameplayCameraFov(camera.fov);
+    }
     camera.updateProjectionMatrix();
     trainCabinView.resize(w / h);
     rendererBundle.resize(w, h);
+    resetViewportScrollSafe();
     syncLightingAndTone();
   };
   const handleVisibilityResume = () => {
     if (document.visibilityState === 'visible') {
+      resetViewportScrollSafe();
       syncLightingAndTone();
     }
   };
   const handlePageShow = () => {
+    resetViewportScrollSafe();
     syncLightingAndTone();
   };
   const handleWebGlContextRestored = () => {
     syncLightingAndTone({ rebuildEnv: true });
   };
   window.addEventListener('resize', handleResize);
+  window.addEventListener('orientationchange', handleResize);
   document.addEventListener('visibilitychange', handleVisibilityResume);
   window.addEventListener('pageshow', handlePageShow);
   canvas.addEventListener('webglcontextrestored', handleWebGlContextRestored);
@@ -6963,7 +7031,7 @@ export function startGameEngine(
               if (Math.abs(islandWatercraftCamFov - targetFov) > 0.05) {
                 islandWatercraftCamFov +=
                   (targetFov - islandWatercraftCamFov) * Math.min(1, dt * 6.5);
-                camera.fov = islandWatercraftCamFov;
+                camera.fov = clampGameplayCameraFov(islandWatercraftCamFov);
                 camera.updateProjectionMatrix();
               }
               soundManager.updateWatercraftAudio(false, 0, 0, false, 0);
@@ -7019,7 +7087,7 @@ export function startGameEngine(
               if (Math.abs(islandWatercraftCamFov - targetFov) > 0.05) {
                 islandWatercraftCamFov +=
                   (targetFov - islandWatercraftCamFov) * Math.min(1, dt * 6.5);
-                camera.fov = islandWatercraftCamFov;
+                camera.fov = clampGameplayCameraFov(islandWatercraftCamFov);
                 camera.updateProjectionMatrix();
               }
 
@@ -11692,6 +11760,7 @@ export function startGameEngine(
       clearKuroshioToast(false);
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
       document.removeEventListener('visibilitychange', handleVisibilityResume);
       window.removeEventListener('pageshow', handlePageShow);
       canvas.removeEventListener(
