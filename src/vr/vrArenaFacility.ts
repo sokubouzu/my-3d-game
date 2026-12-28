@@ -619,105 +619,130 @@ export function buildTakeshibaVrArenaFacility(
 
   const pearlPanelMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: 0xf6fbff,
       map: vrTex.pearlPanelMap,
       roughnessMap: vrTex.pearlPanelRoughnessMap,
       bumpMap: vrTex.pearlPanelBumpMap,
-      bumpScale: 0.018,
-      emissive: new THREE.Color(0x38e8ff),
-      emissiveMap: vrTex.pearlPanelEmissiveMap,
-      emissiveIntensity: 0.42,
-      roughness: 0.42,
-      metalness: 0.24,
-      envMapIntensity: 1.02,
+      bumpScale: 0.012,
+      emissive: new THREE.Color(0x203349),
+      emissiveIntensity: 0.34,
+      roughness: 0.36,
+      metalness: 0.12,
+      envMapIntensity: 1.05,
+    }),
+  );
+
+  const counterTopMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xeaf4ff,
+      map: vrTex.pearlPanelMap,
+      roughnessMap: vrTex.pearlPanelRoughnessMap,
+      emissive: new THREE.Color(0x1f364e),
+      emissiveIntensity: 0.34,
+      roughness: 0.34,
+      metalness: 0.16,
+      envMapIntensity: 1.05,
     }),
   );
 
   const darkTitaniumMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x24364b,
+      color: 0x48607b,
       map: vrTex.pearlPanelMap,
       roughnessMap: vrTex.pearlPanelRoughnessMap,
       bumpMap: vrTex.pearlPanelBumpMap,
-      bumpScale: 0.014,
-      roughness: 0.58,
-      metalness: 0.72,
+      bumpScale: 0.01,
+      emissive: new THREE.Color(0x152538),
+      emissiveIntensity: 0.22,
+      roughness: 0.44,
+      metalness: 0.26,
       envMapIntensity: 0.96,
     }),
   );
 
-  const cleanFloorMat = trackMat(
+  const signBackPanelMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      map: vrTex.cleanFloorMap,
-      roughnessMap: vrTex.cleanFloorRoughnessMap,
-      bumpMap: vrTex.cleanFloorBumpMap,
-      bumpScale: 0.012,
-      emissive: new THREE.Color(0x38e6ff),
-      emissiveMap: vrTex.cleanFloorEmissiveMap,
-      emissiveIntensity: 0.52,
-      roughness: 0.72,
+      color: 0x0b2244,
+      map: vrTex.pearlPanelMap,
+      roughnessMap: vrTex.pearlPanelRoughnessMap,
+      emissive: new THREE.Color(0x0c3064),
+      emissiveIntensity: 0.46,
+      roughness: 0.36,
       metalness: 0.18,
       envMapIntensity: 0.92,
     }),
   );
 
-  const labWallMat = trackMat(
+  const cleanFloorMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xf7efe4,
-      map: vrTex.labWallMap,
-      roughnessMap: vrTex.labWallRoughnessMap,
-      bumpMap: vrTex.labWallBumpMap,
-      bumpScale: 0.02,
-      emissive: new THREE.Color(0xffc97a),
-      emissiveMap: vrTex.labWallEmissiveMap,
-      emissiveIntensity: 0.55,
-      roughness: 0.74,
-      metalness: 0.22,
-      envMapIntensity: 0.88,
+      color: 0xf4f9ff,
+      map: vrTex.cleanFloorMap,
+      roughnessMap: vrTex.cleanFloorRoughnessMap,
+      bumpMap: vrTex.cleanFloorBumpMap,
+      bumpScale: 0.01,
+      emissive: new THREE.Color(0x24384e),
+      emissiveIntensity: 0.28,
+      roughness: 0.42,
+      metalness: 0.1,
+      envMapIntensity: 0.96,
     }),
   );
 
-  // 曲面ガラスカーテンウォール（iPad 60FPS のため transmission は一切使わず transparent + 低 roughness で表現）
+  const labWallMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfff5e6,
+      map: vrTex.labWallMap,
+      roughnessMap: vrTex.labWallRoughnessMap,
+      bumpMap: vrTex.labWallBumpMap,
+      bumpScale: 0.014,
+      emissive: new THREE.Color(0x9a6b32),
+      emissiveIntensity: 0.42,
+      roughness: 0.48,
+      metalness: 0.08,
+      envMapIntensity: 0.92,
+    }),
+  );
+
+  // 曲面ガラスカーテンウォール（iPad 60FPS のため transmission: 0 厳守・明るいアイスブルーティントで暖色アトリウムを透過）
   const facadeGlassMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x8be9ff,
-      emissive: new THREE.Color(0x0b4c73),
-      emissiveIntensity: 0.22,
-      roughness: 0.08,
-      metalness: 0.28,
+      color: 0x9ceeff,
+      emissive: new THREE.Color(0x167aa8),
+      emissiveIntensity: 0.24,
+      roughness: 0.14,
+      metalness: 0.12,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.25,
       depthWrite: false,
       side: THREE.DoubleSide,
-      envMapIntensity: 1.24,
+      envMapIntensity: 1.15,
     }),
   );
 
   const pavilionGlassMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x9ef0ff,
-      emissive: new THREE.Color(0x0c5b82),
-      emissiveIntensity: 0.2,
-      roughness: 0.07,
-      metalness: 0.24,
+      color: 0xaaf2ff,
+      emissive: new THREE.Color(0x147ca8),
+      emissiveIntensity: 0.22,
+      roughness: 0.12,
+      metalness: 0.12,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.22,
       depthWrite: false,
       side: THREE.DoubleSide,
-      envMapIntensity: 1.2,
+      envMapIntensity: 1.12,
     }),
   );
 
   const railGlassMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x8be9ff,
-      emissive: new THREE.Color(0x0891b2),
+      color: 0x96ecff,
+      emissive: new THREE.Color(0x0e8ab8),
       emissiveIntensity: 0.22,
-      roughness: 0.12,
-      metalness: 0.16,
+      roughness: 0.14,
+      metalness: 0.1,
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.3,
       depthWrite: false,
       side: THREE.DoubleSide,
       envMapIntensity: 1.0,
@@ -726,43 +751,43 @@ export function buildTakeshibaVrArenaFacility(
 
   const cyanNeonMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xb6fbff,
+      color: 0x6ef6ff,
       emissive: new THREE.Color(0x00e5ff),
-      emissiveIntensity: 1.15,
-      roughness: 0.18,
-      metalness: 0.1,
+      emissiveIntensity: 1.08,
+      roughness: 0.22,
+      metalness: 0.06,
     }),
   );
 
   const iceBlueNeonMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xc2e6ff,
-      emissive: new THREE.Color(0x38bdf8),
-      emissiveIntensity: 1.05,
-      roughness: 0.2,
-      metalness: 0.12,
+      color: 0x7cb4ff,
+      emissive: new THREE.Color(0x3a6cff),
+      emissiveIntensity: 0.96,
+      roughness: 0.24,
+      metalness: 0.08,
     }),
   );
 
   const warmCoveMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xfff0d0,
-      emissive: new THREE.Color(0xffbe5c),
-      emissiveIntensity: 0.82,
-      roughness: 0.26,
-      metalness: 0.08,
+      color: 0xffecc2,
+      emissive: new THREE.Color(0xffb440),
+      emissiveIntensity: 1.05,
+      roughness: 0.28,
+      metalness: 0.06,
     }),
   );
 
   const atriumWarmPanelMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xfff4df,
+      color: 0xfff3d8,
       map: vrTex.cleanFloorMap,
-      emissive: new THREE.Color(0xffb854),
-      emissiveIntensity: 0.42,
-      roughness: 0.56,
-      metalness: 0.1,
-      envMapIntensity: 0.82,
+      emissive: new THREE.Color(0xffb444),
+      emissiveIntensity: 0.72,
+      roughness: 0.46,
+      metalness: 0.06,
+      envMapIntensity: 0.85,
     }),
   );
 
@@ -772,9 +797,9 @@ export function buildTakeshibaVrArenaFacility(
       map: vrTex.arenaLogoSignMap,
       emissive: new THREE.Color(0xffffff),
       emissiveMap: vrTex.arenaLogoSignEmissiveMap,
-      emissiveIntensity: 0.82,
-      roughness: 0.2,
-      metalness: 0.08,
+      emissiveIntensity: 0.86,
+      roughness: 0.26,
+      metalness: 0.06,
       envMapIntensity: 0.88,
     }),
   );
@@ -785,10 +810,10 @@ export function buildTakeshibaVrArenaFacility(
       map: vrTex.arenaBigVisionMap,
       emissive: new THREE.Color(0xffffff),
       emissiveMap: vrTex.arenaBigVisionEmissiveMap,
-      emissiveIntensity: 0.72,
-      roughness: 0.24,
+      emissiveIntensity: 0.78,
+      roughness: 0.26,
       metalness: 0.06,
-      envMapIntensity: 0.82,
+      envMapIntensity: 0.84,
     }),
   );
 
@@ -798,9 +823,9 @@ export function buildTakeshibaVrArenaFacility(
       map: vrTex.holoMonitorMap,
       emissive: new THREE.Color(0xffffff),
       emissiveMap: vrTex.holoMonitorEmissiveMap,
-      emissiveIntensity: 0.88,
-      roughness: 0.2,
-      metalness: 0.08,
+      emissiveIntensity: 0.92,
+      roughness: 0.22,
+      metalness: 0.06,
       transparent: true,
       opacity: 0.92,
       side: THREE.DoubleSide,
@@ -809,35 +834,35 @@ export function buildTakeshibaVrArenaFacility(
 
   const holoRingCyanMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xb8fbff,
-      emissive: new THREE.Color(0x00e5ff),
-      emissiveIntensity: 1.35,
-      roughness: 0.16,
-      metalness: 0.18,
+      color: 0x4ef0ff,
+      emissive: new THREE.Color(0x00d8ff),
+      emissiveIntensity: 1.05,
+      roughness: 0.22,
+      metalness: 0.1,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.84,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
     }),
   );
 
   const holoRingBlueMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x93c5fd,
-      emissive: new THREE.Color(0x3b82f6),
-      emissiveIntensity: 1.25,
-      roughness: 0.18,
-      metalness: 0.18,
+      color: 0x5aa4ff,
+      emissive: new THREE.Color(0x2563eb),
+      emissiveIntensity: 0.96,
+      roughness: 0.24,
+      metalness: 0.1,
       transparent: true,
-      opacity: 0.76,
+      opacity: 0.78,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
     }),
   );
 
   const holoBeamMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: 0x38e8ff,
+      color: 0x1ad8ff,
       transparent: true,
       opacity: 0.15,
       depthWrite: false,
@@ -849,51 +874,53 @@ export function buildTakeshibaVrArenaFacility(
   const rooftopHoloLogoMat = trackMat(
     new THREE.MeshBasicMaterial({
       map: vrTex.rooftopHoloLogoMap,
-      color: 0xd8fdff,
+      color: 0xffffff,
       transparent: true,
-      opacity: 0.86,
+      opacity: 0.92,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       side: THREE.DoubleSide,
     }),
   );
 
   const kacchoHoloShellMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x7df6ff,
-      emissive: new THREE.Color(0x00dcff),
-      emissiveIntensity: 1.25,
-      roughness: 0.15,
-      metalness: 0.15,
+      color: 0x3edaff,
+      map: vrTex.pearlPanelMap,
+      emissive: new THREE.Color(0x0284c7),
+      emissiveIntensity: 0.62,
+      roughness: 0.3,
+      metalness: 0.1,
       transparent: true,
-      opacity: 0.42,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      opacity: 0.88,
+      depthWrite: true,
+      blending: THREE.NormalBlending,
     }),
   );
 
   const kacchoHoloAccentMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xc2fbff,
-      emissive: new THREE.Color(0x38f0ff),
-      emissiveIntensity: 1.45,
-      roughness: 0.16,
-      metalness: 0.18,
+      color: 0x0c88d8,
+      map: vrTex.pearlPanelMap,
+      emissive: new THREE.Color(0x0369a1),
+      emissiveIntensity: 0.56,
+      roughness: 0.28,
+      metalness: 0.12,
       transparent: true,
-      opacity: 0.62,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      opacity: 0.92,
+      depthWrite: true,
+      blending: THREE.NormalBlending,
     }),
   );
 
   const kacchoHoloWireMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: 0x94f8ff,
+      color: 0x0c4a6e,
       wireframe: true,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.16,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
     }),
   );
 
@@ -901,19 +928,24 @@ export function buildTakeshibaVrArenaFacility(
     new THREE.MeshBasicMaterial({
       map: vrTex.kacchoHoloFaceMap,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.96,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
     }),
   );
 
   const holoFighterMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0x8ef8ff,
+    new THREE.MeshStandardMaterial({
+      color: 0x34d4ff,
+      map: vrTex.pearlPanelMap,
+      emissive: new THREE.Color(0x0284c7),
+      emissiveIntensity: 0.68,
+      roughness: 0.3,
+      metalness: 0.14,
       transparent: true,
-      opacity: 0.72,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      opacity: 0.88,
+      depthWrite: true,
+      blending: THREE.NormalBlending,
       side: THREE.DoubleSide,
     }),
   );
@@ -1246,27 +1278,27 @@ export function buildTakeshibaVrArenaFacility(
     0.105,
   );
 
-  // リボン2: うねり交差ホワイトシェル A（北から高く入り、中央ゲート上へ滑らかに流れ南翼へ上昇）
+  // リボン2: うねり交差ホワイトシェル A（正面中央ロゴ下を優雅にフレーミングし両翼へ上昇）
   addRibbonWithNeon(
     [
       new THREE.Vector3(11.6, 6.4, -14.9),
       new THREE.Vector3(3.4, 9.4, -15.8),
-      new THREE.Vector3(-6.8, 10.6, -14.6),
-      new THREE.Vector3(-10.45, 9.2, -7.8),
-      new THREE.Vector3(-10.95, 6.9, 0.0),
-      new THREE.Vector3(-10.55, 8.8, 7.6),
-      new THREE.Vector3(-6.6, 10.8, 14.2),
+      new THREE.Vector3(-6.8, 10.2, -14.6),
+      new THREE.Vector3(-10.35, 8.2, -7.8),
+      new THREE.Vector3(-10.75, 6.15, 0.0),
+      new THREE.Vector3(-10.45, 7.9, 7.6),
+      new THREE.Vector3(-6.6, 10.4, 14.2),
       new THREE.Vector3(3.4, 9.2, 15.1),
       new THREE.Vector3(11.6, 6.6, 14.3),
     ],
     [
       new THREE.Vector3(11.5, 4.3, -14.8),
       new THREE.Vector3(3.4, 7.2, -15.6),
-      new THREE.Vector3(-6.8, 8.4, -14.5),
-      new THREE.Vector3(-10.35, 7.25, -7.8),
-      new THREE.Vector3(-10.85, 5.45, 0.0),
-      new THREE.Vector3(-10.45, 7.05, 7.6),
-      new THREE.Vector3(-6.6, 8.6, 14.1),
+      new THREE.Vector3(-6.8, 8.1, -14.5),
+      new THREE.Vector3(-10.35, 6.55, -7.8),
+      new THREE.Vector3(-10.75, 5.1, 0.0),
+      new THREE.Vector3(-10.45, 6.35, 7.6),
+      new THREE.Vector3(-6.6, 8.3, 14.1),
       new THREE.Vector3(3.4, 7.0, 15.0),
       new THREE.Vector3(11.5, 4.5, 14.2),
     ],
@@ -1277,15 +1309,15 @@ export function buildTakeshibaVrArenaFacility(
     0.09,
   );
 
-  // リボン3: 逆位相交差ホワイトシェル B（左右低部から立ち上がり中央アトリウム上をアーチ状に跨ぐ）
+  // リボン3: 逆位相交差ホワイトシェル B（正面中央ロゴの上辺をアーチ状に美しくフレーミング）
   addRibbonWithNeon(
     [
       new THREE.Vector3(11.7, 10.8, -14.7),
       new THREE.Vector3(2.8, 7.6, -15.5),
       new THREE.Vector3(-7.4, 5.4, -14.5),
-      new THREE.Vector3(-10.6, 6.7, -7.4),
-      new THREE.Vector3(-11.05, 9.45, 0.0),
-      new THREE.Vector3(-10.6, 6.7, 7.4),
+      new THREE.Vector3(-10.5, 7.35, -7.4),
+      new THREE.Vector3(-10.85, 10.35, 0.0),
+      new THREE.Vector3(-10.5, 7.35, 7.4),
       new THREE.Vector3(-7.4, 5.4, 14.1),
       new THREE.Vector3(2.8, 7.6, 14.9),
       new THREE.Vector3(11.7, 10.8, 14.1),
@@ -1294,9 +1326,9 @@ export function buildTakeshibaVrArenaFacility(
       new THREE.Vector3(11.6, 8.8, -14.6),
       new THREE.Vector3(2.8, 5.8, -15.4),
       new THREE.Vector3(-7.4, 3.85, -14.4),
-      new THREE.Vector3(-10.5, 5.15, -7.4),
-      new THREE.Vector3(-10.95, 7.95, 0.0),
-      new THREE.Vector3(-10.5, 5.15, 7.4),
+      new THREE.Vector3(-10.5, 6.0, -7.4),
+      new THREE.Vector3(-10.85, 9.15, 0.0),
+      new THREE.Vector3(-10.5, 6.0, 7.4),
       new THREE.Vector3(-7.4, 3.85, 14.0),
       new THREE.Vector3(2.8, 5.8, 14.8),
       new THREE.Vector3(11.6, 8.8, 14.0),
@@ -1396,23 +1428,24 @@ export function buildTakeshibaVrArenaFacility(
   pearlShellParts.push(rearCrestGeo);
 
   // グランドエントランス曲面大ゲートアーチ＆ウェルカムキャノピー（正面中央 Z∈[-6.4, +6.4]）
+  // 上縁をわずかに後方へセットバックすることで前面法線が下向きに落ち込まず、空光を受けて明るい白アーチに発色する
   const entranceCanopyTop = [
-    new THREE.Vector3(-10.8, 0.15, -6.5),
-    new THREE.Vector3(-13.8, 3.8, -6.1),
-    new THREE.Vector3(-14.3, 5.55, -3.4),
-    new THREE.Vector3(-14.45, 5.95, 0.0),
-    new THREE.Vector3(-14.3, 5.55, 3.4),
-    new THREE.Vector3(-13.8, 3.8, 6.1),
-    new THREE.Vector3(-10.8, 0.15, 6.5),
+    new THREE.Vector3(-10.8, 0.25, -6.45),
+    new THREE.Vector3(-13.45, 3.85, -5.95),
+    new THREE.Vector3(-13.95, 5.55, -3.35),
+    new THREE.Vector3(-14.1, 5.95, 0.0),
+    new THREE.Vector3(-13.95, 5.55, 3.35),
+    new THREE.Vector3(-13.45, 3.85, 5.95),
+    new THREE.Vector3(-10.8, 0.25, 6.45),
   ];
   const entranceCanopyBot = [
-    new THREE.Vector3(-10.8, 0.0, -5.6),
-    new THREE.Vector3(-13.3, 3.45, -5.3),
-    new THREE.Vector3(-13.85, 4.92, -3.0),
-    new THREE.Vector3(-14.0, 5.28, 0.0),
-    new THREE.Vector3(-13.85, 4.92, 3.0),
-    new THREE.Vector3(-13.3, 3.45, 5.3),
-    new THREE.Vector3(-10.8, 0.0, 5.6),
+    new THREE.Vector3(-10.8, 0.0, -5.65),
+    new THREE.Vector3(-13.55, 3.35, -5.3),
+    new THREE.Vector3(-14.08, 4.92, -3.0),
+    new THREE.Vector3(-14.24, 5.28, 0.0),
+    new THREE.Vector3(-14.08, 4.92, 3.0),
+    new THREE.Vector3(-13.55, 3.35, 5.3),
+    new THREE.Vector3(-10.8, 0.0, 5.65),
   ];
   addRibbonWithNeon(
     entranceCanopyTop,
@@ -1673,26 +1706,25 @@ export function buildTakeshibaVrArenaFacility(
   }
 
   // --- (iv) 視界クリアな統合曲面ファサードロゴ「ZERO FRONTIER ARENA」 ---
-  // 旧正面高位置看板（Y=9.0..13.3m）と大型独立袖看板を廃止し、
-  // グランドエントランス直上（Y=6.15..8.45m）へ建築と一体化した曲面発光ロゴを組み込むことで
-  // 屋上15m守護神機の足元〜頭頂までの視線を 100% クリアにする。
-  const signArcSpan = 0.41; // 幅約 11.2m
-  const signCenterY = 7.32;
+  // 正面リボン外縁（X≈-11.2m）より明確に手前（X≈-11.82m, Y=6.35..8.85m）へ配置し、
+  // 濃いネイビー発光バックパネル＋白立体文字＋上下シアンラインで昼夜クッキリ視認＆屋上15m守護神機の視線を 100% クリアにする。
+  const signArcSpan = 0.42; // 幅約 11.8m
+  const signCenterY = 7.6;
   const signFrameBack = createCurvedArcPlaneGeometry(
     facadeCenterX,
-    facadeRadius + 0.46,
+    facadeRadius + 1.48,
     signCenterY,
-    2.62,
-    signArcSpan + 0.028,
+    2.74,
+    signArcSpan + 0.03,
     24,
   );
-  addStaticMesh(arenaGroup, signFrameBack, darkTitaniumMat, 'VrArenaIntegratedLogoBacking');
+  addStaticMesh(arenaGroup, signFrameBack, signBackPanelMat, 'VrArenaIntegratedLogoBacking');
 
   const signFaceGeo = createCurvedArcPlaneGeometry(
     facadeCenterX,
-    facadeRadius + 0.56,
+    facadeRadius + 1.62,
     signCenterY,
-    2.32,
+    2.44,
     signArcSpan,
     24,
   );
@@ -1700,20 +1732,20 @@ export function buildTakeshibaVrArenaFacility(
 
   // 曲面ロゴ上下のシアン発光トリムチューブ
   const signTrimParts: THREE.BufferGeometry[] = [];
-  for (const ty of [signCenterY + 1.32, signCenterY - 1.32]) {
+  for (const ty of [signCenterY + 1.38, signCenterY - 1.38]) {
     const pts: THREE.Vector3[] = [];
     const sAngle = -Math.PI * 0.5 - (signArcSpan + 0.032) * 0.5;
     for (let i = 0; i <= 20; i += 1) {
       const a = sAngle + (signArcSpan + 0.032) * (i / 20);
       pts.push(
         new THREE.Vector3(
-          facadeCenterX + Math.sin(a) * (facadeRadius + 0.56),
+          facadeCenterX + Math.sin(a) * (facadeRadius + 1.64),
           ty,
-          Math.cos(a) * (facadeRadius + 0.56),
+          Math.cos(a) * (facadeRadius + 1.64),
         ),
       );
     }
-    signTrimParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 22, 0.068, 6, false));
+    signTrimParts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 22, 0.072, 6, false));
   }
   addStaticMesh(
     arenaGroup,
@@ -1934,7 +1966,7 @@ export function buildTakeshibaVrArenaFacility(
 
   const counterTopGeo = createCurvedCounterGeometry(0.9, 5.56, 0.05);
   counterTopGeo.translate(0, 1.01, 0);
-  addStaticMesh(counterGroup, counterTopGeo, darkTitaniumMat, 'VrReceptionDeskTop', false);
+  addStaticMesh(counterGroup, counterTopGeo, counterTopMat, 'VrReceptionDeskTop', false);
 
   const counterLedParts: THREE.BufferGeometry[] = [];
   const baseGlowStrip = new THREE.BoxGeometry(0.05, 0.05, 5.05);
@@ -2203,18 +2235,12 @@ export function buildTakeshibaVrArenaFacility(
   roofHoloLogoGroup.rotation.y = -Math.PI * 0.5;
   arenaGroup.add(roofHoloLogoGroup);
 
-  const roofLogoPlaneGeo = trackGeo(new THREE.PlaneGeometry(8.8, 3.3));
+  const roofLogoPlaneGeo = trackGeo(new THREE.PlaneGeometry(9.2, 3.45));
   const roofLogoFront = new THREE.Mesh(roofLogoPlaneGeo, rooftopHoloLogoMat);
-  roofLogoFront.position.z = 0.08;
+  roofLogoFront.position.z = 0;
+  roofLogoFront.renderOrder = 2;
   roofLogoFront.castShadow = false;
   roofHoloLogoGroup.add(roofLogoFront);
-
-  // わずかに奥へ重ねた二重ホロレイヤーで立体的な空間投影の厚みを演出
-  const roofLogoBack = new THREE.Mesh(roofLogoPlaneGeo, rooftopHoloLogoMat);
-  roofLogoBack.position.z = -0.08;
-  roofLogoBack.scale.set(1.015, 1.015, 1.0);
-  roofLogoBack.castShadow = false;
-  roofHoloLogoGroup.add(roofLogoBack);
 
   const roofLogoScanRing = new THREE.Mesh(
     trackGeo(new THREE.TorusGeometry(4.6, 0.045, 6, 48)),
@@ -2271,11 +2297,13 @@ export function buildTakeshibaVrArenaFacility(
   const kBodyGeo = trackGeo(new THREE.SphereGeometry(1.78, 24, 18));
   const kBodyMesh = new THREE.Mesh(kBodyGeo, kacchoHoloShellMat);
   kBodyMesh.scale.set(1.0, 1.04, 0.98);
+  kBodyMesh.renderOrder = 1;
   kBodyMesh.castShadow = false;
   kacchoHoloRoot.add(kBodyMesh);
 
   const kWireGeo = trackGeo(new THREE.IcosahedronGeometry(1.88, 1));
   const kWireMesh = new THREE.Mesh(kWireGeo, kacchoHoloWireMat);
+  kWireMesh.renderOrder = 2;
   kWireMesh.castShadow = false;
   kacchoHoloRoot.add(kWireMesh);
 
@@ -2286,14 +2314,16 @@ export function buildTakeshibaVrArenaFacility(
   const kHoodMesh = new THREE.Mesh(kHoodGeo, kacchoHoloAccentMat);
   kHoodMesh.scale.set(1.0, 1.04, 0.99);
   kHoodMesh.rotation.x = -0.14;
+  kHoodMesh.renderOrder = 2;
   kHoodMesh.castShadow = false;
   kacchoHoloRoot.add(kHoodMesh);
 
-  // 曲面笑顔バイザー（+Z 前面）
+  // 曲面笑顔バイザー（+Z 前面：濃紺バイザー＋発光アイがボディより手前で鮮明描画）
   const kVisorGeo = trackGeo(
-    createKacchoHoloVisorPatchGeometry(1.84, 1.9, 1.82, 0.78, -0.4, 0.36, 18, 10),
+    createKacchoHoloVisorPatchGeometry(1.85, 1.91, 1.84, 0.78, -0.4, 0.36, 18, 10),
   );
   const kVisorMesh = new THREE.Mesh(kVisorGeo, kacchoHoloFaceMat);
+  kVisorMesh.renderOrder = 3;
   kVisorMesh.castShadow = false;
   kacchoHoloRoot.add(kVisorMesh);
 
@@ -2791,28 +2821,32 @@ export function buildTakeshibaVrArenaFacility(
 
   const applyNightFactor = (factor: number): void => {
     nightFactor = clamp01(factor);
-    pearlPanelMat.emissiveIntensity = 0.3 + nightFactor * 0.78;
-    cleanFloorMat.emissiveIntensity = 0.42 + nightFactor * 0.68;
-    labWallMat.emissiveIntensity = 0.36 + nightFactor * 0.88;
-    atriumWarmPanelMat.emissiveIntensity = 0.32 + nightFactor * 0.96;
-    facadeGlassMat.emissiveIntensity = 0.16 + nightFactor * 0.34;
-    pavilionGlassMat.emissiveIntensity = 0.14 + nightFactor * 0.3;
-    cyanNeonMat.emissiveIntensity = 1.02 + nightFactor * 1.32;
-    iceBlueNeonMat.emissiveIntensity = 0.92 + nightFactor * 1.22;
-    warmCoveMat.emissiveIntensity = 0.68 + nightFactor * 1.28;
-    logoSignMat.emissiveIntensity = 0.75 + nightFactor * 0.65;
-    bigVisionMat.emissiveIntensity = 0.68 + nightFactor * 0.52;
-    holoMonitorMat.emissiveIntensity = 0.82 + nightFactor * 0.58;
-    holoRingCyanMat.emissiveIntensity = 1.22 + nightFactor * 1.0;
-    holoRingBlueMat.emissiveIntensity = 1.12 + nightFactor * 0.92;
-    coreCrystalMat.emissiveIntensity = 1.3 + nightFactor * 0.95;
-    holoBeamMat.opacity = 0.12 + nightFactor * 0.18;
-    rooftopHoloLogoMat.opacity = 0.78 + nightFactor * 0.2;
-    kacchoHoloShellMat.emissiveIntensity = 1.1 + nightFactor * 0.85;
-    kacchoHoloAccentMat.emissiveIntensity = 1.3 + nightFactor * 0.9;
-    kacchoHoloFaceMat.opacity = 0.86 + nightFactor * 0.14;
-    holoFighterMat.opacity = 0.62 + nightFactor * 0.32;
-    particleMat.opacity = 0.62 + nightFactor * 0.34;
+    pearlPanelMat.emissiveIntensity = 0.34 - nightFactor * 0.08;
+    counterTopMat.emissiveIntensity = 0.34 - nightFactor * 0.06;
+    darkTitaniumMat.emissiveIntensity = 0.22 - nightFactor * 0.04;
+    signBackPanelMat.emissiveIntensity = 0.44 + nightFactor * 0.26;
+    cleanFloorMat.emissiveIntensity = 0.28 + nightFactor * 0.14;
+    labWallMat.emissiveIntensity = 0.42 + nightFactor * 0.42;
+    atriumWarmPanelMat.emissiveIntensity = 0.72 + nightFactor * 0.62;
+    facadeGlassMat.emissiveIntensity = 0.22 + nightFactor * 0.24;
+    pavilionGlassMat.emissiveIntensity = 0.2 + nightFactor * 0.22;
+    cyanNeonMat.emissiveIntensity = 1.08 + nightFactor * 0.85;
+    iceBlueNeonMat.emissiveIntensity = 0.96 + nightFactor * 0.78;
+    warmCoveMat.emissiveIntensity = 1.05 + nightFactor * 0.75;
+    logoSignMat.emissiveIntensity = 0.86 + nightFactor * 0.48;
+    bigVisionMat.emissiveIntensity = 0.78 + nightFactor * 0.42;
+    holoMonitorMat.emissiveIntensity = 0.92 + nightFactor * 0.45;
+    holoRingCyanMat.emissiveIntensity = 1.05 + nightFactor * 0.68;
+    holoRingBlueMat.emissiveIntensity = 0.96 + nightFactor * 0.62;
+    coreCrystalMat.emissiveIntensity = 1.2 + nightFactor * 0.75;
+    holoBeamMat.opacity = 0.14 + nightFactor * 0.08;
+    rooftopHoloLogoMat.opacity = 0.92 + nightFactor * 0.06;
+    kacchoHoloShellMat.emissiveIntensity = 0.62 + nightFactor * 0.48;
+    kacchoHoloAccentMat.emissiveIntensity = 0.56 + nightFactor * 0.46;
+    kacchoHoloFaceMat.opacity = 0.96;
+    holoFighterMat.emissiveIntensity = 0.68 + nightFactor * 0.46;
+    holoFighterMat.opacity = 0.88 + nightFactor * 0.08;
+    particleMat.opacity = 0.42 + nightFactor * 0.36;
     treeCanopyMat.emissiveIntensity = 0.15 + nightFactor * 0.48;
     applyHeroMechLighting(nightFactor);
     conciergeAndroid.setNightFactor(nightFactor);
@@ -2931,7 +2965,7 @@ export function buildTakeshibaVrArenaFacility(
 
       // 呼吸するネオンパルス
       const pulse = 0.92 + Math.sin(elapsedSec * 2.6) * 0.08;
-      holoRingCyanMat.emissiveIntensity = (1.22 + nightFactor * 1.0) * pulse;
+      holoRingCyanMat.emissiveIntensity = (1.05 + nightFactor * 0.68) * pulse;
 
       // 周回ホログラム戦闘機3機＆上昇光粒子（ゼロアロケーション）
       updateHoloFighters(elapsedSec);
@@ -2991,29 +3025,30 @@ export function createCityVrPromoBoard(
 
   const pearlBodyMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: 0xf4f9ff,
       map: vrTex.pearlPanelMap,
       roughnessMap: vrTex.pearlPanelRoughnessMap,
       bumpMap: vrTex.pearlPanelBumpMap,
-      bumpScale: 0.018,
-      emissive: new THREE.Color(0x38e8ff),
-      emissiveMap: vrTex.pearlPanelEmissiveMap,
-      emissiveIntensity: 0.42,
-      roughness: 0.82,
-      metalness: 0.32,
-      envMapIntensity: 0.92,
+      bumpScale: 0.012,
+      emissive: new THREE.Color(0x203349),
+      emissiveIntensity: 0.3,
+      roughness: 0.38,
+      metalness: 0.14,
+      envMapIntensity: 0.96,
     }),
   );
 
   const titaniumFrameMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x223347,
+      color: 0x465d78,
       map: vrTex.pearlPanelMap,
       roughnessMap: vrTex.pearlPanelRoughnessMap,
       bumpMap: vrTex.pearlPanelBumpMap,
-      bumpScale: 0.016,
-      roughness: 0.65,
-      metalness: 0.72,
+      bumpScale: 0.012,
+      emissive: new THREE.Color(0x142233),
+      emissiveIntensity: 0.2,
+      roughness: 0.44,
+      metalness: 0.28,
       envMapIntensity: 0.96,
     }),
   );
@@ -3155,7 +3190,7 @@ export function createCityVrPromoBoard(
 
   const applyNightFactor = (factor: number): void => {
     nightFactor = clamp01(factor);
-    pearlBodyMat.emissiveIntensity = 0.35 + nightFactor * 0.6;
+    pearlBodyMat.emissiveIntensity = 0.3 - nightFactor * 0.06;
     promoScreenMat.emissiveIntensity = 0.68 + nightFactor * 0.52;
     cyanTrimMat.emissiveIntensity = 0.95 + nightFactor * 1.05;
     crownHoloMat.emissiveIntensity = 1.15 + nightFactor * 0.95;

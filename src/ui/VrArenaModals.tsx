@@ -1086,6 +1086,8 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
               style={{
                 flex: 1,
                 overflowY: 'auto',
+                touchAction: 'pan-y',
+                overscrollBehavior: 'contain',
                 paddingRight: '2px',
               }}
             >

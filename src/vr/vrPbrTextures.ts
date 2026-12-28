@@ -152,17 +152,17 @@ function createPearlPanelSet(anisotropy: number): {
     const b = bump.ctx;
     const e = em.ctx;
 
-    // ベース: 光沢パールホワイト曲面金属グラデーション
+    // ベース: 明るい光沢パールホワイト曲面パネルグラデーション
     const baseGrad = c.createLinearGradient(0, 0, size, size);
-    baseGrad.addColorStop(0, '#eef4fa');
-    baseGrad.addColorStop(0.35, '#f8fbff');
-    baseGrad.addColorStop(0.68, '#e3edf7');
-    baseGrad.addColorStop(1, '#edf3f9');
+    baseGrad.addColorStop(0, '#f4f8fd');
+    baseGrad.addColorStop(0.35, '#ffffff');
+    baseGrad.addColorStop(0.68, '#ebf2fa');
+    baseGrad.addColorStop(1, '#f4f9ff');
     c.fillStyle = baseGrad;
     c.fillRect(0, 0, size, size);
 
-    // Roughness ベース: 0.25〜0.45（約 64〜115）
-    r.fillStyle = 'rgb(84, 84, 84)';
+    // Roughness ベース: 乗算後の実効ラフネスが 0.30〜0.40 になるよう 0.80〜0.92 (204〜235) に校正
+    r.fillStyle = 'rgb(214, 214, 214)';
     r.fillRect(0, 0, size, size);
 
     // Bump ベース: フラット中立
@@ -176,11 +176,11 @@ function createPearlPanelSet(anisotropy: number): {
     // 微細ブラッシュドヘアライン（横方向）
     for (let y = 0; y < size; y += 2) {
       const h = hash2D(y, 17, 101);
-      const alpha = 0.025 + h * 0.035;
-      c.fillStyle = h > 0.5 ? `rgba(255,255,255,${alpha.toFixed(3)})` : `rgba(145,168,192,${alpha.toFixed(3)})`;
+      const alpha = 0.02 + h * 0.028;
+      c.fillStyle = h > 0.5 ? `rgba(255,255,255,${alpha.toFixed(3)})` : `rgba(170,190,212,${alpha.toFixed(3)})`;
       c.fillRect(0, y, size, 1);
 
-      const rv = Math.round(68 + h * 36); // 0.27..0.41
+      const rv = Math.round(198 + h * 34); // 0.78..0.91
       r.fillStyle = `rgb(${rv},${rv},${rv})`;
       r.fillRect(0, y, size, 2);
 
@@ -319,11 +319,11 @@ function createCleanFloorSet(anisotropy: number): {
     const e = em.ctx;
 
     // 光沢白グレークリーンタイルベース
-    c.fillStyle = '#e6eef6';
+    c.fillStyle = '#eef4fa';
     c.fillRect(0, 0, size, size);
 
-    // タイル面は光沢 (0.22〜0.30 -> 56〜76)
-    r.fillStyle = 'rgb(64, 64, 64)';
+    // タイル面は乗算後に 0.28〜0.36 の上品な光沢となるよう 0.74〜0.86 に校正
+    r.fillStyle = 'rgb(198, 198, 198)';
     r.fillRect(0, 0, size, size);
 
     b.fillStyle = 'rgb(144, 144, 144)';
@@ -339,18 +339,18 @@ function createCleanFloorSet(anisotropy: number): {
         const x0 = gx * cell;
         const y0 = gy * cell;
         const h = hash2D(gx, gy, 509);
-        const lum = Math.round(224 + h * 16);
-        c.fillStyle = `rgb(${lum - 6}, ${lum + 2}, ${Math.min(255, lum + 10)})`;
+        const lum = Math.round(234 + h * 15);
+        c.fillStyle = `rgb(${lum - 5}, ${lum + 1}, ${Math.min(255, lum + 8)})`;
         c.fillRect(x0 + 4, y0 + 4, cell - 8, cell - 8);
 
         // 内側の微細反射グラデーション
         const tg = c.createLinearGradient(x0, y0, x0 + cell, y0 + cell);
-        tg.addColorStop(0, 'rgba(255,255,255,0.28)');
-        tg.addColorStop(1, 'rgba(155,180,205,0.12)');
+        tg.addColorStop(0, 'rgba(255,255,255,0.32)');
+        tg.addColorStop(1, 'rgba(170,194,218,0.12)');
         c.fillStyle = tg;
         c.fillRect(x0 + 4, y0 + 4, cell - 8, cell - 8);
 
-        const rv = Math.round(52 + h * 26); // 0.20..0.31
+        const rv = Math.round(182 + h * 36); // 0.71..0.85
         r.fillStyle = `rgb(${rv},${rv},${rv})`;
         r.fillRect(x0 + 4, y0 + 4, cell - 8, cell - 8);
 
@@ -462,15 +462,15 @@ function createLabWallSet(anisotropy: number): {
     const b = bump.ctx;
     const e = em.ctx;
 
-    // ベース: クリーンな研究所パールグレー外壁
+    // ベース: 明るくクリーンな研究所パールホワイト外壁
     const bg = c.createLinearGradient(0, 0, 0, size);
-    bg.addColorStop(0, '#dde7f2');
-    bg.addColorStop(0.5, '#ecf2f8');
-    bg.addColorStop(1, '#cfdbe8');
+    bg.addColorStop(0, '#eaf1f8');
+    bg.addColorStop(0.5, '#f6faff');
+    bg.addColorStop(1, '#dfe9f4');
     c.fillStyle = bg;
     c.fillRect(0, 0, size, size);
 
-    r.fillStyle = 'rgb(108, 108, 108)'; // 0.42
+    r.fillStyle = 'rgb(208, 208, 208)'; // 乗算後に約 0.36..0.44 のサテン壁面へ校正
     r.fillRect(0, 0, size, size);
 
     b.fillStyle = 'rgb(140, 140, 140)';
@@ -1275,7 +1275,7 @@ function createSoftGlowMap(anisotropy: number): THREE.CanvasTexture {
 }
 
 // ===========================================================================
-// f) 屋上空間ホログラムロゴ「ZERO FRONTIER」 (1024x384・透明背景 Additive 対応)
+// f) 屋上空間ホログラムロゴ「ZERO FRONTIER」 (1024x384・昼空 NormalBlending 鮮明視認設計)
 // ===========================================================================
 function createRooftopHoloLogoMap(anisotropy: number): THREE.CanvasTexture {
   const w = 1024;
@@ -1284,87 +1284,115 @@ function createRooftopHoloLogoMap(anisotropy: number): THREE.CanvasTexture {
   if (ctx) {
     ctx.clearRect(0, 0, w, h);
 
-    // 淡いホログラム光帯ベース（中央発光グラデーション）
-    const aura = ctx.createRadialGradient(w * 0.5, h * 0.5, 40, w * 0.5, h * 0.5, w * 0.48);
-    aura.addColorStop(0, 'rgba(72, 240, 255, 0.36)');
-    aura.addColorStop(0.52, 'rgba(14, 185, 255, 0.16)');
-    aura.addColorStop(1, 'rgba(0, 110, 255, 0.0)');
-    ctx.fillStyle = aura;
-    ctx.fillRect(0, 0, w, h);
+    // 昼の青空背景でも白飛びせず文字がクッキリ読める濃紺〜ダークシアン半透明ホロフレーム
+    drawRoundedRectPath(ctx, 18, 22, w - 36, h - 44, 28);
+    const panelBg = ctx.createLinearGradient(0, 22, 0, h - 22);
+    panelBg.addColorStop(0, 'rgba(4, 22, 52, 0.86)');
+    panelBg.addColorStop(0.5, 'rgba(7, 40, 82, 0.82)');
+    panelBg.addColorStop(1, 'rgba(4, 20, 48, 0.88)');
+    ctx.fillStyle = panelBg;
+    ctx.fill();
 
-    // 上下サイバーフレーミングライン＆四隅ブラケット
-    ctx.strokeStyle = 'rgba(110, 245, 255, 0.85)';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(46, 36);
-    ctx.lineTo(w - 46, 36);
-    ctx.moveTo(46, h - 36);
-    ctx.lineTo(w - 46, h - 36);
+    // 中心のシアンホログラムバックライト（控えめにして文字コントラストを保護）
+    const aura = ctx.createRadialGradient(w * 0.5, h * 0.46, 30, w * 0.5, h * 0.46, w * 0.46);
+    aura.addColorStop(0, 'rgba(0, 220, 255, 0.24)');
+    aura.addColorStop(0.6, 'rgba(14, 130, 235, 0.10)');
+    aura.addColorStop(1, 'rgba(0, 20, 60, 0.0)');
+    ctx.fillStyle = aura;
+    ctx.fill();
+
+    // 外枠ネオンボーダー（鮮やかエレクトリックシアン＋内側ブルーライン）
+    ctx.strokeStyle = '#00e5ff';
+    ctx.lineWidth = 6;
+    drawRoundedRectPath(ctx, 18, 22, w - 36, h - 44, 28);
     ctx.stroke();
 
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.65)';
+    ctx.lineWidth = 2.5;
+    drawRoundedRectPath(ctx, 32, 34, w - 64, h - 68, 20);
+    ctx.stroke();
+
+    // 四隅サイバーコーナーブラケット
     const drawCorner = (cx: number, cy: number, dx: number, dy: number): void => {
-      ctx.strokeStyle = '#c8fdff';
-      ctx.lineWidth = 6;
+      ctx.strokeStyle = '#b8fbff';
+      ctx.lineWidth = 7;
       ctx.beginPath();
-      ctx.moveTo(cx + dx * 48, cy);
+      ctx.moveTo(cx + dx * 52, cy);
       ctx.lineTo(cx, cy);
-      ctx.lineTo(cx, cy + dy * 42);
+      ctx.lineTo(cx, cy + dy * 44);
       ctx.stroke();
     };
-    drawCorner(26, 26, 1, 1);
-    drawCorner(w - 26, 26, -1, 1);
-    drawCorner(26, h - 26, 1, -1);
-    drawCorner(w - 26, h - 26, -1, -1);
+    drawCorner(22, 26, 1, 1);
+    drawCorner(w - 22, 26, -1, 1);
+    drawCorner(22, h - 26, 1, -1);
+    drawCorner(w - 22, h - 26, -1, -1);
 
     // 左右六角形エンブレム装飾
-    for (const sx of [108, w - 108]) {
-      ctx.strokeStyle = 'rgba(84, 242, 255, 0.78)';
+    for (const sx of [96, w - 96]) {
+      ctx.fillStyle = 'rgba(0, 212, 255, 0.16)';
+      drawHexagon(ctx, sx, h * 0.5, 42);
+      ctx.fill();
+      ctx.strokeStyle = '#28f0ff';
       ctx.lineWidth = 4;
-      drawHexagon(ctx, sx, h * 0.5, 44);
+      drawHexagon(ctx, sx, h * 0.5, 42);
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(186, 250, 255, 0.9)';
+      ctx.strokeStyle = '#d8fdff';
       ctx.lineWidth = 2.5;
-      drawHexagon(ctx, sx, h * 0.5, 26);
+      drawHexagon(ctx, sx, h * 0.5, 24);
       ctx.stroke();
     }
 
-    // メイン空間ホログラムタイトル「ZERO FRONTIER」
+    // ホログラム走査線（文字の下層に薄く配置して視認性維持）
+    ctx.fillStyle = 'rgba(56, 238, 255, 0.08)';
+    for (let y = 40; y < h - 40; y += 8) {
+      ctx.fillRect(36, y, w - 72, 2);
+    }
+
+    // メイン空間ホログラムタイトル「ZERO FRONTIER」（濃紺縁取り＋強ドロップシャドウ＋鮮やか白〜シアン文字）
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.shadowColor = '#00e5ff';
-    ctx.shadowBlur = 26;
-    const textGrad = ctx.createLinearGradient(0, 96, 0, 240);
-    textGrad.addColorStop(0, '#ffffff');
-    textGrad.addColorStop(0.45, '#b6fbff');
-    textGrad.addColorStop(1, '#30e6ff');
-    ctx.fillStyle = textGrad;
-    ctx.font = '900 92px "Segoe UI", "Helvetica Neue", Arial, sans-serif';
-    ctx.fillText('ZERO FRONTIER', w * 0.5, 168);
+    ctx.font = '900 88px "Segoe UI", "Helvetica Neue", Arial, sans-serif';
 
-    // 輪郭エッジ発光で遠景視認性を極大化
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = 'rgba(230, 254, 255, 0.85)';
-    ctx.strokeText('ZERO FRONTIER', w * 0.5, 168);
-
-    // サブタイトル帯
+    // 濃紺アウトライン＋ドロップシャドウ
+    ctx.shadowColor = 'rgba(2, 10, 28, 0.95)';
     ctx.shadowBlur = 14;
-    ctx.fillStyle = '#a8f8ff';
-    ctx.font = '800 32px "Segoe UI", Arial, sans-serif';
-    ctx.fillText('NEXT-GEN FULL-DIVE VR ARENA // TAKESHIBA', w * 0.5, 266);
-    ctx.restore();
+    ctx.shadowOffsetY = 5;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 12;
+    ctx.strokeStyle = '#03122a';
+    ctx.strokeText('ZERO FRONTIER', w * 0.5, 162);
 
-    // ホログラム走査線エフェクト
-    ctx.fillStyle = 'rgba(180, 252, 255, 0.12)';
-    for (let y = 38; y < h - 38; y += 8) {
-      ctx.fillRect(34, y, w - 68, 2);
-    }
+    // 鮮やかな白〜シアン塗り＋シアン発光グロウ
+    ctx.shadowColor = '#00d8ff';
+    ctx.shadowBlur = 16;
+    ctx.shadowOffsetY = 0;
+    const textGrad = ctx.createLinearGradient(0, 104, 0, 224);
+    textGrad.addColorStop(0, '#ffffff');
+    textGrad.addColorStop(0.5, '#d8fbff');
+    textGrad.addColorStop(1, '#38efff');
+    ctx.fillStyle = textGrad;
+    ctx.fillText('ZERO FRONTIER', w * 0.5, 162);
+
+    // サブタイトル帯（濃いネイビーピル＋高コントラスト文字）
+    drawRoundedRectPath(ctx, 180, 240, w - 360, 56, 14);
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(2, 18, 42, 0.85)';
+    ctx.fill();
+    ctx.strokeStyle = '#00e5ff';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    ctx.fillStyle = '#a8f8ff';
+    ctx.font = '800 28px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('TAKESHIBA FULL-DIVE VR ARENA', w * 0.5, 269);
+    ctx.restore();
   }
   return finalizeTexture(canvas, true, false, anisotropy);
 }
 
 // ===========================================================================
-// g) 屋上カッチョ立体ホログラム用 笑顔バイザーフェイス (256x128)
+// g) 屋上カッチョ立体ホログラム用 笑顔バイザーフェイス (256x128・昼空 NormalBlending 鮮明コントラスト)
 // ===========================================================================
 function createKacchoHoloFaceMap(anisotropy: number): THREE.CanvasTexture {
   const w = 256;
@@ -1373,54 +1401,61 @@ function createKacchoHoloFaceMap(anisotropy: number): THREE.CanvasTexture {
   if (ctx) {
     ctx.clearRect(0, 0, w, h);
 
+    // 濃いネイビーの曲面バイザー本体（昼空でも顔パーツが埋もれず一目で分かるコントラスト）
+    drawRoundedRectPath(ctx, 4, 4, w - 8, h - 8, 28);
     const bg = ctx.createLinearGradient(0, 0, 0, h);
-    bg.addColorStop(0, 'rgba(2, 28, 52, 0.72)');
-    bg.addColorStop(0.5, 'rgba(4, 48, 82, 0.8)');
-    bg.addColorStop(1, 'rgba(2, 24, 46, 0.72)');
+    bg.addColorStop(0, 'rgba(5, 20, 46, 0.96)');
+    bg.addColorStop(0.5, 'rgba(9, 34, 72, 0.95)');
+    bg.addColorStop(1, 'rgba(4, 16, 38, 0.97)');
     ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, w, h);
+    ctx.fill();
 
-    // 走査線
-    ctx.fillStyle = 'rgba(110, 246, 255, 0.14)';
-    for (let y = 4; y < h; y += 6) {
-      ctx.fillRect(0, y, w, 2);
+    // バイザー外周シアンエッジライン
+    ctx.strokeStyle = '#38f0ff';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    // 微細なホロ走査線
+    ctx.fillStyle = 'rgba(56, 232, 255, 0.09)';
+    for (let y = 10; y < h - 10; y += 6) {
+      ctx.fillRect(10, y, w - 20, 1.5);
     }
 
     ctx.save();
-    ctx.strokeStyle = '#9ffaff';
-    ctx.fillStyle = '#9ffaff';
+    ctx.strokeStyle = '#e8feff';
+    ctx.fillStyle = '#e8feff';
     ctx.shadowColor = '#00e5ff';
-    ctx.shadowBlur = 16;
+    ctx.shadowBlur = 14;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // カッチョの嬉しい ^ ^ 笑顔LEDアイ
-    ctx.lineWidth = 10;
+    // カッチョの嬉しい ^ ^ 笑顔LEDアイ（クッキリ太め）
+    ctx.lineWidth = 11;
     ctx.beginPath();
-    ctx.moveTo(58, 62);
-    ctx.quadraticCurveTo(80, 32, 102, 62);
+    ctx.moveTo(56, 64);
+    ctx.quadraticCurveTo(80, 28, 104, 64);
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.moveTo(154, 62);
-    ctx.quadraticCurveTo(176, 32, 198, 62);
+    ctx.moveTo(152, 64);
+    ctx.quadraticCurveTo(176, 28, 200, 64);
     ctx.stroke();
 
-    // ほっぺのシアン輝点チーク
-    ctx.fillStyle = '#5eeeff';
-    ctx.shadowBlur = 10;
+    // ほっぺの鮮やかシアン輝点チーク
+    ctx.fillStyle = '#38f4ff';
+    ctx.shadowBlur = 8;
     for (const cx of [48, 208]) {
       ctx.beginPath();
-      ctx.arc(cx - 6, 78, 3.5, 0, Math.PI * 2);
-      ctx.arc(cx, 79.5, 3.5, 0, Math.PI * 2);
-      ctx.arc(cx + 6, 78, 3.5, 0, Math.PI * 2);
+      ctx.arc(cx - 6, 80, 4, 0, Math.PI * 2);
+      ctx.arc(cx, 81.5, 4, 0, Math.PI * 2);
+      ctx.arc(cx + 6, 80, 4, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // 大きく開いた笑顔の口
-    ctx.fillStyle = '#d4fdff';
+    // クッキリ笑顔の口
+    ctx.fillStyle = '#b8fbff';
     ctx.beginPath();
-    ctx.arc(128, 84, 17, 0.12 * Math.PI, 0.88 * Math.PI);
+    ctx.arc(128, 84, 18, 0.1 * Math.PI, 0.9 * Math.PI);
     ctx.closePath();
     ctx.fill();
     ctx.restore();

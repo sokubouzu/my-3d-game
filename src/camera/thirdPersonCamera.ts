@@ -47,7 +47,9 @@ export class ThirdPersonCamera {
 
   private yaw = 0; // 0 = プレイヤー背後(-Z)から前方(+Z)を見る
   private pitch: number;
+  private readonly defaultPitch: number;
   private distance: number;
+  private readonly defaultDistance: number;
   private currentActualDistance: number;
 
   private readonly currentTarget = new THREE.Vector3();
@@ -86,11 +88,13 @@ export class ThirdPersonCamera {
     options: ThirdPersonCameraOptions = {},
   ) {
     this.camera = camera;
-    this.distance = options.initialDistance ?? 4.2;
+    this.defaultDistance = options.initialDistance ?? 4.2;
+    this.distance = this.defaultDistance;
     this.currentActualDistance = this.distance;
     this.minDistance = options.minDistance ?? 2.4;
     this.maxDistance = options.maxDistance ?? 7.5;
-    this.pitch = options.initialPitch ?? 0.24;
+    this.defaultPitch = options.initialPitch ?? 0.24;
+    this.pitch = this.defaultPitch;
     this.minPitch = options.minPitch ?? -0.18;
     this.maxPitch = options.maxPitch ?? 1.15;
     this.targetHeight = options.targetHeight ?? 1.42;
@@ -240,11 +244,21 @@ export class ThirdPersonCamera {
 
   /** ホイール等によるカメラ距離調整 */
   public applyZoomDelta(delta: number): void {
-    if (delta === 0) return;
+    if (!Number.isFinite(delta) || delta === 0) return;
     this.distance = Math.max(
       this.minDistance,
       Math.min(this.maxDistance, this.distance + delta),
     );
+  }
+
+  /** FIX-ZF-VISUAL-LIGHT-ZOOM: VR 入退室・リトライ・復帰時にカメラ距離・ズーム・シェイクを基準値へ強制リセット */
+  public resetZoomAndDistance(): void {
+    this.distance = this.defaultDistance;
+    this.currentActualDistance = this.defaultDistance;
+    this.pitch = this.defaultPitch;
+    this.shakeIntensity = 0;
+    this.indoorActive = false;
+    this.indoorBlend = 0;
   }
 
   /** 徒歩モード: プレイヤー位置に追従してカメラの姿勢を更新（建物遮蔽回避あり） */

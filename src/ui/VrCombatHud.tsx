@@ -291,6 +291,8 @@ const MODAL_CARD_STYLE: CSSProperties = {
   width: 'min(520px, 94vw)',
   maxHeight: '92vh',
   overflowY: 'auto',
+  touchAction: 'pan-y',
+  overscrollBehavior: 'contain',
   display: 'flex',
   flexDirection: 'column',
   gap: '12px',
@@ -464,7 +466,10 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
         releaseAllInputs();
       }
     };
-    const onResizeOrOrient = () => releaseAllInputs();
+    const onResizeOrOrient = () => {
+      releaseAllInputs();
+      window.scrollTo(0, 0);
+    };
 
     window.addEventListener('blur', onBlur);
     document.addEventListener('visibilitychange', onVisibility);
@@ -588,6 +593,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
   };
 
   const handleStickDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
     e.stopPropagation();
     if (hud.isPaused || stickPointerIdRef.current !== null) return;
     const el = stickZoneRef.current;
@@ -634,6 +640,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
     if (hud.isPaused) return;
     if (lookPointerIdRef.current !== null) return;
     if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
+    e.preventDefault();
     lookPointerIdRef.current = e.pointerId;
     lookLastPosRef.current = { x: e.clientX, y: e.clientY };
     try {
@@ -667,6 +674,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
 
   // --- パルス連射ボタン ---
   const handleFireDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
     e.stopPropagation();
     if (hud.isPaused) return;
     firePointerIdRef.current = e.pointerId;
@@ -767,6 +775,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
             color: '#f0f9ff',
             userSelect: 'none',
             WebkitUserSelect: 'none',
+            WebkitTouchCallout: 'none',
             touchAction: 'none',
           }}
         >
@@ -809,6 +818,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
           {!hud.isPaused && (
             <div
               aria-label="してん そうさ エリア"
+              data-game-touch-control="true"
               onPointerDown={handleLookDown}
               onPointerMove={handleLookMove}
               onPointerUp={handleLookEnd}
@@ -819,6 +829,9 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                 inset: 0,
                 pointerEvents: 'auto',
                 touchAction: 'none',
+                userSelect: 'none',
+                WebkitUserSelect: 'none',
+                WebkitTouchCallout: 'none',
                 zIndex: 1,
               }}
             />
@@ -1708,6 +1721,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
               ref={stickZoneRef}
               role="application"
               aria-label="いどう スティック"
+              data-game-touch-control="true"
               onPointerDown={handleStickDown}
               onPointerMove={handleStickMove}
               onPointerUp={handleStickEnd}
@@ -1724,6 +1738,9 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                 borderRadius: '50%',
                 pointerEvents: 'auto',
                 touchAction: 'none',
+                userSelect: 'none',
+                WebkitUserSelect: 'none',
+                WebkitTouchCallout: 'none',
                 background: stickActive
                   ? 'radial-gradient(circle, rgba(14, 165, 233, 0.24), rgba(6, 20, 38, 0.72))'
                   : 'radial-gradient(circle, rgba(15, 37, 64, 0.48), rgba(6, 20, 38, 0.62))',
@@ -1825,7 +1842,9 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
               {hud.terminalAvailable ? (
                 <button
                   type="button"
+                  data-game-touch-control="true"
                   onPointerDown={(e) => {
+                    e.preventDefault();
                     e.stopPropagation();
                     onActivateTerminal();
                   }}
@@ -1840,6 +1859,10 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                     fontSize: '16px',
                     fontWeight: 900,
                     cursor: 'pointer',
+                    touchAction: 'none',
+                    userSelect: 'none',
+                    WebkitUserSelect: 'none',
+                    WebkitTouchCallout: 'none',
                     boxShadow:
                       '0 0 26px rgba(34, 211, 238, 0.56), 0 8px 22px rgba(0, 14, 30, 0.5)',
                   }}
@@ -1899,8 +1922,10 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
               <button
                 type="button"
                 aria-label="とくしゅ ZERO NOVA"
+                data-game-touch-control="true"
                 disabled={!hud.isNovaReady}
                 onPointerDown={(e) => {
+                  e.preventDefault();
                   e.stopPropagation();
                   if (hud.isNovaReady) {
                     onZeroNovaPress();
@@ -1915,6 +1940,9 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                   borderRadius: hud.isNovaReady ? '22px' : '50%',
                   pointerEvents: 'auto',
                   touchAction: 'none',
+                  userSelect: 'none',
+                  WebkitUserSelect: 'none',
+                  WebkitTouchCallout: 'none',
                   padding: 0,
                   border: hud.isNovaReady
                     ? '2.5px solid #fde047'
@@ -1997,7 +2025,9 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
               <button
                 type="button"
                 aria-label="かいひ"
+                data-game-touch-control="true"
                 onPointerDown={(e) => {
+                  e.preventDefault();
                   e.stopPropagation();
                   onDodgePress();
                 }}
@@ -2010,6 +2040,9 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                   borderRadius: '50%',
                   pointerEvents: 'auto',
                   touchAction: 'none',
+                  userSelect: 'none',
+                  WebkitUserSelect: 'none',
+                  WebkitTouchCallout: 'none',
                   padding: 0,
                   border: hud.isInReversalFlashWindow
                     ? '3px solid #ecfeff'
@@ -2096,6 +2129,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
               <button
                 type="button"
                 aria-label="パルス はっしゃ"
+                data-game-touch-control="true"
                 onPointerDown={handleFireDown}
                 onPointerUp={handleFireEnd}
                 onPointerCancel={handleFireEnd}
@@ -2109,6 +2143,9 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                   borderRadius: '50%',
                   pointerEvents: 'auto',
                   touchAction: 'none',
+                  userSelect: 'none',
+                  WebkitUserSelect: 'none',
+                  WebkitTouchCallout: 'none',
                   padding: 0,
                   border: hud.isFiringPulse
                     ? '3px solid #a5f3fc'

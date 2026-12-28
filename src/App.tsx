@@ -466,6 +466,145 @@ export function App() {
     };
   }, []);
 
+  // FIX-ZF-VISUAL-LIGHT-ZOOM: iPadOS WebKit（Chrome on iPadOS 含む）のピンチズーム＆ダブルタップ拡大を
+  // アプリ常駐で完全抑止（VR 中に TouchControls がアンマウントされても継続有効、マルチタッチ戦闘＆モーダル縦スクロールは保護）
+  useEffect(() => {
+    const isScrollableOrFormTarget = (target: EventTarget | null): boolean => {
+      let node: HTMLElement | null =
+        target instanceof HTMLElement ? target : null;
+      while (node) {
+        const tag = node.tagName;
+        if (
+          tag === 'INPUT' ||
+          tag === 'TEXTAREA' ||
+          tag === 'SELECT' ||
+          node.isContentEditable ||
+          node.dataset.allowScroll === 'true'
+        ) {
+          return true;
+        }
+        const style = window.getComputedStyle(node);
+        const overflowY = style.overflowY;
+        if (
+          (overflowY === 'auto' || overflowY === 'scroll') &&
+          node.scrollHeight > node.clientHeight + 2
+        ) {
+          return true;
+        }
+        node = node.parentElement;
+      }
+      return false;
+    };
+
+    const isDirectGameControlTarget = (target: EventTarget | null): boolean => {
+      let node: HTMLElement | null =
+        target instanceof HTMLElement ? target : null;
+      while (node) {
+        if (
+          node.tagName === 'CANVAS' ||
+          node.dataset.gameTouchControl === 'true' ||
+          node.classList.contains('touch-layer') ||
+          node.classList.contains('camera-drag-zone') ||
+          node.classList.contains('virtual-stick-base')
+        ) {
+          return true;
+        }
+        node = node.parentElement;
+      }
+      return false;
+    };
+
+    const preventWebKitGesture = (event: Event): void => {
+      event.preventDefault();
+    };
+
+    const handleMultiTouchMove = (event: TouchEvent): void => {
+      if (event.touches.length >= 2 && !isScrollableOrFormTarget(event.target)) {
+        event.preventDefault();
+      }
+    };
+
+    let lastTouchEndMs = 0;
+    let lastTouchEndX = 0;
+    let lastTouchEndY = 0;
+
+    const handleDoubleTapGuard = (event: TouchEvent): void => {
+      if (event.touches.length !== 0 || event.changedTouches.length !== 1) {
+        return;
+      }
+      const touch = event.changedTouches[0];
+      const now = performance.now();
+      const dt = now - lastTouchEndMs;
+      const dist = Math.hypot(
+        touch.clientX - lastTouchEndX,
+        touch.clientY - lastTouchEndY,
+      );
+      lastTouchEndMs = now;
+      lastTouchEndX = touch.clientX;
+      lastTouchEndY = touch.clientY;
+
+      if (
+        dt > 0 &&
+        dt <= 320 &&
+        dist <= 56 &&
+        !isScrollableOrFormTarget(event.target) &&
+        isDirectGameControlTarget(event.target)
+      ) {
+        event.preventDefault();
+      }
+    };
+
+    const handleDblClickGuard = (event: MouseEvent): void => {
+      if (
+        !isScrollableOrFormTarget(event.target) &&
+        isDirectGameControlTarget(event.target)
+      ) {
+        event.preventDefault();
+      }
+    };
+
+    const resetViewportScroll = (): void => {
+      window.scrollTo(0, 0);
+    };
+
+    window.addEventListener('gesturestart', preventWebKitGesture, {
+      passive: false,
+    });
+    window.addEventListener('gesturechange', preventWebKitGesture, {
+      passive: false,
+    });
+    window.addEventListener('gestureend', preventWebKitGesture, {
+      passive: false,
+    });
+    document.addEventListener('touchmove', handleMultiTouchMove, {
+      passive: false,
+    });
+    document.addEventListener('touchend', handleDoubleTapGuard, {
+      passive: false,
+    });
+    document.addEventListener('dblclick', handleDblClickGuard, {
+      passive: false,
+    });
+    window.addEventListener('resize', resetViewportScroll);
+    window.addEventListener('orientationchange', resetViewportScroll);
+    const visualViewport = window.visualViewport;
+    visualViewport?.addEventListener('resize', resetViewportScroll);
+    visualViewport?.addEventListener('scroll', resetViewportScroll);
+
+    return () => {
+      window.removeEventListener('gesturestart', preventWebKitGesture);
+      window.removeEventListener('gesturechange', preventWebKitGesture);
+      window.removeEventListener('gestureend', preventWebKitGesture);
+      document.removeEventListener('touchmove', handleMultiTouchMove);
+      document.removeEventListener('touchend', handleDoubleTapGuard);
+      document.removeEventListener('dblclick', handleDblClickGuard);
+      window.removeEventListener('resize', resetViewportScroll);
+      window.removeEventListener('orientationchange', resetViewportScroll);
+      visualViewport?.removeEventListener('resize', resetViewportScroll);
+      visualViewport?.removeEventListener('scroll', resetViewportScroll);
+    };
+  }, []);
+
   const handleMoveChange = useCallback((x: number, y: number) => {
     engineRef.current?.setTouchMove(x, y);
   }, []);
