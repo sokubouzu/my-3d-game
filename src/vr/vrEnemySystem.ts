@@ -62,6 +62,11 @@ export interface VrEnemySystemCallbacks {
     footZ?: number,
   ) => void;
   readonly onEnemyDefeated?: (enemy: VrEnemySnapshot) => void;
+  readonly onWaveCleared?: (
+    clearedWaveIndex: number,
+    nextWaveIndex: number,
+  ) => void;
+  readonly onWalkerSpawned?: (enemy: VrEnemySnapshot) => void;
 }
 
 export interface VrEnemyDamageResult {
@@ -87,7 +92,9 @@ export interface VrEnemySystemHandle {
     stageId: VrStageId;
     accessMode: VrAccessMode;
     missionTimeSec: number;
+    holdWaveAdvance?: boolean;
   }): boolean;
+  advanceToNextWave(): boolean;
   stopAndClearAll(): void;
   enforceSafetyMode(phase: VrScenePhase, accessMode: VrAccessMode): void;
   getActiveEnemies(): readonly VrEnemySnapshot[];
@@ -97,12 +104,20 @@ export interface VrEnemySystemHandle {
     damage: number,
     stunSec?: number,
   ): VrEnemyDamageResult;
+  applyFlinchToEnemy(enemyId: string, flinchSec: number): boolean;
   applyAreaNova(
     centerX: number,
     centerZ: number,
     radiusM: number,
     damage: number,
     stunSec: number,
+  ): VrEnemyNovaResult;
+  applyAreaDamageAndFlinch(
+    centerX: number,
+    centerZ: number,
+    radiusM: number,
+    damage: number,
+    flinchSec: number,
   ): VrEnemyNovaResult;
   notifyReversalSucceeded(missionTimeSec: number): void;
   notifyTerminalActivated(missionTimeSec: number): void;
@@ -114,6 +129,7 @@ export interface VrEnemySystemHandle {
     playerZ: number,
     playerVx?: number,
     playerVz?: number,
+    enemyTimeScale?: number,
   ): void;
   dispose(): void;
 }
@@ -135,6 +151,7 @@ interface MutableEnemySnapshot {
   maxHp: number;
   state: VrEnemyAiState;
   stunRemainingSec: number;
+  flinchRemainingSec: number;
   isArmored: boolean;
   alive: boolean;
 }
@@ -148,6 +165,7 @@ interface MutableWaveProgress {
   allWavesEnemiesCleared: boolean;
   requiresTerminalToFinish: boolean;
   practiceReversalDone: boolean;
+  awaitingNextWaveAdvance: boolean;
 }
 
 interface WaveSpawnSpec {
@@ -295,6 +313,7 @@ interface EnemyRuntime {
   stateTimer: number;
   stateDuration: number;
   stunRemainingSec: number;
+  flinchRemainingSec: number;
   isArmored: boolean;
   alive: boolean;
   canTelegraph: boolean;
@@ -332,7 +351,7 @@ const HOLOGRAM_TELEGRAPH_DAMAGE = 10;
 
 const DRONE_HP = 110;
 const DRONE_HOVER_Y = 1.35;
-const DRONE_TELEGRAPH_CHARGE_SEC = 0.82;
+const DRONE_TELEGRAPH_CHARGE_SEC = 0.90;
 const DRONE_TELEGRAPH_HALF_WIDTH_M = 1.05;
 const DRONE_TELEGRAPH_LENGTH_M = 20.0;
 const DRONE_TELEGRAPH_DAMAGE = 18;
@@ -341,14 +360,14 @@ const DRONE_RECOVERY_SEC = 0.78;
 const DRONE_BOLT_SPEED_MPS = 28.0;
 
 const SENTINEL_HP = 320;
-const SENTINEL_TELEGRAPH_CHARGE_SEC = 0.85;
+const SENTINEL_TELEGRAPH_CHARGE_SEC = 0.95;
 const SENTINEL_TELEGRAPH_RADIUS_M = 10.0;
 const SENTINEL_TELEGRAPH_DAMAGE = 28;
 const SENTINEL_ATTACK_RELEASE_SEC = 0.34;
 const SENTINEL_RECOVERY_SEC = 1.15;
 const SENTINEL_ARMOR_DAMAGE_MULT = 0.62;
 const SENTINEL_VULNERABLE_DAMAGE_MULT = 1.40;
-const SENTINEL_PLASMA_CHARGE_SEC = 0.55;
+const SENTINEL_PLASMA_CHARGE_SEC = 0.88;
 const SENTINEL_PLASMA_BURST_COUNT = 3;
 const SENTINEL_PLASMA_BURST_INTERVAL_SEC = 0.24;
 const SENTINEL_PLASMA_SPEED_MPS = 22.0;
@@ -571,6 +590,8 @@ const COLOR_AMBER_WARN = new THREE.Color(0xff9b28);
 const COLOR_ORANGE_ALERT = new THREE.Color(0xff4c18);
 const COLOR_RED_HOT = new THREE.Color(0xff2a14);
 const COLOR_ELECTRIC_STUN = new THREE.Color(0x4ce4ff);
+const COLOR_REVERSAL_GOLD = new THREE.Color(0xffdf40);
+const COLOR_REVERSAL_CYAN_FLASH = new THREE.Color(0x38f6ff);
 const COLOR_PEARL_BASE = new THREE.Color(0xf4f9ff);
 const COLOR_SENTINEL_VULN = new THREE.Color(0x2deeff);
 const COLOR_DARK_OFF = new THREE.Color(0x162432);
@@ -642,6 +663,7 @@ function cloneSnapshot(enemy: EnemyRuntime): VrEnemySnapshot {
     maxHp: enemy.snapshot.maxHp,
     state: enemy.snapshot.state,
     stunRemainingSec: enemy.snapshot.stunRemainingSec,
+    flinchRemainingSec: enemy.snapshot.flinchRemainingSec,
     isArmored: enemy.snapshot.isArmored,
     alive: enemy.snapshot.alive,
   };
@@ -656,6 +678,7 @@ function syncEnemySnapshotInPlace(enemy: EnemyRuntime): void {
   s.hp = enemy.hp;
   s.state = enemy.state;
   s.stunRemainingSec = enemy.stunRemainingSec;
+  s.flinchRemainingSec = enemy.flinchRemainingSec;
   s.isArmored = enemy.isArmored;
   s.alive = enemy.alive;
 }
@@ -1513,6 +1536,8 @@ export function createVrEnemySystem(
   let terminalActivatedCount = 0;
   let practiceReversalDone = false;
   let allWavesEnemiesCleared = false;
+  let holdWaveAdvance = false;
+  let awaitingNextWaveAdvance = false;
   let enemySeq = 0;
   let attackSeq = 0;
   let lastKnownMissionTimeSec = 0;
@@ -1530,6 +1555,7 @@ export function createVrEnemySystem(
     allWavesEnemiesCleared: false,
     requiresTerminalToFinish: false,
     practiceReversalDone: false,
+    awaitingNextWaveAdvance: false,
   };
 
   // =========================================================================
@@ -2148,6 +2174,7 @@ export function createVrEnemySystem(
       maxHp,
       state: 'spawn',
       stunRemainingSec: 0,
+      flinchRemainingSec: 0,
       isArmored,
       alive: true,
     };
@@ -2187,6 +2214,7 @@ export function createVrEnemySystem(
       stateTimer: 0,
       stateDuration: spawnDuration,
       stunRemainingSec: 0,
+      flinchRemainingSec: 0,
       isArmored,
       alive: true,
       canTelegraph: spec.canTelegraph,
@@ -2478,6 +2506,7 @@ export function createVrEnemySystem(
     waveProgressCache.allWavesEnemiesCleared = allWavesEnemiesCleared;
     waveProgressCache.requiresTerminalToFinish = needsTerminal;
     waveProgressCache.practiceReversalDone = practiceReversalDone;
+    waveProgressCache.awaitingNextWaveAdvance = awaitingNextWaveAdvance;
   }
 
   function tryPromoteEnemyToGlb(e: EnemyRuntime): void {
@@ -2574,16 +2603,25 @@ export function createVrEnemySystem(
 
     waveIndex = cfg.waveIndex;
     totalWaves = waves.length;
+    awaitingNextWaveAdvance = false;
 
     // すでに消滅完了した旧個体だけを片付け、直近撃破のパワーダウン演出は自然に最後まで再生させる
     pruneFinishedDefeatedEnemies();
 
+    let firstWalker: EnemyRuntime | null = null;
     for (let i = 0; i < cfg.spawns.length; i += 1) {
-      spawnEnemyFromSpec(cfg.spawns[i]);
+      const spawned = spawnEnemyFromSpec(cfg.spawns[i]);
+      if (spawned && spawned.kind === 'sentinel_02' && firstWalker === null) {
+        firstWalker = spawned;
+      }
     }
 
     rebuildActiveEnemiesCache();
     syncWaveProgressCache();
+
+    if (firstWalker !== null) {
+      callbacks?.onWalkerSpawned?.(cloneSnapshot(firstWalker));
+    }
   }
 
   function evaluateWaveProgression(): void {
@@ -2599,6 +2637,14 @@ export function createVrEnemySystem(
     }
 
     if (waveIndex < totalWaves) {
+      if (holdWaveAdvance && currentStageId === 'chapter1_lab') {
+        if (!awaitingNextWaveAdvance) {
+          awaitingNextWaveAdvance = true;
+          syncWaveProgressCache();
+          callbacks?.onWaveCleared?.(waveIndex, waveIndex + 1);
+        }
+        return;
+      }
       spawnWave(waveIndex + 1);
       return;
     }
@@ -2636,17 +2682,46 @@ export function createVrEnemySystem(
     enemy.burstCooldownSec = 0;
     enemy.burstShotIndex = 0;
 
+    attackSeq += 1;
+    const attackId = `zf_plasma_tele_${activeRunId}_${attackSeq}_${enemy.id}`;
+    enemy.currentAttackId = attackId;
+
     const dx = playerX - enemy.x;
     const dz = playerZ - enemy.z;
     const dist = Math.hypot(dx, dz);
+    let dirX = Math.sin(enemy.yaw);
+    let dirZ = Math.cos(enemy.yaw);
     if (dist > 0.001) {
-      enemy.yaw = Math.atan2(dx, dz);
-      enemy.chargeDirX = dx / dist;
-      enemy.chargeDirZ = dz / dist;
+      dirX = dx / dist;
+      dirZ = dz / dist;
+      enemy.yaw = Math.atan2(dirX, dirZ);
     }
+    enemy.chargeDirX = dirX;
+    enemy.chargeDirZ = dirZ;
 
     syncEnemySnapshotInPlace(enemy);
     callbacks?.onEnemyChargeStart?.(cloneSnapshot(enemy), false);
+
+    // 砲撃発射 0.88 秒前から 3 段階テレグラフ（床照準ライン＋敵周囲収束リング→金/シアン閃光）を発火
+    // 実際の被弾ダメージは発射されるプラズマ弾側で計算するため、ライン予告波は damage: 0 とする
+    const waveSpec: VrTelegraphWaveSpec = {
+      attackId,
+      sourceEnemyId: enemy.id,
+      sourceKind: enemy.kind,
+      shape: 'line',
+      strength: 'normal',
+      originX: enemy.x,
+      originY: VR_STAGE_CONFIG.floorY,
+      originZ: enemy.z,
+      dirX,
+      dirZ,
+      radiusM: 1.15,
+      lengthM: 22.0,
+      spawnMissionTimeSec: missionTimeSec,
+      impactMissionTimeSec: missionTimeSec + SENTINEL_PLASMA_CHARGE_SEC,
+      damage: 0,
+    };
+    callbacks?.onEmitTelegraph?.(waveSpec);
   }
 
   function emitSentinelPlasmaShot(
@@ -2901,6 +2976,9 @@ export function createVrEnemySystem(
         ? SENTINEL_ARMOR_DAMAGE_MULT
         : SENTINEL_VULNERABLE_DAMAGE_MULT;
     }
+    if (enemy.flinchRemainingSec > 0) {
+      dmgMult *= VR_COMBAT_CONSTANTS.REVERSAL_ENEMY_FLINCH_DAMAGE_MULT;
+    }
 
     const effectiveDamage = Math.max(0, damage * dmgMult);
     enemy.hp = Math.max(0, enemy.hp - effectiveDamage);
@@ -2913,6 +2991,7 @@ export function createVrEnemySystem(
       enemy.state = 'defeated';
       enemy.isArmored = false;
       enemy.stunRemainingSec = 0;
+      enemy.flinchRemainingSec = 0;
       enemy.defeatAnimTimer = 0;
       enemy.currentAttackId = null;
       enemy.burstRemaining = 0;
@@ -3096,6 +3175,9 @@ export function createVrEnemySystem(
     }
     if (enemy.hitShakeTimer > 0) {
       enemy.hitShakeTimer = Math.max(0, enemy.hitShakeTimer - dt);
+    }
+    if (enemy.flinchRemainingSec > 0) {
+      enemy.flinchRemainingSec = Math.max(0, enemy.flinchRemainingSec - dt);
     }
 
     // 撃破パワーダウン演出
@@ -3571,6 +3653,15 @@ export function createVrEnemySystem(
               ),
           )
         : 0;
+    const telegraphWindowSec =
+      currentStageId === 'practice_abstract'
+        ? VR_COMBAT_CONSTANTS.REVERSAL_WINDOW_PRACTICE_SEC
+        : VR_COMBAT_CONSTANTS.REVERSAL_WINDOW_GOOD_SEC;
+    const timeToImpact = enemy.chargeImpactMissionTimeSec - missionTimeSec;
+    const inReversalWindow =
+      enemy.state === 'telegraph_charge' &&
+      timeToImpact >= -VR_COMBAT_CONSTANTS.FLOAT_EPS &&
+      timeToImpact <= telegraphWindowSec + VR_COMBAT_CONSTANTS.FLOAT_EPS;
 
     // -----------------------------------------------------------------------
     // 1) ホログラムターゲット演出
@@ -3602,14 +3693,21 @@ export function createVrEnemySystem(
       p.crownUpper.position.y = 0.56 + Math.sin(t * 3.2) * 0.035;
       p.crownLower.position.y = -0.56 - Math.sin(t * 3.2) * 0.035;
 
-      // HP に応じた発光色（シアン → 低HPでゴールドシアン）＋チャージ警告＋ヒットフラッシュ
+      // HP に応じた発光色＋チャージ予兆（赤）→ 反転ウィンドウ（金／シアン閃光）＋ヒットフラッシュ
       SCRATCH_COLOR_A.copy(COLOR_CYAN_BRIGHT).lerp(
         COLOR_AMBER_WARN,
         (1 - hp01) * 0.65,
       );
       if (enemy.state === 'telegraph_charge') {
         const pulse = 0.5 + 0.5 * Math.sin(t * (12 + chargeProgress01 * 22));
-        SCRATCH_COLOR_A.lerp(COLOR_AMBER_WARN, 0.35 + pulse * 0.45);
+        if (inReversalWindow) {
+          SCRATCH_COLOR_A.copy(COLOR_REVERSAL_GOLD).lerp(
+            COLOR_REVERSAL_CYAN_FLASH,
+            pulse,
+          );
+        } else {
+          SCRATCH_COLOR_A.lerp(COLOR_RED_HOT, 0.45 + pulse * 0.45);
+        }
       } else if (enemy.state === 'stunned') {
         SCRATCH_COLOR_A.copy(COLOR_ELECTRIC_STUN);
       }
@@ -3619,9 +3717,14 @@ export function createVrEnemySystem(
 
       p.coreMat.emissive.copy(SCRATCH_COLOR_A);
       p.coreMat.emissiveIntensity =
-        1.55 + (1 - hp01) * 0.55 + chargeProgress01 * 1.1 + flash01 * 1.8;
+        1.55 +
+        (1 - hp01) * 0.55 +
+        chargeProgress01 * 1.1 +
+        (inReversalWindow ? 1.4 : 0) +
+        flash01 * 1.8;
       p.shellMat.emissive.copy(SCRATCH_COLOR_A);
-      p.shellMat.emissiveIntensity = 0.95 + chargeProgress01 * 0.75 + flash01 * 1.4;
+      p.shellMat.emissiveIntensity =
+        0.95 + chargeProgress01 * 0.75 + (inReversalWindow ? 1.1 : 0) + flash01 * 1.4;
       p.ringMat.color.copy(SCRATCH_COLOR_A);
       p.ringMat.opacity = enemy.state === 'stunned' ? 0.48 : 0.86;
       p.beamMat.color.copy(SCRATCH_COLOR_A);
@@ -3670,12 +3773,15 @@ export function createVrEnemySystem(
         pitchX = 0.14;
         d.bodyPivot.rotation.z = Math.sin(t * 2.2) * 0.05;
       } else if (enemy.state === 'stunned') {
-        finAngle = -0.78 + Math.sin(t * 48) * 0.09;
-        pitchX = 0.22 + Math.cos(t * 40) * 0.06;
-        d.bodyPivot.rotation.z = Math.sin(t * 52) * 0.16;
+        // 反転ひるみ／スタン時の明確な体勢崩れ（斜め傾き＋痙攣＋高度低下）
+        const flinchTilt = enemy.flinchRemainingSec > 0 ? 0.34 : 0.18;
+        finAngle = -0.82 + Math.sin(t * 48) * 0.12;
+        pitchX = 0.28 + Math.cos(t * 36) * 0.1;
+        d.bodyPivot.rotation.z = flinchTilt + Math.sin(t * 46) * 0.2;
       }
 
-      d.bodyPivot.position.set(0, DRONE_HOVER_Y + bob, recoilZ);
+      const flinchDipY = enemy.flinchRemainingSec > 0 ? -0.2 : 0;
+      d.bodyPivot.position.set(0, DRONE_HOVER_Y + bob + flinchDipY, recoilZ);
       d.bodyPivot.rotation.x = pitchX;
 
       // 左右上下 4枚のスタビライザーフィン可動
@@ -3684,19 +3790,32 @@ export function createVrEnemySystem(
       d.leftLowerFin.rotation.set(0, finFlareY, -finAngle * 0.72);
       d.rightLowerFin.rotation.set(0, -finFlareY, finAngle * 0.72);
 
-      // 単眼光学レンズ高速点滅＆帯電・ヒットフラッシュ
+      // 単眼光学レンズ高速点滅（予兆: 赤 → 反転受付ウィンドウ: 金／シアン閃光）
       if (enemy.state === 'telegraph_charge') {
         const strobe = 0.5 + 0.5 * Math.sin(t * (18 + chargeProgress01 * 34));
-        SCRATCH_COLOR_A.copy(COLOR_ORANGE_ALERT).lerp(
-          COLOR_WHITE_FLASH,
-          strobe * 0.65,
-        );
-        d.visorMat.emissive.copy(SCRATCH_COLOR_A);
-        d.visorMat.emissiveIntensity = 1.9 + strobe * 1.9 + chargeProgress01 * 0.8;
-        d.accentMat.emissive.copy(SCRATCH_COLOR_A);
-        d.accentMat.emissiveIntensity = 1.6 + strobe * 1.5;
-        const ringPulse = 1 + strobe * 0.16;
-        d.visorRingMesh.scale.set(ringPulse, ringPulse, 1);
+        if (inReversalWindow) {
+          SCRATCH_COLOR_A.copy(COLOR_REVERSAL_GOLD).lerp(
+            COLOR_REVERSAL_CYAN_FLASH,
+            strobe,
+          );
+          d.visorMat.emissive.copy(SCRATCH_COLOR_A);
+          d.visorMat.emissiveIntensity = 3.4 + strobe * 2.0;
+          d.accentMat.emissive.copy(SCRATCH_COLOR_A);
+          d.accentMat.emissiveIntensity = 2.8 + strobe * 1.8;
+          const ringPulse = 1.18 + strobe * 0.22;
+          d.visorRingMesh.scale.set(ringPulse, ringPulse, 1);
+        } else {
+          SCRATCH_COLOR_A.copy(COLOR_RED_HOT).lerp(
+            COLOR_ORANGE_ALERT,
+            strobe * 0.45,
+          );
+          d.visorMat.emissive.copy(SCRATCH_COLOR_A);
+          d.visorMat.emissiveIntensity = 1.9 + strobe * 1.6 + chargeProgress01 * 0.8;
+          d.accentMat.emissive.copy(SCRATCH_COLOR_A);
+          d.accentMat.emissiveIntensity = 1.6 + strobe * 1.3;
+          const ringPulse = 1 + strobe * 0.14;
+          d.visorRingMesh.scale.set(ringPulse, ringPulse, 1);
+        }
       } else if (enemy.state === 'stunned') {
         const spark = 0.5 + 0.5 * Math.sin(t * 44);
         SCRATCH_COLOR_A.copy(COLOR_ELECTRIC_STUN).lerp(
@@ -3871,17 +3990,28 @@ export function createVrEnemySystem(
       s.leftAnklePivot.rotation.x = leftAnkleX;
       s.rightAnklePivot.rotation.x = rightAnkleX;
 
-      // バイザー＆胸部リアクター発光制御
+      // バイザー＆胸部リアクター発光制御（予兆: 赤 → 反転受付ウィンドウ: 金／シアン閃光）
       if (enemy.state === 'telegraph_charge') {
         const strobe = 0.5 + 0.5 * Math.sin(t * (14 + chargeProgress01 * 28));
-        SCRATCH_COLOR_A.copy(COLOR_RED_HOT).lerp(
-          COLOR_WHITE_FLASH,
-          strobe * 0.55,
-        );
-        s.visorMat.emissive.copy(SCRATCH_COLOR_A);
-        s.visorMat.emissiveIntensity = 1.9 + strobe * 1.6;
-        s.coreMat.emissive.copy(SCRATCH_COLOR_A);
-        s.coreMat.emissiveIntensity = 2.1 + strobe * 1.8;
+        if (inReversalWindow) {
+          SCRATCH_COLOR_A.copy(COLOR_REVERSAL_GOLD).lerp(
+            COLOR_REVERSAL_CYAN_FLASH,
+            strobe,
+          );
+          s.visorMat.emissive.copy(SCRATCH_COLOR_A);
+          s.visorMat.emissiveIntensity = 3.2 + strobe * 2.0;
+          s.coreMat.emissive.copy(SCRATCH_COLOR_A);
+          s.coreMat.emissiveIntensity = 3.6 + strobe * 2.2;
+        } else {
+          SCRATCH_COLOR_A.copy(COLOR_RED_HOT).lerp(
+            COLOR_ORANGE_ALERT,
+            strobe * 0.4,
+          );
+          s.visorMat.emissive.copy(SCRATCH_COLOR_A);
+          s.visorMat.emissiveIntensity = 1.9 + strobe * 1.4;
+          s.coreMat.emissive.copy(SCRATCH_COLOR_A);
+          s.coreMat.emissiveIntensity = 2.1 + strobe * 1.6;
+        }
       } else if (enemy.state === 'recovery' || enemy.state === 'stunned') {
         const pulse = 0.5 + 0.5 * Math.sin(t * (enemy.state === 'stunned' ? 40 : 9));
         SCRATCH_COLOR_A.copy(COLOR_SENTINEL_VULN).lerp(
@@ -3913,7 +4043,7 @@ export function createVrEnemySystem(
       return;
     }
 
-    // 実 GLB（または外部オーバーライド）時の行動演出：ホバリング・移動傾き・スラスター噴射・リグ接地同期・赤発光テレグラフ・被弾フラッシュ
+    // 実 GLB（または外部オーバーライド）時の行動演出：ホバリング・移動傾き・スラスター噴射・リグ接地同期・赤→金シアン発光テレグラフ・被弾フラッシュ
     let glbShadowMult = 1.0;
     if (enemy.kind === 'sec_drone_01') {
       const bob = Math.sin(t * 3.1) * 0.085;
@@ -3960,9 +4090,11 @@ export function createVrEnemySystem(
         targetRollZ = Math.sin(t * 2.2) * 0.06;
         targetBoost01 = 0.25;
       } else if (enemy.state === 'stunned') {
-        targetPitchX = 0.22 + Math.cos(t * 40) * 0.07;
-        targetRollZ = Math.sin(t * 52) * 0.18;
-        targetBoost01 = 0.1;
+        // 反転ひるみ時は大きく斜めに傾いて体勢崩れを視認しやすくする
+        const flinchTilt = enemy.flinchRemainingSec > 0 ? 0.36 : 0.14;
+        targetPitchX = 0.28 + Math.cos(t * 36) * 0.1;
+        targetRollZ = flinchTilt + Math.sin(t * 46) * 0.22;
+        targetBoost01 = 0.08;
       }
 
       const tiltBlend = 1 - Math.exp(-safeDt * 8.2);
@@ -3973,8 +4105,9 @@ export function createVrEnemySystem(
       enemy.prevVz = enemy.vz;
       enemy.prevYaw = enemy.yaw;
 
-      // 中心原点の 0.95m ドローン GLB を DRONE_HOVER_Y (1.35m) へ空中ホバリング配置
-      enemy.modelWrapper.position.set(0, DRONE_HOVER_Y + bob, recoilZ);
+      // 中心原点の 0.95m ドローン GLB を DRONE_HOVER_Y (1.35m) へ空中ホバリング配置（ひるみ時は高度低下）
+      const flinchDipY = enemy.flinchRemainingSec > 0 ? -0.22 : 0;
+      enemy.modelWrapper.position.set(0, DRONE_HOVER_Y + bob + flinchDipY, recoilZ);
       enemy.modelWrapper.rotation.set(enemy.flightPitchX, 0, enemy.flightRollZ);
       glbShadowMult = 1 - bob * 0.6;
 
@@ -4041,7 +4174,7 @@ export function createVrEnemySystem(
       enemy.modelWrapper.position.set(0, Math.sin(t * 2.5) * 0.06, 0);
     }
 
-    // 個体独立クローン済み GLB マテリアルへの攻撃テレグラフ赤発光・スタン・被弾フラッシュ適用（他個体へ非波及）
+    // 個体独立クローン済み GLB マテリアルへの攻撃テレグラフ（赤→金シアン閃光）・スタン・被弾フラッシュ適用
     if (enemy.glbInstance) {
       const mats = enemy.glbInstance.materials;
       for (let m = 0; m < mats.length; m += 1) {
@@ -4052,10 +4185,25 @@ export function createVrEnemySystem(
 
         if (enemy.state === 'telegraph_charge') {
           const strobe = 0.5 + 0.5 * Math.sin(t * (16 + chargeProgress01 * 30));
-          SCRATCH_COLOR_A.lerp(COLOR_RED_HOT, 0.2 + strobe * 0.26);
-          SCRATCH_COLOR_B.lerp(COLOR_RED_HOT, 0.78);
-          emIntensity =
-            rec.baseEmissiveIntensity * (2.1 + strobe * 1.9 + chargeProgress01 * 0.9);
+          if (inReversalWindow) {
+            SCRATCH_COLOR_A.lerp(
+              strobe > 0.5 ? COLOR_REVERSAL_GOLD : COLOR_REVERSAL_CYAN_FLASH,
+              0.38 + strobe * 0.25,
+            );
+            SCRATCH_COLOR_B.copy(COLOR_REVERSAL_GOLD).lerp(
+              COLOR_REVERSAL_CYAN_FLASH,
+              strobe,
+            );
+            emIntensity = Math.max(
+              2.6,
+              rec.baseEmissiveIntensity * (3.2 + strobe * 2.2),
+            );
+          } else {
+            SCRATCH_COLOR_A.lerp(COLOR_RED_HOT, 0.2 + strobe * 0.26);
+            SCRATCH_COLOR_B.lerp(COLOR_RED_HOT, 0.78);
+            emIntensity =
+              rec.baseEmissiveIntensity * (2.1 + strobe * 1.9 + chargeProgress01 * 0.9);
+          }
         } else if (enemy.state === 'stunned') {
           const spark = 0.5 + 0.5 * Math.sin(t * 42);
           SCRATCH_COLOR_A.lerp(COLOR_ELECTRIC_STUN, 0.26 + spark * 0.28);
@@ -4099,6 +4247,8 @@ export function createVrEnemySystem(
     terminalActivatedCount = 0;
     practiceReversalDone = false;
     allWavesEnemiesCleared = false;
+    holdWaveAdvance = false;
+    awaitingNextWaveAdvance = false;
     root.visible = false;
     clearEnemyInstances();
     syncWaveProgressCache();
@@ -4135,6 +4285,7 @@ export function createVrEnemySystem(
     stageId: VrStageId;
     accessMode: VrAccessMode;
     missionTimeSec: number;
+    holdWaveAdvance?: boolean;
   }): boolean {
     stopAndClearAll();
 
@@ -4168,10 +4319,28 @@ export function createVrEnemySystem(
     terminalActivatedCount = 0;
     practiceReversalDone = false;
     allWavesEnemiesCleared = false;
+    holdWaveAdvance = params.holdWaveAdvance === true;
+    awaitingNextWaveAdvance = false;
     attackSeq = 0;
     root.visible = true;
 
     spawnWave(1);
+    return true;
+  }
+
+  function advanceToNextWave(): boolean {
+    if (
+      isDisposed ||
+      !isRunning ||
+      currentPhase !== 'stage' ||
+      currentAccessMode === 'disabled' ||
+      !awaitingNextWaveAdvance ||
+      waveIndex >= totalWaves
+    ) {
+      return false;
+    }
+    awaitingNextWaveAdvance = false;
+    spawnWave(waveIndex + 1);
     return true;
   }
 
@@ -4195,6 +4364,46 @@ export function createVrEnemySystem(
       }
     }
     return { hit: false, defeated: false, armored: false, enemy: null };
+  }
+
+  function applyFlinchInternal(enemy: EnemyRuntime, flinchSec: number): boolean {
+    if (!enemy.alive || enemy.state === 'defeated' || flinchSec <= 0) {
+      return false;
+    }
+    enemy.flinchRemainingSec = Math.max(enemy.flinchRemainingSec, flinchSec);
+    enemy.stunRemainingSec = Math.max(enemy.stunRemainingSec, flinchSec);
+    enemy.state = 'stunned';
+    enemy.stateTimer = 0;
+    enemy.stateDuration = enemy.stunRemainingSec;
+    enemy.isArmored = false;
+    enemy.currentAttackId = null;
+    enemy.burstRemaining = 0;
+    enemy.hitFlashTimer = 0.14;
+    enemy.hitShakeTimer = 0.22;
+    if (enemy.sentinelAnim && enemy.sentinelAnim.actions.hit) {
+      enemy.sentinelAnim.hitReactRemainingSec = 0.45;
+      enemy.sentinelAnim.hitReactCooldownSec = 0.5;
+      transitionSentinelAnim(enemy.sentinelAnim, 'hit', 0.12, true);
+    }
+    syncEnemySnapshotInPlace(enemy);
+    return true;
+  }
+
+  function applyFlinchToEnemy(enemyId: string, flinchSec: number): boolean {
+    if (
+      !isRunning ||
+      currentPhase !== 'stage' ||
+      currentAccessMode === 'disabled'
+    ) {
+      return false;
+    }
+    for (let i = 0; i < enemies.length; i += 1) {
+      const e = enemies[i];
+      if (e.id === enemyId) {
+        return applyFlinchInternal(e, flinchSec);
+      }
+    }
+    return false;
   }
 
   function applyAreaNova(
@@ -4235,6 +4444,67 @@ export function createVrEnemySystem(
           const res = applyDamageInternal(enemies[i], damage, stunSec, true);
           if (res.hit && res.enemy) {
             hitEnemies.push(res.enemy);
+            if (res.defeated) defeatedCount += 1;
+          }
+          break;
+        }
+      }
+    }
+
+    if (defeatedCount > 0) {
+      evaluateWaveProgression();
+    } else {
+      syncWaveProgressCache();
+    }
+
+    return {
+      hitCount: hitEnemies.length,
+      defeatedCount,
+      hitEnemies,
+    };
+  }
+
+  function applyAreaDamageAndFlinch(
+    centerX: number,
+    centerZ: number,
+    radiusM: number,
+    damage: number,
+    flinchSec: number,
+  ): VrEnemyNovaResult {
+    if (
+      !isRunning ||
+      currentPhase !== 'stage' ||
+      currentAccessMode === 'disabled'
+    ) {
+      return { hitCount: 0, defeatedCount: 0, hitEnemies: [] };
+    }
+
+    novaCandidateIds.length = 0;
+    for (let i = 0; i < enemies.length; i += 1) {
+      const e = enemies[i];
+      if (!e.alive || e.state === 'defeated') continue;
+      const dx = e.x - centerX;
+      const dz = e.z - centerZ;
+      const effectiveR = radiusM + e.hitRadiusM;
+      if (dx * dx + dz * dz <= effectiveR * effectiveR) {
+        novaCandidateIds.push(e.id);
+      }
+    }
+
+    const hitEnemies: VrEnemySnapshot[] = [];
+    let defeatedCount = 0;
+
+    for (let k = 0; k < novaCandidateIds.length; k += 1) {
+      const targetId = novaCandidateIds[k];
+      for (let i = 0; i < enemies.length; i += 1) {
+        const enemy = enemies[i];
+        if (enemy.id === targetId) {
+          const res = applyDamageInternal(enemy, damage, 0, true);
+          if (res.hit && res.enemy) {
+            if (!res.defeated && flinchSec > 0) {
+              applyFlinchInternal(enemy, flinchSec);
+            }
+            hitEnemies.push(cloneSnapshot(enemy));
             if (res.defeated) defeatedCount += 1;
           }
           break;
@@ -4312,6 +4582,7 @@ export function createVrEnemySystem(
     playerZ: number,
     playerVx = 0,
     playerVz = 0,
+    enemyTimeScale = 1.0,
   ): void {
     lastKnownMissionTimeSec = missionTimeSec;
 
@@ -4338,6 +4609,12 @@ export function createVrEnemySystem(
     const safeDt = Math.min(Math.max(dt, 0), VR_COMBAT_CONSTANTS.MAX_DT_SEC);
     if (safeDt <= 0) return;
 
+    const safeScale =
+      typeof enemyTimeScale === 'number' && Number.isFinite(enemyTimeScale)
+        ? Math.max(0.1, Math.min(2.0, enemyTimeScale))
+        : 1.0;
+    const aiDt = safeDt * safeScale;
+
     const safePvx = Number.isFinite(playerVx) ? playerVx : 0;
     const safePvz = Number.isFinite(playerVz) ? playerVz : 0;
 
@@ -4353,7 +4630,7 @@ export function createVrEnemySystem(
       tryPromoteEnemyToGlb(e);
       updateEnemyAi(
         e,
-        safeDt,
+        aiDt,
         lastKnownMissionTimeSec,
         playerX,
         playerY,
@@ -4361,7 +4638,7 @@ export function createVrEnemySystem(
         safePvx,
         safePvz,
       );
-      updateEnemyVisual(e, lastKnownMissionTimeSec, safeDt);
+      updateEnemyVisual(e, lastKnownMissionTimeSec, aiDt);
       syncEnemySnapshotInPlace(e);
     }
 
@@ -4398,6 +4675,7 @@ export function createVrEnemySystem(
       glbOverrideFactory = factory;
     },
     startStageRun,
+    advanceToNextWave,
     stopAndClearAll,
     enforceSafetyMode,
     getActiveEnemies(): readonly VrEnemySnapshot[] {
@@ -4407,7 +4685,9 @@ export function createVrEnemySystem(
       return waveProgressCache;
     },
     applyDamageToEnemy,
+    applyFlinchToEnemy,
     applyAreaNova,
+    applyAreaDamageAndFlinch,
     notifyReversalSucceeded,
     notifyTerminalActivated,
     update,

@@ -28,16 +28,28 @@ import {
   type VrCombatResultSummary,
   type VrEnemyKind,
   type VrEnemySnapshot,
+  type VrEvolutionDef,
+  type VrEvolutionId,
+  type VrKacchoCombarTrigger,
   type VrKacchoHudCallout,
   type VrLockOnHudTarget,
   type VrPulseProjectileRenderItem,
+  type VrReversalGrade,
   type VrReversalPopupSnapshot,
   type VrTelegraphRenderItem,
 } from './vrCombatTypes';
 import {
   VrChapter1TutorialStateMachine,
   VrCombatLogicEngine,
+  VrKacchoCombarQueue,
   canExecuteVrCombatAction,
+  computeClusterPulseTrigger,
+  computeEnemyTimeScale,
+  computePlayerAttackEffect,
+  computePlayerSpeedMultiplier,
+  drawEvolutionChoices,
+  evaluateReversalTiming,
+  getEvolutionDefById,
 } from './vrCombatLogic';
 import {
   createVrCombatVfx,
@@ -68,6 +80,8 @@ export interface VrKacchoDirective {
   readonly textJa?: string;
   readonly emotion: VrBuddyCalloutEmotion;
   readonly spin?: boolean;
+  readonly reversalGlow?: boolean;
+  readonly pinchBlink?: boolean;
   readonly targetPos: { x: number; y: number; z: number };
   readonly lookAt: { x: number; y: number; z: number } | null;
 }
@@ -119,6 +133,8 @@ interface ProjectileSlot {
   dirZ: number;
   traveledM: number;
   ageSec: number;
+  empowered: boolean;
+  isCluster: boolean;
 }
 
 interface EnemyProjectileSlot {
@@ -149,6 +165,7 @@ interface MutableProjectileRenderItem {
   dirY: number;
   dirZ: number;
   scale: number;
+  empowered: boolean;
 }
 
 interface MutableTelegraphRenderItem {
@@ -164,17 +181,42 @@ interface MutableTelegraphRenderItem {
   lengthM: number;
   progress01: number;
   isInReversalWindow: boolean;
+  isInPerfectWindow: boolean;
+  enemyX: number | undefined;
+  enemyY: number | undefined;
+  enemyZ: number | undefined;
+  enemyRingRadiusM: number | undefined;
+}
+
+interface BoltStepSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  remainingSec: number;
+  tickAccSec: number;
+}
+
+interface MutableBoltStepRenderItem {
+  x: number;
+  y: number;
+  z: number;
+  radiusM: number;
+  life01: number;
 }
 
 const MAX_PROJECTILES = 48;
 const MAX_ENEMY_PROJECTILES = 32;
 const MAX_TELEGRAPH_RENDER_ITEMS = 24;
+const MAX_BOLT_STEP_RINGS = 6;
 const ENEMY_PROJECTILE_MAX_RANGE_M = 34.0;
 const PLAYER_HEIGHT_M = 1.7;
 const DODGE_MAX_SUBSTEP_M = 0.35;
 const REVERSAL_POPUP_DURATION_SEC = 1.35;
 const HUD_SYNC_INTERVAL_SEC = 0.045;
 const HUD_LOCKON_SYNC_INTERVAL_SEC = 0.032;
+const ENERGY_FULL_IDLE_HINT_SEC = 10.0;
+const CONSECUTIVE_HIT_WINDOW_SEC = 6.0;
 
 const KACCHO_CALLOUT_TEXT: Readonly<
   Record<
@@ -238,10 +280,31 @@ const KACCHO_CALLOUT_TEXT: Readonly<
     spin: true,
   },
   tutorial_step: {
-    textJa: 'いっしょに きほんそうさ を かくにん しよう！',
+    textJa: 'きほんそうさ を かくにん しよう！',
     emotion: 'happy',
     durationSec: 3.4,
     cooldownSec: 0,
+    spin: false,
+  },
+  enemy_defeat: {
+    textJa: 'いいぞ！その調子！',
+    emotion: 'happy',
+    durationSec: 2.2,
+    cooldownSec: 10.0,
+    spin: false,
+  },
+  rescue_hint: {
+    textJa: '赤い輪の外へステップ！',
+    emotion: 'alert',
+    durationSec: 2.6,
+    cooldownSec: 12.0,
+    spin: false,
+  },
+  walker_spawn: {
+    textJa: 'デカいぞ！衝撃波に注意！',
+    emotion: 'alert',
+    durationSec: 3.0,
+    cooldownSec: 12.0,
     spin: false,
   },
 };
@@ -320,6 +383,9 @@ export class VrCombatManager {
   private readonly enemyProjectileRenderBuffer: MutableProjectileRenderItem[] = [];
   private readonly telegraphRenderPool: MutableTelegraphRenderItem[] = [];
   private readonly telegraphRenderBuffer: MutableTelegraphRenderItem[] = [];
+  private readonly boltStepPool: BoltStepSlot[] = [];
+  private readonly boltStepRenderPool: MutableBoltStepRenderItem[] = [];
+  private readonly boltStepRenderBuffer: MutableBoltStepRenderItem[] = [];
 
   // 事前確保スクラッチ（毎フレーム GC 確保ゼロ）
   private readonly scratchCamPos = new THREE.Vector3();
@@ -373,6 +439,7 @@ export class VrCombatManager {
     maxHp: number;
     state: 'hover';
     stunRemainingSec: number;
+    flinchRemainingSec: number;
     isArmored: boolean;
     alive: boolean;
   } = {
@@ -388,6 +455,7 @@ export class VrCombatManager {
     maxHp: VR_TUTORIAL_CONSTANTS.TERMINAL_REQUIRED_HITS,
     state: 'hover',
     stunRemainingSec: 0,
+    flinchRemainingSec: 0,
     isArmored: false,
     alive: true,
   };
@@ -410,6 +478,7 @@ export class VrCombatManager {
   private hitstopRemainingSec = 0;
   private hitFlash01 = 0;
   private novaFlash01 = 0;
+  private reversalFlash01 = 0;
   private armRecoil01 = 0;
   private recentFireTimerSec = 0;
   private novaPose01 = 0;
@@ -421,8 +490,15 @@ export class VrCombatManager {
   private lastHandledReversalCount = 0;
   private finishedRunId = -1;
   private lastWaveIndex = 1;
-  private telegraphWarnEmittedInRun = false;
   private readonly defeatedEnemyIds = new Set<string>();
+
+  // Wave 間 3 択能力進化（1プレイ限定ビルド・退室/再挑戦で完全リセット）
+  private readonly ownedEvolutions: VrEvolutionId[] = [];
+  private pendingEvolutionChoices: readonly VrEvolutionDef[] | null = null;
+  private pendingEvolutionAfterWave = 0;
+  private pulseShotCounter = 0;
+  private chronoSlowRemainingSec = 0;
+  private coreSiphonSpeedRemainingSec = 0;
 
   // プレイヤー右手ブラスター・タクティカルVRスーツ・エイム構えIK制御
   private attachedPlayerModel: LoadedPlayerModel | null = null;
@@ -440,10 +516,17 @@ export class VrCombatManager {
   private reversalPopup: VrReversalPopupSnapshot | null = null;
   private reversalPopupRemainingSec = 0;
 
+  // カッチョ戦術コムバー（優先度キュー＆クールダウン＋3D軽量リアクション）
+  private readonly kacchoCombar = new VrKacchoCombarQueue();
+  private combarElapsedSec = 0;
+  private energyFullIdleSec = 0;
+  private lastPlayerHitSec = -999;
+  private lastCombarSeq = -1;
   private kacchoCalloutSeq = 0;
   private kacchoCallout: VrKacchoHudCallout | null = null;
   private kacchoCalloutRemainingSec = 0;
   private kacchoSpinRemainingSec = 0;
+  private kacchoReversalGlowRemainingSec = 0;
   private readonly kacchoCooldowns = new Map<VrBuddyCalloutKind, number>();
 
   private lastResultSummary: VrCombatResultSummary | null = null;
@@ -465,6 +548,8 @@ export class VrCombatManager {
         dirZ: 1,
         traveledM: 0,
         ageSec: 0,
+        empowered: false,
+        isCluster: false,
       });
       this.projectileRenderPool.push({
         x: 0,
@@ -474,6 +559,7 @@ export class VrCombatManager {
         dirY: 0,
         dirZ: 1,
         scale: 1,
+        empowered: false,
       });
     }
 
@@ -505,6 +591,7 @@ export class VrCombatManager {
         dirY: 0,
         dirZ: 1,
         scale: 1,
+        empowered: false,
       });
     }
 
@@ -522,6 +609,29 @@ export class VrCombatManager {
         lengthM: 0,
         progress01: 0,
         isInReversalWindow: false,
+        isInPerfectWindow: false,
+        enemyX: undefined,
+        enemyY: undefined,
+        enemyZ: undefined,
+        enemyRingRadiusM: undefined,
+      });
+    }
+
+    for (let i = 0; i < MAX_BOLT_STEP_RINGS; i += 1) {
+      this.boltStepPool.push({
+        active: false,
+        x: 0,
+        y: 0,
+        z: 0,
+        remainingSec: 0,
+        tickAccSec: 0,
+      });
+      this.boltStepRenderPool.push({
+        x: 0,
+        y: 0,
+        z: 0,
+        radiusM: VR_COMBAT_CONSTANTS.EVO_BOLT_STEP_RADIUS_M,
+        life01: 1,
       });
     }
 
@@ -534,13 +644,8 @@ export class VrCombatManager {
           const state = this.logic.getState();
           if (state.phase !== 'stage' || state.outcome !== 'playing') return;
           const registered = this.logic.registerTelegraphWave(wave, state.runId);
-          if (registered) {
-            const isLowShield =
-              state.shield <= VR_COMBAT_CONSTANTS.PLAYER_LOW_SHIELD_THRESHOLD + 20;
-            if (!this.telegraphWarnEmittedInRun || isLowShield) {
-              this.telegraphWarnEmittedInRun = true;
-              this.triggerKacchoCallout('telegraph_warn');
-            }
+          if (registered && this.tutorialMainWavesStarted) {
+            this.enqueueKacchoCombar('telegraph_warn');
           }
         },
         onEmitEnemyProjectile: (spec) => {
@@ -575,6 +680,14 @@ export class VrCombatManager {
         onEnemyDefeated: (enemy) => {
           this.handleEnemyDefeated(enemy);
         },
+        onWaveCleared: (clearedWave, _nextWave) => {
+          this.handleWaveClearedForEvolution(clearedWave);
+        },
+        onWalkerSpawned: () => {
+          if (this.tutorialMainWavesStarted) {
+            this.enqueueKacchoCombar('walker_spawn');
+          }
+        },
       },
       host.maxAnisotropy,
     );
@@ -592,8 +705,9 @@ export class VrCombatManager {
   public startStageCombat(params: StartVrStageCombatParams): boolean {
     if (this.disposed) return false;
 
-    // 前ランの敵・弾・予告波・VFX・音・ヒットストップ・入力フラグ・チュートリアル表示を 100% 破棄
+    // 前ランの敵・弾・予告波・VFX・音・ヒットストップ・入力フラグ・進化・チュートリアル表示を 100% 破棄
     this.purgeTransientCombatObjects();
+    this.resetEvolutionAndCombarState();
     this.audio.stopAllImmediate();
     this.enemies.stopAndClearAll();
     this.vfx.resetRun();
@@ -607,7 +721,6 @@ export class VrCombatManager {
     this.finishedRunId = -1;
     this.lastHandledReversalCount = 0;
     this.lastWaveIndex = 1;
-    this.telegraphWarnEmittedInRun = false;
     this.defeatedEnemyIds.clear();
     this.kacchoCooldowns.clear();
 
@@ -646,6 +759,7 @@ export class VrCombatManager {
         stageId: params.stageId,
         accessMode: params.accessMode,
         missionTimeSec: 0,
+        holdWaveAdvance: params.stageId === 'chapter1_lab',
       });
       if (!enemiesStarted) {
         this.logic.resetToCity();
@@ -684,7 +798,7 @@ export class VrCombatManager {
     // カッチョ開始コール＆チュートリアル初期ガイド発火
     if (runTutorial) {
       this.triggerCustomKacchoCallout(
-        'まずは かんたん チュートリアル！まえの ひかる ゆか へ すすんでみよう！',
+        'まえの ひかる ゆか へ すすもう！',
         'happy',
         3.6,
         false,
@@ -724,9 +838,67 @@ export class VrCombatManager {
     return true;
   }
 
+  public selectEvolution(id: VrEvolutionId): boolean {
+    if (
+      this.disposed ||
+      !this.combatSessionActive ||
+      this.pendingEvolutionChoices === null
+    ) {
+      return false;
+    }
+    let validChoice = false;
+    for (let i = 0; i < this.pendingEvolutionChoices.length; i += 1) {
+      if (this.pendingEvolutionChoices[i].id === id) {
+        validChoice = true;
+        break;
+      }
+    }
+    if (!validChoice) return false;
+    if (!this.ownedEvolutions.includes(id)) {
+      this.ownedEvolutions.push(id);
+    }
+    this.pendingEvolutionChoices = null;
+    this.pendingEvolutionAfterWave = 0;
+
+    this.audio.unlockAndResume();
+    this.audio.playSe({ kind: 'terminal_activate' });
+
+    const st = this.logic.getState();
+    this.enemies.advanceToNextWave();
+    const wave = this.enemies.getWaveProgress();
+    this.lastWaveIndex = wave.waveIndex;
+
+    const chosenDef = getEvolutionDefById(id);
+    if (chosenDef) {
+      this.triggerCustomKacchoCallout(
+        `${chosenDef.shortNameJa} 装備！次いこう！`,
+        'excited',
+        2.5,
+        true,
+        'gold',
+      );
+    }
+    this.hudDirtyFlag = true;
+    this.rebuildHudSnapshot('stage', st.accessMode);
+    this.notifyHudDirty();
+    return true;
+  }
+
+  public isEvolutionSelectionOpen(): boolean {
+    return this.combatSessionActive && this.pendingEvolutionChoices !== null;
+  }
+
+  public getPlayerSpeedMultiplier(): number {
+    if (!this.combatSessionActive || this.pendingEvolutionChoices !== null) {
+      return 1.0;
+    }
+    return computePlayerSpeedMultiplier(this.coreSiphonSpeedRemainingSec);
+  }
+
   public stopAndPurgeAll(phase: VrScenePhase, accessMode: VrAccessMode): void {
     this.releaseAllCombatInputs();
     this.purgeTransientCombatObjects();
+    this.resetEvolutionAndCombarState();
 
     // チュートリアル 3D ガイドと状態を完全クリーンアップ（本番 Wave や街へ一切残さない）
     this.tutorial.reset();
@@ -832,6 +1004,7 @@ export class VrCombatManager {
       st.phase !== 'stage' ||
       st.outcome !== 'playing' ||
       st.isPaused ||
+      this.pendingEvolutionChoices !== null ||
       effectiveRunId !== st.runId ||
       st.runId <= 0
     ) {
@@ -843,22 +1016,29 @@ export class VrCombatManager {
     if (!this.pulseFireHeld) {
       this.pulseFireHeld = true;
       this.hudDirtyFlag = true;
-      // 押下直後に即座に初弾を試行し、iPad 単タップ連射でも高い応答性を確保
-      const pose = this.host.getPlayerPose();
-      this.tryFirePulseShot(
-        st,
-        pose.x,
-        pose.y,
-        pose.z,
-        pose.yaw,
-        effectiveRunId,
-      );
+      // 押下直後に即座に初弾を試行し、iPad 単タップ連射でも高い応答性を確保（回避動作中はキャンセル保護）
+      if (st.dodgeActiveRemainingSec <= 0) {
+        const pose = this.host.getPlayerPose();
+        this.tryFirePulseShot(
+          st,
+          pose.x,
+          pose.y,
+          pose.z,
+          pose.yaw,
+          effectiveRunId,
+        );
+      }
     }
   }
 
   public triggerDodge(eventRunId?: number): boolean {
     const st = this.logic.getState();
-    if (st.phase !== 'stage' || st.outcome !== 'playing' || st.isPaused) {
+    if (
+      st.phase !== 'stage' ||
+      st.outcome !== 'playing' ||
+      st.isPaused ||
+      this.pendingEvolutionChoices !== null
+    ) {
       return false;
     }
 
@@ -907,6 +1087,15 @@ export class VrCombatManager {
       return false;
     }
 
+    // 射撃中の即時回避キャンセル（マルチタッチ長押し pulseFireHeld は維持したまま射撃硬直のみ即解除）
+    this.armRecoil01 = 0;
+    this.recentFireTimerSec = 0;
+
+    // 進化「ボルト・ステップ」: 回避開始地点に電撃リングを残す
+    if (this.ownedEvolutions.includes('bolt_step')) {
+      this.spawnBoltStepRing(pose.x, pose.y, pose.z);
+    }
+
     this.audio.playSe({ kind: 'dodge_step' });
 
     if (result.reversalTriggered) {
@@ -928,9 +1117,11 @@ export class VrCombatManager {
         comboMultiplier: result.comboMultiplierAfter,
         heavy: result.heaviestStrength === 'heavy',
         novaBecameReady: result.novaBecameReady,
+        grade: result.reversalGrade === 'perfect' ? 'perfect' : 'good',
+        sourceEnemyIds: result.reversedSourceEnemyIds,
       });
     } else {
-      // 飛来中の敵プラズマ弾が着弾直前ウィンドウ（0.18s/練習0.30s）内ならジャスト反転を成立させる
+      // 飛来中の敵プラズマ弾が着弾直前ウィンドウ（PERFECT 0.22s / GOOD 0.36s）内なら反転を成立させる
       this.tryTriggerEnemyProjectileReversal(
         effectiveRunId,
         pose.x,
@@ -945,7 +1136,12 @@ export class VrCombatManager {
 
   public triggerZeroNova(eventRunId?: number): boolean {
     const st = this.logic.getState();
-    if (st.phase !== 'stage' || st.outcome !== 'playing' || st.isPaused) {
+    if (
+      st.phase !== 'stage' ||
+      st.outcome !== 'playing' ||
+      st.isPaused ||
+      this.pendingEvolutionChoices !== null
+    ) {
       return false;
     }
 
@@ -956,6 +1152,7 @@ export class VrCombatManager {
       return false;
     }
 
+    this.energyFullIdleSec = 0;
     const pose = this.host.getPlayerPose();
     this.novaPose01 = 1.0;
     // ZERO NOVA 発動時は飛来中の敵プラズマ弾も一掃する
@@ -981,9 +1178,29 @@ export class VrCombatManager {
       VR_COMBAT_CONSTANTS.ZERO_NOVA_STUN_SEC,
     );
 
+    const hasArcImpact = this.ownedEvolutions.includes('arc_impact');
+    let arcHealed = false;
     const sparkCount = this.lowStimulus ? 5 : 10;
     for (let i = 0; i < novaRes.hitEnemies.length; i += 1) {
       const hitEnemy = novaRes.hitEnemies[i];
+      if (hasArcImpact) {
+        const distM = Math.hypot(hitEnemy.x - pose.x, hitEnemy.z - pose.z);
+        if (distM <= VR_COMBAT_CONSTANTS.EVO_ARC_IMPACT_MAX_DIST_M) {
+          if (hitEnemy.alive) {
+            const extraDmg = Math.round(
+              VR_COMBAT_CONSTANTS.ZERO_NOVA_DAMAGE *
+                (VR_COMBAT_CONSTANTS.EVO_ARC_IMPACT_DAMAGE_MULT - 1),
+            );
+            if (extraDmg > 0) {
+              this.enemies.applyDamageToEnemy(hitEnemy.id, extraDmg);
+            }
+          }
+          if (!arcHealed) {
+            arcHealed = true;
+            this.logic.healShield(VR_COMBAT_CONSTANTS.EVO_ARC_IMPACT_HEAL_HP);
+          }
+        }
+      }
       this.vfx.spawnHitSparks(
         hitEnemy.x,
         hitEnemy.y + hitEnemy.aimHeightOffsetM,
@@ -1006,7 +1223,12 @@ export class VrCombatManager {
 
   public triggerTerminalActivate(eventRunId?: number): boolean {
     const st = this.logic.getState();
-    if (st.phase !== 'stage' || st.outcome !== 'playing' || st.isPaused) {
+    if (
+      st.phase !== 'stage' ||
+      st.outcome !== 'playing' ||
+      st.isPaused ||
+      this.pendingEvolutionChoices !== null
+    ) {
       return false;
     }
 
@@ -1038,7 +1260,7 @@ export class VrCombatManager {
 
     if (result.novaBecameReady) {
       this.audio.playSe({ kind: 'nova_ready' });
-      this.triggerKacchoCallout('nova_ready');
+      this.enqueueKacchoCombar('energy_full');
     }
 
     this.checkVictoryCompletion();
@@ -1167,13 +1389,18 @@ export class VrCombatManager {
       this.tacticalSuit?.setActive(true);
     }
 
-    // ポーズ中: ロジック・敵・VFX・タイマーを一切進めない
-    if (stateBefore.isPaused) {
-      if (this.pulseFireHeld) {
+    // ポーズ中 or Wave間能力進化選択中: 戦闘シミュレーションを一切進めない
+    if (stateBefore.isPaused || this.pendingEvolutionChoices !== null) {
+      if (this.pulseFireHeld || this.moveInputX !== 0 || this.moveInputY !== 0) {
         this.releaseAllCombatInputs();
       }
       this.hitstopRemainingSec = 0;
-      if (this.hudDirtyFlag || !this.hudSnapshot.isPaused) {
+      if (
+        this.hudDirtyFlag ||
+        (stateBefore.isPaused && !this.hudSnapshot.isPaused) ||
+        (this.pendingEvolutionChoices !== null &&
+          this.hudSnapshot.pendingEvolutionChoices === null)
+      ) {
         this.hudDirtyFlag = false;
         this.rebuildHudSnapshot('stage', accessMode);
         return true;
@@ -1195,17 +1422,17 @@ export class VrCombatManager {
       VR_COMBAT_CONSTANTS.MAX_DT_SEC,
     );
 
-    // ヒットストップ／スロー演出（ジャスト反転成立時 0.09s 間 0.15x）
-    let visualDt = rawDt;
+    // 反転成功時の極短スローモーション（約0.10s間、戦闘シミュレーション側の combatDt のみ 0.15x。カメラ・入力・HUDは rawDt で独立動作）
+    let combatDt = rawDt;
     if (this.hitstopRemainingSec > 0) {
       this.hitstopRemainingSec = Math.max(0, this.hitstopRemainingSec - rawDt);
-      visualDt = rawDt * VR_COMBAT_CONSTANTS.REVERSAL_TIME_SCALE;
+      combatDt = rawDt * VR_COMBAT_CONSTANTS.REVERSAL_TIME_SCALE;
     }
 
-    // UI演出・リコイルタイマー減衰
+    // UI演出・リコイル・カッチョコムバー更新（実時間 rawDt 独立動作）
     this.stepUiTimers(rawDt);
 
-    // 1. 回避ステップ移動 ＆ CollisionWorld 壁/柱/端末衝突解決
+    // 1. 回避ステップ移動 ＆ CollisionWorld 壁/柱/端末衝突解決（実時間 rawDt で引っかかりゼロ）
     const pose = this.host.getPlayerPose();
     let playerX = pose.x;
     let playerY = pose.y;
@@ -1252,9 +1479,9 @@ export class VrCombatManager {
     this.prevPlayerZ = playerZ;
     this.hasPrevPlayerPos = true;
 
-    // 2. 戦闘ロジック更新（任務タイマー・予告波・被弾・コンボ期限・敗北判定）
+    // 2. 戦闘ロジック更新（スローモーション中は combatDt で戦闘シミュレーションのみ減速）
     const logicEvents = this.logic.step(
-      rawDt,
+      combatDt,
       playerX,
       playerZ,
       VR_COMBAT_CONSTANTS.PLAYER_RADIUS_M,
@@ -1268,25 +1495,42 @@ export class VrCombatManager {
       return true;
     }
 
-    // 3. チュートリアル進行 OR 本番敵AI＆アニメーション更新（ヒットストップ時は visualDt = 0.15x）
+    // 進化「クロノ・リバース」敵スロー時間減衰
+    if (this.chronoSlowRemainingSec > 0) {
+      this.chronoSlowRemainingSec = Math.max(
+        0,
+        this.chronoSlowRemainingSec - combatDt,
+      );
+    }
+    const enemyTimeScale = computeEnemyTimeScale(this.chronoSlowRemainingSec);
+
+    // 3. チュートリアル進行 OR 本番敵AI＆アニメーション更新（combatDt × クロノスロー）
     if (!this.tutorialMainWavesStarted) {
-      this.updateTutorialFlow(rawDt, stateAfter, playerX, playerY, playerZ);
+      this.updateTutorialFlow(combatDt, stateAfter, playerX, playerY, playerZ);
     } else {
       this.enemies.update(
-        visualDt,
+        combatDt,
         stateAfter.missionTimeSec,
         playerX,
         playerY,
         playerZ,
         this.playerVelX,
         this.playerVelZ,
+        enemyTimeScale,
       );
+    }
+
+    // Wave間3択進化オーバーレイが今フレームで開いた場合は即座に一時停止して HUD 反映
+    if (this.pendingEvolutionChoices !== null) {
+      this.hudDirtyFlag = false;
+      this.rebuildHudSnapshot('stage', accessMode);
+      return true;
     }
 
     // 4. 照準補助（Aim Assist）＆ 壁・柱遮蔽チェック
     this.updateLockOnTarget(playerX, playerY, playerZ);
 
-    // 4b. VR戦闘エイム構えポーズ・腕リコイル・回避ブースト・ブラスター銃口追従を確定
+    // 4b. VR戦闘エイム構えポーズ・腕リコイル・回避ブースト・ブラスター銃口追従を確定（実時間 rawDt）
     playerYaw = this.applyCombatPoseAndBlasterAim(
       rawDt,
       stateAfter,
@@ -1296,8 +1540,8 @@ export class VrCombatManager {
       playerYaw,
     );
 
-    // 5. パルス連射（ホールド中自動発射：実銃口ワールド座標から射出）
-    if (this.pulseFireHeld) {
+    // 5. パルス連射（ホールド中自動発射：回避ステップ中は射撃キャンセルを維持し、終了後自動再開）
+    if (this.pulseFireHeld && stateAfter.dodgeActiveRemainingSec <= 0) {
       const updatedYaw = this.tryFirePulseShot(
         stateAfter,
         playerX,
@@ -1311,15 +1555,16 @@ export class VrCombatManager {
       }
     }
 
-    // 6. 飛翔中パルス弾＆敵プラズマ弾の移動・壁衝突・ヒット判定
-    this.updateProjectiles(rawDt);
+    // 6. 飛翔中パルス弾・敵プラズマ弾・ボルトステップ電撃リングの更新
+    this.updateProjectiles(combatDt, playerX, playerZ);
     this.updateEnemyProjectiles(
-      visualDt,
+      combatDt,
       stateAfter.runId,
       playerX,
       playerY,
       playerZ,
     );
+    this.updateBoltStepRings(combatDt);
 
     const statePostProj = this.logic.getState();
     if (statePostProj.outcome !== 'playing') {
@@ -1333,7 +1578,7 @@ export class VrCombatManager {
     this.scratchPlayerPos.x = playerX;
     this.scratchPlayerPos.y = playerY;
     this.scratchPlayerPos.z = playerZ;
-    this.vfx.update(visualDt, this.scratchPlayerPos);
+    this.vfx.update(combatDt, this.scratchPlayerPos);
 
     // 8. 端末近接状態更新
     const nearInfo = this.host.isNearStageTerminal(playerX, playerZ);
@@ -1351,7 +1596,6 @@ export class VrCombatManager {
       const waveProgress = this.enemies.getWaveProgress();
       if (waveProgress.waveIndex > this.lastWaveIndex) {
         this.lastWaveIndex = waveProgress.waveIndex;
-        this.triggerKacchoCallout('wave_clear');
         this.hudDirtyFlag = true;
       }
 
@@ -1396,6 +1640,7 @@ export class VrCombatManager {
     this.disposed = true;
     this.releaseAllCombatInputs();
     this.purgeTransientCombatObjects();
+    this.resetEvolutionAndCombarState();
     this.tutorial.reset();
     this.tutorialMainWavesStarted = true;
     this.tutorialActiveWaveAttackId = null;
@@ -1449,10 +1694,193 @@ export class VrCombatManager {
     this.vfx.setBlasterVisible(visible);
   }
 
+  private resetEvolutionAndCombarState(): void {
+    this.ownedEvolutions.length = 0;
+    this.pendingEvolutionChoices = null;
+    this.pendingEvolutionAfterWave = 0;
+    this.pulseShotCounter = 0;
+    this.chronoSlowRemainingSec = 0;
+    this.coreSiphonSpeedRemainingSec = 0;
+    this.kacchoCombar.reset();
+    this.combarElapsedSec = 0;
+    this.energyFullIdleSec = 0;
+    this.lastPlayerHitSec = -999;
+    this.lastCombarSeq = -1;
+    this.kacchoReversalGlowRemainingSec = 0;
+    for (let i = 0; i < MAX_BOLT_STEP_RINGS; i += 1) {
+      this.boltStepPool[i].active = false;
+      this.boltStepPool[i].remainingSec = 0;
+      this.boltStepPool[i].tickAccSec = 0;
+    }
+    this.boltStepRenderBuffer.length = 0;
+    this.vfx.syncBoltStepRings(this.boltStepRenderBuffer);
+  }
+
+  private handleWaveClearedForEvolution(clearedWave: number): void {
+    const st = this.logic.getState();
+    if (st.phase !== 'stage' || st.outcome !== 'playing') return;
+
+    // 模擬戦（chapter1_lab）の Wave 1 / Wave 2 クリア後のみ 3 択能力進化を表示（チュートリアル中は出さない）
+    if (
+      st.stageId === 'chapter1_lab' &&
+      this.tutorialMainWavesStarted &&
+      (clearedWave === 1 || clearedWave === 2)
+    ) {
+      const choices = drawEvolutionChoices(this.ownedEvolutions, 3);
+      if (choices.length > 0) {
+        this.pendingEvolutionChoices = choices;
+        this.pendingEvolutionAfterWave = clearedWave;
+        this.releaseAllCombatInputs();
+        this.hitstopRemainingSec = 0;
+        this.audio.playSe({ kind: 'nova_ready' });
+        this.hudDirtyFlag = true;
+        this.rebuildHudSnapshot('stage', st.accessMode);
+        this.notifyHudDirty();
+        return;
+      }
+    }
+
+    // それ以外（練習ステージ等）は即座に次ウェーブへ進行
+    this.enemies.advanceToNextWave();
+  }
+
+  private spawnBoltStepRing(x: number, y: number, z: number): void {
+    let targetIdx = 0;
+    let lowestRem = Infinity;
+    for (let i = 0; i < MAX_BOLT_STEP_RINGS; i += 1) {
+      const s = this.boltStepPool[i];
+      if (!s.active) {
+        targetIdx = i;
+        break;
+      }
+      if (s.remainingSec < lowestRem) {
+        lowestRem = s.remainingSec;
+        targetIdx = i;
+      }
+    }
+    const slot = this.boltStepPool[targetIdx];
+    slot.active = true;
+    slot.x = x;
+    slot.y = y;
+    slot.z = z;
+    slot.remainingSec = VR_COMBAT_CONSTANTS.EVO_BOLT_STEP_DURATION_SEC;
+    slot.tickAccSec = VR_COMBAT_CONSTANTS.EVO_BOLT_STEP_TICK_SEC * 0.85;
+  }
+
+  private updateBoltStepRings(dt: number): void {
+    this.boltStepRenderBuffer.length = 0;
+    const totalDur = VR_COMBAT_CONSTANTS.EVO_BOLT_STEP_DURATION_SEC;
+    let anyActive = false;
+
+    for (let i = 0; i < MAX_BOLT_STEP_RINGS; i += 1) {
+      const s = this.boltStepPool[i];
+      if (!s.active) continue;
+      s.remainingSec -= dt;
+      if (s.remainingSec <= 0) {
+        s.active = false;
+        continue;
+      }
+      anyActive = true;
+      s.tickAccSec += dt;
+      if (s.tickAccSec >= VR_COMBAT_CONSTANTS.EVO_BOLT_STEP_TICK_SEC) {
+        s.tickAccSec -= VR_COMBAT_CONSTANTS.EVO_BOLT_STEP_TICK_SEC;
+        const hitRes = this.enemies.applyAreaDamageAndFlinch(
+          s.x,
+          s.z,
+          VR_COMBAT_CONSTANTS.EVO_BOLT_STEP_RADIUS_M,
+          VR_COMBAT_CONSTANTS.EVO_BOLT_STEP_TICK_DAMAGE,
+          0,
+        );
+        if (hitRes.hitCount > 0) {
+          this.hudDirtyFlag = true;
+        }
+        for (let h = 0; h < hitRes.hitEnemies.length; h += 1) {
+          const e = hitRes.hitEnemies[h];
+          this.vfx.spawnHitSparks(
+            e.x,
+            e.y + e.aimHeightOffsetM * 0.6,
+            e.z,
+            'electric',
+            this.lowStimulus ? 3 : 6,
+          );
+        }
+      }
+      const rItem = this.boltStepRenderPool[i];
+      rItem.x = s.x;
+      rItem.y = s.y;
+      rItem.z = s.z;
+      rItem.radiusM = VR_COMBAT_CONSTANTS.EVO_BOLT_STEP_RADIUS_M;
+      rItem.life01 = clamp01(s.remainingSec / totalDur);
+      this.boltStepRenderBuffer.push(rItem);
+    }
+
+    if (anyActive || this.boltStepRenderBuffer.length === 0) {
+      this.vfx.syncBoltStepRings(this.boltStepRenderBuffer);
+    }
+  }
+
+  private enqueueKacchoCombar(trigger: VrKacchoCombarTrigger): void {
+    if (!this.tutorialMainWavesStarted) return;
+    const res = this.kacchoCombar.enqueue(trigger, this.combarElapsedSec);
+    if (res.accepted) {
+      this.syncKacchoCalloutFromQueue();
+    }
+  }
+
+  private syncKacchoCalloutFromQueue(): void {
+    const active = this.kacchoCombar.getActive();
+    if (!active) {
+      if (this.lastCombarSeq !== -1) {
+        this.lastCombarSeq = -1;
+        if (this.kacchoCalloutRemainingSec <= 0) {
+          this.kacchoCallout = null;
+          this.hudDirtyFlag = true;
+        }
+      }
+      return;
+    }
+
+    if (active.seq !== this.lastCombarSeq || this.kacchoCallout === null) {
+      const entry = active.entry;
+      this.lastCombarSeq = active.seq;
+      this.kacchoCalloutSeq += 1;
+      const mappedKind: VrBuddyCalloutKind =
+        entry.trigger === 'telegraph_warn'
+          ? 'telegraph_warn'
+          : entry.trigger === 'energy_full'
+            ? 'nova_ready'
+            : entry.trigger === 'energy_full_idle' ||
+                entry.trigger === 'consecutive_hits'
+              ? 'rescue_hint'
+              : entry.trigger === 'hp_low'
+                ? 'shield_low'
+                : entry.trigger === 'reversal_perfect' ||
+                    entry.trigger === 'reversal_good'
+                  ? 'reversal_success'
+                  : entry.trigger === 'enemy_defeat'
+                    ? 'enemy_defeat'
+                    : 'walker_spawn';
+      this.kacchoCallout = {
+        seq: this.kacchoCalloutSeq,
+        kind: mappedKind,
+        textJa: entry.textJa,
+        emotion: entry.emotion,
+        tone: entry.tone,
+        priority: entry.priority,
+      };
+      this.kacchoCalloutRemainingSec = entry.durationSec;
+      if (entry.spin) {
+        this.kacchoSpinRemainingSec = 0.85;
+      }
+      this.hudDirtyFlag = true;
+    }
+  }
+
   private purgeTransientCombatObjects(): void {
     this.hitstopRemainingSec = 0;
     this.hitFlash01 = 0;
     this.novaFlash01 = 0;
+    this.reversalFlash01 = 0;
     this.armRecoil01 = 0;
     this.recentFireTimerSec = 0;
     this.novaPose01 = 0;
@@ -1468,6 +1896,8 @@ export class VrCombatManager {
     this.kacchoCallout = null;
     this.kacchoCalloutRemainingSec = 0;
     this.kacchoSpinRemainingSec = 0;
+    this.kacchoReversalGlowRemainingSec = 0;
+    this.lastCombarSeq = -1;
 
     for (let i = 0; i < MAX_PROJECTILES; i += 1) {
       this.projectilePool[i].active = false;
@@ -1475,20 +1905,30 @@ export class VrCombatManager {
     for (let i = 0; i < MAX_ENEMY_PROJECTILES; i += 1) {
       this.enemyProjectilePool[i].active = false;
     }
+    for (let i = 0; i < MAX_BOLT_STEP_RINGS; i += 1) {
+      this.boltStepPool[i].active = false;
+    }
     this.projectileRenderBuffer.length = 0;
     this.enemyProjectileRenderBuffer.length = 0;
     this.telegraphRenderBuffer.length = 0;
+    this.boltStepRenderBuffer.length = 0;
     this.vfx.syncProjectiles(this.projectileRenderBuffer);
     this.vfx.syncEnemyProjectiles(this.enemyProjectileRenderBuffer);
     this.vfx.syncTelegraphs(this.telegraphRenderBuffer);
+    this.vfx.syncBoltStepRings(this.boltStepRenderBuffer);
   }
 
   private stepUiTimers(dt: number): void {
+    this.combarElapsedSec += dt;
+
     if (this.hitFlash01 > 0) {
       this.hitFlash01 = Math.max(0, this.hitFlash01 - dt * 2.8);
     }
     if (this.novaFlash01 > 0) {
       this.novaFlash01 = Math.max(0, this.novaFlash01 - dt * 2.1);
+    }
+    if (this.reversalFlash01 > 0) {
+      this.reversalFlash01 = Math.max(0, this.reversalFlash01 - dt * 4.5);
     }
     if (this.armRecoil01 > 0) {
       this.armRecoil01 = Math.max(0, this.armRecoil01 - dt * 7.2);
@@ -1498,6 +1938,12 @@ export class VrCombatManager {
     }
     if (this.novaPose01 > 0) {
       this.novaPose01 = Math.max(0, this.novaPose01 - dt * 2.4);
+    }
+    if (this.coreSiphonSpeedRemainingSec > 0) {
+      this.coreSiphonSpeedRemainingSec = Math.max(
+        0,
+        this.coreSiphonSpeedRemainingSec - dt,
+      );
     }
     if (this.reversalPopupRemainingSec > 0) {
       this.reversalPopupRemainingSec = Math.max(
@@ -1525,6 +1971,30 @@ export class VrCombatManager {
         this.kacchoSpinRemainingSec - dt,
       );
     }
+    if (this.kacchoReversalGlowRemainingSec > 0) {
+      this.kacchoReversalGlowRemainingSec = Math.max(
+        0,
+        this.kacchoReversalGlowRemainingSec - dt,
+      );
+    }
+
+    // 本番ウェーブ中は優先度キュー＆エネルギー満タン10秒未使用チェックを実行
+    if (this.tutorialMainWavesStarted && this.pendingEvolutionChoices === null) {
+      this.kacchoCombar.step(this.combarElapsedSec);
+      this.syncKacchoCalloutFromQueue();
+
+      const st = this.logic.getState();
+      if (st.energy >= VR_COMBAT_CONSTANTS.ZERO_NOVA_ENERGY_COST) {
+        this.energyFullIdleSec += dt;
+        if (this.energyFullIdleSec >= ENERGY_FULL_IDLE_HINT_SEC) {
+          this.energyFullIdleSec = 0;
+          this.enqueueKacchoCombar('energy_full_idle');
+        }
+      } else {
+        this.energyFullIdleSec = 0;
+      }
+    }
+
     if (this.kacchoCooldowns.size > 0) {
       for (const [kind, rem] of this.kacchoCooldowns) {
         const next = rem - dt;
@@ -1549,11 +2019,18 @@ export class VrCombatManager {
       this.kacchoCooldowns.set(kind, spec.cooldownSec);
     }
     this.kacchoCalloutSeq += 1;
+    const tone =
+      spec.emotion === 'alert'
+        ? 'orange'
+        : spec.emotion === 'excited' || spec.emotion === 'proud'
+          ? 'gold'
+          : 'cyan';
     this.kacchoCallout = {
       seq: this.kacchoCalloutSeq,
       kind,
       textJa: spec.textJa,
       emotion: spec.emotion,
+      tone,
     };
     this.kacchoCalloutRemainingSec = spec.durationSec;
     if (spec.spin) {
@@ -1567,13 +2044,22 @@ export class VrCombatManager {
     emotion: VrBuddyCalloutEmotion,
     durationSec = 3.2,
     spin = false,
+    tone?: 'cyan' | 'orange' | 'gold',
   ): void {
     this.kacchoCalloutSeq += 1;
+    const resolvedTone =
+      tone ??
+      (emotion === 'alert'
+        ? 'orange'
+        : emotion === 'excited' || emotion === 'proud'
+          ? 'gold'
+          : 'cyan');
     this.kacchoCallout = {
       seq: this.kacchoCalloutSeq,
       kind: 'tutorial_step',
       textJa,
       emotion,
+      tone: resolvedTone,
     };
     this.kacchoCalloutRemainingSec = durationSec;
     if (spin) {
@@ -1654,11 +2140,11 @@ export class VrCombatManager {
     this.lockOnHudTarget = null;
     this.host.syncTutorialVisual?.(null);
 
-    // タイマーを 0 リセット・シールド全回復・標準 0.18秒反転窓へ復帰（獲得エネルギーは引き継ぎ）
+    // タイマーを 0 リセット・シールド全回復・標準 0.22/0.36秒反転窓へ復帰（獲得エネルギーは引き継ぎ）
     this.logic.beginMainWavesAfterTutorial();
+    this.resetEvolutionAndCombarState();
     this.lastHandledReversalCount = this.logic.getState().reversalCount;
     this.lastWaveIndex = 1;
-    this.telegraphWarnEmittedInRun = false;
 
     for (let i = 0; i < MAX_PROJECTILES; i += 1) {
       this.projectilePool[i].active = false;
@@ -1673,13 +2159,15 @@ export class VrCombatManager {
       stageId: st.stageId,
       accessMode: st.accessMode,
       missionTimeSec: 0,
+      holdWaveAdvance: st.stageId === 'chapter1_lab',
     });
 
     this.triggerCustomKacchoCallout(
-      'シールドぜんかいふく！ ほんばん ウェーブ 1 スタートだ！！',
+      '全回復！本番ウェーブ1開始！',
       'excited',
-      3.0,
+      2.8,
       true,
+      'gold',
     );
     this.rebuildHudSnapshot('stage', st.accessMode);
     this.notifyHudDirty();
@@ -1706,10 +2194,11 @@ export class VrCombatManager {
           this.lowStimulus ? 6 : 12,
         );
         this.triggerCustomKacchoCallout(
-          'ナイスいどう！ つぎは まえの ていしたんまつ を パルスで うって きどうしよう！',
+          'ナイス移動！端末を撃って起動！',
           'happy',
-          3.6,
+          3.4,
           true,
+          'cyan',
         );
         this.hudDirtyFlag = true;
       }
@@ -1726,7 +2215,7 @@ export class VrCombatManager {
       this.logic.setTutorialPracticeWindowActive(true);
       this.logic.clampTutorialShieldFloor(50);
 
-      // 予告波が出ていない間は短いインターバル後に練習ドローンが広域オレンジ予告波を放出
+      // 予告波が出ていない間は短いインターバル後に練習ドローンが広域赤予告波を放出
       if (this.tutorialActiveWaveAttackId === null) {
         this.tutorialNextWaveCooldownSec = Math.max(
           0,
@@ -1811,10 +2300,11 @@ export class VrCombatManager {
       this.host.onTutorialCompleted?.();
       this.audio.playSe({ kind: 'terminal_activate' });
       this.triggerCustomKacchoCallout(
-        'かいひの かんかく バッチリ！ さあ 本番ウェーブへ いくよ！',
+        'バッチリ！本番ウェーブへ！',
         'excited',
         2.8,
         true,
+        'gold',
       );
       this.hudDirtyFlag = true;
       return;
@@ -1824,17 +2314,19 @@ export class VrCombatManager {
       VR_TUTORIAL_CONSTANTS.INVERSION_WAVE_INTERVAL_SEC;
     if (miss.showAssistOffer) {
       this.triggerCustomKacchoCallout(
-        'つうじょう かいひ でも よけられるよ！ もう1かい 反転 にチャレンジ か、そのまま本番へ！',
+        'もう1回挑戦か、本番へ進もう！',
         'happy',
-        3.8,
+        3.4,
         false,
+        'cyan',
       );
     } else {
       this.triggerCustomKacchoCallout(
-        'おしい！ オレンジの 輪 が 白くひかる しゅんかんに かいひボタン だよ！',
+        '金シアンに光ったら回避っ！',
         'alert',
-        3.2,
+        3.0,
         false,
+        'orange',
       );
     }
     this.hudDirtyFlag = true;
@@ -1870,6 +2362,8 @@ export class VrCombatManager {
     comboMultiplier: number;
     heavy: boolean;
     novaBecameReady: boolean;
+    grade: Exclude<VrReversalGrade, 'miss'>;
+    sourceEnemyIds: readonly string[];
   }): void {
     const currentCount = this.logic.getState().reversalCount;
     if (currentCount > 0 && currentCount === this.lastHandledReversalCount) {
@@ -1877,13 +2371,18 @@ export class VrCombatManager {
     }
     this.lastHandledReversalCount = currentCount;
 
+    const isPerfect = params.grade === 'perfect';
     this.hitstopRemainingSec = VR_COMBAT_CONSTANTS.REVERSAL_HITSTOP_SEC;
+    this.reversalFlash01 = this.lowStimulus ? 0.35 : isPerfect ? 0.92 : 0.72;
+    this.kacchoReversalGlowRemainingSec = 1.45;
+    this.kacchoSpinRemainingSec = 0.95;
+
     this.audio.triggerReversalDucking();
     this.audio.playSe({
       kind: 'reversal_success',
       comboMultiplier: params.comboMultiplier,
       energyGain: params.energyGain,
-      heavy: params.heavy,
+      heavy: params.heavy || isPerfect,
     });
     this.vfx.spawnReversalBurst({
       playerX: params.playerX,
@@ -1892,22 +2391,68 @@ export class VrCombatManager {
       sourceX: params.sourceX,
       sourceY: params.sourceY,
       sourceZ: params.sourceZ,
-      heavy: params.heavy,
+      heavy: params.heavy || isPerfect,
     });
     this.enemies.notifyReversalSucceeded(this.logic.getMissionTimeSec());
 
+    // 戦術ボーナス: 攻撃元の敵を 2.5 秒間ひるみ状態（被ダメージ 1.35 倍・ドローン体勢崩れ）
+    for (let i = 0; i < params.sourceEnemyIds.length; i += 1) {
+      const enemyId = params.sourceEnemyIds[i];
+      if (enemyId) {
+        this.enemies.applyFlinchToEnemy(
+          enemyId,
+          VR_COMBAT_CONSTANTS.REVERSAL_ENEMY_FLINCH_SEC,
+        );
+      }
+    }
+
+    // 進化「クロノ・リバース」: 反転成功後 1.5 秒間、敵全体の移動・攻撃速度 0.45 倍
+    if (this.ownedEvolutions.includes('chrono_reverse')) {
+      this.chronoSlowRemainingSec =
+        VR_COMBAT_CONSTANTS.EVO_CHRONO_REVERSE_DURATION_SEC;
+    }
+
+    // 進化「カウンター・ショック」: 反転成功時にプレイヤー周囲 6m へ衝撃波＆ダメージ＆ひるみ
+    if (this.ownedEvolutions.includes('counter_shock')) {
+      const shockRes = this.enemies.applyAreaDamageAndFlinch(
+        params.playerX,
+        params.playerZ,
+        VR_COMBAT_CONSTANTS.EVO_COUNTER_SHOCK_RADIUS_M,
+        VR_COMBAT_CONSTANTS.EVO_COUNTER_SHOCK_DAMAGE,
+        VR_COMBAT_CONSTANTS.REVERSAL_ENEMY_FLINCH_SEC,
+      );
+      this.vfx.spawnCounterShockWave(
+        params.playerX,
+        params.playerY,
+        params.playerZ,
+        VR_COMBAT_CONSTANTS.EVO_COUNTER_SHOCK_RADIUS_M,
+      );
+      for (let i = 0; i < shockRes.hitEnemies.length; i += 1) {
+        const e = shockRes.hitEnemies[i];
+        this.vfx.spawnHitSparks(
+          e.x,
+          e.y + e.aimHeightOffsetM,
+          e.z,
+          'electric',
+          this.lowStimulus ? 4 : 8,
+        );
+      }
+    }
+
     this.reversalPopupSeq += 1;
-    const comboStr = params.comboMultiplier.toFixed(1);
     this.reversalPopup = {
       seq: this.reversalPopupSeq,
+      grade: params.grade,
       energyGain: params.energyGain,
       comboMultiplier: params.comboMultiplier,
-      labelJa: `JUST 反転! +${params.energyGain}（×${comboStr}）`,
+      labelJa: isPerfect
+        ? `PERFECT 反転!! ENERGY +${params.energyGain}`
+        : `GOOD 反転! ENERGY +${params.energyGain}`,
     };
     this.reversalPopupRemainingSec = REVERSAL_POPUP_DURATION_SEC;
 
     if (!this.lowStimulus) {
-      this.host.addCameraShake?.(0.14, 9.0);
+      this.host.addCameraShake?.(isPerfect ? 0.18 : 0.12, 9.0);
     }
 
     // チュートリアル Step 3 の反転初体験達成！
@@ -1923,10 +2468,11 @@ export class VrCombatManager {
         this.host.syncTutorialVisual?.(null);
         this.host.onTutorialCompleted?.();
         this.triggerCustomKacchoCallout(
-          'すごーい！！『反転』だいせいこう！！ さあ ほんばん スタートだよ！！',
+          '反転大成功！本番スタートだ！',
           'proud',
-          3.4,
+          3.2,
           true,
+          'gold',
         );
         this.hudDirtyFlag = true;
         return;
@@ -1935,11 +2481,12 @@ export class VrCombatManager {
 
     if (params.novaBecameReady) {
       this.audio.playSe({ kind: 'nova_ready' });
-      this.triggerKacchoCallout('nova_ready', true);
+      this.enqueueKacchoCombar('energy_full');
     } else {
-      this.triggerKacchoCallout('reversal_success');
+      this.enqueueKacchoCombar(isPerfect ? 'reversal_perfect' : 'reversal_good');
     }
 
+    this.checkVictoryCompletion();
     this.hudDirtyFlag = true;
   }
 
@@ -1955,6 +2502,24 @@ export class VrCombatManager {
       eventRunId: st.runId,
       enemyKind: enemy.kind,
     });
+
+    // 進化「コア・サイフォン」: 敵撃破ごとにエネルギー +25 ＆ 3 秒間移動速度 1.25 倍
+    let siphonNovaReady = false;
+    if (this.ownedEvolutions.includes('core_siphon')) {
+      const bonus = this.logic.grantBonusEnergy(
+        VR_COMBAT_CONSTANTS.EVO_CORE_SIPHON_ENERGY_GAIN,
+      );
+      this.coreSiphonSpeedRemainingSec =
+        VR_COMBAT_CONSTANTS.EVO_CORE_SIPHON_SPEED_DURATION_SEC;
+      if (bonus.novaBecameReady) {
+        siphonNovaReady = true;
+        this.audio.playSe({ kind: 'nova_ready' });
+        this.enqueueKacchoCombar('energy_full');
+      }
+    }
+    if (!siphonNovaReady && this.tutorialMainWavesStarted) {
+      this.enqueueKacchoCombar('enemy_defeat');
+    }
 
     // 撃破瞬間の 0.055秒ヒットストップ（タイマー整合・入力応答は壊さず視覚演出のみ瞬間停止）
     const killHitstopSec = enemy.kind === 'hologram_target' ? 0.032 : 0.055;
@@ -2014,12 +2579,14 @@ export class VrCombatManager {
             comboMultiplier: ev.comboMultiplier,
             heavy: ev.heavy,
             novaBecameReady: ev.novaBecameReady,
+            grade: ev.grade,
+            sourceEnemyIds: ev.sourceEnemyIds,
           });
           break;
         case 'combo_expired':
           this.hudDirtyFlag = true;
           break;
-        case 'player_hit':
+        case 'player_hit': {
           this.hitFlash01 = this.lowStimulus ? 0.35 : 0.82;
           this.audio.playSe({ kind: 'player_hit' });
           this.vfx.spawnHitSparks(
@@ -2032,18 +2599,27 @@ export class VrCombatManager {
           if (!this.lowStimulus) {
             this.host.addCameraShake?.(0.24, 7.5);
           }
+          const isConsecutive =
+            this.combarElapsedSec - this.lastPlayerHitSec <=
+            CONSECUTIVE_HIT_WINDOW_SEC;
+          this.lastPlayerHitSec = this.combarElapsedSec;
           if (
             !this.tutorialMainWavesStarted &&
             this.tutorialActiveWaveAttackId !== null &&
             ev.attackId === this.tutorialActiveWaveAttackId
           ) {
             this.handleTutorialWaveResolvedWithoutReversal();
-          } else if (ev.lowShieldNow && !ev.defeatedPlayer) {
-            this.audio.playSe({ kind: 'shield_low_warn' });
-            this.triggerKacchoCallout('shield_low');
+          } else if (!ev.defeatedPlayer) {
+            if (ev.lowShieldNow) {
+              this.audio.playSe({ kind: 'shield_low_warn' });
+              this.enqueueKacchoCombar('hp_low');
+            } else if (isConsecutive) {
+              this.enqueueKacchoCombar('consecutive_hits');
+            }
           }
           this.hudDirtyFlag = true;
           break;
+        }
         case 'wave_expired_harmless':
           if (
             !this.tutorialMainWavesStarted &&
@@ -2412,6 +2988,13 @@ export class VrCombatManager {
         oldestIndex = i;
       }
     }
+    this.pulseShotCounter += 1;
+    const isEmpowered = state.counterBoostRemainingSec > 0;
+    const isCluster = computeClusterPulseTrigger(
+      this.pulseShotCounter,
+      this.ownedEvolutions,
+    );
+
     const targetSlot =
       this.projectilePool[slotIndex >= 0 ? slotIndex : oldestIndex];
     targetSlot.active = true;
@@ -2423,6 +3006,8 @@ export class VrCombatManager {
     targetSlot.dirZ = dz;
     targetSlot.traveledM = 0;
     targetSlot.ageSec = 0;
+    targetSlot.empowered = isEmpowered;
+    targetSlot.isCluster = isCluster;
 
     this.armRecoil01 = 1.0;
     this.recentFireTimerSec = 0.85;
@@ -2596,12 +3181,38 @@ export class VrCombatManager {
     }
   }
 
+  private hasIncomingReversalProjectile(
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+  ): boolean {
+    const windowSec = this.logic.getReversalWindowSec();
+    const pCenterY = playerY + 1.02;
+    for (let i = 0; i < MAX_ENEMY_PROJECTILES; i += 1) {
+      const p = this.enemyProjectilePool[i];
+      if (!p.active || p.damage <= 0) continue;
+      const toPx = playerX - p.x;
+      const toPy = pCenterY - p.y;
+      const toPz = playerZ - p.z;
+      const dist = Math.hypot(toPx, toPy, toPz);
+      const maxWindowDist =
+        p.speedMps * windowSec + p.hitRadiusM + VR_COMBAT_CONSTANTS.PLAYER_RADIUS_M + 0.65;
+      if (dist > maxWindowDist) continue;
+      const approachDot =
+        dist > 1e-4 ? (toPx * p.dirX + toPy * p.dirY + toPz * p.dirZ) / dist : 1;
+      if (approachDot < 0.35 && dist > 1.45) continue;
+      return true;
+    }
+    return false;
+  }
+
   private tryTriggerEnemyProjectileReversal(
     eventRunId: number,
     playerX: number,
     playerY: number,
     playerZ: number,
   ): void {
+    const perfectSec = this.logic.getReversalPerfectWindowSec();
     const windowSec = this.logic.getReversalWindowSec();
     const pCenterY = playerY + 1.02;
 
@@ -2617,15 +3228,30 @@ export class VrCombatManager {
         p.speedMps * windowSec + p.hitRadiusM + VR_COMBAT_CONSTANTS.PLAYER_RADIUS_M + 0.65;
       if (dist > maxWindowDist) continue;
 
-      // プレイヤーへ向かって接近中の弾のみジャスト反転対象
+      // プレイヤーへ向かって接近中の弾のみ反転対象
       const approachDot =
         dist > 1e-4 ? (toPx * p.dirX + toPy * p.dirY + toPz * p.dirZ) / dist : 1;
       if (approachDot < 0.35 && dist > 1.45) continue;
+
+      const remainDist = Math.max(
+        0,
+        dist - (p.hitRadiusM + VR_COMBAT_CONSTANTS.PLAYER_RADIUS_M),
+      );
+      const estTimeToImpact = remainDist / Math.max(1, p.speedMps);
+      const evalRes = evaluateReversalTiming(
+        estTimeToImpact,
+        false,
+        perfectSec,
+        windowSec,
+      );
+      const grade: Exclude<VrReversalGrade, 'miss'> =
+        evalRes.grade === 'perfect' ? 'perfect' : 'good';
 
       const rev = this.logic.triggerProjectileReversal({
         eventRunId,
         attackId: p.attackId,
         heavy: false,
+        grade,
       });
       if (!rev.triggered) continue;
 
@@ -2641,6 +3267,8 @@ export class VrCombatManager {
         comboMultiplier: rev.comboMultiplierAfter,
         heavy: false,
         novaBecameReady: rev.novaBecameReady,
+        grade: rev.grade === 'perfect' ? 'perfect' : 'good',
+        sourceEnemyIds: p.sourceEnemyId ? [p.sourceEnemyId] : [],
       });
       return;
     }
@@ -2708,9 +3336,17 @@ export class VrCombatManager {
             if (!this.lowStimulus) {
               this.host.addCameraShake?.(0.22, 7.8);
             }
-            if (hitRes.lowShieldNow && !hitRes.defeatedPlayer) {
-              this.audio.playSe({ kind: 'shield_low_warn' });
-              this.triggerKacchoCallout('shield_low');
+            const isConsecutive =
+              this.combarElapsedSec - this.lastPlayerHitSec <=
+              CONSECUTIVE_HIT_WINDOW_SEC;
+            this.lastPlayerHitSec = this.combarElapsedSec;
+            if (!hitRes.defeatedPlayer) {
+              if (hitRes.lowShieldNow) {
+                this.audio.playSe({ kind: 'shield_low_warn' });
+                this.enqueueKacchoCombar('hp_low');
+              } else if (isConsecutive) {
+                this.enqueueKacchoCombar('consecutive_hits');
+              }
             }
             this.hudDirtyFlag = true;
             if (hitRes.defeatedPlayer && hitRes.summary !== null) {
@@ -2822,6 +3458,7 @@ export class VrCombatManager {
       renderItem.dirY = p.dirY;
       renderItem.dirZ = p.dirZ;
       renderItem.scale = p.scale;
+      renderItem.empowered = false;
       this.enemyProjectileRenderBuffer.push(renderItem);
     }
 
@@ -2830,7 +3467,27 @@ export class VrCombatManager {
     );
   }
 
-  private updateProjectiles(dt: number): void {
+  private triggerClusterPulseImpact(x: number, y: number, z: number): void {
+    this.enemies.applyAreaDamageAndFlinch(
+      x,
+      z,
+      VR_COMBAT_CONSTANTS.EVO_CLUSTER_PULSE_RADIUS_M,
+      VR_COMBAT_CONSTANTS.EVO_CLUSTER_PULSE_DAMAGE,
+      0,
+    );
+    this.vfx.spawnClusterExplosion(
+      x,
+      y,
+      z,
+      VR_COMBAT_CONSTANTS.EVO_CLUSTER_PULSE_RADIUS_M,
+    );
+  }
+
+  private updateProjectiles(
+    dt: number,
+    playerX: number,
+    playerZ: number,
+  ): void {
     const colWorld = this.host.getCollisionWorld();
     const activeEnemies = this.enemies.getActiveEnemies();
     const stepDist = VR_COMBAT_CONSTANTS.PULSE_SPEED_MPS * dt;
@@ -2897,10 +3554,11 @@ export class VrCombatManager {
             this.lockedEnemySnapshot = null;
             this.lockOnHudTarget = null;
             this.triggerCustomKacchoCallout(
-              'でんりょく ふっきゅう！ エネルギー+30 ほきゅう！ つぎは オレンジの わ を ギリギリで かいひして『反転』だ！',
+              '電力復旧！金シアンに光ったら回避っ！',
               'excited',
-              4.2,
+              4.0,
               true,
+              'gold',
             );
           }
           p.active = false;
@@ -2937,17 +3595,34 @@ export class VrCombatManager {
       }
 
       if (hitEnemy !== null) {
+        const distToEnemyM = Math.hypot(
+          hitEnemy.x - playerX,
+          hitEnemy.z - playerZ,
+        );
+        const attackFx = computePlayerAttackEffect({
+          baseDamage: VR_COMBAT_CONSTANTS.PULSE_DAMAGE,
+          isZeroNova: false,
+          isCounterBoosted: p.empowered,
+          distanceToTargetM: distToEnemyM,
+          ownedEvolutions: this.ownedEvolutions,
+        });
         const dmgRes: VrEnemyDamageResult = this.enemies.applyDamageToEnemy(
           hitEnemy.id,
-          VR_COMBAT_CONSTANTS.PULSE_DAMAGE,
+          attackFx.damage,
         );
+        if (attackFx.healHp > 0) {
+          this.logic.healShield(attackFx.healHp);
+        }
         this.vfx.spawnHitSparks(
           nextX,
           nextY,
           nextZ,
-          dmgRes.armored ? 'orange' : 'cyan',
-          hitSparkCount,
+          p.empowered ? 'electric' : dmgRes.armored ? 'orange' : 'cyan',
+          p.empowered ? hitSparkCount + 4 : hitSparkCount,
         );
+        if (p.isCluster) {
+          this.triggerClusterPulseImpact(nextX, nextY, nextZ);
+        }
         this.audio.playSe({
           kind: 'pulse_hit',
           armored: dmgRes.armored,
@@ -2973,7 +3648,16 @@ export class VrCombatManager {
         const hx = prevX + p.dirX * wallHitDist;
         const hy = prevY + p.dirY * wallHitDist;
         const hz = prevZ + p.dirZ * wallHitDist;
-        this.vfx.spawnHitSparks(hx, hy, hz, 'cyan', wallSparkCount);
+        this.vfx.spawnHitSparks(
+          hx,
+          hy,
+          hz,
+          p.empowered ? 'electric' : 'cyan',
+          wallSparkCount,
+        );
+        if (p.isCluster) {
+          this.triggerClusterPulseImpact(hx, hy, hz);
+        }
         p.active = false;
         continue;
       }
@@ -2990,7 +3674,16 @@ export class VrCombatManager {
         p.traveledM >= VR_COMBAT_CONSTANTS.PULSE_MAX_RANGE_M
       ) {
         if (p.y <= 0.06) {
-          this.vfx.spawnHitSparks(p.x, 0.08, p.z, 'cyan', wallSparkCount);
+          this.vfx.spawnHitSparks(
+            p.x,
+            0.08,
+            p.z,
+            p.empowered ? 'electric' : 'cyan',
+            wallSparkCount,
+          );
+          if (p.isCluster) {
+            this.triggerClusterPulseImpact(p.x, 0.12, p.z);
+          }
         }
         p.active = false;
         continue;
@@ -3004,6 +3697,7 @@ export class VrCombatManager {
       renderItem.dirY = p.dirY;
       renderItem.dirZ = p.dirZ;
       renderItem.scale = 1.0;
+      renderItem.empowered = p.empowered;
       this.projectileRenderBuffer.push(renderItem);
     }
 
@@ -3015,8 +3709,10 @@ export class VrCombatManager {
   private syncTelegraphVisuals(state: VrCombatLogicState): void {
     const waves = state.activeWaves;
     const nowSec = state.missionTimeSec;
+    const perfectSec = this.logic.getReversalPerfectWindowSec();
     const windowSec = this.logic.getReversalWindowSec();
     const eps = VR_COMBAT_CONSTANTS.FLOAT_EPS;
+    const activeEnemies = this.enemies.getActiveEnemies();
 
     this.telegraphRenderBuffer.length = 0;
     let outIdx = 0;
@@ -3034,6 +3730,32 @@ export class VrCombatManager {
       const timeToImpact = w.impactMissionTimeSec - nowSec;
       const isInReversalWindow =
         timeToImpact >= -eps && timeToImpact <= windowSec + eps;
+      const isInPerfectWindow =
+        timeToImpact >= -eps && timeToImpact <= perfectSec + eps;
+
+      // 攻撃元の敵の最新ワールド座標を検索（敵周囲収束リング同期用・GC ゼロ）
+      let enemyX: number | undefined;
+      let enemyY: number | undefined;
+      let enemyZ: number | undefined;
+      let enemyRingRadiusM: number | undefined;
+
+      if (w.sourceEnemyId === 'tutorial_practice_drone') {
+        enemyX = this.tutorialDroneX;
+        enemyY = VR_TUTORIAL_CONSTANTS.DRONE_Y;
+        enemyZ = this.tutorialDroneZ;
+        enemyRingRadiusM = 1.15;
+      } else {
+        for (let eIdx = 0; eIdx < activeEnemies.length; eIdx += 1) {
+          const e = activeEnemies[eIdx];
+          if (e.id === w.sourceEnemyId && e.alive) {
+            enemyX = e.x;
+            enemyY = e.y + e.aimHeightOffsetM;
+            enemyZ = e.z;
+            enemyRingRadiusM = e.kind === 'sentinel_02' ? 1.85 : 1.08;
+            break;
+          }
+        }
+      }
 
       const item = this.telegraphRenderPool[outIdx];
       item.attackId = w.attackId;
@@ -3048,6 +3770,11 @@ export class VrCombatManager {
       item.lengthM = w.lengthM;
       item.progress01 = progress01;
       item.isInReversalWindow = isInReversalWindow;
+      item.isInPerfectWindow = isInPerfectWindow;
+      item.enemyX = enemyX;
+      item.enemyY = enemyY;
+      item.enemyZ = enemyZ;
+      item.enemyRingRadiusM = enemyRingRadiusM;
       this.telegraphRenderBuffer.push(item);
       outIdx += 1;
     }
@@ -3108,6 +3835,8 @@ export class VrCombatManager {
       textJa: this.kacchoCallout?.textJa,
       emotion,
       spin: this.kacchoSpinRemainingSec > 0,
+      reversalGlow: this.kacchoReversalGlowRemainingSec > 0,
+      pinchBlink: isLowShield,
       targetPos: this.scratchKacchoTarget,
       lookAt: this.scratchKacchoLookAt,
     });
@@ -3127,7 +3856,7 @@ export class VrCombatManager {
           pose.x,
           pose.z,
           VR_COMBAT_CONSTANTS.PLAYER_RADIUS_M,
-        )
+        ) || this.hasIncomingReversalProjectile(pose.x, pose.y, pose.z)
       : false;
 
     const tutorialSnap = this.tutorial.getSnapshot();
@@ -3135,6 +3864,12 @@ export class VrCombatManager {
       isStageActive &&
       !this.tutorialMainWavesStarted &&
       (tutorialSnap.active || tutorialSnap.showReadyBanner);
+
+    const activeEvolutions: VrEvolutionDef[] = [];
+    for (let i = 0; i < this.ownedEvolutions.length; i += 1) {
+      const def = getEvolutionDefById(this.ownedEvolutions[i]);
+      if (def) activeEvolutions.push(def);
+    }
 
     this.hudSnapshot = {
       active: isStageActive || (phase === 'result' && this.lastResultSummary !== null),
@@ -3158,6 +3893,7 @@ export class VrCombatManager {
       isNovaReady: st.energy >= VR_COMBAT_CONSTANTS.ZERO_NOVA_ENERGY_COST,
       comboMultiplier: st.comboMultiplier,
       comboRemainingSec: st.comboRemainingSec,
+      counterBoostRemainingSec: isStageActive ? st.counterBoostRemainingSec : 0,
       reversalCount: st.reversalCount,
       defeatedCount: st.defeatedCount,
       dodgeCooldownRemainingSec: st.dodgeCooldownRemainingSec,
@@ -3186,6 +3922,10 @@ export class VrCombatManager {
         isStageActive || phase === 'result' ? this.kacchoCallout : null,
       hitFlash01: isStageActive ? this.hitFlash01 : 0,
       novaFlash01: isStageActive ? this.novaFlash01 : 0,
+      reversalFlash01: isStageActive ? this.reversalFlash01 : 0,
+      pendingEvolutionChoices: isStageActive ? this.pendingEvolutionChoices : null,
+      pendingEvolutionAfterWave: isStageActive ? this.pendingEvolutionAfterWave : 0,
+      activeEvolutions: isStageActive ? activeEvolutions : [],
       combatResult: phase === 'result' ? this.lastResultSummary : null,
       tutorial: tutorialSnap,
     };

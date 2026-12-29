@@ -16,29 +16,42 @@ import type {
 export const VR_COMBAT_CONSTANTS = {
   /** バックグラウンド復帰時の巨大 deltaTime スパイク防止上限（30FPS=0.0333s は無クランプ通過） */
   MAX_DT_SEC: 0.1,
-  /** 浮動小数点丸め誤差許容幅（0.180s/0.300s 境界を厳密成立させ、0.181s/0.301s を確実に除外） */
+  /** 浮動小数点丸め誤差許容幅（境界を厳密成立させ、境界外を確実に除外） */
   FLOAT_EPS: 1e-7,
   PLAYER_RADIUS_M: 0.42,
   PLAYER_MAX_SHIELD: 100,
-  PLAYER_LOW_SHIELD_THRESHOLD: 35,
+  /** HP(シールド) 30%以下でピンチ警告・カッチョ即時戦術コール発火 */
+  PLAYER_LOW_SHIELD_THRESHOLD: 30,
   PLAYER_MAX_ENERGY: 100,
   /** 回避ステップ定数 */
   DODGE_COOLDOWN_SEC: 0.8,
   DODGE_DURATION_SEC: 0.22,
   DODGE_INVULN_SEC: 0.24,
   DODGE_SPEED_MPS: 15.2,
-  /** ジャスト回避『反転（REVERSAL）』受付時間（境界含む） */
-  REVERSAL_WINDOW_STANDARD_SEC: 0.18,
-  REVERSAL_WINDOW_PRACTICE_SEC: 0.3,
-  REVERSAL_ENERGY_NORMAL: 25,
+  /** 2段階ジャスト回避『反転（REVERSAL）』受付時間（着弾直前ウィンドウ、境界含む） */
+  REVERSAL_WINDOW_PERFECT_SEC: 0.22,
+  REVERSAL_WINDOW_GOOD_SEC: 0.36,
+  /** 標準受付上限（GOOD 外枠と統一） */
+  REVERSAL_WINDOW_STANDARD_SEC: 0.36,
+  /** 練習室・チュートリアル練習用の広め受付猶予 */
+  REVERSAL_WINDOW_PRACTICE_SEC: 0.4,
+  /** 反転成功時のエネルギー回収量（PERFECT +50 / GOOD +35） */
+  REVERSAL_ENERGY_PERFECT: 50,
+  REVERSAL_ENERGY_GOOD: 35,
+  REVERSAL_ENERGY_NORMAL: 35,
   REVERSAL_ENERGY_HEAVY: 50,
+  /** 反転成功時の敵ひるみ＆プレイヤーカウンターブースト */
+  REVERSAL_ENEMY_FLINCH_SEC: 2.5,
+  REVERSAL_ENEMY_FLINCH_DAMAGE_MULT: 1.35,
+  COUNTER_BOOST_DURATION_SEC: 3.0,
+  COUNTER_BOOST_DAMAGE_MULT: 1.5,
   /** 連続反転コンボ（3.0秒以内 +0.1、最大 1.5×、3.0秒超で 1.0× リセット） */
   REVERSAL_COMBO_WINDOW_SEC: 3.0,
   REVERSAL_COMBO_STEP: 0.1,
   REVERSAL_COMBO_MIN: 1.0,
   REVERSAL_COMBO_MAX: 1.5,
-  /** 反転成立時の短いヒットストップ／スロー演出時間 */
-  REVERSAL_HITSTOP_SEC: 0.09,
+  /** 反転成立時の極短スローモーション（combatDt のみ 0.15x、カメラ・HUD・入力は rawDt 独立） */
+  REVERSAL_HITSTOP_SEC: 0.1,
   REVERSAL_TIME_SCALE: 0.15,
   /** 広範囲パルス『ZERO NOVA』定数 */
   ZERO_NOVA_ENERGY_COST: 100,
@@ -57,6 +70,25 @@ export const VR_COMBAT_CONSTANTS = {
   PULSE_DAMAGE: 20,
   AIM_ASSIST_MAX_DIST_M: 24.0,
   AIM_ASSIST_MIN_DOT: 0.84,
+  /** Wave 間 3択能力進化（6種）バランス定数 */
+  EVO_CHRONO_REVERSE_DURATION_SEC: 1.5,
+  EVO_CHRONO_REVERSE_SPEED_SCALE: 0.45,
+  EVO_BOLT_STEP_DURATION_SEC: 1.5,
+  EVO_BOLT_STEP_RADIUS_M: 2.6,
+  EVO_BOLT_STEP_TICK_SEC: 0.3,
+  EVO_BOLT_STEP_TICK_DAMAGE: 10,
+  EVO_CLUSTER_PULSE_INTERVAL_SHOTS: 4,
+  EVO_CLUSTER_PULSE_RADIUS_M: 3.8,
+  EVO_CLUSTER_PULSE_DAMAGE: 24,
+  EVO_CORE_SIPHON_ENERGY_GAIN: 25,
+  EVO_CORE_SIPHON_SPEED_MULT: 1.25,
+  EVO_CORE_SIPHON_SPEED_DURATION_SEC: 3.0,
+  EVO_COUNTER_SHOCK_RADIUS_M: 6.0,
+  EVO_COUNTER_SHOCK_DAMAGE: 32,
+  EVO_COUNTER_SHOCK_FLINCH_SEC: 2.5,
+  EVO_ARC_IMPACT_MAX_DIST_M: 7.0,
+  EVO_ARC_IMPACT_DAMAGE_MULT: 1.6,
+  EVO_ARC_IMPACT_HEAL_HP: 5,
 } as const;
 
 export const VR_TUTORIAL_CONSTANTS = {
@@ -151,6 +183,9 @@ export type VrTelegraphShape = 'ring' | 'line';
 
 export type VrTelegraphStrength = 'normal' | 'heavy';
 
+/** 2段階反転判定グレード（PERFECT: 0.22s / GOOD: 0.36s [練習 0.40s] / MISS） */
+export type VrReversalGrade = 'perfect' | 'good' | 'miss';
+
 export type VrDefeatReasonKind =
   | 'drone_line_pulse'
   | 'sentinel_shockwave'
@@ -165,7 +200,10 @@ export type VrBuddyCalloutKind =
   | 'shield_low'
   | 'wave_clear'
   | 'victory'
-  | 'tutorial_step';
+  | 'tutorial_step'
+  | 'enemy_defeat'
+  | 'rescue_hint'
+  | 'walker_spawn';
 
 export type VrBuddyCalloutEmotion =
   | 'normal'
@@ -173,6 +211,127 @@ export type VrBuddyCalloutEmotion =
   | 'excited'
   | 'alert'
   | 'proud';
+
+export type VrKacchoCombarPriority = 1 | 2 | 3 | 4;
+
+export type VrKacchoCombarTone = 'cyan' | 'orange' | 'gold';
+
+export type VrKacchoCombarTrigger =
+  | 'telegraph_warn'
+  | 'energy_full'
+  | 'hp_low'
+  | 'reversal_perfect'
+  | 'reversal_good'
+  | 'enemy_defeat'
+  | 'energy_full_idle'
+  | 'consecutive_hits'
+  | 'walker_spawn';
+
+export type VrKacchoCombarCategory =
+  | 'tactical_warn'
+  | 'tactical_nova'
+  | 'tactical_hp'
+  | 'praise_reversal'
+  | 'praise_kill'
+  | 'rescue_nova'
+  | 'rescue_dodge'
+  | 'wave_info';
+
+export interface VrKacchoCombarEntry {
+  readonly trigger: VrKacchoCombarTrigger;
+  readonly category: VrKacchoCombarCategory;
+  readonly priority: VrKacchoCombarPriority;
+  readonly tone: VrKacchoCombarTone;
+  readonly emotion: VrBuddyCalloutEmotion;
+  readonly textJa: string;
+  readonly durationSec: number;
+  readonly cooldownSec: number;
+  readonly spin: boolean;
+}
+
+export type VrEvolutionId =
+  | 'chrono_reverse'
+  | 'bolt_step'
+  | 'cluster_pulse'
+  | 'core_siphon'
+  | 'counter_shock'
+  | 'arc_impact';
+
+export type VrEvolutionCategory = 'reversal' | 'speed' | 'firepower' | 'melee';
+
+export interface VrEvolutionDef {
+  readonly id: VrEvolutionId;
+  readonly nameJa: string;
+  readonly shortNameJa: string;
+  readonly category: VrEvolutionCategory;
+  readonly categoryLabelJa: string;
+  readonly icon: string;
+  readonly descriptionJa: string;
+  readonly accentColor: string;
+}
+
+export const VR_EVOLUTION_CATALOG: readonly VrEvolutionDef[] = [
+  {
+    id: 'chrono_reverse',
+    nameJa: 'クロノ・リバース',
+    shortNameJa: 'クロノ',
+    category: 'reversal',
+    categoryLabelJa: '反転',
+    icon: '⏱️',
+    descriptionJa: '反転成功後、敵全体の移動・攻撃速度が 1.5秒間 0.45倍 になる',
+    accentColor: '#38f6ff',
+  },
+  {
+    id: 'bolt_step',
+    nameJa: 'ボルト・ステップ',
+    shortNameJa: 'ボルト',
+    category: 'speed',
+    categoryLabelJa: 'スピード',
+    icon: '⚡',
+    descriptionJa: '回避ステップ地点に電撃リングを 1.5秒 残し、触れた敵へ継続ダメージ',
+    accentColor: '#60a5fa',
+  },
+  {
+    id: 'cluster_pulse',
+    nameJa: 'クラスター・パルス',
+    shortNameJa: 'クラスター',
+    category: 'firepower',
+    categoryLabelJa: '重火力',
+    icon: '💥',
+    descriptionJa: '通常パルス 4発ごとに着弾小爆発（範囲ダメージ＋衝撃リング）が発生',
+    accentColor: '#fb923c',
+  },
+  {
+    id: 'core_siphon',
+    nameJa: 'コア・サイフォン',
+    shortNameJa: 'サイフォン',
+    category: 'firepower',
+    categoryLabelJa: '重火力',
+    icon: '🔋',
+    descriptionJa: '敵撃破ごとにエネルギー +25 ＆ 3秒間 移動速度 1.25倍',
+    accentColor: '#34d399',
+  },
+  {
+    id: 'counter_shock',
+    nameJa: 'カウンター・ショック',
+    shortNameJa: 'ショック',
+    category: 'melee',
+    categoryLabelJa: '近接',
+    icon: '🌀',
+    descriptionJa: '反転成功時に周囲 6m へ衝撃波を放ち、周囲の敵へダメージ＆ひるみ付与',
+    accentColor: '#a78bfa',
+  },
+  {
+    id: 'arc_impact',
+    nameJa: 'アーク・インパクト',
+    shortNameJa: 'アーク',
+    category: 'melee',
+    categoryLabelJa: '近接',
+    icon: '🔥',
+    descriptionJa: '距離 7m 以内の「とくしゅ」またはカウンター強化弾が威力 1.6倍＆HP+5回復',
+    accentColor: '#fbbf24',
+  },
+] as const;
 
 export interface VrCombatActionCheckInput {
   readonly phase: VrScenePhase;
@@ -228,6 +387,7 @@ export interface VrEnemySnapshot {
   readonly maxHp: number;
   readonly state: VrEnemyAiState;
   readonly stunRemainingSec: number;
+  readonly flinchRemainingSec?: number;
   readonly isArmored: boolean;
   readonly alive: boolean;
 }
@@ -241,6 +401,7 @@ export interface VrEnemyWaveProgress {
   readonly allWavesEnemiesCleared: boolean;
   readonly requiresTerminalToFinish: boolean;
   readonly practiceReversalDone: boolean;
+  readonly awaitingNextWaveAdvance?: boolean;
 }
 
 export interface VrPulseProjectileRenderItem {
@@ -251,6 +412,7 @@ export interface VrPulseProjectileRenderItem {
   readonly dirY: number;
   readonly dirZ: number;
   readonly scale: number;
+  readonly empowered?: boolean;
 }
 
 export interface VrTelegraphRenderItem {
@@ -266,6 +428,12 @@ export interface VrTelegraphRenderItem {
   readonly lengthM: number;
   readonly progress01: number;
   readonly isInReversalWindow: boolean;
+  readonly isInPerfectWindow?: boolean;
+  /** 敵周囲の収束リング表示用座標（省略時は origin を使用） */
+  readonly enemyX?: number;
+  readonly enemyY?: number;
+  readonly enemyZ?: number;
+  readonly enemyRingRadiusM?: number;
 }
 
 export interface VrCombatStageRuleConfig {
@@ -274,6 +442,7 @@ export interface VrCombatStageRuleConfig {
   readonly dodgeCooldownSec: number;
   readonly dodgeDurationSec: number;
   readonly dodgeInvulnSec: number;
+  readonly reversalWindowPerfectSec?: number;
   readonly reversalWindowStandardSec: number;
   readonly reversalWindowPracticeSec: number;
   readonly reversalComboWindowSec: number;
@@ -290,7 +459,9 @@ export interface VrDodgeAttemptResult {
   readonly dashDirX: number;
   readonly dashDirZ: number;
   readonly reversalTriggered: boolean;
+  readonly reversalGrade: VrReversalGrade;
   readonly reversedAttackIds: readonly string[];
+  readonly reversedSourceEnemyIds: readonly string[];
   readonly totalEnergyGained: number;
   readonly energyAfter: number;
   readonly comboMultiplierAfter: number;
@@ -345,6 +516,8 @@ export type VrCombatLogicEvent =
   | {
       readonly type: 'reversal_succeeded';
       readonly attackIds: readonly string[];
+      readonly sourceEnemyIds: readonly string[];
+      readonly grade: Exclude<VrReversalGrade, 'miss'>;
       readonly energyGain: number;
       readonly energyAfter: number;
       readonly comboMultiplier: number;
@@ -400,6 +573,7 @@ export interface VrCombatLogicState {
   readonly maxComboMultiplier: number;
   readonly lastReversalMissionTimeSec: number | null;
   readonly comboRemainingSec: number;
+  readonly counterBoostRemainingSec: number;
   readonly dodgeCooldownRemainingSec: number;
   readonly dodgeActiveRemainingSec: number;
   readonly invulnRemainingSec: number;
@@ -522,6 +696,7 @@ export interface VrLockOnHudTarget {
 
 export interface VrReversalPopupSnapshot {
   readonly seq: number;
+  readonly grade: Exclude<VrReversalGrade, 'miss'>;
   readonly energyGain: number;
   readonly comboMultiplier: number;
   readonly labelJa: string;
@@ -532,6 +707,8 @@ export interface VrKacchoHudCallout {
   readonly kind: VrBuddyCalloutKind;
   readonly textJa: string;
   readonly emotion: VrBuddyCalloutEmotion;
+  readonly tone?: VrKacchoCombarTone;
+  readonly priority?: VrKacchoCombarPriority;
 }
 
 export interface VrCombatHudSnapshot {
@@ -551,6 +728,7 @@ export interface VrCombatHudSnapshot {
   readonly isNovaReady: boolean;
   readonly comboMultiplier: number;
   readonly comboRemainingSec: number;
+  readonly counterBoostRemainingSec: number;
   readonly reversalCount: number;
   readonly defeatedCount: number;
   readonly dodgeCooldownRemainingSec: number;
@@ -570,7 +748,11 @@ export interface VrCombatHudSnapshot {
   readonly reversalPopup: VrReversalPopupSnapshot | null;
   readonly kacchoCallout: VrKacchoHudCallout | null;
   readonly hitFlash01: number;
+  readonly reversalFlash01: number;
   readonly novaFlash01: number;
+  readonly pendingEvolutionChoices: readonly VrEvolutionDef[] | null;
+  readonly pendingEvolutionAfterWave: number;
+  readonly activeEvolutions: readonly VrEvolutionDef[];
   readonly combatResult: VrCombatResultSummary | null;
   readonly tutorial: VrTutorialHudSnapshot;
 }
@@ -593,6 +775,7 @@ export function createInitialVrCombatHudSnapshot(): VrCombatHudSnapshot {
     isNovaReady: false,
     comboMultiplier: VR_COMBAT_CONSTANTS.REVERSAL_COMBO_MIN,
     comboRemainingSec: 0,
+    counterBoostRemainingSec: 0,
     reversalCount: 0,
     defeatedCount: 0,
     dodgeCooldownRemainingSec: 0,
@@ -612,7 +795,11 @@ export function createInitialVrCombatHudSnapshot(): VrCombatHudSnapshot {
     reversalPopup: null,
     kacchoCallout: null,
     hitFlash01: 0,
+    reversalFlash01: 0,
     novaFlash01: 0,
+    pendingEvolutionChoices: null,
+    pendingEvolutionAfterWave: 0,
+    activeEvolutions: [],
     combatResult: null,
     tutorial: createInitialVrTutorialHudSnapshot(),
   };

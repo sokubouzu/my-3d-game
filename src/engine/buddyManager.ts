@@ -503,6 +503,7 @@ export class BuddyManager {
     }
     if (!active) {
       this.vrSpinRemainingSec = 0;
+      this.visual.setVrCombatReaction(false, false);
       this.speechText = null;
       this.speechRemainingSec = 0;
     }
@@ -523,6 +524,17 @@ export class BuddyManager {
     if (!this.save.enabled || this.vrSpinRemainingSec > 0.15) return;
     this.vrSpinRemainingSec = 0.65;
     this.visual.spawnBurst('excited', this.posX, this.posY, this.posZ);
+  }
+
+  /**
+   * UPGRADE-ZF2: VR空間内限定の軽量リアクション（反転成功シアン発光／ピンチオレンジ点滅）。街中モードには影響しない。
+   */
+  public setVrCombatReaction(reversalGlow: boolean, pinchBlink: boolean): void {
+    if (!this.save.enabled || !this.vrLinkActive) {
+      this.visual.setVrCombatReaction(false, false);
+      return;
+    }
+    this.visual.setVrCombatReaction(reversalGlow, pinchBlink);
   }
 
   public notifyFishBite(): void {
