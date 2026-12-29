@@ -346,6 +346,7 @@ import { VrSessionManager } from '../vr/vrSessionManager';
 import {
   createInitialVrCombatHudSnapshot,
   type VrCombatHudSnapshot,
+  type VrEvolutionId,
 } from '../vr/vrCombatTypes';
 import { VrCombatManager } from '../vr/vrCombatManager';
 import {
@@ -797,6 +798,7 @@ export interface GameEngineHandle {
   closeVrBriefing: () => void;
   setVrStartWithTutorial: (enabled: boolean) => void;
   skipVrTutorial: () => void;
+  selectVrCombatEvolution: (id: VrEvolutionId) => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
   setTouchSprint: (active: boolean) => void;
@@ -4272,6 +4274,7 @@ export function startGameEngine(
     onKacchoDirective: (directive) => {
       if (!buddyManager) return;
       if (!directive) {
+        buddyManager.setVrCombatReaction(false, false);
         buddyManager.setExternalDirective(null);
         return;
       }
@@ -4290,6 +4293,10 @@ export function startGameEngine(
         vrKacchoDirectiveScratch.lookAtTarget = null;
       }
       buddyManager.setExternalDirective(vrKacchoDirectiveScratch);
+      buddyManager.setVrCombatReaction(
+        Boolean(directive.reversalGlow),
+        Boolean(directive.pinchBlink),
+      );
       if (directive.spin) {
         buddyManager.triggerVrSupportSpin();
       }
@@ -5785,7 +5792,8 @@ export function startGameEngine(
         vrStatusNow.phase === 'stage' &&
         !vrStatusNow.isStagePaused &&
         !vrStatusNow.guardianModalOpen &&
-        !vrStatusNow.lobbyModalOpen;
+        !vrStatusNow.lobbyModalOpen &&
+        !(vrCombatManager?.isEvolutionSelectionOpen() ?? false);
 
       if (!vrCanControl) {
         input.moveX = 0;
@@ -5808,7 +5816,9 @@ export function startGameEngine(
         tpsCamera.applyLookDelta(input.lookDeltaX, input.lookDeltaY);
         tpsCamera.applyZoomDelta(input.zoomDelta);
         if (playerController) {
-          playerController.setSpeedMultiplier(1.0);
+          playerController.setSpeedMultiplier(
+            vrCombatManager ? vrCombatManager.getPlayerSpeedMultiplier() : 1.0,
+          );
           playerController.update(dt, input, tpsCamera.getYaw());
           playerController.getPosition(playerPos);
         }
@@ -11752,6 +11762,13 @@ export function startGameEngine(
       if (isDisposed || !vrCombatManager) return;
       soundManager.unlock(false);
       if (vrCombatManager.skipTutorial()) {
+        emitStatus();
+      }
+    },
+    selectVrCombatEvolution: (id: VrEvolutionId) => {
+      if (isDisposed || !vrCombatManager) return;
+      soundManager.unlock(false);
+      if (vrCombatManager.selectEvolution(id)) {
         emitStatus();
       }
     },

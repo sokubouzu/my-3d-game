@@ -879,7 +879,7 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
           ctx,
           now,
           event.comboMultiplier ?? 1.0,
-          Boolean(event.heavy),
+          Boolean(event.heavy) || (event.energyGain ?? 0) >= 50,
         );
         break;
       case 'nova_ready':
@@ -2457,8 +2457,8 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     heavy: boolean,
   ): void {
     if (!this.seBus || !this.seWetSend) return;
-    const dur = heavy ? 0.62 : 0.44;
-    const baseHz = heavy ? 68 : 94;
+    const dur = heavy ? 0.72 : 0.56;
+    const baseHz = heavy ? 64 : 88;
 
     // 層1: 低域パルスうなり（独立 tremoloGain に LFO を掛けてエンベロープ終端のクリックを完全排除）
     const growl1 = ctx.createOscillator();
@@ -2472,24 +2472,24 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     growl1.type = 'sawtooth';
     growl2.type = 'triangle';
     growl1.frequency.setValueAtTime(baseHz, now);
-    growl1.frequency.linearRampToValueAtTime(baseHz * 1.45, now + dur);
+    growl1.frequency.linearRampToValueAtTime(baseHz * 1.48, now + dur);
     growl2.frequency.setValueAtTime(baseHz * 1.03, now);
-    growl2.frequency.linearRampToValueAtTime(baseHz * 1.49, now + dur);
+    growl2.frequency.linearRampToValueAtTime(baseHz * 1.52, now + dur);
 
     lfo.type = 'sine';
-    lfo.frequency.setValueAtTime(heavy ? 8.5 : 12.0, now);
+    lfo.frequency.setValueAtTime(heavy ? 8.5 : 11.5, now);
     lfo.frequency.linearRampToValueAtTime(heavy ? 18 : 22, now + dur);
     lfoGain.gain.value = 0.24;
     tremoloGain.gain.value = 0.76;
 
     lpf.type = 'lowpass';
     lpf.frequency.setValueAtTime(240, now);
-    lpf.frequency.exponentialRampToValueAtTime(heavy ? 1450 : 1250, now + dur);
+    lpf.frequency.exponentialRampToValueAtTime(heavy ? 1480 : 1280, now + dur);
     lpf.Q.value = 3.6;
 
     growlEnv.gain.setValueAtTime(EPS_GAIN, now);
-    growlEnv.gain.linearRampToValueAtTime(heavy ? 0.24 : 0.17, now + 0.04);
-    growlEnv.gain.linearRampToValueAtTime(heavy ? 0.26 : 0.18, now + dur * 0.78);
+    growlEnv.gain.linearRampToValueAtTime(heavy ? 0.25 : 0.18, now + 0.04);
+    growlEnv.gain.linearRampToValueAtTime(heavy ? 0.27 : 0.19, now + dur * 0.78);
     growlEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + dur);
 
     lfo.connect(lfoGain);
@@ -2507,17 +2507,17 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     const riserEnv = ctx.createGain();
 
     riser.type = 'sine';
-    riser.frequency.setValueAtTime(heavy ? 210 : 290, now);
-    riser.frequency.exponentialRampToValueAtTime(heavy ? 1140 : 960, now + dur);
+    riser.frequency.setValueAtTime(heavy ? 200 : 275, now);
+    riser.frequency.exponentialRampToValueAtTime(heavy ? 1160 : 980, now + dur);
 
     riserMod.type = 'sine';
-    riserMod.frequency.setValueAtTime(heavy ? 420 : 580, now);
-    riserMod.frequency.exponentialRampToValueAtTime(1650, now + dur);
-    riserModGain.gain.setValueAtTime(40, now);
-    riserModGain.gain.linearRampToValueAtTime(heavy ? 360 : 240, now + dur);
+    riserMod.frequency.setValueAtTime(heavy ? 400 : 550, now);
+    riserMod.frequency.exponentialRampToValueAtTime(1680, now + dur);
+    riserModGain.gain.setValueAtTime(42, now);
+    riserModGain.gain.linearRampToValueAtTime(heavy ? 370 : 250, now + dur);
 
     riserEnv.gain.setValueAtTime(EPS_GAIN, now);
-    riserEnv.gain.linearRampToValueAtTime(heavy ? 0.16 : 0.13, now + dur * 0.85);
+    riserEnv.gain.linearRampToValueAtTime(heavy ? 0.17 : 0.14, now + dur * 0.85);
     riserEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + dur + 0.03);
 
     riserMod.connect(riserModGain);
@@ -2548,26 +2548,27 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     );
   }
 
-  /** 5. ジャスト反転ウィンドウ突入合図: 澄み切った高音クリスタル・ピング「キンッ！」 */
+  /** 5. ジャスト反転ウィンドウ突入合図: 鋭い高音金属音「キィン！」 */
   private playSeReversalWindowCue(ctx: AudioContext, now: number): void {
     if (!this.seBus || !this.seWetSend) return;
 
-    // 層1: 2倍音ペアの高音クリスタル・ピング（D7 + D8 で騒音に埋もれない）
-    const f1 = midiToFreq(98); // D7 ≈ 2349.3Hz
+    // 層1: 2倍音ペアの高音クリスタル・金属ピング（E7 + E8 で射撃音・BGMに一切埋もれない）
+    const f1 = midiToFreq(100); // E7 ≈ 2637.0Hz
     const osc1 = ctx.createOscillator();
     const osc2 = ctx.createOscillator();
     const osc2Trim = ctx.createGain();
     const env1 = ctx.createGain();
 
     osc1.type = 'sine';
-    osc1.frequency.setValueAtTime(f1, now);
-    osc2.type = 'sine';
+    osc1.frequency.setValueAtTime(f1 * 1.04, now);
+    osc1.frequency.exponentialRampToValueAtTime(f1, now + 0.018);
+    osc2.type = 'triangle';
     osc2.frequency.setValueAtTime(f1 * 2.0, now);
-    osc2Trim.gain.value = 0.28;
+    osc2Trim.gain.value = 0.34;
 
     env1.gain.setValueAtTime(EPS_GAIN, now);
-    env1.gain.linearRampToValueAtTime(0.24, now + 0.0025);
-    env1.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.21);
+    env1.gain.linearRampToValueAtTime(0.32, now + 0.002);
+    env1.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.24);
 
     osc1.connect(env1);
     osc2.connect(osc2Trim);
@@ -2575,24 +2576,24 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     env1.connect(this.seBus);
     env1.connect(this.seWetSend);
 
-    // 層2: 非整数倍音ベル FM（金属クリスタル固有の鋭い輝き）
+    // 層2: 非整数倍音ベル FM（硬質な刀・金属リングの「キィン！」アタック）
     const bellCarrier = ctx.createOscillator();
     const bellMod = ctx.createOscillator();
     const bellModGain = ctx.createGain();
     const bellEnv = ctx.createGain();
 
-    const bellBase = midiToFreq(93); // A6 = 1760Hz
+    const bellBase = midiToFreq(95); // B6 ≈ 1975.5Hz
     bellCarrier.type = 'sine';
     bellCarrier.frequency.setValueAtTime(bellBase, now);
     bellMod.type = 'sine';
-    bellMod.frequency.setValueAtTime(bellBase * 2.41, now);
+    bellMod.frequency.setValueAtTime(bellBase * 2.756, now);
 
-    bellModGain.gain.setValueAtTime(bellBase * 1.85, now);
-    bellModGain.gain.exponentialRampToValueAtTime(20, now + 0.075);
+    bellModGain.gain.setValueAtTime(bellBase * 2.35, now);
+    bellModGain.gain.exponentialRampToValueAtTime(24, now + 0.085);
 
     bellEnv.gain.setValueAtTime(EPS_GAIN, now);
-    bellEnv.gain.linearRampToValueAtTime(0.18, now + 0.002);
-    bellEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.16);
+    bellEnv.gain.linearRampToValueAtTime(0.24, now + 0.0018);
+    bellEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.21);
 
     bellMod.connect(bellModGain);
     bellModGain.connect(bellCarrier.frequency);
@@ -2600,7 +2601,7 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     bellEnv.connect(this.seBus);
     bellEnv.connect(this.seWetSend);
 
-    const stopAt = now + 0.23;
+    const stopAt = now + 0.26;
     osc1.start(now);
     osc2.start(now);
     bellCarrier.start(now);
@@ -2623,7 +2624,7 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
    * 6. 反転成功（最重要・最高快感の3層サウンド）:
    *  ① 瞬間サブベース時間圧縮逆回転風スイープ「ギュインッ！」
    *  ② コンボ倍率 (1.0 -> 1.5) で D ペンタトニック段階上昇するクリスタル FM Maj9 和音
-   *  ③ エネルギー吸収キラキラ高速高域粒立ちアルペジオ（heavy 時はさらにリッチ倍音追加）
+   *  ③ エネルギー吸収キラキラ高速高域粒立ちアルペジオ（PERFECT / heavy 時はさらにリッチ倍音追加）
    */
   private playSeReversalSuccess(
     ctx: AudioContext,

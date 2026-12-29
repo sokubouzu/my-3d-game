@@ -15,6 +15,7 @@ import {
 } from './vrTypes.ts';
 import {
   VR_COMBAT_CONSTANTS,
+  VR_EVOLUTION_CATALOG,
   VR_TUTORIAL_CONSTANTS,
   type VrActiveTelegraphState,
   type VrCombatActionCheckInput,
@@ -28,7 +29,13 @@ import {
   type VrDefeatReasonKind,
   type VrDodgeAttemptResult,
   type VrEnemyKind,
+  type VrEvolutionDef,
+  type VrEvolutionId,
+  type VrKacchoCombarCategory,
+  type VrKacchoCombarEntry,
+  type VrKacchoCombarTrigger,
   type VrPulseAttemptResult,
+  type VrReversalGrade,
   type VrScoreCalcInput,
   type VrTelegraphStrength,
   type VrTelegraphWaveSpec,
@@ -80,10 +87,55 @@ const DEFAULT_STAGE_RULE_CONFIG: VrCombatStageRuleConfig = {
   dodgeCooldownSec: VR_COMBAT_CONSTANTS.DODGE_COOLDOWN_SEC,
   dodgeDurationSec: VR_COMBAT_CONSTANTS.DODGE_DURATION_SEC,
   dodgeInvulnSec: VR_COMBAT_CONSTANTS.DODGE_INVULN_SEC,
-  reversalWindowStandardSec: VR_COMBAT_CONSTANTS.REVERSAL_WINDOW_STANDARD_SEC,
+  reversalWindowPerfectSec: VR_COMBAT_CONSTANTS.REVERSAL_WINDOW_PERFECT_SEC,
+  reversalWindowStandardSec: VR_COMBAT_CONSTANTS.REVERSAL_WINDOW_GOOD_SEC,
   reversalWindowPracticeSec: VR_COMBAT_CONSTANTS.REVERSAL_WINDOW_PRACTICE_SEC,
   reversalComboWindowSec: VR_COMBAT_CONSTANTS.REVERSAL_COMBO_WINDOW_SEC,
 };
+
+/**
+ * 2段階反転タイミング評価（純粋関数）：
+ * - PERFECT: 着弾直前 `0 <= timeToImpact <= perfectWindowSec (0.22s)` → ENERGY +50
+ * - GOOD: `perfectWindowSec < timeToImpact <= goodWindowSec (0.36s / 練習・チュートリアル 0.40s)` → ENERGY +35
+ * - MISS: 受付外 → ENERGY +0
+ */
+export function evaluateReversalTiming(
+  timeToImpactSec: number,
+  isPracticeOrTutorial = false,
+  perfectWindowSec: number = VR_COMBAT_CONSTANTS.REVERSAL_WINDOW_PERFECT_SEC,
+  goodWindowSecOverride?: number,
+): { readonly grade: VrReversalGrade; readonly energyGain: number } {
+  if (typeof timeToImpactSec !== 'number' || !Number.isFinite(timeToImpactSec)) {
+    return { grade: 'miss', energyGain: 0 };
+  }
+  const safePerfect = Math.max(0, perfectWindowSec);
+  const defaultOuter = isPracticeOrTutorial
+    ? VR_COMBAT_CONSTANTS.REVERSAL_WINDOW_PRACTICE_SEC
+    : VR_COMBAT_CONSTANTS.REVERSAL_WINDOW_GOOD_SEC;
+  const safeGood = Math.max(
+    safePerfect,
+    goodWindowSecOverride !== undefined && Number.isFinite(goodWindowSecOverride)
+      ? Math.max(0, goodWindowSecOverride)
+      : defaultOuter,
+  );
+
+  if (timeToImpactSec < -FLOAT_EPS) {
+    return { grade: 'miss', energyGain: 0 };
+  }
+  if (timeToImpactSec <= safePerfect + FLOAT_EPS) {
+    return {
+      grade: 'perfect',
+      energyGain: VR_COMBAT_CONSTANTS.REVERSAL_ENERGY_PERFECT,
+    };
+  }
+  if (timeToImpactSec <= safeGood + FLOAT_EPS) {
+    return {
+      grade: 'good',
+      energyGain: VR_COMBAT_CONSTANTS.REVERSAL_ENERGY_GOOD,
+    };
+  }
+  return { grade: 'miss', energyGain: 0 };
+}
 
 function sanitizeNonNegativeNumber(raw: number, fallback = 0): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) {
@@ -403,6 +455,7 @@ export class VrCombatLogicEngine {
   private comboMultiplier: number = VR_COMBAT_CONSTANTS.REVERSAL_COMBO_MIN;
   private maxComboMultiplier: number = VR_COMBAT_CONSTANTS.REVERSAL_COMBO_MIN;
   private lastReversalMissionTimeSec: number | null = null;
+  private counterBoostUntilSec = 0;
 
   private dodgeStartMissionTimeSec: number | null = null;
   private dodgeCooldownUntilSec = 0;
@@ -450,6 +503,12 @@ export class VrCombatLogicEngine {
       dodgeInvulnSec: sanitizePositiveConfig(
         configOverride?.dodgeInvulnSec,
         DEFAULT_STAGE_RULE_CONFIG.dodgeInvulnSec,
+        true,
+      ),
+      reversalWindowPerfectSec: sanitizePositiveConfig(
+        configOverride?.reversalWindowPerfectSec,
+        DEFAULT_STAGE_RULE_CONFIG.reversalWindowPerfectSec ??
+          VR_COMBAT_CONSTANTS.REVERSAL_WINDOW_PERFECT_SEC,
         true,
       ),
       reversalWindowStandardSec: sanitizePositiveConfig(
@@ -508,6 +567,7 @@ export class VrCombatLogicEngine {
     this.comboMultiplier = VR_COMBAT_CONSTANTS.REVERSAL_COMBO_MIN;
     this.maxComboMultiplier = VR_COMBAT_CONSTANTS.REVERSAL_COMBO_MIN;
     this.lastReversalMissionTimeSec = null;
+    this.counterBoostUntilSec = 0;
 
     this.dodgeStartMissionTimeSec = null;
     this.dodgeCooldownUntilSec = 0;
@@ -551,6 +611,7 @@ export class VrCombatLogicEngine {
     this.comboMultiplier = VR_COMBAT_CONSTANTS.REVERSAL_COMBO_MIN;
     this.maxComboMultiplier = VR_COMBAT_CONSTANTS.REVERSAL_COMBO_MIN;
     this.lastReversalMissionTimeSec = null;
+    this.counterBoostUntilSec = 0;
 
     this.dodgeStartMissionTimeSec = null;
     this.dodgeCooldownUntilSec = 0;
@@ -591,6 +652,7 @@ export class VrCombatLogicEngine {
       }
       this.paused = false;
       this.tutorialPracticeWindowActive = false;
+      this.counterBoostUntilSec = 0;
       this.waves.length = 0;
       this.pendingEvents.length = 0;
       if (phase === 'city' || phase === 'returning') {
@@ -617,7 +679,7 @@ export class VrCombatLogicEngine {
   }
 
   /**
-   * チュートリアル Step 3（反転初体験）中のみ仕様書どおり 0.30秒の親切判定へ緩和する。
+   * チュートリアル Step 3（反転初体験）中のみ 0.40秒の親切判定へ緩和する。
    */
   setTutorialPracticeWindowActive(active: boolean): void {
     this.tutorialPracticeWindowActive = Boolean(active);
@@ -631,6 +693,17 @@ export class VrCombatLogicEngine {
    * チュートリアル停止端末のパルス復旧報酬（仕様書どおり +30 エネルギー）を安全に補給する。
    */
   grantTutorialEnergy(amount: number): {
+    energyGained: number;
+    energyAfter: number;
+    novaBecameReady: boolean;
+  } {
+    return this.grantBonusEnergy(amount);
+  }
+
+  /**
+   * 能力進化（コア・サイフォン等）による安全なエネルギー補給。
+   */
+  grantBonusEnergy(amount: number): {
     energyGained: number;
     energyAfter: number;
     novaBecameReady: boolean;
@@ -657,6 +730,28 @@ export class VrCombatLogicEngine {
   }
 
   /**
+   * 能力進化（アーク・インパクト等）による安全な HP（シールド）回復。
+   */
+  healShield(amount: number): {
+    shieldHealed: number;
+    shieldAfter: number;
+  } {
+    if (this.phase !== 'stage' || this.outcome !== 'playing') {
+      return {
+        shieldHealed: 0,
+        shieldAfter: this.shield,
+      };
+    }
+    const safeAmount = Math.max(0, Math.round(sanitizeNonNegativeNumber(amount, 0)));
+    const prevShield = this.shield;
+    this.shield = Math.min(this.config.maxShield, prevShield + safeAmount);
+    return {
+      shieldHealed: this.shield - prevShield,
+      shieldAfter: this.shield,
+    };
+  }
+
+  /**
    * チュートリアル中の被弾で敗北・詰みが起きないようシールド下限を保護する。
    */
   clampTutorialShieldFloor(minShield = 50): void {
@@ -669,7 +764,7 @@ export class VrCombatLogicEngine {
 
   /**
    * チュートリアル完了／スキップ後に本番 Wave 1 を開始する際のクリーン遷移。
-   * - タイマーは本番 Wave 1 から 0 計測、シールド全回復、被弾ダメージ統計リセット、反転窓を標準 0.18秒へ復帰。
+   * - タイマーは本番 Wave 1 から 0 計測、シールド全回復、被弾ダメージ統計リセット、反転窓を標準 0.36秒（PERFECT 0.22秒）へ復帰。
    * - チュートリアルで端末復旧や反転で獲得したエネルギーはそのまま本番へ持ち越す。
    */
   beginMainWavesAfterTutorial(): void {
@@ -682,6 +777,7 @@ export class VrCombatLogicEngine {
     this.comboMultiplier = VR_COMBAT_CONSTANTS.REVERSAL_COMBO_MIN;
     this.maxComboMultiplier = VR_COMBAT_CONSTANTS.REVERSAL_COMBO_MIN;
     this.lastReversalMissionTimeSec = null;
+    this.counterBoostUntilSec = 0;
     this.dodgeStartMissionTimeSec = null;
     this.dodgeCooldownUntilSec = 0;
     this.dodgeActiveUntilSec = 0;
@@ -698,6 +794,17 @@ export class VrCombatLogicEngine {
       return this.config.reversalWindowPracticeSec;
     }
     return this.config.reversalWindowStandardSec;
+  }
+
+  getReversalPerfectWindowSec(): number {
+    const perfect =
+      this.config.reversalWindowPerfectSec ??
+      VR_COMBAT_CONSTANTS.REVERSAL_WINDOW_PERFECT_SEC;
+    return Math.min(perfect, this.getReversalWindowSec());
+  }
+
+  isCounterBoostActive(): boolean {
+    return remainingSec(this.counterBoostUntilSec, this.missionTimeSec) > 0;
   }
 
   isAnyWaveInReversalWindow(
@@ -738,6 +845,10 @@ export class VrCombatLogicEngine {
             this.lastReversalMissionTimeSec + this.config.reversalComboWindowSec,
             this.missionTimeSec,
           );
+    const counterBoostRemainingSec = remainingSec(
+      this.counterBoostUntilSec,
+      this.missionTimeSec,
+    );
 
     return {
       runId: this.runId,
@@ -755,6 +866,7 @@ export class VrCombatLogicEngine {
       maxComboMultiplier: this.maxComboMultiplier,
       lastReversalMissionTimeSec: this.lastReversalMissionTimeSec,
       comboRemainingSec,
+      counterBoostRemainingSec,
       dodgeCooldownRemainingSec: remainingSec(
         this.dodgeCooldownUntilSec,
         this.missionTimeSec,
@@ -855,7 +967,9 @@ export class VrCombatLogicEngine {
       dashDirX: 0,
       dashDirZ: 0,
       reversalTriggered: false,
+      reversalGrade: 'miss',
       reversedAttackIds: [],
+      reversedSourceEnemyIds: [],
       totalEnergyGained: 0,
       energyAfter: this.energy,
       comboMultiplierAfter: this.comboMultiplier,
@@ -901,12 +1015,17 @@ export class VrCombatLogicEngine {
     this.dashDirX = dashDirX;
     this.dashDirZ = dashDirZ;
 
+    const isPracticeOrTut =
+      this.stageId === 'practice_abstract' || this.tutorialPracticeWindowActive;
     const windowSec = this.getReversalWindowSec();
+    const perfectWindowSec = this.getReversalPerfectWindowSec();
     const playerRadiusM =
       params.playerRadiusM ?? VR_COMBAT_CONSTANTS.PLAYER_RADIUS_M;
     const reversedAttackIds: string[] = [];
+    const reversedSourceEnemyIds: string[] = [];
     let rawEnergyGain = 0;
     let heaviestStrength: VrTelegraphStrength | null = null;
+    let bestGrade: VrReversalGrade = 'miss';
 
     for (let i = 0; i < this.waves.length; i += 1) {
       const wave = this.waves[i];
@@ -919,10 +1038,13 @@ export class VrCombatLogicEngine {
       }
 
       const timeToImpact = wave.impactMissionTimeSec - this.missionTimeSec;
-      if (
-        timeToImpact < -FLOAT_EPS ||
-        timeToImpact > windowSec + FLOAT_EPS
-      ) {
+      const evalRes = evaluateReversalTiming(
+        timeToImpact,
+        isPracticeOrTut,
+        perfectWindowSec,
+        windowSec,
+      );
+      if (evalRes.grade === 'miss') {
         continue;
       }
 
@@ -939,10 +1061,20 @@ export class VrCombatLogicEngine {
 
       this.absorbedAttackIds.add(wave.attackId);
       reversedAttackIds.push(wave.attackId);
-      rawEnergyGain +=
-        wave.strength === 'heavy'
-          ? VR_COMBAT_CONSTANTS.REVERSAL_ENERGY_HEAVY
-          : VR_COMBAT_CONSTANTS.REVERSAL_ENERGY_NORMAL;
+      if (
+        wave.sourceEnemyId.length > 0 &&
+        !reversedSourceEnemyIds.includes(wave.sourceEnemyId)
+      ) {
+        reversedSourceEnemyIds.push(wave.sourceEnemyId);
+      }
+
+      rawEnergyGain += evalRes.energyGain;
+      if (
+        evalRes.grade === 'perfect' ||
+        (evalRes.grade === 'good' && bestGrade === 'miss')
+      ) {
+        bestGrade = evalRes.grade;
+      }
       if (wave.strength === 'heavy' || heaviestStrength === null) {
         heaviestStrength = wave.strength;
       }
@@ -960,9 +1092,10 @@ export class VrCombatLogicEngine {
 
     let totalEnergyGained = 0;
     let novaBecameReady = false;
-    const reversalTriggered = reversedAttackIds.length > 0;
+    const reversalTriggered =
+      reversedAttackIds.length > 0 && bestGrade !== 'miss';
 
-    if (reversalTriggered) {
+    if (reversalTriggered && bestGrade !== 'miss') {
       if (
         this.lastReversalMissionTimeSec !== null &&
         this.missionTimeSec - this.lastReversalMissionTimeSec <=
@@ -978,6 +1111,8 @@ export class VrCombatLogicEngine {
         this.comboMultiplier = VR_COMBAT_CONSTANTS.REVERSAL_COMBO_MIN;
       }
       this.lastReversalMissionTimeSec = this.missionTimeSec;
+      this.counterBoostUntilSec =
+        this.missionTimeSec + VR_COMBAT_CONSTANTS.COUNTER_BOOST_DURATION_SEC;
       if (this.comboMultiplier > this.maxComboMultiplier) {
         this.maxComboMultiplier = this.comboMultiplier;
       }
@@ -993,6 +1128,8 @@ export class VrCombatLogicEngine {
       this.pendingEvents.push({
         type: 'reversal_succeeded',
         attackIds: reversedAttackIds,
+        sourceEnemyIds: reversedSourceEnemyIds,
+        grade: bestGrade,
         energyGain: totalEnergyGained,
         energyAfter: this.energy,
         comboMultiplier: this.comboMultiplier,
@@ -1007,7 +1144,9 @@ export class VrCombatLogicEngine {
       dashDirX,
       dashDirZ,
       reversalTriggered,
+      reversalGrade: bestGrade,
       reversedAttackIds,
+      reversedSourceEnemyIds,
       totalEnergyGained,
       energyAfter: this.energy,
       comboMultiplierAfter: this.comboMultiplier,
@@ -1290,6 +1429,13 @@ export class VrCombatLogicEngine {
         0,
         Math.round(sanitizeNonNegativeNumber(wave.damage, 0)),
       );
+      if (damage <= 0) {
+        events.push({
+          type: 'wave_expired_harmless',
+          attackId: wave.attackId,
+        });
+        continue;
+      }
       this.shield = Math.max(0, this.shield - damage);
       this.damageTaken += damage;
       this.lastHitReason = mapWaveToDefeatReason(wave);
@@ -1429,8 +1575,10 @@ export class VrCombatLogicEngine {
     eventRunId: number;
     attackId: string;
     heavy?: boolean;
+    grade?: Exclude<VrReversalGrade, 'miss'>;
   }): {
     triggered: boolean;
+    grade: VrReversalGrade;
     energyGain: number;
     comboMultiplierAfter: number;
     novaBecameReady: boolean;
@@ -1445,6 +1593,7 @@ export class VrCombatLogicEngine {
     ) {
       return {
         triggered: false,
+        grade: 'miss',
         energyGain: 0,
         comboMultiplierAfter: this.comboMultiplier,
         novaBecameReady: false,
@@ -1468,14 +1617,19 @@ export class VrCombatLogicEngine {
       this.comboMultiplier = VR_COMBAT_CONSTANTS.REVERSAL_COMBO_MIN;
     }
     this.lastReversalMissionTimeSec = this.missionTimeSec;
+    this.counterBoostUntilSec =
+      this.missionTimeSec + VR_COMBAT_CONSTANTS.COUNTER_BOOST_DURATION_SEC;
     if (this.comboMultiplier > this.maxComboMultiplier) {
       this.maxComboMultiplier = this.comboMultiplier;
     }
     this.reversalCount += 1;
 
-    const rawGain = params.heavy
-      ? VR_COMBAT_CONSTANTS.REVERSAL_ENERGY_HEAVY
-      : VR_COMBAT_CONSTANTS.REVERSAL_ENERGY_NORMAL;
+    const grade: Exclude<VrReversalGrade, 'miss'> =
+      params.grade ?? (params.heavy ? 'perfect' : 'good');
+    const rawGain =
+      grade === 'perfect'
+        ? VR_COMBAT_CONSTANTS.REVERSAL_ENERGY_PERFECT
+        : VR_COMBAT_CONSTANTS.REVERSAL_ENERGY_GOOD;
     const prevEnergy = this.energy;
     this.energy = Math.min(this.config.maxEnergy, prevEnergy + rawGain);
     const energyGain = this.energy - prevEnergy;
@@ -1485,6 +1639,7 @@ export class VrCombatLogicEngine {
 
     return {
       triggered: true,
+      grade,
       energyGain,
       comboMultiplierAfter: this.comboMultiplier,
       novaBecameReady,
@@ -2097,7 +2252,7 @@ export class VrChapter1TutorialStateMachine {
         titleJa: 'よこくは で『反転』を たいけん！',
         hintJa: showAssistOffer
           ? 'つうじょう かいひ でも よけられるよ！もう1かい 反転 にチャレンジするか、そのまま本番へ！'
-          : 'オレンジの 輪 が 白くひかる しゅんかん（0.30秒）に かいひボタン を おそう！',
+          : '赤い輪 が 金・シアンに光る しゅんかん（0.40秒）に かいひボタン を おそう！',
         terminalProgress01: 1,
         inversionFailedAttempts: this.inversionFailedAttempts,
         showAssistOffer,
@@ -2137,3 +2292,426 @@ export class VrChapter1TutorialStateMachine {
     };
   }
 }
+
+// =============================================================================
+// UPGRADE-ZF2-COMBAT-FEEL-AND-BUDDY:
+// 相棒「カッチョ」リアルタイム戦術コムバー 優先度キュー (P1..P4) ＆ 系統別クールダウン
+// =============================================================================
+
+export interface VrKacchoActiveCombarState {
+  readonly seq: number;
+  readonly entry: VrKacchoCombarEntry;
+  readonly startedAtSec: number;
+  readonly expiresAtSec: number;
+}
+
+/**
+ * 状況トリガーと予兆回数から、カッチョの 1 行短縮セリフ仕様（最大 18〜20 文字）を構築する純粋関数。
+ */
+export function buildKacchoCombarEntry(
+  trigger: VrKacchoCombarTrigger,
+  telegraphWarnCount = 1,
+): VrKacchoCombarEntry {
+  switch (trigger) {
+    case 'telegraph_warn':
+      return {
+        trigger,
+        category: 'tactical_warn',
+        priority: 1,
+        tone: 'orange',
+        emotion: 'alert',
+        textJa: telegraphWarnCount <= 2 ? '光ったら回避っ！' : 'いまっ！',
+        durationSec: 2.0,
+        cooldownSec: 8.0,
+        spin: false,
+      };
+    case 'energy_full':
+      return {
+        trigger,
+        category: 'tactical_nova',
+        priority: 1,
+        tone: 'gold',
+        emotion: 'excited',
+        textJa: '満タン！とくしゅ撃とう！',
+        durationSec: 2.8,
+        cooldownSec: 10.0,
+        spin: true,
+      };
+    case 'hp_low':
+      return {
+        trigger,
+        category: 'tactical_hp',
+        priority: 1,
+        tone: 'orange',
+        emotion: 'alert',
+        textJa: 'あぶない！少し距離とって！',
+        durationSec: 2.8,
+        cooldownSec: 12.0,
+        spin: false,
+      };
+    case 'reversal_perfect':
+      return {
+        trigger,
+        category: 'praise_reversal',
+        priority: 2,
+        tone: 'gold',
+        emotion: 'proud',
+        textJa: '神タイミング！！しびれるー！',
+        durationSec: 2.4,
+        cooldownSec: 8.0,
+        spin: true,
+      };
+    case 'reversal_good':
+      return {
+        trigger,
+        category: 'praise_reversal',
+        priority: 2,
+        tone: 'gold',
+        emotion: 'excited',
+        textJa: 'ナイス反転！いま反撃だ！',
+        durationSec: 2.3,
+        cooldownSec: 8.0,
+        spin: true,
+      };
+    case 'enemy_defeat':
+      return {
+        trigger,
+        category: 'praise_kill',
+        priority: 2,
+        tone: 'gold',
+        emotion: 'happy',
+        textJa: 'いいぞ！その調子！',
+        durationSec: 2.1,
+        cooldownSec: 10.0,
+        spin: false,
+      };
+    case 'energy_full_idle':
+      return {
+        trigger,
+        category: 'rescue_nova',
+        priority: 3,
+        tone: 'cyan',
+        emotion: 'happy',
+        textJa: 'とくしゅ溜まってるよ！',
+        durationSec: 2.5,
+        cooldownSec: 14.0,
+        spin: false,
+      };
+    case 'consecutive_hits':
+      return {
+        trigger,
+        category: 'rescue_dodge',
+        priority: 3,
+        tone: 'orange',
+        emotion: 'alert',
+        textJa: '赤い輪の外へステップ！',
+        durationSec: 2.5,
+        cooldownSec: 12.0,
+        spin: false,
+      };
+    case 'walker_spawn':
+      return {
+        trigger,
+        category: 'wave_info',
+        priority: 4,
+        tone: 'cyan',
+        emotion: 'alert',
+        textJa: 'デカいぞ！足元の衝撃波に注意！',
+        durationSec: 3.0,
+        cooldownSec: 12.0,
+        spin: false,
+      };
+  }
+}
+
+/**
+ * カッチョ戦術コムバーの優先度キュー（P1最優先〜P4）＆系統別クールダウン（8〜14秒）管理クラス。
+ * - セリフ渋滞を防ぎつつ、上位優先度（P1 < P2 < P3 < P4）は即座に割り込み表示する。
+ * - 下位優先度は現在表示中のセリフが終わった直後に 1 件だけ待機昇格する（最優先のみ保持）。
+ */
+export class VrKacchoCombarQueue {
+  private seq = 0;
+  private active: VrKacchoActiveCombarState | null = null;
+  private queued: {
+    readonly entry: VrKacchoCombarEntry;
+    readonly queuedAtSec: number;
+  } | null = null;
+  private readonly categoryCooldownUntil = new Map<
+    VrKacchoCombarCategory,
+    number
+  >();
+  private telegraphWarnCount = 0;
+
+  reset(): void {
+    this.active = null;
+    this.queued = null;
+    this.categoryCooldownUntil.clear();
+    this.telegraphWarnCount = 0;
+  }
+
+  getActive(): VrKacchoActiveCombarState | null {
+    return this.active;
+  }
+
+  getTelegraphWarnCount(): number {
+    return this.telegraphWarnCount;
+  }
+
+  isCategoryOnCooldown(
+    category: VrKacchoCombarCategory,
+    nowSec: number,
+  ): boolean {
+    const until = this.categoryCooldownUntil.get(category) ?? -Infinity;
+    return until - nowSec > FLOAT_EPS;
+  }
+
+  enqueue(
+    trigger: VrKacchoCombarTrigger,
+    nowSec: number,
+  ): {
+    readonly accepted: boolean;
+    readonly displayedImmediately: boolean;
+    readonly queuedForNext: boolean;
+    readonly active: VrKacchoActiveCombarState | null;
+  } {
+    const safeNow = sanitizeNonNegativeNumber(nowSec, 0);
+    this.step(safeNow);
+
+    const previewWarnCount =
+      trigger === 'telegraph_warn'
+        ? this.telegraphWarnCount + 1
+        : this.telegraphWarnCount;
+    const entry = buildKacchoCombarEntry(trigger, previewWarnCount);
+
+    if (this.isCategoryOnCooldown(entry.category, safeNow)) {
+      return {
+        accepted: false,
+        displayedImmediately: false,
+        queuedForNext: false,
+        active: this.active,
+      };
+    }
+
+    if (trigger === 'telegraph_warn') {
+      this.telegraphWarnCount = previewWarnCount;
+    }
+
+    // 空き、または新規が現在より厳密に高優先度（数値が小さい）なら即時表示・割り込み
+    if (
+      this.active === null ||
+      entry.priority < this.active.entry.priority
+    ) {
+      this.activateEntry(entry, safeNow);
+      return {
+        accepted: true,
+        displayedImmediately: true,
+        queuedForNext: false,
+        active: this.active,
+      };
+    }
+
+    // 同等以下の優先度は 1 スロット待機キューへ（より高優先度なら置換、同優先度なら新しい方を採用）
+    if (
+      this.queued === null ||
+      entry.priority <= this.queued.entry.priority
+    ) {
+      this.queued = { entry, queuedAtSec: safeNow };
+      return {
+        accepted: true,
+        displayedImmediately: false,
+        queuedForNext: true,
+        active: this.active,
+      };
+    }
+
+    return {
+      accepted: false,
+      displayedImmediately: false,
+      queuedForNext: false,
+      active: this.active,
+    };
+  }
+
+  step(nowSec: number): VrKacchoActiveCombarState | null {
+    const safeNow = sanitizeNonNegativeNumber(nowSec, 0);
+    if (this.active !== null && safeNow >= this.active.expiresAtSec - FLOAT_EPS) {
+      this.active = null;
+    }
+
+    if (this.active === null && this.queued !== null) {
+      const candidate = this.queued;
+      this.queued = null;
+      // 待機が 4 秒以上古くなった戦術コールは鮮度切れとして破棄
+      if (
+        safeNow - candidate.queuedAtSec <= 4.0 + FLOAT_EPS &&
+        !this.isCategoryOnCooldown(candidate.entry.category, safeNow)
+      ) {
+        this.activateEntry(candidate.entry, safeNow);
+      }
+    }
+
+    return this.active;
+  }
+
+  private activateEntry(entry: VrKacchoCombarEntry, nowSec: number): void {
+    this.seq += 1;
+    this.categoryCooldownUntil.set(entry.category, nowSec + entry.cooldownSec);
+    this.active = {
+      seq: this.seq,
+      entry,
+      startedAtSec: nowSec,
+      expiresAtSec: nowSec + entry.durationSec,
+    };
+  }
+}
+
+// =============================================================================
+// UPGRADE-ZF2-COMBAT-FEEL-AND-BUDDY:
+// Wave 間「3択能力進化」（高体感 6 種・1プレイ限定ビルド）純粋ロジック
+// =============================================================================
+
+export function getEvolutionDefById(id: VrEvolutionId): VrEvolutionDef | null {
+  for (let i = 0; i < VR_EVOLUTION_CATALOG.length; i += 1) {
+    if (VR_EVOLUTION_CATALOG[i].id === id) {
+      return VR_EVOLUTION_CATALOG[i];
+    }
+  }
+  return null;
+}
+
+/**
+ * 6 種プールから獲得済み ID を除外し、重複なしで最大 `count` 枚（既定 3 枚）をランダム抽選する純粋関数。
+ */
+export function drawEvolutionChoices(
+  ownedIds: readonly VrEvolutionId[],
+  count = 3,
+  rng: () => number = Math.random,
+): readonly VrEvolutionDef[] {
+  const safeCount = Math.max(0, Math.floor(count));
+  if (safeCount === 0) return [];
+
+  const ownedSet = new Set<VrEvolutionId>(ownedIds);
+  const pool: VrEvolutionDef[] = [];
+  for (let i = 0; i < VR_EVOLUTION_CATALOG.length; i += 1) {
+    const def = VR_EVOLUTION_CATALOG[i];
+    if (!ownedSet.has(def.id)) {
+      pool.push(def);
+    }
+  }
+
+  // Fisher-Yates シャッフル（決定論 RNG 差し替え可能）
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const raw = rng();
+    const clamped =
+      typeof raw === 'number' && Number.isFinite(raw)
+        ? Math.max(0, Math.min(0.999999999, raw))
+        : 0;
+    const j = Math.floor(clamped * (i + 1));
+    const tmp = pool[i];
+    pool[i] = pool[j];
+    pool[j] = tmp;
+  }
+
+  return pool.slice(0, Math.min(safeCount, pool.length));
+}
+
+export interface VrPlayerAttackEffectInput {
+  readonly baseDamage: number;
+  readonly isZeroNova: boolean;
+  readonly isCounterBoosted: boolean;
+  readonly distanceToTargetM: number;
+  readonly ownedEvolutions: readonly VrEvolutionId[];
+  readonly targetFlinched?: boolean;
+}
+
+export interface VrPlayerAttackEffectResult {
+  readonly damage: number;
+  readonly healHp: number;
+  readonly counterBoostApplied: boolean;
+  readonly arcImpactTriggered: boolean;
+  readonly flinchBonusApplied: boolean;
+}
+
+/**
+ * 通常パルス／カウンター強化弾／ZERO NOVA に対して、
+ * カウンターブースト（1.5倍）・アーク・インパクト（7m以内 1.6倍＆HP+5）・敵ひるみ（1.35倍）を合算する純粋関数。
+ */
+export function computePlayerAttackEffect(
+  input: VrPlayerAttackEffectInput,
+): VrPlayerAttackEffectResult {
+  const base = sanitizeNonNegativeNumber(input.baseDamage, 0);
+  const dist = sanitizeNonNegativeNumber(input.distanceToTargetM, Infinity);
+  let mult = 1.0;
+
+  const counterBoostApplied = !input.isZeroNova && input.isCounterBoosted;
+  if (counterBoostApplied) {
+    mult *= VR_COMBAT_CONSTANTS.COUNTER_BOOST_DAMAGE_MULT;
+  }
+
+  const hasArcImpact = input.ownedEvolutions.includes('arc_impact');
+  const arcImpactTriggered =
+    hasArcImpact &&
+    dist <= VR_COMBAT_CONSTANTS.EVO_ARC_IMPACT_MAX_DIST_M + FLOAT_EPS &&
+    (input.isZeroNova || input.isCounterBoosted);
+  let healHp = 0;
+  if (arcImpactTriggered) {
+    mult *= VR_COMBAT_CONSTANTS.EVO_ARC_IMPACT_DAMAGE_MULT;
+    healHp = VR_COMBAT_CONSTANTS.EVO_ARC_IMPACT_HEAL_HP;
+  }
+
+  const flinchBonusApplied = input.targetFlinched === true;
+  if (flinchBonusApplied) {
+    mult *= VR_COMBAT_CONSTANTS.REVERSAL_ENEMY_FLINCH_DAMAGE_MULT;
+  }
+
+  return {
+    damage: Math.round(base * mult * 100) / 100,
+    healHp,
+    counterBoostApplied,
+    arcImpactTriggered,
+    flinchBonusApplied,
+  };
+}
+
+/**
+ * クラスター・パルス（通常パルス 4 発ごとの着弾小爆発）が発動するかを判定する純粋関数。
+ */
+export function computeClusterPulseTrigger(
+  shotNumber: number,
+  ownedEvolutions: readonly VrEvolutionId[],
+): boolean {
+  if (!ownedEvolutions.includes('cluster_pulse')) return false;
+  if (!Number.isInteger(shotNumber) || shotNumber <= 0) return false;
+  return shotNumber % VR_COMBAT_CONSTANTS.EVO_CLUSTER_PULSE_INTERVAL_SHOTS === 0;
+}
+
+/**
+ * クロノ・リバース（敵全体の移動・攻撃速度 0.45 倍）の現在タイムスケールを返す純粋関数。
+ */
+export function computeEnemyTimeScale(chronoSlowRemainingSec: number): number {
+  if (
+    typeof chronoSlowRemainingSec === 'number' &&
+    Number.isFinite(chronoSlowRemainingSec) &&
+    chronoSlowRemainingSec > FLOAT_EPS
+  ) {
+    return VR_COMBAT_CONSTANTS.EVO_CHRONO_REVERSE_SPEED_SCALE;
+  }
+  return 1.0;
+}
+
+/**
+ * コア・サイフォン（撃破後 3 秒間の移動速度 1.25 倍）の現在倍率を返す純粋関数。
+ */
+export function computePlayerSpeedMultiplier(
+  coreSiphonSpeedRemainingSec: number,
+): number {
+  if (
+    typeof coreSiphonSpeedRemainingSec === 'number' &&
+    Number.isFinite(coreSiphonSpeedRemainingSec) &&
+    coreSiphonSpeedRemainingSec > FLOAT_EPS
+  ) {
+    return VR_COMBAT_CONSTANTS.EVO_CORE_SIPHON_SPEED_MULT;
+  }
+  return 1.0;
+}
+

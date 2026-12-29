@@ -17,6 +17,7 @@ import {
   type VrBuddyCalloutEmotion,
   type VrCombatHudSnapshot,
   type VrCombatRank,
+  type VrEvolutionId,
 } from '../vr/vrCombatTypes';
 
 export interface VrCombatHudProps {
@@ -31,6 +32,7 @@ export interface VrCombatHudProps {
   readonly onTogglePause: () => void;
   readonly onToggleLowStimulus: () => void;
   readonly onSkipTutorial?: () => void;
+  readonly onSelectEvolution?: (id: VrEvolutionId) => void;
   readonly onRestartStage: () => void;
   readonly onAbortStage: () => void;
   readonly onReturnToLobby: () => void;
@@ -45,8 +47,8 @@ const STICK_DEADZONE = 0.06;
 
 const HUD_KEYFRAMES_CSS = `
 @keyframes zf2NovaPulse {
-  0%, 100% { transform: scale(1); box-shadow: 0 0 22px rgba(251, 191, 36, 0.72), 0 0 40px rgba(34, 211, 238, 0.45); }
-  50% { transform: scale(1.06); box-shadow: 0 0 34px rgba(251, 191, 36, 0.95), 0 0 56px rgba(56, 189, 248, 0.72); }
+  0%, 100% { transform: scale(1); box-shadow: 0 0 24px rgba(251, 191, 36, 0.8), 0 0 44px rgba(245, 158, 11, 0.48); }
+  50% { transform: scale(1.07); box-shadow: 0 0 38px rgba(253, 224, 71, 1), 0 0 60px rgba(56, 246, 255, 0.72); }
 }
 @keyframes zf2ReversalPop {
   0% { opacity: 0; transform: translate(-50%, 12px) scale(0.84); }
@@ -56,8 +58,8 @@ const HUD_KEYFRAMES_CSS = `
   100% { opacity: 0; transform: translate(-50%, -14px) scale(0.96); }
 }
 @keyframes zf2WindowBlink {
-  0%, 100% { box-shadow: 0 0 18px rgba(216, 255, 255, 0.9), 0 0 34px rgba(56, 246, 255, 0.75); }
-  50% { box-shadow: 0 0 30px rgba(255, 255, 255, 1), 0 0 48px rgba(56, 246, 255, 0.95); }
+  0%, 100% { transform: scale(1.02); box-shadow: 0 0 24px rgba(253, 224, 71, 0.95), 0 0 42px rgba(56, 246, 255, 0.85); }
+  50% { transform: scale(1.08); box-shadow: 0 0 36px rgba(56, 246, 255, 1), 0 0 58px rgba(253, 224, 71, 0.95); }
 }
 @keyframes zf2CalloutIn {
   0% { opacity: 0; transform: translate(-50%, -8px) scale(0.96); }
@@ -391,11 +393,18 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
     onTogglePause,
     onToggleLowStimulus,
     onSkipTutorial,
+    onSelectEvolution,
     onRestartStage,
     onAbortStage,
     onReturnToLobby,
     onExitToCity,
   } = props;
+
+  const evolutionModalOpen =
+    hud.phase === 'stage' &&
+    hud.pendingEvolutionChoices !== null &&
+    hud.pendingEvolutionChoices.length > 0;
+  const isOverlayPaused = hud.isPaused || evolutionModalOpen;
 
   // マルチタッチ専用ポインタID分離追跡（押しっぱなし残留ゼロ保証）
   const stickZoneRef = useRef<HTMLDivElement | null>(null);
@@ -452,12 +461,12 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
     }
   }, []);
 
-  // ポーズ・フェーズ変化・アンマウント時に全入力を 100% 解除
+  // ポーズ・進化選択・フェーズ変化・アンマウント時に全入力を 100% 解除
   useEffect(() => {
-    if (hud.phase !== 'stage' || hud.isPaused) {
+    if (hud.phase !== 'stage' || isOverlayPaused) {
       releaseAllInputs();
     }
-  }, [hud.phase, hud.isPaused, releaseAllInputs]);
+  }, [hud.phase, isOverlayPaused, releaseAllInputs]);
 
   useEffect(() => {
     const onBlur = () => releaseAllInputs();
@@ -488,13 +497,13 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
   // PC キーボード補助（WASD移動は既存 InputManager と完全両立）
   const hudFlagsRef = useRef({
     phase: hud.phase,
-    isPaused: hud.isPaused,
+    isOverlayPaused,
     nearbyTerminal: hud.nearbyTerminal,
     terminalAvailable: hud.terminalAvailable,
   });
   hudFlagsRef.current = {
     phase: hud.phase,
-    isPaused: hud.isPaused,
+    isOverlayPaused,
     nearbyTerminal: hud.nearbyTerminal,
     terminalAvailable: hud.terminalAvailable,
   };
@@ -504,7 +513,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
 
     const onKeyDown = (e: KeyboardEvent) => {
       const flags = hudFlagsRef.current;
-      if (flags.phase !== 'stage' || flags.isPaused) return;
+      if (flags.phase !== 'stage' || flags.isOverlayPaused) return;
 
       if (
         (e.code === 'Space' ||
@@ -595,7 +604,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
   const handleStickDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
-    if (hud.isPaused || stickPointerIdRef.current !== null) return;
+    if (isOverlayPaused || stickPointerIdRef.current !== null) return;
     const el = stickZoneRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
@@ -637,7 +646,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
 
   // --- 右側・空き領域ドラッグ視点回転 ---
   const handleLookDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (hud.isPaused) return;
+    if (isOverlayPaused) return;
     if (lookPointerIdRef.current !== null) return;
     if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
     e.preventDefault();
@@ -676,7 +685,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
   const handleFireDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
     e.stopPropagation();
-    if (hud.isPaused) return;
+    if (isOverlayPaused) return;
     firePointerIdRef.current = e.pointerId;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -814,8 +823,26 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
             />
           )}
 
+          {/* 反転成功 画面端シアンホワイト一瞬フラッシュ */}
+          {hud.reversalFlash01 > 0.01 && (
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                inset: 0,
+                pointerEvents: 'none',
+                boxShadow: `inset 0 0 ${hud.lowStimulus ? 56 : 115}px rgba(165, 243, 252, ${
+                  hud.reversalFlash01 * (hud.lowStimulus ? 0.42 : 0.78)
+                })`,
+                background: `radial-gradient(circle at 50% 50%, transparent 58%, rgba(56, 246, 255, ${
+                  hud.reversalFlash01 * (hud.lowStimulus ? 0.16 : 0.32)
+                }) 100%)`,
+              }}
+            />
+          )}
+
           {/* 空き領域ドラッグ視点回転レイヤー（ボタン・スティックより背面に配置） */}
-          {!hud.isPaused && (
+          {!isOverlayPaused && (
             <div
               aria-label="してん そうさ エリア"
               data-game-touch-control="true"
@@ -960,7 +987,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
             )}
           </div>
 
-          {/* 上部左: FPS・モード・ステージ名・タイマー・Wave/Step進捗＆目標 */}
+          {/* 上部左: FPS・モード・ステージ名・タイマー・Wave/Step進捗＆目標＆獲得進化 */}
           <div
             onPointerDown={stopPointerProp}
             onTouchStart={stopTouchProp}
@@ -1095,6 +1122,41 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                 }}
               >
                 {hud.waveObjectiveJa}
+              </div>
+            )}
+
+            {/* 獲得済み能力進化コンパクト表示 */}
+            {hud.activeEvolutions.length > 0 && (
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: '5px',
+                  paddingTop: '2px',
+                }}
+              >
+                {hud.activeEvolutions.map((evo) => (
+                  <span
+                    key={evo.id}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      padding: '2px 8px',
+                      borderRadius: '999px',
+                      background:
+                        'linear-gradient(135deg, rgba(14, 165, 233, 0.28), rgba(250, 204, 21, 0.22))',
+                      border: '1px solid rgba(253, 224, 71, 0.72)',
+                      fontSize: '10.5px',
+                      fontWeight: 900,
+                      color: '#fef08a',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    <span>{evo.icon}</span>
+                    <span>{evo.shortNameJa}</span>
+                  </span>
+                ))}
               </div>
             )}
           </div>
@@ -1617,106 +1679,128 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
             </div>
           )}
 
-          {/* カッチョ VR応援コールバナー（上部中央の下・非干渉） */}
-          {hud.kacchoCallout !== null && !hud.isPaused && (
-            <div
-              key={`kaccho-${hud.kacchoCallout.seq}`}
-              aria-live="polite"
-              style={{
-                position: 'absolute',
-                top: showComboBadge ? '122px' : '98px',
-                left: '50%',
-                transform: 'translateX(-50%)',
-                zIndex: 4,
-                pointerEvents: 'none',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '10px',
-                maxWidth: 'min(480px, 76vw)',
-                padding: '6px 14px 6px 8px',
-                borderRadius: '999px',
-                background:
-                  hud.kacchoCallout.emotion === 'alert'
-                    ? 'rgba(67, 20, 7, 0.9)'
-                    : 'rgba(6, 26, 48, 0.9)',
-                border:
-                  hud.kacchoCallout.emotion === 'alert'
-                    ? '1.5px solid rgba(251, 146, 60, 0.85)'
-                    : hud.kacchoCallout.emotion === 'excited' ||
-                        hud.kacchoCallout.emotion === 'proud'
-                      ? '1.5px solid rgba(253, 224, 71, 0.88)'
-                      : '1.5px solid rgba(56, 189, 248, 0.72)',
-                boxShadow: '0 8px 24px rgba(0, 10, 26, 0.48)',
-                animation: hud.lowStimulus
-                  ? 'none'
-                  : 'zf2CalloutIn 0.2s ease-out',
-              }}
-            >
-              <KacchoFaceIcon emotion={hud.kacchoCallout.emotion} />
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
+          {/* カッチョ リアルタイム戦術コムバー（上部 HP/Wave バーの下・1行コンパクト・pointer-events: none） */}
+          {hud.kacchoCallout !== null && !isOverlayPaused && (() => {
+            const tone =
+              hud.kacchoCallout.tone ??
+              (hud.kacchoCallout.emotion === 'alert'
+                ? 'orange'
+                : hud.kacchoCallout.emotion === 'excited' ||
+                    hud.kacchoCallout.emotion === 'proud'
+                  ? 'gold'
+                  : 'cyan');
+            const bgColor =
+              tone === 'orange'
+                ? 'rgba(67, 20, 7, 0.84)'
+                : tone === 'gold'
+                  ? 'rgba(52, 34, 6, 0.84)'
+                  : 'rgba(6, 26, 48, 0.84)';
+            const borderColor =
+              tone === 'orange'
+                ? '1.5px solid rgba(251, 146, 60, 0.92)'
+                : tone === 'gold'
+                  ? '1.5px solid rgba(253, 224, 71, 0.94)'
+                  : '1.5px solid rgba(56, 246, 255, 0.82)';
+            const glowShadow =
+              tone === 'orange'
+                ? '0 0 18px rgba(251, 146, 60, 0.36), 0 6px 18px rgba(0, 10, 26, 0.45)'
+                : tone === 'gold'
+                  ? '0 0 18px rgba(253, 224, 71, 0.36), 0 6px 18px rgba(0, 10, 26, 0.45)'
+                  : '0 0 16px rgba(56, 246, 255, 0.28), 0 6px 18px rgba(0, 10, 26, 0.45)';
+            const textColor =
+              tone === 'orange'
+                ? '#ffedd5'
+                : tone === 'gold'
+                  ? '#fef9c3'
+                  : '#ecfeff';
+            return (
+              <div
+                key={`kaccho-${hud.kacchoCallout.seq}`}
+                aria-live="polite"
+                style={{
+                  position: 'absolute',
+                  top: showComboBadge ? '122px' : '98px',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  zIndex: 4,
+                  pointerEvents: 'none',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  maxWidth: 'min(420px, 72vw)',
+                  padding: '4px 14px 4px 6px',
+                  borderRadius: '999px',
+                  background: bgColor,
+                  border: borderColor,
+                  boxShadow: glowShadow,
+                  backdropFilter: 'blur(7px)',
+                  WebkitBackdropFilter: 'blur(7px)',
+                  animation: hud.lowStimulus
+                    ? 'none'
+                    : 'zf2CalloutIn 0.18s ease-out',
+                }}
+              >
+                <KacchoFaceIcon emotion={hud.kacchoCallout.emotion} />
                 <span
                   style={{
-                    fontSize: '10px',
+                    fontSize: '13.5px',
                     fontWeight: 900,
-                    letterSpacing: '0.08em',
-                    color:
-                      hud.kacchoCallout.emotion === 'alert'
-                        ? '#fdba74'
-                        : '#7dd3fc',
-                  }}
-                >
-                  カッチョ // VR LINK
-                </span>
-                <span
-                  style={{
-                    fontSize: '13px',
-                    fontWeight: 800,
-                    color: '#f0f9ff',
-                    lineHeight: 1.25,
+                    color: textColor,
+                    lineHeight: 1.2,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    letterSpacing: '0.02em',
                   }}
                 >
                   {hud.kacchoCallout.textJa}
                 </span>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
-          {/* ジャスト反転成功ポップアップ（画面中央やや上） */}
-          {hud.reversalPopup !== null && !hud.isPaused && (
-            <div
-              key={`rev-${hud.reversalPopup.seq}`}
-              aria-live="assertive"
-              style={{
-                position: 'absolute',
-                top: '31%',
-                left: '50%',
-                transform: 'translateX(-50%)',
-                zIndex: 6,
-                pointerEvents: 'none',
-                padding: '9px 22px',
-                borderRadius: '999px',
-                background:
-                  'linear-gradient(135deg, rgba(8, 47, 73, 0.94), rgba(14, 116, 144, 0.94))',
-                border: '2px solid #a5f3fc',
-                boxShadow: hud.lowStimulus
-                  ? '0 6px 20px rgba(0, 14, 30, 0.5)'
-                  : '0 0 28px rgba(56, 246, 255, 0.78), 0 8px 24px rgba(0, 14, 30, 0.55)',
-                color: '#ecfeff',
-                fontSize: '18px',
-                fontWeight: 900,
-                letterSpacing: '0.04em',
-                whiteSpace: 'nowrap',
-                animation: hud.lowStimulus
-                  ? 'none'
-                  : 'zf2ReversalPop 1.35s ease-out forwards',
-              }}
-            >
-              ⚡ {hud.reversalPopup.labelJa}
-            </div>
-          )}
+          {/* 反転成功ポップアップ（画面中央やや上・PERFECT 金シアン / GOOD シアン） */}
+          {hud.reversalPopup !== null && !isOverlayPaused && (() => {
+            const isPerfect = hud.reversalPopup.grade === 'perfect';
+            return (
+              <div
+                key={`rev-${hud.reversalPopup.seq}`}
+                aria-live="assertive"
+                style={{
+                  position: 'absolute',
+                  top: '29%',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  zIndex: 6,
+                  pointerEvents: 'none',
+                  padding: isPerfect ? '10px 26px' : '8px 22px',
+                  borderRadius: '999px',
+                  background: isPerfect
+                    ? 'linear-gradient(135deg, rgba(120, 53, 15, 0.94), rgba(14, 116, 144, 0.95))'
+                    : 'linear-gradient(135deg, rgba(8, 47, 73, 0.94), rgba(14, 116, 144, 0.94))',
+                  border: isPerfect ? '2.5px solid #fde047' : '2px solid #67e8f9',
+                  boxShadow: hud.lowStimulus
+                    ? '0 6px 20px rgba(0, 14, 30, 0.5)'
+                    : isPerfect
+                      ? '0 0 34px rgba(253, 224, 71, 0.85), 0 0 44px rgba(56, 246, 255, 0.72)'
+                      : '0 0 26px rgba(56, 246, 255, 0.78), 0 8px 24px rgba(0, 14, 30, 0.55)',
+                  color: isPerfect ? '#fef08a' : '#ecfeff',
+                  fontSize: isPerfect ? '20px' : '17.5px',
+                  fontWeight: 900,
+                  letterSpacing: '0.05em',
+                  whiteSpace: 'nowrap',
+                  animation: hud.lowStimulus
+                    ? 'none'
+                    : 'zf2ReversalPop 1.35s ease-out forwards',
+                }}
+              >
+                ⚡ {hud.reversalPopup.labelJa}
+              </div>
+            );
+          })()}
 
           {/* 左下: VR 専用移動仮想ジョイスティック（独立ポインタID） */}
-          {!hud.isPaused && (
+          {!isOverlayPaused && (
             <div
               ref={stickZoneRef}
               role="application"
@@ -1822,7 +1906,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
           )}
 
           {/* 中央下〜右寄り: 制御端末近接アクションボタン */}
-          {hud.nearbyTerminal && !hud.isPaused && (
+          {hud.nearbyTerminal && !isOverlayPaused && (
             <div
               onPointerDown={stopPointerProp}
               onTouchStart={stopTouchProp}
@@ -1904,7 +1988,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
           )}
 
           {/* 右下アクションボタン群（iPad 親指エルゴノミクス配置・誤タップ防止間隔） */}
-          {!hud.isPaused && (
+          {!isOverlayPaused && (
             <div
               onPointerDown={stopPointerProp}
               onTouchStart={stopTouchProp}
@@ -1918,7 +2002,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                 pointerEvents: 'none',
               }}
             >
-              {/* とくしゅ（ZERO NOVA）ボタン：左上配置 */}
+              {/* とくしゅ（ZERO NOVA）ボタン：左上配置（満タン時はゴールド脈動で誘導） */}
               <button
                 type="button"
                 aria-label="とくしゅ ZERO NOVA"
@@ -1945,10 +2029,10 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                   WebkitTouchCallout: 'none',
                   padding: 0,
                   border: hud.isNovaReady
-                    ? '2.5px solid #fde047'
+                    ? '3px solid #fde047'
                     : '2px solid rgba(125, 211, 252, 0.42)',
                   background: hud.isNovaReady
-                    ? 'linear-gradient(135deg, rgba(245, 158, 11, 0.94), rgba(14, 165, 233, 0.94))'
+                    ? 'linear-gradient(135deg, rgba(250, 204, 21, 0.98), rgba(245, 158, 11, 0.96) 52%, rgba(56, 246, 255, 0.94))'
                     : 'rgba(8, 22, 42, 0.82)',
                   color: hud.isNovaReady ? '#041221' : '#bae6fd',
                   cursor: hud.isNovaReady ? 'pointer' : 'default',
@@ -1957,11 +2041,11 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                   alignItems: 'center',
                   justifyContent: 'center',
                   boxShadow: hud.isNovaReady
-                    ? '0 0 28px rgba(251, 191, 36, 0.72), 0 0 42px rgba(34, 211, 238, 0.46)'
+                    ? '0 0 32px rgba(253, 224, 71, 0.88), 0 0 50px rgba(245, 158, 11, 0.56)'
                     : '0 6px 18px rgba(0, 10, 24, 0.45)',
                   animation:
                     hud.isNovaReady && !hud.lowStimulus
-                      ? 'zf2NovaPulse 1.3s ease-in-out infinite'
+                      ? 'zf2NovaPulse 1.1s ease-in-out infinite'
                       : 'none',
                   transition: 'border-radius 0.2s ease, background 0.2s ease',
                 }}
@@ -2007,7 +2091,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                     lineHeight: 1.15,
                   }}
                 >
-                  {hud.isNovaReady ? '⚡ NOVA' : 'とくしゅ'}
+                  {hud.isNovaReady ? '⚡ とくしゅ' : 'とくしゅ'}
                 </span>
                 <span
                   style={{
@@ -2021,10 +2105,10 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                 </span>
               </button>
 
-              {/* かいひ（回避・ジャスト反転）ボタン：左下寄り配置 */}
+              {/* かいひ（回避・反転ウィンドウ連動）ボタン：受付中はシアン＆ゴールド強発光＋「反転！」表示 */}
               <button
                 type="button"
-                aria-label="かいひ"
+                aria-label={hud.isInReversalFlashWindow ? '反転！' : 'かいひ'}
                 data-game-touch-control="true"
                 onPointerDown={(e) => {
                   e.preventDefault();
@@ -2035,8 +2119,8 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                   position: 'absolute',
                   left: '0px',
                   bottom: '22px',
-                  width: '78px',
-                  height: '78px',
+                  width: '80px',
+                  height: '80px',
                   borderRadius: '50%',
                   pointerEvents: 'auto',
                   touchAction: 'none',
@@ -2045,12 +2129,12 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                   WebkitTouchCallout: 'none',
                   padding: 0,
                   border: hud.isInReversalFlashWindow
-                    ? '3px solid #ecfeff'
+                    ? '3.5px solid #fde047'
                     : dodgeReady
                       ? '2px solid rgba(56, 246, 255, 0.85)'
                       : '2px solid rgba(148, 163, 184, 0.45)',
                   background: hud.isInReversalFlashWindow
-                    ? 'linear-gradient(135deg, rgba(165, 243, 252, 0.92), rgba(14, 165, 233, 0.92))'
+                    ? 'linear-gradient(135deg, rgba(253, 224, 71, 0.96), rgba(56, 246, 255, 0.96))'
                     : dodgeReady
                       ? 'linear-gradient(145deg, rgba(14, 58, 96, 0.9), rgba(8, 30, 56, 0.92))'
                       : 'rgba(15, 23, 42, 0.78)',
@@ -2065,18 +2149,18 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                   alignItems: 'center',
                   justifyContent: 'center',
                   boxShadow: hud.isInReversalFlashWindow
-                    ? '0 0 26px rgba(216, 255, 255, 0.95), 0 0 42px rgba(56, 246, 255, 0.82)'
+                    ? '0 0 30px rgba(253, 224, 71, 0.96), 0 0 50px rgba(56, 246, 255, 0.92)'
                     : '0 6px 18px rgba(0, 10, 24, 0.45)',
                   animation:
                     hud.isInReversalFlashWindow && !hud.lowStimulus
-                      ? 'zf2WindowBlink 0.36s ease-in-out infinite'
+                      ? 'zf2WindowBlink 0.3s ease-in-out infinite'
                       : 'none',
                 }}
               >
                 <svg
-                  width="78"
-                  height="78"
-                  viewBox="0 0 78 78"
+                  width="80"
+                  height="80"
+                  viewBox="0 0 80 80"
                   aria-hidden="true"
                   style={{
                     position: 'absolute',
@@ -2086,8 +2170,8 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                 >
                   {!dodgeReady && (
                     <circle
-                      cx="39"
-                      cy="39"
+                      cx="40"
+                      cy="40"
                       r="33"
                       fill="none"
                       stroke="#38bdf8"
@@ -2095,37 +2179,38 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                       strokeLinecap="round"
                       strokeDasharray={`${dodgeRingCircumference}`}
                       strokeDashoffset={`${dodgeRingOffset}`}
-                      transform="rotate(-90 39 39)"
+                      transform="rotate(-90 40 40)"
                     />
                   )}
                 </svg>
                 <span
                   style={{
-                    fontSize: hud.isInReversalFlashWindow ? '13.5px' : '13px',
+                    fontSize: hud.isInReversalFlashWindow ? '16px' : '13px',
                     fontWeight: 900,
-                    lineHeight: 1.15,
+                    lineHeight: 1.12,
+                    letterSpacing: hud.isInReversalFlashWindow ? '0.03em' : '0',
                   }}
                 >
-                  {hud.isInReversalFlashWindow ? '今！反転' : 'かいひ'}
+                  {hud.isInReversalFlashWindow ? '反転！' : 'かいひ'}
                 </span>
                 <span
                   style={{
                     fontFamily: MONO_FONT,
                     fontSize: '10.5px',
-                    fontWeight: 800,
+                    fontWeight: 900,
                     marginTop: '2px',
-                    opacity: 0.9,
+                    opacity: 0.92,
                   }}
                 >
                   {dodgeReady
                     ? hud.isInReversalFlashWindow
-                      ? '⚡ JUST'
+                      ? '⚡ NOW'
                       : 'STEP'
                     : `${hud.dodgeCooldownRemainingSec.toFixed(1)}s`}
                 </span>
               </button>
 
-              {/* パルス（主攻撃連射）ボタン：右下ホームポジション */}
+              {/* パルス（主攻撃連射）ボタン：カウンターブースト中はシアン強化表示 */}
               <button
                 type="button"
                 aria-label="パルス はっしゃ"
@@ -2147,27 +2232,36 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                   WebkitUserSelect: 'none',
                   WebkitTouchCallout: 'none',
                   padding: 0,
-                  border: hud.isFiringPulse
-                    ? '3px solid #a5f3fc'
-                    : '2.5px solid rgba(56, 189, 248, 0.9)',
-                  background: hud.isFiringPulse
-                    ? 'radial-gradient(circle at 38% 32%, #67e8f9, #0284c7 68%, #0c4a6e)'
-                    : 'radial-gradient(circle at 38% 32%, rgba(34, 211, 238, 0.92), rgba(2, 132, 199, 0.9) 70%, rgba(12, 74, 110, 0.94))',
+                  border:
+                    hud.counterBoostRemainingSec > 0
+                      ? '3px solid #fde047'
+                      : hud.isFiringPulse
+                        ? '3px solid #a5f3fc'
+                        : '2.5px solid rgba(56, 189, 248, 0.9)',
+                  background:
+                    hud.counterBoostRemainingSec > 0
+                      ? 'radial-gradient(circle at 38% 32%, #fef9c3, #38f6ff 56%, #0284c7)'
+                      : hud.isFiringPulse
+                        ? 'radial-gradient(circle at 38% 32%, #67e8f9, #0284c7 68%, #0c4a6e)'
+                        : 'radial-gradient(circle at 38% 32%, rgba(34, 211, 238, 0.92), rgba(2, 132, 199, 0.9) 70%, rgba(12, 74, 110, 0.94))',
                   color: '#031222',
                   cursor: 'pointer',
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  boxShadow: hud.isFiringPulse
-                    ? '0 0 32px rgba(56, 246, 255, 0.9), inset 0 0 18px rgba(255, 255, 255, 0.45)'
-                    : '0 0 20px rgba(14, 165, 233, 0.48), 0 8px 22px rgba(0, 12, 28, 0.5)',
+                  boxShadow:
+                    hud.counterBoostRemainingSec > 0
+                      ? '0 0 30px rgba(56, 246, 255, 0.95), 0 0 42px rgba(253, 224, 71, 0.65)'
+                      : hud.isFiringPulse
+                        ? '0 0 32px rgba(56, 246, 255, 0.9), inset 0 0 18px rgba(255, 255, 255, 0.45)'
+                        : '0 0 20px rgba(14, 165, 233, 0.48), 0 8px 22px rgba(0, 12, 28, 0.5)',
                   transform: hud.isFiringPulse ? 'scale(0.95)' : 'scale(1)',
                   transition: 'transform 0.08s ease, box-shadow 0.1s ease',
                 }}
               >
                 <span style={{ fontSize: '18px', fontWeight: 900, lineHeight: 1 }}>
-                  ✦
+                  {hud.counterBoostRemainingSec > 0 ? '⚡' : '✦'}
                 </span>
                 <span
                   style={{
@@ -2177,18 +2271,183 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                     letterSpacing: '0.03em',
                   }}
                 >
-                  パルス
+                  {hud.counterBoostRemainingSec > 0 ? '強化弾' : 'パルス'}
                 </span>
                 <span
                   style={{
+                    fontFamily: MONO_FONT,
                     fontSize: '10px',
-                    fontWeight: 800,
-                    opacity: 0.85,
+                    fontWeight: 900,
+                    opacity: 0.88,
                   }}
                 >
-                  {hud.isFiringPulse ? 'FIRING' : 'HOLD'}
+                  {hud.counterBoostRemainingSec > 0
+                    ? `1.5x ${hud.counterBoostRemainingSec.toFixed(1)}s`
+                    : hud.isFiringPulse
+                      ? 'FIRING'
+                      : 'HOLD'}
                 </span>
               </button>
+            </div>
+          )}
+
+          {/* Wave間「3択能力進化」オーバーレイ（1タップ選択・1プレイ限定ビルド） */}
+          {evolutionModalOpen && !hud.isPaused && hud.pendingEvolutionChoices !== null && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="能力進化を選択"
+              onPointerDown={stopPointerProp}
+              onTouchStart={stopTouchProp}
+              style={{
+                ...MODAL_BACKDROP_STYLE,
+                zIndex: 1235,
+              }}
+            >
+              <div
+                style={{
+                  width: 'min(840px, 95vw)',
+                  maxHeight: '90vh',
+                  overflowY: 'auto',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '14px',
+                  padding: '20px 22px',
+                  borderRadius: '22px',
+                  background:
+                    'linear-gradient(155deg, rgba(8, 24, 44, 0.96) 0%, rgba(4, 13, 28, 0.97) 100%)',
+                  border: '2px solid rgba(56, 246, 255, 0.68)',
+                  boxShadow:
+                    '0 24px 64px rgba(0, 8, 22, 0.82), 0 0 36px rgba(56, 246, 255, 0.22)',
+                  boxSizing: 'border-box',
+                }}
+              >
+                <div style={{ textAlign: 'center' }}>
+                  <div
+                    style={{
+                      fontFamily: MONO_FONT,
+                      fontSize: '11.5px',
+                      fontWeight: 900,
+                      letterSpacing: '0.16em',
+                      color: '#38f6ff',
+                    }}
+                  >
+                    WAVE {hud.pendingEvolutionAfterWave} CLEAR // ABILITY EVOLUTION
+                  </div>
+                  <h2
+                    style={{
+                      margin: '4px 0 2px',
+                      fontSize: '21px',
+                      fontWeight: 900,
+                      color: '#f8fafc',
+                    }}
+                  >
+                    ⚡ 能力進化を 1 つ選ぼう！
+                  </h2>
+                  <div style={{ fontSize: '12.5px', color: '#bae6fd', fontWeight: 700 }}>
+                    タップした瞬間に強化されて次のウェーブへ進むよ（このバトル限定）
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                    gap: '12px',
+                  }}
+                >
+                  {hud.pendingEvolutionChoices.map((evo) => (
+                    <button
+                      key={evo.id}
+                      type="button"
+                      data-game-touch-control="true"
+                      onClick={() => {
+                        onSelectEvolution?.(evo.id);
+                      }}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'flex-start',
+                        gap: '8px',
+                        padding: '16px 16px',
+                        borderRadius: '16px',
+                        border: '2px solid rgba(56, 246, 255, 0.62)',
+                        background:
+                          'linear-gradient(155deg, rgba(12, 38, 68, 0.92), rgba(7, 22, 42, 0.95))',
+                        color: '#f0f9ff',
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                        minHeight: '146px',
+                        boxShadow:
+                          '0 10px 24px rgba(0, 10, 26, 0.5), inset 0 1px 0 rgba(186, 230, 253, 0.2)',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                        }}
+                      >
+                        <span style={{ fontSize: '26px', lineHeight: 1 }}>
+                          {evo.icon}
+                        </span>
+                        <span
+                          style={{
+                            padding: '2px 9px',
+                            borderRadius: '999px',
+                            background: 'rgba(253, 224, 71, 0.2)',
+                            border: '1px solid rgba(253, 224, 71, 0.72)',
+                            fontSize: '11px',
+                            fontWeight: 900,
+                            color: '#fef08a',
+                          }}
+                        >
+                          {evo.categoryLabelJa}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          fontSize: '16px',
+                          fontWeight: 900,
+                          color: '#ecfeff',
+                          lineHeight: 1.25,
+                        }}
+                      >
+                        {evo.nameJa}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: '12.5px',
+                          fontWeight: 700,
+                          color: '#bae6fd',
+                          lineHeight: 1.45,
+                          flex: 1,
+                        }}
+                      >
+                        {evo.descriptionJa}
+                      </div>
+                      <div
+                        style={{
+                          width: '100%',
+                          textAlign: 'center',
+                          padding: '6px 10px',
+                          borderRadius: '10px',
+                          background:
+                            'linear-gradient(135deg, rgba(14, 165, 233, 0.9), rgba(56, 246, 255, 0.9))',
+                          color: '#031222',
+                          fontSize: '12.5px',
+                          fontWeight: 900,
+                        }}
+                      >
+                        この進化を装備 ▶
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
 

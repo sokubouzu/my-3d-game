@@ -89,7 +89,10 @@ import {
   type VrAccessMode,
   type VrStageId,
 } from './vr/vrTypes';
-import { createInitialVrCombatHudSnapshot } from './vr/vrCombatTypes';
+import {
+  createInitialVrCombatHudSnapshot,
+  type VrEvolutionId,
+} from './vr/vrCombatTypes';
 
 const INITIAL_ISLAND_PLAY_STATUS: IslandPlayStatusSnapshot = {
   discoveredIds: [],
@@ -1240,6 +1243,9 @@ export function App() {
   }, []);
   const handleSkipVrTutorial = useCallback(() => {
     engineRef.current?.skipVrTutorial();
+  }, []);
+  const handleSelectVrEvolution = useCallback((id: VrEvolutionId) => {
+    engineRef.current?.selectVrCombatEvolution(id);
   }, []);
 
   const arrestCinematic = status.arrestCinematic;
@@ -3943,6 +3949,7 @@ export function App() {
             onTogglePause={handleToggleVrStagePause}
             onToggleLowStimulus={handleToggleVrCombatLowStimulus}
             onSkipTutorial={handleSkipVrTutorial}
+            onSelectEvolution={handleSelectVrEvolution}
             onRestartStage={handleRestartVrStage}
             onAbortStage={handleAbortVrStage}
             onReturnToLobby={handleReturnVrToLobby}

@@ -68,6 +68,17 @@ export interface VrCombatVfxHandle {
     normalZ?: number;
   }): void;
   spawnFootstepDust(x: number, y: number, z: number): void;
+  syncBoltStepRings(
+    items: readonly {
+      x: number;
+      y: number;
+      z: number;
+      radiusM: number;
+      life01: number;
+    }[],
+  ): void;
+  spawnClusterExplosion(x: number, y: number, z: number, radiusM: number): void;
+  spawnCounterShockWave(x: number, y: number, z: number, radiusM: number): void;
   update(dt: number, playerPos: { x: number; y: number; z: number }): void;
   dispose(): void;
 }
@@ -78,6 +89,8 @@ export interface VrCombatVfxHandle {
 
 const MAX_RING_TELEGRAPHS = 12;
 const MAX_RING_OUTER_INSTANCES = MAX_RING_TELEGRAPHS * 2; // normal + heavy 外側強化リング
+const MAX_ENEMY_TELEGRAPH_RINGS = 12;
+const MAX_BOLT_STEP_RINGS = 6;
 const MAX_LINE_TELEGRAPHS = 12;
 const MAX_LINE_CORRIDOR_INSTANCES = MAX_LINE_TELEGRAPHS * 2; // normal + heavy 外側ガード枠
 const MAX_PROJECTILES = 48;
@@ -106,6 +119,7 @@ const TELEGRAPH_Y_REVERSAL_FLASH = 0.055;
 // 着弾焦げリング・足元ダストリング Y オフセット（予告波 0.036m〜 と 2cm 近く分離して干渉ゼロ）
 const SCORCH_Y_FLOOR = 0.022;
 const DUST_Y_FLOOR = 0.028;
+const BOLT_STEP_Y_FLOOR = 0.064;
 
 const AXIS_Y = new THREE.Vector3(0, 1, 0);
 const AXIS_Z = new THREE.Vector3(0, 0, 1);
@@ -114,13 +128,20 @@ const AXIS_Z = new THREE.Vector3(0, 0, 1);
 // 事前確保カラー定数（毎フレーム生成ゼロ）
 // =============================================================================
 
-const COL_WARN_ORANGE = new THREE.Color(0xff7a1a);
-const COL_WARN_ORANGE_DEEP = new THREE.Color(0xff5200);
-const COL_WARN_ORANGE_LIGHT = new THREE.Color(0xffb347);
-const COL_WARN_HEAVY_OUTER = new THREE.Color(0xff3b00);
+const COL_WARN_RED = new THREE.Color(0xff2828);
+const COL_WARN_RED_DEEP = new THREE.Color(0xd91616);
+const COL_WARN_RED_LIGHT = new THREE.Color(0xff6b5c);
+const COL_WARN_HEAVY_OUTER = new THREE.Color(0xff1e00);
+const COL_REVERSAL_GOLD = new THREE.Color(0xffdf40);
 const COL_REVERSAL_CYAN = new THREE.Color(0x38f6ff);
 const COL_REVERSAL_WHITE_CYAN = new THREE.Color(0xd8ffff);
 const COL_REVERSAL_FILL = new THREE.Color(0x52f2ff);
+const COL_PROJ_NORMAL_CORE = new THREE.Color(0xeaffff);
+const COL_PROJ_NORMAL_AURA = new THREE.Color(0x1eeeff);
+const COL_PROJ_EMPOWERED_CORE = new THREE.Color(0xfffbe0);
+const COL_PROJ_EMPOWERED_AURA = new THREE.Color(0x38f6ff);
+const COL_BOLT_STEP_CYAN = new THREE.Color(0x38f0ff);
+const COL_BOLT_STEP_GOLD = new THREE.Color(0xffe066);
 const COL_SPARK_CYAN_A = new THREE.Color(0x38f6ff);
 const COL_SPARK_CYAN_B = new THREE.Color(0xc8ffff);
 const COL_SPARK_ORANGE_A = new THREE.Color(0xff8c24);
@@ -1248,11 +1269,11 @@ export function createVrCombatVfx(
   );
   const ringFlashMat = regMat(
     new THREE.MeshBasicMaterial({
-      color: 0xd8ffff,
+      color: 0xffffff,
       map: ringFlashTex,
       transparent: true,
       opacity: 0.95,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -4,
@@ -1288,15 +1309,48 @@ export function createVrCombatVfx(
   );
   const lineFlashMat = regMat(
     new THREE.MeshBasicMaterial({
-      color: 0xd8ffff,
+      color: 0xffffff,
       map: lineFlashTex,
       transparent: true,
       opacity: 0.94,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -4,
       polygonOffsetUnits: -6,
+    }),
+  );
+
+  // 敵周囲の3段階収束リング（外枠リング＋収束内リング、すべて RingGeometry + MeshBasicMaterial NormalBlending プール）
+  const enemyRingOuterGeo = regGeo(new THREE.RingGeometry(0.86, 1.0, 28));
+  enemyRingOuterGeo.rotateX(-Math.PI * 0.5);
+  const enemyRingInnerGeo = regGeo(new THREE.RingGeometry(0.76, 0.92, 28));
+  enemyRingInnerGeo.rotateX(-Math.PI * 0.5);
+  const enemyRingMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+
+  // ボルト・ステップ進化用の軽量電撃床リング（RingGeometry + MeshBasicMaterial NormalBlending プール）
+  const boltStepRingGeo = regGeo(new THREE.RingGeometry(0.72, 1.0, 28));
+  boltStepRingGeo.rotateX(-Math.PI * 0.5);
+  const boltStepRingMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -4,
     }),
   );
 
@@ -1329,7 +1383,7 @@ export function createVrCombatVfx(
     ringFlashMat,
     MAX_RING_TELEGRAPHS,
     'VrTelegraphRingFlashPool',
-    false,
+    true,
     25,
   );
 
@@ -1354,8 +1408,33 @@ export function createVrCombatVfx(
     lineFlashMat,
     MAX_LINE_TELEGRAPHS,
     'VrTelegraphLineFlashPool',
-    false,
+    true,
     25,
+  );
+
+  const enemyRingOuterInst = createPoolInstancedMesh(
+    enemyRingOuterGeo,
+    enemyRingMat,
+    MAX_ENEMY_TELEGRAPH_RINGS,
+    'VrTelegraphEnemyOuterPool',
+    true,
+    26,
+  );
+  const enemyRingInnerInst = createPoolInstancedMesh(
+    enemyRingInnerGeo,
+    enemyRingMat,
+    MAX_ENEMY_TELEGRAPH_RINGS,
+    'VrTelegraphEnemyInnerPool',
+    true,
+    27,
+  );
+  const boltStepRingInst = createPoolInstancedMesh(
+    boltStepRingGeo,
+    boltStepRingMat,
+    MAX_BOLT_STEP_RINGS,
+    'VrEvoBoltStepRingPool',
+    true,
+    26,
   );
 
   let prevRingFillCount = 0;
@@ -1364,6 +1443,8 @@ export function createVrCombatVfx(
   let prevLineCorridorCount = 0;
   let prevLineGaugeCount = 0;
   let prevLineFlashCount = 0;
+  let prevEnemyRingCount = 0;
+  let prevBoltStepCount = 0;
   let anyTelegraphInReversal = false;
 
   // =========================================================================
@@ -1377,7 +1458,7 @@ export function createVrCombatVfx(
 
   const projCoreMat = regMat(
     new THREE.MeshBasicMaterial({
-      color: 0xeaffff,
+      color: 0xffffff,
       transparent: true,
       opacity: 0.96,
       blending: THREE.AdditiveBlending,
@@ -1386,7 +1467,7 @@ export function createVrCombatVfx(
   );
   const projAuraMat = regMat(
     new THREE.MeshBasicMaterial({
-      color: 0x1eeeff,
+      color: 0xffffff,
       map: projAuraTex,
       transparent: true,
       opacity: 0.68,
@@ -1401,7 +1482,7 @@ export function createVrCombatVfx(
     projCoreMat,
     MAX_PROJECTILES,
     'VrPulseProjectileCorePool',
-    false,
+    true,
     30,
   );
   const projAuraInst = createPoolInstancedMesh(
@@ -1409,7 +1490,7 @@ export function createVrCombatVfx(
     projAuraMat,
     MAX_PROJECTILES,
     'VrPulseProjectileAuraPool',
-    false,
+    true,
     29,
   );
   let prevProjectileCount = 0;
@@ -1595,15 +1676,15 @@ export function createVrCombatVfx(
     heavy: false,
   };
 
-  // source -> プレイヤー胸元へ弧を描いて高速吸収されるエネルギー光球プール（最大48個）
-  const orbCoreGeo = regGeo(new THREE.IcosahedronGeometry(0.085, 1));
-  const orbAuraGeo = regGeo(new THREE.IcosahedronGeometry(0.18, 1));
+  // source -> プレイヤー胸元へ弧を描いて高速吸収されるシアンエネルギー球プール（SphereGeometry + NormalBlending）
+  const orbCoreGeo = regGeo(new THREE.SphereGeometry(0.11, 10, 8));
+  const orbAuraGeo = regGeo(new THREE.SphereGeometry(0.21, 10, 8));
   const orbCoreMat = regMat(
     new THREE.MeshBasicMaterial({
-      color: 0xeaffff,
+      color: 0xe6ffff,
       transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
+      opacity: 0.96,
+      blending: THREE.NormalBlending,
       depthWrite: false,
     }),
   );
@@ -1611,8 +1692,8 @@ export function createVrCombatVfx(
     new THREE.MeshBasicMaterial({
       color: 0x24eaff,
       transparent: true,
-      opacity: 0.48,
-      blending: THREE.AdditiveBlending,
+      opacity: 0.52,
+      blending: THREE.NormalBlending,
       depthWrite: false,
     }),
   );
@@ -2379,6 +2460,13 @@ export function createVrCombatVfx(
       lineGaugeInst.setMatrixAt(i, zeroMatrix);
       lineFlashInst.setMatrixAt(i, zeroMatrix);
     }
+    for (let i = 0; i < MAX_ENEMY_TELEGRAPH_RINGS; i += 1) {
+      enemyRingOuterInst.setMatrixAt(i, zeroMatrix);
+      enemyRingInnerInst.setMatrixAt(i, zeroMatrix);
+    }
+    for (let i = 0; i < MAX_BOLT_STEP_RINGS; i += 1) {
+      boltStepRingInst.setMatrixAt(i, zeroMatrix);
+    }
     ringFillInst.instanceMatrix.needsUpdate = true;
     ringOuterInst.instanceMatrix.needsUpdate = true;
     ringConvergeInst.instanceMatrix.needsUpdate = true;
@@ -2386,12 +2474,17 @@ export function createVrCombatVfx(
     lineCorridorInst.instanceMatrix.needsUpdate = true;
     lineGaugeInst.instanceMatrix.needsUpdate = true;
     lineFlashInst.instanceMatrix.needsUpdate = true;
+    enemyRingOuterInst.instanceMatrix.needsUpdate = true;
+    enemyRingInnerInst.instanceMatrix.needsUpdate = true;
+    boltStepRingInst.instanceMatrix.needsUpdate = true;
     prevRingFillCount = 0;
     prevRingOuterCount = 0;
     prevRingFlashCount = 0;
     prevLineCorridorCount = 0;
     prevLineGaugeCount = 0;
     prevLineFlashCount = 0;
+    prevEnemyRingCount = 0;
+    prevBoltStepCount = 0;
     anyTelegraphInReversal = false;
 
     // 3. スパークプール退避
@@ -2600,18 +2693,32 @@ export function createVrCombatVfx(
 
       for (let i = 0; i < count; i += 1) {
         const it = items[i];
-        const sc = Number.isFinite(it.scale) && it.scale > 0 ? it.scale : 1.0;
+        const empowered = it.empowered === true;
+        const baseSc = Number.isFinite(it.scale) && it.scale > 0 ? it.scale : 1.0;
+        const sc = empowered ? baseSc * 1.34 : baseSc;
         alignQuatToDirZ(it.dirX, it.dirY, it.dirZ);
 
         scratchPos.set(it.x, it.y, it.z);
-        scratchScale.set(sc, sc, sc);
+        scratchScale.set(sc, sc, empowered ? sc * 1.25 : sc);
         scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
         projCoreInst.setMatrixAt(i, scratchMatrix);
+        projCoreInst.setColorAt(
+          i,
+          empowered ? COL_PROJ_EMPOWERED_CORE : COL_PROJ_NORMAL_CORE,
+        );
 
         // オーラシェルはわずかに後方へ伸ばして疾走感を演出
-        scratchScale.set(sc * 1.08, sc * 1.08, sc * 1.18);
+        scratchScale.set(
+          sc * (empowered ? 1.24 : 1.08),
+          sc * (empowered ? 1.24 : 1.08),
+          sc * (empowered ? 1.42 : 1.18),
+        );
         scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
         projAuraInst.setMatrixAt(i, scratchMatrix);
+        projAuraInst.setColorAt(
+          i,
+          empowered ? COL_PROJ_EMPOWERED_AURA : COL_PROJ_NORMAL_AURA,
+        );
       }
 
       if (count < prevProjectileCount) {
@@ -2624,6 +2731,8 @@ export function createVrCombatVfx(
       if (count > 0 || prevProjectileCount > 0) {
         projCoreInst.instanceMatrix.needsUpdate = true;
         projAuraInst.instanceMatrix.needsUpdate = true;
+        if (projCoreInst.instanceColor) projCoreInst.instanceColor.needsUpdate = true;
+        if (projAuraInst.instanceColor) projAuraInst.instanceColor.needsUpdate = true;
       }
       prevProjectileCount = count;
     },
@@ -2677,19 +2786,67 @@ export function createVrCombatVfx(
       let lineCorridorIdx = 0;
       let lineGaugeIdx = 0;
       let lineFlashIdx = 0;
+      let enemyRingIdx = 0;
       let hasReversalWindow = false;
 
       const flashPulse = lowStimulus
-        ? 1.0 + 0.012 * Math.sin(elapsedTime * 22.0)
-        : 1.0 + 0.028 * Math.sin(elapsedTime * 34.0);
+        ? 1.0 + 0.014 * Math.sin(elapsedTime * 22.0)
+        : 1.0 + 0.032 * Math.sin(elapsedTime * 36.0);
 
       for (let i = 0; i < items.length; i += 1) {
         const item = items[i];
         const progress = Math.max(0.0, Math.min(1.0, item.progress01));
         const inReversal = item.isInReversalWindow;
+        const inPerfect = item.isInPerfectWindow === true;
         const isHeavy = item.strength === 'heavy';
         if (inReversal) {
           hasReversalWindow = true;
+        }
+
+        // 敵周囲の収束リング（外枠リング＋内リングが外枠へ向かって収束、受付突入で赤→金/シアン閃光切替）
+        if (
+          enemyRingIdx < MAX_ENEMY_TELEGRAPH_RINGS &&
+          typeof item.enemyX === 'number' &&
+          typeof item.enemyY === 'number' &&
+          typeof item.enemyZ === 'number'
+        ) {
+          const baseR =
+            typeof item.enemyRingRadiusM === 'number' && item.enemyRingRadiusM > 0.2
+              ? item.enemyRingRadiusM
+              : isHeavy
+                ? 1.75
+                : 1.05;
+          const outerR = inReversal ? baseR * flashPulse : baseR;
+          const innerR = Math.max(0.18, baseR * (0.22 + 0.78 * progress));
+
+          scratchEuler.set(0.28, elapsedTime * (inReversal ? 2.8 : 1.1), 0, 'YXZ');
+          scratchQuat.setFromEuler(scratchEuler);
+          scratchPos.set(item.enemyX, item.enemyY, item.enemyZ);
+
+          scratchScale.set(outerR, 1, outerR);
+          scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+          enemyRingOuterInst.setMatrixAt(enemyRingIdx, scratchMatrix);
+          enemyRingOuterInst.setColorAt(
+            enemyRingIdx,
+            inReversal
+              ? inPerfect
+                ? COL_REVERSAL_GOLD
+                : COL_REVERSAL_CYAN
+              : COL_WARN_RED,
+          );
+
+          scratchScale.set(innerR, 1, innerR);
+          scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+          enemyRingInnerInst.setMatrixAt(enemyRingIdx, scratchMatrix);
+          enemyRingInnerInst.setColorAt(
+            enemyRingIdx,
+            inReversal
+              ? inPerfect
+                ? COL_REVERSAL_CYAN
+                : COL_REVERSAL_GOLD
+              : COL_WARN_RED_LIGHT,
+          );
+          enemyRingIdx += 1;
         }
 
         if (item.shape === 'ring') {
@@ -2697,7 +2854,7 @@ export function createVrCombatVfx(
           const r = Math.max(0.2, item.radiusM);
           const outerScale = inReversal ? r * flashPulse : r;
 
-          // ① 内側警告エリア塗りつぶし
+          // ① 内側警告エリア塗りつぶし（予兆：赤 / 反転ウィンドウ：金＆シアン）
           scratchQuat.identity();
           scratchPos.set(
             item.originX,
@@ -2712,11 +2869,11 @@ export function createVrCombatVfx(
             inReversal
               ? COL_REVERSAL_FILL
               : isHeavy
-                ? COL_WARN_ORANGE_DEEP
-                : COL_WARN_ORANGE,
+                ? COL_WARN_RED_DEEP
+                : COL_WARN_RED,
           );
 
-          // ② 外周到達予定警告リング（ジャスト反転ウィンドウ突入で白シアンへ瞬間切替）
+          // ② 外周到達予定警告リング（反転ウィンドウ突入で赤 → 鮮やかな金／シアンへ閃光切替）
           scratchPos.set(
             item.originX,
             item.originY + TELEGRAPH_Y_RING_OUTER,
@@ -2728,10 +2885,10 @@ export function createVrCombatVfx(
           ringOuterInst.setColorAt(
             ringOuterIdx,
             inReversal
-              ? COL_REVERSAL_CYAN
+              ? COL_REVERSAL_GOLD
               : isHeavy
                 ? COL_WARN_HEAVY_OUTER
-                : COL_WARN_ORANGE,
+                : COL_WARN_RED,
           );
           ringOuterIdx += 1;
 
@@ -2748,7 +2905,7 @@ export function createVrCombatVfx(
             ringOuterInst.setMatrixAt(ringOuterIdx, scratchMatrix);
             ringOuterInst.setColorAt(
               ringOuterIdx,
-              inReversal ? COL_REVERSAL_WHITE_CYAN : COL_WARN_ORANGE_LIGHT,
+              inReversal ? COL_REVERSAL_CYAN : COL_WARN_RED_LIGHT,
             );
             ringOuterIdx += 1;
           }
@@ -2765,10 +2922,14 @@ export function createVrCombatVfx(
           ringConvergeInst.setMatrixAt(ringFillIdx, scratchMatrix);
           ringConvergeInst.setColorAt(
             ringFillIdx,
-            inReversal ? COL_REVERSAL_WHITE_CYAN : COL_WARN_ORANGE_LIGHT,
+            inReversal
+              ? inPerfect
+                ? COL_REVERSAL_GOLD
+                : COL_REVERSAL_CYAN
+              : COL_WARN_RED_LIGHT,
           );
 
-          // ④ ジャスト反転ウィンドウ瞬間の白シアンエッジ強調フラッシュ
+          // ④ 反転ウィンドウ瞬間の金／シアンエッジ強調フラッシュ
           if (inReversal && ringFlashIdx < MAX_RING_TELEGRAPHS) {
             const flashR = r * (isHeavy ? 1.07 : 1.03) * flashPulse;
             scratchPos.set(
@@ -2779,12 +2940,16 @@ export function createVrCombatVfx(
             scratchScale.set(flashR, 1, flashR);
             scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
             ringFlashInst.setMatrixAt(ringFlashIdx, scratchMatrix);
+            ringFlashInst.setColorAt(
+              ringFlashIdx,
+              inPerfect ? COL_REVERSAL_GOLD : COL_REVERSAL_CYAN,
+            );
             ringFlashIdx += 1;
           }
 
           ringFillIdx += 1;
         } else {
-          // 直線ライン／ホーミングパルス型コリドー
+          // 直線ライン／照準コリドー
           if (lineGaugeIdx >= MAX_LINE_TELEGRAPHS) continue;
           const halfW = Math.max(0.2, item.radiusM);
           const fullW = halfW * 2.0;
@@ -2806,7 +2971,7 @@ export function createVrCombatVfx(
           const midX = item.originX + dx * (len * 0.5);
           const midZ = item.originZ + dz * (len * 0.5);
 
-          // ① 警告コリドー枠
+          // ① 警告コリドー枠（予兆：赤 / 反転ウィンドウ：金＆シアン）
           const corridorW = inReversal ? fullW * flashPulse : fullW;
           scratchPos.set(
             midX,
@@ -2819,10 +2984,10 @@ export function createVrCombatVfx(
           lineCorridorInst.setColorAt(
             lineCorridorIdx,
             inReversal
-              ? COL_REVERSAL_CYAN
+              ? COL_REVERSAL_GOLD
               : isHeavy
                 ? COL_WARN_HEAVY_OUTER
-                : COL_WARN_ORANGE,
+                : COL_WARN_RED,
           );
           lineCorridorIdx += 1;
 
@@ -2838,7 +3003,7 @@ export function createVrCombatVfx(
             lineCorridorInst.setMatrixAt(lineCorridorIdx, scratchMatrix);
             lineCorridorInst.setColorAt(
               lineCorridorIdx,
-              inReversal ? COL_REVERSAL_WHITE_CYAN : COL_WARN_ORANGE_LIGHT,
+              inReversal ? COL_REVERSAL_CYAN : COL_WARN_RED_LIGHT,
             );
             lineCorridorIdx += 1;
           }
@@ -2857,10 +3022,14 @@ export function createVrCombatVfx(
           lineGaugeInst.setMatrixAt(lineGaugeIdx, scratchMatrix);
           lineGaugeInst.setColorAt(
             lineGaugeIdx,
-            inReversal ? COL_REVERSAL_WHITE_CYAN : COL_WARN_ORANGE_LIGHT,
+            inReversal
+              ? inPerfect
+                ? COL_REVERSAL_GOLD
+                : COL_REVERSAL_CYAN
+              : COL_WARN_RED_LIGHT,
           );
 
-          // ③ ジャスト反転ウィンドウ瞬間の白シアンエッジフラッシュ
+          // ③ 反転ウィンドウ瞬間の金／シアンエッジフラッシュ
           if (inReversal && lineFlashIdx < MAX_LINE_TELEGRAPHS) {
             scratchPos.set(
               midX,
@@ -2870,6 +3039,10 @@ export function createVrCombatVfx(
             scratchScale.set(fullW * 1.1 * flashPulse, 1, len + 0.12);
             scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
             lineFlashInst.setMatrixAt(lineFlashIdx, scratchMatrix);
+            lineFlashInst.setColorAt(
+              lineFlashIdx,
+              inPerfect ? COL_REVERSAL_GOLD : COL_REVERSAL_CYAN,
+            );
             lineFlashIdx += 1;
           }
 
@@ -2897,6 +3070,10 @@ export function createVrCombatVfx(
       for (let i = lineFlashIdx; i < prevLineFlashCount; i += 1) {
         lineFlashInst.setMatrixAt(i, zeroMatrix);
       }
+      for (let i = enemyRingIdx; i < prevEnemyRingCount; i += 1) {
+        enemyRingOuterInst.setMatrixAt(i, zeroMatrix);
+        enemyRingInnerInst.setMatrixAt(i, zeroMatrix);
+      }
 
       if (ringFillIdx > 0 || prevRingFillCount > 0) {
         ringFillInst.instanceMatrix.needsUpdate = true;
@@ -2912,6 +3089,7 @@ export function createVrCombatVfx(
       }
       if (ringFlashIdx > 0 || prevRingFlashCount > 0) {
         ringFlashInst.instanceMatrix.needsUpdate = true;
+        if (ringFlashInst.instanceColor) ringFlashInst.instanceColor.needsUpdate = true;
       }
       if (lineCorridorIdx > 0 || prevLineCorridorCount > 0) {
         lineCorridorInst.instanceMatrix.needsUpdate = true;
@@ -2925,6 +3103,17 @@ export function createVrCombatVfx(
       }
       if (lineFlashIdx > 0 || prevLineFlashCount > 0) {
         lineFlashInst.instanceMatrix.needsUpdate = true;
+        if (lineFlashInst.instanceColor) lineFlashInst.instanceColor.needsUpdate = true;
+      }
+      if (enemyRingIdx > 0 || prevEnemyRingCount > 0) {
+        enemyRingOuterInst.instanceMatrix.needsUpdate = true;
+        enemyRingInnerInst.instanceMatrix.needsUpdate = true;
+        if (enemyRingOuterInst.instanceColor) {
+          enemyRingOuterInst.instanceColor.needsUpdate = true;
+        }
+        if (enemyRingInnerInst.instanceColor) {
+          enemyRingInnerInst.instanceColor.needsUpdate = true;
+        }
       }
 
       prevRingFillCount = ringFillIdx;
@@ -2933,6 +3122,7 @@ export function createVrCombatVfx(
       prevLineCorridorCount = lineCorridorIdx;
       prevLineGaugeCount = lineGaugeIdx;
       prevLineFlashCount = lineFlashIdx;
+      prevEnemyRingCount = enemyRingIdx;
       anyTelegraphInReversal = hasReversalWindow;
     },
 
@@ -3007,11 +3197,8 @@ export function createVrCombatVfx(
         params.playerZ,
       );
 
-      // ③ source からプレイヤー胸元へ弧を描いて高速吸収されるエネルギー光球トレイル（6〜10個）
-      const rawOrbCount = isHeavy ? 10 : 7;
-      const orbCount = lowStimulus
-        ? Math.max(5, Math.round(rawOrbCount * 0.6))
-        : rawOrbCount;
+      // ③ 敵からプレイヤー胸元へ弧を描いて吸い込まれるシアンエネルギー球 3 発（プール済み SphereGeometry）
+      const orbCount = 3;
 
       const srcDx = params.sourceX - params.playerX;
       const srcDz = params.sourceZ - params.playerZ;
@@ -3028,24 +3215,22 @@ export function createVrCombatVfx(
         }
         orb.active = true;
         orb.age = 0;
-        orb.delay = i * 0.022;
-        orb.life = 0.28 + nextRand() * 0.14;
+        orb.delay = i * 0.036;
+        orb.life = 0.34 + i * 0.03;
 
-        // 予告波ソース周辺からわずかに散開してスタート
-        const spreadAngle = (Math.PI * 2 * i) / orbCount + nextRand() * 0.4;
-        const spreadR = 0.35 + nextRand() * 0.85;
-        orb.startX = params.sourceX + Math.cos(spreadAngle) * spreadR;
-        orb.startY = Math.max(params.playerY + 0.35, params.sourceY + 0.55 + nextRand() * 0.65);
-        orb.startZ = params.sourceZ + Math.sin(spreadAngle) * spreadR;
+        // 敵位置から左右・上方に展開し、弧を描いてプレイヤーへ収束
+        const lateralSign = i === 0 ? -1 : i === 1 ? 0 : 1;
+        const spreadR = i === 1 ? 0.25 : 0.65;
+        orb.startX = params.sourceX + perpX * lateralSign * spreadR;
+        orb.startY = Math.max(params.playerY + 0.65, params.sourceY + 0.85 + (i === 1 ? 0.35 : 0));
+        orb.startZ = params.sourceZ + perpZ * lateralSign * spreadR;
 
-        // 優雅な弧を描く制御点オフセット（左右交互スイング＋上方アーチ）
-        const sideSign = i % 2 === 0 ? 1 : -1;
-        const lateralArc = sideSign * (1.1 + nextRand() * 1.9);
-        const verticalArc = 0.9 + nextRand() * 1.6;
-        orb.ctrlOffsetX = perpX * lateralArc + (nextRand() - 0.5) * 0.4;
+        const lateralArc = lateralSign * (1.7 + (isHeavy ? 0.45 : 0));
+        const verticalArc = i === 1 ? 2.1 : 1.35;
+        orb.ctrlOffsetX = perpX * lateralArc;
         orb.ctrlOffsetY = verticalArc;
-        orb.ctrlOffsetZ = perpZ * lateralArc + (nextRand() - 0.5) * 0.4;
-        orb.baseScale = (isHeavy ? 1.18 : 0.95) * (0.8 + nextRand() * 0.4);
+        orb.ctrlOffsetZ = perpZ * lateralArc;
+        orb.baseScale = isHeavy ? 1.28 : 1.08;
       }
 
       // ④ 爽快な電撃シアンマイクロスパークをプレイヤー周囲へ
@@ -3485,6 +3670,99 @@ export function createVrCombatVfx(
         spinSpeed: 1.4,
         kind: 'dust',
       });
+    },
+
+    syncBoltStepRings(
+      items: readonly {
+        x: number;
+        y: number;
+        z: number;
+        radiusM: number;
+        life01: number;
+      }[],
+    ): void {
+      if (disposed) return;
+      const count = Math.min(items.length, MAX_BOLT_STEP_RINGS);
+      for (let i = 0; i < count; i += 1) {
+        const it = items[i];
+        const life01 = Math.max(0.05, Math.min(1.0, it.life01));
+        const pulse = 0.94 + 0.08 * Math.sin(elapsedTime * 28.0 + i * 1.9);
+        const rad = Math.max(0.3, it.radiusM) * pulse;
+        scratchEuler.set(0, elapsedTime * 3.4 + i * 1.1, 0, 'YXZ');
+        scratchQuat.setFromEuler(scratchEuler);
+        scratchPos.set(it.x, it.y + BOLT_STEP_Y_FLOOR, it.z);
+        scratchScale.set(rad, 1, rad);
+        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+        boltStepRingInst.setMatrixAt(i, scratchMatrix);
+
+        const blink = 0.5 + 0.5 * Math.sin(elapsedTime * 34.0 + i * 2.3);
+        scratchColor
+          .copy(COL_BOLT_STEP_CYAN)
+          .lerp(COL_BOLT_STEP_GOLD, blink * 0.45)
+          .multiplyScalar(0.35 + 0.65 * life01);
+        boltStepRingInst.setColorAt(i, scratchColor);
+      }
+
+      if (count < prevBoltStepCount) {
+        for (let i = count; i < prevBoltStepCount; i += 1) {
+          boltStepRingInst.setMatrixAt(i, zeroMatrix);
+        }
+      }
+      if (count > 0 || prevBoltStepCount > 0) {
+        boltStepRingInst.instanceMatrix.needsUpdate = true;
+        if (boltStepRingInst.instanceColor) {
+          boltStepRingInst.instanceColor.needsUpdate = true;
+        }
+      }
+      prevBoltStepCount = count;
+    },
+
+    spawnClusterExplosion(x: number, y: number, z: number, radiusM: number): void {
+      if (disposed || !isActive) return;
+      const r = Math.max(1.2, radiusM);
+      spawnExplosionFlashSlot(x, y, z, 0.28, r * 0.52, 0.22, 0, false);
+      spawnBlastRingSlot({
+        x,
+        y: Math.max(0.08, y),
+        z,
+        startRadius: 0.35,
+        endRadius: r,
+        life: 0.32,
+        delay: 0,
+        tiltX: 0,
+        tiltZ: 0,
+        spinSpeed: 3.4,
+        kind: 'fire',
+      });
+      spawnHitSparksImpl(x, y, z, 'electric', 12);
+    },
+
+    spawnCounterShockWave(x: number, y: number, z: number, radiusM: number): void {
+      if (disposed || !isActive) return;
+      const r = Math.max(2.0, radiusM);
+      const idx = reversalRingCursor;
+      reversalRingCursor = (reversalRingCursor + 1) % MAX_REVERSAL_RINGS;
+      const slot = reversalRingSlots[idx];
+      if (!slot.active) {
+        activeReversalRingCount += 1;
+      }
+      slot.active = true;
+      slot.age = 0;
+      slot.life = 0.48;
+      slot.x = x;
+      slot.y = y + 0.14;
+      slot.z = z;
+      slot.startRadius = 0.6;
+      slot.endRadius = r;
+      slot.tiltX = 0;
+      slot.tiltZ = 0;
+      slot.spinSpeed = -5.2;
+      slot.yaw = nextRand() * Math.PI * 2;
+      reversalRingInst.setColorAt(idx, COL_REVERSAL_GOLD);
+      if (reversalRingInst.instanceColor) {
+        reversalRingInst.instanceColor.needsUpdate = true;
+      }
+      spawnHitSparksImpl(x, y + 0.85, z, 'electric', 16);
     },
 
     update(dt: number, playerPos: { x: number; y: number; z: number }): void {
