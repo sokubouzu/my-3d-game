@@ -85,6 +85,78 @@ export interface GuardianMathChallenge {
   readonly choices: readonly number[];
 }
 
+export type VrDiverRank = 'UNRANKED' | 'RANK_E';
+
+export interface ZeroFrontierDiverProfile {
+  diverRank: VrDiverRank;
+  bestScore: number;
+  clearCount: number;
+  totalReversals: number;
+  hasSeenSector01Intro: boolean;
+}
+
+export interface VrOfficialRankingNpcEntry {
+  readonly rank: number;
+  readonly id: string;
+  readonly nameJa: string;
+  readonly callsign: string;
+  readonly score: number;
+  readonly styleJa: string;
+  readonly diverRankLabel: string;
+}
+
+export interface VrRankingBoardRow {
+  readonly rank: number | null;
+  readonly rankLabelJa: string;
+  readonly nameJa: string;
+  readonly callsign: string;
+  readonly score: number | null;
+  readonly styleJa: string;
+  readonly diverRankLabel: string;
+  readonly isPlayer: boolean;
+  readonly inTop100: boolean;
+}
+
+export interface VrDiverProgressionSummary {
+  readonly previousRank: VrDiverRank;
+  readonly newRank: VrDiverRank;
+  readonly promotedToRankE: boolean;
+  readonly previousProvisionalRank: number | null;
+  readonly newProvisionalRank: number | null;
+  readonly rankImprovedBy: number;
+  readonly isNewBestScore: boolean;
+}
+
+export const VR_OFFICIAL_TOP_RANKERS: readonly VrOfficialRankingNpcEntry[] = [
+  {
+    rank: 1,
+    id: 'ranker_ren_kagura',
+    nameJa: 'レン・カグラ',
+    callsign: 'ZERO-ONE',
+    score: 98500,
+    styleJa: 'ノーダメージ反転の絶対王者',
+    diverRankLabel: 'RANK S',
+  },
+  {
+    rank: 2,
+    id: 'ranker_minato_akari',
+    nameJa: 'ミナト・アカリ',
+    callsign: 'BLAZE',
+    score: 89200,
+    styleJa: '高速突撃＆ブレードの人気スター選手',
+    diverRankLabel: 'RANK A+',
+  },
+  {
+    rank: 3,
+    id: 'ranker_gou_tachibana',
+    nameJa: 'ゴウ・タチバナ',
+    callsign: 'TITAN',
+    score: 81400,
+    styleJa: '重火力キャノンで正面突破するベテラン',
+    diverRankLabel: 'RANK A',
+  },
+] as const;
+
 export interface ZeroFrontierSaveRecord {
   accessMode: VrAccessMode;
   guardianUnlocked: boolean;
@@ -93,6 +165,12 @@ export interface ZeroFrontierSaveRecord {
   bestPracticeScore: number;
   bestPracticeTimeMs: number | null;
   chapter1Cleared: boolean;
+  /** UPGRADE-ZF1-STORY-FLOW-AND-RANKING: 後方互換オプショナル永続化フィールド */
+  diverRank?: VrDiverRank;
+  bestScore?: number;
+  clearCount?: number;
+  totalReversals?: number;
+  hasSeenSector01Intro?: boolean;
 }
 
 export interface VrCityReturnSnapshot {
@@ -146,6 +224,8 @@ export interface ZeroFrontierStatusSnapshot {
   readonly blockedBannerMessage: string | null;
   readonly toastMessage: string | null;
   readonly save: ZeroFrontierSaveRecord;
+  readonly diverProfile: ZeroFrontierDiverProfile;
+  readonly lastProgression: VrDiverProgressionSummary | null;
 }
 
 export interface VrStageCatalogEntry {
@@ -448,6 +528,16 @@ export const VR_STAGE_CONFIG = {
   fogDensity: 0.0042,
 } as const;
 
+export function createDefaultZeroFrontierDiverProfile(): ZeroFrontierDiverProfile {
+  return {
+    diverRank: 'UNRANKED',
+    bestScore: 0,
+    clearCount: 0,
+    totalReversals: 0,
+    hasSeenSector01Intro: false,
+  };
+}
+
 export function createDefaultZeroFrontierSave(): ZeroFrontierSaveRecord {
   return {
     accessMode: 'family',
@@ -486,5 +576,7 @@ export function createInitialZeroFrontierStatus(): ZeroFrontierStatusSnapshot {
     blockedBannerMessage: null,
     toastMessage: null,
     save: createDefaultZeroFrontierSave(),
+    diverProfile: createDefaultZeroFrontierDiverProfile(),
+    lastProgression: null,
   };
 }

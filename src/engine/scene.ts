@@ -798,6 +798,8 @@ export interface GameEngineHandle {
   closeVrBriefing: () => void;
   setVrStartWithTutorial: (enabled: boolean) => void;
   skipVrTutorial: () => void;
+  startVrMainBattleFromTutorial: () => void;
+  skipVrDiveComms: () => void;
   selectVrCombatEvolution: (id: VrEvolutionId) => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
@@ -4311,6 +4313,9 @@ export function startGameEngine(
     },
     onTutorialCompleted: () => {
       vrSessionManager?.markChapter1TutorialCompleted();
+    },
+    onSector01IntroSeen: () => {
+      vrSessionManager?.markSector01IntroSeen();
     },
     onHudDirty: () => {
       emitStatusSafe?.();
@@ -11762,6 +11767,20 @@ export function startGameEngine(
       if (isDisposed || !vrCombatManager) return;
       soundManager.unlock(false);
       if (vrCombatManager.skipTutorial()) {
+        emitStatus();
+      }
+    },
+    startVrMainBattleFromTutorial: () => {
+      if (isDisposed || !vrCombatManager) return;
+      soundManager.unlock(false);
+      if (vrCombatManager.proceedToMainBattleFromTutorial()) {
+        emitStatus();
+      }
+    },
+    skipVrDiveComms: () => {
+      if (isDisposed || !vrCombatManager) return;
+      soundManager.unlock(false);
+      if (vrCombatManager.skipDiveComms()) {
         emitStatus();
       }
     },

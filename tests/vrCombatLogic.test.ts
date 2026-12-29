@@ -2,18 +2,25 @@ import assert from 'node:assert/strict';
 import {
   VrChapter1TutorialStateMachine,
   VrCombatLogicEngine,
+  VrDiveCommsController,
   VrKacchoCombarQueue,
+  buildAriaReceptionDialogue,
   buildKacchoCombarEntry,
+  buildOfficialRankingBoard,
   buildVrDefeatHint,
   canExecuteVrCombatAction,
   computeClusterPulseTrigger,
   computeEnemyTimeScale,
   computePlayerAttackEffect,
   computePlayerSpeedMultiplier,
+  computeProvisionalOfficialRank,
   computeVrCombatScoreAndRank,
   drawEvolutionChoices,
+  evaluateDiverRankProgression,
   evaluateReversalTiming,
   isPointInsideTelegraphHazard,
+  sanitizeZeroFrontierDiverProfile,
+  selectSector01DiveCommsScript,
   shouldRunChapter1Tutorial,
   simulateTimedCombatSequence,
   type VrTimedCombatCommand,
@@ -29,11 +36,13 @@ import {
   type VrKacchoCombarTrigger,
   type VrTelegraphWaveSpec,
 } from '../src/vr/vrCombatTypes.ts';
-import type {
-  VrAccessMode,
-  VrScenePhase,
-  VrStageId,
-  VrTargetKind,
+import {
+  VR_OFFICIAL_TOP_RANKERS,
+  createDefaultZeroFrontierDiverProfile,
+  type VrAccessMode,
+  type VrScenePhase,
+  type VrStageId,
+  type VrTargetKind,
 } from '../src/vr/vrTypes.ts';
 
 let passed = 0;
@@ -1501,31 +1510,62 @@ test('12. Chapter 1 practical tutorial flow: MOVE -> TERMINAL (+30E) -> INVERSIO
 
   const invRes = tut.recordInversionReversalSuccess();
   assert.equal(invRes.completed, true);
-  assert.equal(invRes.step, 'COMPLETE');
-  assert.equal(tut.getCompletionReason(), 'completed');
-  assert.equal(tut.isShowingReadyBanner(), true);
-  assert.equal(tut.getSnapshot().showReadyBanner, true);
+  assert.equal(invRes.enteredStep4Nova, true);
+  assert.equal(invRes.inFreePractice, false);
+  assert.equal(invRes.practiceReversalCount, 1);
+  assert.equal(invRes.step, 'STEP_4_ZERO_NOVA');
+  assert.equal(tut.isActive(), true);
+  assert.equal(tut.isBlockingMainWaves(), true);
+  assert.equal(tut.isBasicTasksCompleted(), false);
+  assert.equal(tut.getSnapshot().stepNumber, 4);
+  assert.equal(tut.getSnapshot().totalSteps, 4);
 
-  // READY バナーを規定秒数カウントダウンして本番 Wave 1 へ移行
-  let finishedBanner = false;
-  for (let i = 0; i < 40; i += 1) {
-    const tick = tut.tickReadyBanner(0.05);
-    if (tick.bannerJustFinished) {
-      finishedBanner = true;
-      break;
-    }
-  }
-  assert.equal(finishedBanner, true);
+  // STEP_4_ZERO_NOVA: エネルギー100%でゼロ・ノヴァ発動 → 強制終了せず FREE_PRACTICE（自由練習モード）へ移行
+  engine.grantTutorialEnergy(100);
+  const novaCast = engine.tryCastZeroNova({ eventRunId: 300 });
+  assert.equal(novaCast.activated, true);
+  const novaRes = tut.recordZeroNovaPracticeCast();
+  assert.equal(novaRes.recorded, true);
+  assert.equal(novaRes.enteredFreePractice, true);
+  assert.equal(novaRes.practiceNovaCount, 1);
+  assert.equal(novaRes.step, 'FREE_PRACTICE');
+  assert.equal(tut.isInFreePractice(), true);
+  assert.equal(tut.isBasicTasksCompleted(), true);
+  assert.equal(tut.isActive(), true);
+  // 強制終了しないため Wave 1 へは勝手に移行せずブロック継続
+  assert.equal(tut.isBlockingMainWaves(), true);
   assert.equal(tut.isShowingReadyBanner(), false);
+  assert.equal(tut.getCompletionReason(), 'completed');
+
+  // 自由練習モード中は何度でも反転＆ゼロ・ノヴァを繰り返し練習できる
+  const extraRev = tut.recordInversionReversalSuccess();
+  assert.equal(extraRev.inFreePractice, true);
+  assert.equal(extraRev.practiceReversalCount, 2);
+  assert.equal(extraRev.step, 'FREE_PRACTICE');
+  const extraNova = tut.recordZeroNovaPracticeCast();
+  assert.equal(extraNova.recorded, true);
+  assert.equal(extraNova.enteredFreePractice, false);
+  assert.equal(extraNova.practiceNovaCount, 2);
+  assert.equal(extraNova.step, 'FREE_PRACTICE');
+  assert.equal(tut.isBlockingMainWaves(), true);
+
+  // プレイヤーが「模擬戦へ進む（START）」を押したときのみ本番 Wave 1 へ移行
+  const mainStart = tut.startMainBattle();
+  assert.equal(mainStart.started, true);
+  assert.equal(mainStart.step, 'COMPLETE');
+  assert.equal(tut.getCompletionReason(), 'completed');
+  assert.equal(tut.isActive(), false);
   assert.equal(tut.isBlockingMainWaves(), false);
 
   // 本番 Wave 1 開始遷移: タイマー 0 リセット・シールド全回復・標準 0.36秒窓へ復帰・エネルギー引き継ぎ
+  engine.grantTutorialEnergy(65);
   engine.beginMainWavesAfterTutorial();
   const postState = engine.getState();
   assert.equal(postState.missionTimeSec, 0);
   assert.equal(postState.shield, postState.maxShield);
   assert.equal(postState.damageTaken, 0);
   assert.equal(postState.energy, 65);
+  assert.equal(postState.perfectReversalCount, 0);
   assert.equal(
     engine.getReversalWindowSec(),
     VR_COMBAT_CONSTANTS.REVERSAL_WINDOW_STANDARD_SEC,
@@ -1533,52 +1573,82 @@ test('12. Chapter 1 practical tutorial flow: MOVE -> TERMINAL (+30E) -> INVERSIO
 });
 
 // =============================================================================
-// 13. ワンタップスキップでどのステップからでも即 COMPLETE（READY演出省略・本番直行）
+// 13. ワンタップスキップ＆「模擬戦へ進む」でどのステップからでも即 COMPLETE（本番直行）
 // =============================================================================
-test('13. One-tap skip transitions immediately to COMPLETE from any tutorial step', () => {
-  const stepsToTest: readonly ('STEP_1_MOVE' | 'STEP_2_TERMINAL' | 'STEP_3_INVERSION')[] = [
+test('13. One-tap skip and explicit startMainBattle transition cleanly to COMPLETE from any tutorial step', () => {
+  const stepsToTest: readonly (
+    | 'STEP_1_MOVE'
+    | 'STEP_2_TERMINAL'
+    | 'STEP_3_INVERSION'
+    | 'STEP_4_ZERO_NOVA'
+    | 'FREE_PRACTICE'
+  )[] = [
     'STEP_1_MOVE',
     'STEP_2_TERMINAL',
     'STEP_3_INVERSION',
+    'STEP_4_ZERO_NOVA',
+    'FREE_PRACTICE',
   ];
 
-  for (const targetStep of stepsToTest) {
-    const tut = new VrChapter1TutorialStateMachine();
+  const advanceToStep = (
+    tut: VrChapter1TutorialStateMachine,
+    targetStep: (typeof stepsToTest)[number],
+  ): void => {
     tut.start(true);
-    if (targetStep === 'STEP_2_TERMINAL' || targetStep === 'STEP_3_INVERSION') {
-      tut.evaluatePlayerMove(
-        VR_TUTORIAL_CONSTANTS.MOVE_TARGET_X,
-        VR_TUTORIAL_CONSTANTS.MOVE_TARGET_Z,
-      );
+    if (targetStep === 'STEP_1_MOVE') return;
+    tut.evaluatePlayerMove(
+      VR_TUTORIAL_CONSTANTS.MOVE_TARGET_X,
+      VR_TUTORIAL_CONSTANTS.MOVE_TARGET_Z,
+    );
+    if (targetStep === 'STEP_2_TERMINAL') return;
+    for (let i = 0; i < VR_TUTORIAL_CONSTANTS.TERMINAL_REQUIRED_HITS; i += 1) {
+      tut.recordTerminalPulseHit();
     }
-    if (targetStep === 'STEP_3_INVERSION') {
-      for (let i = 0; i < VR_TUTORIAL_CONSTANTS.TERMINAL_REQUIRED_HITS; i += 1) {
-        tut.recordTerminalPulseHit();
-      }
-    }
-    assert.equal(tut.getStep(), targetStep);
+    if (targetStep === 'STEP_3_INVERSION') return;
+    tut.recordInversionReversalSuccess();
+    if (targetStep === 'STEP_4_ZERO_NOVA') return;
+    tut.recordZeroNovaPracticeCast();
+  };
 
-    const skipped = tut.skip();
+  for (const targetStep of stepsToTest) {
+    const tutSkip = new VrChapter1TutorialStateMachine();
+    advanceToStep(tutSkip, targetStep);
+    assert.equal(tutSkip.getStep(), targetStep);
+
+    const skipped = tutSkip.skip();
     assert.equal(skipped.skipped, true);
     assert.equal(skipped.step, 'COMPLETE');
-    assert.equal(tut.getCompletionReason(), 'skipped');
-    assert.equal(tut.isActive(), false);
-    assert.equal(tut.isShowingReadyBanner(), false);
-    assert.equal(tut.isBlockingMainWaves(), false);
-
+    assert.equal(tutSkip.getCompletionReason(), 'skipped');
+    assert.equal(tutSkip.isActive(), false);
+    assert.equal(tutSkip.isShowingReadyBanner(), false);
+    assert.equal(tutSkip.isBlockingMainWaves(), false);
     // すでに完了済みの再スキップは安全に no-op
-    assert.equal(tut.skip().skipped, false);
+    assert.equal(tutSkip.skip().skipped, false);
+
+    // startMainBattle() による明示的移行（FREE_PRACTICE からは completed 維持、途中からは skipped）
+    const tutStart = new VrChapter1TutorialStateMachine();
+    advanceToStep(tutStart, targetStep);
+    const started = tutStart.startMainBattle();
+    assert.equal(started.started, true);
+    assert.equal(started.step, 'COMPLETE');
+    assert.equal(
+      tutStart.getCompletionReason(),
+      targetStep === 'FREE_PRACTICE' ? 'completed' : 'skipped',
+    );
+    assert.equal(tutStart.isBlockingMainWaves(), false);
+    assert.equal(tutStart.startMainBattle().started, false);
   }
 
-  // 非アクティブ時のスキップも安全に no-op
+  // 非アクティブ時のスキップ＆開始も安全に no-op
   const inactiveTut = new VrChapter1TutorialStateMachine();
   assert.equal(inactiveTut.skip().skipped, false);
+  assert.equal(inactiveTut.startMainBattle().started, false);
 });
 
 // =============================================================================
-// 14. STEP_3_INVERSION 詰み防止フォールバック（2回失敗で親切補助・3回目で自動突破＋シールド下限保護）
+// 14. STEP_3_INVERSION 詰み防止フォールバック（2回失敗で親切補助・3回目で自由練習へ安全解放＋シールド下限保護）
 // =============================================================================
-test('14. Tutorial Step 3 anti-stuck safety fallback and shield floor protection', () => {
+test('14. Tutorial Step 3 anti-stuck safety fallback transitions to FREE_PRACTICE without forcing Wave 1, plus shield floor protection', () => {
   const tut = new VrChapter1TutorialStateMachine();
   tut.start(true);
   tut.evaluatePlayerMove(
@@ -1595,22 +1665,33 @@ test('14. Tutorial Step 3 anti-stuck safety fallback and shield floor protection
   assert.equal(miss1.attemptCount, 1);
   assert.equal(miss1.showAssistOffer, false);
   assert.equal(miss1.autoCompleted, false);
+  assert.equal(miss1.enteredFreePractice, false);
   assert.equal(tut.getSnapshot().showAssistOffer, false);
 
-  // 2回目の失敗: 親切補助オファー表示（「このまま本番へ」選択可能）
+  // 2回目の失敗: 親切補助オファー表示（「模擬戦へ進む」選択可能）
   const miss2 = tut.recordInversionWaveResolvedWithoutReversal();
   assert.equal(miss2.attemptCount, 2);
   assert.equal(miss2.showAssistOffer, true);
   assert.equal(miss2.autoCompleted, false);
+  assert.equal(miss2.enteredFreePractice, false);
   assert.equal(tut.getSnapshot().showAssistOffer, true);
 
-  // 3回目の失敗: 詰み防止で自動突破（assist_fallback）
+  // 3回目の失敗: 強制終了せず、自由練習モード（FREE_PRACTICE）へ安全解放（assist_fallback）
   const miss3 = tut.recordInversionWaveResolvedWithoutReversal();
   assert.equal(miss3.attemptCount, 3);
   assert.equal(miss3.autoCompleted, true);
-  assert.equal(miss3.step, 'COMPLETE');
+  assert.equal(miss3.enteredFreePractice, true);
+  assert.equal(miss3.step, 'FREE_PRACTICE');
   assert.equal(tut.getCompletionReason(), 'assist_fallback');
-  assert.equal(tut.isShowingReadyBanner(), true);
+  assert.equal(tut.isInFreePractice(), true);
+  assert.equal(tut.isBlockingMainWaves(), true);
+
+  // 自由練習モードから「模擬戦へ進む」で明示的に本番へ移行可能
+  const goMain = tut.startMainBattle();
+  assert.equal(goMain.started, true);
+  assert.equal(goMain.step, 'COMPLETE');
+  assert.equal(tut.getCompletionReason(), 'assist_fallback');
+  assert.equal(tut.isBlockingMainWaves(), false);
 
   // チュートリアル中シールド下限保護（被弾で敗北しないこと）
   const engine = new VrCombatLogicEngine();
@@ -2021,6 +2102,367 @@ test('18. Six-ability evolution catalog, duplicate-free 3-choice draw, and all e
   // 効果計算 4: コア・サイフォン（撃破後 3 秒間プレイヤー速度 1.25 倍）
   assert.equal(computePlayerSpeedMultiplier(0), 1.0);
   assert.equal(computePlayerSpeedMultiplier(3.0), 1.25);
+});
+
+// =============================================================================
+// 19. UPGRADE-ZF1: リザルトスコア＆ S / A / B / C 総合評価算出（PERFECT加点・残シールド・敗北D）
+// =============================================================================
+test('19. Result score and S/A/B/C rank calculation with PERFECT reversal bonus and remaining shield', () => {
+  // S ランク（高速クリア・ノーダメージ・PERFECT 反転あり）
+  const sRes = computeVrCombatScoreAndRank({
+    stageId: 'chapter1_lab',
+    outcome: 'victory',
+    missionTimeMs: 42_000,
+    defeatedCount: 9,
+    reversalCount: 4,
+    perfectReversalCount: 3,
+    maxComboMultiplier: 1.4,
+    zeroNovaUsedCount: 2,
+    damageTaken: 0,
+    remainingShield: 100,
+    maxShield: 100,
+  });
+  assert.equal(sRes.rank, 'S');
+  assert.ok(sRes.totalScore >= 4600);
+
+  // PERFECT 反転が多いほど同一反転回数でも明確にスコアが上乗せされる
+  const goodOnly = computeVrCombatScoreAndRank({
+    stageId: 'chapter1_lab',
+    outcome: 'victory',
+    missionTimeMs: 70_000,
+    defeatedCount: 7,
+    reversalCount: 3,
+    perfectReversalCount: 0,
+    maxComboMultiplier: 1.2,
+    zeroNovaUsedCount: 1,
+    damageTaken: 20,
+    remainingShield: 80,
+    maxShield: 100,
+  });
+  const withPerfect = computeVrCombatScoreAndRank({
+    stageId: 'chapter1_lab',
+    outcome: 'victory',
+    missionTimeMs: 70_000,
+    defeatedCount: 7,
+    reversalCount: 3,
+    perfectReversalCount: 3,
+    maxComboMultiplier: 1.2,
+    zeroNovaUsedCount: 1,
+    damageTaken: 20,
+    remainingShield: 80,
+    maxShield: 100,
+  });
+  assert.ok(
+    withPerfect.totalScore > goodOnly.totalScore,
+    `Expected PERFECT bonus (${withPerfect.totalScore} > ${goodOnly.totalScore})`,
+  );
+
+  // A ランク
+  const aRes = computeVrCombatScoreAndRank({
+    stageId: 'chapter1_lab',
+    outcome: 'victory',
+    missionTimeMs: 85_000,
+    defeatedCount: 6,
+    reversalCount: 2,
+    perfectReversalCount: 1,
+    maxComboMultiplier: 1.1,
+    zeroNovaUsedCount: 1,
+    damageTaken: 35,
+    remainingShield: 65,
+    maxShield: 100,
+  });
+  assert.equal(aRes.rank, 'A');
+
+  // B ランク（2800 <= score < 3800）
+  const bRes = computeVrCombatScoreAndRank({
+    stageId: 'chapter1_lab',
+    outcome: 'victory',
+    missionTimeMs: 110_000,
+    defeatedCount: 5,
+    reversalCount: 1,
+    perfectReversalCount: 0,
+    maxComboMultiplier: 1.0,
+    zeroNovaUsedCount: 0,
+    damageTaken: 55,
+    remainingShield: 45,
+    maxShield: 100,
+  });
+  assert.equal(bRes.rank, 'B');
+
+  // C ランク（どれだけ低スコア・長時間でも勝利時は必ず C 以上、D にならない）
+  const cRes = computeVrCombatScoreAndRank({
+    stageId: 'chapter1_lab',
+    outcome: 'victory',
+    missionTimeMs: 600_000,
+    defeatedCount: 1,
+    reversalCount: 0,
+    perfectReversalCount: 0,
+    maxComboMultiplier: 1.0,
+    zeroNovaUsedCount: 0,
+    damageTaken: 95,
+    remainingShield: 5,
+    maxShield: 100,
+  });
+  assert.equal(cRes.rank, 'C');
+
+  // 敗北・中断は必ず D ランク
+  const defeatRes = computeVrCombatScoreAndRank({
+    stageId: 'chapter1_lab',
+    outcome: 'defeat',
+    missionTimeMs: 45_000,
+    defeatedCount: 5,
+    reversalCount: 3,
+    perfectReversalCount: 2,
+    maxComboMultiplier: 1.3,
+    zeroNovaUsedCount: 1,
+    damageTaken: 100,
+    remainingShield: 0,
+    maxShield: 100,
+  });
+  assert.equal(defeatRes.rank, 'D');
+
+  const abortRes = computeVrCombatScoreAndRank({
+    stageId: 'chapter1_lab',
+    outcome: 'aborted',
+    missionTimeMs: 20_000,
+    defeatedCount: 2,
+    reversalCount: 1,
+    perfectReversalCount: 1,
+    maxComboMultiplier: 1.0,
+    zeroNovaUsedCount: 0,
+    damageTaken: 0,
+    remainingShield: 100,
+    maxShield: 100,
+  });
+  assert.equal(abortRes.rank, 'D');
+});
+
+// =============================================================================
+// 20. UPGRADE-ZF1: UNRANKED → RANK E 昇格・仮順位算出・旧セーブ後方互換復元
+// =============================================================================
+test('20. Diver rank promotion UNRANKED -> RANK E, provisional ranking progression, and legacy save fallback', () => {
+  // 旧セーブ / undefined / 破損オブジェクトからの安全フォールバック
+  const fromUndefined = sanitizeZeroFrontierDiverProfile(undefined);
+  assert.deepEqual(fromUndefined, createDefaultZeroFrontierDiverProfile());
+  assert.equal(fromUndefined.diverRank, 'UNRANKED');
+  assert.equal(fromUndefined.bestScore, 0);
+  assert.equal(fromUndefined.clearCount, 0);
+  assert.equal(fromUndefined.totalReversals, 0);
+  assert.equal(fromUndefined.hasSeenSector01Intro, false);
+
+  const fromLegacy = sanitizeZeroFrontierDiverProfile({
+    accessMode: 'action',
+    chapter1Cleared: false,
+    diverRank: 'INVALID_RANK',
+    bestScore: -50,
+    clearCount: Number.NaN,
+    totalReversals: 'bad',
+    hasSeenSector01Intro: 'yes',
+  });
+  assert.equal(fromLegacy.diverRank, 'UNRANKED');
+  assert.equal(fromLegacy.bestScore, 0);
+  assert.equal(fromLegacy.clearCount, 0);
+  assert.equal(fromLegacy.totalReversals, 0);
+  assert.equal(fromLegacy.hasSeenSector01Intro, false);
+
+  // 未クリア時は仮順位 null（圏外）
+  assert.equal(computeProvisionalOfficialRank('UNRANKED', 5000, 1), null);
+  assert.equal(computeProvisionalOfficialRank('RANK_E', 0, 1), null);
+  assert.equal(computeProvisionalOfficialRank('RANK_E', 5000, 0), null);
+
+  // 練習室クリアやセクター01敗北では昇格しない（累計反転のみ安全加算）
+  const practiceClear = evaluateDiverRankProgression(fromUndefined, {
+    stageId: 'practice_abstract',
+    outcome: 'victory',
+    totalScore: 4200,
+    reversalCount: 2,
+  });
+  assert.equal(practiceClear.nextProfile.diverRank, 'UNRANKED');
+  assert.equal(practiceClear.progression.promotedToRankE, false);
+  assert.equal(practiceClear.nextProfile.totalReversals, 2);
+
+  const sector01Defeat = evaluateDiverRankProgression(practiceClear.nextProfile, {
+    stageId: 'chapter1_lab',
+    outcome: 'defeat',
+    totalScore: 1200,
+    reversalCount: 1,
+  });
+  assert.equal(sector01Defeat.nextProfile.diverRank, 'UNRANKED');
+  assert.equal(sector01Defeat.progression.promotedToRankE, false);
+  assert.equal(sector01Defeat.nextProfile.totalReversals, 3);
+
+  // セクター01初回クリア → UNRANKED → RANK_E 昇格＆Top 100仮順位登録！
+  const firstClear = evaluateDiverRankProgression(sector01Defeat.nextProfile, {
+    stageId: 'chapter1_lab',
+    outcome: 'victory',
+    totalScore: 2800,
+    reversalCount: 3,
+  });
+  assert.equal(firstClear.progression.previousRank, 'UNRANKED');
+  assert.equal(firstClear.progression.newRank, 'RANK_E');
+  assert.equal(firstClear.progression.promotedToRankE, true);
+  assert.equal(firstClear.progression.isNewBestScore, true);
+  assert.equal(firstClear.progression.previousProvisionalRank, null);
+  assert.ok(
+    firstClear.progression.newProvisionalRank !== null &&
+      firstClear.progression.newProvisionalRank >= 4 &&
+      firstClear.progression.newProvisionalRank <= 99,
+  );
+  assert.equal(firstClear.nextProfile.diverRank, 'RANK_E');
+  assert.equal(firstClear.nextProfile.bestScore, 2800);
+  assert.equal(firstClear.nextProfile.clearCount, 1);
+  assert.equal(firstClear.nextProfile.totalReversals, 6);
+
+  // 2回目クリアでハイスコア更新 → 昇格フラグは false・仮順位は単調上昇
+  const secondClear = evaluateDiverRankProgression(firstClear.nextProfile, {
+    stageId: 'chapter1_lab',
+    outcome: 'victory',
+    totalScore: 6200,
+    reversalCount: 5,
+  });
+  assert.equal(secondClear.progression.promotedToRankE, false);
+  assert.equal(secondClear.progression.isNewBestScore, true);
+  assert.ok(
+    secondClear.progression.newProvisionalRank !== null &&
+      firstClear.progression.newProvisionalRank !== null &&
+      secondClear.progression.newProvisionalRank <
+        firstClear.progression.newProvisionalRank,
+  );
+  assert.ok(secondClear.progression.rankImprovedBy > 0);
+  assert.equal(secondClear.nextProfile.bestScore, 6200);
+  assert.equal(secondClear.nextProfile.clearCount, 2);
+  assert.equal(secondClear.nextProfile.totalReversals, 11);
+
+  // 高スコア単調性検証（スコア増加で順位番号が絶対に悪化しない）
+  const scores = [500, 1500, 3000, 6000, 12000, 40000, 81400, 89200, 98500];
+  let prevRank = 100;
+  for (const s of scores) {
+    const r = computeProvisionalOfficialRank('RANK_E', s, 1);
+    assert.ok(r !== null && r <= prevRank, `Rank regressed at score=${s}: ${r} > ${prevRank}`);
+    prevRank = r;
+  }
+  assert.equal(prevRank, 1);
+});
+
+// =============================================================================
+// 21. UPGRADE-ZF1: 受付アンドロイド『アリア』ランク別セリフ ＆ 公式ランキングボード統合
+// =============================================================================
+test('21. Reception android Aria rank-based dialogue and Official Ranking Board rows', () => {
+  const unrankedDlg = buildAriaReceptionDialogue('UNRANKED');
+  assert.equal(unrankedDlg.diverRank, 'UNRANKED');
+  assert.ok(unrankedDlg.ariaLineJa.includes('ZERO FRONTIER 竹芝アリーナ'));
+  assert.ok(unrankedDlg.ariaLineJa.includes('セクター01認定試験'));
+  assert.ok(unrankedDlg.kacchoLineJa.includes('公式アリーナ'));
+
+  const rankEDlg = buildAriaReceptionDialogue('RANK_E');
+  assert.equal(rankEDlg.diverRank, 'RANK_E');
+  assert.ok(rankEDlg.ariaLineJa.includes('おかえりなさい、公式ダイバー'));
+  assert.ok(rankEDlg.kacchoLineJa.includes('S ランク'));
+
+  // 公式トップランカー3名の仕様整合
+  assert.equal(VR_OFFICIAL_TOP_RANKERS.length, 3);
+  assert.equal(VR_OFFICIAL_TOP_RANKERS[0].nameJa, 'レン・カグラ');
+  assert.equal(VR_OFFICIAL_TOP_RANKERS[0].callsign, 'ZERO-ONE');
+  assert.equal(VR_OFFICIAL_TOP_RANKERS[0].score, 98500);
+  assert.equal(VR_OFFICIAL_TOP_RANKERS[1].nameJa, 'ミナト・アカリ');
+  assert.equal(VR_OFFICIAL_TOP_RANKERS[1].callsign, 'BLAZE');
+  assert.equal(VR_OFFICIAL_TOP_RANKERS[1].score, 89200);
+  assert.equal(VR_OFFICIAL_TOP_RANKERS[2].nameJa, 'ゴウ・タチバナ');
+  assert.equal(VR_OFFICIAL_TOP_RANKERS[2].callsign, 'TITAN');
+  assert.equal(VR_OFFICIAL_TOP_RANKERS[2].score, 81400);
+
+  // 未クリア時ボード：Top 3 + プレイヤー UNRANKED（圏外）
+  const unrankedBoard = buildOfficialRankingBoard(
+    createDefaultZeroFrontierDiverProfile(),
+  );
+  assert.equal(unrankedBoard.length, 4);
+  assert.equal(unrankedBoard[0].rankLabelJa, '#1');
+  assert.equal(unrankedBoard[3].isPlayer, true);
+  assert.equal(unrankedBoard[3].rank, null);
+  assert.equal(unrankedBoard[3].rankLabelJa, 'UNRANKED（圏外）');
+  assert.equal(unrankedBoard[3].inTop100, false);
+
+  // クリア後ボード：Top 3 + プレイヤー Top 100 仮順位ハイライト
+  const rankedBoard = buildOfficialRankingBoard({
+    diverRank: 'RANK_E',
+    bestScore: 5400,
+    clearCount: 1,
+    totalReversals: 4,
+    hasSeenSector01Intro: true,
+  });
+  assert.equal(rankedBoard.length, 4);
+  const playerRow = rankedBoard.find((r) => r.isPlayer);
+  assert.ok(playerRow !== undefined);
+  assert.ok(playerRow.rank !== null && playerRow.rank >= 4 && playerRow.rank <= 99);
+  assert.equal(playerRow.rankLabelJa, `#${playerRow.rank}`);
+  assert.equal(playerRow.score, 5400);
+  assert.equal(playerRow.inTop100, true);
+});
+
+// =============================================================================
+// 22. UPGRADE-ZF1: ダイブ直後通信（初回8秒3ステップ / 2回目以降2.5秒ショート / 自動送り＆スキップ）
+// =============================================================================
+test('22. Post-dive operator Aria & Kaccho comms script selection (first 8.0s vs repeat 2.5s), auto-advance, and instant skip', () => {
+  // 初回ダイブスクリプト（8.0秒・3ライン：アリア→アリア→カッチョ）
+  const firstScript = selectSector01DiveCommsScript(false);
+  assert.equal(firstScript.isFirstDiveScript, true);
+  assert.equal(firstScript.lines.length, 3);
+  assert.equal(firstScript.totalDurationSec, 8.0);
+  assert.equal(firstScript.lines[0].speaker, 'aria');
+  assert.equal(firstScript.lines[1].speaker, 'aria');
+  assert.equal(firstScript.lines[2].speaker, 'kaccho');
+  assert.ok(firstScript.lines[0].textJa.includes('フロンティア'));
+  assert.ok(firstScript.lines[2].textJa.includes('ゼロ・ノヴァ'));
+
+  // 2回目以降スクリプト（2.5秒ショート・2ライン：アリア→カッチョ）
+  const repeatScript = selectSector01DiveCommsScript(true);
+  assert.equal(repeatScript.isFirstDiveScript, false);
+  assert.equal(repeatScript.lines.length, 2);
+  assert.equal(repeatScript.totalDurationSec, 2.5);
+  assert.equal(repeatScript.lines[0].speaker, 'aria');
+  assert.equal(repeatScript.lines[1].speaker, 'kaccho');
+
+  // コントローラ自動送り検証（初回8.0秒）
+  const ctrl = new VrDiveCommsController();
+  assert.equal(ctrl.isActive(), false);
+  const s0 = ctrl.start(false);
+  assert.ok(s0 !== null);
+  assert.equal(s0.lineIndex, 0);
+  assert.equal(s0.totalLines, 3);
+  assert.equal(s0.speaker, 'aria');
+
+  // 3.05秒進めて 2ライン目（アリア）へ遷移
+  for (let i = 0; i < 61; i += 1) {
+    ctrl.step(0.05);
+  }
+  assert.equal(ctrl.isActive(), true);
+  assert.equal(ctrl.getSnapshot()?.lineIndex, 1);
+  assert.equal(ctrl.getSnapshot()?.speaker, 'aria');
+
+  // さらに 2.55秒進めて 3ライン目（カッチョ）へ遷移
+  for (let i = 0; i < 51; i += 1) {
+    ctrl.step(0.05);
+  }
+  assert.equal(ctrl.isActive(), true);
+  assert.equal(ctrl.getSnapshot()?.lineIndex, 2);
+  assert.equal(ctrl.getSnapshot()?.speaker, 'kaccho');
+
+  // さらに 2.55秒進めて自動終了
+  for (let i = 0; i < 51; i += 1) {
+    ctrl.step(0.05);
+  }
+  assert.equal(ctrl.isActive(), false);
+  assert.equal(ctrl.getSnapshot(), null);
+
+  // 2回目ショート版＋即スキップ検証
+  const r0 = ctrl.start(true);
+  assert.ok(r0 !== null);
+  assert.equal(r0.isFirstDiveScript, false);
+  assert.equal(r0.totalLines, 2);
+  assert.equal(ctrl.skip(), true);
+  assert.equal(ctrl.isActive(), false);
+  assert.equal(ctrl.getSnapshot(), null);
+  assert.equal(ctrl.skip(), false);
 });
 
 console.log(`\nALL ${passed} VR COMBAT LOGIC TESTS PASSED`);

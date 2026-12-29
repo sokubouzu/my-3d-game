@@ -6,12 +6,18 @@
  */
 
 import {
+  VR_OFFICIAL_TOP_RANKERS,
   VR_STAGE_CATALOG,
+  createDefaultZeroFrontierDiverProfile,
   type VrAccessMode,
   type VrActionCheckResult,
+  type VrDiverProgressionSummary,
+  type VrDiverRank,
+  type VrRankingBoardRow,
   type VrScenePhase,
   type VrStageId,
   type VrTargetKind,
+  type ZeroFrontierDiverProfile,
 } from './vrTypes.ts';
 import {
   VR_COMBAT_CONSTANTS,
@@ -27,6 +33,8 @@ import {
   type VrCombatResultSummary,
   type VrCombatStageRuleConfig,
   type VrDefeatReasonKind,
+  type VrDiveCommsHudSnapshot,
+  type VrDiveCommsLine,
   type VrDodgeAttemptResult,
   type VrEnemyKind,
   type VrEvolutionDef,
@@ -310,7 +318,8 @@ export function isPointInsideTelegraphHazard(
 }
 
 /**
- * 戦闘結果から決定論的にスコアとランク（`S`〜`D`）を算出する。
+ * 戦闘結果から決定論的にスコアと総合評価ランク（クリア時 `S`〜`C`、敗北/中断時 `D`）を算出する。
+ * - 撃破数・反転成功回数（PERFECT 加点あり）・クリアタイム・被弾量／残りシールド・ZERO NOVA 使用数から評価する。
  */
 export function computeVrCombatScoreAndRank(
   input: VrScoreCalcInput,
@@ -318,6 +327,11 @@ export function computeVrCombatScoreAndRank(
   const safeTimeMs = sanitizeNonNegativeNumber(input.missionTimeMs, 0);
   const defeated = Math.floor(sanitizeNonNegativeNumber(input.defeatedCount, 0));
   const reversals = Math.floor(sanitizeNonNegativeNumber(input.reversalCount, 0));
+  const rawPerfect =
+    input.perfectReversalCount !== undefined
+      ? Math.floor(sanitizeNonNegativeNumber(input.perfectReversalCount, 0))
+      : 0;
+  const perfectReversals = Math.min(reversals, rawPerfect);
   const novas = Math.floor(sanitizeNonNegativeNumber(input.zeroNovaUsedCount, 0));
   const damageTaken = sanitizeNonNegativeNumber(input.damageTaken, 0);
   const rawCombo = sanitizeNonNegativeNumber(
@@ -331,10 +345,14 @@ export function computeVrCombatScoreAndRank(
 
   const defeatScore = defeated * 250;
   const reversalScore = Math.round(reversals * 300 * maxCombo);
+  const perfectBonus = perfectReversals * 220;
   const novaBonus = novas * 180;
 
   if (input.outcome !== 'victory') {
-    const partialScore = Math.max(0, Math.round(defeatScore + reversalScore + novaBonus));
+    const partialScore = Math.max(
+      0,
+      Math.round(defeatScore + reversalScore + perfectBonus + novaBonus),
+    );
     return {
       totalScore: partialScore,
       rank: 'D',
@@ -360,6 +378,19 @@ export function computeVrCombatScoreAndRank(
   } else if (damageTaken <= 55) {
     durabilityBonus = 250;
   }
+  // 残りシールド比が明示された場合、高シールド維持への小さな補正を加える（無傷時は 900 のまま）
+  if (
+    damageTaken > FLOAT_EPS &&
+    input.remainingShield !== undefined &&
+    input.maxShield !== undefined &&
+    input.maxShield > 0
+  ) {
+    const shieldRatio = Math.max(
+      0,
+      Math.min(1, sanitizeNonNegativeNumber(input.remainingShield, 0) / input.maxShield),
+    );
+    durabilityBonus = Math.max(durabilityBonus, Math.round(shieldRatio * 450));
+  }
 
   const totalScore = Math.max(
     100,
@@ -368,23 +399,23 @@ export function computeVrCombatScoreAndRank(
         timeBonus +
         defeatScore +
         reversalScore +
+        perfectBonus +
         novaBonus +
         durabilityBonus,
     ),
   );
 
+  // クリア時は S / A / B / C の 4 段階評価
   let rank: VrCombatRank;
   if (isLab) {
     if (totalScore >= 4800) {
       rank = 'S';
     } else if (totalScore >= 3800) {
       rank = 'A';
-    } else if (totalScore >= 2900) {
+    } else if (totalScore >= 2800) {
       rank = 'B';
-    } else if (totalScore >= 1800) {
-      rank = 'C';
     } else {
-      rank = 'D';
+      rank = 'C';
     }
   } else {
     if (totalScore >= 3400) {
@@ -393,10 +424,8 @@ export function computeVrCombatScoreAndRank(
       rank = 'A';
     } else if (totalScore >= 1900) {
       rank = 'B';
-    } else if (totalScore >= 1200) {
-      rank = 'C';
     } else {
-      rank = 'D';
+      rank = 'C';
     }
   }
 
@@ -469,6 +498,7 @@ export class VrCombatLogicEngine {
 
   private defeatedCount = 0;
   private reversalCount = 0;
+  private perfectReversalCount = 0;
   private zeroNovaUsedCount = 0;
   private terminalUsedCount = 0;
   private damageTaken = 0;
@@ -581,6 +611,7 @@ export class VrCombatLogicEngine {
 
     this.defeatedCount = 0;
     this.reversalCount = 0;
+    this.perfectReversalCount = 0;
     this.zeroNovaUsedCount = 0;
     this.terminalUsedCount = 0;
     this.damageTaken = 0;
@@ -625,6 +656,7 @@ export class VrCombatLogicEngine {
 
     this.defeatedCount = 0;
     this.reversalCount = 0;
+    this.perfectReversalCount = 0;
     this.zeroNovaUsedCount = 0;
     this.terminalUsedCount = 0;
     this.damageTaken = 0;
@@ -773,6 +805,10 @@ export class VrCombatLogicEngine {
     this.missionTimeSec = 0;
     this.shield = this.config.maxShield;
     this.damageTaken = 0;
+    this.defeatedCount = 0;
+    this.reversalCount = 0;
+    this.perfectReversalCount = 0;
+    this.zeroNovaUsedCount = 0;
     this.lastHitReason = 'unknown';
     this.comboMultiplier = VR_COMBAT_CONSTANTS.REVERSAL_COMBO_MIN;
     this.maxComboMultiplier = VR_COMBAT_CONSTANTS.REVERSAL_COMBO_MIN;
@@ -888,6 +924,7 @@ export class VrCombatLogicEngine {
       ),
       defeatedCount: this.defeatedCount,
       reversalCount: this.reversalCount,
+      perfectReversalCount: this.perfectReversalCount,
       zeroNovaUsedCount: this.zeroNovaUsedCount,
       terminalUsedCount: this.terminalUsedCount,
       damageTaken: this.damageTaken,
@@ -1026,6 +1063,7 @@ export class VrCombatLogicEngine {
     let rawEnergyGain = 0;
     let heaviestStrength: VrTelegraphStrength | null = null;
     let bestGrade: VrReversalGrade = 'miss';
+    let perfectHitCount = 0;
 
     for (let i = 0; i < this.waves.length; i += 1) {
       const wave = this.waves[i];
@@ -1069,6 +1107,9 @@ export class VrCombatLogicEngine {
       }
 
       rawEnergyGain += evalRes.energyGain;
+      if (evalRes.grade === 'perfect') {
+        perfectHitCount += 1;
+      }
       if (
         evalRes.grade === 'perfect' ||
         (evalRes.grade === 'good' && bestGrade === 'miss')
@@ -1117,6 +1158,7 @@ export class VrCombatLogicEngine {
         this.maxComboMultiplier = this.comboMultiplier;
       }
       this.reversalCount += reversedAttackIds.length;
+      this.perfectReversalCount += perfectHitCount;
 
       const prevEnergy = this.energy;
       this.energy = Math.min(this.config.maxEnergy, prevEnergy + rawEnergyGain);
@@ -1626,6 +1668,9 @@ export class VrCombatLogicEngine {
 
     const grade: Exclude<VrReversalGrade, 'miss'> =
       params.grade ?? (params.heavy ? 'perfect' : 'good');
+    if (grade === 'perfect') {
+      this.perfectReversalCount += 1;
+    }
     const rawGain =
       grade === 'perfect'
         ? VR_COMBAT_CONSTANTS.REVERSAL_ENERGY_PERFECT
@@ -1729,15 +1774,19 @@ export class VrCombatLogicEngine {
       return null;
     }
     const missionTimeMs = Math.max(0, Math.round(this.missionTimeSec * 1000));
+    const remainingShield = Math.max(0, Math.round(this.shield));
     const { totalScore, rank } = computeVrCombatScoreAndRank({
       stageId: this.stageId,
       outcome,
       missionTimeMs,
       defeatedCount: this.defeatedCount,
       reversalCount: this.reversalCount,
+      perfectReversalCount: this.perfectReversalCount,
       maxComboMultiplier: this.maxComboMultiplier,
       zeroNovaUsedCount: this.zeroNovaUsedCount,
       damageTaken: this.damageTaken,
+      remainingShield,
+      maxShield: this.config.maxShield,
     });
 
     const isNewBest = outcome === 'victory' && totalScore > this.bestScoreSoFar;
@@ -1763,10 +1812,13 @@ export class VrCombatLogicEngine {
       rank,
       defeatedCount: this.defeatedCount,
       reversalCount: this.reversalCount,
+      perfectReversalCount: this.perfectReversalCount,
       maxComboMultiplier: this.maxComboMultiplier,
       zeroNovaUsedCount: this.zeroNovaUsedCount,
       terminalUsedCount: this.terminalUsedCount,
       damageTaken: this.damageTaken,
+      remainingShield,
+      acquiredEvolutions: [],
       isNewBest,
       mockRewardLabel,
       defeatHintTitleJa: defeatHint ? defeatHint.titleJa : null,
@@ -1976,6 +2028,16 @@ export interface VrTutorialTerminalHitResult {
 
 export interface VrTutorialInversionResult {
   readonly completed: boolean;
+  readonly enteredStep4Nova: boolean;
+  readonly inFreePractice: boolean;
+  readonly practiceReversalCount: number;
+  readonly step: VrTutorialStepId;
+}
+
+export interface VrTutorialZeroNovaResult {
+  readonly recorded: boolean;
+  readonly enteredFreePractice: boolean;
+  readonly practiceNovaCount: number;
   readonly step: VrTutorialStepId;
 }
 
@@ -1983,25 +2045,35 @@ export interface VrTutorialInversionMissResult {
   readonly attemptCount: number;
   readonly showAssistOffer: boolean;
   readonly autoCompleted: boolean;
+  readonly enteredFreePractice: boolean;
   readonly step: VrTutorialStepId;
 }
 
 /**
- * 仕様書（03/04 DESIGN）準拠「0〜1分 実践チュートリアル」純粋ステートマシン。
- * - STEP_1_MOVE（発光床へ移動）→ STEP_2_TERMINAL（停止端末パルス起動・エネルギー+30）
- *   → STEP_3_INVERSION（予告波0.30秒で反転初体験・2回失敗で親切補助／3回目自動突破）→ COMPLETE（READY演出→Wave1）
- * - ワンタップ skip() でいつでも即座に COMPLETE（本番 Wave 1 直行）へ遷移可能。
+ * UPGRADE-ZF1-STORY-FLOW-AND-RANKING: 強制終了廃止・自由練習モード対応 実践チュートリアル純粋ステートマシン。
+ * - STEP_1_MOVE（発光床へ移動）
+ *   → STEP_2_TERMINAL（停止端末パルス起動・エネルギー+30）
+ *   → STEP_3_INVERSION（予告波0.40秒で反転初体験・2回失敗で親切補助／3回目で自由練習へ移行）
+ *   → STEP_4_ZERO_NOVA（エネルギー100%で『ゼロ・ノヴァ』を1回試す）
+ *   → FREE_PRACTICE（自由練習モード：何度でも反転＆ゼロ・ノヴァを練習可能、強制遷移なし）
+ *   → COMPLETE（プレイヤーが「模擬戦へ進む（START）」または「スキップ」を押した時のみ本番 Wave 1 へ移行）
  */
 export class VrChapter1TutorialStateMachine {
   private step: VrTutorialStepId = 'INACTIVE';
   private terminalHits = 0;
   private inversionFailedAttempts = 0;
+  private basicTasksCompleted = false;
+  private practiceReversalCount = 0;
+  private practiceNovaCount = 0;
   private completionReason: VrTutorialCompletionReason = 'none';
   private readyBannerRemainingSec = 0;
 
   start(active: boolean): void {
     this.terminalHits = 0;
     this.inversionFailedAttempts = 0;
+    this.basicTasksCompleted = false;
+    this.practiceReversalCount = 0;
+    this.practiceNovaCount = 0;
     this.completionReason = 'none';
     this.readyBannerRemainingSec = 0;
     this.step = active ? 'STEP_1_MOVE' : 'INACTIVE';
@@ -2019,16 +2091,30 @@ export class VrChapter1TutorialStateMachine {
     return this.completionReason;
   }
 
+  isBasicTasksCompleted(): boolean {
+    return this.basicTasksCompleted;
+  }
+
+  isInFreePractice(): boolean {
+    return this.step === 'FREE_PRACTICE';
+  }
+
   isActive(): boolean {
     return (
       this.step === 'STEP_1_MOVE' ||
       this.step === 'STEP_2_TERMINAL' ||
-      this.step === 'STEP_3_INVERSION'
+      this.step === 'STEP_3_INVERSION' ||
+      this.step === 'STEP_4_ZERO_NOVA' ||
+      this.step === 'FREE_PRACTICE'
     );
   }
 
   isPracticeReversalWindowActive(): boolean {
-    return this.step === 'STEP_3_INVERSION';
+    return (
+      this.step === 'STEP_3_INVERSION' ||
+      this.step === 'STEP_4_ZERO_NOVA' ||
+      this.step === 'FREE_PRACTICE'
+    );
   }
 
   isShowingReadyBanner(): boolean {
@@ -2040,7 +2126,12 @@ export class VrChapter1TutorialStateMachine {
   }
 
   getTerminalProgress01(): number {
-    if (this.step === 'STEP_3_INVERSION' || this.step === 'COMPLETE') {
+    if (
+      this.step === 'STEP_3_INVERSION' ||
+      this.step === 'STEP_4_ZERO_NOVA' ||
+      this.step === 'FREE_PRACTICE' ||
+      this.step === 'COMPLETE'
+    ) {
       return 1;
     }
     return Math.max(
@@ -2111,13 +2202,65 @@ export class VrChapter1TutorialStateMachine {
   }
 
   recordInversionReversalSuccess(): VrTutorialInversionResult {
-    if (this.step !== 'STEP_3_INVERSION') {
-      return { completed: false, step: this.step };
+    if (this.step === 'STEP_3_INVERSION') {
+      this.practiceReversalCount += 1;
+      this.step = 'STEP_4_ZERO_NOVA';
+      return {
+        completed: true,
+        enteredStep4Nova: true,
+        inFreePractice: false,
+        practiceReversalCount: this.practiceReversalCount,
+        step: this.step,
+      };
     }
-    this.step = 'COMPLETE';
-    this.completionReason = 'completed';
-    this.readyBannerRemainingSec = VR_TUTORIAL_CONSTANTS.READY_BANNER_DURATION_SEC;
-    return { completed: true, step: this.step };
+    if (this.step === 'STEP_4_ZERO_NOVA' || this.step === 'FREE_PRACTICE') {
+      this.practiceReversalCount += 1;
+      return {
+        completed: false,
+        enteredStep4Nova: false,
+        inFreePractice: this.step === 'FREE_PRACTICE',
+        practiceReversalCount: this.practiceReversalCount,
+        step: this.step,
+      };
+    }
+    return {
+      completed: false,
+      enteredStep4Nova: false,
+      inFreePractice: false,
+      practiceReversalCount: this.practiceReversalCount,
+      step: this.step,
+    };
+  }
+
+  recordZeroNovaPracticeCast(): VrTutorialZeroNovaResult {
+    if (this.step === 'STEP_4_ZERO_NOVA') {
+      this.practiceNovaCount += 1;
+      this.basicTasksCompleted = true;
+      this.completionReason = 'completed';
+      this.step = 'FREE_PRACTICE';
+      this.readyBannerRemainingSec = 0;
+      return {
+        recorded: true,
+        enteredFreePractice: true,
+        practiceNovaCount: this.practiceNovaCount,
+        step: this.step,
+      };
+    }
+    if (this.step === 'FREE_PRACTICE') {
+      this.practiceNovaCount += 1;
+      return {
+        recorded: true,
+        enteredFreePractice: false,
+        practiceNovaCount: this.practiceNovaCount,
+        step: this.step,
+      };
+    }
+    return {
+      recorded: false,
+      enteredFreePractice: false,
+      practiceNovaCount: this.practiceNovaCount,
+      step: this.step,
+    };
   }
 
   recordInversionWaveResolvedWithoutReversal(): VrTutorialInversionMissResult {
@@ -2126,6 +2269,7 @@ export class VrChapter1TutorialStateMachine {
         attemptCount: this.inversionFailedAttempts,
         showAssistOffer: false,
         autoCompleted: false,
+        enteredFreePractice: false,
         step: this.step,
       };
     }
@@ -2139,14 +2283,16 @@ export class VrChapter1TutorialStateMachine {
       this.inversionFailedAttempts >=
       VR_TUTORIAL_CONSTANTS.INVERSION_AUTO_PASS_ATTEMPT
     ) {
-      this.step = 'COMPLETE';
+      // 強制終了せず、自由練習モードへ安全移行して納得いくまで練習できるようにする
+      this.step = 'FREE_PRACTICE';
+      this.basicTasksCompleted = true;
       this.completionReason = 'assist_fallback';
-      this.readyBannerRemainingSec =
-        VR_TUTORIAL_CONSTANTS.READY_BANNER_DURATION_SEC;
+      this.readyBannerRemainingSec = 0;
       return {
         attemptCount: this.inversionFailedAttempts,
         showAssistOffer: true,
         autoCompleted: true,
+        enteredFreePractice: true,
         step: this.step,
       };
     }
@@ -2155,8 +2301,29 @@ export class VrChapter1TutorialStateMachine {
       attemptCount: this.inversionFailedAttempts,
       showAssistOffer,
       autoCompleted: false,
+      enteredFreePractice: false,
       step: this.step,
     };
+  }
+
+  /**
+   * プレイヤー操作「模擬戦へ進む（START）」による明示的な本番 Wave 1 移行。
+   */
+  startMainBattle(): { started: boolean; step: VrTutorialStepId } {
+    if (this.step === 'INACTIVE') {
+      return { started: false, step: this.step };
+    }
+    if (this.step === 'COMPLETE' && this.readyBannerRemainingSec <= FLOAT_EPS) {
+      return { started: false, step: this.step };
+    }
+    if (!this.basicTasksCompleted) {
+      this.completionReason = 'skipped';
+    } else if (this.completionReason === 'none') {
+      this.completionReason = 'completed';
+    }
+    this.step = 'COMPLETE';
+    this.readyBannerRemainingSec = 0;
+    return { started: true, step: this.step };
   }
 
   skip(): { skipped: boolean; step: VrTutorialStepId } {
@@ -2216,7 +2383,7 @@ export class VrChapter1TutorialStateMachine {
         active: true,
         step: 'STEP_1_MOVE',
         stepNumber: 1,
-        totalSteps: 3,
+        totalSteps: 4,
         titleJa: 'ひかる ゆか へ いどう しよう！',
         hintJa: 'ひだりスティック（WASD）で まえの シアンこうりん へ すすもう',
         terminalProgress01: 0,
@@ -2224,6 +2391,10 @@ export class VrChapter1TutorialStateMachine {
         showAssistOffer: false,
         showReadyBanner: false,
         completionReason: this.completionReason,
+        inFreePractice: false,
+        basicTasksCompleted: false,
+        practiceReversalCount: this.practiceReversalCount,
+        practiceNovaCount: this.practiceNovaCount,
       };
     }
 
@@ -2232,7 +2403,7 @@ export class VrChapter1TutorialStateMachine {
         active: true,
         step: 'STEP_2_TERMINAL',
         stepNumber: 2,
-        totalSteps: 3,
+        totalSteps: 4,
         titleJa: 'ていしたんまつ を パルスで きどう！',
         hintJa: 'パルスしゃげき（みぎボタン／J）を あてて でんりょく 100% ＆ エネルギー+30 ほきゅう！',
         terminalProgress01: this.getTerminalProgress01(),
@@ -2240,6 +2411,10 @@ export class VrChapter1TutorialStateMachine {
         showAssistOffer: false,
         showReadyBanner: false,
         completionReason: this.completionReason,
+        inFreePractice: false,
+        basicTasksCompleted: false,
+        practiceReversalCount: this.practiceReversalCount,
+        practiceNovaCount: this.practiceNovaCount,
       };
     }
 
@@ -2248,16 +2423,61 @@ export class VrChapter1TutorialStateMachine {
         active: true,
         step: 'STEP_3_INVERSION',
         stepNumber: 3,
-        totalSteps: 3,
+        totalSteps: 4,
         titleJa: 'よこくは で『反転』を たいけん！',
         hintJa: showAssistOffer
-          ? 'つうじょう かいひ でも よけられるよ！もう1かい 反転 にチャレンジするか、そのまま本番へ！'
+          ? '光ったら『かいひ』で反転！もう1回チャレンジするか、右上の「模擬戦へ進む」で本番へ！'
           : '赤い輪 が 金・シアンに光る しゅんかん（0.40秒）に かいひボタン を おそう！',
         terminalProgress01: 1,
         inversionFailedAttempts: this.inversionFailedAttempts,
         showAssistOffer,
         showReadyBanner: false,
         completionReason: this.completionReason,
+        inFreePractice: false,
+        basicTasksCompleted: false,
+        practiceReversalCount: this.practiceReversalCount,
+        practiceNovaCount: this.practiceNovaCount,
+      };
+    }
+
+    if (this.step === 'STEP_4_ZERO_NOVA') {
+      return {
+        active: true,
+        step: 'STEP_4_ZERO_NOVA',
+        stepNumber: 4,
+        totalSteps: 4,
+        titleJa: '切り札『ゼロ・ノヴァ』を ためそう！',
+        hintJa: 'エネルギー100%！みぎの「とくしゅ（ゼロ・ノヴァ／Q）」ボタンで 広範囲パルスを 発動しよう！',
+        terminalProgress01: 1,
+        inversionFailedAttempts: this.inversionFailedAttempts,
+        showAssistOffer: false,
+        showReadyBanner: false,
+        completionReason: this.completionReason,
+        inFreePractice: false,
+        basicTasksCompleted: false,
+        practiceReversalCount: this.practiceReversalCount,
+        practiceNovaCount: this.practiceNovaCount,
+      };
+    }
+
+    if (this.step === 'FREE_PRACTICE') {
+      return {
+        active: true,
+        step: 'FREE_PRACTICE',
+        stepNumber: 4,
+        totalSteps: 4,
+        titleJa: '自由練習モード（練習完了・継続可能）',
+        hintJa:
+          '何度でも『反転』や『ゼロ・ノヴァ』を練習できるよ！準備ができたら右上の「模擬戦へ進む（START）」を押そう！',
+        terminalProgress01: 1,
+        inversionFailedAttempts: this.inversionFailedAttempts,
+        showAssistOffer: false,
+        showReadyBanner: false,
+        completionReason: this.completionReason,
+        inFreePractice: true,
+        basicTasksCompleted: true,
+        practiceReversalCount: this.practiceReversalCount,
+        practiceNovaCount: this.practiceNovaCount,
       };
     }
 
@@ -2265,8 +2485,8 @@ export class VrChapter1TutorialStateMachine {
       return {
         active: false,
         step: 'COMPLETE',
-        stepNumber: 3,
-        totalSteps: 3,
+        stepNumber: 4,
+        totalSteps: 4,
         titleJa: 'SIMULATION READY // WAVE 1 START',
         hintJa: 'シールドぜんかいふく！ ほんばん げいげき かいし！',
         terminalProgress01: 1,
@@ -2274,14 +2494,18 @@ export class VrChapter1TutorialStateMachine {
         showAssistOffer: false,
         showReadyBanner: true,
         completionReason: this.completionReason,
+        inFreePractice: false,
+        basicTasksCompleted: this.basicTasksCompleted,
+        practiceReversalCount: this.practiceReversalCount,
+        practiceNovaCount: this.practiceNovaCount,
       };
     }
 
     return {
       active: false,
       step: this.step,
-      stepNumber: this.step === 'COMPLETE' ? 3 : 0,
-      totalSteps: 3,
+      stepNumber: this.step === 'COMPLETE' ? 4 : 0,
+      totalSteps: 4,
       titleJa: '',
       hintJa: '',
       terminalProgress01: this.step === 'COMPLETE' ? 1 : 0,
@@ -2289,6 +2513,10 @@ export class VrChapter1TutorialStateMachine {
       showAssistOffer: false,
       showReadyBanner: false,
       completionReason: this.completionReason,
+      inFreePractice: false,
+      basicTasksCompleted: this.basicTasksCompleted,
+      practiceReversalCount: this.practiceReversalCount,
+      practiceNovaCount: this.practiceNovaCount,
     };
   }
 }
@@ -2714,4 +2942,432 @@ export function computePlayerSpeedMultiplier(
   }
   return 1.0;
 }
+
+// =============================================================================
+// UPGRADE-ZF1-STORY-FLOW-AND-RANKING:
+// 受付アンドロイド『アリア』導入セリフ / 公式ランキング統合 / ダイバーランク昇格 / ダイブ直後通信
+// =============================================================================
+
+export interface VrAriaReceptionDialogue {
+  readonly diverRank: VrDiverRank;
+  readonly ariaNameJa: string;
+  readonly ariaTag: string;
+  readonly ariaLineJa: string;
+  readonly ariaProximityJa: string;
+  readonly kacchoLineJa: string;
+  readonly rankBadgeJa: string;
+}
+
+/**
+ * プレイヤーの現在ダイバーランクに応じた受付アンドロイド『アリア』公式導入セリフ＆カッチョのひとことを返す純粋関数。
+ */
+export function buildAriaReceptionDialogue(
+  diverRank: VrDiverRank,
+): VrAriaReceptionDialogue {
+  if (diverRank === 'RANK_E') {
+    return {
+      diverRank: 'RANK_E',
+      ariaNameJa: 'アリア',
+      ariaTag: 'ARIA // OFFICIAL CONCIERGE',
+      ariaLineJa:
+        'おかえりなさい、公式ダイバー。セクター01のハイスコア更新および記録登録が可能です。',
+      ariaProximityJa:
+        'おかえりなさい、公式ダイバー。セクター01の記録更新・登録が可能です。',
+      kacchoLineJa: '次は S ランク狙っていこうぜ！',
+      rankBadgeJa: 'RANK E（公式ルーキー）',
+    };
+  }
+  return {
+    diverRank: 'UNRANKED',
+    ariaNameJa: 'アリア',
+    ariaTag: 'ARIA // OFFICIAL CONCIERGE',
+    ariaLineJa:
+      'ようこそ、ZERO FRONTIER 竹芝アリーナへ。統合AI暴走を想定した公式シナリオ――セクター01認定試験の受付が可能です。',
+    ariaProximityJa:
+      'ようこそ、ZERO FRONTIER 竹芝アリーナへ。セクター01認定試験の受付が可能です。',
+    kacchoLineJa:
+      'うわー！ここが公式アリーナか！認定試験を突破してランキングに名前を載せようぜ！',
+    rankBadgeJa: 'UNRANKED（未認定）',
+  };
+}
+
+/**
+ * ダイバープロフィール（diverRank / bestScore / clearCount / totalReversals / hasSeenSector01Intro）を
+ * 旧セーブ・null・破損入力から安全に復元・正規化する純粋関数。
+ */
+export function sanitizeZeroFrontierDiverProfile(
+  raw: unknown,
+): ZeroFrontierDiverProfile {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return createDefaultZeroFrontierDiverProfile();
+  }
+  const obj = raw as Record<string, unknown>;
+  const diverRank: VrDiverRank = obj.diverRank === 'RANK_E' ? 'RANK_E' : 'UNRANKED';
+  const bestScore = Math.min(
+    999_999,
+    Math.floor(sanitizeNonNegativeNumber(Number(obj.bestScore), 0)),
+  );
+  const clearCount = Math.min(
+    999_999,
+    Math.floor(sanitizeNonNegativeNumber(Number(obj.clearCount), 0)),
+  );
+  const totalReversals = Math.min(
+    999_999,
+    Math.floor(sanitizeNonNegativeNumber(Number(obj.totalReversals), 0)),
+  );
+  const hasSeenSector01Intro = obj.hasSeenSector01Intro === true;
+
+  return {
+    diverRank,
+    bestScore: typeof obj.bestScore === 'number' ? bestScore : 0,
+    clearCount: typeof obj.clearCount === 'number' ? clearCount : 0,
+    totalReversals: typeof obj.totalReversals === 'number' ? totalReversals : 0,
+    hasSeenSector01Intro,
+  };
+}
+
+/**
+ * ダイバーランク・ベストスコア・クリア回数から、公式ランキングボードの仮順位（#1〜#99 または未認定 null）を算出する純粋関数。
+ * - 未認定（UNRANKED）または未クリア時は null（UNRANKED（圏外））。
+ * - スコアが高いほど単調非増加（同じか上位の順位番号）になる。
+ */
+export function computeProvisionalOfficialRank(
+  diverRank: VrDiverRank,
+  bestScore: number,
+  clearCount: number,
+): number | null {
+  if (diverRank === 'UNRANKED') {
+    return null;
+  }
+  const safeClears = Math.floor(sanitizeNonNegativeNumber(clearCount, 0));
+  const safeScore = Math.floor(sanitizeNonNegativeNumber(bestScore, 0));
+  if (safeClears <= 0 || safeScore <= 0) {
+    return null;
+  }
+
+  if (safeScore >= VR_OFFICIAL_TOP_RANKERS[0].score) return 1;
+  if (safeScore >= VR_OFFICIAL_TOP_RANKERS[1].score) return 2;
+  if (safeScore >= VR_OFFICIAL_TOP_RANKERS[2].score) return 3;
+
+  // セクター01 認定ダイバー（RANK E）は Top 100 圏内（#99〜#4）へ滑らかに順位変動
+  let rawRank: number;
+  if (safeScore <= 6000) {
+    // 0..6,000pt -> #98..#30（C/B/A/S 評価更新で明確に順位上昇）
+    rawRank = 98 - (safeScore / 6000) * 68;
+  } else if (safeScore <= 20000) {
+    // 6,000..20,000pt -> #30..#14
+    rawRank = 30 - ((safeScore - 6000) / 14000) * 16;
+  } else {
+    // 20,000..81,399pt -> #14..#4
+    rawRank = 14 - ((safeScore - 20000) / 61400) * 10;
+  }
+  return Math.max(4, Math.min(99, Math.round(rawRank)));
+}
+
+/**
+ * 公式トップランカー3名＋プレイヤー現在順位を統合したランキングボード行配列を構築する純粋関数。
+ */
+export function buildOfficialRankingBoard(
+  profile: ZeroFrontierDiverProfile,
+  playerNameJa = 'キミ（プレイヤー）',
+): readonly VrRankingBoardRow[] {
+  const playerRank = computeProvisionalOfficialRank(
+    profile.diverRank,
+    profile.bestScore,
+    profile.clearCount,
+  );
+
+  const playerRow: VrRankingBoardRow = {
+    rank: playerRank,
+    rankLabelJa:
+      playerRank !== null ? `#${playerRank}` : 'UNRANKED（圏外）',
+    nameJa: playerNameJa,
+    callsign: profile.diverRank === 'RANK_E' ? 'ROOKIE' : 'CHALLENGER',
+    score: playerRank !== null ? profile.bestScore : null,
+    styleJa:
+      playerRank !== null
+        ? `公式ルーキー認定済（クリア ${profile.clearCount}回・累計反転 ${profile.totalReversals}回）`
+        : 'セクター01認定試験クリアで公式ランキング登録解放',
+    diverRankLabel: profile.diverRank === 'RANK_E' ? 'RANK E' : 'UNRANKED',
+    isPlayer: true,
+    inTop100: playerRank !== null && playerRank <= 100,
+  };
+
+  const npcRows: VrRankingBoardRow[] = VR_OFFICIAL_TOP_RANKERS.map((npc) => {
+    const shiftedRank =
+      playerRank !== null && playerRank <= npc.rank ? npc.rank + 1 : npc.rank;
+    return {
+      rank: shiftedRank,
+      rankLabelJa: `#${shiftedRank}`,
+      nameJa: npc.nameJa,
+      callsign: npc.callsign,
+      score: npc.score,
+      styleJa: npc.styleJa,
+      diverRankLabel: npc.diverRankLabel,
+      isPlayer: false,
+      inTop100: true,
+    };
+  });
+
+  if (playerRank !== null && playerRank <= 3) {
+    const merged = [...npcRows, playerRow].sort(
+      (a, b) => (a.rank ?? 999) - (b.rank ?? 999),
+    );
+    return merged;
+  }
+
+  return [...npcRows, playerRow];
+}
+
+/**
+ * 戦闘結果を受けてダイバープロフィール更新・`UNRANKED → RANK E` 昇格判定・仮順位上昇量を算出する純粋関数。
+ */
+export function evaluateDiverRankProgression(
+  prevProfile: ZeroFrontierDiverProfile,
+  summary: Pick<
+    VrCombatResultSummary,
+    'stageId' | 'outcome' | 'totalScore' | 'reversalCount'
+  >,
+): {
+  readonly nextProfile: ZeroFrontierDiverProfile;
+  readonly progression: VrDiverProgressionSummary;
+} {
+  const prevRank = prevProfile.diverRank;
+  const prevProvisionalRank = computeProvisionalOfficialRank(
+    prevProfile.diverRank,
+    prevProfile.bestScore,
+    prevProfile.clearCount,
+  );
+  const safeScore = Math.floor(sanitizeNonNegativeNumber(summary.totalScore, 0));
+  const safeReversals = Math.floor(
+    sanitizeNonNegativeNumber(summary.reversalCount, 0),
+  );
+  const nextTotalReversals = Math.min(
+    999_999,
+    prevProfile.totalReversals + safeReversals,
+  );
+
+  const isSector01Clear =
+    summary.stageId === 'chapter1_lab' && summary.outcome === 'victory';
+
+  if (!isSector01Clear) {
+    const nextProfile: ZeroFrontierDiverProfile = {
+      ...prevProfile,
+      totalReversals: nextTotalReversals,
+    };
+    return {
+      nextProfile,
+      progression: {
+        previousRank: prevRank,
+        newRank: prevRank,
+        promotedToRankE: false,
+        previousProvisionalRank: prevProvisionalRank,
+        newProvisionalRank: prevProvisionalRank,
+        rankImprovedBy: 0,
+        isNewBestScore: false,
+      },
+    };
+  }
+
+  const promotedToRankE = prevRank === 'UNRANKED';
+  const newRank: VrDiverRank = 'RANK_E';
+  const nextClearCount = Math.min(999_999, prevProfile.clearCount + 1);
+  const isNewBestScore = safeScore > prevProfile.bestScore;
+  const nextBestScore = Math.max(prevProfile.bestScore, safeScore);
+  const newProvisionalRank = computeProvisionalOfficialRank(
+    newRank,
+    nextBestScore,
+    nextClearCount,
+  );
+
+  const rankImprovedBy =
+    prevProvisionalRank !== null &&
+    newProvisionalRank !== null &&
+    newProvisionalRank < prevProvisionalRank
+      ? prevProvisionalRank - newProvisionalRank
+      : 0;
+
+  const nextProfile: ZeroFrontierDiverProfile = {
+    diverRank: newRank,
+    bestScore: nextBestScore,
+    clearCount: nextClearCount,
+    totalReversals: nextTotalReversals,
+    hasSeenSector01Intro: prevProfile.hasSeenSector01Intro,
+  };
+
+  return {
+    nextProfile,
+    progression: {
+      previousRank: prevRank,
+      newRank,
+      promotedToRankE,
+      previousProvisionalRank: prevProvisionalRank,
+      newProvisionalRank,
+      rankImprovedBy,
+      isNewBestScore,
+    },
+  };
+}
+
+const SECTOR01_FIRST_DIVE_COMMS_LINES: readonly VrDiveCommsLine[] = [
+  {
+    id: 's01_first_1',
+    speaker: 'aria',
+    speakerTag: 'ARIA // SYSTEM',
+    textJa:
+      'リンク確立。セクター01・旧エネルギー研究所へ接続。統合AI『フロンティア』の侵食コードを確認しました。',
+    durationSec: 3.0,
+    emotion: 'normal',
+  },
+  {
+    id: 's01_first_2',
+    speaker: 'aria',
+    speakerTag: 'ARIA // SYSTEM',
+    textJa:
+      '警備ドローンおよびウォーカーを鎮圧し、電力ロックを解除してください。',
+    durationSec: 2.5,
+    emotion: 'normal',
+  },
+  {
+    id: 's01_first_3',
+    speaker: 'kaccho',
+    speakerTag: 'カッチョ',
+    textJa:
+      'ここを突破すれば公式ダイバー昇格だ！光る瞬間の『反転』と『ゼロ・ノヴァ』で決めよう！',
+    durationSec: 2.5,
+    emotion: 'excited',
+  },
+] as const;
+
+const SECTOR01_REPEAT_DIVE_COMMS_LINES: readonly VrDiveCommsLine[] = [
+  {
+    id: 's01_repeat_1',
+    speaker: 'aria',
+    speakerTag: 'ARIA // SYSTEM',
+    textJa: 'セクター01、リンク開始。ベスト記録の更新を期待しています。',
+    durationSec: 1.3,
+    emotion: 'normal',
+  },
+  {
+    id: 's01_repeat_2',
+    speaker: 'kaccho',
+    speakerTag: 'カッチョ',
+    textJa: 'よし、今日もバシッと決めていくぜ！',
+    durationSec: 1.2,
+    emotion: 'happy',
+  },
+] as const;
+
+/**
+ * セクター01模擬戦本編開始時のダイブ直後通信スクリプトを初回(8.0秒)／2回目以降(2.5秒)で選択する純粋関数。
+ */
+export function selectSector01DiveCommsScript(hasSeenSector01Intro: boolean): {
+  readonly isFirstDiveScript: boolean;
+  readonly totalDurationSec: number;
+  readonly lines: readonly VrDiveCommsLine[];
+} {
+  const isFirstDiveScript = !hasSeenSector01Intro;
+  const lines = isFirstDiveScript
+    ? SECTOR01_FIRST_DIVE_COMMS_LINES
+    : SECTOR01_REPEAT_DIVE_COMMS_LINES;
+  let totalDurationSec = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    totalDurationSec += lines[i].durationSec;
+  }
+  return {
+    isFirstDiveScript,
+    totalDurationSec: Math.round(totalDurationSec * 100) / 100,
+    lines,
+  };
+}
+
+/**
+ * ダイブ直後の非拘束・自動送りオペレーター＆カッチョ通信コントローラ（純粋ステートマシン）。
+ * - 既存の戦闘コムバー（VrKacchoCombarQueue）と重ならないようアクティブ中を明示通知し、スキップで即座に解除できる。
+ */
+export class VrDiveCommsController {
+  private active = false;
+  private isFirstDiveScript = true;
+  private lines: readonly VrDiveCommsLine[] = [];
+  private lineIndex = 0;
+  private lineRemainingSec = 0;
+
+  start(hasSeenSector01Intro: boolean): VrDiveCommsHudSnapshot | null {
+    const script = selectSector01DiveCommsScript(hasSeenSector01Intro);
+    if (script.lines.length === 0) {
+      this.reset();
+      return null;
+    }
+    this.active = true;
+    this.isFirstDiveScript = script.isFirstDiveScript;
+    this.lines = script.lines;
+    this.lineIndex = 0;
+    this.lineRemainingSec = script.lines[0].durationSec;
+    return this.getSnapshot();
+  }
+
+  reset(): void {
+    this.active = false;
+    this.lines = [];
+    this.lineIndex = 0;
+    this.lineRemainingSec = 0;
+  }
+
+  skip(): boolean {
+    if (!this.active) return false;
+    this.reset();
+    return true;
+  }
+
+  isActive(): boolean {
+    return this.active;
+  }
+
+  step(dtSec: number): boolean {
+    if (
+      !this.active ||
+      typeof dtSec !== 'number' ||
+      !Number.isFinite(dtSec) ||
+      dtSec <= 0
+    ) {
+      return false;
+    }
+
+    const safeDt = Math.min(dtSec, VR_COMBAT_CONSTANTS.MAX_DT_SEC);
+    this.lineRemainingSec -= safeDt;
+    if (this.lineRemainingSec > FLOAT_EPS) {
+      return false;
+    }
+
+    while (this.lineRemainingSec <= FLOAT_EPS && this.active) {
+      const overflow = -this.lineRemainingSec;
+      this.lineIndex += 1;
+      if (this.lineIndex >= this.lines.length) {
+        this.reset();
+        return true;
+      }
+      this.lineRemainingSec = this.lines[this.lineIndex].durationSec - overflow;
+    }
+    return true;
+  }
+
+  getSnapshot(): VrDiveCommsHudSnapshot | null {
+    if (!this.active || this.lineIndex < 0 || this.lineIndex >= this.lines.length) {
+      return null;
+    }
+    const line = this.lines[this.lineIndex];
+    return {
+      active: true,
+      isFirstDiveScript: this.isFirstDiveScript,
+      lineIndex: this.lineIndex,
+      totalLines: this.lines.length,
+      speaker: line.speaker,
+      speakerTag: line.speakerTag,
+      textJa: line.textJa,
+      emotion: line.emotion,
+      remainingSec: Math.max(0, Math.round(this.lineRemainingSec * 100) / 100),
+    };
+  }
+}
+
 

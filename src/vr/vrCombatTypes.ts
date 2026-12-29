@@ -117,6 +117,8 @@ export type VrTutorialStepId =
   | 'STEP_1_MOVE'
   | 'STEP_2_TERMINAL'
   | 'STEP_3_INVERSION'
+  | 'STEP_4_ZERO_NOVA'
+  | 'FREE_PRACTICE'
   | 'COMPLETE';
 
 export type VrTutorialCompletionReason =
@@ -137,6 +139,10 @@ export interface VrTutorialHudSnapshot {
   readonly showAssistOffer: boolean;
   readonly showReadyBanner: boolean;
   readonly completionReason: VrTutorialCompletionReason;
+  readonly inFreePractice: boolean;
+  readonly basicTasksCompleted: boolean;
+  readonly practiceReversalCount: number;
+  readonly practiceNovaCount: number;
 }
 
 export function createInitialVrTutorialHudSnapshot(): VrTutorialHudSnapshot {
@@ -144,7 +150,7 @@ export function createInitialVrTutorialHudSnapshot(): VrTutorialHudSnapshot {
     active: false,
     step: 'INACTIVE',
     stepNumber: 0,
-    totalSteps: 3,
+    totalSteps: 4,
     titleJa: '',
     hintJa: '',
     terminalProgress01: 0,
@@ -152,6 +158,10 @@ export function createInitialVrTutorialHudSnapshot(): VrTutorialHudSnapshot {
     showAssistOffer: false,
     showReadyBanner: false,
     completionReason: 'none',
+    inFreePractice: false,
+    basicTasksCompleted: false,
+    practiceReversalCount: 0,
+    practiceNovaCount: 0,
   };
 }
 
@@ -583,6 +593,7 @@ export interface VrCombatLogicState {
   readonly terminalCooldownRemainingSec: number;
   readonly defeatedCount: number;
   readonly reversalCount: number;
+  readonly perfectReversalCount: number;
   readonly zeroNovaUsedCount: number;
   readonly terminalUsedCount: number;
   readonly damageTaken: number;
@@ -596,9 +607,12 @@ export interface VrScoreCalcInput {
   readonly missionTimeMs: number;
   readonly defeatedCount: number;
   readonly reversalCount: number;
+  readonly perfectReversalCount?: number;
   readonly maxComboMultiplier: number;
   readonly zeroNovaUsedCount: number;
   readonly damageTaken: number;
+  readonly remainingShield?: number;
+  readonly maxShield?: number;
 }
 
 export interface VrCombatResultSummary {
@@ -611,10 +625,13 @@ export interface VrCombatResultSummary {
   readonly rank: VrCombatRank;
   readonly defeatedCount: number;
   readonly reversalCount: number;
+  readonly perfectReversalCount: number;
   readonly maxComboMultiplier: number;
   readonly zeroNovaUsedCount: number;
   readonly terminalUsedCount: number;
   readonly damageTaken: number;
+  readonly remainingShield: number;
+  readonly acquiredEvolutions: readonly VrEvolutionDef[];
   readonly isNewBest: boolean;
   /** 仮記録表示のみ（街の財布残高・本番経済台帳には一切書き込まない） */
   readonly mockRewardLabel: string;
@@ -711,6 +728,29 @@ export interface VrKacchoHudCallout {
   readonly priority?: VrKacchoCombarPriority;
 }
 
+export type VrDiveCommsSpeaker = 'aria' | 'kaccho';
+
+export interface VrDiveCommsLine {
+  readonly id: string;
+  readonly speaker: VrDiveCommsSpeaker;
+  readonly speakerTag: string;
+  readonly textJa: string;
+  readonly durationSec: number;
+  readonly emotion: VrBuddyCalloutEmotion;
+}
+
+export interface VrDiveCommsHudSnapshot {
+  readonly active: boolean;
+  readonly isFirstDiveScript: boolean;
+  readonly lineIndex: number;
+  readonly totalLines: number;
+  readonly speaker: VrDiveCommsSpeaker;
+  readonly speakerTag: string;
+  readonly textJa: string;
+  readonly emotion: VrBuddyCalloutEmotion;
+  readonly remainingSec: number;
+}
+
 export interface VrCombatHudSnapshot {
   readonly active: boolean;
   readonly runId: number;
@@ -747,6 +787,7 @@ export interface VrCombatHudSnapshot {
   readonly lockOnTarget: VrLockOnHudTarget | null;
   readonly reversalPopup: VrReversalPopupSnapshot | null;
   readonly kacchoCallout: VrKacchoHudCallout | null;
+  readonly diveComms: VrDiveCommsHudSnapshot | null;
   readonly hitFlash01: number;
   readonly reversalFlash01: number;
   readonly novaFlash01: number;
@@ -794,6 +835,7 @@ export function createInitialVrCombatHudSnapshot(): VrCombatHudSnapshot {
     lockOnTarget: null,
     reversalPopup: null,
     kacchoCallout: null,
+    diveComms: null,
     hitFlash01: 0,
     reversalFlash01: 0,
     novaFlash01: 0,

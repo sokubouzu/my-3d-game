@@ -8,6 +8,7 @@
  */
 import * as THREE from 'three';
 import type { VrPbrTexturePack } from './vrPbrTextures';
+import type { VrDiverRank } from './vrTypes';
 
 export interface VrConciergeAndroidOptions {
   readonly worldX: number;
@@ -20,6 +21,7 @@ export interface VrConciergeAndroidOptions {
 export interface VrConciergeAndroidHandle {
   readonly group: THREE.Group;
   readonly setNightFactor: (factor: number) => void;
+  readonly setDiverRank: (rank: VrDiverRank) => void;
   readonly update: (dt: number, playerX?: number, playerZ?: number) => void;
   readonly dispose: () => void;
 }
@@ -355,9 +357,82 @@ export function createVrConciergeAndroid(
     }),
   );
 
+  const welcomeCanvas = document.createElement('canvas');
+  welcomeCanvas.width = 512;
+  welcomeCanvas.height = 160;
+  const welcomeCtx = welcomeCanvas.getContext('2d');
+  const welcomeTex = new THREE.CanvasTexture(welcomeCanvas);
+  welcomeTex.colorSpace = THREE.SRGBColorSpace;
+  welcomeTex.minFilter = THREE.LinearFilter;
+  welcomeTex.magFilter = THREE.LinearFilter;
+  ownedTexs.push(welcomeTex);
+
+  let renderedDiverRank: VrDiverRank | null = null;
+  const setDiverRank = (rank: VrDiverRank): void => {
+    if (rank === renderedDiverRank) return;
+    renderedDiverRank = rank;
+    if (!welcomeCtx) return;
+    const w = 512;
+    const h = 160;
+    welcomeCtx.clearRect(0, 0, w, h);
+
+    // 角丸シアンホロパネル
+    const r = 22;
+    welcomeCtx.beginPath();
+    welcomeCtx.moveTo(8 + r, 10);
+    welcomeCtx.lineTo(w - 8 - r, 10);
+    welcomeCtx.quadraticCurveTo(w - 8, 10, w - 8, 10 + r);
+    welcomeCtx.lineTo(w - 8, h - 10 - r);
+    welcomeCtx.quadraticCurveTo(w - 8, h - 10, w - 8 - r, h - 10);
+    welcomeCtx.lineTo(8 + r, h - 10);
+    welcomeCtx.quadraticCurveTo(8, h - 10, 8, h - 10 - r);
+    welcomeCtx.lineTo(8, 10 + r);
+    welcomeCtx.quadraticCurveTo(8, 10, 8 + r, 10);
+    welcomeCtx.closePath();
+
+    const bg = welcomeCtx.createLinearGradient(0, 10, w, h - 10);
+    bg.addColorStop(0, 'rgba(6, 42, 80, 0.9)');
+    bg.addColorStop(0.5, 'rgba(12, 74, 124, 0.94)');
+    bg.addColorStop(1, 'rgba(6, 42, 80, 0.9)');
+    welcomeCtx.fillStyle = bg;
+    welcomeCtx.fill();
+
+    welcomeCtx.strokeStyle = rank === 'RANK_E' ? '#fde047' : '#8ef8ff';
+    welcomeCtx.lineWidth = 4.5;
+    welcomeCtx.stroke();
+
+    welcomeCtx.save();
+    welcomeCtx.textAlign = 'center';
+    welcomeCtx.textBaseline = 'middle';
+    welcomeCtx.shadowColor = rank === 'RANK_E' ? '#f59e0b' : '#00e5ff';
+    welcomeCtx.shadowBlur = 14;
+    welcomeCtx.fillStyle = rank === 'RANK_E' ? '#fef08a' : '#8ef8ff';
+    welcomeCtx.font = '800 20px "Segoe UI", Arial, monospace';
+    welcomeCtx.fillText(
+      rank === 'RANK_E'
+        ? 'ARIA // OFFICIAL CONCIERGE [RANK E]'
+        : 'ARIA // OFFICIAL CONCIERGE',
+      w * 0.5,
+      48,
+    );
+
+    welcomeCtx.fillStyle = '#ffffff';
+    welcomeCtx.font = '900 28px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
+    welcomeCtx.fillText(
+      rank === 'RANK_E'
+        ? 'おかえりなさい、公式ダイバー'
+        : 'セクター01認定試験 受付中',
+      w * 0.5,
+      104,
+    );
+    welcomeCtx.restore();
+    welcomeTex.needsUpdate = true;
+  };
+  setDiverRank('UNRANKED');
+
   const welcomeMat = trackMat(
     new THREE.MeshBasicMaterial({
-      map: vrTex.conciergeWelcomeMap,
+      map: welcomeTex,
       transparent: true,
       opacity: 0.0,
       depthWrite: false,
@@ -685,6 +760,7 @@ export function createVrConciergeAndroid(
   return {
     group,
     setNightFactor: applyNightFactor,
+    setDiverRank,
     update: (dt: number, playerX?: number, playerZ?: number) => {
       if (!group.visible) return;
       const safeDt = Math.min(0.05, Math.max(0, dt));

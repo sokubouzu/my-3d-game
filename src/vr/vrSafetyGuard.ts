@@ -267,7 +267,7 @@ export function sanitizeZeroFrontierSave(raw: unknown): ZeroFrontierSaveRecord {
   const chapter1Cleared =
     typeof obj.chapter1Cleared === 'boolean' ? obj.chapter1Cleared : false;
 
-  return {
+  const record: ZeroFrontierSaveRecord = {
     accessMode,
     guardianUnlocked,
     totalDives,
@@ -276,6 +276,24 @@ export function sanitizeZeroFrontierSave(raw: unknown): ZeroFrontierSaveRecord {
     bestPracticeTimeMs,
     chapter1Cleared,
   };
+
+  if (obj.diverRank !== undefined) {
+    record.diverRank = obj.diverRank === 'RANK_E' ? 'RANK_E' : 'UNRANKED';
+  }
+  if (obj.bestScore !== undefined) {
+    record.bestScore = sanitizeNonNegativeInt(obj.bestScore);
+  }
+  if (obj.clearCount !== undefined) {
+    record.clearCount = sanitizeNonNegativeInt(obj.clearCount);
+  }
+  if (obj.totalReversals !== undefined) {
+    record.totalReversals = sanitizeNonNegativeInt(obj.totalReversals);
+  }
+  if (obj.hasSeenSector01Intro !== undefined) {
+    record.hasSeenSector01Intro = obj.hasSeenSector01Intro === true;
+  }
+
+  return record;
 }
 
 /**
@@ -650,7 +668,7 @@ export class VrSafetyStateMachine {
   }
 
   getSaveRecord(): ZeroFrontierSaveRecord {
-    return {
+    const out: ZeroFrontierSaveRecord = {
       accessMode: this.save.accessMode,
       guardianUnlocked: this.save.guardianUnlocked,
       totalDives: this.save.totalDives,
@@ -659,6 +677,22 @@ export class VrSafetyStateMachine {
       bestPracticeTimeMs: this.save.bestPracticeTimeMs,
       chapter1Cleared: this.save.chapter1Cleared,
     };
+    if (this.save.diverRank !== undefined) {
+      out.diverRank = this.save.diverRank;
+    }
+    if (this.save.bestScore !== undefined) {
+      out.bestScore = this.save.bestScore;
+    }
+    if (this.save.clearCount !== undefined) {
+      out.clearCount = this.save.clearCount;
+    }
+    if (this.save.totalReversals !== undefined) {
+      out.totalReversals = this.save.totalReversals;
+    }
+    if (this.save.hasSeenSector01Intro !== undefined) {
+      out.hasSeenSector01Intro = this.save.hasSeenSector01Intro;
+    }
+    return out;
   }
 
   getReturnSnapshot(): VrCityReturnSnapshot | null {

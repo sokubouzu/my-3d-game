@@ -41,6 +41,7 @@ import {
 import {
   VrChapter1TutorialStateMachine,
   VrCombatLogicEngine,
+  VrDiveCommsController,
   VrKacchoCombarQueue,
   canExecuteVrCombatAction,
   computeClusterPulseTrigger,
@@ -105,6 +106,7 @@ export interface VrCombatManagerHost {
   readonly triggerStageTerminalVisual: () => void;
   readonly syncTutorialVisual?: (state: VrStageTutorialVisualState | null) => void;
   readonly onTutorialCompleted?: () => void;
+  readonly onSector01IntroSeen?: () => void;
   readonly addCameraShake?: (intensity: number, decayRate?: number) => void;
   readonly getAudioContext: () => AudioContext | null;
   readonly isAudioMuted: () => boolean;
@@ -121,6 +123,7 @@ export interface StartVrStageCombatParams {
   readonly accessMode: VrAccessMode;
   readonly bestScoreSoFar: number;
   readonly runTutorial?: boolean;
+  readonly hasSeenSector01Intro?: boolean;
 }
 
 interface ProjectileSlot {
@@ -460,13 +463,18 @@ export class VrCombatManager {
     alive: true,
   };
 
-  // 0〜1分実践チュートリアル実行状態
+  // 0〜1分実践チュートリアル＆自由練習モード実行状態
   private tutorialMainWavesStarted = true;
   private tutorialActiveWaveAttackId: string | null = null;
   private tutorialNextWaveCooldownSec = 0;
   private tutorialWaveSeq = 0;
   private tutorialDroneX: number = VR_TUTORIAL_CONSTANTS.DRONE_X;
   private tutorialDroneZ: number = VR_TUTORIAL_CONSTANTS.DRONE_Z;
+  private tutorialNovaHintTimerSec = 0;
+
+  // セクター01模擬戦本編開始時の非拘束ダイブ通信（初回8s／2回目以降2.5s）
+  private readonly diveComms = new VrDiveCommsController();
+  private runHasSeenSector01Intro = false;
 
   // 実行中ラン状態
   private disposed = false;
@@ -705,9 +713,10 @@ export class VrCombatManager {
   public startStageCombat(params: StartVrStageCombatParams): boolean {
     if (this.disposed) return false;
 
-    // 前ランの敵・弾・予告波・VFX・音・ヒットストップ・入力フラグ・進化・チュートリアル表示を 100% 破棄
+    // 前ランの敵・弾・予告波・VFX・音・ヒットストップ・入力フラグ・進化・チュートリアル表示・ダイブ通信を 100% 破棄
     this.purgeTransientCombatObjects();
     this.resetEvolutionAndCombarState();
+    this.diveComms.reset();
     this.audio.stopAllImmediate();
     this.enemies.stopAndClearAll();
     this.vfx.resetRun();
@@ -716,6 +725,8 @@ export class VrCombatManager {
     this.tutorialActiveWaveAttackId = null;
     this.tutorialNextWaveCooldownSec = 0;
     this.tutorialWaveSeq = 0;
+    this.tutorialNovaHintTimerSec = 0;
+    this.runHasSeenSector01Intro = Boolean(params.hasSeenSector01Intro);
     this.host.syncTutorialVisual?.(null);
     this.lastResultSummary = null;
     this.finishedRunId = -1;
@@ -795,7 +806,7 @@ export class VrCombatManager {
         : 'zero_frontier_engage';
     this.audio.startBgm(trackId, 1);
 
-    // カッチョ開始コール＆チュートリアル初期ガイド発火
+    // チュートリアル初期ガイド OR 模擬戦本編ダイブ通信（セクター01） OR 練習室コール
     if (runTutorial) {
       this.triggerCustomKacchoCallout(
         'まえの ひかる ゆか へ すすもう！',
@@ -804,6 +815,8 @@ export class VrCombatManager {
         false,
       );
       this.syncTutorialVisualNow(0, 0, 0);
+    } else if (params.stageId === 'chapter1_lab') {
+      this.startSector01DiveComms();
     } else {
       this.triggerKacchoCallout('battle_start', true);
     }
@@ -835,6 +848,43 @@ export class VrCombatManager {
     this.audio.playSe({ kind: 'vr_ui_click' });
     this.host.onTutorialCompleted?.();
     this.startMainWavesFromTutorial();
+    return true;
+  }
+
+  /**
+   * チュートリアル／自由練習モードから「模擬戦へ進む（START）」で本番 Wave 1 へ移行する。
+   */
+  public proceedToMainBattleFromTutorial(): boolean {
+    if (this.disposed || !this.combatSessionActive || this.tutorialMainWavesStarted) {
+      return false;
+    }
+    const res = this.tutorial.startMainBattle();
+    if (!res.started) {
+      return false;
+    }
+    this.audio.unlockAndResume();
+    this.audio.playSe({ kind: 'terminal_activate' });
+    this.host.onTutorialCompleted?.();
+    this.startMainWavesFromTutorial();
+    return true;
+  }
+
+  /**
+   * ダイブ直後のオペレーター＆カッチョ通信をワンタップで即座にスキップする。
+   */
+  public skipDiveComms(): boolean {
+    if (this.disposed || !this.combatSessionActive) {
+      return false;
+    }
+    if (!this.diveComms.skip()) {
+      return false;
+    }
+    this.audio.unlockAndResume();
+    this.audio.playSe({ kind: 'vr_ui_click' });
+    const st = this.logic.getState();
+    this.hudDirtyFlag = true;
+    this.rebuildHudSnapshot('stage', st.accessMode);
+    this.notifyHudDirty();
     return true;
   }
 
@@ -899,12 +949,14 @@ export class VrCombatManager {
     this.releaseAllCombatInputs();
     this.purgeTransientCombatObjects();
     this.resetEvolutionAndCombarState();
+    this.diveComms.reset();
 
     // チュートリアル 3D ガイドと状態を完全クリーンアップ（本番 Wave や街へ一切残さない）
     this.tutorial.reset();
     this.tutorialMainWavesStarted = true;
     this.tutorialActiveWaveAttackId = null;
     this.tutorialNextWaveCooldownSec = 0;
+    this.tutorialNovaHintTimerSec = 0;
     this.host.syncTutorialVisual?.(null);
 
     // ブラスター・タクティカルVRスーツ・戦闘構えIKを確実に解除（街での残存 0 件・普段着100%復元）
@@ -1212,6 +1264,42 @@ export class VrCombatManager {
 
     if (!this.lowStimulus) {
       this.host.addCameraShake?.(0.32, 6.5);
+    }
+
+    // チュートリアル Step 4（ゼロ・ノヴァ試射）＆自由練習モード中の処理
+    if (!this.tutorialMainWavesStarted) {
+      this.tutorialActiveWaveAttackId = null;
+      this.tutorialNextWaveCooldownSec = 1.1;
+      this.vfx.spawnHitSparks(
+        this.tutorialDroneX,
+        VR_TUTORIAL_CONSTANTS.DRONE_Y,
+        this.tutorialDroneZ,
+        'electric',
+        this.lowStimulus ? 6 : 14,
+      );
+      const novaTutRes = this.tutorial.recordZeroNovaPracticeCast();
+      if (novaTutRes.enteredFreePractice) {
+        this.host.onTutorialCompleted?.();
+        this.triggerCustomKacchoCallout(
+          'ゼロ・ノヴァ炸裂！自由練習モードだ！好きなだけ試して「模擬戦へ進む」へ！',
+          'proud',
+          4.2,
+          true,
+          'gold',
+        );
+      } else if (this.tutorial.isInFreePractice()) {
+        this.triggerCustomKacchoCallout(
+          'ナイス『ゼロ・ノヴァ』！準備OKなら右上の「模擬戦へ進む」を押そう！',
+          'excited',
+          3.4,
+          true,
+          'gold',
+        );
+      }
+      this.hudDirtyFlag = true;
+      this.rebuildHudSnapshot('stage', st.accessMode);
+      this.notifyHudDirty();
+      return true;
     }
 
     this.checkVictoryCompletion();
@@ -1641,6 +1729,7 @@ export class VrCombatManager {
     this.releaseAllCombatInputs();
     this.purgeTransientCombatObjects();
     this.resetEvolutionAndCombarState();
+    this.diveComms.reset();
     this.tutorial.reset();
     this.tutorialMainWavesStarted = true;
     this.tutorialActiveWaveAttackId = null;
@@ -1978,8 +2067,13 @@ export class VrCombatManager {
       );
     }
 
-    // 本番ウェーブ中は優先度キュー＆エネルギー満タン10秒未使用チェックを実行
+    // 本番ウェーブ中はダイブ直後通信・優先度キュー＆エネルギー満タン10秒未使用チェックを実行
     if (this.tutorialMainWavesStarted && this.pendingEvolutionChoices === null) {
+      if (this.diveComms.isActive()) {
+        if (this.diveComms.step(dt)) {
+          this.hudDirtyFlag = true;
+        }
+      }
       this.kacchoCombar.step(this.combarElapsedSec);
       this.syncKacchoCalloutFromQueue();
 
@@ -2005,6 +2099,14 @@ export class VrCombatManager {
         }
       }
     }
+  }
+
+  private startSector01DiveComms(): void {
+    this.diveComms.start(this.runHasSeenSector01Intro);
+    // 今回本編ダイブを開始したので、次回以降は 2.5 秒ショート版へ自動切替
+    this.runHasSeenSector01Intro = true;
+    this.host.onSector01IntroSeen?.();
+    this.hudDirtyFlag = true;
   }
 
   private triggerKacchoCallout(
@@ -2093,7 +2195,11 @@ export class VrCombatManager {
       this.scratchTutorialVisual.terminalProgress01 =
         this.tutorial.getTerminalProgress01();
       this.scratchTutorialVisual.terminalRestored = false;
-    } else if (step === 'STEP_3_INVERSION') {
+    } else if (
+      step === 'STEP_3_INVERSION' ||
+      step === 'STEP_4_ZERO_NOVA' ||
+      step === 'FREE_PRACTICE'
+    ) {
       const dx = playerX - this.tutorialDroneX;
       const dz = playerZ - this.tutorialDroneZ;
       const droneYaw = dx * dx + dz * dz > 1e-4 ? Math.atan2(dx, dz) : 0;
@@ -2136,6 +2242,7 @@ export class VrCombatManager {
     this.tutorialMainWavesStarted = true;
     this.tutorialActiveWaveAttackId = null;
     this.tutorialNextWaveCooldownSec = 0;
+    this.tutorialNovaHintTimerSec = 0;
     this.lockedEnemySnapshot = null;
     this.lockOnHudTarget = null;
     this.host.syncTutorialVisual?.(null);
@@ -2162,13 +2269,20 @@ export class VrCombatManager {
       holdWaveAdvance: st.stageId === 'chapter1_lab',
     });
 
-    this.triggerCustomKacchoCallout(
-      '全回復！本番ウェーブ1開始！',
-      'excited',
-      2.8,
-      true,
-      'gold',
-    );
+    // 模擬戦本編スタート直後の非拘束オペレーター＆カッチョ通信を開始（既存コムバーとは排他）
+    if (st.stageId === 'chapter1_lab') {
+      this.kacchoCallout = null;
+      this.kacchoCalloutRemainingSec = 0;
+      this.startSector01DiveComms();
+    } else {
+      this.triggerCustomKacchoCallout(
+        '全回復！本番ウェーブ1開始！',
+        'excited',
+        2.8,
+        true,
+        'gold',
+      );
+    }
     this.rebuildHudSnapshot('stage', st.accessMode);
     this.notifyHudDirty();
   }
@@ -2211,11 +2325,35 @@ export class VrCombatManager {
       return;
     }
 
-    if (step === 'STEP_3_INVERSION') {
+    if (
+      step === 'STEP_3_INVERSION' ||
+      step === 'STEP_4_ZERO_NOVA' ||
+      step === 'FREE_PRACTICE'
+    ) {
       this.logic.setTutorialPracticeWindowActive(true);
       this.logic.clampTutorialShieldFloor(50);
 
-      // 予告波が出ていない間は短いインターバル後に練習ドローンが広域赤予告波を放出
+      // エネルギー100%待機時のカッチョ練習アドバイス（Step 4 / 自由練習）
+      if (
+        (step === 'STEP_4_ZERO_NOVA' || step === 'FREE_PRACTICE') &&
+        state.energy >= VR_COMBAT_CONSTANTS.ZERO_NOVA_ENERGY_COST
+      ) {
+        this.tutorialNovaHintTimerSec += dt;
+        if (this.tutorialNovaHintTimerSec >= 7.5 && this.kacchoCallout === null) {
+          this.tutorialNovaHintTimerSec = 0;
+          this.triggerCustomKacchoCallout(
+            'エネルギー100%で『とくしゅ』を試してみよう！',
+            'excited',
+            3.2,
+            false,
+            'gold',
+          );
+        }
+      } else {
+        this.tutorialNovaHintTimerSec = 0;
+      }
+
+      // 予告波が出ていない間は短いインターバル後に練習ドローンが広域赤予告波を放出（何度でも練習可能）
       if (this.tutorialActiveWaveAttackId === null) {
         this.tutorialNextWaveCooldownSec = Math.max(
           0,
@@ -2271,6 +2409,19 @@ export class VrCombatManager {
           if (registered) {
             this.tutorialActiveWaveAttackId = attackId;
             this.audio.playSe({ kind: 'telegraph_charge', heavy: false });
+            if (
+              step === 'FREE_PRACTICE' &&
+              this.kacchoCallout === null &&
+              state.energy < VR_COMBAT_CONSTANTS.ZERO_NOVA_ENERGY_COST
+            ) {
+              this.triggerCustomKacchoCallout(
+                '光ったら『かいひ』で反転！',
+                'alert',
+                2.2,
+                false,
+                'orange',
+              );
+            }
           }
         }
       }
@@ -2292,17 +2443,26 @@ export class VrCombatManager {
     this.tutorialActiveWaveAttackId = null;
     this.logic.clampTutorialShieldFloor(50);
 
+    const step = this.tutorial.getStep();
+    if (step === 'STEP_4_ZERO_NOVA' || step === 'FREE_PRACTICE') {
+      this.tutorialNextWaveCooldownSec =
+        VR_TUTORIAL_CONSTANTS.INVERSION_WAVE_INTERVAL_SEC + 0.55;
+      this.hudDirtyFlag = true;
+      return;
+    }
+
     const miss = this.tutorial.recordInversionWaveResolvedWithoutReversal();
-    if (miss.autoCompleted) {
-      this.logic.setTutorialPracticeWindowActive(false);
-      this.logic.clearAllTelegraphWaves();
-      this.host.syncTutorialVisual?.(null);
+    if (miss.enteredFreePractice) {
+      // 強制終了せず、エネルギーを 100% 補給して自由練習モードへ安全移行
+      this.logic.grantTutorialEnergy(VR_COMBAT_CONSTANTS.ZERO_NOVA_ENERGY_COST);
+      this.tutorialNextWaveCooldownSec =
+        VR_TUTORIAL_CONSTANTS.INVERSION_WAVE_INTERVAL_SEC + 0.55;
       this.host.onTutorialCompleted?.();
-      this.audio.playSe({ kind: 'terminal_activate' });
+      this.audio.playSe({ kind: 'nova_ready' });
       this.triggerCustomKacchoCallout(
-        'バッチリ！本番ウェーブへ！',
+        '自由練習モード！反転や『とくしゅ』を試したら右上の「模擬戦へ進む」へ！',
         'excited',
-        2.8,
+        3.8,
         true,
         'gold',
       );
@@ -2314,7 +2474,7 @@ export class VrCombatManager {
       VR_TUTORIAL_CONSTANTS.INVERSION_WAVE_INTERVAL_SEC;
     if (miss.showAssistOffer) {
       this.triggerCustomKacchoCallout(
-        'もう1回挑戦か、本番へ進もう！',
+        '光ったら『かいひ』で反転！右上の「模擬戦へ進む」もいつでもOK！',
         'happy',
         3.4,
         false,
@@ -2322,7 +2482,7 @@ export class VrCombatManager {
       );
     } else {
       this.triggerCustomKacchoCallout(
-        '金シアンに光ったら回避っ！',
+        '光ったら『かいひ』で反転！',
         'alert',
         3.0,
         false,
@@ -2455,25 +2615,53 @@ export class VrCombatManager {
       this.host.addCameraShake?.(isPerfect ? 0.18 : 0.12, 9.0);
     }
 
-    // チュートリアル Step 3 の反転初体験達成！
-    if (
-      !this.tutorialMainWavesStarted &&
-      this.tutorial.getStep() === 'STEP_3_INVERSION'
-    ) {
-      const tutRes = this.tutorial.recordInversionReversalSuccess();
-      if (tutRes.completed) {
+    // チュートリアル Step 3（反転初体験 → Step 4 ゼロ・ノヴァ試射）／ Step 4 ／ 自由練習モード
+    if (!this.tutorialMainWavesStarted) {
+      const tutStep = this.tutorial.getStep();
+      if (
+        tutStep === 'STEP_3_INVERSION' ||
+        tutStep === 'STEP_4_ZERO_NOVA' ||
+        tutStep === 'FREE_PRACTICE'
+      ) {
+        const tutRes = this.tutorial.recordInversionReversalSuccess();
         this.tutorialActiveWaveAttackId = null;
-        this.logic.setTutorialPracticeWindowActive(false);
-        this.logic.clearAllTelegraphWaves();
-        this.host.syncTutorialVisual?.(null);
-        this.host.onTutorialCompleted?.();
-        this.triggerCustomKacchoCallout(
-          '反転大成功！本番スタートだ！',
-          'proud',
-          3.2,
-          true,
-          'gold',
-        );
+        this.tutorialNextWaveCooldownSec =
+          VR_TUTORIAL_CONSTANTS.INVERSION_WAVE_INTERVAL_SEC + 0.35;
+        if (tutRes.enteredStep4Nova) {
+          // すぐ『ゼロ・ノヴァ』を試せるようエネルギーを 100% まで満タン補給
+          this.logic.grantTutorialEnergy(VR_COMBAT_CONSTANTS.ZERO_NOVA_ENERGY_COST);
+          this.audio.playSe({ kind: 'nova_ready' });
+          this.triggerCustomKacchoCallout(
+            '反転大成功！エネルギー100%で『とくしゅ（ゼロ・ノヴァ）』を試してみよう！',
+            'proud',
+            4.0,
+            true,
+            'gold',
+          );
+        } else if (
+          this.logic.getState().energy >= VR_COMBAT_CONSTANTS.ZERO_NOVA_ENERGY_COST
+        ) {
+          if (params.novaBecameReady) {
+            this.audio.playSe({ kind: 'nova_ready' });
+          }
+          this.triggerCustomKacchoCallout(
+            'エネルギー100%で『とくしゅ』を試してみよう！',
+            'excited',
+            3.2,
+            true,
+            'gold',
+          );
+        } else {
+          this.triggerCustomKacchoCallout(
+            isPerfect
+              ? 'PERFECT反転！満足したら右上の「模擬戦へ進む」へ！'
+              : 'ナイス反転！満足したら右上の「模擬戦へ進む」へ！',
+            'excited',
+            3.0,
+            true,
+            'gold',
+          );
+        }
         this.hudDirtyFlag = true;
         return;
       }
@@ -2656,7 +2844,19 @@ export class VrCombatManager {
       return;
     }
     this.finishedRunId = summary.runId;
-    this.lastResultSummary = summary;
+    this.diveComms.reset();
+
+    const acquiredEvolutions: VrEvolutionDef[] = [];
+    for (let i = 0; i < this.ownedEvolutions.length; i += 1) {
+      const def = getEvolutionDefById(this.ownedEvolutions[i]);
+      if (def) acquiredEvolutions.push(def);
+    }
+    const enrichedSummary: VrCombatResultSummary = {
+      ...summary,
+      acquiredEvolutions,
+    };
+
+    this.lastResultSummary = enrichedSummary;
     this.combatSessionActive = false;
 
     this.releaseAllCombatInputs();
@@ -2680,17 +2880,17 @@ export class VrCombatManager {
     this.audio.stopBgm(false);
     this.audio.playSe({
       kind: 'result_fanfare',
-      outcome: summary.outcome,
-      rank: summary.rank,
+      outcome: enrichedSummary.outcome,
+      rank: enrichedSummary.rank,
     });
 
-    if (summary.outcome === 'victory') {
+    if (enrichedSummary.outcome === 'victory') {
       this.triggerKacchoCallout('victory', true);
     }
 
     const st = this.logic.getState();
     this.rebuildHudSnapshot('result', st.accessMode);
-    this.host.onCombatFinished?.(summary);
+    this.host.onCombatFinished?.(enrichedSummary);
     this.notifyHudDirty();
   }
 
@@ -3567,6 +3767,60 @@ export class VrCombatManager {
         }
       }
 
+      // 0b. 練習ドローンへのパルス命中フィードバック（STEP_3 / STEP_4 / FREE_PRACTICE・撃破せず何度でも練習可能）
+      if (
+        !this.tutorialMainWavesStarted &&
+        (this.tutorial.getStep() === 'STEP_3_INVERSION' ||
+          this.tutorial.getStep() === 'STEP_4_ZERO_NOVA' ||
+          this.tutorial.getStep() === 'FREE_PRACTICE')
+      ) {
+        const dx = this.tutorialDroneX;
+        const dy = VR_TUTORIAL_CONSTANTS.DRONE_Y;
+        const dz = this.tutorialDroneZ;
+        const droneHitR = 0.95 + VR_COMBAT_CONSTANTS.PULSE_HIT_RADIUS_M;
+        const droneDistSq = segmentPointDistSq3D(
+          prevX,
+          prevY,
+          prevZ,
+          nextX,
+          nextY,
+          nextZ,
+          dx,
+          dy,
+          dz,
+        );
+        if (droneDistSq <= droneHitR * droneHitR) {
+          this.vfx.spawnHitSparks(
+            nextX,
+            nextY,
+            nextZ,
+            p.empowered ? 'electric' : 'cyan',
+            p.empowered ? hitSparkCount + 4 : hitSparkCount,
+          );
+          this.audio.playSe({
+            kind: 'pulse_hit',
+            armored: false,
+          });
+          // 自由練習中は射撃でも少量エネルギー補給（ゼロ・ノヴァ練習をしやすくする）
+          if (this.tutorial.isInFreePractice()) {
+            const bonus = this.logic.grantTutorialEnergy(8);
+            if (bonus.novaBecameReady) {
+              this.audio.playSe({ kind: 'nova_ready' });
+              this.triggerCustomKacchoCallout(
+                'エネルギー100%で『とくしゅ』を試してみよう！',
+                'excited',
+                3.2,
+                true,
+                'gold',
+              );
+            }
+          }
+          p.active = false;
+          this.hudDirtyFlag = true;
+          continue;
+        }
+      }
+
       // 1. 敵ヒット判定（線分 vs 球）
       let hitEnemy: VrEnemySnapshot | null = null;
       let closestEnemyDistSq = Infinity;
@@ -3871,6 +4125,11 @@ export class VrCombatManager {
       if (def) activeEvolutions.push(def);
     }
 
+    const diveCommsSnap =
+      isStageActive && this.tutorialMainWavesStarted
+        ? this.diveComms.getSnapshot()
+        : null;
+
     this.hudSnapshot = {
       active: isStageActive || (phase === 'result' && this.lastResultSummary !== null),
       runId: st.runId,
@@ -3918,8 +4177,14 @@ export class VrCombatManager {
       nearbyTerminalDistM: this.nearbyTerminalDistM,
       lockOnTarget: isStageActive ? this.lockOnHudTarget : null,
       reversalPopup: isStageActive ? this.reversalPopup : null,
+      // ダイブ直後通信アクティブ中は既存コムバーを排他非表示にし表示重複ゼロを保証
       kacchoCallout:
-        isStageActive || phase === 'result' ? this.kacchoCallout : null,
+        diveCommsSnap !== null
+          ? null
+          : isStageActive || phase === 'result'
+            ? this.kacchoCallout
+            : null,
+      diveComms: diveCommsSnap,
       hitFlash01: isStageActive ? this.hitFlash01 : 0,
       novaFlash01: isStageActive ? this.novaFlash01 : 0,
       reversalFlash01: isStageActive ? this.reversalFlash01 : 0,
