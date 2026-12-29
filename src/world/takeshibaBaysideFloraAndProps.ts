@@ -857,6 +857,7 @@ export function buildTakeshibaFloraAndProps(
   const lampGlobeGeo = trackGeo(mergeSimpleGeometries(lampGlobeParts, true));
 
   const lampGlobeMat = trackMat(
+    // quality-guard-ignore: 夜間発光する乳白ガラス街灯グローブ（直後の registerNightEmissive で発光制御）
     new THREE.MeshStandardMaterial({
       color: 0xf1f5f9,
       roughness: 0.18,
@@ -940,12 +941,15 @@ export function buildTakeshibaFloraAndProps(
   // 6. 海辺のリアル植栽（元の街共有リアル広葉樹＋羽状ヤシ＋石材プランター＆低木）
   // =========================================================================
   // 6-A. 多段石材プランター（ベース幅木＋石材パネル胴体＋面取り御影石笠石）＋ 培養土ベッド
+  // POLISH-ZF1-WIDE-AND-PLAZA: 旧実装は胴体天面(0.31+0.21=0.52)と培養土天面(0.47+0.05=0.52)が同一Y=0.52で
+  // Z-fighting を起こしていたため、胴体天面を Y=0.50（笠石下端と厳密接合）へ下げ、培養土天面を Y=0.555
+  // （胴体天面比 +0.055m 分離・笠石天面 0.610 より 5.5cm 低く収容）へ引き上げてチカチカを完全根治する。
   const planterStoneGeo = trackGeo(
     mergeSimpleGeometries(
       [
         makeBox(2.04, 0.1, 2.04, 0, 0.05, 0),
-        makeBox(1.88, 0.42, 1.88, 0, 0.31, 0),
-        // 四辺の御影石笠石フレーム（中央の培養土を囲む立体縁）
+        makeBox(1.88, 0.4, 1.88, 0, 0.3, 0),
+        // 四辺の御影石笠石フレーム（中央の培養土を囲む立体縁：Y∈[0.50, 0.61]、内寸 1.60×1.60）
         makeBox(2.08, 0.11, 0.24, 0, 0.555, -0.92),
         makeBox(2.08, 0.11, 0.24, 0, 0.555, 0.92),
         makeBox(0.24, 0.11, 1.64, -0.92, 0.555, 0),
@@ -954,7 +958,7 @@ export function buildTakeshibaFloraAndProps(
       true,
     ),
   );
-  const planterSoilGeo = trackGeo(makeBox(1.64, 0.1, 1.64, 0, 0.47, 0));
+  const planterSoilGeo = trackGeo(makeBox(1.62, 0.08, 1.62, 0, 0.515, 0));
   const planterSoilMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: texBundle.planterSoilMap,
@@ -1055,12 +1059,12 @@ export function buildTakeshibaFloraAndProps(
     planterInst.setMatrixAt(i, _dummy.matrix);
     planterSoilInst.setMatrixAt(i, _dummy.matrix);
 
-    // 各プランター内の四隅に海辺低木を 3 株配置（土面と幹の境目を自然に彩る）
+    // 各プランター内の四隅に海辺低木を 3 株配置（土面 Y=0.555 に根元を軽く埋め込み自然に彩る）
     for (let s = 0; s < 3; s += 1) {
       const a = (s / 3) * Math.PI * 2 + i * 0.7;
       shrubSpots.push({
         x: tr.x + Math.cos(a) * 0.48,
-        y: gy + 0.48,
+        y: gy + 0.535,
         z: tr.z + Math.sin(a) * 0.48,
         yaw: a + 0.5,
         scale: 0.72 + ((i + s) % 3) * 0.1,
@@ -1071,7 +1075,7 @@ export function buildTakeshibaFloraAndProps(
     if (tr.kind === 'palm') {
       const scXZ = tr.scale * (0.94 + ((i * 23) % 13) * 0.01);
       const scY = tr.scale * (0.95 + ((i * 37) % 11) * 0.01);
-      _dummy.position.set(tr.x, gy + 0.46, tr.z);
+      _dummy.position.set(tr.x, gy + 0.51, tr.z);
       _dummy.rotation.set(0, (i * 1.47) % (Math.PI * 2), 0);
       _dummy.scale.set(scXZ, scY, scXZ);
       _dummy.updateMatrix();
@@ -1085,7 +1089,7 @@ export function buildTakeshibaFloraAndProps(
         id: `bayside_broadleaf_tree_${i}`,
         x: tr.x,
         z: tr.z,
-        baseY: gy + 0.46,
+        baseY: gy + 0.51,
         scale: tr.scale * 0.94,
         yaw: (i * 1.37) % (Math.PI * 2),
         hasPit: false,

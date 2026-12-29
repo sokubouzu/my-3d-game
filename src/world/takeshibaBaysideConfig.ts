@@ -203,11 +203,11 @@ export const TAKESHIBA_BUILDING_COLLIDERS: readonly TakeshibaBuildingRect[] = [
   },
   {
     id: 'bayside_zero_frontier_arena',
-    minX: 94.0,
-    maxX: 116.0,
-    minZ: 27.0,
-    maxZ: 57.0,
-    maxY: 15.5,
+    minX: 96.4,
+    maxX: 111.86,
+    minZ: 24.9,
+    maxZ: 56.4,
+    maxY: 16.5,
     kind: 'arena',
     label: 'VRアリーナ',
   },
@@ -1256,8 +1256,8 @@ export function sampleTakeshibaGroundY(x: number, z: number): number {
   ) {
     return TAKESHIBA_PIER_Y;
   }
-  // PHASE 7-ZF1: ZERO FRONTIER ARENA 専用拡張ベイサイド・フューチャーデッキ（Y=0.076m 厳密一致）
-  if (x >= 73.8 && x <= 122.0 && z >= 22.0 && z <= 59.0) {
+  // PHASE 7-ZF1 / POLISH-ZF1-WIDE-AND-PLAZA: ZERO FRONTIER ARENA 専用拡張ベイサイド・フューチャーデッキ（Y=0.076m 厳密一致）
+  if (x >= 73.8 && x <= 122.0 && z >= 15.0 && z <= 65.5) {
     return TAKESHIBA_BOARDWALK_Y;
   }
   for (let i = 0; i < TAKESHIBA_BOARDWALK_RECTS.length; i += 1) {

@@ -238,18 +238,18 @@ export const VR_ACCESS_MODE_LABELS: Readonly<
 
 /**
  * 竹芝「ZERO FRONTIER ARENA」確定配置座標（既存施設・ベンチ・街灯・ヤシ・NPCルートと 0mm 非干渉）。
- * - 既存東岸プロムナード（X=74.0）の東側海上へ専用ベイサイド・フューチャーデッキを拡張（X∈[73.8, 122.0], Z∈[22.0, 59.0]）。
+ * - 既存東岸プロムナード（X=74.0）の東側海上へ専用ベイサイド・フューチャーデッキを拡張（X∈[73.8, 122.0], Z∈[15.0, 65.5]）。
  * - 駅前広場（Z∈[44, 59]）の延長線上に幅 12.8m の開放ゲート（Z∈[45.2, 58.0]）を設け、既存要素を一切移動せずに直通接続。
  * - デッキ天面 Y = 0.076m（TAKESHIBA_BOARDWALK_Y 厳密一致）、海面 -1.35m（最大波高 -1.11m）に対し 1.026m 以上のクリアランスを確保。
  */
 export const VR_ARENA_PLACEMENT = {
   rootName: 'TakeshibaZeroFrontierArenaRoot',
-  /** 拡張専用デッキ範囲 (48.2m × 37.0m) */
+  /** 拡張専用デッキ範囲 (48.2m × 50.5m：ワイド化スタジアム全幅 43.90m を南北各 3.16m 余裕で収容) */
   deckRect: {
     minX: 73.8,
     maxX: 122.0,
-    minZ: 22.0,
-    maxZ: 59.0,
+    minZ: 15.0,
+    maxZ: 65.5,
     topY: 0.076,
   },
   /** 東岸プロムナードからの開放アプローチ開口 (X=73.7) */
@@ -258,19 +258,19 @@ export const VR_ARENA_PLACEMENT = {
     minZ: 45.2,
     maxZ: 58.0,
   },
-  /** アリーナ本体フットプリント（新スタジアム GLB 実測: 奥行 19.32m × 全幅 34.57m × 全高 15.68m、正面 -X 向き） */
+  /** アリーナ本体フットプリント（ワイド化スタジアム GLB 実測: 奥行 20.77m × 全幅 43.90m × 全高 16.46m、正面 -X 向き） */
   building: {
     id: 'bayside_zero_frontier_arena',
     centerX: 105.0,
     centerZ: 42.0,
-    minX: 92.94,
-    maxX: 112.26,
-    minZ: 23.56,
-    maxZ: 58.14,
-    depthX: 19.32,
-    widthZ: 34.57,
-    heightY: 15.68,
-    hologramPeakY: 28.92,
+    minX: 92.97,
+    maxX: 113.73,
+    minZ: 18.3,
+    maxZ: 62.2,
+    depthX: 20.77,
+    widthZ: 43.9,
+    heightY: 16.46,
+    hologramPeakY: 29.61,
     label: 'VRアリーナ',
   },
   /** エントランス大アーチ前 受付カウンター＆専任スタッフNPC */
@@ -302,23 +302,23 @@ export const VR_ARENA_PLACEMENT = {
     centerZ: 42.0,
     radiusM: 22.0,
   },
-  /** 屋上左側最大プロジェクター台座（15.0m 守護神機 GLB 厳密接地、アリーナローカル基準・zf_arena_building_hq.glb 実測同期） */
+  /** 屋上左側最大プロジェクター台座（15.0m 守護神機 GLB 厳密接地、ワイド化 zf_arena_building_hq.glb 実測同期） */
   roofMechMountLocal: {
-    x: -5.51,
-    y: 13.92,
-    z: -5.38,
+    x: -4.99,
+    y: 14.61,
+    z: -7.12,
   },
-  /** 屋上中央プロジェクター台座（透過ホログラムロゴ「ZERO / FRONTIER」、アリーナローカル基準・GLB実測同期） */
+  /** 屋上中央プロジェクター台座（透過ホログラムロゴ「ZERO / FRONTIER」、ワイド化 GLB 実測同期） */
   roofLogoPedestalLocal: {
-    x: -5.28,
-    y: 13.92,
-    z: 0.44,
+    x: -4.75,
+    y: 14.61,
+    z: 0.27,
   },
-  /** 屋上右側プロジェクター台座（大型カッチョ立体ホログラム、アリーナローカル基準・GLB実測同期） */
+  /** 屋上右側プロジェクター台座（大型カッチョ立体ホログラム、ワイド化 GLB 実測同期） */
   roofKacchoPedestalLocal: {
-    x: -5.44,
-    y: 13.92,
-    z: 6.4,
+    x: -4.91,
+    y: 14.61,
+    z: 7.84,
   },
   /** 元の街・さくら中央駅前 サイバー告知ボード（黒潮ニュースビジョン (-20.5, 86.2) の東側対称位置） */
   cityPromoBoard: {
