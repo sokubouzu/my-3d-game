@@ -23,7 +23,13 @@ import type {
   VrCombatSeKind,
   VrCombatSePayload,
   VrEnemyKind,
+  VrRealSfxKey,
 } from './vrCombatTypes.ts';
+import {
+  VR_PRELOAD_SFX_KEYS,
+  buildVrSfxUrl,
+  evaluateRealSfxPlaybackPlan,
+} from './vrCombatLogic.ts';
 
 export interface VrCombatAudioHost {
   readonly getAudioContext: () => AudioContext | null;
@@ -579,6 +585,15 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
   private pulseHitStreak = 0;
   private lastPulseHitTime = -Infinity;
 
+  // PR #2.5: 実録 MP3 AudioBuffer キャッシュ＆同時発音・デバウンス管理
+  private readonly decodedSfxBuffers = new Map<VrRealSfxKey, AudioBuffer>();
+  private readonly inFlightSfxLoads = new Set<VrRealSfxKey>();
+  private readonly lastRealSfxTime = new Map<VrRealSfxKey, number>();
+  private readonly activeRealSfxCount = new Map<VrRealSfxKey, number>();
+  private mechStepVariantIndex = 0;
+  private realSfxPreloadStartedForCtx: AudioContext | null = null;
+  private sfxPitchCounter = 0;
+
   // タブ可視性リスナー管理
   private visibilityListenerAttached = false;
   private readonly handleVisibilityChange = (): void => {
@@ -638,6 +653,8 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     const ctx = this.ensureGraph();
     if (!ctx) return;
 
+    this.preloadCoreRealSfx(ctx);
+
     const state = ctx.state as string;
     if (state === 'suspended' || state === 'interrupted') {
       try {
@@ -664,6 +681,13 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
       this.nextStepTime = ctx.currentTime + 0.035;
       this.startSequencerLoop();
     }
+  }
+
+  public preloadSfxKey(key: VrRealSfxKey): void {
+    if (this.disposed) return;
+    const ctx = this.ensureGraph();
+    if (!ctx) return;
+    this.loadSingleRealSfx(ctx, key);
   }
 
   public startBgm(trackId: VrCombatBgmTrackId, initialWave?: number): void {
@@ -859,41 +883,178 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     }
 
     switch (event.kind) {
-      case 'pulse_fire':
-        this.playSePulseFire(ctx, now);
+      case 'pulse_fire': {
+        const key = event.empowered ? 'vr_counter_shot' : 'vr_pulse_shot';
+        const res = this.tryPlayRealSfx(ctx, now, key, { priority: 5 });
+        if (res === 'fallback') {
+          this.playSePulseFire(ctx, now);
+        }
         break;
-      case 'pulse_hit':
-        this.playSePulseHit(ctx, now, Boolean(event.armored));
+      }
+      case 'pulse_hit': {
+        const armored = Boolean(event.armored);
+        const res = this.tryPlayRealSfx(ctx, now, 'vr_hit_confirm', {
+          priority: 5,
+          gainScale: armored ? 0.85 : 1.0,
+          rateScale: armored ? 0.86 : 1.0,
+        });
+        if (res === 'fallback') {
+          this.playSePulseHit(ctx, now, armored);
+        }
         break;
-      case 'dodge_step':
-        this.playSeDodgeStep(ctx, now);
+      }
+      case 'cluster_boom': {
+        const dist = event.distanceM ?? 8;
+        const att = clamp(1.12 - dist / 26, 0.35, 1.0);
+        const res = this.tryPlayRealSfx(ctx, now, 'vr_cluster_boom', {
+          priority: 7,
+          gainScale: att,
+        });
+        if (res === 'fallback') {
+          this.playSeEnemyProjectileImpact(ctx, now, dist, false);
+        }
         break;
-      case 'telegraph_charge':
-        this.playSeTelegraphCharge(ctx, now, Boolean(event.heavy));
+      }
+      case 'dodge_step': {
+        const res = this.tryPlayRealSfx(ctx, now, 'vr_step_boost', {
+          priority: 6,
+        });
+        if (res === 'fallback') {
+          this.playSeDodgeStep(ctx, now);
+        }
         break;
-      case 'reversal_window_cue':
+      }
+      case 'telegraph_charge': {
+        const heavy = Boolean(event.heavy);
+        const res = this.tryPlayRealSfx(ctx, now, 'vr_enemy_charge', {
+          priority: 6,
+          gainScale: heavy ? 1.08 : 0.85,
+          rateScale: heavy ? 0.9 : 1.06,
+        });
+        if (res === 'fallback') {
+          this.playSeTelegraphCharge(ctx, now, heavy);
+        }
+        break;
+      }
+      case 'reversal_window_cue': {
+        // 既存の高音クリスタル金属シンセを維持しつつ、居合抜き実録音を軽めに重ねて視認・聴覚反応を最大化
         this.playSeReversalWindowCue(ctx, now);
+        this.tryPlayRealSfx(ctx, now, 'vr_reversal_slash', {
+          priority: 8,
+          gainScale: 0.42,
+          rateScale: 1.12,
+        });
         break;
-      case 'reversal_success':
-        this.playSeReversalSuccess(
-          ctx,
-          now,
-          event.comboMultiplier ?? 1.0,
-          Boolean(event.heavy) || (event.energyGain ?? 0) >= 50,
-        );
+      }
+      case 'reversal_success': {
+        const combo = event.comboMultiplier ?? 1.0;
+        const heavy = Boolean(event.heavy) || (event.energyGain ?? 0) >= 50;
+        const comboStep = Math.round(clamp((combo - 1.0) / 0.1, 0, 5));
+        const slashRes = this.tryPlayRealSfx(ctx, now, 'vr_reversal_slash', {
+          priority: 10,
+          gainScale: heavy ? 0.92 : 0.72,
+          rateScale: 1.0 + comboStep * 0.02,
+          forceWet: true,
+        });
+        const chargeRes = this.tryPlayRealSfx(ctx, now, 'vr_reversal_charge', {
+          priority: 9,
+          delaySec: 0.02,
+          gainScale: heavy ? 0.95 : 0.8,
+          rateScale: 1.0 + comboStep * 0.025,
+          forceWet: true,
+        });
+        const gainRes = this.tryPlayRealSfx(ctx, now, 'vr_reversal_gain', {
+          priority: 9,
+          delaySec: 0.085,
+          gainScale: heavy ? 0.95 : 0.82,
+          rateScale: 1.0 + comboStep * 0.03,
+          forceWet: true,
+        });
+        if (
+          slashRes === 'fallback' &&
+          chargeRes === 'fallback' &&
+          gainRes === 'fallback'
+        ) {
+          this.playSeReversalSuccess(ctx, now, combo, heavy);
+        }
         break;
+      }
       case 'nova_ready':
         this.playSeNovaReady(ctx, now);
         break;
-      case 'zero_nova_cast':
-        this.playSeZeroNovaCast(ctx, now);
+      case 'zero_nova_cast': {
+        // ゼロ・ノヴァ発動：vr_nova_release + vr_nova_blast の2層大迫力再生（未ロード時は既存シンセへ完全フォールバック）
+        const relRes = this.tryPlayRealSfx(ctx, now, 'vr_nova_release', {
+          priority: 12,
+          gainScale: 1.0,
+          forceWet: true,
+        });
+        const blastRes = this.tryPlayRealSfx(ctx, now, 'vr_nova_blast', {
+          priority: 12,
+          delaySec: 0.055,
+          gainScale: 1.0,
+          forceWet: true,
+        });
+        if (relRes === 'fallback' && blastRes === 'fallback') {
+          this.playSeZeroNovaCast(ctx, now);
+        }
         break;
-      case 'enemy_defeat':
-        this.playSeEnemyDefeat(ctx, now, event.enemyKind ?? 'sec_drone_01');
+      }
+      case 'nova_hit': {
+        const hitRes = this.tryPlayRealSfx(ctx, now, 'vr_nova_hit', {
+          priority: 11,
+          delaySec: 0.08,
+          gainScale: 1.0,
+          forceWet: true,
+        });
+        if (hitRes === 'fallback') {
+          this.playSePulseHit(ctx, now, false);
+        }
         break;
-      case 'player_hit':
-        this.playSePlayerHit(ctx, now);
+      }
+      case 'enemy_defeat': {
+        const enemyKind = event.enemyKind ?? 'sec_drone_01';
+        if (enemyKind === 'sentinel_02') {
+          // ウォーカー撃破：大爆発 + 巨大ロボット倒壊の2層再生
+          const walkerRes = this.tryPlayRealSfx(ctx, now, 'vr_defeat_walker', {
+            priority: 11,
+            forceWet: true,
+          });
+          const collapseRes = this.tryPlayRealSfx(
+            ctx,
+            now,
+            'vr_mech_collapse',
+            {
+              priority: 10,
+              delaySec: 0.14,
+              forceWet: true,
+            },
+          );
+          if (walkerRes === 'fallback' && collapseRes === 'fallback') {
+            this.playSeEnemyDefeat(ctx, now, enemyKind);
+          }
+        } else if (enemyKind === 'sec_drone_01') {
+          const droneRes = this.tryPlayRealSfx(ctx, now, 'vr_defeat_drone', {
+            priority: 9,
+            forceWet: true,
+          });
+          if (droneRes === 'fallback') {
+            this.playSeEnemyDefeat(ctx, now, enemyKind);
+          }
+        } else {
+          this.playSeEnemyDefeat(ctx, now, enemyKind);
+        }
         break;
+      }
+      case 'player_hit': {
+        const res = this.tryPlayRealSfx(ctx, now, 'vr_player_hit', {
+          priority: 10,
+        });
+        if (res === 'fallback') {
+          this.playSePlayerHit(ctx, now);
+        }
+        break;
+      }
       case 'shield_low_warn':
         this.playSeShieldLowWarn(ctx, now);
         break;
@@ -911,20 +1072,91 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
       case 'vr_ui_click':
         this.playSeUiClick(ctx, now);
         break;
-      case 'sentinel_footstep':
-        this.playSeSentinelFootstep(ctx, now, event.distanceM ?? 8);
+      case 'sentinel_footstep': {
+        const dist = event.distanceM ?? 8;
+        const att = clamp(1.12 - dist / 22, 0.22, 1.0);
+        const stepKeys: readonly VrRealSfxKey[] = [
+          'vr_mech_step_1',
+          'vr_mech_step_2',
+          'vr_mech_step_3',
+        ];
+        const stepKey = stepKeys[this.mechStepVariantIndex % stepKeys.length];
+        this.mechStepVariantIndex =
+          (this.mechStepVariantIndex + 1) % stepKeys.length;
+        const res = this.tryPlayRealSfx(ctx, now, stepKey, {
+          priority: 4,
+          gainScale: att,
+        });
+        if (res === 'fallback') {
+          this.playSeSentinelFootstep(ctx, now, dist);
+        }
         break;
-      case 'enemy_plasma_fire':
-        this.playSeEnemyPlasmaFire(ctx, now, Boolean(event.heavy));
+      }
+      case 'enemy_plasma_fire': {
+        const heavy = Boolean(event.heavy);
+        const key: VrRealSfxKey = heavy ? 'vr_cannon_fire' : 'vr_drone_fire';
+        const res = this.tryPlayRealSfx(ctx, now, key, {
+          priority: heavy ? 7 : 6,
+        });
+        if (res === 'fallback') {
+          this.playSeEnemyPlasmaFire(ctx, now, heavy);
+        }
         break;
-      case 'enemy_projectile_impact':
-        this.playSeEnemyProjectileImpact(
-          ctx,
-          now,
-          event.distanceM ?? 10,
-          Boolean(event.heavy),
-        );
+      }
+      case 'enemy_projectile_impact': {
+        const dist = event.distanceM ?? 10;
+        const heavy = Boolean(event.heavy);
+        const att = clamp(1.15 - dist / 24, 0.25, 1.0) * (heavy ? 1.05 : 0.78);
+        const res = this.tryPlayRealSfx(ctx, now, 'vr_impact_boom', {
+          priority: heavy ? 8 : 6,
+          gainScale: att,
+          rateScale: heavy ? 0.94 : 1.08,
+        });
+        if (res === 'fallback') {
+          this.playSeEnemyProjectileImpact(ctx, now, dist, heavy);
+        }
         break;
+      }
+      case 'evo_pick': {
+        const res = this.tryPlayRealSfx(ctx, now, 'vr_evo_pick', {
+          priority: 9,
+          forceWet: true,
+        });
+        if (res === 'fallback') {
+          this.playSeTerminalActivate(ctx, now);
+        }
+        break;
+      }
+      case 'evo_chrono': {
+        const res = this.tryPlayRealSfx(ctx, now, 'vr_evo_chrono', {
+          priority: 9,
+          forceWet: true,
+        });
+        if (res === 'fallback') {
+          this.playSeReversalWindowCue(ctx, now);
+        }
+        break;
+      }
+      case 'evo_bolt': {
+        const res = this.tryPlayRealSfx(ctx, now, 'vr_evo_bolt', {
+          priority: 7,
+          forceWet: true,
+        });
+        if (res === 'fallback') {
+          this.playSePulseHit(ctx, now, false);
+        }
+        break;
+      }
+      case 'evo_heal': {
+        const res = this.tryPlayRealSfx(ctx, now, 'vr_evo_heal', {
+          priority: 8,
+          forceWet: true,
+        });
+        if (res === 'fallback') {
+          this.playSeNovaReady(ctx, now);
+        }
+        break;
+      }
     }
   }
 
@@ -955,6 +1187,8 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     this.stopVoiceSet(this.activeBgmVoices, true);
     this.stopVoiceSet(this.activeSeVoices, true);
     this.lastSeTimeByKind.clear();
+    this.lastRealSfxTime.clear();
+    this.activeRealSfxCount.clear();
     this.lastShieldLowWarnTime = -Infinity;
     this.pulseHitStreak = 0;
     this.lastPulseHitTime = -Infinity;
@@ -1132,6 +1366,11 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     this.sharedBuffers = null;
     this.ctx = null;
     this.lastAppliedMasterGain = -1;
+    this.decodedSfxBuffers.clear();
+    this.inFlightSfxLoads.clear();
+    this.lastRealSfxTime.clear();
+    this.activeRealSfxCount.clear();
+    this.realSfxPreloadStartedForCtx = null;
   }
 
   private safeReadHostMuted(): boolean {
@@ -1239,6 +1478,7 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     sources: AudioScheduledSourceNode[],
     nodes: AudioNode[],
     primaryEndSource: AudioScheduledSourceNode,
+    onCleanup?: () => void,
   ): void {
     const set = pool === 'se' ? this.activeSeVoices : this.activeBgmVoices;
     const limit = pool === 'se' ? MAX_SE_VOICES : MAX_BGM_VOICES;
@@ -1283,6 +1523,9 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
         for (let i = 0; i < voice.nodes.length; i++) {
           safeDisconnect(voice.nodes[i]);
         }
+        if (onCleanup) {
+          onCleanup();
+        }
       },
     };
 
@@ -1299,6 +1542,157 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
       snapshot[i].cleanup(immediate);
     }
     set.clear();
+  }
+
+  private resolveRealSfxBaseUrl(): string {
+    try {
+      const rawBase =
+        typeof import.meta.env.BASE_URL === 'string' &&
+        import.meta.env.BASE_URL.length > 0
+          ? import.meta.env.BASE_URL
+          : './';
+      return rawBase;
+    } catch {
+      return './';
+    }
+  }
+
+  private preloadCoreRealSfx(ctx: AudioContext): void {
+    if (this.disposed) return;
+    if (this.realSfxPreloadStartedForCtx === ctx) return;
+    if (
+      typeof fetch !== 'function' ||
+      typeof ctx.decodeAudioData !== 'function'
+    ) {
+      return;
+    }
+    this.realSfxPreloadStartedForCtx = ctx;
+    for (let i = 0; i < VR_PRELOAD_SFX_KEYS.length; i += 1) {
+      this.loadSingleRealSfx(ctx, VR_PRELOAD_SFX_KEYS[i]);
+    }
+  }
+
+  private loadSingleRealSfx(ctx: AudioContext, key: VrRealSfxKey): void {
+    if (this.disposed || this.ctx !== ctx) return;
+    if (this.decodedSfxBuffers.has(key) || this.inFlightSfxLoads.has(key)) {
+      return;
+    }
+    if (
+      typeof fetch !== 'function' ||
+      typeof ctx.decodeAudioData !== 'function'
+    ) {
+      return;
+    }
+
+    this.inFlightSfxLoads.add(key);
+    const url = buildVrSfxUrl(this.resolveRealSfxBaseUrl(), key);
+
+    fetch(url)
+      .then((res) => {
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        return res.arrayBuffer();
+      })
+      .then((arrayBuf) => {
+        if (this.disposed || this.ctx !== ctx) return null;
+        return ctx.decodeAudioData(arrayBuf.slice(0));
+      })
+      .then((decoded) => {
+        if (!decoded || this.disposed || this.ctx !== ctx) return;
+        this.decodedSfxBuffers.set(key, decoded);
+      })
+      .catch(() => {
+        // ネットワーク失敗・デコード失敗時は無音/例外を起こさず既存プロシージャルシンセへ安全フォールバック
+      })
+      .finally(() => {
+        this.inFlightSfxLoads.delete(key);
+      });
+  }
+
+  private tryPlayRealSfx(
+    ctx: AudioContext,
+    now: number,
+    key: VrRealSfxKey,
+    options?: {
+      readonly priority?: number;
+      readonly gainScale?: number;
+      readonly rateScale?: number;
+      readonly delaySec?: number;
+      readonly forceWet?: boolean;
+    },
+  ): 'played' | 'fallback' | 'debounced' {
+    if (!this.seBus || !this.seWetSend) return 'fallback';
+
+    const decoded = this.decodedSfxBuffers.get(key) ?? null;
+    const lastPlayed = this.lastRealSfxTime.get(key) ?? -Infinity;
+    const activeCount = this.activeRealSfxCount.get(key) ?? 0;
+
+    const plan = evaluateRealSfxPlaybackPlan({
+      key,
+      nowSec: now,
+      lastPlayedAtSec: lastPlayed,
+      activeCountForKey: activeCount,
+      hasDecodedBuffer: decoded !== null,
+    });
+
+    if (plan.mode === 'debounced') {
+      return 'debounced';
+    }
+    if (plan.mode === 'fallback_synth' || decoded === null) {
+      this.loadSingleRealSfx(ctx, key);
+      return 'fallback';
+    }
+
+    this.lastRealSfxTime.set(key, now);
+    this.activeRealSfxCount.set(key, activeCount + 1);
+
+    const src = ctx.createBufferSource();
+    src.buffer = decoded;
+
+    // 連射・ヒット・足音の耳疲れを防ぐ微小ピッチ揺らぎ
+    this.sfxPitchCounter = (this.sfxPitchCounter + 1) % 17;
+    const jitterT = ((this.sfxPitchCounter * 7) % 17) / 16;
+    const baseRate =
+      plan.spec.pitchMin + (plan.spec.pitchMax - plan.spec.pitchMin) * jitterT;
+    src.playbackRate.value = clamp(
+      baseRate * (options?.rateScale ?? 1.0),
+      0.65,
+      1.5,
+    );
+
+    const gainNode = ctx.createGain();
+    gainNode.gain.value = clamp(
+      plan.spec.gain * (options?.gainScale ?? 1.0),
+      0.01,
+      1.25,
+    );
+
+    src.connect(gainNode);
+    gainNode.connect(this.seBus);
+    if (plan.spec.sendWet || options?.forceWet) {
+      gainNode.connect(this.seWetSend);
+    }
+
+    const startTime = now + Math.max(0, options?.delaySec ?? 0);
+    this.registerVoice(
+      'se',
+      options?.priority ?? 6,
+      [src],
+      [gainNode],
+      src,
+      () => {
+        const cur = this.activeRealSfxCount.get(key) ?? 0;
+        if (cur <= 1) {
+          this.activeRealSfxCount.delete(key);
+        } else {
+          this.activeRealSfxCount.set(key, cur - 1);
+        }
+      },
+    );
+
+    src.start(startTime);
+    return 'played';
   }
 
   private getSeThrottleSec(kind: VrCombatSeKind): number {
@@ -1319,6 +1713,10 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
         return 0.35;
       case 'zero_nova_cast':
         return 0.28;
+      case 'nova_hit':
+        return 0.07;
+      case 'cluster_boom':
+        return 0.06;
       case 'enemy_defeat':
         return 0.055;
       case 'player_hit':
@@ -1337,6 +1735,14 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
         return 0.055;
       case 'enemy_projectile_impact':
         return 0.045;
+      case 'evo_pick':
+        return 0.12;
+      case 'evo_chrono':
+        return 0.12;
+      case 'evo_bolt':
+        return 0.1;
+      case 'evo_heal':
+        return 0.14;
     }
   }
 

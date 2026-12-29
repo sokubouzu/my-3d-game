@@ -43,6 +43,8 @@ import {
   type VrKacchoCombarEntry,
   type VrKacchoCombarTrigger,
   type VrPulseAttemptResult,
+  type VrRealSfxKey,
+  type VrRealSfxSpec,
   type VrReversalGrade,
   type VrScoreCalcInput,
   type VrTelegraphStrength,
@@ -3369,5 +3371,437 @@ export class VrDiveCommsController {
     };
   }
 }
+
+// =============================================================================
+// PR #2.5: 実録 MP3 効果音カタログ・デバウンス／フォールバック判定・ゼロ・ノヴァ演出計算（純粋ロジック）
+// =============================================================================
+
+/**
+ * VR 模擬戦用 実録 MP3 効果音カタログ（全 26 キー）。
+ * - `preload: true` の 23 キー（合計約 1.40 MB <= 1.5 MB 目安）のみを VR 入室時に事前ロード。
+ * - `vr_evo_chrono` / `vr_evo_bolt` / `vr_evo_heal` は該当進化取得時にオンデマンドプリロード。
+ */
+export const VR_REAL_SFX_CATALOG: Readonly<Record<VrRealSfxKey, VrRealSfxSpec>> = {
+  vr_pulse_shot: {
+    key: 'vr_pulse_shot',
+    filename: 'vr_pulse_shot.mp3',
+    preload: true,
+    gain: 0.38,
+    minIntervalSec: 0.048,
+    pitchMin: 0.95,
+    pitchMax: 1.05,
+    maxConcurrent: 4,
+    sendWet: false,
+  },
+  vr_counter_shot: {
+    key: 'vr_counter_shot',
+    filename: 'vr_counter_shot.mp3',
+    preload: true,
+    gain: 0.52,
+    minIntervalSec: 0.052,
+    pitchMin: 0.97,
+    pitchMax: 1.04,
+    maxConcurrent: 3,
+    sendWet: true,
+  },
+  vr_hit_confirm: {
+    key: 'vr_hit_confirm',
+    filename: 'vr_hit_confirm.mp3',
+    preload: true,
+    gain: 0.40,
+    minIntervalSec: 0.048,
+    pitchMin: 0.94,
+    pitchMax: 1.06,
+    maxConcurrent: 4,
+    sendWet: false,
+  },
+  vr_cluster_boom: {
+    key: 'vr_cluster_boom',
+    filename: 'vr_cluster_boom.mp3',
+    preload: true,
+    gain: 0.68,
+    minIntervalSec: 0.068,
+    pitchMin: 0.95,
+    pitchMax: 1.05,
+    maxConcurrent: 3,
+    sendWet: true,
+  },
+  vr_enemy_charge: {
+    key: 'vr_enemy_charge',
+    filename: 'vr_enemy_charge.mp3',
+    preload: true,
+    gain: 0.54,
+    minIntervalSec: 0.12,
+    pitchMin: 0.96,
+    pitchMax: 1.04,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_reversal_slash: {
+    key: 'vr_reversal_slash',
+    filename: 'vr_reversal_slash.mp3',
+    preload: true,
+    gain: 0.82,
+    minIntervalSec: 0.065,
+    pitchMin: 0.98,
+    pitchMax: 1.03,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_reversal_charge: {
+    key: 'vr_reversal_charge',
+    filename: 'vr_reversal_charge.mp3',
+    preload: true,
+    gain: 0.78,
+    minIntervalSec: 0.055,
+    pitchMin: 0.98,
+    pitchMax: 1.05,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_reversal_gain: {
+    key: 'vr_reversal_gain',
+    filename: 'vr_reversal_gain.mp3',
+    preload: true,
+    gain: 0.82,
+    minIntervalSec: 0.065,
+    pitchMin: 0.98,
+    pitchMax: 1.06,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_step_boost: {
+    key: 'vr_step_boost',
+    filename: 'vr_step_boost.mp3',
+    preload: true,
+    gain: 0.56,
+    minIntervalSec: 0.085,
+    pitchMin: 0.95,
+    pitchMax: 1.05,
+    maxConcurrent: 2,
+    sendWet: false,
+  },
+  vr_drone_fire: {
+    key: 'vr_drone_fire',
+    filename: 'vr_drone_fire.mp3',
+    preload: true,
+    gain: 0.52,
+    minIntervalSec: 0.06,
+    pitchMin: 0.95,
+    pitchMax: 1.05,
+    maxConcurrent: 3,
+    sendWet: false,
+  },
+  vr_cannon_fire: {
+    key: 'vr_cannon_fire',
+    filename: 'vr_cannon_fire.mp3',
+    preload: true,
+    gain: 0.72,
+    minIntervalSec: 0.07,
+    pitchMin: 0.94,
+    pitchMax: 1.04,
+    maxConcurrent: 3,
+    sendWet: true,
+  },
+  vr_impact_boom: {
+    key: 'vr_impact_boom',
+    filename: 'vr_impact_boom.mp3',
+    preload: true,
+    gain: 0.76,
+    minIntervalSec: 0.055,
+    pitchMin: 0.94,
+    pitchMax: 1.05,
+    maxConcurrent: 3,
+    sendWet: true,
+  },
+  vr_mech_step_1: {
+    key: 'vr_mech_step_1',
+    filename: 'vr_mech_step_1.mp3',
+    preload: true,
+    gain: 0.48,
+    minIntervalSec: 0.14,
+    pitchMin: 0.94,
+    pitchMax: 1.06,
+    maxConcurrent: 2,
+    sendWet: false,
+  },
+  vr_mech_step_2: {
+    key: 'vr_mech_step_2',
+    filename: 'vr_mech_step_2.mp3',
+    preload: true,
+    gain: 0.48,
+    minIntervalSec: 0.14,
+    pitchMin: 0.94,
+    pitchMax: 1.06,
+    maxConcurrent: 2,
+    sendWet: false,
+  },
+  vr_mech_step_3: {
+    key: 'vr_mech_step_3',
+    filename: 'vr_mech_step_3.mp3',
+    preload: true,
+    gain: 0.48,
+    minIntervalSec: 0.14,
+    pitchMin: 0.94,
+    pitchMax: 1.06,
+    maxConcurrent: 2,
+    sendWet: false,
+  },
+  vr_defeat_drone: {
+    key: 'vr_defeat_drone',
+    filename: 'vr_defeat_drone.mp3',
+    preload: true,
+    gain: 0.78,
+    minIntervalSec: 0.06,
+    pitchMin: 0.95,
+    pitchMax: 1.05,
+    maxConcurrent: 3,
+    sendWet: true,
+  },
+  vr_defeat_walker: {
+    key: 'vr_defeat_walker',
+    filename: 'vr_defeat_walker.mp3',
+    preload: true,
+    gain: 0.90,
+    minIntervalSec: 0.08,
+    pitchMin: 0.96,
+    pitchMax: 1.03,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_mech_collapse: {
+    key: 'vr_mech_collapse',
+    filename: 'vr_mech_collapse.mp3',
+    preload: true,
+    gain: 0.86,
+    minIntervalSec: 0.08,
+    pitchMin: 0.96,
+    pitchMax: 1.03,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_nova_release: {
+    key: 'vr_nova_release',
+    filename: 'vr_nova_release.mp3',
+    preload: true,
+    gain: 0.92,
+    minIntervalSec: 0.25,
+    pitchMin: 0.98,
+    pitchMax: 1.02,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_nova_blast: {
+    key: 'vr_nova_blast',
+    filename: 'vr_nova_blast.mp3',
+    preload: true,
+    gain: 0.94,
+    minIntervalSec: 0.25,
+    pitchMin: 0.98,
+    pitchMax: 1.02,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_nova_hit: {
+    key: 'vr_nova_hit',
+    filename: 'vr_nova_hit.mp3',
+    preload: true,
+    gain: 0.86,
+    minIntervalSec: 0.07,
+    pitchMin: 0.96,
+    pitchMax: 1.04,
+    maxConcurrent: 3,
+    sendWet: true,
+  },
+  vr_player_hit: {
+    key: 'vr_player_hit',
+    filename: 'vr_player_hit.mp3',
+    preload: true,
+    gain: 0.76,
+    minIntervalSec: 0.11,
+    pitchMin: 0.96,
+    pitchMax: 1.04,
+    maxConcurrent: 2,
+    sendWet: false,
+  },
+  vr_evo_pick: {
+    key: 'vr_evo_pick',
+    filename: 'vr_evo_pick.mp3',
+    preload: true,
+    gain: 0.76,
+    minIntervalSec: 0.12,
+    pitchMin: 0.98,
+    pitchMax: 1.02,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_evo_chrono: {
+    key: 'vr_evo_chrono',
+    filename: 'vr_evo_chrono.mp3',
+    preload: false,
+    gain: 0.78,
+    minIntervalSec: 0.15,
+    pitchMin: 0.98,
+    pitchMax: 1.02,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_evo_bolt: {
+    key: 'vr_evo_bolt',
+    filename: 'vr_evo_bolt.mp3',
+    preload: false,
+    gain: 0.62,
+    minIntervalSec: 0.12,
+    pitchMin: 0.95,
+    pitchMax: 1.05,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_evo_heal: {
+    key: 'vr_evo_heal',
+    filename: 'vr_evo_heal.mp3',
+    preload: false,
+    gain: 0.66,
+    minIntervalSec: 0.15,
+    pitchMin: 0.98,
+    pitchMax: 1.04,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+};
+
+export const VR_PRELOAD_SFX_KEYS: readonly VrRealSfxKey[] = (
+  Object.keys(VR_REAL_SFX_CATALOG) as VrRealSfxKey[]
+).filter((key) => VR_REAL_SFX_CATALOG[key].preload);
+
+/**
+ * `import.meta.env.BASE_URL` 準拠の安全な VR 音声 URL を構築する純粋関数。
+ */
+export function buildVrSfxUrl(baseUrl: string, key: VrRealSfxKey): string {
+  const trimmed = typeof baseUrl === 'string' && baseUrl.length > 0 ? baseUrl : './';
+  const normalizedBase = trimmed.endsWith('/') ? trimmed : `${trimmed}/`;
+  const spec = VR_REAL_SFX_CATALOG[key];
+  return `${normalizedBase}assets/audio/vr/${spec.filename}`;
+}
+
+export interface VrRealSfxPlaybackPlan {
+  readonly mode: 'real' | 'fallback_synth' | 'debounced';
+  readonly reason: 'ok' | 'min_interval' | 'max_concurrent' | 'buffer_not_ready';
+  readonly spec: VrRealSfxSpec;
+}
+
+/**
+ * 実録 MP3 再生時のデバウンス・同時発音上限・シンセフォールバック判定（純粋関数）。
+ */
+export function evaluateRealSfxPlaybackPlan(params: {
+  readonly key: VrRealSfxKey;
+  readonly nowSec: number;
+  readonly lastPlayedAtSec: number;
+  readonly activeCountForKey: number;
+  readonly hasDecodedBuffer: boolean;
+}): VrRealSfxPlaybackPlan {
+  const spec = VR_REAL_SFX_CATALOG[params.key];
+  const elapsed = params.nowSec - params.lastPlayedAtSec;
+  if (Number.isFinite(elapsed) && elapsed < spec.minIntervalSec - FLOAT_EPS) {
+    return { mode: 'debounced', reason: 'min_interval', spec };
+  }
+  if (!params.hasDecodedBuffer) {
+    return { mode: 'fallback_synth', reason: 'buffer_not_ready', spec };
+  }
+  if (params.activeCountForKey >= spec.maxConcurrent) {
+    return { mode: 'debounced', reason: 'max_concurrent', spec };
+  }
+  return { mode: 'real', reason: 'ok', spec };
+}
+
+export interface ZeroNovaFxState {
+  readonly cutinActive: boolean;
+  readonly cutinRemainingSec: number;
+  readonly cutinProgress01: number;
+  readonly fovOffsetDeg: number;
+  readonly shakeActive: boolean;
+}
+
+/**
+ * 『ゼロ・ノヴァ』発動からの経過時間（秒）に基づき、
+ * HUD カットイン残時間・カメラ FOV 衝撃パルス（最大 +7.5°）・シェイク活性を算出する純粋関数。
+ */
+export function computeZeroNovaFxState(
+  elapsedSec: number,
+  lowStimulus = false,
+): ZeroNovaFxState {
+  const cutinDur = VR_COMBAT_CONSTANTS.ZERO_NOVA_CUTIN_DURATION_SEC;
+  const fovDur = VR_COMBAT_CONSTANTS.ZERO_NOVA_FOV_PULSE_DURATION_SEC;
+  const shakeDur = VR_COMBAT_CONSTANTS.ZERO_NOVA_SHAKE_DURATION_SEC;
+
+  if (!Number.isFinite(elapsedSec) || elapsedSec < 0) {
+    return {
+      cutinActive: false,
+      cutinRemainingSec: 0,
+      cutinProgress01: 0,
+      fovOffsetDeg: 0,
+      shakeActive: false,
+    };
+  }
+
+  const cutinActive = elapsedSec < cutinDur - FLOAT_EPS;
+  const cutinRemainingSec = cutinActive ? Math.max(0, cutinDur - elapsedSec) : 0;
+  const cutinProgress01 = Math.max(0, Math.min(1, elapsedSec / cutinDur));
+
+  const maxFovDeg = lowStimulus
+    ? VR_COMBAT_CONSTANTS.ZERO_NOVA_FOV_PULSE_MAX_DEG * 0.4
+    : VR_COMBAT_CONSTANTS.ZERO_NOVA_FOV_PULSE_MAX_DEG;
+
+  let fovOffsetDeg = 0;
+  if (elapsedSec < fovDur - FLOAT_EPS) {
+    const attackSec = 0.055;
+    if (elapsedSec <= attackSec) {
+      const u = elapsedSec / attackSec;
+      const easeOut = 1 - (1 - u) * (1 - u);
+      fovOffsetDeg = maxFovDeg * easeOut;
+    } else {
+      const u = (elapsedSec - attackSec) / Math.max(0.01, fovDur - attackSec);
+      const inv = Math.max(0, Math.min(1, 1 - u));
+      fovOffsetDeg = maxFovDeg * inv * inv * inv;
+    }
+  }
+
+  const shakeActive = !lowStimulus && elapsedSec < shakeDur - FLOAT_EPS;
+
+  return {
+    cutinActive,
+    cutinRemainingSec,
+    cutinProgress01,
+    fovOffsetDeg,
+    shakeActive,
+  };
+}
+
+/**
+ * ゼロ・ノヴァ発動中心から敵を押し出す水平ノックバックベクトルを算出する純粋関数。
+ */
+export function computeZeroNovaKnockbackOffset(
+  originX: number,
+  originZ: number,
+  enemyX: number,
+  enemyZ: number,
+  pushDistanceM: number,
+): { readonly dx: number; readonly dz: number } {
+  const safePush = sanitizeNonNegativeNumber(pushDistanceM, 0);
+  if (safePush <= FLOAT_EPS) {
+    return { dx: 0, dz: 0 };
+  }
+  const vx = enemyX - originX;
+  const vz = enemyZ - originZ;
+  const len = Math.hypot(vx, vz);
+  if (!Number.isFinite(len) || len <= 1e-4) {
+    return { dx: 0, dz: safePush };
+  }
+  return {
+    dx: (vx / len) * safePush,
+    dz: (vz / len) * safePush,
+  };
+}
+
 
 

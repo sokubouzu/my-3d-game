@@ -330,6 +330,7 @@ import {
   type GuardianMathChallenge,
   type VrAccessMode,
   type VrCityReturnSnapshot,
+  type VrDiverRank,
   type VrStageId,
   type ZeroFrontierStatusSnapshot,
 } from '../vr/vrTypes';
@@ -940,6 +941,15 @@ export function startGameEngine(
     | null = null;
   let vrSessionManager: VrSessionManager | null = null;
   let vrCombatManager: VrCombatManager | null = null;
+  let vrCombatFovOffsetDeg = 0;
+  let lastSyncedVrDiverRank: VrDiverRank | null = null;
+  const syncVrConciergeDiverRank = (force = false): void => {
+    if (!vrSessionManager || !takeshibaArea) return;
+    const rank = vrSessionManager.getStatusSnapshot().diverProfile.diverRank;
+    if (!force && rank === lastSyncedVrDiverRank) return;
+    lastSyncedVrDiverRank = rank;
+    takeshibaArea.setVrDiverRank(rank);
+  };
   const SAFE_GAMEPLAY_CAMERA_MIN_FOV_DEG = 45;
   const SAFE_GAMEPLAY_CAMERA_MAX_FOV_DEG = 78;
   const clampGameplayCameraFov = (targetFovDeg: number): number => {
@@ -952,6 +962,7 @@ export function startGameEngine(
     );
   };
   const resetGameplayCameraFovAndZoom = (resetDistance = true): void => {
+    vrCombatFovOffsetDeg = 0;
     if (resetDistance) {
       tpsCamera.resetZoomAndDistance();
     }
@@ -3408,6 +3419,7 @@ export function startGameEngine(
         kuroshioMysterySave.stage === 'completed',
       );
       takeshibaArea?.setNightFactor(timeOfDayController?.getNightFactor() ?? 0);
+      syncVrConciergeDiverRank(true);
     } else if (targetArea === 'island') {
       enforceTakeshibaCityHidden();
       takeshibaArea?.endNpcDialogue(null);
@@ -4270,6 +4282,19 @@ export function startGameEngine(
     addCameraShake: (intensity, decayRate) => {
       tpsCamera.addShake(intensity, decayRate);
     },
+    setCameraFovOffsetDeg: (offsetDeg) => {
+      if (isDisposed || islandBinocularsActive) return;
+      const safeOffset =
+        vrSessionManager?.isVrActive() && Number.isFinite(offsetDeg)
+          ? Math.max(-4, Math.min(10, offsetDeg))
+          : 0;
+      if (Math.abs(safeOffset - vrCombatFovOffsetDeg) <= 1e-3) return;
+      vrCombatFovOffsetDeg = safeOffset;
+      camera.fov = clampGameplayCameraFov(
+        BINOCULAR_DEFAULT_TPS_FOV_DEG + vrCombatFovOffsetDeg,
+      );
+      camera.updateProjectionMatrix();
+    },
     getAudioContext: () => soundManager.getAudioContext(),
     isAudioMuted: () => soundManager.isMuted(),
     getMasterVolume01: () => soundManager.getMasterVolume(),
@@ -4307,6 +4332,7 @@ export function startGameEngine(
       resetGameplayCameraFovAndZoom(false);
       resetViewportScrollSafe();
       vrSessionManager?.notifyCombatFinished(summary);
+      syncVrConciergeDiverRank();
     },
     syncTutorialVisual: (state) => {
       vrStageEnv?.setTutorialVisualState(state);
@@ -4376,12 +4402,16 @@ export function startGameEngine(
         vrCombatManager ? vrCombatManager.abortRun() : null,
       onVrCombatStopAndPurge: (phase, accessMode) => {
         vrCombatManager?.stopAndPurgeAll(phase, accessMode);
+        if (Math.abs(vrCombatFovOffsetDeg) > 1e-4) {
+          resetGameplayCameraFovAndZoom(false);
+        }
       },
       onVrUiClickSe: () => {
         vrCombatManager?.playUiClickSe();
       },
       onSaveDirty: persistZeroFrontierSaveImmediate,
       onStatusChanged: () => {
+        syncVrConciergeDiverRank();
         emitStatusSafe?.();
       },
       getAudioContext: () => soundManager.getAudioContext(),
@@ -4389,6 +4419,7 @@ export function startGameEngine(
     },
     homeGarageSystem.getInitialSavedZeroFrontier(),
   );
+  syncVrConciergeDiverRank(true);
   homeGarageSystem.setZeroFrontierProvider(() =>
     vrSessionManager
       ? vrSessionManager.getSaveRecord()

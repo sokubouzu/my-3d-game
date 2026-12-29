@@ -16,6 +16,7 @@ import {
   type VrEnemyWaveProgress,
   type VrTelegraphWaveSpec,
 } from './vrCombatTypes';
+import { computeZeroNovaKnockbackOffset } from './vrCombatLogic';
 import {
   createVrAssetModelSync,
   isVrAssetModelReady,
@@ -322,7 +323,11 @@ interface EnemyRuntime {
   animPhase: number;
   walkCyclePhase: number;
   hitFlashTimer: number;
+  novaFlashTimer: number;
   hitShakeTimer: number;
+  knockbackVx: number;
+  knockbackVz: number;
+  knockbackTimer: number;
   defeatAnimTimer: number;
   initialAttackDelaySec: number;
   chargeSpawnMissionTimeSec: number;
@@ -2223,7 +2228,11 @@ export function createVrEnemySystem(
       animPhase: enemySeq * 1.37,
       walkCyclePhase: initialWalkPhase,
       hitFlashTimer: 0,
+      novaFlashTimer: 0,
       hitShakeTimer: 0,
+      knockbackVx: 0,
+      knockbackVz: 0,
+      knockbackTimer: 0,
       defeatAnimTimer: 0,
       initialAttackDelaySec: spec.initialDelaySec,
       chargeSpawnMissionTimeSec: 0,
@@ -3173,11 +3182,28 @@ export function createVrEnemySystem(
     if (enemy.hitFlashTimer > 0) {
       enemy.hitFlashTimer = Math.max(0, enemy.hitFlashTimer - dt);
     }
+    if (enemy.novaFlashTimer > 0) {
+      enemy.novaFlashTimer = Math.max(0, enemy.novaFlashTimer - dt);
+    }
     if (enemy.hitShakeTimer > 0) {
       enemy.hitShakeTimer = Math.max(0, enemy.hitShakeTimer - dt);
     }
     if (enemy.flinchRemainingSec > 0) {
       enemy.flinchRemainingSec = Math.max(0, enemy.flinchRemainingSec - dt);
+    }
+    if (enemy.knockbackTimer > 0) {
+      const kbDt = Math.min(dt, enemy.knockbackTimer);
+      enemy.knockbackTimer = Math.max(0, enemy.knockbackTimer - dt);
+      enemy.x += enemy.knockbackVx * kbDt;
+      enemy.z += enemy.knockbackVz * kbDt;
+      const damp = Math.exp(-7.5 * kbDt);
+      enemy.knockbackVx *= damp;
+      enemy.knockbackVz *= damp;
+      clampEnemyPositionInArena(enemy);
+      if (enemy.knockbackTimer <= 0) {
+        enemy.knockbackVx = 0;
+        enemy.knockbackVz = 0;
+      }
     }
 
     // 撃破パワーダウン演出
@@ -3522,10 +3548,15 @@ export function createVrEnemySystem(
   ): void {
     const t = enemy.animPhase;
     const hp01 = enemy.maxHp > 0 ? clamp01(enemy.hp / enemy.maxHp) : 0;
-    const flash01 = enemy.hitFlashTimer > 0 ? clamp01(enemy.hitFlashTimer / 0.14) : 0;
+    const hitFlash01 =
+      enemy.hitFlashTimer > 0 ? clamp01(enemy.hitFlashTimer / 0.14) : 0;
+    const novaFlash01 =
+      enemy.novaFlashTimer > 0 ? clamp01(enemy.novaFlashTimer / 0.42) : 0;
+    const flash01 = Math.max(hitFlash01, novaFlash01);
 
     // 撃破シーケンス：一瞬の赤熱過負荷フラッシュ（0.075s）→ 爆散消失
     if (!enemy.alive || enemy.state === 'defeated') {
+      enemy.rootGroup.position.set(enemy.x, enemy.y, enemy.z);
       const dur = enemy.kind === 'sentinel_02' ? 0.65 : 0.55;
       const flashPhaseSec = enemy.kind === 'hologram_target' ? 0.04 : 0.085;
       const vanishEndSec = enemy.kind === 'sentinel_02' ? 0.28 : 0.22;
@@ -4218,7 +4249,14 @@ export function createVrEnemySystem(
           emIntensity = rec.baseEmissiveIntensity * (0.55 + pulse * 0.35);
         }
 
-        if (flash01 > 0) {
+        if (novaFlash01 > 0) {
+          SCRATCH_COLOR_A.lerp(COLOR_WHITE_FLASH, novaFlash01 * 0.92);
+          SCRATCH_COLOR_B.copy(COLOR_CYAN_ICE).lerp(
+            COLOR_WHITE_FLASH,
+            novaFlash01 * 0.65,
+          );
+          emIntensity += novaFlash01 * 3.4;
+        } else if (flash01 > 0) {
           SCRATCH_COLOR_A.lerp(COLOR_WHITE_FLASH, flash01 * 0.85);
           SCRATCH_COLOR_B.lerp(COLOR_WHITE_FLASH, flash01 * 0.75);
           emIntensity += flash01 * 2.4;
@@ -4440,10 +4478,62 @@ export function createVrEnemySystem(
     for (let k = 0; k < novaCandidateIds.length; k += 1) {
       const targetId = novaCandidateIds[k];
       for (let i = 0; i < enemies.length; i += 1) {
-        if (enemies[i].id === targetId) {
-          const res = applyDamageInternal(enemies[i], damage, stunSec, true);
+        const enemy = enemies[i];
+        if (enemy.id === targetId) {
+          // プレイヤー反対方向への明確なノックバック押し出し＋ひるみ＋白シアン発光フラッシュ
+          const instantPushM =
+            enemy.kind === 'sec_drone_01'
+              ? 0.65
+              : enemy.kind === 'sentinel_02'
+                ? 0.42
+                : 0.3;
+          const slideSpeedMps =
+            enemy.kind === 'sec_drone_01'
+              ? 14.5
+              : enemy.kind === 'sentinel_02'
+                ? 9.2
+                : 6.5;
+          const pushOffset = computeZeroNovaKnockbackOffset(
+            centerX,
+            centerZ,
+            enemy.x,
+            enemy.z,
+            instantPushM,
+          );
+          const slideVel = computeZeroNovaKnockbackOffset(
+            centerX,
+            centerZ,
+            enemy.x,
+            enemy.z,
+            slideSpeedMps,
+          );
+
+          const res = applyDamageInternal(enemy, damage, stunSec, true);
           if (res.hit && res.enemy) {
-            hitEnemies.push(res.enemy);
+            enemy.x += pushOffset.dx;
+            enemy.z += pushOffset.dz;
+            clampEnemyPositionInArena(enemy);
+            enemy.knockbackVx = slideVel.dx;
+            enemy.knockbackVz = slideVel.dz;
+            enemy.knockbackTimer = 0.26;
+            enemy.novaFlashTimer = 0.42;
+            enemy.hitFlashTimer = Math.max(enemy.hitFlashTimer, 0.36);
+            enemy.hitShakeTimer = Math.max(enemy.hitShakeTimer, 0.32);
+            enemy.rootGroup.position.set(enemy.x, enemy.y, enemy.z);
+
+            if (!res.defeated) {
+              applyFlinchInternal(
+                enemy,
+                Math.max(stunSec, VR_COMBAT_CONSTANTS.REVERSAL_ENEMY_FLINCH_SEC),
+              );
+              enemy.novaFlashTimer = 0.42;
+              enemy.hitFlashTimer = Math.max(enemy.hitFlashTimer, 0.36);
+              enemy.hitShakeTimer = Math.max(enemy.hitShakeTimer, 0.32);
+            } else {
+              syncEnemySnapshotInPlace(enemy);
+            }
+
+            hitEnemies.push(cloneSnapshot(enemy));
             if (res.defeated) defeatedCount += 1;
           }
           break;

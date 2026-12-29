@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {
+  VR_PRELOAD_SFX_KEYS,
+  VR_REAL_SFX_CATALOG,
   VrChapter1TutorialStateMachine,
   VrCombatLogicEngine,
   VrDiveCommsController,
@@ -8,6 +10,7 @@ import {
   buildKacchoCombarEntry,
   buildOfficialRankingBoard,
   buildVrDefeatHint,
+  buildVrSfxUrl,
   canExecuteVrCombatAction,
   computeClusterPulseTrigger,
   computeEnemyTimeScale,
@@ -15,8 +18,11 @@ import {
   computePlayerSpeedMultiplier,
   computeProvisionalOfficialRank,
   computeVrCombatScoreAndRank,
+  computeZeroNovaFxState,
+  computeZeroNovaKnockbackOffset,
   drawEvolutionChoices,
   evaluateDiverRankProgression,
+  evaluateRealSfxPlaybackPlan,
   evaluateReversalTiming,
   isPointInsideTelegraphHazard,
   sanitizeZeroFrontierDiverProfile,
@@ -2463,6 +2469,172 @@ test('22. Post-dive operator Aria & Kaccho comms script selection (first 8.0s vs
   assert.equal(ctrl.isActive(), false);
   assert.equal(ctrl.getSnapshot(), null);
   assert.equal(ctrl.skip(), false);
+});
+
+// =============================================================================
+// PR #2.5: 実録 MP3 効果音カタログ・URL規約・デバウンス/フォールバック判定
+// =============================================================================
+test('PR2.5-1. Real SFX catalog uses strict ASCII filenames, BASE_URL builder, balanced gains, and curated preload list', () => {
+  const allKeys = Object.keys(VR_REAL_SFX_CATALOG) as Array<
+    keyof typeof VR_REAL_SFX_CATALOG
+  >;
+  assert.equal(allKeys.length, 26);
+
+  for (const key of allKeys) {
+    const spec = VR_REAL_SFX_CATALOG[key];
+    assert.equal(spec.key, key);
+    assert.match(spec.filename, /^vr_[a-z0-9_]+\.mp3$/);
+    assert.ok(spec.gain > 0 && spec.gain <= 1.0, `gain out of range for ${key}`);
+    assert.ok(spec.minIntervalSec >= 0.045, `debounce too short for ${key}`);
+    assert.ok(
+      spec.pitchMin >= 0.9 && spec.pitchMax <= 1.1 && spec.pitchMin <= spec.pitchMax,
+      `pitch bounds invalid for ${key}`,
+    );
+    assert.ok(spec.maxConcurrent >= 1 && spec.maxConcurrent <= 6);
+  }
+
+  // プリロード厳選リスト（23件：合計約1.40MB <= 1.5MB 目安）
+  assert.equal(VR_PRELOAD_SFX_KEYS.length, 23);
+  assert.ok(VR_PRELOAD_SFX_KEYS.includes('vr_pulse_shot'));
+  assert.ok(VR_PRELOAD_SFX_KEYS.includes('vr_reversal_slash'));
+  assert.ok(VR_PRELOAD_SFX_KEYS.includes('vr_nova_release'));
+  assert.ok(VR_PRELOAD_SFX_KEYS.includes('vr_nova_blast'));
+  assert.ok(VR_PRELOAD_SFX_KEYS.includes('vr_nova_hit'));
+  assert.ok(VR_PRELOAD_SFX_KEYS.includes('vr_evo_pick'));
+  assert.equal(VR_PRELOAD_SFX_KEYS.includes('vr_evo_bolt'), false);
+
+  // 連射音は控えめ (0.35〜0.45)、大技・反転は迫力重視 (0.75〜0.95)
+  assert.ok(VR_REAL_SFX_CATALOG.vr_pulse_shot.gain >= 0.35 && VR_REAL_SFX_CATALOG.vr_pulse_shot.gain <= 0.45);
+  assert.ok(VR_REAL_SFX_CATALOG.vr_hit_confirm.gain >= 0.35 && VR_REAL_SFX_CATALOG.vr_hit_confirm.gain <= 0.45);
+  assert.ok(VR_REAL_SFX_CATALOG.vr_nova_release.gain >= 0.75 && VR_REAL_SFX_CATALOG.vr_nova_release.gain <= 0.95);
+  assert.ok(VR_REAL_SFX_CATALOG.vr_nova_blast.gain >= 0.75 && VR_REAL_SFX_CATALOG.vr_nova_blast.gain <= 0.95);
+  assert.ok(VR_REAL_SFX_CATALOG.vr_reversal_slash.gain >= 0.75 && VR_REAL_SFX_CATALOG.vr_reversal_slash.gain <= 0.95);
+
+  // BASE_URL 経由のパス構築検証（GitHub Pages サブパス対応）
+  assert.equal(
+    buildVrSfxUrl('/my-3d-game/', 'vr_pulse_shot'),
+    '/my-3d-game/assets/audio/vr/vr_pulse_shot.mp3',
+  );
+  assert.equal(
+    buildVrSfxUrl('/my-3d-game', 'vr_nova_blast'),
+    '/my-3d-game/assets/audio/vr/vr_nova_blast.mp3',
+  );
+  assert.equal(
+    buildVrSfxUrl('', 'vr_reversal_slash'),
+    './assets/audio/vr/vr_reversal_slash.mp3',
+  );
+});
+
+test('PR2.5-2. Real SFX playback planner enforces debounce, concurrent voice cap, and synth fallback', () => {
+  // 1. バッファ未ロード時は既存シンセへシームレスフォールバック
+  const fallbackPlan = evaluateRealSfxPlaybackPlan({
+    key: 'vr_pulse_shot',
+    nowSec: 10.0,
+    lastPlayedAtSec: -Infinity,
+    activeCountForKey: 0,
+    hasDecodedBuffer: false,
+  });
+  assert.equal(fallbackPlan.mode, 'fallback_synth');
+  assert.equal(fallbackPlan.reason, 'buffer_not_ready');
+
+  // 2. バッファ準備完了＆初回再生は real 採用
+  const realPlan = evaluateRealSfxPlaybackPlan({
+    key: 'vr_pulse_shot',
+    nowSec: 10.0,
+    lastPlayedAtSec: 9.9,
+    activeCountForKey: 1,
+    hasDecodedBuffer: true,
+  });
+  assert.equal(realPlan.mode, 'real');
+  assert.equal(realPlan.reason, 'ok');
+
+  // 3. デバウンス窓（0.048s 未満）内は抑制
+  const debouncedPlan = evaluateRealSfxPlaybackPlan({
+    key: 'vr_pulse_shot',
+    nowSec: 10.02,
+    lastPlayedAtSec: 10.0,
+    activeCountForKey: 1,
+    hasDecodedBuffer: true,
+  });
+  assert.equal(debouncedPlan.mode, 'debounced');
+  assert.equal(debouncedPlan.reason, 'min_interval');
+
+  // 4. 同時発音上限到達時は抑制
+  const cappedPlan = evaluateRealSfxPlaybackPlan({
+    key: 'vr_pulse_shot',
+    nowSec: 10.2,
+    lastPlayedAtSec: 10.0,
+    activeCountForKey: VR_REAL_SFX_CATALOG.vr_pulse_shot.maxConcurrent,
+    hasDecodedBuffer: true,
+  });
+  assert.equal(cappedPlan.mode, 'debounced');
+  assert.equal(cappedPlan.reason, 'max_concurrent');
+});
+
+// =============================================================================
+// PR #2.5: ゼロ・ノヴァ 4層演出タイマー・FOV パルス・ノックバックベクトル検証
+// =============================================================================
+test('PR2.5-3. Zero Nova FX timer computes 0.75s cut-in, +7.5deg FOV pulse smooth return, and low-stimulus scaling', () => {
+  // 未発動・異常値は完全ゼロ
+  const idle = computeZeroNovaFxState(-0.1, false);
+  assert.equal(idle.cutinActive, false);
+  assert.equal(idle.cutinRemainingSec, 0);
+  assert.equal(idle.fovOffsetDeg, 0);
+  assert.equal(idle.shakeActive, false);
+
+  const nanState = computeZeroNovaFxState(Number.NaN, false);
+  assert.equal(nanState.cutinActive, false);
+  assert.equal(nanState.fovOffsetDeg, 0);
+
+  // ピーク (0.055s): FOV +7.5°、カットイン活性、シェイク活性
+  const peak = computeZeroNovaFxState(0.055, false);
+  assert.equal(peak.cutinActive, true);
+  assert.ok(Math.abs(peak.fovOffsetDeg - 7.5) < 1e-6);
+  assert.equal(peak.shakeActive, true);
+  assert.ok(peak.cutinRemainingSec > 0.68 && peak.cutinRemainingSec < 0.71);
+
+  // 低刺激モード: FOV 控えめ (+3.0°)、シェイク無効
+  const peakLow = computeZeroNovaFxState(0.055, true);
+  assert.equal(peakLow.cutinActive, true);
+  assert.ok(Math.abs(peakLow.fovOffsetDeg - 3.0) < 1e-6);
+  assert.equal(peakLow.shakeActive, false);
+
+  // 中間減衰 (0.20s): FOV がスムーズに戻り途中
+  const mid = computeZeroNovaFxState(0.2, false);
+  assert.equal(mid.cutinActive, true);
+  assert.ok(mid.fovOffsetDeg > 0.2 && mid.fovOffsetDeg < 4.5);
+  assert.equal(mid.shakeActive, true);
+
+  // 0.34s 経過: FOV は完全に 0 復帰、シェイク終了、カットインは継続中
+  const postFov = computeZeroNovaFxState(0.34, false);
+  assert.equal(postFov.fovOffsetDeg, 0);
+  assert.equal(postFov.shakeActive, false);
+  assert.equal(postFov.cutinActive, true);
+  assert.ok(Math.abs(postFov.cutinRemainingSec - 0.41) < 1e-6);
+
+  // 0.75s 経過: カットインも完全終了
+  const done = computeZeroNovaFxState(0.75, false);
+  assert.equal(done.cutinActive, false);
+  assert.equal(done.cutinRemainingSec, 0);
+  assert.equal(done.fovOffsetDeg, 0);
+  assert.equal(done.shakeActive, false);
+});
+
+test('PR2.5-4. Zero Nova knockback pushes enemies directly away from player with safe zero-distance fallback', () => {
+  // 3-4-5 方向へ 2.5m 押し出し
+  const kb = computeZeroNovaKnockbackOffset(0, 0, 3, 4, 2.5);
+  assert.ok(Math.abs(kb.dx - 1.5) < 1e-6);
+  assert.ok(Math.abs(kb.dz - 2.0) < 1e-6);
+
+  // プレイヤーと同座標の敵でも NaN を出さず +Z へ安全押し出し
+  const zeroDist = computeZeroNovaKnockbackOffset(5, -3, 5, -3, 1.8);
+  assert.equal(zeroDist.dx, 0);
+  assert.ok(Math.abs(zeroDist.dz - 1.8) < 1e-6);
+
+  // 押し出し距離 0 以下は移動ゼロ
+  const zeroPush = computeZeroNovaKnockbackOffset(0, 0, 4, 4, -2);
+  assert.equal(zeroPush.dx, 0);
+  assert.equal(zeroPush.dz, 0);
 });
 
 console.log(`\nALL ${passed} VR COMBAT LOGIC TESTS PASSED`);
