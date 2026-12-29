@@ -72,6 +72,13 @@ const HUD_KEYFRAMES_CSS = `
   0% { opacity: 0; transform: translate(-50%, -8px) scale(0.96); }
   100% { opacity: 1; transform: translate(-50%, 0px) scale(1); }
 }
+@keyframes zf2NovaCutin {
+  0% { opacity: 0; transform: translate(-50%, -6px) scaleX(0.35) scaleY(0.85); }
+  14% { opacity: 1; transform: translate(-50%, 0px) scaleX(1.03) scaleY(1.02); }
+  26% { opacity: 1; transform: translate(-50%, 0px) scaleX(1) scaleY(1); }
+  82% { opacity: 1; transform: translate(-50%, 0px) scaleX(1) scaleY(1); }
+  100% { opacity: 0; transform: translate(-50%, -8px) scaleX(1.06) scaleY(0.86); }
+}
 `;
 
 function formatVrTimeMs(ms: number): string {
@@ -846,6 +853,111 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
               }}
             />
           )}
+
+          {/* ZERO NOVA 発動カットイン帯（約 0.75 秒・操作完全無阻害 pointer-events: none） */}
+          {hud.novaCutinRemainingSec > 0.01 && !isOverlayPaused && (() => {
+            const cutinRatio = Math.max(
+              0,
+              Math.min(
+                1,
+                hud.novaCutinRemainingSec /
+                  VR_COMBAT_CONSTANTS.ZERO_NOVA_CUTIN_DURATION_SEC,
+              ),
+            );
+            const cutinFadeOpacity =
+              cutinRatio < 0.2 ? Math.max(0, cutinRatio / 0.2) : 1;
+            return (
+              <div
+                key={`nova-cutin-${hud.novaCutinSeq}`}
+                aria-live="assertive"
+                style={{
+                  position: 'absolute',
+                  top: '21%',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  zIndex: 8,
+                  pointerEvents: 'none',
+                  width: 'min(640px, 90vw)',
+                  padding: '10px 26px 9px',
+                  borderRadius: '14px',
+                  background:
+                    'linear-gradient(90deg, rgba(6, 28, 52, 0.12) 0%, rgba(6, 46, 78, 0.92) 18%, rgba(14, 116, 144, 0.96) 50%, rgba(6, 46, 78, 0.92) 82%, rgba(6, 28, 52, 0.12) 100%)',
+                  borderTop: '2.5px solid #ecfeff',
+                  borderBottom: '2.5px solid #38f6ff',
+                  boxShadow: hud.lowStimulus
+                    ? '0 8px 24px rgba(0, 14, 30, 0.55)'
+                    : '0 0 38px rgba(56, 246, 255, 0.85), 0 0 68px rgba(186, 250, 255, 0.42), inset 0 0 22px rgba(255, 255, 255, 0.3)',
+                  textAlign: 'center',
+                  opacity: cutinFadeOpacity,
+                  animation: hud.lowStimulus
+                    ? 'none'
+                    : `zf2NovaCutin ${VR_COMBAT_CONSTANTS.ZERO_NOVA_CUTIN_DURATION_SEC}s cubic-bezier(0.16, 1, 0.3, 1) forwards`,
+                }}
+              >
+                <div
+                  style={{
+                    fontFamily: MONO_FONT,
+                    fontSize: 'clamp(19px, 2.7vw, 26px)',
+                    fontWeight: 900,
+                    letterSpacing: '0.14em',
+                    color: '#ffffff',
+                    textShadow: hud.lowStimulus
+                      ? '0 2px 8px rgba(3, 18, 34, 0.85)'
+                      : '0 0 14px rgba(56, 246, 255, 0.98), 0 0 28px rgba(255, 255, 255, 0.85)',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  ⚡ ZERO NOVA // FULL RELEASE
+                </div>
+                <div
+                  style={{
+                    marginTop: '3px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '10px',
+                    fontSize: '11.5px',
+                    fontWeight: 900,
+                    color: '#cffafe',
+                    letterSpacing: '0.06em',
+                  }}
+                >
+                  <span>エネルギー全解放 — 広域衝撃波</span>
+                  <span
+                    style={{
+                      fontFamily: MONO_FONT,
+                      color: '#fef08a',
+                      fontSize: '11px',
+                    }}
+                  >
+                    ENERGY 100% → 0%
+                  </span>
+                </div>
+                {/* エネルギー全消費バー演出 */}
+                <div
+                  style={{
+                    margin: '6px auto 0',
+                    width: '74%',
+                    height: '5px',
+                    borderRadius: '999px',
+                    background: 'rgba(2, 12, 26, 0.72)',
+                    border: '1px solid rgba(186, 250, 255, 0.55)',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${Math.round(cutinRatio * 100)}%`,
+                      height: '100%',
+                      borderRadius: '999px',
+                      background:
+                        'linear-gradient(90deg, #ffffff 0%, #38f6ff 60%, #fde047 100%)',
+                    }}
+                  />
+                </div>
+              </div>
+            );
+          })()}
 
           {/* 反転成功 画面端シアンホワイト一瞬フラッシュ */}
           {hud.reversalFlash01 > 0.01 && (

@@ -48,6 +48,7 @@ import {
   computeEnemyTimeScale,
   computePlayerAttackEffect,
   computePlayerSpeedMultiplier,
+  computeZeroNovaFxState,
   drawEvolutionChoices,
   evaluateReversalTiming,
   getEvolutionDefById,
@@ -108,6 +109,7 @@ export interface VrCombatManagerHost {
   readonly onTutorialCompleted?: () => void;
   readonly onSector01IntroSeen?: () => void;
   readonly addCameraShake?: (intensity: number, decayRate?: number) => void;
+  readonly setCameraFovOffsetDeg?: (offsetDeg: number) => void;
   readonly getAudioContext: () => AudioContext | null;
   readonly isAudioMuted: () => boolean;
   readonly getMasterVolume01: () => number;
@@ -486,6 +488,10 @@ export class VrCombatManager {
   private hitstopRemainingSec = 0;
   private hitFlash01 = 0;
   private novaFlash01 = 0;
+  private novaFxElapsedSec = -1;
+  private novaCutinRemainingSec = 0;
+  private novaCutinSeq = 0;
+  private lastAppliedFovOffsetDeg = 0;
   private reversalFlash01 = 0;
   private armRecoil01 = 0;
   private recentFireTimerSec = 0;
@@ -911,7 +917,14 @@ export class VrCombatManager {
     this.pendingEvolutionAfterWave = 0;
 
     this.audio.unlockAndResume();
-    this.audio.playSe({ kind: 'terminal_activate' });
+    this.audio.playSe({ kind: 'evo_pick' });
+    if (id === 'chrono_reverse') {
+      this.audio.preloadSfxKey?.('vr_evo_chrono');
+    } else if (id === 'bolt_step') {
+      this.audio.preloadSfxKey?.('vr_evo_bolt');
+    } else if (id === 'arc_impact') {
+      this.audio.preloadSfxKey?.('vr_evo_heal');
+    }
 
     const st = this.logic.getState();
     this.enemies.advanceToNextWave();
@@ -1000,6 +1013,7 @@ export class VrCombatManager {
     if (paused) {
       this.releaseAllCombatInputs();
       this.hitstopRemainingSec = 0;
+      this.resetCameraFovOffset();
     }
     this.logic.setPaused(paused);
     this.audio.setPaused(paused);
@@ -1220,7 +1234,10 @@ export class VrCombatManager {
       pose.z,
       VR_COMBAT_CONSTANTS.ZERO_NOVA_RADIUS_M,
     );
-    this.novaFlash01 = this.lowStimulus ? 0.34 : 0.78;
+    this.novaFlash01 = this.lowStimulus ? 0.38 : 0.9;
+    this.novaFxElapsedSec = 0;
+    this.novaCutinSeq += 1;
+    this.novaCutinRemainingSec = VR_COMBAT_CONSTANTS.ZERO_NOVA_CUTIN_DURATION_SEC;
 
     const novaRes: VrEnemyNovaResult = this.enemies.applyAreaNova(
       pose.x,
@@ -1232,7 +1249,7 @@ export class VrCombatManager {
 
     const hasArcImpact = this.ownedEvolutions.includes('arc_impact');
     let arcHealed = false;
-    const sparkCount = this.lowStimulus ? 5 : 10;
+    const sparkCount = this.lowStimulus ? 6 : 14;
     for (let i = 0; i < novaRes.hitEnemies.length; i += 1) {
       const hitEnemy = novaRes.hitEnemies[i];
       if (hasArcImpact) {
@@ -1250,6 +1267,7 @@ export class VrCombatManager {
           if (!arcHealed) {
             arcHealed = true;
             this.logic.healShield(VR_COMBAT_CONSTANTS.EVO_ARC_IMPACT_HEAL_HP);
+            this.audio.playSe({ kind: 'evo_heal' });
           }
         }
       }
@@ -1262,20 +1280,32 @@ export class VrCombatManager {
       );
     }
 
+    if (novaRes.hitCount > 0) {
+      this.audio.playSe({ kind: 'nova_hit' });
+      if (VR_COMBAT_CONSTANTS.ZERO_NOVA_HITSTOP_SEC > this.hitstopRemainingSec) {
+        this.hitstopRemainingSec = VR_COMBAT_CONSTANTS.ZERO_NOVA_HITSTOP_SEC;
+      }
+    }
+
+    // カメラ衝撃演出：約 0.26 秒の強めパンチシェイク＋FOV +7.5° パルス開始
     if (!this.lowStimulus) {
-      this.host.addCameraShake?.(0.32, 6.5);
+      this.host.addCameraShake?.(0.46, 5.2);
     }
 
     // チュートリアル Step 4（ゼロ・ノヴァ試射）＆自由練習モード中の処理
     if (!this.tutorialMainWavesStarted) {
       this.tutorialActiveWaveAttackId = null;
       this.tutorialNextWaveCooldownSec = 1.1;
+      this.audio.playSe({ kind: 'nova_hit' });
+      if (VR_COMBAT_CONSTANTS.ZERO_NOVA_HITSTOP_SEC > this.hitstopRemainingSec) {
+        this.hitstopRemainingSec = VR_COMBAT_CONSTANTS.ZERO_NOVA_HITSTOP_SEC;
+      }
       this.vfx.spawnHitSparks(
         this.tutorialDroneX,
         VR_TUTORIAL_CONSTANTS.DRONE_Y,
         this.tutorialDroneZ,
         'electric',
-        this.lowStimulus ? 6 : 14,
+        this.lowStimulus ? 6 : 16,
       );
       const novaTutRes = this.tutorial.recordZeroNovaPracticeCast();
       if (novaTutRes.enteredFreePractice) {
@@ -1854,6 +1884,7 @@ export class VrCombatManager {
     slot.z = z;
     slot.remainingSec = VR_COMBAT_CONSTANTS.EVO_BOLT_STEP_DURATION_SEC;
     slot.tickAccSec = VR_COMBAT_CONSTANTS.EVO_BOLT_STEP_TICK_SEC * 0.85;
+    this.audio.playSe({ kind: 'evo_bolt' });
   }
 
   private updateBoltStepRings(dt: number): void {
@@ -1965,10 +1996,20 @@ export class VrCombatManager {
     }
   }
 
+  private resetCameraFovOffset(): void {
+    this.novaFxElapsedSec = -1;
+    this.novaCutinRemainingSec = 0;
+    if (Math.abs(this.lastAppliedFovOffsetDeg) > 1e-4) {
+      this.lastAppliedFovOffsetDeg = 0;
+      this.host.setCameraFovOffsetDeg?.(0);
+    }
+  }
+
   private purgeTransientCombatObjects(): void {
     this.hitstopRemainingSec = 0;
     this.hitFlash01 = 0;
     this.novaFlash01 = 0;
+    this.resetCameraFovOffset();
     this.reversalFlash01 = 0;
     this.armRecoil01 = 0;
     this.recentFireTimerSec = 0;
@@ -2015,6 +2056,28 @@ export class VrCombatManager {
     }
     if (this.novaFlash01 > 0) {
       this.novaFlash01 = Math.max(0, this.novaFlash01 - dt * 2.1);
+    }
+    if (this.novaFxElapsedSec >= 0) {
+      this.novaFxElapsedSec += dt;
+      const fx = computeZeroNovaFxState(this.novaFxElapsedSec, this.lowStimulus);
+      const prevCutinActive = this.novaCutinRemainingSec > 0;
+      this.novaCutinRemainingSec = fx.cutinRemainingSec;
+      if (Math.abs(fx.fovOffsetDeg - this.lastAppliedFovOffsetDeg) > 1e-3) {
+        this.lastAppliedFovOffsetDeg = fx.fovOffsetDeg;
+        this.host.setCameraFovOffsetDeg?.(fx.fovOffsetDeg);
+      }
+      if (prevCutinActive && !fx.cutinActive) {
+        this.hudDirtyFlag = true;
+      }
+      if (!fx.cutinActive && fx.fovOffsetDeg <= 1e-4) {
+        this.novaFxElapsedSec = -1;
+        this.novaCutinRemainingSec = 0;
+        if (Math.abs(this.lastAppliedFovOffsetDeg) > 1e-4) {
+          this.lastAppliedFovOffsetDeg = 0;
+          this.host.setCameraFovOffsetDeg?.(0);
+        }
+        this.hudDirtyFlag = true;
+      }
     }
     if (this.reversalFlash01 > 0) {
       this.reversalFlash01 = Math.max(0, this.reversalFlash01 - dt * 4.5);
@@ -2570,6 +2633,7 @@ export class VrCombatManager {
     if (this.ownedEvolutions.includes('chrono_reverse')) {
       this.chronoSlowRemainingSec =
         VR_COMBAT_CONSTANTS.EVO_CHRONO_REVERSE_DURATION_SEC;
+      this.audio.playSe({ kind: 'evo_chrono' });
     }
 
     // 進化「カウンター・ショック」: 反転成功時にプレイヤー周囲 6m へ衝撃波＆ダメージ＆ひるみ
@@ -2861,6 +2925,7 @@ export class VrCombatManager {
 
     this.releaseAllCombatInputs();
     this.hitstopRemainingSec = 0;
+    this.resetCameraFovOffset();
 
     for (let i = 0; i < MAX_PROJECTILES; i += 1) {
       this.projectilePool[i].active = false;
@@ -3212,7 +3277,7 @@ export class VrCombatManager {
     this.armRecoil01 = 1.0;
     this.recentFireTimerSec = 0.85;
     this.vfx.triggerBlasterRecoil();
-    this.audio.playSe({ kind: 'pulse_fire' });
+    this.audio.playSe({ kind: 'pulse_fire', empowered: isEmpowered });
 
     return blendedYaw;
   }
@@ -3667,7 +3732,13 @@ export class VrCombatManager {
     );
   }
 
-  private triggerClusterPulseImpact(x: number, y: number, z: number): void {
+  private triggerClusterPulseImpact(
+    x: number,
+    y: number,
+    z: number,
+    playerX?: number,
+    playerZ?: number,
+  ): void {
     this.enemies.applyAreaDamageAndFlinch(
       x,
       z,
@@ -3681,6 +3752,14 @@ export class VrCombatManager {
       z,
       VR_COMBAT_CONSTANTS.EVO_CLUSTER_PULSE_RADIUS_M,
     );
+    const distM =
+      playerX !== undefined && playerZ !== undefined
+        ? Math.hypot(x - playerX, z - playerZ)
+        : 8;
+    this.audio.playSe({
+      kind: 'cluster_boom',
+      distanceM: distM,
+    });
   }
 
   private updateProjectiles(
@@ -3866,6 +3945,7 @@ export class VrCombatManager {
         );
         if (attackFx.healHp > 0) {
           this.logic.healShield(attackFx.healHp);
+          this.audio.playSe({ kind: 'evo_heal' });
         }
         this.vfx.spawnHitSparks(
           nextX,
@@ -3875,7 +3955,7 @@ export class VrCombatManager {
           p.empowered ? hitSparkCount + 4 : hitSparkCount,
         );
         if (p.isCluster) {
-          this.triggerClusterPulseImpact(nextX, nextY, nextZ);
+          this.triggerClusterPulseImpact(nextX, nextY, nextZ, playerX, playerZ);
         }
         this.audio.playSe({
           kind: 'pulse_hit',
@@ -3910,7 +3990,7 @@ export class VrCombatManager {
           wallSparkCount,
         );
         if (p.isCluster) {
-          this.triggerClusterPulseImpact(hx, hy, hz);
+          this.triggerClusterPulseImpact(hx, hy, hz, playerX, playerZ);
         }
         p.active = false;
         continue;
@@ -3936,7 +4016,7 @@ export class VrCombatManager {
             wallSparkCount,
           );
           if (p.isCluster) {
-            this.triggerClusterPulseImpact(p.x, 0.12, p.z);
+            this.triggerClusterPulseImpact(p.x, 0.12, p.z, playerX, playerZ);
           }
         }
         p.active = false;
@@ -4187,6 +4267,8 @@ export class VrCombatManager {
       diveComms: diveCommsSnap,
       hitFlash01: isStageActive ? this.hitFlash01 : 0,
       novaFlash01: isStageActive ? this.novaFlash01 : 0,
+      novaCutinRemainingSec: isStageActive ? this.novaCutinRemainingSec : 0,
+      novaCutinSeq: this.novaCutinSeq,
       reversalFlash01: isStageActive ? this.reversalFlash01 : 0,
       pendingEvolutionChoices: isStageActive ? this.pendingEvolutionChoices : null,
       pendingEvolutionAfterWave: isStageActive ? this.pendingEvolutionAfterWave : 0,

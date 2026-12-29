@@ -58,6 +58,12 @@ export const VR_COMBAT_CONSTANTS = {
   ZERO_NOVA_RADIUS_M: 16.5,
   ZERO_NOVA_DAMAGE: 110,
   ZERO_NOVA_STUN_SEC: 3.4,
+  /** ゼロ・ノヴァ 4層派手演出定数（PR #2.5） */
+  ZERO_NOVA_CUTIN_DURATION_SEC: 0.75,
+  ZERO_NOVA_SHAKE_DURATION_SEC: 0.26,
+  ZERO_NOVA_FOV_PULSE_DURATION_SEC: 0.34,
+  ZERO_NOVA_FOV_PULSE_MAX_DEG: 7.5,
+  ZERO_NOVA_HITSTOP_SEC: 0.06,
   /** 初心者の別解：エネルギー制御端末起動による補給 */
   TERMINAL_ENERGY_GAIN: 35,
   TERMINAL_SHIELD_HEAL: 40,
@@ -645,6 +651,46 @@ export interface VrCombatResultSummary {
 
 export type VrCombatBgmTrackId = 'clean_lab_pulse' | 'zero_frontier_engage';
 
+export type VrRealSfxKey =
+  | 'vr_pulse_shot'
+  | 'vr_counter_shot'
+  | 'vr_hit_confirm'
+  | 'vr_cluster_boom'
+  | 'vr_enemy_charge'
+  | 'vr_reversal_slash'
+  | 'vr_reversal_charge'
+  | 'vr_reversal_gain'
+  | 'vr_step_boost'
+  | 'vr_drone_fire'
+  | 'vr_cannon_fire'
+  | 'vr_impact_boom'
+  | 'vr_mech_step_1'
+  | 'vr_mech_step_2'
+  | 'vr_mech_step_3'
+  | 'vr_defeat_drone'
+  | 'vr_defeat_walker'
+  | 'vr_mech_collapse'
+  | 'vr_nova_release'
+  | 'vr_nova_blast'
+  | 'vr_nova_hit'
+  | 'vr_player_hit'
+  | 'vr_evo_pick'
+  | 'vr_evo_chrono'
+  | 'vr_evo_bolt'
+  | 'vr_evo_heal';
+
+export interface VrRealSfxSpec {
+  readonly key: VrRealSfxKey;
+  readonly filename: string;
+  readonly preload: boolean;
+  readonly gain: number;
+  readonly minIntervalSec: number;
+  readonly pitchMin: number;
+  readonly pitchMax: number;
+  readonly maxConcurrent: number;
+  readonly sendWet: boolean;
+}
+
 export type VrCombatSeKind =
   | 'pulse_fire'
   | 'pulse_hit'
@@ -654,6 +700,8 @@ export type VrCombatSeKind =
   | 'reversal_success'
   | 'nova_ready'
   | 'zero_nova_cast'
+  | 'nova_hit'
+  | 'cluster_boom'
   | 'enemy_defeat'
   | 'player_hit'
   | 'shield_low_warn'
@@ -662,7 +710,11 @@ export type VrCombatSeKind =
   | 'vr_ui_click'
   | 'sentinel_footstep'
   | 'enemy_plasma_fire'
-  | 'enemy_projectile_impact';
+  | 'enemy_projectile_impact'
+  | 'evo_pick'
+  | 'evo_chrono'
+  | 'evo_bolt'
+  | 'evo_heal';
 
 export interface VrCombatSePayload {
   readonly kind: VrCombatSeKind;
@@ -670,6 +722,7 @@ export interface VrCombatSePayload {
   readonly energyGain?: number;
   readonly heavy?: boolean;
   readonly armored?: boolean;
+  readonly empowered?: boolean;
   readonly enemyKind?: VrEnemyKind;
   readonly outcome?: 'victory' | 'defeat' | 'aborted';
   readonly rank?: VrCombatRank;
@@ -691,6 +744,7 @@ export interface IVrCombatAudioEngine {
   setBgmIntensity(params: VrCombatBgmIntensityParams): void;
   triggerReversalDucking(): void;
   playSe(event: VrCombatSePayload): void;
+  preloadSfxKey?(key: VrRealSfxKey): void;
   syncMasterAudio(muted: boolean, masterVolume01: number): void;
   stopAllImmediate(): void;
   dispose(): void;
@@ -791,6 +845,8 @@ export interface VrCombatHudSnapshot {
   readonly hitFlash01: number;
   readonly reversalFlash01: number;
   readonly novaFlash01: number;
+  readonly novaCutinRemainingSec: number;
+  readonly novaCutinSeq: number;
   readonly pendingEvolutionChoices: readonly VrEvolutionDef[] | null;
   readonly pendingEvolutionAfterWave: number;
   readonly activeEvolutions: readonly VrEvolutionDef[];
@@ -839,6 +895,8 @@ export function createInitialVrCombatHudSnapshot(): VrCombatHudSnapshot {
     hitFlash01: 0,
     reversalFlash01: 0,
     novaFlash01: 0,
+    novaCutinRemainingSec: 0,
+    novaCutinSeq: 0,
     pendingEvolutionChoices: null,
     pendingEvolutionAfterWave: 0,
     activeEvolutions: [],

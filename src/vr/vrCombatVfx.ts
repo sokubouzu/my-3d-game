@@ -225,10 +225,16 @@ interface NovaDomeSlot {
   group: THREE.Group;
   outerDome: THREE.Mesh;
   outerMat: THREE.MeshBasicMaterial;
+  midDome: THREE.Mesh;
+  midMat: THREE.MeshBasicMaterial;
   innerDome: THREE.Mesh;
   innerMat: THREE.MeshBasicMaterial;
   floorRing: THREE.Mesh;
   floorMat: THREE.MeshBasicMaterial;
+  floorRingInner: THREE.Mesh;
+  floorMatInner: THREE.MeshBasicMaterial;
+  energyPillar: THREE.Mesh;
+  pillarMat: THREE.MeshBasicMaterial;
   eqTorus: THREE.Mesh;
   eqMat: THREE.MeshBasicMaterial;
 }
@@ -1735,15 +1741,27 @@ export function createVrCombatVfx(
   let activeReversalOrbCount = 0;
 
   // =========================================================================
-  // 6. 広範囲パルス『ZERO NOVA』ドームプール（最大3個）
+  // 6. 広範囲パルス『ZERO NOVA』4層空間エフェクトプール（最大3個・NormalBlending＆depthWrite:false）
+  //    3重シアン＆白衝撃ドーム(Sphere) + 地面高速拡大リング2重(Ring) + 垂直エネルギー柱(Cylinder)
   // =========================================================================
   const novaOuterDomeGeo = regGeo(
     new THREE.SphereGeometry(1, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.56),
   );
-  const novaInnerDomeGeo = regGeo(
-    new THREE.SphereGeometry(0.92, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.52),
+  const novaMidDomeGeo = regGeo(
+    new THREE.SphereGeometry(0.96, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.54),
   );
-  const novaEqTorusGeo = regGeo(new THREE.TorusGeometry(1, 0.022, 8, 48));
+  const novaInnerDomeGeo = regGeo(
+    new THREE.SphereGeometry(0.88, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.52),
+  );
+  const novaFloorRingOuterGeo = regGeo(new THREE.RingGeometry(0.76, 1.0, 48));
+  novaFloorRingOuterGeo.rotateX(-Math.PI * 0.5);
+  const novaFloorRingInnerGeo = regGeo(new THREE.RingGeometry(0.56, 0.86, 48));
+  novaFloorRingInnerGeo.rotateX(-Math.PI * 0.5);
+  const novaEnergyPillarGeo = regGeo(
+    new THREE.CylinderGeometry(0.52, 1.12, 1.0, 20, 1, true),
+  );
+  novaEnergyPillarGeo.translate(0, 0.5, 0);
+  const novaEqTorusGeo = regGeo(new THREE.TorusGeometry(1, 0.026, 8, 48));
   novaEqTorusGeo.rotateX(Math.PI * 0.5);
 
   const novaSlots: NovaDomeSlot[] = [];
@@ -1753,13 +1771,14 @@ export function createVrCombatVfx(
     group.visible = false;
     root.add(group);
 
+    // 衝撃ドーム層1: 外殻シアン・ヘックスエネルギードーム
     const outerMat = regMat(
       new THREE.MeshBasicMaterial({
-        color: 0x4ef6ff,
+        color: 0x38f6ff,
         map: novaDomeTex,
         transparent: true,
-        opacity: 0.65,
-        blending: THREE.AdditiveBlending,
+        opacity: 0.72,
+        blending: THREE.NormalBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
       }),
@@ -1771,12 +1790,32 @@ export function createVrCombatVfx(
     outerDome.renderOrder = 38;
     group.add(outerDome);
 
+    // 衝撃ドーム層2: 中層アイスシアン衝撃波シェル
+    const midMat = regMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xbefcff,
+        map: novaDomeTex,
+        transparent: true,
+        opacity: 0.62,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const midDome = new THREE.Mesh(novaMidDomeGeo, midMat);
+    midDome.castShadow = false;
+    midDome.receiveShadow = false;
+    midDome.frustumCulled = false;
+    midDome.renderOrder = 37;
+    group.add(midDome);
+
+    // 衝撃ドーム層3: 内殻ピュアホワイト瞬間バーストコア
     const innerMat = regMat(
       new THREE.MeshBasicMaterial({
-        color: 0xd8ffff,
+        color: 0xffffff,
         transparent: true,
-        opacity: 0.42,
-        blending: THREE.AdditiveBlending,
+        opacity: 0.78,
+        blending: THREE.NormalBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
       }),
@@ -1785,36 +1824,80 @@ export function createVrCombatVfx(
     innerDome.castShadow = false;
     innerDome.receiveShadow = false;
     innerDome.frustumCulled = false;
-    innerDome.renderOrder = 37;
+    innerDome.renderOrder = 36;
     group.add(innerDome);
 
+    // 地面高速拡大リング層1（外側シアン先導波）
     const floorMat = regMat(
       new THREE.MeshBasicMaterial({
-        color: 0x70f8ff,
-        map: shockwaveRingTex,
+        color: 0x38f6ff,
         transparent: true,
-        opacity: 0.88,
-        blending: THREE.AdditiveBlending,
+        opacity: 0.92,
+        blending: THREE.NormalBlending,
         depthWrite: false,
+        side: THREE.DoubleSide,
         polygonOffset: true,
         polygonOffsetFactor: -4,
         polygonOffsetUnits: -6,
       }),
     );
-    const floorRing = new THREE.Mesh(flatUnitDiscGeo, floorMat);
+    const floorRing = new THREE.Mesh(novaFloorRingOuterGeo, floorMat);
     floorRing.position.y = 0.06;
     floorRing.castShadow = false;
     floorRing.receiveShadow = false;
     floorRing.frustumCulled = false;
-    floorRing.renderOrder = 36;
+    floorRing.renderOrder = 35;
     group.add(floorRing);
 
+    // 地面高速拡大リング層2（内側ホワイト追撃波・2.8cm Y分離でZファイティング完全ゼロ）
+    const floorMatInner = regMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xf0ffff,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -5,
+        polygonOffsetUnits: -8,
+      }),
+    );
+    const floorRingInner = new THREE.Mesh(novaFloorRingInnerGeo, floorMatInner);
+    floorRingInner.position.y = 0.088;
+    floorRingInner.castShadow = false;
+    floorRingInner.receiveShadow = false;
+    floorRingInner.frustumCulled = false;
+    floorRingInner.renderOrder = 36;
+    group.add(floorRingInner);
+
+    // 垂直エネルギー柱（発動直後に一気に天へ立ち上がり、瞬時に収束消滅）
+    const pillarMat = regMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xd8ffff,
+        map: novaDomeTex,
+        transparent: true,
+        opacity: 0.86,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const energyPillar = new THREE.Mesh(novaEnergyPillarGeo, pillarMat);
+    energyPillar.position.y = 0.02;
+    energyPillar.castShadow = false;
+    energyPillar.receiveShadow = false;
+    energyPillar.frustumCulled = false;
+    energyPillar.renderOrder = 40;
+    group.add(energyPillar);
+
+    // 赤道衝撃波トーラス
     const eqMat = regMat(
       new THREE.MeshBasicMaterial({
-        color: 0xc8ffff,
+        color: 0xffffff,
         transparent: true,
-        opacity: 0.85,
-        blending: THREE.AdditiveBlending,
+        opacity: 0.88,
+        blending: THREE.NormalBlending,
         depthWrite: false,
       }),
     );
@@ -1828,7 +1911,7 @@ export function createVrCombatVfx(
     novaSlots.push({
       active: false,
       age: 0,
-      life: 0.82,
+      life: 0.88,
       x: 0,
       y: 0,
       z: 0,
@@ -1836,10 +1919,16 @@ export function createVrCombatVfx(
       group,
       outerDome,
       outerMat,
+      midDome,
+      midMat,
       innerDome,
       innerMat,
       floorRing,
       floorMat,
+      floorRingInner,
+      floorMatInner,
+      energyPillar,
+      pillarMat,
       eqTorus,
       eqMat,
     });
@@ -3255,21 +3344,25 @@ export function createVrCombatVfx(
       const slot = novaSlots[idx];
       slot.active = true;
       slot.age = 0;
-      slot.life = 0.82;
+      slot.life = 0.88;
       slot.x = x;
       slot.y = y;
       slot.z = z;
       slot.maxRadiusM = Math.max(4.0, maxRadiusM);
       slot.group.position.set(x, y, z);
       slot.group.visible = true;
-      slot.outerDome.scale.setScalar(0.5);
-      slot.innerDome.scale.setScalar(0.5);
-      slot.floorRing.scale.set(0.5, 1, 0.5);
-      slot.eqTorus.scale.set(0.5, 1, 0.5);
+      slot.outerDome.scale.setScalar(0.6);
+      slot.midDome.scale.setScalar(0.45);
+      slot.innerDome.scale.setScalar(0.35);
+      slot.floorRing.scale.set(0.6, 1, 0.6);
+      slot.floorRingInner.scale.set(0.45, 1, 0.45);
+      slot.energyPillar.scale.set(1.1, 1.0, 1.1);
+      slot.energyPillar.visible = true;
+      slot.eqTorus.scale.set(0.6, 1, 0.6);
       slot.eqTorus.position.y = 0.25;
 
       // 発動中心から放射状シアン放電スパーク
-      spawnHitSparksImpl(x, y + 1.0, z, 'electric', 20);
+      spawnHitSparksImpl(x, y + 1.0, z, 'electric', 26);
     },
 
     spawnEnemyDefeatEffect(
@@ -3982,7 +4075,7 @@ export function createVrCombatVfx(
         orbAuraInst.instanceMatrix.needsUpdate = true;
       }
 
-      // 5. ZERO NOVA 広範囲エネルギードーム更新
+      // 5. ZERO NOVA 4層空間エフェクト更新（3重ドーム + 2重高速地面リング + 垂直エネルギー柱）
       for (let i = 0; i < MAX_NOVA_DOMES; i += 1) {
         const dome = novaSlots[i];
         if (!dome.active) continue;
@@ -3996,28 +4089,71 @@ export function createVrCombatVfx(
         const t = dome.age / dome.life;
         const inv = 1.0 - t;
         const easeOut = 1.0 - inv * inv * inv;
-        const curRadius = 0.6 + (dome.maxRadiusM - 0.6) * easeOut;
+        const curRadius = 0.7 + (dome.maxRadiusM - 0.7) * easeOut;
 
-        dome.outerDome.scale.set(curRadius, curRadius * 0.72, curRadius);
-        dome.outerDome.rotation.y += safeDt * 1.1;
+        // 層1: 外殻シアン衝撃ドーム
+        dome.outerDome.scale.set(curRadius, curRadius * 0.74, curRadius);
+        dome.outerDome.rotation.y += safeDt * 1.15;
         dome.outerMat.opacity = inv * inv * 0.68 * addFactor;
 
-        const innerFade = Math.max(0.0, 1.0 - t * 2.2);
+        // 層2: 中層アイスシアン衝撃波シェル（やや遅れて追撃拡散）
+        const midT = Math.min(1.0, t * 1.18);
+        const midInv = 1.0 - midT;
+        const midEase = 1.0 - midInv * midInv * midInv;
+        const midRadius = 0.5 + (dome.maxRadiusM * 0.92 - 0.5) * midEase;
+        dome.midDome.scale.set(midRadius, midRadius * 0.68, midRadius);
+        dome.midDome.rotation.y -= safeDt * 1.6;
+        dome.midMat.opacity = midInv * midInv * 0.58 * addFactor;
+
+        // 層3: 内殻ピュアホワイト瞬間バーストコア
+        const innerFade = Math.max(0.0, 1.0 - t * 2.35);
+        const innerRadius = 0.4 + dome.maxRadiusM * 0.78 * Math.min(1.0, t * 2.1);
         dome.innerDome.scale.set(
-          curRadius * 0.94,
-          curRadius * 0.66,
-          curRadius * 0.94,
+          innerRadius,
+          innerRadius * 0.64,
+          innerRadius,
         );
-        dome.innerMat.opacity = innerFade * innerFade * 0.48 * addFactor;
+        dome.innerMat.opacity = innerFade * innerFade * 0.74 * addFactor;
 
-        const ringR = curRadius * 1.04;
+        // 地面高速拡大リング1（外側シアン先導衝撃波）
+        const outerRingT = Math.min(1.0, t * 1.25);
+        const outerRingInv = 1.0 - outerRingT;
+        const outerRingEase = 1.0 - outerRingInv * outerRingInv * outerRingInv;
+        const ringR = 0.7 + (dome.maxRadiusM * 1.12 - 0.7) * outerRingEase;
         dome.floorRing.scale.set(ringR, 1, ringR);
-        dome.floorRing.rotation.y -= safeDt * 1.4;
-        dome.floorMat.opacity = inv * 0.92 * addFactor;
+        dome.floorRing.rotation.y -= safeDt * 1.5;
+        dome.floorMat.opacity = outerRingInv * 0.92 * addFactor;
 
-        dome.eqTorus.scale.set(curRadius * 1.01, 1.0 + t * 0.9, curRadius * 1.01);
-        dome.eqTorus.position.y = 0.18 + easeOut * 1.5;
-        dome.eqMat.opacity = inv * inv * 0.85 * addFactor;
+        // 地面高速拡大リング2（内側ピュアホワイト追撃衝撃波）
+        const innerRingT = Math.max(0.0, Math.min(1.0, (t - 0.06) / 0.82));
+        const innerRingInv = 1.0 - innerRingT;
+        const innerRingEase = 1.0 - innerRingInv * innerRingInv;
+        const ringR2 = 0.45 + (dome.maxRadiusM * 0.94 - 0.45) * innerRingEase;
+        dome.floorRingInner.scale.set(ringR2, 1, ringR2);
+        dome.floorRingInner.rotation.y += safeDt * 1.9;
+        dome.floorMatInner.opacity =
+          t < 0.06 ? 0 : innerRingInv * innerRingInv * 0.88 * addFactor;
+
+        // 垂直エネルギー柱（発動直後に一気に高さ 13.5m まで立ち上がり、t=0.58 で収束消滅）
+        if (t < 0.58) {
+          const pT = t / 0.58;
+          const pRise = Math.min(1.0, pT * 3.6);
+          const pRiseEase = 1.0 - (1.0 - pRise) * (1.0 - pRise);
+          const pFade = Math.max(0.0, 1.0 - pT);
+          const pillarRadius = 1.25 + pRiseEase * 2.1 * (0.4 + pFade * 0.6);
+          const pillarHeight = 1.4 + pRiseEase * 12.2;
+          dome.energyPillar.visible = true;
+          dome.energyPillar.scale.set(pillarRadius, pillarHeight, pillarRadius);
+          dome.energyPillar.rotation.y += safeDt * 2.8;
+          dome.pillarMat.opacity = pFade * pFade * 0.86 * addFactor;
+        } else {
+          dome.energyPillar.visible = false;
+        }
+
+        // 赤道衝撃波トーラス
+        dome.eqTorus.scale.set(curRadius * 1.02, 1.1 + t * 1.1, curRadius * 1.02);
+        dome.eqTorus.position.y = 0.22 + easeOut * 1.8;
+        dome.eqMat.opacity = inv * inv * 0.86 * addFactor;
       }
 
       // 6. 敵撃破：上昇ホログラムリング更新

@@ -26,7 +26,7 @@ import {
   createVrConciergeAndroid,
   type VrConciergeAndroidHandle,
 } from './vrConciergeAndroid';
-import { VR_ARENA_PLACEMENT } from './vrTypes';
+import { VR_ARENA_PLACEMENT, type VrDiverRank } from './vrTypes';
 
 export interface VrRoofMechLoaderOptions {
   readonly glbUrl?: string;
@@ -37,6 +37,7 @@ export interface VrArenaFacilityHandle {
   readonly roofMechMount: THREE.Group;
   readonly loadOptionalRoofMechGlb: (glbUrl: string) => Promise<boolean>;
   readonly setNightFactor: (factor: number) => void;
+  readonly setDiverRank: (rank: VrDiverRank) => void;
   readonly update: (dt: number, playerX?: number, playerZ?: number) => void;
   readonly dispose: () => void;
 }
@@ -3614,6 +3615,10 @@ export function buildTakeshibaVrArenaFacility(
     roofMechMount,
     loadOptionalRoofMechGlb,
     setNightFactor: applyNightFactor,
+    setDiverRank: (rank: VrDiverRank) => {
+      if (isDisposed) return;
+      conciergeAndroid.setDiverRank(rank);
+    },
     update: (dt: number, playerX?: number, playerZ?: number) => {
       if (isDisposed || !group.visible) return;
       const safeDt = Math.min(0.05, Math.max(0, dt));

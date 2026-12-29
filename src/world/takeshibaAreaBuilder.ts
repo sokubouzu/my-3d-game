@@ -56,6 +56,7 @@ import {
   buildTakeshibaVrArenaFacility,
   type VrArenaFacilityHandle,
 } from '../vr/vrArenaFacility';
+import type { VrDiverRank } from '../vr/vrTypes';
 
 export {
   TAKESHIBA_BUILDING_COLLIDERS,
@@ -78,6 +79,7 @@ export interface TakeshibaAreaHandle {
   readonly setActive: (active: boolean) => void;
   readonly setNightFactor: (factor: number) => void;
   readonly setKuroshioCompleted: (completed: boolean) => void;
+  readonly setVrDiverRank: (rank: VrDiverRank) => void;
   readonly syncOceanAtmosphere: (input: TakeshibaOceanAtmosphereInput) => void;
   readonly updateArea: (
     dt: number,
@@ -186,6 +188,7 @@ export function createTakeshibaAreaController(
   let kuroshioBoard: TakeshibaKuroshioBoardHandle | null = null;
   let vrArenaFacility: VrArenaFacilityHandle | null = null;
   let kuroshioCompleted = false;
+  let currentVrDiverRank: VrDiverRank = 'UNRANKED';
   let loaded = false;
   let isDisposed = false;
   let currentNightFactor = 0;
@@ -271,6 +274,7 @@ export function createTakeshibaAreaController(
         maxAnisotropy,
       );
       vrArenaFacility.setNightFactor(currentNightFactor);
+      vrArenaFacility.setDiverRank(currentVrDiverRank);
     }
     // PHASE 6-BAYSIDE2 / FIX-OCEAN1-POLISH: 竹芝初回進入時にのみ船・イルカ・クジラ GLB を遅延ロード（元の街起動負荷・VRAM 0）
     cruiseBoats.ensureModelsLoaded();
@@ -314,6 +318,10 @@ export function createTakeshibaAreaController(
     setKuroshioCompleted: (completed: boolean) => {
       kuroshioCompleted = completed;
       kuroshioBoard?.setCompleted(completed);
+    },
+    setVrDiverRank: (rank: VrDiverRank) => {
+      currentVrDiverRank = rank;
+      vrArenaFacility?.setDiverRank(rank);
     },
     syncOceanAtmosphere: (input: TakeshibaOceanAtmosphereInput) => {
       oceanVisuals?.syncAtmosphere(input);
