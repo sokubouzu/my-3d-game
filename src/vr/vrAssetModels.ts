@@ -32,6 +32,10 @@ export interface VrAssetModelSpec {
    * - 指定時は X/Z 同一比率（円形台座の真円性を100%維持）で水平寸法を敷地幅へ厳密収める。
    */
   readonly targetHorizontalMaxM?: number;
+  /** 任意: ローカル X 軸（横幅）の厳密目標寸法 (m)。指定時は X 軸スケールを独立設定する */
+  readonly targetWidthXM?: number;
+  /** 任意: ローカル Z 軸（奥行）の厳密目標寸法 (m)。指定時は Z 軸スケールを独立設定する */
+  readonly targetDepthZM?: number;
   /** `'grounded'`: 底面 min.y = 0・水平中心 (0, 0) / `'centered'`: 3軸中心 (0, 0, 0) */
   readonly anchorMode: VrAssetAnchorMode;
   /** Three.js 標準前方（+Z）へ正面を揃えるための Y 回転オフセット (rad) */
@@ -90,11 +94,13 @@ export const VR_ASSET_MODEL_SPECS: Readonly<Record<VrAssetModelKey, VrAssetModel
   arena_building: {
     key: 'arena_building',
     relativePath: 'assets/vr/zf_arena_building_hq.glb',
-    // 元 GLB 実測: dims=(45.189, 15.810, 25.259), roofTop=13.91, pedestalTop=14.03
-    // targetHeightM=15.68 (sY≈0.992 → 屋上デッキ天面 13.80m / 台座天面 13.92m)
-    // targetHorizontalMaxM=34.57 (sXZ=0.765 → デッキ幅37m内に全幅34.57m×奥行19.32mで完全収容・屋上3台座真円維持)
-    targetHeightM: 15.68,
-    targetHorizontalMaxM: 34.57,
+    // POLISH-ZF1-WIDE-AND-PLAZA:
+    // 元 GLB 実測: dims=(45.1894, 15.8103, 25.2589), roofTop=13.909, pedestalTop=14.029
+    // 横幅 43.90m (sX=0.9715, 旧34.57m比 1.270倍) × 高さ 16.46m (sY=1.0411, 1.050倍) × 奥行 20.77m (sZ=0.8223, 1.075倍)
+    // → 屋上台座天面 14.61m、拡張デッキ幅 50.5m (Z∈[15.0, 65.5]) 内に左右各 3.16m 余裕で完全収容
+    targetHeightM: 16.46,
+    targetWidthXM: 43.9,
+    targetDepthZM: 20.77,
     anchorMode: 'grounded',
     facingYawOffset: VR_MODEL_FACING_YAW_OFFSET.arena_building,
     minEnvMapIntensity: 0.9,
@@ -140,8 +146,9 @@ interface CachedVrModelTemplate {
   readonly scene: THREE.Object3D;
   readonly animations: readonly THREE.AnimationClip[];
   readonly hasSkinnedMesh: boolean;
-  readonly scaleXZ: number;
+  readonly scaleX: number;
   readonly scaleY: number;
+  readonly scaleZ: number;
   readonly offsetX: number;
   readonly offsetY: number;
   readonly offsetZ: number;
@@ -230,8 +237,9 @@ function loadTemplateInternal(
       sceneRoot.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(sceneRoot);
 
-      let scaleXZ = 1.0;
+      let scaleX = 1.0;
       let scaleY = 1.0;
+      let scaleZ = 1.0;
       let offsetX = 0;
       let offsetY = 0;
       let offsetZ = 0;
@@ -245,27 +253,42 @@ function loadTemplateInternal(
         box.getSize(size);
         box.getCenter(center);
 
+        const rawWidthX = Math.max(0.001, size.x);
         const rawHeight = Math.max(0.001, size.y);
+        const rawDepthZ = Math.max(0.001, size.z);
         scaleY = spec.targetHeightM / rawHeight;
+
+        let defaultHorizScale = scaleY;
         if (
           typeof spec.targetHorizontalMaxM === 'number' &&
           Number.isFinite(spec.targetHorizontalMaxM) &&
           spec.targetHorizontalMaxM > 0
         ) {
           const rawHorizMax = Math.max(0.001, Math.max(size.x, size.z));
-          scaleXZ = spec.targetHorizontalMaxM / rawHorizMax;
-        } else {
-          scaleXZ = scaleY;
+          defaultHorizScale = spec.targetHorizontalMaxM / rawHorizMax;
         }
-        offsetX = -center.x * scaleXZ;
+        scaleX =
+          typeof spec.targetWidthXM === 'number' &&
+          Number.isFinite(spec.targetWidthXM) &&
+          spec.targetWidthXM > 0
+            ? spec.targetWidthXM / rawWidthX
+            : defaultHorizScale;
+        scaleZ =
+          typeof spec.targetDepthZM === 'number' &&
+          Number.isFinite(spec.targetDepthZM) &&
+          spec.targetDepthZM > 0
+            ? spec.targetDepthZM / rawDepthZ
+            : defaultHorizScale;
+
+        offsetX = -center.x * scaleX;
         offsetY =
           spec.anchorMode === 'grounded'
             ? -box.min.y * scaleY
             : -center.y * scaleY;
-        offsetZ = -center.z * scaleXZ;
-        sizeX = size.x * scaleXZ;
+        offsetZ = -center.z * scaleZ;
+        sizeX = size.x * scaleX;
         sizeY = size.y * scaleY;
-        sizeZ = size.z * scaleXZ;
+        sizeZ = size.z * scaleZ;
       }
 
       const animations: readonly THREE.AnimationClip[] = Array.isArray(gltf.animations)
@@ -277,8 +300,9 @@ function loadTemplateInternal(
         scene: sceneRoot,
         animations,
         hasSkinnedMesh,
-        scaleXZ,
+        scaleX,
         scaleY,
+        scaleZ,
         offsetX,
         offsetY,
         offsetZ,
@@ -316,7 +340,7 @@ function instantiateFromTemplate(
 
   const normGroup = new THREE.Group();
   normGroup.name = `VrGlbNorm_${spec.key}`;
-  normGroup.scale.set(template.scaleXZ, template.scaleY, template.scaleXZ);
+  normGroup.scale.set(template.scaleX, template.scaleY, template.scaleZ);
   normGroup.position.set(template.offsetX, template.offsetY, template.offsetZ);
   facingGroup.add(normGroup);
 
@@ -472,7 +496,7 @@ export function createVrAtlas01Model(): Promise<VrClonedModelInstance | null> {
   return createVrAssetModelAsync('boss_atlas_01');
 }
 
-/** 竹芝『ZERO FRONTIER ARENA』新流線型スタジアム本体 GLB（min.y = 0 厳密接地・全幅 34.57m × 全高 15.68m）を生成 */
+/** 竹芝『ZERO FRONTIER ARENA』ワイド化流線型スタジアム本体 GLB（min.y = 0 厳密接地・全幅 43.90m × 全高 16.46m × 奥行 20.77m）を生成 */
 export function createVrArenaBuildingModel(): Promise<VrClonedModelInstance | null> {
   return createVrAssetModelAsync('arena_building');
 }

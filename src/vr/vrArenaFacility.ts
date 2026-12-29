@@ -949,33 +949,112 @@ export function buildTakeshibaVrArenaFacility(
     }),
   );
 
-  const treeTrunkMat = trackMat(
+  // テーマパーク周辺オブジェ（サイバー街路樹・エネルギーパイロン・ミニホロ展示スタンド）共有マテリアル群
+  const darkSilverMetalMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x566474,
-      map: vrTex.deckTileMap,
-      roughnessMap: vrTex.deckTileRoughnessMap,
-      bumpMap: vrTex.deckTileBumpMap,
-      bumpScale: 0.025,
-      roughness: 0.85,
-      metalness: 0.12,
+      color: 0x8fa3b8,
+      map: vrTex.pearlPanelMap,
+      roughnessMap: vrTex.pearlPanelRoughnessMap,
+      bumpMap: vrTex.pearlPanelBumpMap,
+      bumpScale: 0.008,
+      emissive: new THREE.Color(0x182636),
+      emissiveIntensity: 0.14,
+      roughness: 0.34,
+      metalness: 0.58,
+      envMapIntensity: 1.08,
     }),
   );
 
-  const treeCanopyMat = trackMat(
+  const crystalLeafMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x2f6b5a,
-      map: vrTex.deckTileMap,
-      roughnessMap: vrTex.deckTileRoughnessMap,
-      emissive: new THREE.Color(0x0ea5e9),
-      emissiveIntensity: 0.22,
-      roughness: 0.78,
-      metalness: 0.04,
-      envMapIntensity: 0.72,
+      color: 0xdff8ff,
+      map: vrTex.pearlPanelMap,
+      roughnessMap: vrTex.pearlPanelRoughnessMap,
+      emissive: new THREE.Color(0x46e4ff),
+      emissiveIntensity: 0.28,
+      roughness: 0.16,
+      metalness: 0.2,
+      transparent: true,
+      opacity: 0.84,
+      envMapIntensity: 1.12,
+    }),
+  );
+
+  const purpleNeonMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd8a8ff,
+      emissive: new THREE.Color(0x9b4dff),
+      emissiveIntensity: 0.58,
+      roughness: 0.22,
+      metalness: 0.08,
+    }),
+  );
+
+  const warmWhiteIllumMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfff8eb,
+      emissive: new THREE.Color(0xffe4b5),
+      emissiveIntensity: 0.42,
+      roughness: 0.24,
+      metalness: 0.06,
+    }),
+  );
+
+  const monumentPurpleRingMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd69eff,
+      emissive: new THREE.Color(0xa855f7),
+      emissiveIntensity: 0.85,
+      roughness: 0.22,
+      metalness: 0.1,
+      transparent: true,
+      opacity: 0.8,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+    }),
+  );
+
+  const pylonHoloFlagMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: vrTex.pylonHoloFlagMap,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.9,
+      alphaTest: 0.01,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+      side: THREE.DoubleSide,
+    }),
+  );
+
+  const monumentBattleBadgeMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: vrTex.monumentBattleBadgeMap,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.92,
+      alphaTest: 0.01,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+      side: THREE.DoubleSide,
+    }),
+  );
+
+  const monumentRankingBadgeMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: vrTex.monumentRankingBadgeMap,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.92,
+      alphaTest: 0.01,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+      side: THREE.DoubleSide,
     }),
   );
 
   // =========================================================================
-  // 1-A. 拡張専用フューチャーデッキ（X∈[73.8, 122.0], Z∈[22.0, 59.0], topY=0.076）
+  // 1-A. 拡張専用フューチャーデッキ（X∈[73.8, 122.0], Z∈[15.0, 65.5], topY=0.076）
   // =========================================================================
   const deckW = deck.maxX - deck.minX;
   const deckD = deck.maxZ - deck.minZ;
@@ -1054,6 +1133,7 @@ export function buildTakeshibaVrArenaFacility(
   addDeckStrip(deckCx, deck.maxZ - 0.36, deckW - 1.2, 0.09);
   addDeckStrip(deck.maxX - 0.36, deckCz, 0.09, deckD - 1.2);
   addDeckStrip(deck.minX + 0.36, (deck.minZ + opening.minZ) * 0.5, 0.09, opening.minZ - deck.minZ - 0.8);
+  addDeckStrip(deck.minX + 0.36, (opening.maxZ + deck.maxZ) * 0.5, 0.09, deck.maxZ - opening.maxZ - 0.8);
 
   const plazaRingOuter = new THREE.RingGeometry(3.2, 3.44, 48);
   plazaRingOuter.rotateX(-Math.PI * 0.5);
@@ -1087,6 +1167,7 @@ export function buildTakeshibaVrArenaFacility(
     { id: 'vr_arena_rail_east', x0: deck.maxX - 0.14, z0: deck.minZ + 0.14, x1: deck.maxX - 0.14, z1: deck.maxZ - 0.14 },
     { id: 'vr_arena_rail_south', x0: deck.minX + 0.14, z0: deck.maxZ - 0.14, x1: deck.maxX - 0.14, z1: deck.maxZ - 0.14 },
     { id: 'vr_arena_rail_west_north', x0: deck.minX + 0.14, z0: deck.minZ + 0.14, x1: deck.minX + 0.14, z1: opening.minZ - 0.12 },
+    { id: 'vr_arena_rail_west_south', x0: deck.minX + 0.14, z0: opening.maxZ + 0.12, x1: deck.minX + 0.14, z1: deck.maxZ - 0.14 },
   ];
 
   const railMetalParts: THREE.BufferGeometry[] = [];
@@ -1180,38 +1261,38 @@ export function buildTakeshibaVrArenaFacility(
   proceduralExteriorGroup.name = 'VrArenaProceduralFallbackShell';
   arenaGroup.add(proceduralExteriorGroup);
 
-  // 新スタジアム GLB 実測 1F フットプリント準拠 OBB コライダー 3 分割：
-  // 1) スタジアム主躯体（X∈[96.10, 111.00], Z∈[28.40, 53.60]）：受付カウンター内側〜正面大アーチ開口 (X∈[92.8, 96.1], Z∈[36.0, 48.2]) を完全開放
+  // ワイド化スタジアム GLB 実測 1F フットプリント準拠 OBB コライダー 3 分割：
+  // 1) スタジアム主躯体（X∈[96.40, 111.86], Z∈[24.90, 56.40]）：受付カウンター内側〜正面大アーチ開口 (X∈[92.8, 96.4], Z∈[34.1, 49.6]) を完全開放
   registerBoxCollider(
     bld.id,
-    103.55,
-    41.0,
-    14.9,
-    25.2,
+    104.13,
+    40.65,
+    15.46,
+    31.5,
     topY,
-    topY + 15.8,
+    topY + 16.5,
     0,
   );
-  // 2) 1F 左手前（北側 -Z）VR ダイブポッド展示パビリオン実測フットプリント（X∈[92.96, 96.68], Z∈[29.01, 35.97]）
+  // 2) 1F 左手前（北側 -Z）VR ダイブポッド展示パビリオン実測フットプリント（X∈[93.00, 96.60], Z∈[25.10, 34.05]）
   registerBoxCollider(
     'vr_arena_dive_pavilion_north',
-    94.82,
-    32.49,
-    3.72,
-    6.96,
+    94.8,
+    29.58,
+    3.6,
+    8.95,
     topY,
-    topY + 4.1,
+    topY + 4.2,
     0,
   );
-  // 3) 1F 右奥（南側 +Z）ガラスラウンジ実測フットプリント（X∈[94.73, 97.67], Z∈[48.23, 53.47]）
+  // 3) 1F 右奥（南側 +Z）ガラスラウンジ実測フットプリント（X∈[94.85, 97.60], Z∈[49.70, 56.35]）
   registerBoxCollider(
     'vr_arena_dive_pavilion_south',
-    96.2,
-    50.85,
-    2.94,
-    5.24,
+    96.22,
+    53.03,
+    2.75,
+    6.65,
     topY,
-    topY + 3.9,
+    topY + 4.0,
     0,
   );
 
@@ -1733,20 +1814,20 @@ export function buildTakeshibaVrArenaFacility(
   }
 
   // --- (iv) 正面大アーチ内側上部 透過発光文字ロゴ「ZERO FRONTIER / ARENA」 ---
-  // 四角い紺看板プレート・上下枠を完全撤去し、新スタジアム GLB 正面大アーチ内側上部
-  // （暗い曲面ガラス＆紫アッパー光の前面、Y∈[9.83, 12.21], 干渉頂点0）へ文字だけを空間浮遊させる。
-  const signArcRadius = 16.5;
-  const signApexX = -10.683;
-  const signCenterZ = -0.786; // GLB 正面中央 (X=0) に完全一致
-  const signCenterY = 11.02;
-  const signArcSpan = 0.48; // 弧長約 7.92m × 高さ 2.38m
+  // 四角い紺看板プレート・上下枠を完全撤去し、ワイド化スタジアム GLB 正面大アーチ内側上部
+  // （暗い曲面ガラス＆紫アッパー光の前面、Y∈[10.27, 12.89], 干渉頂点0・最小クリアランス +0.258m）へ文字だけを空間浮遊させる。
+  const signArcRadius = 25.0;
+  const signApexX = -10.65;
+  const signCenterZ = -1.288; // ワイド化 GLB 正面中央 (rawX=0) に完全一致
+  const signCenterY = 11.58;
+  const signArcSpan = 0.39; // 弧長約 9.75m × 高さ 2.62m（ワイド化アーチに堂々と調和）
   const signFaceGeo = createCurvedArcPlaneGeometry(
     signApexX + signArcRadius,
     signArcRadius,
     signCenterY,
-    2.38,
+    2.62,
     signArcSpan,
-    24,
+    26,
     signCenterZ,
   );
   const signFaceMesh = addStaticMesh(
@@ -2228,8 +2309,8 @@ export function buildTakeshibaVrArenaFacility(
   roofHoloLogoGroup.rotation.y = -Math.PI * 0.5;
   arenaGroup.add(roofHoloLogoGroup);
 
-  // 2段組「ZERO / FRONTIER」透過ホロ文字（5.8m × 2.9m：左の守護神機＆右のカッチョと非干渉で鮮明視認）
-  const roofLogoPlaneGeo = trackGeo(new THREE.PlaneGeometry(5.8, 2.9));
+  // 2段組「ZERO / FRONTIER」透過ホロ文字（6.6m × 3.3m：ワイド化台座間隔 7.4m/7.6m に合わせて堂々配置、左右と非干渉）
+  const roofLogoPlaneGeo = trackGeo(new THREE.PlaneGeometry(6.6, 3.3));
   const roofLogoFront = new THREE.Mesh(roofLogoPlaneGeo, rooftopHoloLogoMat);
   roofLogoFront.position.z = 0;
   roofLogoFront.renderOrder = 3;
@@ -2237,11 +2318,11 @@ export function buildTakeshibaVrArenaFacility(
   roofHoloLogoGroup.add(roofLogoFront);
 
   const roofLogoScanRing = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(2.45, 0.04, 6, 44)),
+    trackGeo(new THREE.TorusGeometry(2.8, 0.042, 6, 44)),
     holoRingCyanMat,
   );
   roofLogoScanRing.rotation.x = Math.PI * 0.5;
-  roofLogoScanRing.position.y = -1.62;
+  roofLogoScanRing.position.y = -1.82;
   roofLogoScanRing.scale.set(1.0, 0.35, 1.0);
   roofLogoScanRing.castShadow = false;
   roofHoloLogoGroup.add(roofLogoScanRing);
@@ -2384,8 +2465,8 @@ export function buildTakeshibaVrArenaFacility(
       centerX: logoProjX + 0.5,
       centerY: logoProjY + 13.8,
       centerZ: logoProjZ,
-      radiusX: 11.5,
-      radiusZ: 14.5,
+      radiusX: 12.5,
+      radiusZ: 18.0,
       bobAmp: 1.15,
       angularSpeed: 0.42,
       phase: 0.0,
@@ -2395,8 +2476,8 @@ export function buildTakeshibaVrArenaFacility(
       centerX: logoProjX,
       centerY: logoProjY + 15.6,
       centerZ: logoProjZ + 0.8,
-      radiusX: 13.2,
-      radiusZ: 16.0,
+      radiusX: 14.2,
+      radiusZ: 19.8,
       bobAmp: 1.35,
       angularSpeed: 0.36,
       phase: (Math.PI * 2) / 3,
@@ -2406,8 +2487,8 @@ export function buildTakeshibaVrArenaFacility(
       centerX: logoProjX + 1.0,
       centerY: logoProjY + 12.2,
       centerZ: logoProjZ - 0.6,
-      radiusX: 9.8,
-      radiusZ: 12.8,
+      radiusX: 10.8,
+      radiusZ: 15.8,
       bobAmp: 0.9,
       angularSpeed: -0.48,
       phase: (Math.PI * 4) / 3,
@@ -2428,8 +2509,8 @@ export function buildTakeshibaVrArenaFacility(
 
   // --- 新スタジアム GLB（zf_arena_building_hq.glb）＆ 屋上15m守護神機 GLB の非同期差し替え管理 ---
   const ARENA_BUILDING_FACING_YAW = -Math.PI * 0.5;
-  const ARENA_BUILDING_LOCAL_OFFSET_X = -2.4;
-  const ARENA_BUILDING_LOCAL_OFFSET_Z = -1.15;
+  const ARENA_BUILDING_LOCAL_OFFSET_X = -1.65;
+  const ARENA_BUILDING_LOCAL_OFFSET_Z = -1.75;
 
   let loadedArenaBuildingInstance: VrClonedModelInstance | null = null;
   let loadedMechInstance: VrClonedModelInstance | null = null;
@@ -2742,21 +2823,17 @@ export function buildTakeshibaVrArenaFacility(
   }
 
   // =========================================================================
-  // 1-F. プロムナード前 発光ボラード灯・シアン街路樹・低いサイドインフォメーションキオスク
+  // 1-F. テーマパーク近未来オブジェ群（発光ボラード・サイバーイルミ街路樹・エネルギーパイロン・ミニホロ展示スタンド・案内キオスク）
   // =========================================================================
   const bollardCoords: ReadonlyArray<readonly [number, number]> = [
-    [76.0, 44.2],
-    [76.0, 57.6],
-    [78.5, 25.4],
-    [84.5, 25.4],
-    [90.5, 25.4],
-    [78.5, 57.2],
-    [84.5, 57.2],
-    [90.5, 57.2],
-    [83.2, 33.4],
-    [88.6, 35.2],
-    [83.2, 51.4],
-    [88.6, 49.4],
+    [74.8, 44.4],
+    [74.8, 58.8],
+    [80.1, 17.2],
+    [86.7, 17.2],
+    [94.2, 17.2],
+    [80.5, 63.2],
+    [87.0, 63.2],
+    [94.2, 63.2],
   ];
 
   const bollardBodyParts: THREE.BufferGeometry[] = [];
@@ -2808,105 +2885,575 @@ export function buildTakeshibaVrArenaFacility(
   group.add(bollardBodyInst);
   group.add(bollardGlowInst);
 
-  // シアンイルミネーション街路樹（InstancedMesh 3 DC）
-  const treeCoords: ReadonlyArray<readonly [number, number, number]> = [
-    [76.8, 24.4, 1.0],
-    [82.8, 24.4, 1.08],
-    [89.4, 24.4, 0.96],
-    [80.8, 56.8, 1.04],
-    [88.8, 56.8, 0.98],
-    [119.2, 24.8, 1.12],
+  // --- (1) サイバー・イルミネーション街路樹（洗練デザイン・8基、InstancedMesh 4 DC） ---
+  // 旧「青い丸玉の木」を完全廃止し、スリムなダークシルバー幹＋放射状ブランチ骨格＋
+  // 白×アイスブルー×シアンの繊細なイルミ光リング＆ファセット・クリスタルリーフ群へ刷新。
+  const cyberTreeCoords: ReadonlyArray<readonly [number, number, number]> = [
+    [76.8, 17.0, 1.02],
+    [83.4, 17.0, 1.08],
+    [90.0, 17.0, 0.98],
+    [118.6, 17.4, 1.06],
+    [77.2, 63.4, 1.0],
+    [83.8, 63.4, 1.06],
+    [90.2, 63.4, 0.96],
+    [118.6, 63.0, 1.04],
   ];
 
-  const trunkParts: THREE.BufferGeometry[] = [];
-  const planter = new THREE.CylinderGeometry(0.72, 0.82, 0.34, 12);
-  planter.translate(0, 0.17, 0);
-  trunkParts.push(planter);
-  const trunkStem = new THREE.CylinderGeometry(0.14, 0.24, 2.65, 10);
-  trunkStem.translate(0, 1.48, 0);
-  trunkParts.push(trunkStem);
-  const treeTrunkGeo = trackGeo(mergeSimpleGeometries(trunkParts, true));
+  const cyberTreeFrameParts: THREE.BufferGeometry[] = [];
+  const cyberTreeCrystalParts: THREE.BufferGeometry[] = [];
+  const cyberTreeCyanRingParts: THREE.BufferGeometry[] = [];
+  const cyberTreeWarmNodeParts: THREE.BufferGeometry[] = [];
 
-  const canopyParts: THREE.BufferGeometry[] = [];
-  const crownLow = new THREE.IcosahedronGeometry(1.22, 1);
-  crownLow.scale(1.1, 0.78, 1.1);
-  crownLow.translate(0, 3.15, 0);
-  canopyParts.push(crownLow);
-  const crownMid = new THREE.IcosahedronGeometry(0.95, 1);
-  crownMid.scale(1.0, 0.85, 1.0);
-  crownMid.translate(0.28, 3.82, -0.18);
-  canopyParts.push(crownMid);
-  const crownTop = new THREE.IcosahedronGeometry(0.78, 1);
-  crownTop.translate(-0.22, 4.18, 0.22);
-  canopyParts.push(crownTop);
-  const treeCanopyGeo = trackGeo(mergeSimpleGeometries(canopyParts, true));
+  // ステップ付き八角メタリック台座＆スリムテーパー幹
+  const treePlinthBot = new THREE.CylinderGeometry(0.58, 0.68, 0.16, 8);
+  treePlinthBot.translate(0, 0.08, 0);
+  cyberTreeFrameParts.push(treePlinthBot);
+  const treePlinthTop = new THREE.CylinderGeometry(0.46, 0.56, 0.12, 8);
+  treePlinthTop.translate(0, 0.22, 0);
+  cyberTreeFrameParts.push(treePlinthTop);
+  const slimTrunk = new THREE.CylinderGeometry(0.068, 0.118, 2.58, 10);
+  slimTrunk.translate(0, 1.54, 0);
+  cyberTreeFrameParts.push(slimTrunk);
 
-  const treeLedParts: THREE.BufferGeometry[] = [];
-  const planterRing = new THREE.TorusGeometry(0.74, 0.032, 6, 20);
-  planterRing.rotateX(Math.PI * 0.5);
-  planterRing.translate(0, 0.36, 0);
-  treeLedParts.push(planterRing);
-  const trunkRing1 = new THREE.TorusGeometry(0.21, 0.024, 6, 16);
-  trunkRing1.rotateX(Math.PI * 0.5);
-  trunkRing1.translate(0, 1.35, 0);
-  treeLedParts.push(trunkRing1);
-  const trunkRing2 = new THREE.TorusGeometry(0.18, 0.024, 6, 16);
-  trunkRing2.rotateX(Math.PI * 0.5);
-  trunkRing2.translate(0, 2.05, 0);
-  treeLedParts.push(trunkRing2);
-  const crownHalo = new THREE.TorusGeometry(1.18, 0.028, 6, 24);
-  crownHalo.rotateX(Math.PI * 0.5);
-  crownHalo.translate(0, 3.18, 0);
-  treeLedParts.push(crownHalo);
-  const treeLedGeo = trackGeo(mergeSimpleGeometries(treeLedParts, true));
+  // 放射状ブランチ 6 本（上向きに優雅に広がる骨格＋先端クリスタルリーフ＋ウォームホワイト光珠）
+  const branchCount = 6;
+  for (let b = 0; b < branchCount; b += 1) {
+    const yaw = (b / branchCount) * Math.PI * 2;
+    const isHigh = b % 2 === 0;
+    const branchLen = isHigh ? 1.52 : 1.28;
+    const tiltRad = isHigh ? 0.58 : 0.78;
+    const baseH = isHigh ? 2.48 : 2.26;
+    const dirX = Math.sin(yaw) * Math.sin(tiltRad);
+    const dirY = Math.cos(tiltRad);
+    const dirZ = Math.cos(yaw) * Math.sin(tiltRad);
 
-  const treeTrunkInst = new THREE.InstancedMesh(treeTrunkGeo, treeTrunkMat, treeCoords.length);
-  treeTrunkInst.name = 'VrPromenadeTreeTrunks';
-  treeTrunkInst.castShadow = false;
-  treeTrunkInst.receiveShadow = false;
-  treeTrunkInst.frustumCulled = false;
+    const branchCyl = new THREE.CylinderGeometry(0.02, 0.044, branchLen, 6);
+    branchCyl.translate(0, branchLen * 0.5, 0);
+    branchCyl.rotateX(tiltRad);
+    branchCyl.rotateY(yaw);
+    branchCyl.translate(0, baseH, 0);
+    cyberTreeFrameParts.push(branchCyl);
 
-  const treeCanopyInst = new THREE.InstancedMesh(treeCanopyGeo, treeCanopyMat, treeCoords.length);
-  treeCanopyInst.name = 'VrPromenadeTreeCanopies';
-  treeCanopyInst.castShadow = false;
-  treeCanopyInst.receiveShadow = false;
-  treeCanopyInst.frustumCulled = false;
+    // 枝の中間〜先端に繊細なファセット・クリスタルリーフを 2 房配置
+    for (const frac of [0.58, 0.94] as const) {
+      const cx = dirX * branchLen * frac;
+      const cy = baseH + dirY * branchLen * frac;
+      const cz = dirZ * branchLen * frac;
+      const leaf = new THREE.OctahedronGeometry(frac > 0.8 ? 0.19 : 0.15, 0);
+      leaf.scale(0.65, 1.45, 0.65);
+      leaf.rotateX(tiltRad * 0.65);
+      leaf.rotateY(yaw);
+      leaf.translate(cx, cy, cz);
+      cyberTreeCrystalParts.push(leaf);
+    }
 
-  const treeLedInst = new THREE.InstancedMesh(treeLedGeo, cyanNeonMat, treeCoords.length);
-  treeLedInst.name = 'VrPromenadeTreeCyanLights';
-  treeLedInst.castShadow = false;
-  treeLedInst.receiveShadow = false;
-  treeLedInst.frustumCulled = false;
+    // 枝先にウォームホワイトのイルミネーション光粒
+    const tipNode = new THREE.OctahedronGeometry(0.065, 0);
+    tipNode.translate(
+      dirX * (branchLen + 0.06),
+      baseH + dirY * (branchLen + 0.06),
+      dirZ * (branchLen + 0.06),
+    );
+    cyberTreeWarmNodeParts.push(tipNode);
+  }
 
-  for (let i = 0; i < treeCoords.length; i += 1) {
-    const [tx, tz, sc] = treeCoords[i];
+  // 上部クラウンスパイア 3 本（繊細な垂直〜微傾クリスタル尖塔）
+  for (let s = 0; s < 3; s += 1) {
+    const yaw = (s / 3) * Math.PI * 2 + 0.45;
+    const spireLen = 1.42;
+    const spireTilt = 0.22;
+    const spire = new THREE.CylinderGeometry(0.016, 0.032, spireLen, 6);
+    spire.translate(0, spireLen * 0.5, 0);
+    spire.rotateX(spireTilt);
+    spire.rotateY(yaw);
+    spire.translate(0, 2.68, 0);
+    cyberTreeFrameParts.push(spire);
+
+    const sx = Math.sin(yaw) * Math.sin(spireTilt) * spireLen;
+    const sy = 2.68 + Math.cos(spireTilt) * spireLen;
+    const sz = Math.cos(yaw) * Math.sin(spireTilt) * spireLen;
+
+    const topCrystal = new THREE.OctahedronGeometry(0.17, 0);
+    topCrystal.scale(0.58, 1.65, 0.58);
+    topCrystal.translate(sx, sy - 0.08, sz);
+    cyberTreeCrystalParts.push(topCrystal);
+
+    const spireLight = new THREE.OctahedronGeometry(0.06, 0);
+    spireLight.translate(sx, sy + 0.12, sz);
+    cyberTreeWarmNodeParts.push(spireLight);
+  }
+
+  // 台座エッジ＆枝冠を巡る繊細なシアン／アイスブルー発光リング群
+  const treeBaseRing = new THREE.TorusGeometry(0.56, 0.026, 6, 20);
+  treeBaseRing.rotateX(Math.PI * 0.5);
+  treeBaseRing.translate(0, 0.295, 0);
+  cyberTreeCyanRingParts.push(treeBaseRing);
+
+  const treeStemRing = new THREE.TorusGeometry(0.115, 0.02, 6, 16);
+  treeStemRing.rotateX(Math.PI * 0.5);
+  treeStemRing.translate(0, 1.45, 0);
+  cyberTreeCyanRingParts.push(treeStemRing);
+
+  const canopyRingLow = new THREE.TorusGeometry(0.84, 0.022, 6, 26);
+  canopyRingLow.rotateX(Math.PI * 0.5 + 0.12);
+  canopyRingLow.translate(0, 2.74, 0);
+  cyberTreeCyanRingParts.push(canopyRingLow);
+
+  const canopyRingMid = new THREE.TorusGeometry(1.14, 0.024, 6, 28);
+  canopyRingMid.rotateX(Math.PI * 0.5 - 0.1);
+  canopyRingMid.translate(0, 3.3, 0);
+  cyberTreeCyanRingParts.push(canopyRingMid);
+
+  const canopyRingTop = new THREE.TorusGeometry(0.58, 0.02, 6, 22);
+  canopyRingTop.rotateX(Math.PI * 0.5 + 0.08);
+  canopyRingTop.translate(0, 3.92, 0);
+  cyberTreeCyanRingParts.push(canopyRingTop);
+
+  // 台座上の 4 点アップライトアクセント（ウォームホワイト）
+  for (let u = 0; u < 4; u += 1) {
+    const ua = (u / 4) * Math.PI * 2 + Math.PI * 0.25;
+    const uplight = new THREE.CylinderGeometry(0.042, 0.048, 0.04, 6);
+    uplight.translate(Math.cos(ua) * 0.34, 0.3, Math.sin(ua) * 0.34);
+    cyberTreeWarmNodeParts.push(uplight);
+  }
+
+  const cyberTreeFrameGeo = trackGeo(mergeSimpleGeometries(cyberTreeFrameParts, true));
+  const cyberTreeCrystalGeo = trackGeo(mergeSimpleGeometries(cyberTreeCrystalParts, true));
+  const cyberTreeCyanGeo = trackGeo(mergeSimpleGeometries(cyberTreeCyanRingParts, true));
+  const cyberTreeWarmGeo = trackGeo(mergeSimpleGeometries(cyberTreeWarmNodeParts, true));
+
+  const cyberTreeFrameInst = new THREE.InstancedMesh(
+    cyberTreeFrameGeo,
+    darkSilverMetalMat,
+    cyberTreeCoords.length,
+  );
+  cyberTreeFrameInst.name = 'VrCyberIllumTreeFrames';
+  cyberTreeFrameInst.castShadow = false;
+  cyberTreeFrameInst.receiveShadow = false;
+  cyberTreeFrameInst.frustumCulled = false;
+
+  const cyberTreeCrystalInst = new THREE.InstancedMesh(
+    cyberTreeCrystalGeo,
+    crystalLeafMat,
+    cyberTreeCoords.length,
+  );
+  cyberTreeCrystalInst.name = 'VrCyberIllumTreeCrystals';
+  cyberTreeCrystalInst.castShadow = false;
+  cyberTreeCrystalInst.receiveShadow = false;
+  cyberTreeCrystalInst.frustumCulled = false;
+
+  const cyberTreeCyanInst = new THREE.InstancedMesh(
+    cyberTreeCyanGeo,
+    cyanNeonMat,
+    cyberTreeCoords.length,
+  );
+  cyberTreeCyanInst.name = 'VrCyberIllumTreeCyanRings';
+  cyberTreeCyanInst.castShadow = false;
+  cyberTreeCyanInst.receiveShadow = false;
+  cyberTreeCyanInst.frustumCulled = false;
+
+  const cyberTreeWarmInst = new THREE.InstancedMesh(
+    cyberTreeWarmGeo,
+    warmWhiteIllumMat,
+    cyberTreeCoords.length,
+  );
+  cyberTreeWarmInst.name = 'VrCyberIllumTreeWarmNodes';
+  cyberTreeWarmInst.castShadow = false;
+  cyberTreeWarmInst.receiveShadow = false;
+  cyberTreeWarmInst.frustumCulled = false;
+
+  for (let i = 0; i < cyberTreeCoords.length; i += 1) {
+    const [tx, tz, sc] = cyberTreeCoords[i];
     initDummy.position.set(tx, topY, tz);
-    initDummy.rotation.set(0, i * 1.15, 0);
+    initDummy.rotation.set(0, i * 0.92, 0);
     initDummy.scale.setScalar(sc);
     initDummy.updateMatrix();
-    treeTrunkInst.setMatrixAt(i, initDummy.matrix);
-    treeCanopyInst.setMatrixAt(i, initDummy.matrix);
-    treeLedInst.setMatrixAt(i, initDummy.matrix);
+    cyberTreeFrameInst.setMatrixAt(i, initDummy.matrix);
+    cyberTreeCrystalInst.setMatrixAt(i, initDummy.matrix);
+    cyberTreeCyanInst.setMatrixAt(i, initDummy.matrix);
+    cyberTreeWarmInst.setMatrixAt(i, initDummy.matrix);
 
     registerBoxCollider(
-      `vr_arena_tree_${i}`,
+      `vr_arena_cyber_tree_${i}`,
       tx,
       tz,
-      1.32 * sc,
-      1.32 * sc,
+      1.08 * sc,
+      1.08 * sc,
       topY,
-      topY + 3.4,
+      topY + 3.6,
       0,
     );
   }
-  treeTrunkInst.instanceMatrix.needsUpdate = true;
-  treeCanopyInst.instanceMatrix.needsUpdate = true;
-  treeLedInst.instanceMatrix.needsUpdate = true;
-  group.add(treeTrunkInst);
-  group.add(treeCanopyInst);
-  group.add(treeLedInst);
+  cyberTreeFrameInst.instanceMatrix.needsUpdate = true;
+  cyberTreeCrystalInst.instanceMatrix.needsUpdate = true;
+  cyberTreeCyanInst.instanceMatrix.needsUpdate = true;
+  cyberTreeWarmInst.instanceMatrix.needsUpdate = true;
+  group.add(cyberTreeFrameInst, cyberTreeCrystalInst, cyberTreeCyanInst, cyberTreeWarmInst);
 
-  // 低背サイドインフォメーションキオスク 2 基（全高 2.05m、広場外周へ移設し正面視線を一切遮らない）
+  // --- (2) エントランス・エネルギーパイロン（アプローチ誘導ゲート柱・6基、InstancedMesh 5 DC） ---
+  // 海側プロムナード開口〜正面受付へ向かうメインストリート両脇を演出（幅 10.6m 以上の中央動線を完全確保）。
+  interface EntrancePylonSpec {
+    readonly x: number;
+    readonly z: number;
+    readonly yaw: number;
+    readonly flagSide: 1 | -1;
+  }
+  const entrancePylonSpecs: readonly EntrancePylonSpec[] = [
+    // 第1ペア: プロムナード開口ウェルカムゲート両脇
+    { x: 76.6, z: 44.0, yaw: -Math.PI * 0.5 + 0.16, flagSide: 1 },
+    { x: 76.6, z: 58.6, yaw: -Math.PI * 0.5 - 0.16, flagSide: -1 },
+    // 第2ペア: 中央アプローチ通り両脇
+    { x: 83.2, z: 34.0, yaw: -Math.PI * 0.5 + 0.08, flagSide: 1 },
+    { x: 83.2, z: 51.6, yaw: -Math.PI * 0.5 - 0.08, flagSide: -1 },
+    // 第3ペア: アリーナ正面フォーコート両脇
+    { x: 89.2, z: 34.6, yaw: -Math.PI * 0.5, flagSide: 1 },
+    { x: 89.2, z: 49.4, yaw: -Math.PI * 0.5, flagSide: -1 },
+  ];
+
+  const pylonPearlParts: THREE.BufferGeometry[] = [];
+  const pylonDarkParts: THREE.BufferGeometry[] = [];
+  const pylonCyanParts: THREE.BufferGeometry[] = [];
+  const pylonPurpleParts: THREE.BufferGeometry[] = [];
+
+  // 台座＆インナーダークフレーム（高さ 3.85m）
+  const pPlinth = scaleGeometryUvs(new THREE.BoxGeometry(0.76, 0.24, 0.72), 0.7, 0.25);
+  pPlinth.translate(0, 0.12, 0);
+  pylonDarkParts.push(pPlinth);
+
+  const pCoreColumn = scaleGeometryUvs(new THREE.BoxGeometry(0.34, 3.52, 0.42), 0.5, 2.4);
+  pCoreColumn.translate(0, 1.98, 0);
+  pylonDarkParts.push(pCoreColumn);
+
+  const pCrownCap = scaleGeometryUvs(new THREE.BoxGeometry(0.46, 0.14, 0.54), 0.5, 0.2);
+  pCrownCap.translate(0, 3.78, 0);
+  pylonDarkParts.push(pCrownCap);
+
+  // 左右パールホワイト近未来ブレード外装フィン（わずかに上細りの洗練プロポーション）
+  for (const side of [-1, 1] as const) {
+    const finLower = scaleGeometryUvs(new THREE.BoxGeometry(0.14, 2.4, 0.56), 0.3, 1.8);
+    finLower.translate(side * 0.24, 1.44, 0);
+    pylonPearlParts.push(finLower);
+
+    const finUpper = scaleGeometryUvs(new THREE.BoxGeometry(0.11, 1.24, 0.44), 0.25, 1.0);
+    finUpper.rotateZ(-side * 0.06);
+    finUpper.translate(side * 0.2, 3.16, 0);
+    pylonPearlParts.push(finUpper);
+  }
+
+  // 前後面 縦長シアン発光エネルギーライン＋台座シアンアクセント
+  const pCyanFront = new THREE.BoxGeometry(0.075, 3.18, 0.04);
+  pCyanFront.translate(0, 1.96, 0.23);
+  pylonCyanParts.push(pCyanFront);
+  const pCyanBack = new THREE.BoxGeometry(0.075, 3.18, 0.04);
+  pCyanBack.translate(0, 1.96, -0.23);
+  pylonCyanParts.push(pCyanBack);
+  const pBaseCyan = new THREE.BoxGeometry(0.8, 0.04, 0.76);
+  pBaseCyan.translate(0, 0.245, 0);
+  pylonCyanParts.push(pBaseCyan);
+
+  // 側面 縦長パープル間接光スリット（GLB 本体の ZF_PurpleNeon と世界観統一）
+  for (const side of [-1, 1] as const) {
+    const pPurpleSide = new THREE.BoxGeometry(0.04, 2.62, 0.09);
+    pPurpleSide.translate(side * 0.315, 1.88, 0);
+    pylonPurpleParts.push(pPurpleSide);
+  }
+  const pTopPurple = new THREE.BoxGeometry(0.4, 0.055, 0.48);
+  pTopPurple.translate(0, 3.88, 0);
+  pylonPurpleParts.push(pTopPurple);
+
+  const pylonPearlGeo = trackGeo(mergeSimpleGeometries(pylonPearlParts, true));
+  const pylonDarkGeo = trackGeo(mergeSimpleGeometries(pylonDarkParts, true));
+  const pylonCyanGeo = trackGeo(mergeSimpleGeometries(pylonCyanParts, true));
+  const pylonPurpleGeo = trackGeo(mergeSimpleGeometries(pylonPurpleParts, true));
+
+  // 上部ミニ・ホログラムフラッグ（アーム＋半透明バナー）
+  const pylonFlagGeo = trackGeo(new THREE.PlaneGeometry(1.36, 0.68));
+  const pylonFlagArmGeo = trackGeo(new THREE.BoxGeometry(1.42, 0.036, 0.04));
+
+  const pylonPearlInst = new THREE.InstancedMesh(pylonPearlGeo, pearlPanelMat, entrancePylonSpecs.length);
+  pylonPearlInst.name = 'VrEntrancePylonPearlFins';
+  pylonPearlInst.castShadow = false;
+  pylonPearlInst.receiveShadow = false;
+  pylonPearlInst.frustumCulled = false;
+
+  const pylonDarkInst = new THREE.InstancedMesh(pylonDarkGeo, darkTitaniumMat, entrancePylonSpecs.length);
+  pylonDarkInst.name = 'VrEntrancePylonFrames';
+  pylonDarkInst.castShadow = false;
+  pylonDarkInst.receiveShadow = false;
+  pylonDarkInst.frustumCulled = false;
+
+  const pylonCyanInst = new THREE.InstancedMesh(pylonCyanGeo, cyanNeonMat, entrancePylonSpecs.length);
+  pylonCyanInst.name = 'VrEntrancePylonCyanSlits';
+  pylonCyanInst.castShadow = false;
+  pylonCyanInst.receiveShadow = false;
+  pylonCyanInst.frustumCulled = false;
+
+  const pylonPurpleInst = new THREE.InstancedMesh(pylonPurpleGeo, purpleNeonMat, entrancePylonSpecs.length);
+  pylonPurpleInst.name = 'VrEntrancePylonPurpleSlits';
+  pylonPurpleInst.castShadow = false;
+  pylonPurpleInst.receiveShadow = false;
+  pylonPurpleInst.frustumCulled = false;
+
+  const pylonFlagArmInst = new THREE.InstancedMesh(
+    pylonFlagArmGeo,
+    darkSilverMetalMat,
+    entrancePylonSpecs.length,
+  );
+  pylonFlagArmInst.name = 'VrEntrancePylonFlagArms';
+  pylonFlagArmInst.castShadow = false;
+  pylonFlagArmInst.receiveShadow = false;
+  pylonFlagArmInst.frustumCulled = false;
+
+  const pylonFlagInst = new THREE.InstancedMesh(
+    pylonFlagGeo,
+    pylonHoloFlagMat,
+    entrancePylonSpecs.length,
+  );
+  pylonFlagInst.name = 'VrEntrancePylonHoloFlags';
+  pylonFlagInst.castShadow = false;
+  pylonFlagInst.receiveShadow = false;
+  pylonFlagInst.frustumCulled = false;
+  pylonFlagInst.renderOrder = 2;
+
+  for (let i = 0; i < entrancePylonSpecs.length; i += 1) {
+    const ps = entrancePylonSpecs[i];
+    initDummy.position.set(ps.x, topY, ps.z);
+    initDummy.rotation.set(0, ps.yaw, 0);
+    initDummy.scale.set(1, 1, 1);
+    initDummy.updateMatrix();
+    pylonPearlInst.setMatrixAt(i, initDummy.matrix);
+    pylonDarkInst.setMatrixAt(i, initDummy.matrix);
+    pylonCyanInst.setMatrixAt(i, initDummy.matrix);
+    pylonPurpleInst.setMatrixAt(i, initDummy.matrix);
+
+    // 上部ミニ・ホログラムフラッグをアプローチ通路内側へ突き出し配置（高さ 2.86〜3.54m で歩行者の頭上クリア）
+    const flagOffset = ps.flagSide * 0.88;
+    const cosY = Math.cos(ps.yaw);
+    const sinY = Math.sin(ps.yaw);
+    const fx = ps.x + cosY * flagOffset;
+    const fz = ps.z - sinY * flagOffset;
+
+    initDummy.position.set(fx, topY + 3.56, fz);
+    initDummy.rotation.set(0, ps.yaw, 0);
+    initDummy.scale.set(1, 1, 1);
+    initDummy.updateMatrix();
+    pylonFlagArmInst.setMatrixAt(i, initDummy.matrix);
+
+    initDummy.position.set(fx, topY + 3.18, fz);
+    initDummy.rotation.set(0, ps.yaw, 0);
+    initDummy.scale.set(1, 1, 1);
+    initDummy.updateMatrix();
+    pylonFlagInst.setMatrixAt(i, initDummy.matrix);
+
+    registerBoxCollider(
+      `vr_arena_energy_pylon_${i}`,
+      ps.x,
+      ps.z,
+      0.8,
+      0.78,
+      topY,
+      topY + 3.92,
+      ps.yaw,
+    );
+  }
+  pylonPearlInst.instanceMatrix.needsUpdate = true;
+  pylonDarkInst.instanceMatrix.needsUpdate = true;
+  pylonCyanInst.instanceMatrix.needsUpdate = true;
+  pylonPurpleInst.instanceMatrix.needsUpdate = true;
+  pylonFlagArmInst.instanceMatrix.needsUpdate = true;
+  pylonFlagInst.instanceMatrix.needsUpdate = true;
+  group.add(
+    pylonPearlInst,
+    pylonDarkInst,
+    pylonCyanInst,
+    pylonPurpleInst,
+    pylonFlagArmInst,
+    pylonFlagInst,
+  );
+
+  // --- (3) 広場サイド「VRメカ＆エネルギーコア・ミニホロ展示スタンド」（左右各1基、動線外） ---
+  interface PlazaMonumentSpec {
+    readonly id: string;
+    readonly x: number;
+    readonly z: number;
+    readonly yaw: number;
+    readonly variant: 'battle' | 'ranking';
+  }
+  const plazaMonumentSpecs: readonly PlazaMonumentSpec[] = [
+    {
+      id: 'vr_arena_holo_monument_north',
+      x: 85.4,
+      z: 25.4,
+      yaw: -Math.PI * 0.34,
+      variant: 'battle',
+    },
+    {
+      id: 'vr_arena_holo_monument_south',
+      x: 85.4,
+      z: 57.6,
+      yaw: -Math.PI * 0.66,
+      variant: 'ranking',
+    },
+  ];
+
+  interface PlazaMonumentRuntime {
+    readonly corePivot: THREE.Group;
+    readonly baseY: number;
+    readonly coreMesh: THREE.Mesh;
+    readonly cageMesh: THREE.Mesh;
+    readonly outerGyro: THREE.Mesh;
+    readonly innerGyro: THREE.Mesh;
+    readonly badgeMesh: THREE.Mesh;
+    readonly badgeBaseY: number;
+    readonly phase: number;
+  }
+  const plazaMonuments: PlazaMonumentRuntime[] = [];
+
+  const monPedDarkParts: THREE.BufferGeometry[] = [];
+  const monPedPearlParts: THREE.BufferGeometry[] = [];
+  const monPedCyanParts: THREE.BufferGeometry[] = [];
+  const monPedPurpleParts: THREE.BufferGeometry[] = [];
+
+  const monCoreGeo = trackGeo(new THREE.OctahedronGeometry(0.46, 0));
+  const monCageGeo = trackGeo(new THREE.IcosahedronGeometry(0.68, 0));
+  const monOuterGyroGeo = trackGeo(new THREE.TorusGeometry(1.14, 0.032, 8, 36));
+  const monInnerGyroGeo = trackGeo(new THREE.TorusGeometry(0.88, 0.028, 8, 32));
+  const monBeamGeo = trackGeo(new THREE.CylinderGeometry(1.06, 0.64, 2.35, 20, 1, true));
+  const monBadgeGeo = trackGeo(new THREE.PlaneGeometry(2.2, 1.1));
+
+  for (let i = 0; i < plazaMonumentSpecs.length; i += 1) {
+    const ms = plazaMonumentSpecs[i];
+
+    // 台座の静的ジオメトリをマテリアル別に結合してドローコール最小化
+    const pedBot = scaleGeometryUvs(new THREE.CylinderGeometry(1.26, 1.38, 0.24, 20), 3.0, 0.3);
+    pedBot.translate(ms.x, topY + 0.12, ms.z);
+    monPedDarkParts.push(pedBot);
+
+    const pedMid = scaleGeometryUvs(new THREE.CylinderGeometry(1.02, 1.18, 0.26, 20), 2.6, 0.3);
+    pedMid.translate(ms.x, topY + 0.37, ms.z);
+    monPedPearlParts.push(pedMid);
+
+    const pedTop = scaleGeometryUvs(new THREE.CylinderGeometry(0.86, 0.96, 0.12, 20), 2.2, 0.2);
+    pedTop.translate(ms.x, topY + 0.56, ms.z);
+    monPedDarkParts.push(pedTop);
+
+    // 4 方向の斜めスタビライザーフィン
+    for (let f = 0; f < 4; f += 1) {
+      const fa = (f / 4) * Math.PI * 2 + Math.PI * 0.25;
+      const fin = scaleGeometryUvs(new THREE.BoxGeometry(0.14, 0.44, 0.48), 0.3, 0.4);
+      fin.rotateY(fa);
+      fin.translate(ms.x + Math.sin(fa) * 1.16, topY + 0.28, ms.z + Math.cos(fa) * 1.16);
+      monPedPearlParts.push(fin);
+    }
+
+    // 台座上面シアン＆パープル二重発光プロジェクターリング
+    const pRingOuter = new THREE.TorusGeometry(1.08, 0.036, 8, 36);
+    pRingOuter.rotateX(Math.PI * 0.5);
+    pRingOuter.translate(ms.x, topY + 0.515, ms.z);
+    monPedCyanParts.push(pRingOuter);
+
+    const pRingInner = new THREE.TorusGeometry(0.74, 0.03, 8, 30);
+    pRingInner.rotateX(Math.PI * 0.5);
+    pRingInner.translate(ms.x, topY + 0.635, ms.z);
+    monPedPurpleParts.push(pRingInner);
+
+    // 動的回転ホログラム・エネルギーコア＋ジャイロリング＋ミニホロ案内サイン
+    const standRoot = new THREE.Group();
+    standRoot.name = `VrPlazaHoloMonument_${i}`;
+    standRoot.position.set(ms.x, topY, ms.z);
+    group.add(standRoot);
+
+    const beamMesh = new THREE.Mesh(monBeamGeo, holoBeamMat);
+    beamMesh.position.y = 1.78;
+    beamMesh.castShadow = false;
+    standRoot.add(beamMesh);
+
+    const coreBaseY = 2.02;
+    const corePivot = new THREE.Group();
+    corePivot.position.y = coreBaseY;
+    standRoot.add(corePivot);
+
+    const coreMesh = new THREE.Mesh(monCoreGeo, coreCrystalMat);
+    coreMesh.scale.set(1.0, 1.38, 1.0);
+    coreMesh.castShadow = false;
+    corePivot.add(coreMesh);
+
+    const cageMesh = new THREE.Mesh(monCageGeo, coreCageMat);
+    cageMesh.castShadow = false;
+    corePivot.add(cageMesh);
+
+    const outerGyro = new THREE.Mesh(monOuterGyroGeo, monumentPurpleRingMat);
+    outerGyro.rotation.set(0.48, 0, 0.28);
+    outerGyro.castShadow = false;
+    corePivot.add(outerGyro);
+
+    const innerGyro = new THREE.Mesh(monInnerGyroGeo, holoRingCyanMat);
+    innerGyro.rotation.set(-0.52, 0.35, -0.22);
+    innerGyro.castShadow = false;
+    corePivot.add(innerGyro);
+
+    const badgeBaseY = 3.55;
+    const badgeMesh = new THREE.Mesh(
+      monBadgeGeo,
+      ms.variant === 'battle' ? monumentBattleBadgeMat : monumentRankingBadgeMat,
+    );
+    badgeMesh.position.y = badgeBaseY;
+    badgeMesh.rotation.y = ms.yaw;
+    badgeMesh.renderOrder = 3;
+    badgeMesh.castShadow = false;
+    standRoot.add(badgeMesh);
+
+    plazaMonuments.push({
+      corePivot,
+      baseY: coreBaseY,
+      coreMesh,
+      cageMesh,
+      outerGyro,
+      innerGyro,
+      badgeMesh,
+      badgeBaseY,
+      phase: i * Math.PI * 0.85,
+    });
+
+    registerBoxCollider(
+      ms.id,
+      ms.x,
+      ms.z,
+      2.52,
+      2.52,
+      topY,
+      topY + 3.8,
+      0,
+    );
+  }
+
+  addStaticMesh(
+    group,
+    mergeSimpleGeometries(monPedDarkParts, true),
+    darkTitaniumMat,
+    'VrPlazaMonumentDarkBases',
+  );
+  addStaticMesh(
+    group,
+    mergeSimpleGeometries(monPedPearlParts, true),
+    pearlPanelMat,
+    'VrPlazaMonumentPearlBodies',
+    true,
+  );
+  addStaticMesh(
+    group,
+    mergeSimpleGeometries(monPedCyanParts, true),
+    cyanNeonMat,
+    'VrPlazaMonumentCyanRings',
+  );
+  addStaticMesh(
+    group,
+    mergeSimpleGeometries(monPedPurpleParts, true),
+    purpleNeonMat,
+    'VrPlazaMonumentPurpleRings',
+  );
+
+  // 低背サイドインフォメーションキオスク 2 基（全高 2.05m、広場西外周へ整列配置し正面視線・動線を一切遮らない）
   const sideKioskSpecs: ReadonlyArray<{
     readonly id: string;
     readonly x: number;
@@ -2914,8 +3461,8 @@ export function buildTakeshibaVrArenaFacility(
     readonly yaw: number;
     readonly useRanking: boolean;
   }> = [
-    { id: 'vr_arena_guide_sign_gate', x: 76.2, z: 43.2, yaw: -Math.PI * 0.44, useRanking: true },
-    { id: 'vr_arena_guide_sign_plaza', x: 81.0, z: 27.8, yaw: -Math.PI * 0.24, useRanking: false },
+    { id: 'vr_arena_guide_sign_gate', x: 76.6, z: 37.8, yaw: -Math.PI * 0.42, useRanking: true },
+    { id: 'vr_arena_guide_sign_plaza', x: 76.8, z: 25.4, yaw: -Math.PI * 0.34, useRanking: false },
   ];
 
   for (let i = 0; i < sideKioskSpecs.length; i += 1) {
@@ -2975,6 +3522,8 @@ export function buildTakeshibaVrArenaFacility(
     pearlPanelMat.emissiveIntensity = 0.34 - nightFactor * 0.08;
     counterTopMat.emissiveIntensity = 0.34 - nightFactor * 0.06;
     darkTitaniumMat.emissiveIntensity = 0.22 - nightFactor * 0.04;
+    darkSilverMetalMat.emissiveIntensity = 0.14 - nightFactor * 0.04;
+    darkSilverMetalMat.envMapIntensity = 1.08 - nightFactor * 0.24;
     cleanFloorMat.emissiveIntensity = 0.28 + nightFactor * 0.14;
     labWallMat.emissiveIntensity = 0.42 + nightFactor * 0.42;
     atriumWarmPanelMat.emissiveIntensity = 0.72 + nightFactor * 0.62;
@@ -2982,6 +3531,14 @@ export function buildTakeshibaVrArenaFacility(
     pavilionGlassMat.emissiveIntensity = 0.2 + nightFactor * 0.22;
     cyanNeonMat.emissiveIntensity = 1.08 + nightFactor * 0.85;
     iceBlueNeonMat.emissiveIntensity = 0.96 + nightFactor * 0.78;
+    purpleNeonMat.emissiveIntensity = 0.58 + nightFactor * 1.12;
+    warmWhiteIllumMat.emissiveIntensity = 0.42 + nightFactor * 1.18;
+    crystalLeafMat.emissiveIntensity = 0.28 + nightFactor * 0.92;
+    crystalLeafMat.opacity = 0.8 + nightFactor * 0.14;
+    monumentPurpleRingMat.emissiveIntensity = 0.85 + nightFactor * 0.78;
+    pylonHoloFlagMat.opacity = 0.88 + nightFactor * 0.09;
+    monumentBattleBadgeMat.opacity = 0.9 + nightFactor * 0.08;
+    monumentRankingBadgeMat.opacity = 0.9 + nightFactor * 0.08;
     warmCoveMat.emissiveIntensity = 1.05 + nightFactor * 0.75;
     logoSignMat.emissiveIntensity = 0.92 + nightFactor * 0.56;
     bigVisionMat.emissiveIntensity = 0.78 + nightFactor * 0.42;
@@ -2997,7 +3554,6 @@ export function buildTakeshibaVrArenaFacility(
     holoFighterMat.emissiveIntensity = 0.68 + nightFactor * 0.46;
     holoFighterMat.opacity = 0.88 + nightFactor * 0.08;
     particleMat.opacity = 0.42 + nightFactor * 0.36;
-    treeCanopyMat.emissiveIntensity = 0.15 + nightFactor * 0.48;
     applyArenaBuildingLighting(nightFactor);
     applyHeroMechLighting(nightFactor);
     conciergeAndroid.setNightFactor(nightFactor);
@@ -3107,6 +3663,23 @@ export function buildTakeshibaVrArenaFacility(
         }
       }
 
+      // 広場サイドのミニホロ展示スタンド 2 基（エネルギーコア浮遊＋二重ジャイロ逆回転）
+      for (let i = 0; i < plazaMonuments.length; i += 1) {
+        const mon = plazaMonuments[i];
+        const dir = i % 2 === 0 ? 1 : -1;
+        mon.corePivot.position.y =
+          mon.baseY + Math.sin(elapsedSec * 1.4 + mon.phase) * 0.14;
+        mon.coreMesh.rotation.y += safeDt * 0.72 * dir;
+        mon.cageMesh.rotation.y -= safeDt * 0.46 * dir;
+        mon.cageMesh.rotation.x = Math.sin(elapsedSec * 0.7 + mon.phase) * 0.24;
+        mon.outerGyro.rotation.y += safeDt * 0.52 * dir;
+        mon.outerGyro.rotation.z = 0.28 + Math.sin(elapsedSec * 0.85 + mon.phase) * 0.12;
+        mon.innerGyro.rotation.y -= safeDt * 0.78 * dir;
+        mon.innerGyro.rotation.x = -0.52 + Math.cos(elapsedSec * 1.05 + mon.phase) * 0.12;
+        mon.badgeMesh.position.y =
+          mon.badgeBaseY + Math.sin(elapsedSec * 1.1 + mon.phase) * 0.08;
+      }
+
       // フォールバック表示時のみ旧展示パビリオン VR ダイブポッド 4 基の回転リングを更新
       if (proceduralExteriorGroup.visible) {
         for (let i = 0; i < podOuterRings.length; i += 1) {
@@ -3119,6 +3692,7 @@ export function buildTakeshibaVrArenaFacility(
       // 呼吸するネオンパルス
       const pulse = 0.92 + Math.sin(elapsedSec * 2.6) * 0.08;
       holoRingCyanMat.emissiveIntensity = (1.05 + nightFactor * 0.68) * pulse;
+      monumentPurpleRingMat.emissiveIntensity = (0.85 + nightFactor * 0.78) * (0.94 + Math.cos(elapsedSec * 2.1) * 0.06);
 
       // 周回ホログラム戦闘機3機＆上昇光粒子（ゼロアロケーション）
       updateHoloFighters(elapsedSec);

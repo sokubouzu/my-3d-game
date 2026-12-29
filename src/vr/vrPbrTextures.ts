@@ -40,6 +40,9 @@ export interface VrPbrTexturePack {
   readonly dispatchGateEmissiveMap: THREE.CanvasTexture;
   readonly floorHatchMap: THREE.CanvasTexture;
   readonly floorHatchBumpMap: THREE.CanvasTexture;
+  readonly pylonHoloFlagMap: THREE.CanvasTexture;
+  readonly monumentBattleBadgeMap: THREE.CanvasTexture;
+  readonly monumentRankingBadgeMap: THREE.CanvasTexture;
 }
 
 let cachedPack: VrPbrTexturePack | null = null;
@@ -1961,6 +1964,188 @@ function createFloorHatchSet(anisotropy: number): {
   };
 }
 
+// ===========================================================================
+// l) エントランス・エネルギーパイロン上部 ミニ・ホログラムフラッグ (512x256, 透過)
+// ===========================================================================
+function createPylonHoloFlagMap(anisotropy: number): THREE.CanvasTexture {
+  const w = 512;
+  const h = 256;
+  const { canvas, ctx } = createCanvas2D(w, h);
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+
+    // 斜めカットの近未来ホログラムバナー外形
+    ctx.beginPath();
+    ctx.moveTo(14, 18);
+    ctx.lineTo(w - 38, 18);
+    ctx.lineTo(w - 14, 56);
+    ctx.lineTo(w - 14, h - 18);
+    ctx.lineTo(38, h - 18);
+    ctx.lineTo(14, h - 56);
+    ctx.closePath();
+
+    const bg = ctx.createLinearGradient(0, 18, w, h - 18);
+    bg.addColorStop(0, 'rgba(6, 28, 62, 0.86)');
+    bg.addColorStop(0.55, 'rgba(14, 48, 92, 0.80)');
+    bg.addColorStop(1, 'rgba(38, 22, 78, 0.84)');
+    ctx.fillStyle = bg;
+    ctx.fill();
+
+    // シアン〜パープルグラデーション外周枠
+    const borderGrad = ctx.createLinearGradient(0, 0, w, h);
+    borderGrad.addColorStop(0, '#44f5ff');
+    borderGrad.addColorStop(0.65, '#38bdf8');
+    borderGrad.addColorStop(1, '#c084fc');
+    ctx.strokeStyle = borderGrad;
+    ctx.lineWidth = 4.5;
+    ctx.stroke();
+
+    // 微細ホログラム走査線
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = 'rgba(120, 242, 255, 0.08)';
+    for (let y = 24; y < h - 20; y += 8) {
+      ctx.fillRect(14, y, w - 28, 2);
+    }
+    ctx.restore();
+
+    // 左側 ZF ヘキサゴン・エンブレム
+    ctx.save();
+    ctx.shadowColor = '#00e5ff';
+    ctx.shadowBlur = 12;
+    ctx.strokeStyle = '#6cf6ff';
+    ctx.lineWidth = 3.5;
+    drawHexagon(ctx, 76, 118, 42);
+    ctx.stroke();
+    ctx.strokeStyle = '#c084fc';
+    ctx.lineWidth = 2;
+    drawHexagon(ctx, 76, 118, 30);
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 28px "Segoe UI", Arial, sans-serif';
+    ctx.fillText('ZF', 76, 119);
+    ctx.restore();
+
+    // 右側メインタイトル＆誘導サイン
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = '#00e5ff';
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 36px "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+    ctx.fillText('ZERO FRONTIER', 136, 76);
+
+    // 仕切り発光バー
+    const divGrad = ctx.createLinearGradient(136, 0, w - 34, 0);
+    divGrad.addColorStop(0, '#38f4ff');
+    divGrad.addColorStop(0.7, '#a855f7');
+    divGrad.addColorStop(1, 'rgba(168, 85, 247, 0)');
+    ctx.fillStyle = divGrad;
+    ctx.fillRect(136, 108, w - 170, 3);
+
+    // 誘導矢印ラベル
+    ctx.shadowColor = '#38f0ff';
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = '#9ffaff';
+    ctx.font = '900 30px "Segoe UI", Arial, monospace';
+    ctx.fillText('DIVE GATE  >>>', 136, 154);
+
+    // 下部サブアクセント
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#e9d5ff';
+    ctx.font = '700 18px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
+    ctx.fillText('VRテーマパーク・エントランス', 136, 198);
+    ctx.restore();
+  }
+  return finalizeTexture(canvas, true, false, anisotropy);
+}
+
+// ===========================================================================
+// m) 広場サイド ミニホロ展示スタンド用 案内プレート (512x256, 透過)
+// ===========================================================================
+function createMonumentHoloBadgeMap(
+  anisotropy: number,
+  variant: 'battle' | 'ranking',
+): THREE.CanvasTexture {
+  const w = 512;
+  const h = 256;
+  const { canvas, ctx } = createCanvas2D(w, h);
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+
+    drawRoundedRectPath(ctx, 14, 16, w - 28, h - 32, 22);
+    const bg = ctx.createLinearGradient(14, 16, w - 14, h - 16);
+    if (variant === 'battle') {
+      bg.addColorStop(0, 'rgba(5, 26, 58, 0.88)');
+      bg.addColorStop(0.5, 'rgba(10, 48, 92, 0.84)');
+      bg.addColorStop(1, 'rgba(28, 18, 72, 0.88)');
+    } else {
+      bg.addColorStop(0, 'rgba(24, 16, 68, 0.88)');
+      bg.addColorStop(0.5, 'rgba(10, 44, 88, 0.84)');
+      bg.addColorStop(1, 'rgba(5, 32, 66, 0.88)');
+    }
+    ctx.fillStyle = bg;
+    ctx.fill();
+
+    const strokeGrad = ctx.createLinearGradient(14, 0, w - 14, h);
+    strokeGrad.addColorStop(0, variant === 'battle' ? '#38f4ff' : '#c084fc');
+    strokeGrad.addColorStop(0.5, '#7dd3fc');
+    strokeGrad.addColorStop(1, variant === 'battle' ? '#c084fc' : '#38f4ff');
+    ctx.strokeStyle = strokeGrad;
+    ctx.lineWidth = 4.5;
+    ctx.stroke();
+
+    // 走査線オーバーレイ
+    ctx.fillStyle = 'rgba(128, 245, 255, 0.08)';
+    for (let y = 26; y < h - 24; y += 8) {
+      ctx.fillRect(22, y, w - 44, 2);
+    }
+
+    // 上部ミニステータスバー
+    ctx.fillStyle = variant === 'battle' ? 'rgba(56, 244, 255, 0.22)' : 'rgba(192, 132, 252, 0.22)';
+    ctx.fillRect(28, 28, w - 56, 36);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = variant === 'battle' ? '#9efaff' : '#f3e8ff';
+    ctx.font = '800 20px monospace';
+    ctx.fillText(
+      variant === 'battle'
+        ? 'ZERO FRONTIER // SECTOR 01'
+        : 'ZERO FRONTIER // LIVE SYNC',
+      w * 0.5,
+      46,
+    );
+
+    // 中央メインタイトル
+    ctx.save();
+    ctx.shadowColor = variant === 'battle' ? '#00e5ff' : '#a855f7';
+    ctx.shadowBlur = 16;
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 46px "Segoe UI", "Helvetica Neue", Arial, sans-serif';
+    ctx.fillText(
+      variant === 'battle' ? 'VR BATTLE AREA' : 'RANKING / DIVE',
+      w * 0.5,
+      124,
+    );
+    ctx.restore();
+
+    // 下部日本語サブタイトル＋アクセントドット
+    ctx.fillStyle = '#bae6fd';
+    ctx.font = '800 24px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
+    ctx.fillText(
+      variant === 'battle'
+        ? 'エネルギーコア・VRダイブ体験エリア'
+        : 'スコアランキング＆チャレンジ受付中',
+      w * 0.5,
+      192,
+    );
+  }
+  return finalizeTexture(canvas, true, false, anisotropy);
+}
+
 /**
  * ZERO FRONTIER 共有プロシージャル PBR テクスチャパックを初回のみ生成して返す。
  */
@@ -2005,6 +2190,9 @@ export function getOrCreateVrPbrTextures(
         cachedPack.dispatchGateEmissiveMap,
         cachedPack.floorHatchMap,
         cachedPack.floorHatchBumpMap,
+        cachedPack.pylonHoloFlagMap,
+        cachedPack.monumentBattleBadgeMap,
+        cachedPack.monumentRankingBadgeMap,
       ];
       for (let i = 0; i < allTex.length; i += 1) {
         allTex[i].anisotropy = anisotropy;
@@ -2031,6 +2219,9 @@ export function getOrCreateVrPbrTextures(
   const holoAnalysisMap = createHoloAnalysisMap(anisotropy);
   const dispatchGate = createDispatchGateSet(anisotropy);
   const floorHatch = createFloorHatchSet(anisotropy);
+  const pylonHoloFlagMap = createPylonHoloFlagMap(anisotropy);
+  const monumentBattleBadgeMap = createMonumentHoloBadgeMap(anisotropy, 'battle');
+  const monumentRankingBadgeMap = createMonumentHoloBadgeMap(anisotropy, 'ranking');
 
   cachedPack = {
     pearlPanelMap: pearl.map,
@@ -2066,6 +2257,9 @@ export function getOrCreateVrPbrTextures(
     dispatchGateEmissiveMap: dispatchGate.emissiveMap,
     floorHatchMap: floorHatch.map,
     floorHatchBumpMap: floorHatch.bumpMap,
+    pylonHoloFlagMap,
+    monumentBattleBadgeMap,
+    monumentRankingBadgeMap,
   };
 
   return cachedPack;
@@ -2109,6 +2303,9 @@ export function disposeSharedVrPbrTextures(): void {
   cachedPack.dispatchGateEmissiveMap.dispose();
   cachedPack.floorHatchMap.dispose();
   cachedPack.floorHatchBumpMap.dispose();
+  cachedPack.pylonHoloFlagMap.dispose();
+  cachedPack.monumentBattleBadgeMap.dispose();
+  cachedPack.monumentRankingBadgeMap.dispose();
   cachedPack = null;
   cachedAnisotropy = 1;
 }
