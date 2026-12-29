@@ -93,6 +93,7 @@ import {
   createInitialVrCombatHudSnapshot,
   type VrEvolutionId,
 } from './vr/vrCombatTypes';
+import { buildAriaReceptionDialogue } from './vr/vrCombatLogic';
 
 const INITIAL_ISLAND_PLAY_STATUS: IslandPlayStatusSnapshot = {
   discoveredIds: [],
@@ -1244,6 +1245,12 @@ export function App() {
   const handleSkipVrTutorial = useCallback(() => {
     engineRef.current?.skipVrTutorial();
   }, []);
+  const handleStartVrMainBattleFromTutorial = useCallback(() => {
+    engineRef.current?.startVrMainBattleFromTutorial();
+  }, []);
+  const handleSkipVrDiveComms = useCallback(() => {
+    engineRef.current?.skipVrDiveComms();
+  }, []);
   const handleSelectVrEvolution = useCallback((id: VrEvolutionId) => {
     engineRef.current?.selectVrCombatEvolution(id);
   }, []);
@@ -1877,49 +1884,138 @@ export function App() {
           onToggleBuddyEnabled={handleToggleBuddyEnabled}
         />
       )}
-      {/* PHASE 7-ZF1: 竹芝 ZERO FRONTIER ARENA 受付近接ボタン（E/F キー対応） */}
+      {/* PHASE 7-ZF1 / UPGRADE-ZF1: 竹芝 ZERO FRONTIER ARENA 受付近接ウェルカム（アリア挨拶＋E/Fボタン） */}
       {showNormalHud &&
         !vrModalOpen &&
         !dialogueOpen &&
         zeroFrontier.nearbyReception &&
-        zeroFrontier.phase === 'city' && (
-          <div
-            style={{
-              position: 'fixed',
-              left: '50%',
-              bottom: 108,
-              transform: 'translateX(-50%)',
-              zIndex: 42,
-              pointerEvents: 'auto',
-            }}
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onClick={handleOpenVrLobby}
+        zeroFrontier.phase === 'city' &&
+        (() => {
+          const ariaWelcome = buildAriaReceptionDialogue(
+            zeroFrontier.diverProfile.diverRank,
+          );
+          const isRankE = ariaWelcome.diverRank === 'RANK_E';
+          return (
+            <div
               style={{
-                display: 'inline-flex',
+                position: 'fixed',
+                left: '50%',
+                bottom: 102,
+                transform: 'translateX(-50%)',
+                zIndex: 42,
+                pointerEvents: 'none',
+                display: 'flex',
+                flexDirection: 'column',
                 alignItems: 'center',
-                gap: 10,
-                padding: '12px 24px',
-                borderRadius: 999,
-                border: '2px solid rgba(103, 232, 249, 0.92)',
-                background:
-                  'linear-gradient(135deg, rgba(6, 78, 114, 0.94), rgba(8, 145, 178, 0.94))',
-                color: '#ecfeff',
-                fontSize: 16,
-                fontWeight: 800,
-                letterSpacing: '0.04em',
-                boxShadow:
-                  '0 10px 28px rgba(8, 145, 178, 0.5), 0 0 18px rgba(34, 211, 238, 0.45)',
-                cursor: 'pointer',
+                gap: 8,
+                maxWidth: 'min(520px, 88vw)',
               }}
             >
-              <span aria-hidden="true">⚡</span>
-              <span>VRうけつけ（E/F）</span>
-            </button>
-          </div>
-        )}
+              <div
+                aria-live="polite"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 9,
+                  padding: '8px 14px',
+                  borderRadius: 14,
+                  background: 'rgba(6, 22, 42, 0.9)',
+                  border: isRankE
+                    ? '1.5px solid rgba(253, 224, 71, 0.78)'
+                    : '1.5px solid rgba(103, 232, 249, 0.78)',
+                  boxShadow:
+                    '0 8px 24px rgba(0, 12, 28, 0.56), 0 0 18px rgba(34, 211, 238, 0.25)',
+                  backdropFilter: 'blur(8px)',
+                  WebkitBackdropFilter: 'blur(8px)',
+                  color: '#e0f2fe',
+                }}
+              >
+                <span aria-hidden="true" style={{ fontSize: 18, flexShrink: 0 }}>
+                  🤖
+                </span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 7,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                        fontSize: 10.5,
+                        fontWeight: 900,
+                        letterSpacing: '0.08em',
+                        color: '#67e8f9',
+                      }}
+                    >
+                      {ariaWelcome.ariaTag}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 900,
+                        padding: '1px 7px',
+                        borderRadius: 999,
+                        background: isRankE
+                          ? 'rgba(250, 204, 21, 0.25)'
+                          : 'rgba(30, 41, 59, 0.75)',
+                        border: isRankE
+                          ? '1px solid rgba(253, 224, 71, 0.8)'
+                          : '1px solid rgba(148, 163, 184, 0.55)',
+                        color: isRankE ? '#fef08a' : '#cbd5e1',
+                      }}
+                    >
+                      {ariaWelcome.rankBadgeJa}
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: 800,
+                      lineHeight: 1.38,
+                      color: '#f0f9ff',
+                    }}
+                  >
+                    「{ariaWelcome.ariaProximityJa}」
+                  </div>
+                </div>
+              </div>
+
+              <div
+                style={{ pointerEvents: 'auto' }}
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={handleOpenVrLobby}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 10,
+                    padding: '12px 24px',
+                    borderRadius: 999,
+                    border: '2px solid rgba(103, 232, 249, 0.92)',
+                    background:
+                      'linear-gradient(135deg, rgba(6, 78, 114, 0.94), rgba(8, 145, 178, 0.94))',
+                    color: '#ecfeff',
+                    fontSize: 16,
+                    fontWeight: 800,
+                    letterSpacing: '0.04em',
+                    boxShadow:
+                      '0 10px 28px rgba(8, 145, 178, 0.5), 0 0 18px rgba(34, 211, 238, 0.45)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span aria-hidden="true">⚡</span>
+                  <span>VRうけつけ（E/F）</span>
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       {/* PHASE 6-BUDDY1: 近未来AI相棒ドローン「カッチョ」吹き出しカプセル（上部中央安全レーン・pointer-events: none） */}
       {showGameplayHud &&
         !isTrainCabinView &&
@@ -3940,6 +4036,8 @@ export function App() {
           <VrCombatHud
             hud={status.vrCombat}
             fps={status.fps}
+            diverProfile={zeroFrontier.diverProfile}
+            lastProgression={zeroFrontier.lastProgression}
             onMoveInput={handleVrCombatMoveInput}
             onLookDelta={handleLookDelta}
             onPulseFireChange={handleVrCombatPulseFireChange}
@@ -3949,6 +4047,8 @@ export function App() {
             onTogglePause={handleToggleVrStagePause}
             onToggleLowStimulus={handleToggleVrCombatLowStimulus}
             onSkipTutorial={handleSkipVrTutorial}
+            onStartMainBattleFromTutorial={handleStartVrMainBattleFromTutorial}
+            onSkipDiveComms={handleSkipVrDiveComms}
             onSelectEvolution={handleSelectVrEvolution}
             onRestartStage={handleRestartVrStage}
             onAbortStage={handleAbortVrStage}

@@ -16,6 +16,11 @@ import {
   type VrStageId,
   type ZeroFrontierStatusSnapshot,
 } from '../vr/vrTypes';
+import {
+  buildAriaReceptionDialogue,
+  buildOfficialRankingBoard,
+  computeProvisionalOfficialRank,
+} from '../vr/vrCombatLogic';
 
 export interface VrArenaUiProps {
   readonly status: ZeroFrontierStatusSnapshot;
@@ -43,7 +48,7 @@ export interface VrArenaUiProps {
   readonly combatHudActive?: boolean;
 }
 
-type LobbyTabId = 'dive' | 'workshop' | 'records';
+type LobbyTabId = 'dive' | 'ranking' | 'workshop' | 'records';
 
 interface VrBriefingCardSpec {
   readonly id: string;
@@ -55,6 +60,12 @@ interface VrBriefingCardSpec {
   readonly glowRgba: string;
   readonly titleJa: string;
   readonly bodyJa: string;
+  readonly specialGuide?: {
+    readonly titleJa: string;
+    readonly descJa: string;
+    readonly steps: readonly string[];
+    readonly hintJa: string;
+  };
   readonly points: readonly {
     readonly icon: string;
     readonly labelJa: string;
@@ -64,89 +75,100 @@ interface VrBriefingCardSpec {
 
 const VR_BRIEFING_CARDS: readonly VrBriefingCardSpec[] = [
   {
-    id: 'stage_and_mission',
-    stepBadge: 'CARD 01 / 03',
-    categoryJa: '舞台とミッション',
+    id: 'sector01_mission',
+    stepBadge: 'BRIEFING 01 / 03',
+    categoryJa: 'SECTOR-01：旧エネルギー研究所',
     icon: '🛰️',
     accentColor: '#38bdf8',
-    borderRgba: 'rgba(56, 189, 248, 0.72)',
+    borderRgba: 'rgba(56, 189, 248, 0.75)',
     glowRgba: 'rgba(14, 165, 233, 0.24)',
-    titleJa: 'ここは次世代フルダイブVRアリーナ『ZERO FRONTIER』！',
+    titleJa: '公式鎮圧シナリオ — 統合AI『フロンティア』暴走を止めろ！',
     bodyJa:
-      'ここは竹芝ベイサイドの次世代フルダイブVRアリーナ『ZERO FRONTIER』。暴走した研究所の管理機械たちを止め、施設の電力を復旧するのがキミの任務だ！',
+      '都市インフラ統合AI『フロンティア』の暴走を想定した公式鎮圧シナリオ。侵食源である警備システムを無力化し、最深部の重装甲機『ATLAS-01』へ通じる電力ロックを解除することが公式ダイバー認定（RANK E）の条件だ！',
     points: [
       {
-        icon: '🏢',
-        labelJa: '竹芝のハイテク試験室',
-        descJa: '白とシアン光が輝く独立VR空間で思い切り戦える！',
+        icon: '🏭',
+        labelJa: 'SECTOR-01：旧エネルギー研究所',
+        descJa: '侵食コードに支配された警備ドローン＆ウォーカーを全3ウェーブで鎮圧！',
       },
       {
-        icon: '🤖',
-        labelJa: '暴走ロボットを撃破',
-        descJa: 'ドローンや二脚ウォーカーの波を食い止めよう！',
+        icon: '🔓',
+        labelJa: '電力ロック解除 ＆ ATLAS-01へ',
+        descJa: '警備システムを突破し、最深部の重装甲機『ATLAS-01』への道を開け！',
       },
       {
-        icon: '⚡',
-        labelJa: '電力復旧がカギ',
-        descJa: '試験室内の端末を起動するとエネルギーやシールドも回復！',
+        icon: '🎖️',
+        labelJa: '公式ダイバー認定（RANK E）',
+        descJa: 'セクター01認定試験クリアで RANK E へ昇格＆公式ランキング登録が解放！',
       },
     ],
   },
   {
-    id: 'controls_and_inversion',
-    stepBadge: 'CARD 02 / 03',
-    categoryJa: '操作と必殺『反転』',
+    id: 'zero_nova_and_reversal',
+    stepBadge: 'BRIEFING 02 / 03',
+    categoryJa: '標準装備『ゼロ・ノヴァ』＆ 反転',
     icon: '⚡',
     accentColor: '#fbbf24',
-    borderRgba: 'rgba(251, 191, 36, 0.75)',
+    borderRgba: 'rgba(251, 191, 36, 0.8)',
     glowRgba: 'rgba(245, 158, 11, 0.24)',
-    titleJa: 'ギリギリ回避で決める必殺『反転（インバージョン）』！',
+    titleJa: '『反転』でエネルギーを奪い、標準必殺技『ゼロ・ノヴァ』炸裂！',
     bodyJa:
-      '左スティックで移動、パルスで攻撃！ 敵のオレンジ予告波をギリギリで回避すると『反転（インバージョン）』が発動し、エネルギーを奪ってド派手な特殊攻撃を叩き込める！',
+      '敵の赤い予告波が金・シアンに光る瞬間に「かいひ」すると『反転』発動！一気にエネルギーを回収して、全ダイバー共通の標準必殺技『ゼロ・ノヴァ』を叩き込もう！',
+    specialGuide: {
+      titleJa: '💥 標準装備 とくしゅ：『ゼロ・ノヴァ』',
+      descJa:
+        '反転や撃破でエネルギーを100%溜めると発動可能。周囲の敵をまとめて吹き飛ばし大ダメージを与える切り札！',
+      steps: [
+        '① 反転・撃破で100%チャージ',
+        '②「とくしゅ」ボタンで発動',
+        '③ 周囲の敵を一掃＆大ダメージ',
+      ],
+      hintJa: '※上位ランク＆データカードで別の必殺技へ換装可能',
+    },
     points: [
       {
-        icon: '🕹️',
-        labelJa: '左スティック移動＋パルス',
-        descJa: 'ねらい補助つきで敵へどんどん連射できる！',
-      },
-      {
-        icon: '🧡',
-        labelJa: 'オレンジ波をギリギリ回避',
-        descJa: 'タイミング良く回避するとスロー＆閃光で『反転』発動！',
+        icon: '✨',
+        labelJa: '2段階『反転』（PERFECT / GOOD）',
+        descJa: '光る瞬間のジャスト回避でエネルギー大量回復＆敵ひるみ＆強化弾！',
       },
       {
         icon: '💥',
-        labelJa: '奪った力で必殺技！',
-        descJa: 'たまったエネルギーで広範囲攻撃「ゼロ・ノヴァ」炸裂！',
+        labelJa: '切り札『ゼロ・ノヴァ』',
+        descJa: 'エネルギー100%で周囲の予告波も一掃し広範囲大ダメージ！',
+      },
+      {
+        icon: '🔋',
+        labelJa: '中央の制御端末でも補給OK',
+        descJa: 'ピンチのときは端末起動でシールド回復＆エネルギー+35%！',
       },
     ],
   },
   {
-    id: 'roadmap_and_progression',
-    stepBadge: 'CARD 03 / 03',
-    categoryJa: 'これからの発展とやり込み',
-    icon: '🦾',
+    id: 'ranking_and_evolution',
+    stepBadge: 'BRIEFING 03 / 03',
+    categoryJa: '公式ランキング ＆ 能力進化',
+    icon: '🏆',
     accentColor: '#34d399',
-    borderRgba: 'rgba(52, 211, 153, 0.75)',
+    borderRgba: 'rgba(52, 211, 153, 0.78)',
     glowRgba: 'rgba(16, 185, 129, 0.24)',
-    titleJa: '超巨大ボス『ATLAS-01』へ！ 自分だけの最強スタイルを目指せ',
+    titleJa: 'ダイバーランク昇格 ＆ 頂点のランカーを目指せ！',
     bodyJa:
-      '第1章の奥には四脚の超巨大ボス『ATLAS-01』が待ち受ける。戦うたびに能力を進化させ、報酬の「部品」と「円」で工房の新装備（シールド・アーク・光のブレード等）や外観を集めて、自分だけの最強スタイルを目指せ！',
+      'Wave 1・2クリア後には3択の能力進化を選んで自分だけの戦術を構築可能！クリア時のスコアとタイム・PERFECT反転数でS〜C評価が決まり、公式ランキングの順位が駆け上がる！',
     points: [
       {
-        icon: '🕷️',
-        labelJa: '四脚ボス『ATLAS-01』',
-        descJa: '第1章の最深部で待ち構える巨大管理機へ挑め！',
-      },
-      {
         icon: '🧬',
-        labelJa: '戦うたびに能力進化',
-        descJa: 'クリアを重ねてスピード・火力・反転力をどんどん強化！',
+        labelJa: 'Wave間 3択能力進化（全6種）',
+        descJa: 'クロノ・リバースやカウンター・ショックなど、その場で戦闘スタイル強化！',
       },
       {
-        icon: '🔧',
-        labelJa: '工房で新装備＆外観収集',
-        descJa: '「部品」と「円」でシールド・アーク・光のブレード等を解放！',
+        icon: '⭐',
+        labelJa: '総合評価（S / A / B / C）',
+        descJa: 'ノーダメージ・PERFECT反転・クリアタイムで高スコア＆Sランクを狙え！',
+      },
+      {
+        icon: '🥇',
+        labelJa: '公式ランキングボード挑戦',
+        descJa: '絶対王者レン・カグラらトップ3の背中を追い、Top 100から駆け上がれ！',
       },
     ],
   },
@@ -448,6 +470,14 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
   const modeInfo = VR_ACCESS_MODE_LABELS[status.accessMode];
   const missionStage = findStageEntry('chapter1_lab');
   const practiceStage = findStageEntry('practice_abstract');
+  const diverProfile = status.diverProfile;
+  const ariaDialogue = buildAriaReceptionDialogue(diverProfile.diverRank);
+  const rankingRows = buildOfficialRankingBoard(diverProfile);
+  const playerProvisionalRank = computeProvisionalOfficialRank(
+    diverProfile.diverRank,
+    diverProfile.bestScore,
+    diverProfile.clearCount,
+  );
 
   const handleGuardianChoiceClick = (choice: number) => {
     const res = onSubmitGuardianAnswer(choice);
@@ -928,6 +958,28 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 <span
                   style={{
+                    padding: '6px 12px',
+                    borderRadius: '999px',
+                    fontSize: '12.5px',
+                    fontWeight: 900,
+                    background:
+                      diverProfile.diverRank === 'RANK_E'
+                        ? 'linear-gradient(135deg, rgba(251, 191, 36, 0.28), rgba(14, 165, 233, 0.34))'
+                        : 'rgba(30, 41, 59, 0.72)',
+                    border:
+                      diverProfile.diverRank === 'RANK_E'
+                        ? '1px solid rgba(253, 224, 71, 0.85)'
+                        : '1px solid rgba(148, 163, 184, 0.55)',
+                    color:
+                      diverProfile.diverRank === 'RANK_E'
+                        ? '#fef08a'
+                        : '#cbd5e1',
+                  }}
+                >
+                  🎖️ {ariaDialogue.rankBadgeJa}
+                </span>
+                <span
+                  style={{
                     ...getModeBadgeStyle(status.accessMode),
                     padding: '6px 12px',
                     borderRadius: '999px',
@@ -989,7 +1041,128 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
               </div>
             </div>
 
-            {/* 受付メニュー5本柱 ナビゲーション */}
+            {/* 受付アンドロイド『アリア』公式導入ダイアログ ＋ カッチョのひとこと */}
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px',
+                padding: '10px 14px',
+                borderRadius: '14px',
+                background:
+                  'linear-gradient(135deg, rgba(8, 42, 74, 0.86), rgba(10, 25, 48, 0.9))',
+                border:
+                  diverProfile.diverRank === 'RANK_E'
+                    ? '1.5px solid rgba(253, 224, 71, 0.58)'
+                    : '1.5px solid rgba(56, 246, 255, 0.52)',
+                boxShadow: 'inset 0 1px 0 rgba(186, 230, 253, 0.16)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '10px',
+                }}
+              >
+                <div
+                  aria-hidden="true"
+                  style={{
+                    width: '36px',
+                    height: '36px',
+                    borderRadius: '11px',
+                    background:
+                      'linear-gradient(135deg, rgba(14, 165, 233, 0.34), rgba(56, 246, 255, 0.22))',
+                    border: '1.5px solid rgba(103, 232, 249, 0.82)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '18px',
+                    flexShrink: 0,
+                  }}
+                >
+                  🤖
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontFamily:
+                          'ui-monospace, SFMono-Regular, Menlo, monospace',
+                        fontSize: '10.5px',
+                        fontWeight: 900,
+                        letterSpacing: '0.1em',
+                        color: '#67e8f9',
+                      }}
+                    >
+                      {ariaDialogue.ariaTag}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '12px',
+                        fontWeight: 900,
+                        color: '#f0f9ff',
+                      }}
+                    >
+                      受付アンドロイド『{ariaDialogue.ariaNameJa}』
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      marginTop: '2px',
+                      fontSize: '13px',
+                      lineHeight: 1.48,
+                      color: '#e0f2fe',
+                      fontWeight: 700,
+                    }}
+                  >
+                    「{ariaDialogue.ariaLineJa}」
+                  </div>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  padding: '6px 10px',
+                  borderRadius: '10px',
+                  background: 'rgba(14, 116, 144, 0.24)',
+                  border: '1px solid rgba(56, 189, 248, 0.36)',
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 900,
+                    color: '#fde047',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  ⚡ カッチョ：
+                </span>
+                <span
+                  style={{
+                    fontSize: '12.5px',
+                    fontWeight: 800,
+                    color: '#fef9c3',
+                    lineHeight: 1.38,
+                  }}
+                >
+                  「{ariaDialogue.kacchoLineJa}」
+                </span>
+              </div>
+            </div>
+
+            {/* 受付メニュー ナビゲーション */}
             <div
               style={{
                 display: 'flex',
@@ -1019,7 +1192,30 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                   cursor: 'pointer',
                 }}
               >
-                🚀 1.にんむ ＆ 2.れんしゅう
+                🚀 にんむ ＆ れんしゅう
+              </button>
+              <button
+                type="button"
+                onClick={() => setLobbyTab('ranking')}
+                style={{
+                  minHeight: '42px',
+                  padding: '8px 14px',
+                  borderRadius: '11px',
+                  border:
+                    lobbyTab === 'ranking'
+                      ? '1.5px solid #fde047'
+                      : '1px solid rgba(251, 191, 36, 0.38)',
+                  background:
+                    lobbyTab === 'ranking'
+                      ? 'rgba(245, 158, 11, 0.28)'
+                      : 'rgba(15, 23, 42, 0.55)',
+                  color: lobbyTab === 'ranking' ? '#fef9c3' : '#fde68a',
+                  fontWeight: 800,
+                  fontSize: '13.5px',
+                  cursor: 'pointer',
+                }}
+              >
+                🏆 公式ランキング
               </button>
               <button
                 type="button"
@@ -1042,7 +1238,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                   cursor: 'pointer',
                 }}
               >
-                🔧 3.こうぼう（そうび・きょうか）
+                🔧 こうぼう
               </button>
               <button
                 type="button"
@@ -1065,7 +1261,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                   cursor: 'pointer',
                 }}
               >
-                🏆 4.じっせき・ずかん
+                📊 じっせき
               </button>
               <div style={{ flex: 1 }} />
               <button
@@ -1077,7 +1273,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                   padding: '8px 14px',
                 }}
               >
-                🏙️ 5.まちへ もどる
+                🏙️ まちへ もどる
               </button>
             </div>
 
@@ -1099,13 +1295,13 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                     gap: '14px',
                   }}
                 >
-                  {/* 柱1: にんむ（第1章：ぼうそう けんきゅうじょ） */}
+                  {/* 柱1: にんむ（SECTOR-01：旧エネルギー研究所） */}
                   <section
                     style={{
                       display: 'flex',
                       flexDirection: 'column',
                       justifyContent: 'space-between',
-                      gap: '12px',
+                      gap: '10px',
                       padding: '16px',
                       borderRadius: '16px',
                       background:
@@ -1135,7 +1331,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                             letterSpacing: '0.08em',
                           }}
                         >
-                          1. にんむ // {missionStage.subtitleJa}
+                          OFFICIAL SCENARIO // {missionStage.subtitleJa}
                         </span>
                         <span
                           style={{
@@ -1173,18 +1369,61 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                           color: '#f0f9ff',
                         }}
                       >
-                        {missionStage.titleJa}
+                        SECTOR-01：旧エネルギー研究所
                       </h3>
                       <p
                         style={{
                           margin: 0,
-                          fontSize: '13px',
-                          lineHeight: 1.55,
+                          fontSize: '12.5px',
+                          lineHeight: 1.52,
                           color: '#cbd5e1',
                         }}
                       >
-                        {missionStage.descriptionJa}
+                        都市インフラ統合AI『フロンティア』の暴走を想定した公式鎮圧シナリオ。侵食源の警備システムを無力化し、最深部の重装甲機『ATLAS-01』へ通じる電力ロックを解除すると公式ダイバー（RANK E）に認定！
                       </p>
+
+                      {/* 標準装備ガイド：ゼロ・ノヴァ */}
+                      <div
+                        style={{
+                          padding: '9px 11px',
+                          borderRadius: '11px',
+                          background:
+                            'linear-gradient(135deg, rgba(120, 53, 15, 0.34), rgba(12, 36, 62, 0.8))',
+                          border: '1px solid rgba(251, 191, 36, 0.58)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '3px',
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: '12px',
+                            fontWeight: 900,
+                            color: '#fde047',
+                          }}
+                        >
+                          💥 標準装備 とくしゅ：『ゼロ・ノヴァ』
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '11.5px',
+                            lineHeight: 1.45,
+                            color: '#fef3c7',
+                            fontWeight: 600,
+                          }}
+                        >
+                          反転や撃破でエネルギーを100%溜めると発動可能。周囲の敵をまとめて吹き飛ばし大ダメージを与える切り札！
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '10.5px',
+                            color: '#93c5fd',
+                            fontWeight: 700,
+                          }}
+                        >
+                          ※上位ランク＆データカードで別の必殺技へ換装可能
+                        </div>
+                      </div>
                     </div>
 
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -1250,7 +1489,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                                     : '#cbd5e1',
                                 }}
                               >
-                                🎓 チュートリアルから始める
+                                🎓 チュートリアル＆自由練習から始める
                               </div>
                               <div
                                 style={{
@@ -1259,8 +1498,8 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                                 }}
                               >
                                 {status.chapter1TutorialCompleted
-                                  ? '完了済み（普段は自動で本番Wave 1から開始）'
-                                  : '初回ON（30〜60秒の操作＆『反転』ガイド）'}
+                                  ? '完了済み（普段は模擬戦 Wave 1 から開始）'
+                                  : '初回ON（反転＆ゼロ・ノヴァを納得いくまで練習可能）'}
                               </div>
                             </div>
                           </div>
@@ -1289,7 +1528,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                           onClick={() => onStartStage('chapter1_lab')}
                           style={{ ...PRIMARY_BTN_STYLE, width: '100%' }}
                         >
-                          ⚡ にんむ に ダイブする（0円）
+                          ⚡ セクター01 に ダイブする（0円）
                         </button>
                       ) : status.accessMode === 'family' ? (
                         <button
@@ -1459,6 +1698,238 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                 </div>
               )}
 
+              {/* 公式ランキングボード タブ */}
+              {lobbyTab === 'ranking' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      flexWrap: 'wrap',
+                      padding: '10px 14px',
+                      borderRadius: '12px',
+                      background:
+                        'linear-gradient(135deg, rgba(120, 53, 15, 0.32), rgba(14, 116, 144, 0.28))',
+                      border: '1px solid rgba(253, 224, 71, 0.55)',
+                    }}
+                  >
+                    <div>
+                      <div
+                        style={{
+                          fontFamily:
+                            'ui-monospace, SFMono-Regular, Menlo, monospace',
+                          fontSize: '11px',
+                          fontWeight: 900,
+                          letterSpacing: '0.12em',
+                          color: '#fde047',
+                        }}
+                      >
+                        ZERO FRONTIER // OFFICIAL DIVER RANKING BOARD
+                      </div>
+                      <div
+                        style={{
+                          fontSize: '13px',
+                          fontWeight: 800,
+                          color: '#f0f9ff',
+                          marginTop: '2px',
+                        }}
+                      >
+                        竹芝アリーナ公式ランキング（トップランカー3名 ＋ あなたの現在順位）
+                      </div>
+                    </div>
+                    <div
+                      style={{
+                        padding: '5px 12px',
+                        borderRadius: '999px',
+                        background:
+                          playerProvisionalRank !== null
+                            ? 'rgba(14, 165, 233, 0.32)'
+                            : 'rgba(51, 65, 85, 0.65)',
+                        border:
+                          playerProvisionalRank !== null
+                            ? '1px solid rgba(56, 246, 255, 0.8)'
+                            : '1px solid rgba(148, 163, 184, 0.45)',
+                        fontSize: '12px',
+                        fontWeight: 900,
+                        color:
+                          playerProvisionalRank !== null ? '#a5f3fc' : '#cbd5e1',
+                      }}
+                    >
+                      {playerProvisionalRank !== null
+                        ? `現在順位：#${playerProvisionalRank}（Top 100 圏内）`
+                        : '現在順位：UNRANKED（圏外）'}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {rankingRows.map((row) => {
+                      const isTop1 = row.rank === 1 && !row.isPlayer;
+                      const isTop2 = row.rank === 2 && !row.isPlayer;
+                      const isTop3 = row.rank === 3 && !row.isPlayer;
+                      const medal = row.isPlayer
+                        ? row.rank !== null
+                          ? '⭐'
+                          : '🎯'
+                        : isTop1
+                          ? '🥇'
+                          : isTop2
+                            ? '🥈'
+                            : isTop3
+                              ? '🥉'
+                              : '🏅';
+                      return (
+                        <div
+                          key={`${row.isPlayer ? 'player' : row.callsign}-${row.rankLabelJa}`}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '12px',
+                            flexWrap: 'wrap',
+                            padding: '12px 14px',
+                            borderRadius: '14px',
+                            background: row.isPlayer
+                              ? 'linear-gradient(135deg, rgba(14, 116, 144, 0.42), rgba(245, 158, 11, 0.22))'
+                              : isTop1
+                                ? 'linear-gradient(135deg, rgba(120, 53, 15, 0.36), rgba(15, 23, 42, 0.86))'
+                                : 'rgba(15, 28, 48, 0.84)',
+                            border: row.isPlayer
+                              ? '2px solid rgba(56, 246, 255, 0.9)'
+                              : isTop1
+                                ? '1.5px solid rgba(253, 224, 71, 0.72)'
+                                : '1px solid rgba(56, 189, 248, 0.34)',
+                            boxShadow: row.isPlayer
+                              ? '0 0 20px rgba(56, 246, 255, 0.24)'
+                              : 'none',
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '12px',
+                              flex: 1,
+                              minWidth: '240px',
+                            }}
+                          >
+                            <div
+                              style={{
+                                minWidth: row.rank === null ? '118px' : '58px',
+                                padding: '6px 10px',
+                                borderRadius: '10px',
+                                background: row.isPlayer
+                                  ? 'rgba(6, 24, 46, 0.86)'
+                                  : 'rgba(2, 12, 26, 0.72)',
+                                border: row.isPlayer
+                                  ? '1px solid rgba(56, 246, 255, 0.72)'
+                                  : '1px solid rgba(148, 163, 184, 0.36)',
+                                textAlign: 'center',
+                                fontFamily:
+                                  'ui-monospace, SFMono-Regular, Menlo, monospace',
+                                fontWeight: 900,
+                                fontSize: row.rank === null ? '11.5px' : '15px',
+                                color: row.isPlayer
+                                  ? '#a5f3fc'
+                                  : isTop1
+                                    ? '#fde047'
+                                    : '#e0f2fe',
+                              }}
+                            >
+                              {medal} {row.rankLabelJa}
+                            </div>
+
+                            <div style={{ minWidth: 0 }}>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '8px',
+                                  flexWrap: 'wrap',
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    fontSize: '15.5px',
+                                    fontWeight: 900,
+                                    color: row.isPlayer ? '#ecfeff' : '#f8fafc',
+                                  }}
+                                >
+                                  {row.nameJa}（{row.callsign}）
+                                </span>
+                                <span
+                                  style={{
+                                    fontSize: '10.5px',
+                                    fontWeight: 900,
+                                    padding: '2px 7px',
+                                    borderRadius: '999px',
+                                    background: row.isPlayer
+                                      ? 'rgba(253, 224, 71, 0.22)'
+                                      : 'rgba(14, 165, 233, 0.22)',
+                                    border: row.isPlayer
+                                      ? '1px solid rgba(253, 224, 71, 0.7)'
+                                      : '1px solid rgba(56, 189, 248, 0.5)',
+                                    color: row.isPlayer ? '#fef08a' : '#bae6fd',
+                                  }}
+                                >
+                                  {row.diverRankLabel}
+                                </span>
+                              </div>
+                              <div
+                                style={{
+                                  marginTop: '3px',
+                                  fontSize: '12px',
+                                  color: row.isPlayer ? '#cffafe' : '#94a3b8',
+                                  fontWeight: 700,
+                                }}
+                              >
+                                戦法：{row.styleJa}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div
+                            style={{
+                              textAlign: 'right',
+                              fontFamily:
+                                'ui-monospace, SFMono-Regular, Menlo, monospace',
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            <div
+                              style={{
+                                fontSize: '10.5px',
+                                fontWeight: 800,
+                                color: '#7dd3fc',
+                              }}
+                            >
+                              BEST SCORE
+                            </div>
+                            <div
+                              style={{
+                                fontSize: '20px',
+                                fontWeight: 900,
+                                color:
+                                  row.score !== null
+                                    ? isTop1
+                                      ? '#fde047'
+                                      : '#f0f9ff'
+                                    : '#94a3b8',
+                              }}
+                            >
+                              {row.score !== null
+                                ? row.score.toLocaleString()
+                                : '---'}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* 柱3: こうぼう（そうび・きょうか） */}
               {lobbyTab === 'workshop' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -1566,6 +2037,93 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                       padding: '14px',
                       borderRadius: '14px',
                       background: 'rgba(15, 30, 52, 0.78)',
+                      border:
+                        diverProfile.diverRank === 'RANK_E'
+                          ? '1.5px solid rgba(253, 224, 71, 0.65)'
+                          : '1px solid rgba(56, 189, 248, 0.35)',
+                    }}
+                  >
+                    <div style={{ fontSize: '12px', color: '#7dd3fc', fontWeight: 700 }}>
+                      公式ダイバーランク
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '20px',
+                        fontWeight: 900,
+                        marginTop: '6px',
+                        color:
+                          diverProfile.diverRank === 'RANK_E'
+                            ? '#fde047'
+                            : '#cbd5e1',
+                      }}
+                    >
+                      {ariaDialogue.rankBadgeJa}
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: '14px',
+                      borderRadius: '14px',
+                      background: 'rgba(15, 30, 52, 0.78)',
+                      border: '1px solid rgba(56, 189, 248, 0.35)',
+                    }}
+                  >
+                    <div style={{ fontSize: '12px', color: '#7dd3fc', fontWeight: 700 }}>
+                      セクター01 ベストスコア
+                    </div>
+                    <div style={{ fontSize: '26px', fontWeight: 900, marginTop: '4px' }}>
+                      {diverProfile.bestScore.toLocaleString()}{' '}
+                      <span style={{ fontSize: '14px', fontWeight: 700 }}>pt</span>
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: '14px',
+                      borderRadius: '14px',
+                      background: 'rgba(15, 30, 52, 0.78)',
+                      border: '1px solid rgba(56, 189, 248, 0.35)',
+                    }}
+                  >
+                    <div style={{ fontSize: '12px', color: '#7dd3fc', fontWeight: 700 }}>
+                      セクター01 クリア回数
+                    </div>
+                    <div style={{ fontSize: '26px', fontWeight: 900, marginTop: '4px' }}>
+                      {diverProfile.clearCount}{' '}
+                      <span style={{ fontSize: '14px', fontWeight: 700 }}>かい</span>
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: '14px',
+                      borderRadius: '14px',
+                      background: 'rgba(15, 30, 52, 0.78)',
+                      border: '1px solid rgba(56, 189, 248, 0.35)',
+                    }}
+                  >
+                    <div style={{ fontSize: '12px', color: '#7dd3fc', fontWeight: 700 }}>
+                      累計ジャスト反転
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '26px',
+                        fontWeight: 900,
+                        marginTop: '4px',
+                        color: '#67e8f9',
+                      }}
+                    >
+                      {diverProfile.totalReversals}{' '}
+                      <span style={{ fontSize: '14px', fontWeight: 700 }}>かい</span>
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: '14px',
+                      borderRadius: '14px',
+                      background: 'rgba(15, 30, 52, 0.78)',
                       border: '1px solid rgba(56, 189, 248, 0.35)',
                     }}
                   >
@@ -1610,24 +2168,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                     }}
                   >
                     <div style={{ fontSize: '12px', color: '#7dd3fc', fontWeight: 700 }}>
-                      ベストスコア
-                    </div>
-                    <div style={{ fontSize: '26px', fontWeight: 900, marginTop: '4px' }}>
-                      {status.save.bestPracticeScore}{' '}
-                      <span style={{ fontSize: '14px', fontWeight: 700 }}>pt</span>
-                    </div>
-                  </div>
-
-                  <div
-                    style={{
-                      padding: '14px',
-                      borderRadius: '14px',
-                      background: 'rgba(15, 30, 52, 0.78)',
-                      border: '1px solid rgba(56, 189, 248, 0.35)',
-                    }}
-                  >
-                    <div style={{ fontSize: '12px', color: '#7dd3fc', fontWeight: 700 }}>
-                      ベストタイム
+                      れんしゅう ベストタイム
                     </div>
                     <div
                       style={{
@@ -2144,10 +2685,11 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                 onTouchStart={stopTouch}
                 style={{
                   ...GLASS_CARD_STYLE,
-                  width: 'min(860px, 94vw)',
-                  maxHeight: 'min(580px, 88vh)',
-                  padding: '20px 24px',
-                  gap: '14px',
+                  width: 'min(880px, 94vw)',
+                  maxHeight: 'min(640px, 90vh)',
+                  overflowY: 'auto',
+                  padding: '18px 22px',
+                  gap: '11px',
                   border: `1.5px solid ${card.borderRgba}`,
                   boxShadow: `0 24px 64px rgba(0, 8, 22, 0.78), 0 0 36px ${card.glowRgba}, inset 0 1px 0 rgba(186, 230, 253, 0.28)`,
                 }}
@@ -2213,7 +2755,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                     display: 'flex',
                     alignItems: 'center',
                     gap: '16px',
-                    padding: '14px 16px',
+                    padding: '13px 16px',
                     borderRadius: '16px',
                     background: `linear-gradient(135deg, ${card.glowRgba}, rgba(10, 24, 46, 0.78))`,
                     border: `1px solid ${card.borderRgba}`,
@@ -2222,8 +2764,8 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                   <div
                     aria-hidden="true"
                     style={{
-                      width: '68px',
-                      height: '68px',
+                      width: '64px',
+                      height: '64px',
                       borderRadius: '18px',
                       background: 'rgba(4, 15, 32, 0.78)',
                       border: `1.5px solid ${card.borderRgba}`,
@@ -2231,17 +2773,17 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      fontSize: '34px',
+                      fontSize: '32px',
                       flexShrink: 0,
                     }}
                   >
                     {card.icon}
                   </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
                     <h2
                       style={{
                         margin: 0,
-                        fontSize: '20px',
+                        fontSize: '19.5px',
                         lineHeight: 1.3,
                         fontWeight: 900,
                         color: '#f8fafc',
@@ -2252,8 +2794,8 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                     <p
                       style={{
                         margin: 0,
-                        fontSize: '14px',
-                        lineHeight: 1.6,
+                        fontSize: '13.5px',
+                        lineHeight: 1.56,
                         color: '#dbeafe',
                         fontWeight: 600,
                       }}
@@ -2262,6 +2804,100 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                     </p>
                   </div>
                 </div>
+
+                {/* 標準装備『ゼロ・ノヴァ』専用図解ボックス（Card 02） */}
+                {card.specialGuide !== undefined && (
+                  <div
+                    style={{
+                      padding: '11px 14px',
+                      borderRadius: '14px',
+                      background:
+                        'linear-gradient(135deg, rgba(120, 53, 15, 0.36), rgba(8, 47, 73, 0.78))',
+                      border: '1.5px solid rgba(253, 224, 71, 0.75)',
+                      boxShadow: 'inset 0 1px 0 rgba(254, 240, 138, 0.22)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '7px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '10px',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: '14px',
+                          fontWeight: 900,
+                          color: '#fef08a',
+                        }}
+                      >
+                        {card.specialGuide.titleJa}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: '11px',
+                          fontWeight: 800,
+                          color: '#bae6fd',
+                          padding: '2px 9px',
+                          borderRadius: '999px',
+                          background: 'rgba(14, 116, 144, 0.45)',
+                          border: '1px solid rgba(56, 246, 255, 0.55)',
+                        }}
+                      >
+                        全ダイバー共通 初期装備
+                      </span>
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '12.5px',
+                        lineHeight: 1.48,
+                        fontWeight: 700,
+                        color: '#fef9c3',
+                      }}
+                    >
+                      {card.specialGuide.descJa}
+                    </div>
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                        gap: '7px',
+                      }}
+                    >
+                      {card.specialGuide.steps.map((stepText) => (
+                        <div
+                          key={stepText}
+                          style={{
+                            padding: '6px 9px',
+                            borderRadius: '10px',
+                            background: 'rgba(4, 15, 32, 0.72)',
+                            border: '1px solid rgba(253, 224, 71, 0.42)',
+                            fontSize: '11.5px',
+                            fontWeight: 800,
+                            color: '#e0f2fe',
+                            textAlign: 'center',
+                          }}
+                        >
+                          {stepText}
+                        </div>
+                      ))}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '11px',
+                        color: '#cbd5e1',
+                        fontWeight: 600,
+                      }}
+                    >
+                      {card.specialGuide.hintJa}
+                    </div>
+                  </div>
+                )}
 
                 {/* 3ポイントハイライト（横並び1画面完結） */}
                 <div
@@ -2275,7 +2911,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                     <div
                       key={pt.labelJa}
                       style={{
-                        padding: '12px 13px',
+                        padding: '11px 12px',
                         borderRadius: '14px',
                         background: 'rgba(11, 27, 50, 0.82)',
                         border: '1px solid rgba(125, 211, 252, 0.28)',
@@ -2289,20 +2925,20 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                           display: 'flex',
                           alignItems: 'center',
                           gap: '7px',
-                          fontSize: '13.5px',
+                          fontSize: '13px',
                           fontWeight: 900,
                           color: card.accentColor,
                         }}
                       >
-                        <span aria-hidden="true" style={{ fontSize: '18px' }}>
+                        <span aria-hidden="true" style={{ fontSize: '17px' }}>
                           {pt.icon}
                         </span>
                         <span>{pt.labelJa}</span>
                       </div>
                       <div
                         style={{
-                          fontSize: '12.5px',
-                          lineHeight: 1.48,
+                          fontSize: '12px',
+                          lineHeight: 1.46,
                           color: '#cbd5e1',
                           fontWeight: 600,
                         }}

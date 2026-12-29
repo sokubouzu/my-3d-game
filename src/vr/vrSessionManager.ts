@@ -1,14 +1,17 @@
 import {
   VR_ARENA_PLACEMENT,
   VR_STAGE_CONFIG,
+  createDefaultZeroFrontierDiverProfile,
   type GuardianMathChallenge,
   type VrAccessMode,
   type VrCityReturnSnapshot,
   type VrDirectEntryCheckResult,
+  type VrDiverProgressionSummary,
   type VrResultOutcome,
   type VrResultSnapshot,
   type VrScenePhase,
   type VrStageId,
+  type ZeroFrontierDiverProfile,
   type ZeroFrontierSaveRecord,
   type ZeroFrontierStatusSnapshot,
 } from './vrTypes.ts';
@@ -23,7 +26,11 @@ import {
   verifyGuardianMathAnswer,
 } from './vrSafetyGuard.ts';
 import { preloadVrChapter1EnemyModels } from './vrAssetModels';
-import { shouldRunChapter1Tutorial } from './vrCombatLogic.ts';
+import {
+  evaluateDiverRankProgression,
+  sanitizeZeroFrontierDiverProfile,
+  shouldRunChapter1Tutorial,
+} from './vrCombatLogic.ts';
 
 /**
  * PHASE 7-ZF1 / 7-ZF2: ZERO FRONTIER ARENA VR セッション統合マネージャ。
@@ -45,6 +52,7 @@ export interface VrSessionHostCallbacks {
     accessMode: VrAccessMode;
     bestScoreSoFar: number;
     runTutorial?: boolean;
+    hasSeenSector01Intro?: boolean;
   }) => boolean;
   readonly onVrCombatPauseChanged?: (paused: boolean) => void;
   readonly onVrCombatTerminalActivate?: (runId: number) => boolean;
@@ -344,6 +352,9 @@ export class VrSessionManager {
   private guardianSeedCounter = 1;
 
   private resultSnapshot: VrResultSnapshot | null = null;
+  private diverProfile: ZeroFrontierDiverProfile =
+    createDefaultZeroFrontierDiverProfile();
+  private lastProgression: VrDiverProgressionSummary | null = null;
   private blockedBannerMessage: string | null = null;
   private toastMessage: string | null = null;
   private toastExpiresAtMs = 0;
@@ -351,6 +362,7 @@ export class VrSessionManager {
   constructor(callbacks: VrSessionHostCallbacks, initialSave?: unknown) {
     this.callbacks = callbacks;
     this.guard = new VrSafetyStateMachine(initialSave);
+    this.diverProfile = sanitizeZeroFrontierDiverProfile(initialSave);
     this.audio = new VrSynthAudioController(callbacks);
     const prefs = loadVrOnboardingPrefs();
     this.briefingSeen = prefs.briefingSeen;
@@ -397,6 +409,7 @@ export class VrSessionManager {
     this.nearbyTerminalDistM = Infinity;
     this.terminalActivated = false;
     this.resultSnapshot = null;
+    this.lastProgression = null;
   }
 
   getStatusSnapshot(): ZeroFrontierStatusSnapshot {
@@ -426,7 +439,9 @@ export class VrSessionManager {
       resultSnapshot: this.resultSnapshot,
       blockedBannerMessage: this.blockedBannerMessage,
       toastMessage: this.toastMessage,
-      save: this.guard.getSaveRecord(),
+      save: this.getSaveRecord(),
+      diverProfile: { ...this.diverProfile },
+      lastProgression: this.lastProgression,
     };
   }
 
@@ -454,12 +469,33 @@ export class VrSessionManager {
   }
 
   getSaveRecord(): ZeroFrontierSaveRecord {
-    return this.guard.getSaveRecord();
+    const base = this.guard.getSaveRecord();
+    return {
+      ...base,
+      diverRank: this.diverProfile.diverRank,
+      bestScore: this.diverProfile.bestScore,
+      clearCount: this.diverProfile.clearCount,
+      totalReversals: this.diverProfile.totalReversals,
+      hasSeenSector01Intro: this.diverProfile.hasSeenSector01Intro,
+    };
   }
 
   restoreSaveRecord(raw: unknown): void {
     if (this.disposed) return;
     this.guard.restoreFromSave(raw);
+    this.diverProfile = sanitizeZeroFrontierDiverProfile(raw);
+    this.lastProgression = null;
+    this.notifyStatusChanged();
+  }
+
+  markSector01IntroSeen(): void {
+    if (this.disposed) return;
+    if (this.diverProfile.hasSeenSector01Intro) return;
+    this.diverProfile = {
+      ...this.diverProfile,
+      hasSeenSector01Intro: true,
+    };
+    this.callbacks.onSaveDirty?.();
     this.notifyStatusChanged();
   }
 
@@ -799,6 +835,10 @@ export class VrSessionManager {
       return;
     }
 
+    const progEval = evaluateDiverRankProgression(this.diverProfile, summary);
+    this.diverProfile = progEval.nextProfile;
+    this.lastProgression = progEval.progression;
+
     this.stageElapsedMs = summary.missionTimeMs;
     this.nearbyTerminal = false;
     this.nearbyTerminalDistM = Infinity;
@@ -807,7 +847,7 @@ export class VrSessionManager {
 
     this.audio.stopAmbient();
     this.callbacks.clearAllInputs();
-    if (mappedOutcome === 'clear') {
+    if (mappedOutcome === 'clear' || summary.reversalCount > 0) {
       this.callbacks.onSaveDirty?.();
     }
     this.notifyStatusChanged();
@@ -854,6 +894,11 @@ export class VrSessionManager {
       isRematch: false,
     });
 
+    const bestScoreSoFar =
+      stageId === 'chapter1_lab'
+        ? this.diverProfile.bestScore
+        : this.guard.getSaveRecord().bestPracticeScore;
+
     try {
       this.callbacks.clearAllInputs();
       this.callbacks.enterVrWorldVisuals(stageId);
@@ -870,8 +915,9 @@ export class VrSessionManager {
           runId: entry.runId,
           stageId,
           accessMode: this.guard.getAccessMode(),
-          bestScoreSoFar: this.guard.getSaveRecord().bestPracticeScore,
+          bestScoreSoFar,
           runTutorial,
+          hasSeenSector01Intro: this.diverProfile.hasSeenSector01Intro,
         });
         if (!combatStarted) {
           throw new Error('VrCombatManager refused stage start');
@@ -1060,6 +1106,11 @@ export class VrSessionManager {
       isRematch: true,
     });
 
+    const bestScoreSoFar =
+      activeStageId === 'chapter1_lab'
+        ? this.diverProfile.bestScore
+        : this.guard.getSaveRecord().bestPracticeScore;
+
     this.callbacks.clearAllInputs();
     const spawn = VR_STAGE_CONFIG.spawnPose;
     this.callbacks.teleportPlayerInVr(spawn.x, spawn.y, spawn.z, spawn.yaw);
@@ -1069,8 +1120,9 @@ export class VrSessionManager {
         runId: restarted.runId,
         stageId: activeStageId,
         accessMode: this.guard.getAccessMode(),
-        bestScoreSoFar: this.guard.getSaveRecord().bestPracticeScore,
+        bestScoreSoFar,
         runTutorial,
+        hasSeenSector01Intro: this.diverProfile.hasSeenSector01Intro,
       });
       this.callbacks.onVrUiClickSe?.();
     } else {

@@ -11,6 +11,8 @@ import {
 import {
   VR_ACCESS_MODE_LABELS,
   type VrAccessMode,
+  type VrDiverProgressionSummary,
+  type ZeroFrontierDiverProfile,
 } from '../vr/vrTypes';
 import {
   VR_COMBAT_CONSTANTS,
@@ -19,10 +21,13 @@ import {
   type VrCombatRank,
   type VrEvolutionId,
 } from '../vr/vrCombatTypes';
+import { computeProvisionalOfficialRank } from '../vr/vrCombatLogic';
 
 export interface VrCombatHudProps {
   readonly hud: VrCombatHudSnapshot;
   readonly fps: number;
+  readonly diverProfile?: ZeroFrontierDiverProfile;
+  readonly lastProgression?: VrDiverProgressionSummary | null;
   readonly onMoveInput: (x: number, y: number) => void;
   readonly onLookDelta: (dx: number, dy: number) => void;
   readonly onPulseFireChange: (held: boolean) => void;
@@ -32,6 +37,8 @@ export interface VrCombatHudProps {
   readonly onTogglePause: () => void;
   readonly onToggleLowStimulus: () => void;
   readonly onSkipTutorial?: () => void;
+  readonly onStartMainBattleFromTutorial?: () => void;
+  readonly onSkipDiveComms?: () => void;
   readonly onSelectEvolution?: (id: VrEvolutionId) => void;
   readonly onRestartStage: () => void;
   readonly onAbortStage: () => void;
@@ -384,6 +391,8 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
   const {
     hud,
     fps,
+    diverProfile,
+    lastProgression,
     onMoveInput,
     onLookDelta,
     onPulseFireChange,
@@ -393,6 +402,8 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
     onTogglePause,
     onToggleLowStimulus,
     onSkipTutorial,
+    onStartMainBattleFromTutorial,
+    onSkipDiveComms,
     onSelectEvolution,
     onRestartStage,
     onAbortStage,
@@ -748,9 +759,20 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
   );
   const showComboBadge = hud.comboMultiplier > 1.001 || hud.comboRemainingSec > 0;
   const isTutorialActive = hud.tutorial.active;
+  const isTutorialInFreePractice =
+    isTutorialActive && hud.tutorial.inFreePractice;
+  const isTutorialBasicDone =
+    isTutorialActive &&
+    (hud.tutorial.basicTasksCompleted || hud.tutorial.inFreePractice);
   const showTutorialReadyBanner = hud.tutorial.showReadyBanner;
+  const startMainBattleHandler = onStartMainBattleFromTutorial ?? onSkipTutorial;
+  const showStartMainBattleButton =
+    isTutorialActive &&
+    !hud.isPaused &&
+    typeof startMainBattleHandler === 'function';
   const showTutorialSkipButton =
-    (isTutorialActive || showTutorialReadyBanner) &&
+    isTutorialActive &&
+    !isTutorialInFreePractice &&
     !hud.isPaused &&
     typeof onSkipTutorial === 'function';
   const waveTag = isTutorialActive
@@ -758,11 +780,13 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
     : hud.stageId === 'practice_abstract'
       ? 'STEP'
       : 'WAVE';
-  const waveBadgeLabel = isTutorialActive
-    ? `${waveTag} ${hud.tutorial.stepNumber}/${hud.tutorial.totalSteps}`
-    : showTutorialReadyBanner
-      ? 'READY'
-      : `${waveTag} ${hud.waveIndex}/${hud.totalWaves}`;
+  const waveBadgeLabel = isTutorialInFreePractice
+    ? 'FREE PRACTICE'
+    : isTutorialActive
+      ? `${waveTag} ${hud.tutorial.stepNumber}/${hud.tutorial.totalSteps}`
+      : showTutorialReadyBanner
+        ? 'READY'
+        : `${waveTag} ${hud.waveIndex}/${hud.totalWaves}`;
 
   const result = hud.combatResult;
 
@@ -1434,24 +1458,58 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                 ⏸ ポーズ
               </button>
             </div>
+            {showStartMainBattleButton && (
+              <button
+                type="button"
+                data-game-touch-control="true"
+                onClick={() => startMainBattleHandler?.()}
+                style={{
+                  minHeight: isTutorialBasicDone ? '46px' : '42px',
+                  padding: isTutorialBasicDone ? '9px 16px' : '7px 14px',
+                  borderRadius: '13px',
+                  border: isTutorialBasicDone
+                    ? '2px solid #fde047'
+                    : '1.5px solid rgba(56, 246, 255, 0.85)',
+                  background: isTutorialBasicDone
+                    ? 'linear-gradient(135deg, rgba(250, 204, 21, 0.96), rgba(56, 246, 255, 0.94))'
+                    : 'linear-gradient(135deg, rgba(14, 165, 233, 0.88), rgba(6, 182, 212, 0.88))',
+                  backdropFilter: 'blur(9px)',
+                  WebkitBackdropFilter: 'blur(9px)',
+                  color: '#031222',
+                  fontWeight: 900,
+                  fontSize: isTutorialBasicDone ? '13.5px' : '12.5px',
+                  cursor: 'pointer',
+                  boxShadow: isTutorialBasicDone
+                    ? '0 0 26px rgba(253, 224, 71, 0.85), 0 0 42px rgba(56, 246, 255, 0.65)'
+                    : '0 6px 18px rgba(0, 10, 24, 0.48)',
+                  animation:
+                    isTutorialBasicDone && !hud.lowStimulus
+                      ? 'zf2NovaPulse 1.2s ease-in-out infinite'
+                      : 'none',
+                }}
+              >
+                ▶ 模擬戦へ進む（START）
+              </button>
+            )}
             {showTutorialSkipButton && (
               <button
                 type="button"
+                data-game-touch-control="true"
                 onClick={onSkipTutorial}
                 style={{
-                  minHeight: '40px',
-                  padding: '7px 14px',
-                  borderRadius: '12px',
-                  border: '1.5px solid rgba(251, 191, 36, 0.85)',
+                  minHeight: '36px',
+                  padding: '6px 12px',
+                  borderRadius: '11px',
+                  border: '1px solid rgba(251, 191, 36, 0.72)',
                   background:
-                    'linear-gradient(135deg, rgba(120, 53, 15, 0.9), rgba(146, 64, 14, 0.88))',
+                    'linear-gradient(135deg, rgba(120, 53, 15, 0.82), rgba(146, 64, 14, 0.8))',
                   backdropFilter: 'blur(9px)',
                   WebkitBackdropFilter: 'blur(9px)',
                   color: '#fef3c7',
-                  fontWeight: 900,
-                  fontSize: '12.5px',
+                  fontWeight: 800,
+                  fontSize: '11.5px',
                   cursor: 'pointer',
-                  boxShadow: '0 6px 18px rgba(0, 10, 24, 0.48)',
+                  boxShadow: '0 4px 14px rgba(0, 10, 24, 0.42)',
                 }}
               >
                 ⏭ チュートリアルをスキップ
@@ -1459,134 +1517,149 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
             )}
           </div>
 
-          {/* 0〜1分実践チュートリアル ステップガイド（現在ステップのみ簡潔表示・完了時即消去） */}
-          {isTutorialActive && !hud.isPaused && (
-            <div
-              aria-live="polite"
-              style={{
-                position: 'absolute',
-                left: '50%',
-                bottom: 'max(18px, env(safe-area-inset-bottom))',
-                transform: 'translateX(-50%)',
-                zIndex: 5,
-                pointerEvents: 'none',
-                width: 'min(430px, 50vw)',
-                padding: '10px 15px',
-                borderRadius: '15px',
-                background: 'rgba(5, 22, 42, 0.9)',
-                border:
-                  hud.tutorial.step === 'STEP_3_INVERSION'
-                    ? '1.5px solid rgba(251, 191, 36, 0.82)'
-                    : '1.5px solid rgba(56, 246, 255, 0.78)',
-                boxShadow:
-                  hud.tutorial.step === 'STEP_3_INVERSION'
-                    ? '0 0 24px rgba(245, 158, 11, 0.28), 0 8px 22px rgba(0, 10, 26, 0.56)'
-                    : '0 0 24px rgba(34, 211, 238, 0.28), 0 8px 22px rgba(0, 10, 26, 0.56)',
-                backdropFilter: 'blur(9px)',
-                WebkitBackdropFilter: 'blur(9px)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '6px',
-              }}
-            >
+          {/* 実践チュートリアル ＆ 自由練習モードガイド（完了後は自由練習を継続可能・強制終了なし） */}
+          {isTutorialActive && !hud.isPaused && (() => {
+            const isGoldStep =
+              hud.tutorial.step === 'STEP_3_INVERSION' ||
+              hud.tutorial.step === 'STEP_4_ZERO_NOVA';
+            const cardBorder = isTutorialInFreePractice
+              ? '1.5px solid rgba(52, 211, 153, 0.88)'
+              : isGoldStep
+                ? '1.5px solid rgba(251, 191, 36, 0.85)'
+                : '1.5px solid rgba(56, 246, 255, 0.78)';
+            const cardShadow = isTutorialInFreePractice
+              ? '0 0 26px rgba(16, 185, 129, 0.34), 0 8px 22px rgba(0, 10, 26, 0.56)'
+              : isGoldStep
+                ? '0 0 24px rgba(245, 158, 11, 0.3), 0 8px 22px rgba(0, 10, 26, 0.56)'
+                : '0 0 24px rgba(34, 211, 238, 0.28), 0 8px 22px rgba(0, 10, 26, 0.56)';
+            const badgeBg = isTutorialInFreePractice
+              ? 'rgba(16, 185, 129, 0.28)'
+              : isGoldStep
+                ? 'rgba(245, 158, 11, 0.25)'
+                : 'rgba(14, 165, 233, 0.28)';
+            const badgeBorder = isTutorialInFreePractice
+              ? '1px solid rgba(52, 211, 153, 0.82)'
+              : isGoldStep
+                ? '1px solid rgba(251, 191, 36, 0.75)'
+                : '1px solid rgba(56, 246, 255, 0.72)';
+            const badgeColor = isTutorialInFreePractice
+              ? '#a7f3d0'
+              : isGoldStep
+                ? '#fde68a'
+                : '#a5f3fc';
+            return (
               <div
+                aria-live="polite"
                 style={{
+                  position: 'absolute',
+                  left: '50%',
+                  bottom: 'max(18px, env(safe-area-inset-bottom))',
+                  transform: 'translateX(-50%)',
+                  zIndex: 5,
+                  pointerEvents: 'none',
+                  width: 'min(450px, 52vw)',
+                  padding: '10px 15px',
+                  borderRadius: '15px',
+                  background: 'rgba(5, 22, 42, 0.9)',
+                  border: cardBorder,
+                  boxShadow: cardShadow,
+                  backdropFilter: 'blur(9px)',
+                  WebkitBackdropFilter: 'blur(9px)',
                   display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '8px',
+                  flexDirection: 'column',
+                  gap: '6px',
                 }}
               >
-                <span
+                <div
                   style={{
-                    fontFamily: MONO_FONT,
-                    fontSize: '10.5px',
-                    fontWeight: 900,
-                    letterSpacing: '0.08em',
-                    padding: '2px 8px',
-                    borderRadius: '999px',
-                    background:
-                      hud.tutorial.step === 'STEP_3_INVERSION'
-                        ? 'rgba(245, 158, 11, 0.25)'
-                        : 'rgba(14, 165, 233, 0.28)',
-                    border:
-                      hud.tutorial.step === 'STEP_3_INVERSION'
-                        ? '1px solid rgba(251, 191, 36, 0.75)'
-                        : '1px solid rgba(56, 246, 255, 0.72)',
-                    color:
-                      hud.tutorial.step === 'STEP_3_INVERSION'
-                        ? '#fde68a'
-                        : '#a5f3fc',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '8px',
                   }}
                 >
-                  TUTORIAL {hud.tutorial.stepNumber}/{hud.tutorial.totalSteps}
-                </span>
-                <span
-                  style={{
-                    fontSize: '13.5px',
-                    fontWeight: 900,
-                    color: '#f8fafc',
-                    flex: 1,
-                    textAlign: 'right',
-                  }}
-                >
-                  {hud.tutorial.titleJa}
-                </span>
-              </div>
-
-              <div
-                style={{
-                  fontSize: '12.5px',
-                  lineHeight: 1.4,
-                  fontWeight: 700,
-                  color: '#dbeafe',
-                }}
-              >
-                {hud.tutorial.hintJa}
-              </div>
-
-              {hud.tutorial.step === 'STEP_2_TERMINAL' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                  <div
+                  <span
                     style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      fontSize: '11px',
-                      fontWeight: 800,
-                      color: '#7dd3fc',
-                    }}
-                  >
-                    <span>⚡ 端末 電力復旧ゲージ</span>
-                    <span style={{ fontFamily: MONO_FONT }}>
-                      {Math.round(hud.tutorial.terminalProgress01 * 100)}%
-                    </span>
-                  </div>
-                  <div
-                    style={{
-                      height: '8px',
+                      fontFamily: MONO_FONT,
+                      fontSize: '10.5px',
+                      fontWeight: 900,
+                      letterSpacing: '0.08em',
+                      padding: '2px 8px',
                       borderRadius: '999px',
-                      background: 'rgba(15, 23, 42, 0.92)',
-                      border: '1px solid rgba(56, 189, 248, 0.5)',
-                      overflow: 'hidden',
+                      background: badgeBg,
+                      border: badgeBorder,
+                      color: badgeColor,
+                      whiteSpace: 'nowrap',
                     }}
                   >
+                    {isTutorialInFreePractice
+                      ? 'FREE PRACTICE // 自由練習'
+                      : `TUTORIAL ${hud.tutorial.stepNumber}/${hud.tutorial.totalSteps}`}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: '13.5px',
+                      fontWeight: 900,
+                      color: '#f8fafc',
+                      flex: 1,
+                      textAlign: 'right',
+                    }}
+                  >
+                    {hud.tutorial.titleJa}
+                  </span>
+                </div>
+
+                <div
+                  style={{
+                    fontSize: '12.5px',
+                    lineHeight: 1.4,
+                    fontWeight: 700,
+                    color: '#dbeafe',
+                  }}
+                >
+                  {hud.tutorial.hintJa}
+                </div>
+
+                {hud.tutorial.step === 'STEP_2_TERMINAL' && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
                     <div
                       style={{
-                        width: `${Math.max(0, Math.min(100, hud.tutorial.terminalProgress01 * 100))}%`,
-                        height: '100%',
-                        borderRadius: '999px',
-                        background:
-                          'linear-gradient(90deg, #0ea5e9, #38f6ff)',
-                        transition: 'width 0.12s ease-out',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        fontSize: '11px',
+                        fontWeight: 800,
+                        color: '#7dd3fc',
                       }}
-                    />
+                    >
+                      <span>⚡ 端末 電力復旧ゲージ</span>
+                      <span style={{ fontFamily: MONO_FONT }}>
+                        {Math.round(hud.tutorial.terminalProgress01 * 100)}%
+                      </span>
+                    </div>
+                    <div
+                      style={{
+                        height: '8px',
+                        borderRadius: '999px',
+                        background: 'rgba(15, 23, 42, 0.92)',
+                        border: '1px solid rgba(56, 189, 248, 0.5)',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${Math.max(0, Math.min(100, hud.tutorial.terminalProgress01 * 100))}%`,
+                          height: '100%',
+                          borderRadius: '999px',
+                          background:
+                            'linear-gradient(90deg, #0ea5e9, #38f6ff)',
+                          transition: 'width 0.12s ease-out',
+                        }}
+                      />
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              {hud.tutorial.step === 'STEP_3_INVERSION' &&
-                hud.tutorial.showAssistOffer &&
-                typeof onSkipTutorial === 'function' && (
+                {isTutorialInFreePractice && (
                   <div
                     onPointerDown={stopPointerProp}
                     onTouchStart={stopTouchProp}
@@ -1596,41 +1669,95 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       gap: '8px',
-                      paddingTop: '4px',
-                      borderTop: '1px solid rgba(251, 191, 36, 0.32)',
+                      paddingTop: '5px',
+                      borderTop: '1px solid rgba(52, 211, 153, 0.35)',
                     }}
                   >
                     <span
                       style={{
+                        fontFamily: MONO_FONT,
                         fontSize: '11.5px',
                         fontWeight: 800,
-                        color: '#fde68a',
+                        color: '#a7f3d0',
                       }}
                     >
-                      もう1回チャレンジするか、このまま本番へ進めるよ！
+                      練習実績：反転 {hud.tutorial.practiceReversalCount}回 ／ ゼロ・ノヴァ{' '}
+                      {hud.tutorial.practiceNovaCount}回
                     </span>
-                    <button
-                      type="button"
-                      onClick={onSkipTutorial}
-                      style={{
-                        minHeight: '34px',
-                        padding: '5px 12px',
-                        borderRadius: '10px',
-                        border: '1.5px solid rgba(56, 246, 255, 0.85)',
-                        background: 'rgba(14, 165, 233, 0.88)',
-                        color: '#031222',
-                        fontWeight: 900,
-                        fontSize: '12px',
-                        cursor: 'pointer',
-                        flexShrink: 0,
-                      }}
-                    >
-                      ▶ そのまま本番へ
-                    </button>
+                    {typeof startMainBattleHandler === 'function' && (
+                      <button
+                        type="button"
+                        data-game-touch-control="true"
+                        onClick={() => startMainBattleHandler()}
+                        style={{
+                          minHeight: '34px',
+                          padding: '5px 12px',
+                          borderRadius: '10px',
+                          border: '1.5px solid #fde047',
+                          background:
+                            'linear-gradient(135deg, rgba(250, 204, 21, 0.96), rgba(56, 246, 255, 0.94))',
+                          color: '#031222',
+                          fontWeight: 900,
+                          fontSize: '12px',
+                          cursor: 'pointer',
+                          flexShrink: 0,
+                        }}
+                      >
+                        ▶ 模擬戦へ進む
+                      </button>
+                    )}
                   </div>
                 )}
-            </div>
-          )}
+
+                {hud.tutorial.step === 'STEP_3_INVERSION' &&
+                  hud.tutorial.showAssistOffer &&
+                  typeof startMainBattleHandler === 'function' && (
+                    <div
+                      onPointerDown={stopPointerProp}
+                      onTouchStart={stopTouchProp}
+                      style={{
+                        pointerEvents: 'auto',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                        paddingTop: '4px',
+                        borderTop: '1px solid rgba(251, 191, 36, 0.32)',
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: '11.5px',
+                          fontWeight: 800,
+                          color: '#fde68a',
+                        }}
+                      >
+                        もう1回チャレンジするか、このまま本番へ進めるよ！
+                      </span>
+                      <button
+                        type="button"
+                        data-game-touch-control="true"
+                        onClick={() => startMainBattleHandler()}
+                        style={{
+                          minHeight: '34px',
+                          padding: '5px 12px',
+                          borderRadius: '10px',
+                          border: '1.5px solid rgba(56, 246, 255, 0.85)',
+                          background: 'rgba(14, 165, 233, 0.88)',
+                          color: '#031222',
+                          fontWeight: 900,
+                          fontSize: '12px',
+                          cursor: 'pointer',
+                          flexShrink: 0,
+                        }}
+                      >
+                        ▶ 模擬戦へ進む
+                      </button>
+                    </div>
+                  )}
+              </div>
+            );
+          })()}
 
           {/* チュートリアル完了 → 本番Wave 1移行バナー */}
           {showTutorialReadyBanner && !hud.isPaused && (
@@ -1679,8 +1806,147 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
             </div>
           )}
 
-          {/* カッチョ リアルタイム戦術コムバー（上部 HP/Wave バーの下・1行コンパクト・pointer-events: none） */}
-          {hud.kacchoCallout !== null && !isOverlayPaused && (() => {
+          {/* ダイブ直後：オペレーター（アリア）＆カッチョ掛け合い通信（非拘束・スキップ可・戦術コムバーと完全排他） */}
+          {hud.diveComms !== null && !isOverlayPaused && (() => {
+            const comms = hud.diveComms;
+            const isAria = comms.speaker === 'aria';
+            return (
+              <div
+                key={`dive-comms-${comms.lineIndex}`}
+                aria-live="polite"
+                style={{
+                  position: 'absolute',
+                  top: showComboBadge ? '124px' : '100px',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  zIndex: 7,
+                  pointerEvents: 'none',
+                  width: 'min(590px, 84vw)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  padding: '8px 12px',
+                  borderRadius: '16px',
+                  background: isAria
+                    ? 'linear-gradient(135deg, rgba(6, 32, 58, 0.92), rgba(7, 22, 42, 0.94))'
+                    : 'linear-gradient(135deg, rgba(42, 28, 6, 0.92), rgba(10, 26, 48, 0.94))',
+                  border: isAria
+                    ? '1.5px solid rgba(56, 246, 255, 0.88)'
+                    : '1.5px solid rgba(253, 224, 71, 0.88)',
+                  boxShadow: isAria
+                    ? '0 0 22px rgba(56, 246, 255, 0.34), 0 8px 22px rgba(0, 10, 26, 0.52)'
+                    : '0 0 22px rgba(253, 224, 71, 0.32), 0 8px 22px rgba(0, 10, 26, 0.52)',
+                  backdropFilter: 'blur(8px)',
+                  WebkitBackdropFilter: 'blur(8px)',
+                  animation: hud.lowStimulus
+                    ? 'none'
+                    : 'zf2CalloutIn 0.2s ease-out',
+                }}
+              >
+                {isAria ? (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      width: '36px',
+                      height: '36px',
+                      borderRadius: '11px',
+                      background:
+                        'linear-gradient(135deg, rgba(14, 165, 233, 0.35), rgba(56, 246, 255, 0.22))',
+                      border: '1.5px solid rgba(103, 232, 249, 0.9)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '18px',
+                      flexShrink: 0,
+                    }}
+                  >
+                    🤖
+                  </div>
+                ) : (
+                  <KacchoFaceIcon emotion={comms.emotion} />
+                )}
+
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '7px',
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontFamily: MONO_FONT,
+                        fontSize: '10.5px',
+                        fontWeight: 900,
+                        letterSpacing: '0.08em',
+                        color: isAria ? '#67e8f9' : '#fde047',
+                      }}
+                    >
+                      {comms.speakerTag}
+                    </span>
+                    <span
+                      style={{
+                        fontFamily: MONO_FONT,
+                        fontSize: '10px',
+                        fontWeight: 800,
+                        color: '#94a3b8',
+                        padding: '1px 6px',
+                        borderRadius: '999px',
+                        background: 'rgba(15, 23, 42, 0.72)',
+                      }}
+                    >
+                      {comms.lineIndex + 1}/{comms.totalLines}
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      marginTop: '2px',
+                      fontSize: '13px',
+                      fontWeight: 800,
+                      lineHeight: 1.38,
+                      color: isAria ? '#ecfeff' : '#fef9c3',
+                    }}
+                  >
+                    「{comms.textJa}」
+                  </div>
+                </div>
+
+                {typeof onSkipDiveComms === 'function' && (
+                  <button
+                    type="button"
+                    aria-label="通信をスキップ"
+                    data-game-touch-control="true"
+                    onPointerDown={stopPointerProp}
+                    onTouchStart={stopTouchProp}
+                    onClick={() => onSkipDiveComms()}
+                    style={{
+                      pointerEvents: 'auto',
+                      minHeight: '32px',
+                      padding: '4px 10px',
+                      borderRadius: '10px',
+                      border: '1px solid rgba(148, 163, 184, 0.58)',
+                      background: 'rgba(15, 23, 42, 0.85)',
+                      color: '#e2e8f0',
+                      fontSize: '11px',
+                      fontWeight: 900,
+                      cursor: 'pointer',
+                      flexShrink: 0,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    スキップ ⏭
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* カッチョ リアルタイム戦術コムバー（上部 HP/Wave バーの下・1行コンパクト・diveComms 表示中は完全排他） */}
+          {hud.kacchoCallout !== null &&
+            hud.diveComms === null &&
+            !isOverlayPaused &&
+            (() => {
             const tone =
               hud.kacchoCallout.tone ??
               (hud.kacchoCallout.emotion === 'alert'
@@ -2600,13 +2866,32 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                 ? '#fdba74'
                 : '#fde68a';
 
+            const effectiveDiverRank =
+              lastProgression?.newRank ?? diverProfile?.diverRank ?? 'UNRANKED';
+            const provisionalRank =
+              lastProgression?.newProvisionalRank ??
+              computeProvisionalOfficialRank(
+                effectiveDiverRank,
+                Math.max(diverProfile?.bestScore ?? 0, result.totalScore),
+                Math.max(diverProfile?.clearCount ?? 0, isVictory ? 1 : 0),
+              );
+            const showRankEPromotionBanner =
+              isVictory &&
+              result.stageId === 'chapter1_lab' &&
+              Boolean(lastProgression?.promotedToRankE);
+            const showOfficialRankStrip =
+              isVictory &&
+              result.stageId === 'chapter1_lab' &&
+              !showRankEPromotionBanner &&
+              effectiveDiverRank === 'RANK_E';
+
             return (
               <div
                 style={{
                   ...MODAL_CARD_STYLE,
-                  width: 'min(670px, 95vw)',
-                  padding: '22px 24px',
-                  gap: '14px',
+                  width: 'min(690px, 95vw)',
+                  padding: '20px 22px',
+                  gap: '12px',
                 }}
               >
                 {/* ヘッダー：勝敗タイトル ＋ ランクバッジ */}
@@ -2639,7 +2924,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                     <h2
                       style={{
                         margin: '8px 0 4px',
-                        fontSize: '25px',
+                        fontSize: '24px',
                         fontWeight: 900,
                         color: titleColor,
                         lineHeight: 1.2,
@@ -2726,6 +3011,143 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                   </div>
                 </div>
 
+                {/* ダイバーランク昇格演出バナー（初回セクター01クリア：UNRANKED → RANK E） */}
+                {showRankEPromotionBanner && (
+                  <div
+                    aria-live="assertive"
+                    style={{
+                      padding: '12px 16px',
+                      borderRadius: '16px',
+                      background:
+                        'linear-gradient(135deg, rgba(161, 98, 7, 0.44), rgba(14, 116, 144, 0.56))',
+                      border: '2px solid #fde047',
+                      boxShadow: hud.lowStimulus
+                        ? '0 8px 20px rgba(0, 10, 26, 0.48)'
+                        : '0 0 28px rgba(253, 224, 71, 0.46), 0 0 40px rgba(56, 246, 255, 0.28)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '5px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '10px',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontFamily: MONO_FONT,
+                          fontSize: '11.5px',
+                          fontWeight: 900,
+                          letterSpacing: '0.12em',
+                          color: '#fef08a',
+                        }}
+                      >
+                        🎖️ DIVER RANK UP!!
+                      </span>
+                      {provisionalRank !== null && (
+                        <span
+                          style={{
+                            padding: '2px 10px',
+                            borderRadius: '999px',
+                            background: 'rgba(4, 18, 36, 0.8)',
+                            border: '1px solid rgba(253, 224, 71, 0.8)',
+                            color: '#fef08a',
+                            fontFamily: MONO_FONT,
+                            fontSize: '11.5px',
+                            fontWeight: 900,
+                          }}
+                        >
+                          🏆 公式ランキング #{provisionalRank} 登録！
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '18px',
+                        fontWeight: 900,
+                        color: '#ffffff',
+                        letterSpacing: '0.03em',
+                      }}
+                    >
+                      UNRANKED → <span style={{ color: '#fde047' }}>RANK E（公式ルーキー）</span>
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '12.5px',
+                        fontWeight: 800,
+                        color: '#ecfeff',
+                      }}
+                    >
+                      公式ダイバー認定！ランキング登録＆記録更新が解放されました
+                    </div>
+                  </div>
+                )}
+
+                {/* 昇格済みダイバー用：公式ランキング状況・順位上昇ストリップ */}
+                {showOfficialRankStrip && (
+                  <div
+                    style={{
+                      padding: '8px 14px',
+                      borderRadius: '12px',
+                      background:
+                        'linear-gradient(135deg, rgba(14, 116, 144, 0.3), rgba(15, 23, 42, 0.82))',
+                      border: '1px solid rgba(56, 246, 255, 0.52)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: '12.5px',
+                        fontWeight: 900,
+                        color: '#e0f2fe',
+                      }}
+                    >
+                      🎖️ RANK E（公式ルーキー）
+                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      {provisionalRank !== null && (
+                        <span
+                          style={{
+                            fontFamily: MONO_FONT,
+                            fontSize: '13px',
+                            fontWeight: 900,
+                            color: '#fef08a',
+                          }}
+                        >
+                          公式ランキング #{provisionalRank}
+                        </span>
+                      )}
+                      {lastProgression !== null &&
+                        lastProgression !== undefined &&
+                        lastProgression.rankImprovedBy > 0 && (
+                          <span
+                            style={{
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              background: 'rgba(16, 185, 129, 0.3)',
+                              border: '1px solid rgba(52, 211, 153, 0.85)',
+                              color: '#6ee7b7',
+                              fontFamily: MONO_FONT,
+                              fontSize: '11px',
+                              fontWeight: 900,
+                            }}
+                          >
+                            ▲ {lastProgression.rankImprovedBy}位UP!
+                          </span>
+                        )}
+                    </div>
+                  </div>
+                )}
+
                 {/* トータルスコア ＋ クリアタイム */}
                 <div
                   style={{
@@ -2736,7 +3158,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                 >
                   <div
                     style={{
-                      padding: '12px 14px',
+                      padding: '11px 14px',
                       borderRadius: '14px',
                       background: 'rgba(14, 34, 60, 0.84)',
                       border: '1px solid rgba(56, 189, 248, 0.42)',
@@ -2758,7 +3180,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                       style={{
                         fontFamily: MONO_FONT,
                         fontVariantNumeric: 'tabular-nums',
-                        fontSize: '26px',
+                        fontSize: '25px',
                         fontWeight: 900,
                         color: '#f0f9ff',
                         marginTop: '2px',
@@ -2773,7 +3195,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
 
                   <div
                     style={{
-                      padding: '12px 14px',
+                      padding: '11px 14px',
                       borderRadius: '14px',
                       background: 'rgba(14, 34, 60, 0.84)',
                       border: '1px solid rgba(56, 189, 248, 0.42)',
@@ -2795,7 +3217,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                       style={{
                         fontFamily: MONO_FONT,
                         fontVariantNumeric: 'tabular-nums',
-                        fontSize: '26px',
+                        fontSize: '25px',
                         fontWeight: 900,
                         color: '#f0f9ff',
                         marginTop: '2px',
@@ -2806,17 +3228,17 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                   </div>
                 </div>
 
-                {/* スコア内訳 4グリッド */}
+                {/* 戦績内訳 6グリッド（撃破・反転・PERFECT・残シールド・最大コンボ・ゼロ・ノヴァ） */}
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
                     gap: '8px',
                   }}
                 >
                   <div
                     style={{
-                      padding: '10px 8px',
+                      padding: '9px 8px',
                       borderRadius: '12px',
                       background: 'rgba(10, 25, 46, 0.86)',
                       border: '1px solid rgba(56, 189, 248, 0.3)',
@@ -2835,9 +3257,9 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                     <div
                       style={{
                         fontFamily: MONO_FONT,
-                        fontSize: '20px',
+                        fontSize: '19px',
                         fontWeight: 900,
-                        marginTop: '3px',
+                        marginTop: '2px',
                       }}
                     >
                       {result.defeatedCount}
@@ -2846,7 +3268,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
 
                   <div
                     style={{
-                      padding: '10px 8px',
+                      padding: '9px 8px',
                       borderRadius: '12px',
                       background: 'rgba(10, 25, 46, 0.86)',
                       border: '1px solid rgba(56, 189, 248, 0.3)',
@@ -2860,15 +3282,15 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                         fontWeight: 700,
                       }}
                     >
-                      ジャスト反転
+                      反転回数
                     </div>
                     <div
                       style={{
                         fontFamily: MONO_FONT,
-                        fontSize: '20px',
+                        fontSize: '19px',
                         fontWeight: 900,
                         color: '#67e8f9',
-                        marginTop: '3px',
+                        marginTop: '2px',
                       }}
                     >
                       {result.reversalCount}
@@ -2877,7 +3299,74 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
 
                   <div
                     style={{
-                      padding: '10px 8px',
+                      padding: '9px 8px',
+                      borderRadius: '12px',
+                      background: 'rgba(10, 25, 46, 0.86)',
+                      border: '1px solid rgba(253, 224, 71, 0.42)',
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: '11px',
+                        color: '#fde68a',
+                        fontWeight: 800,
+                      }}
+                    >
+                      PERFECT回数
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: MONO_FONT,
+                        fontSize: '19px',
+                        fontWeight: 900,
+                        color: '#fde047',
+                        marginTop: '2px',
+                      }}
+                    >
+                      {result.perfectReversalCount}
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: '9px 8px',
+                      borderRadius: '12px',
+                      background: 'rgba(10, 25, 46, 0.86)',
+                      border: '1px solid rgba(56, 189, 248, 0.3)',
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: '11px',
+                        color: '#93c5fd',
+                        fontWeight: 700,
+                      }}
+                    >
+                      残シールド
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: MONO_FONT,
+                        fontSize: '19px',
+                        fontWeight: 900,
+                        color:
+                          result.remainingShield >= 70
+                            ? '#6ee7b7'
+                            : result.remainingShield > 0
+                              ? '#bae6fd'
+                              : '#fdba74',
+                        marginTop: '2px',
+                      }}
+                    >
+                      {result.remainingShield}
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: '9px 8px',
                       borderRadius: '12px',
                       background: 'rgba(10, 25, 46, 0.86)',
                       border: '1px solid rgba(56, 189, 248, 0.3)',
@@ -2896,10 +3385,10 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                     <div
                       style={{
                         fontFamily: MONO_FONT,
-                        fontSize: '20px',
+                        fontSize: '19px',
                         fontWeight: 900,
                         color: '#fde047',
-                        marginTop: '3px',
+                        marginTop: '2px',
                       }}
                     >
                       ×{result.maxComboMultiplier.toFixed(1)}
@@ -2908,7 +3397,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
 
                   <div
                     style={{
-                      padding: '10px 8px',
+                      padding: '9px 8px',
                       borderRadius: '12px',
                       background: 'rgba(10, 25, 46, 0.86)',
                       border: '1px solid rgba(56, 189, 248, 0.3)',
@@ -2922,21 +3411,69 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                         fontWeight: 700,
                       }}
                     >
-                      広範囲パルス
+                      ゼロ・ノヴァ
                     </div>
                     <div
                       style={{
                         fontFamily: MONO_FONT,
-                        fontSize: '20px',
+                        fontSize: '19px',
                         fontWeight: 900,
                         color: '#a5f3fc',
-                        marginTop: '3px',
+                        marginTop: '2px',
                       }}
                     >
                       {result.zeroNovaUsedCount}
                     </div>
                   </div>
                 </div>
+
+                {/* 獲得進化一覧 */}
+                {result.acquiredEvolutions.length > 0 && (
+                  <div
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: '12px',
+                      background: 'rgba(8, 25, 48, 0.82)',
+                      border: '1px solid rgba(56, 246, 255, 0.32)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: '11.5px',
+                        fontWeight: 900,
+                        color: '#7dd3fc',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      🧬 獲得進化：
+                    </span>
+                    {result.acquiredEvolutions.map((evo) => (
+                      <span
+                        key={evo.id}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '3px 9px',
+                          borderRadius: '999px',
+                          background:
+                            'linear-gradient(135deg, rgba(14, 165, 233, 0.28), rgba(250, 204, 21, 0.2))',
+                          border: '1px solid rgba(253, 224, 71, 0.68)',
+                          fontSize: '11.5px',
+                          fontWeight: 900,
+                          color: '#fef08a',
+                        }}
+                      >
+                        <span>{evo.icon}</span>
+                        <span>{evo.nameJa}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
 
                 {/* 失敗時専用ヒントカード（outcome === 'defeat'） */}
                 {isDefeat &&
