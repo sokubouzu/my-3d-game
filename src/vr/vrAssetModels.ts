@@ -15,7 +15,8 @@ export type VrAssetModelKey =
   | 'hero_mech'
   | 'sec_drone_01'
   | 'sentinel_02'
-  | 'boss_atlas_01';
+  | 'boss_atlas_01'
+  | 'arena_building';
 
 export type VrAssetAnchorMode = 'grounded' | 'centered';
 
@@ -25,9 +26,15 @@ export interface VrAssetModelSpec {
   readonly relativePath: string;
   /** `THREE.Box3` 実測後に合わせる厳密な目標全高 (m) */
   readonly targetHeightM: number;
+  /**
+   * 任意: 水平最大辺（max(size.x, size.z)）を厳密に合わせる目標寸法 (m)。
+   * - 未指定時は `targetHeightM` による等方スケール。
+   * - 指定時は X/Z 同一比率（円形台座の真円性を100%維持）で水平寸法を敷地幅へ厳密収める。
+   */
+  readonly targetHorizontalMaxM?: number;
   /** `'grounded'`: 底面 min.y = 0・水平中心 (0, 0) / `'centered'`: 3軸中心 (0, 0, 0) */
   readonly anchorMode: VrAssetAnchorMode;
-  /** Three.js 標準前方（+Z）へ顔・単眼・3眼カメラ・砲口側を揃えるための Y 回転オフセット (rad) */
+  /** Three.js 標準前方（+Z）へ正面を揃えるための Y 回転オフセット (rad) */
   readonly facingYawOffset: number;
   /** 最低限の環境反射強度（朝・夕・夜でメタリック装甲が黒く沈まない下限） */
   readonly minEnvMapIntensity: number;
@@ -35,17 +42,18 @@ export interface VrAssetModelSpec {
 
 /**
  * モデル別 正面向き微調整用 Y 回転オフセット定数 (rad)。
- * - 4体とも元 Tripo GLB の正面（顔・発光バイザー／光学レンズ・前面装甲）は +Z 向きのため既定 `0`。
- * - 実機目視で向きを反転・微調整したい場合は、ここだけ変更すれば全配置箇所へ即時反映される。
+ * - 既定 `0` で GLB 標準正面（+Z）を維持。`arena_building` は配置側で `-Math.PI * 0.5`（海側 -X 向き）を基準とし、
+ *   実機目視で向きを微調整したい場合はここだけ変更すれば全配置箇所へ即時反映される。
  */
 export const VR_MODEL_FACING_YAW_OFFSET: Readonly<Record<VrAssetModelKey, number>> = {
   hero_mech: 0,
   sec_drone_01: 0,
   sentinel_02: 0,
   boss_atlas_01: 0,
+  arena_building: 0,
 };
 
-/** ZERO FRONTIER 3D GLB アセット 4 体の正規化仕様テーブル */
+/** ZERO FRONTIER 3D GLB アセット 5 種の正規化仕様テーブル */
 export const VR_ASSET_MODEL_SPECS: Readonly<Record<VrAssetModelKey, VrAssetModelSpec>> = {
   hero_mech: {
     key: 'hero_mech',
@@ -79,9 +87,22 @@ export const VR_ASSET_MODEL_SPECS: Readonly<Record<VrAssetModelKey, VrAssetModel
     facingYawOffset: VR_MODEL_FACING_YAW_OFFSET.boss_atlas_01,
     minEnvMapIntensity: 1.12,
   },
+  arena_building: {
+    key: 'arena_building',
+    relativePath: 'assets/vr/zf_arena_building_hq.glb',
+    // 元 GLB 実測: dims=(45.189, 15.810, 25.259), roofTop=13.91, pedestalTop=14.03
+    // targetHeightM=15.68 (sY≈0.992 → 屋上デッキ天面 13.80m / 台座天面 13.92m)
+    // targetHorizontalMaxM=34.57 (sXZ=0.765 → デッキ幅37m内に全幅34.57m×奥行19.32mで完全収容・屋上3台座真円維持)
+    targetHeightM: 15.68,
+    targetHorizontalMaxM: 34.57,
+    anchorMode: 'grounded',
+    facingYawOffset: VR_MODEL_FACING_YAW_OFFSET.arena_building,
+    minEnvMapIntensity: 0.9,
+  },
 };
 
 export interface VrClonedMaterialRecord {
+  readonly name: string;
   readonly material: THREE.MeshStandardMaterial;
   readonly baseColor: THREE.Color;
   readonly baseEmissive: THREE.Color;
@@ -119,7 +140,8 @@ interface CachedVrModelTemplate {
   readonly scene: THREE.Object3D;
   readonly animations: readonly THREE.AnimationClip[];
   readonly hasSkinnedMesh: boolean;
-  readonly scaleFactor: number;
+  readonly scaleXZ: number;
+  readonly scaleY: number;
   readonly offsetX: number;
   readonly offsetY: number;
   readonly offsetZ: number;
@@ -208,7 +230,8 @@ function loadTemplateInternal(
       sceneRoot.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(sceneRoot);
 
-      let scaleFactor = 1.0;
+      let scaleXZ = 1.0;
+      let scaleY = 1.0;
       let offsetX = 0;
       let offsetY = 0;
       let offsetZ = 0;
@@ -223,16 +246,26 @@ function loadTemplateInternal(
         box.getCenter(center);
 
         const rawHeight = Math.max(0.001, size.y);
-        scaleFactor = spec.targetHeightM / rawHeight;
-        offsetX = -center.x * scaleFactor;
+        scaleY = spec.targetHeightM / rawHeight;
+        if (
+          typeof spec.targetHorizontalMaxM === 'number' &&
+          Number.isFinite(spec.targetHorizontalMaxM) &&
+          spec.targetHorizontalMaxM > 0
+        ) {
+          const rawHorizMax = Math.max(0.001, Math.max(size.x, size.z));
+          scaleXZ = spec.targetHorizontalMaxM / rawHorizMax;
+        } else {
+          scaleXZ = scaleY;
+        }
+        offsetX = -center.x * scaleXZ;
         offsetY =
           spec.anchorMode === 'grounded'
-            ? -box.min.y * scaleFactor
-            : -center.y * scaleFactor;
-        offsetZ = -center.z * scaleFactor;
-        sizeX = size.x * scaleFactor;
-        sizeY = size.y * scaleFactor;
-        sizeZ = size.z * scaleFactor;
+            ? -box.min.y * scaleY
+            : -center.y * scaleY;
+        offsetZ = -center.z * scaleXZ;
+        sizeX = size.x * scaleXZ;
+        sizeY = size.y * scaleY;
+        sizeZ = size.z * scaleXZ;
       }
 
       const animations: readonly THREE.AnimationClip[] = Array.isArray(gltf.animations)
@@ -244,7 +277,8 @@ function loadTemplateInternal(
         scene: sceneRoot,
         animations,
         hasSkinnedMesh,
-        scaleFactor,
+        scaleXZ,
+        scaleY,
         offsetX,
         offsetY,
         offsetZ,
@@ -282,7 +316,7 @@ function instantiateFromTemplate(
 
   const normGroup = new THREE.Group();
   normGroup.name = `VrGlbNorm_${spec.key}`;
-  normGroup.scale.setScalar(template.scaleFactor);
+  normGroup.scale.set(template.scaleXZ, template.scaleY, template.scaleXZ);
   normGroup.position.set(template.offsetX, template.offsetY, template.offsetZ);
   facingGroup.add(normGroup);
 
@@ -324,6 +358,7 @@ function instantiateFromTemplate(
           ? std.envMapIntensity
           : spec.minEnvMapIntensity;
       materialRecords.push({
+        name: typeof std.name === 'string' ? std.name : '',
         material: std,
         baseColor: std.color.clone(),
         baseEmissive: std.emissive.clone(),
@@ -437,35 +472,54 @@ export function createVrAtlas01Model(): Promise<VrClonedModelInstance | null> {
   return createVrAssetModelAsync('boss_atlas_01');
 }
 
+/** 竹芝『ZERO FRONTIER ARENA』新流線型スタジアム本体 GLB（min.y = 0 厳密接地・全幅 34.57m × 全高 15.68m）を生成 */
+export function createVrArenaBuildingModel(): Promise<VrClonedModelInstance | null> {
+  return createVrAssetModelAsync('arena_building');
+}
+
+function disposeTemplateResources(tpl: CachedVrModelTemplate): void {
+  const seenGeos = new Set<THREE.BufferGeometry>();
+  const seenMats = new Set<THREE.Material>();
+  const seenTexs = new Set<THREE.Texture>();
+  tpl.scene.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (mesh.geometry) seenGeos.add(mesh.geometry);
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (let i = 0; i < mats.length; i += 1) {
+      const m = mats[i];
+      if (!m) continue;
+      seenMats.add(m);
+      const std = m as THREE.MeshStandardMaterial;
+      if (std.map) seenTexs.add(std.map);
+      if (std.normalMap) seenTexs.add(std.normalMap);
+      if (std.roughnessMap) seenTexs.add(std.roughnessMap);
+      if (std.metalnessMap) seenTexs.add(std.metalnessMap);
+      if (std.bumpMap) seenTexs.add(std.bumpMap);
+      if (std.emissiveMap) seenTexs.add(std.emissiveMap);
+      if (std.aoMap) seenTexs.add(std.aoMap);
+      if (std.alphaMap) seenTexs.add(std.alphaMap);
+    }
+  });
+  seenGeos.forEach((g) => g.dispose());
+  seenMats.forEach((m) => m.dispose());
+  seenTexs.forEach((t) => t.dispose());
+}
+
+/** 単一モデルのテンプレートキャッシュ（ジオメトリ・マテリアル・テクスチャ）を明示解放する */
+export function disposeVrAssetModelEntry(key: VrAssetModelKey): void {
+  const tpl = resolvedTemplates.get(key);
+  if (tpl) {
+    disposeTemplateResources(tpl);
+    resolvedTemplates.delete(key);
+  }
+  inflightLoads.delete(key);
+}
+
 /** テンプレートキャッシュ全体の明示解放（通常プレイ中は保持し、アプリ完全終了時のみ使用） */
 export function disposeVrAssetModelCache(): void {
   resolvedTemplates.forEach((tpl) => {
-    const seenGeos = new Set<THREE.BufferGeometry>();
-    const seenMats = new Set<THREE.Material>();
-    const seenTexs = new Set<THREE.Texture>();
-    tpl.scene.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      if (mesh.geometry) seenGeos.add(mesh.geometry);
-      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      for (let i = 0; i < mats.length; i += 1) {
-        const m = mats[i];
-        if (!m) continue;
-        seenMats.add(m);
-        const std = m as THREE.MeshStandardMaterial;
-        if (std.map) seenTexs.add(std.map);
-        if (std.normalMap) seenTexs.add(std.normalMap);
-        if (std.roughnessMap) seenTexs.add(std.roughnessMap);
-        if (std.metalnessMap) seenTexs.add(std.metalnessMap);
-        if (std.bumpMap) seenTexs.add(std.bumpMap);
-        if (std.emissiveMap) seenTexs.add(std.emissiveMap);
-        if (std.aoMap) seenTexs.add(std.aoMap);
-        if (std.alphaMap) seenTexs.add(std.alphaMap);
-      }
-    });
-    seenGeos.forEach((g) => g.dispose());
-    seenMats.forEach((m) => m.dispose());
-    seenTexs.forEach((t) => t.dispose());
+    disposeTemplateResources(tpl);
   });
   resolvedTemplates.clear();
   inflightLoads.clear();

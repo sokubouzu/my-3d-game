@@ -258,19 +258,19 @@ export const VR_ARENA_PLACEMENT = {
     minZ: 45.2,
     maxZ: 58.0,
   },
-  /** アリーナ本体フットプリント（奥行 22.0m × 幅 30.0m × 高さ 15.5m、正面 -X 向き） */
+  /** アリーナ本体フットプリント（新スタジアム GLB 実測: 奥行 19.32m × 全幅 34.57m × 全高 15.68m、正面 -X 向き） */
   building: {
     id: 'bayside_zero_frontier_arena',
     centerX: 105.0,
     centerZ: 42.0,
-    minX: 94.0,
-    maxX: 116.0,
-    minZ: 27.0,
-    maxZ: 57.0,
-    depthX: 22.0,
-    widthZ: 30.0,
-    heightY: 15.5,
-    hologramPeakY: 28.8,
+    minX: 92.94,
+    maxX: 112.26,
+    minZ: 23.56,
+    maxZ: 58.14,
+    depthX: 19.32,
+    widthZ: 34.57,
+    heightY: 15.68,
+    hologramPeakY: 28.92,
     label: 'VRアリーナ',
   },
   /** エントランス大アーチ前 受付カウンター＆専任スタッフNPC */
@@ -302,11 +302,23 @@ export const VR_ARENA_PLACEMENT = {
     centerZ: 42.0,
     radiusM: 22.0,
   },
-  /** 15.0m 守護神機 GLB 屋上メインテラス配置座標（アリーナローカル基準：正面視認性最大化の中央〜やや左寄り前方テラス） */
+  /** 屋上左側最大プロジェクター台座（15.0m 守護神機 GLB 厳密接地、アリーナローカル基準・zf_arena_building_hq.glb 実測同期） */
   roofMechMountLocal: {
-    x: -4.6,
-    y: 13.8,
-    z: -6.0,
+    x: -5.51,
+    y: 13.92,
+    z: -5.38,
+  },
+  /** 屋上中央プロジェクター台座（透過ホログラムロゴ「ZERO / FRONTIER」、アリーナローカル基準・GLB実測同期） */
+  roofLogoPedestalLocal: {
+    x: -5.28,
+    y: 13.92,
+    z: 0.44,
+  },
+  /** 屋上右側プロジェクター台座（大型カッチョ立体ホログラム、アリーナローカル基準・GLB実測同期） */
+  roofKacchoPedestalLocal: {
+    x: -5.44,
+    y: 13.92,
+    z: 6.4,
   },
   /** 元の街・さくら中央駅前 サイバー告知ボード（黒潮ニュースビジョン (-20.5, 86.2) の東側対称位置） */
   cityPromoBoard: {
