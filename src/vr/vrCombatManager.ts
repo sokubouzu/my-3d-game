@@ -15,11 +15,13 @@ import {
   type VrZCardId,
 } from './vrTypes';
 import {
+  VR_BOSS_ATLAS_CONSTANTS,
   VR_COMBAT_CONSTANTS,
   VR_TUTORIAL_CONSTANTS,
   createInitialVrCombatHudSnapshot,
   type IVrCombatAudioEngine,
   type VrActiveTelegraphState,
+  type VrBossHudSnapshot,
   type VrBuddyCalloutEmotion,
   type VrBuddyCalloutKind,
   type VrCombatBgmTrackId,
@@ -39,9 +41,11 @@ import {
   type VrReversalGrade,
   type VrReversalPopupSnapshot,
   type VrTelegraphRenderItem,
+  type VrTelegraphShape,
   type VrZCardCombatModifiers,
 } from './vrCombatTypes';
 import {
+  VR_BOSS_ATLAS_ONDEMAND_SFX_KEYS,
   VR_LOBBY_ONDEMAND_SFX_KEYS,
   VrChapter1TutorialStateMachine,
   VrCombatLogicEngine,
@@ -61,11 +65,13 @@ import {
 } from './vrCombatLogic';
 import {
   createVrCombatVfx,
+  type VrBossMissileRenderItem,
   type VrCombatVfxHandle,
   type VrHomingMissileRenderItem,
 } from './vrCombatVfx';
 import {
   createVrEnemySystem,
+  type VrBossMissileLaunchSpec,
   type VrEnemyDamageResult,
   type VrEnemyNovaResult,
   type VrEnemyProjectileSpawnSpec,
@@ -115,6 +121,7 @@ export interface VrCombatManagerHost {
   readonly syncTutorialVisual?: (state: VrStageTutorialVisualState | null) => void;
   readonly onTutorialCompleted?: () => void;
   readonly onSector01IntroSeen?: () => void;
+  readonly onBossAtlasIntroSeen?: () => void;
   readonly addCameraShake?: (intensity: number, decayRate?: number) => void;
   readonly setCameraFovOffsetDeg?: (offsetDeg: number) => void;
   readonly getAudioContext: () => AudioContext | null;
@@ -133,6 +140,7 @@ export interface StartVrStageCombatParams {
   readonly bestScoreSoFar: number;
   readonly runTutorial?: boolean;
   readonly hasSeenSector01Intro?: boolean;
+  readonly hasSeenBossAtlasIntro?: boolean;
   readonly equippedCardIds?: readonly VrZCardId[];
 }
 
@@ -215,7 +223,7 @@ interface MutableProjectileRenderItem {
 
 interface MutableTelegraphRenderItem {
   attackId: string;
-  shape: 'ring' | 'line';
+  shape: VrTelegraphShape;
   strength: 'normal' | 'heavy';
   originX: number;
   originY: number;
@@ -231,6 +239,31 @@ interface MutableTelegraphRenderItem {
   enemyY: number | undefined;
   enemyZ: number | undefined;
   enemyRingRadiusM: number | undefined;
+}
+
+interface BossMissileVisualSlot {
+  active: boolean;
+  attackId: string;
+  startX: number;
+  startY: number;
+  startZ: number;
+  targetX: number;
+  targetZ: number;
+  elapsedSec: number;
+  durationSec: number;
+  prevX: number;
+  prevY: number;
+  prevZ: number;
+}
+
+interface MutableBossMissileRenderItem {
+  x: number;
+  y: number;
+  z: number;
+  dirX: number;
+  dirY: number;
+  dirZ: number;
+  scale: number;
 }
 
 interface BoltStepSlot {
@@ -257,6 +290,7 @@ interface MutableBoltStepRenderItem {
 const MAX_PROJECTILES = 48;
 const MAX_HOMING_MISSILES = 12;
 const MAX_ENEMY_PROJECTILES = 32;
+const MAX_BOSS_MISSILES = 8;
 const MAX_TELEGRAPH_RENDER_ITEMS = 24;
 const MAX_BOLT_STEP_RINGS = 6;
 const ENEMY_PROJECTILE_MAX_RANGE_M = 34.0;
@@ -434,6 +468,9 @@ export class VrCombatManager {
   private readonly enemyProjectilePool: EnemyProjectileSlot[] = [];
   private readonly enemyProjectileRenderPool: MutableProjectileRenderItem[] = [];
   private readonly enemyProjectileRenderBuffer: MutableProjectileRenderItem[] = [];
+  private readonly bossMissilePool: BossMissileVisualSlot[] = [];
+  private readonly bossMissileRenderPool: MutableBossMissileRenderItem[] = [];
+  private readonly bossMissileRenderBuffer: VrBossMissileRenderItem[] = [];
   private readonly telegraphRenderPool: MutableTelegraphRenderItem[] = [];
   private readonly telegraphRenderBuffer: MutableTelegraphRenderItem[] = [];
   private readonly boltStepPool: BoltStepSlot[] = [];
@@ -522,9 +559,14 @@ export class VrCombatManager {
   private tutorialDroneZ: number = VR_TUTORIAL_CONSTANTS.DRONE_Z;
   private tutorialNovaHintTimerSec = 0;
 
-  // セクター01模擬戦本編開始時の非拘束ダイブ通信（初回8s／2回目以降2.5s）
+  // セクター01模擬戦・ボス戦開始時の非拘束ダイブ通信
   private readonly diveComms = new VrDiveCommsController();
   private runHasSeenSector01Intro = false;
+  private runHasSeenBossAtlasIntro = false;
+  private bossIntroBannerRemainingSec = 0;
+  private bossDefeatExplosionsRemaining = 0;
+  private bossDefeatExplosionTimerSec = 0;
+  private readonly bossDefeatPos = { x: 0, y: 0, z: 0 };
 
   // 実行中ラン状態
   private disposed = false;
@@ -738,6 +780,32 @@ export class VrCombatManager {
       });
     }
 
+    for (let i = 0; i < MAX_BOSS_MISSILES; i += 1) {
+      this.bossMissilePool.push({
+        active: false,
+        attackId: '',
+        startX: 0,
+        startY: 3.2,
+        startZ: 0,
+        targetX: 0,
+        targetZ: 0,
+        elapsedSec: 0,
+        durationSec: VR_BOSS_ATLAS_CONSTANTS.MISSILE_IMPACT_DELAY_SEC,
+        prevX: 0,
+        prevY: 3.2,
+        prevZ: 0,
+      });
+      this.bossMissileRenderPool.push({
+        x: 0,
+        y: 0,
+        z: 0,
+        dirX: 0,
+        dirY: 1,
+        dirZ: 0,
+        scale: 1,
+      });
+    }
+
     this.logic = new VrCombatLogicEngine();
     this.vfx = createVrCombatVfx(host.stageRoot, host.maxAnisotropy);
     this.enemies = createVrEnemySystem(
@@ -791,6 +859,101 @@ export class VrCombatManager {
             this.enqueueKacchoCombar('walker_spawn');
           }
         },
+        onBossLaserSweepStart: () => {
+          const state = this.logic.getState();
+          if (state.phase !== 'stage' || state.outcome !== 'playing') return;
+          this.audio.playSe({ kind: 'boss_laser_sweep' });
+          if (!this.lowStimulus) {
+            this.host.addCameraShake?.(0.24, 5.5);
+          }
+        },
+        onBossSlamImpact: (enemy, radiusM, distToPlayerM) => {
+          const state = this.logic.getState();
+          if (state.phase !== 'stage' || state.outcome !== 'playing') return;
+          this.audio.playSe({
+            kind: 'boss_slam_impact',
+            distanceM: distToPlayerM,
+          });
+          this.vfx.spawnBossSlamShockwave(
+            enemy.x,
+            VR_STAGE_CONFIG.floorY,
+            enemy.z,
+            radiusM,
+          );
+          if (!this.lowStimulus) {
+            this.host.addCameraShake?.(0.52, 4.8);
+          }
+        },
+        onBossMissileLaunch: (spec) => {
+          const state = this.logic.getState();
+          if (state.phase !== 'stage' || state.outcome !== 'playing') return;
+          this.audio.playSe({ kind: 'boss_missile_launch' });
+          this.spawnBossMissileVisual(spec);
+        },
+        onBossArmorBreak: (enemy) => {
+          const state = this.logic.getState();
+          if (state.phase !== 'stage' || state.outcome !== 'playing') return;
+          if (VR_BOSS_ATLAS_CONSTANTS.BREAK_HITSTOP_SEC > this.hitstopRemainingSec) {
+            this.hitstopRemainingSec = VR_BOSS_ATLAS_CONSTANTS.BREAK_HITSTOP_SEC;
+          }
+          this.logic.removeWavesByEnemy(enemy.id);
+          this.audio.playSe({ kind: 'boss_armor_break' });
+          this.vfx.spawnBossArmorBreakEffect(
+            enemy.x,
+            enemy.y + 2.3,
+            enemy.z,
+          );
+          if (!this.lowStimulus) {
+            this.host.addCameraShake?.(0.56, 4.5);
+          }
+          this.triggerCustomKacchoCallout(
+            '装甲ぶち壊した！！今だ、全火力叩き込め！！',
+            'excited',
+            4.2,
+            true,
+            'gold',
+          );
+          this.hudDirtyFlag = true;
+        },
+        onBossPhase2: () => {
+          const state = this.logic.getState();
+          if (state.phase !== 'stage' || state.outcome !== 'playing') return;
+          this.audio.playSe({ kind: 'boss_phase2_alarm' });
+          if (!this.lowStimulus) {
+            this.host.addCameraShake?.(0.38, 5.2);
+          }
+          this.triggerCustomKacchoCallout(
+            '本気モードだ！気をつけろ！',
+            'alert',
+            3.6,
+            false,
+            'orange',
+          );
+          this.hudDirtyFlag = true;
+        },
+        onBossDefeatStart: (enemy) => {
+          if (VR_BOSS_ATLAS_CONSTANTS.BREAK_HITSTOP_SEC > this.hitstopRemainingSec) {
+            this.hitstopRemainingSec = VR_BOSS_ATLAS_CONSTANTS.BREAK_HITSTOP_SEC;
+          }
+          this.bossDefeatPos.x = enemy.x;
+          this.bossDefeatPos.y = enemy.y;
+          this.bossDefeatPos.z = enemy.z;
+          this.bossDefeatExplosionsRemaining = 5;
+          this.bossDefeatExplosionTimerSec = 0.05;
+          this.vfx.spawnBossArmorBreakEffect(enemy.x, enemy.y + 2.4, enemy.z);
+          this.audio.playSe({ kind: 'boss_defeat_climax' });
+          if (!this.lowStimulus) {
+            this.host.addCameraShake?.(0.58, 4.2);
+          }
+          this.triggerCustomKacchoCallout(
+            'やった！！ATLAS-01 鎮圧完了だー！！',
+            'proud',
+            4.2,
+            true,
+            'gold',
+          );
+          this.hudDirtyFlag = true;
+        },
       },
       host.maxAnisotropy,
     );
@@ -822,6 +985,10 @@ export class VrCombatManager {
     this.tutorialWaveSeq = 0;
     this.tutorialNovaHintTimerSec = 0;
     this.runHasSeenSector01Intro = Boolean(params.hasSeenSector01Intro);
+    this.runHasSeenBossAtlasIntro = Boolean(params.hasSeenBossAtlasIntro);
+    this.bossIntroBannerRemainingSec = 0;
+    this.bossDefeatExplosionsRemaining = 0;
+    this.bossDefeatExplosionTimerSec = 0;
     this.host.syncTutorialVisual?.(null);
     this.lastResultSummary = null;
     this.finishedRunId = -1;
@@ -856,6 +1023,12 @@ export class VrCombatManager {
     );
     for (let i = 0; i < cardSfxKeys.length; i += 1) {
       this.audio.preloadSfxKey?.(cardSfxKeys[i]);
+    }
+    // ボス戦開始時のみ、ボス専用実録 .mp3 をオンデマンドでプリロード（通常模擬戦の初期容量を増やさない）
+    if (params.stageId === 'chapter1_boss_atlas') {
+      for (let i = 0; i < VR_BOSS_ATLAS_ONDEMAND_SFX_KEYS.length; i += 1) {
+        this.audio.preloadSfxKey?.(VR_BOSS_ATLAS_ONDEMAND_SFX_KEYS[i]);
+      }
     }
 
     const runTutorial =
@@ -915,9 +1088,9 @@ export class VrCombatManager {
       params.stageId === 'practice_abstract'
         ? 'clean_lab_pulse'
         : 'zero_frontier_engage';
-    this.audio.startBgm(trackId, 1);
+    this.audio.startBgm(trackId, params.stageId === 'chapter1_boss_atlas' ? 3 : 1);
 
-    // チュートリアル初期ガイド OR 模擬戦本編ダイブ通信（セクター01） OR 練習室コール
+    // チュートリアル初期ガイド OR 模擬戦／ボス戦ダイブ通信 OR 練習室コール
     if (runTutorial) {
       this.triggerCustomKacchoCallout(
         'まえの ひかる ゆか へ すすもう！',
@@ -926,6 +1099,11 @@ export class VrCombatManager {
         false,
       );
       this.syncTutorialVisualNow(0, 0, 0);
+    } else if (params.stageId === 'chapter1_boss_atlas') {
+      this.bossIntroBannerRemainingSec =
+        VR_BOSS_ATLAS_CONSTANTS.INTRO_BANNER_DURATION_SEC;
+      this.audio.playSe({ kind: 'boss_intro_warning' });
+      this.startBossAtlasDiveComms();
     } else if (params.stageId === 'chapter1_lab') {
       this.startSector01DiveComms();
     } else {
@@ -1618,6 +1796,8 @@ export class VrCombatManager {
         this.vfx.syncProjectiles([]);
         this.vfx.syncEnemyProjectiles([]);
         this.vfx.syncTelegraphs([]);
+        this.vfx.syncBossLaserBeam(null);
+        this.vfx.syncBossMissiles([]);
         this.tacticalSuit?.setBoostIntensity(0);
         this.audio.stopBgm(false);
       }
@@ -1636,8 +1816,12 @@ export class VrCombatManager {
     // phase === 'stage'
     const stateBefore = this.logic.getState();
 
-    // 途中モード制限チェック（family で chapter1_lab が残るのを防ぐ）
-    if (accessMode === 'family' && stateBefore.stageId === 'chapter1_lab') {
+    // 途中モード制限チェック（family で模擬戦・ボス戦が残るのを防ぐ）
+    if (
+      accessMode === 'family' &&
+      stateBefore.stageId !== null &&
+      stateBefore.stageId !== 'practice_abstract'
+    ) {
       this.stopAndPurgeAll('lobby', accessMode);
       return true;
     }
@@ -1848,6 +2032,7 @@ export class VrCombatManager {
       playerY,
       playerZ,
     );
+    this.updateBossMissiles(combatDt, playerX, playerZ);
     this.updateBoltStepRings(combatDt);
 
     const statePostProj = this.logic.getState();
@@ -1857,8 +2042,9 @@ export class VrCombatManager {
       return true;
     }
 
-    // 7. 予告波ビジュアル同期 & VFX 更新
+    // 7. 予告波ビジュアル同期 & ボス熱線ビーム同期 & VFX 更新
     this.syncTelegraphVisuals(statePostProj);
+    this.vfx.syncBossLaserBeam(this.enemies.getBossLaserRenderState());
     this.scratchPlayerPos.x = playerX;
     this.scratchPlayerPos.y = playerY;
     this.scratchPlayerPos.z = playerZ;
@@ -2340,7 +2526,12 @@ export class VrCombatManager {
       // 前方 180° 広範囲 ＋ 周囲 3.2m の全周薙ぎ払い
       if (dist <= 3.2 || dot >= -0.05) {
         const baseDmg = hasArcImpact ? Math.round(165 * 1.35) : 165;
-        this.enemies.applyDamageToEnemy(e.id, baseDmg, 3.5);
+        this.enemies.applyDamageToEnemy(
+          e.id,
+          baseDmg,
+          3.5,
+          VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_PLASMA_BLADE,
+        );
         this.enemies.applyFlinchToEnemy(e.id, 3.5);
         this.vfx.spawnHitSparks(
           e.x,
@@ -2413,7 +2604,12 @@ export class VrCombatManager {
       const cz = originZ + dirZ * clampedT;
       const perpDist = Math.hypot(e.x - cx, e.z - cz);
       if (perpDist <= beamHalfWidthM + e.hitRadiusM) {
-        this.enemies.applyDamageToEnemy(e.id, 210, 3.6);
+        this.enemies.applyDamageToEnemy(
+          e.id,
+          210,
+          3.6,
+          VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_ATLAS_BUSTER,
+        );
         this.vfx.spawnHitSparks(
           e.x,
           e.y + e.aimHeightOffsetM,
@@ -2554,7 +2750,15 @@ export class VrCombatManager {
       }
 
       if (hitEnemy !== null) {
-        this.enemies.applyDamageToEnemy(hitEnemy.id, m.damage, m.stunSec);
+        const missileArmorDmg = m.isInfinityBolt
+          ? VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_INFINITY_BOLT
+          : VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_TRI_MISSILE;
+        this.enemies.applyDamageToEnemy(
+          hitEnemy.id,
+          m.damage,
+          m.stunSec,
+          missileArmorDmg,
+        );
         if (m.splashRadiusM > 0 && m.splashDamage > 0) {
           this.enemies.applyAreaDamageAndFlinch(
             hitEnemy.x,
@@ -2747,23 +2951,67 @@ export class VrCombatManager {
     for (let i = 0; i < MAX_ENEMY_PROJECTILES; i += 1) {
       this.enemyProjectilePool[i].active = false;
     }
+    for (let i = 0; i < MAX_BOSS_MISSILES; i += 1) {
+      this.bossMissilePool[i].active = false;
+    }
     for (let i = 0; i < MAX_BOLT_STEP_RINGS; i += 1) {
       this.boltStepPool[i].active = false;
     }
+    this.bossIntroBannerRemainingSec = 0;
+    this.bossDefeatExplosionsRemaining = 0;
+    this.bossDefeatExplosionTimerSec = 0;
     this.projectileRenderBuffer.length = 0;
     this.homingMissileRenderBuffer.length = 0;
     this.enemyProjectileRenderBuffer.length = 0;
+    this.bossMissileRenderBuffer.length = 0;
     this.telegraphRenderBuffer.length = 0;
     this.boltStepRenderBuffer.length = 0;
     this.vfx.syncProjectiles(this.projectileRenderBuffer);
     this.vfx.syncHomingMissiles(this.homingMissileRenderBuffer);
     this.vfx.syncEnemyProjectiles(this.enemyProjectileRenderBuffer);
+    this.vfx.syncBossMissiles(this.bossMissileRenderBuffer);
+    this.vfx.syncBossLaserBeam(null);
     this.vfx.syncTelegraphs(this.telegraphRenderBuffer);
     this.vfx.syncBoltStepRings(this.boltStepRenderBuffer);
   }
 
   private stepUiTimers(dt: number): void {
     this.combarElapsedSec += dt;
+
+    if (this.bossIntroBannerRemainingSec > 0) {
+      const prevBanner = this.bossIntroBannerRemainingSec;
+      this.bossIntroBannerRemainingSec = Math.max(
+        0,
+        this.bossIntroBannerRemainingSec - dt,
+      );
+      if (prevBanner > 0 && this.bossIntroBannerRemainingSec <= 0) {
+        this.hudDirtyFlag = true;
+      }
+    }
+
+    if (this.bossDefeatExplosionsRemaining > 0) {
+      this.bossDefeatExplosionTimerSec -= dt;
+      if (this.bossDefeatExplosionTimerSec <= 0) {
+        const idx = this.bossDefeatExplosionsRemaining;
+        this.bossDefeatExplosionsRemaining -= 1;
+        this.bossDefeatExplosionTimerSec = 0.28;
+        const ang = idx * 1.45;
+        const rad = 1.2 + (idx % 3) * 0.65;
+        const ex = this.bossDefeatPos.x + Math.cos(ang) * rad;
+        const ey = this.bossDefeatPos.y + 1.0 + (idx % 3) * 0.9;
+        const ez = this.bossDefeatPos.z + Math.sin(ang) * rad;
+        this.vfx.spawnClusterExplosion(ex, ey, ez, 3.2);
+        this.vfx.spawnHitSparks(ex, ey, ez, 'orange', this.lowStimulus ? 6 : 16);
+        this.audio.playSe({
+          kind: 'enemy_projectile_impact',
+          distanceM: 4.5,
+          heavy: true,
+        });
+        if (!this.lowStimulus) {
+          this.host.addCameraShake?.(0.32, 6.2);
+        }
+      }
+    }
 
     if (this.hitFlash01 > 0) {
       this.hitFlash01 = Math.max(0, this.hitFlash01 - dt * 2.8);
@@ -2884,6 +3132,122 @@ export class VrCombatManager {
     this.runHasSeenSector01Intro = true;
     this.host.onSector01IntroSeen?.();
     this.hudDirtyFlag = true;
+  }
+
+  private startBossAtlasDiveComms(): void {
+    this.diveComms.startBossAtlas(this.runHasSeenBossAtlasIntro);
+    this.runHasSeenBossAtlasIntro = true;
+    this.host.onBossAtlasIntroSeen?.();
+    this.hudDirtyFlag = true;
+  }
+
+  private spawnBossMissileVisual(spec: VrBossMissileLaunchSpec): void {
+    let targetIdx = 0;
+    let oldestElapsed = -1;
+    for (let i = 0; i < MAX_BOSS_MISSILES; i += 1) {
+      const s = this.bossMissilePool[i];
+      if (!s.active) {
+        targetIdx = i;
+        break;
+      }
+      if (s.elapsedSec > oldestElapsed) {
+        oldestElapsed = s.elapsedSec;
+        targetIdx = i;
+      }
+    }
+    const slot = this.bossMissilePool[targetIdx];
+    slot.active = true;
+    slot.attackId = spec.attackId;
+    slot.startX = spec.startX;
+    slot.startY = spec.startY;
+    slot.startZ = spec.startZ;
+    slot.targetX = spec.targetX;
+    slot.targetZ = spec.targetZ;
+    slot.elapsedSec = 0;
+    slot.durationSec = Math.max(0.25, spec.impactDelaySec);
+    slot.prevX = spec.startX;
+    slot.prevY = spec.startY;
+    slot.prevZ = spec.startZ;
+  }
+
+  private updateBossMissiles(
+    dt: number,
+    playerX: number,
+    playerZ: number,
+  ): void {
+    const floorY = VR_STAGE_CONFIG.floorY;
+    this.bossMissileRenderBuffer.length = 0;
+    let anyActive = false;
+
+    for (let i = 0; i < MAX_BOSS_MISSILES; i += 1) {
+      const m = this.bossMissilePool[i];
+      if (!m.active) continue;
+
+      m.elapsedSec += dt;
+      const t = clamp01(m.elapsedSec / m.durationSec);
+      const nextX = m.startX + (m.targetX - m.startX) * t;
+      const nextZ = m.startZ + (m.targetZ - m.startZ) * t;
+      const linearY = m.startY + (floorY + 0.08 - m.startY) * t;
+      const arcY = Math.sin(t * Math.PI) * 4.2;
+      const nextY = linearY + arcY;
+
+      if (m.elapsedSec >= m.durationSec) {
+        m.active = false;
+        this.vfx.spawnProjectileImpactExplosion({
+          x: m.targetX,
+          y: floorY,
+          z: m.targetZ,
+          heavy: true,
+          isFloor: true,
+          normalX: 0,
+          normalY: 1,
+          normalZ: 0,
+        });
+        const distToPlayer = Math.hypot(m.targetX - playerX, m.targetZ - playerZ);
+        this.audio.playSe({
+          kind: 'enemy_projectile_impact',
+          distanceM: distToPlayer,
+          heavy: true,
+        });
+        if (!this.lowStimulus && distToPlayer <= 10.0) {
+          const prox = clamp01(1 - distToPlayer / 10.0);
+          this.host.addCameraShake?.(0.10 + prox * 0.18, 8.2);
+        }
+        continue;
+      }
+
+      let dx = nextX - m.prevX;
+      let dy = nextY - m.prevY;
+      let dz = nextZ - m.prevZ;
+      const len = Math.hypot(dx, dy, dz);
+      if (len > 1e-4) {
+        dx /= len;
+        dy /= len;
+        dz /= len;
+      } else {
+        dx = 0;
+        dy = -1;
+        dz = 0;
+      }
+      m.prevX = nextX;
+      m.prevY = nextY;
+      m.prevZ = nextZ;
+
+      anyActive = true;
+      const rItem = this.bossMissileRenderPool[i];
+      rItem.x = nextX;
+      rItem.y = nextY;
+      rItem.z = nextZ;
+      rItem.dirX = dx;
+      rItem.dirY = dy;
+      rItem.dirZ = dz;
+      rItem.scale = 1.0;
+      this.bossMissileRenderBuffer.push(rItem);
+    }
+
+    if (anyActive || this.bossMissileRenderBuffer.length === 0) {
+      this.vfx.syncBossMissiles(this.bossMissileRenderBuffer);
+    }
   }
 
   private triggerKacchoCallout(
@@ -3333,6 +3697,13 @@ export class VrCombatManager {
     this.enemies.notifyReversalSucceeded(this.logic.getMissionTimeSec());
 
     // 戦術ボーナス: 攻撃元の敵を 2.5 秒間ひるみ状態（被ダメージ 1.35 倍・ドローン体勢崩れ）
+    // ボス ATLAS-01 に対しては反転成功で装甲ゲージ（ARMOR）へ特大ダメージ！
+    const reversalArmorDmg =
+      (params.heavy
+        ? VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_REVERSAL_HEAVY
+        : VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_REVERSAL_NORMAL) +
+      (isPerfect ? 8 : 0);
+    let appliedBossArmor = false;
     for (let i = 0; i < params.sourceEnemyIds.length; i += 1) {
       const enemyId = params.sourceEnemyIds[i];
       if (enemyId) {
@@ -3340,7 +3711,14 @@ export class VrCombatManager {
           enemyId,
           VR_COMBAT_CONSTANTS.REVERSAL_ENEMY_FLINCH_SEC,
         );
+        const bossRes = this.enemies.applyBossArmorDamage(enemyId, reversalArmorDmg);
+        if (bossRes.hit) {
+          appliedBossArmor = true;
+        }
       }
+    }
+    if (!appliedBossArmor && this.logic.getState().stageId === 'chapter1_boss_atlas') {
+      this.enemies.applyBossArmorDamage('', reversalArmorDmg);
     }
 
     // 進化「クロノ・リバース」: 反転成功後 1.5 秒間、敵全体の移動・攻撃速度 0.45 倍
@@ -3558,10 +3936,12 @@ export class VrCombatManager {
     }
 
     this.vfx.spawnEnemyDefeatEffect(enemy.x, enemy.y, enemy.z, enemy.kind);
-    this.audio.playSe({
-      kind: 'enemy_defeat',
-      enemyKind: enemy.kind,
-    });
+    if (enemy.kind !== 'boss_atlas_01') {
+      this.audio.playSe({
+        kind: 'enemy_defeat',
+        enemyKind: enemy.kind,
+      });
+    }
 
     if (this.lockedEnemySnapshot?.id === enemy.id) {
       this.lockedEnemySnapshot = null;
@@ -3676,6 +4056,8 @@ export class VrCombatManager {
     }
     this.finishedRunId = summary.runId;
     this.diveComms.reset();
+    this.bossIntroBannerRemainingSec = 0;
+    this.bossDefeatExplosionsRemaining = 0;
 
     const acquiredEvolutions: VrEvolutionDef[] = [];
     for (let i = 0; i < this.ownedEvolutions.length; i += 1) {
@@ -3700,11 +4082,17 @@ export class VrCombatManager {
     for (let i = 0; i < MAX_ENEMY_PROJECTILES; i += 1) {
       this.enemyProjectilePool[i].active = false;
     }
+    for (let i = 0; i < MAX_BOSS_MISSILES; i += 1) {
+      this.bossMissilePool[i].active = false;
+    }
     this.projectileRenderBuffer.length = 0;
     this.enemyProjectileRenderBuffer.length = 0;
+    this.bossMissileRenderBuffer.length = 0;
     this.telegraphRenderBuffer.length = 0;
     this.vfx.syncProjectiles(this.projectileRenderBuffer);
     this.vfx.syncEnemyProjectiles(this.enemyProjectileRenderBuffer);
+    this.vfx.syncBossMissiles(this.bossMissileRenderBuffer);
+    this.vfx.syncBossLaserBeam(null);
     this.vfx.syncTelegraphs(this.telegraphRenderBuffer);
     this.vfx.setBlasterVisible(false);
     this.tacticalSuit?.setBoostIntensity(0);
@@ -4519,6 +4907,7 @@ export class VrCombatManager {
       VR_COMBAT_CONSTANTS.EVO_CLUSTER_PULSE_RADIUS_M,
       VR_COMBAT_CONSTANTS.EVO_CLUSTER_PULSE_DAMAGE,
       0,
+      VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_CLUSTER,
     );
     this.vfx.spawnClusterExplosion(
       x,
@@ -4719,9 +5108,17 @@ export class VrCombatManager {
           distanceToTargetM: distToEnemyM,
           ownedEvolutions: this.ownedEvolutions,
         });
+        const pulseArmorDmg = Math.round(
+          (p.empowered
+            ? VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_COUNTER_PULSE
+            : VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_PULSE) *
+            (p.piercingCrit ? 1.5 : 1.0),
+        );
         const dmgRes: VrEnemyDamageResult = this.enemies.applyDamageToEnemy(
           hitEnemy.id,
           attackFx.damage,
+          0,
+          pulseArmorDmg,
         );
         if (attackFx.healHp > 0) {
           this.logic.healShield(attackFx.healHp);
@@ -4873,7 +5270,12 @@ export class VrCombatManager {
             enemyX = e.x;
             enemyY = e.y + e.aimHeightOffsetM;
             enemyZ = e.z;
-            enemyRingRadiusM = e.kind === 'sentinel_02' ? 1.85 : 1.08;
+            enemyRingRadiusM =
+              e.kind === 'boss_atlas_01'
+                ? 3.2
+                : e.kind === 'sentinel_02'
+                  ? 1.85
+                  : 1.08;
             break;
           }
         }
@@ -4998,6 +5400,15 @@ export class VrCombatManager {
         ? this.diveComms.getSnapshot()
         : null;
 
+    const rawBossState = isStageActive ? this.enemies.getBossHudState() : null;
+    const bossHudSnap: VrBossHudSnapshot | null =
+      rawBossState !== null
+        ? {
+            ...rawBossState,
+            introBannerRemainingSec: this.bossIntroBannerRemainingSec,
+          }
+        : null;
+
     this.hudSnapshot = {
       active: isStageActive || (phase === 'result' && this.lastResultSummary !== null),
       runId: st.runId,
@@ -5053,6 +5464,7 @@ export class VrCombatManager {
             ? this.kacchoCallout
             : null,
       diveComms: diveCommsSnap,
+      boss: bossHudSnap,
       hitFlash01: isStageActive ? this.hitFlash01 : 0,
       novaFlash01: isStageActive ? this.novaFlash01 : 0,
       novaCutinRemainingSec: isStageActive ? this.novaCutinRemainingSec : 0,

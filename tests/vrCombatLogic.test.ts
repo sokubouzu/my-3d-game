@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  VR_BOSS_ATLAS_ONDEMAND_SFX_KEYS,
   VR_LOBBY_ONDEMAND_SFX_KEYS,
   VR_PRELOAD_SFX_KEYS,
   VR_REAL_SFX_CATALOG,
@@ -7,6 +8,7 @@ import {
   VrCombatLogicEngine,
   VrDiveCommsController,
   VrKacchoCombarQueue,
+  applyBossAtlasDamage,
   applyCombatRewardsToEconomy,
   buildAriaReceptionDialogue,
   buildKacchoCombarEntry,
@@ -15,6 +17,7 @@ import {
   buildVrSfxUrl,
   buyZCardWithYen,
   canExecuteVrCombatAction,
+  computeBossAtlasLaserSweepState,
   computeClusterPulseTrigger,
   computeEnemyTimeScale,
   computePlayerAttackEffect,
@@ -25,6 +28,7 @@ import {
   computeZCardCombatModifiers,
   computeZeroNovaFxState,
   computeZeroNovaKnockbackOffset,
+  createInitialBossAtlasState,
   drawEvolutionChoices,
   evaluateDiverRankProgression,
   evaluateRealSfxPlaybackPlan,
@@ -33,19 +37,24 @@ import {
   getShopCardAvailability,
   getZCardDefById,
   getZCardEquipSlotLimit,
+  isBossAtlasUnlocked,
   isPointInsideTelegraphHazard,
   issueBulkNrPendingCards,
   issueSinglePendingCard,
   sanitizeZeroFrontierDiverProfile,
   sanitizeZeroFrontierEconomy,
+  selectBossAtlasDiveCommsScript,
+  selectNextBossAtlasAttack,
   selectSector01DiveCommsScript,
   sellZCardForYen,
   shouldRunChapter1Tutorial,
   simulateTimedCombatSequence,
+  stepBossAtlasState,
   toggleEquipZCard,
   type VrTimedCombatCommand,
 } from '../src/vr/vrCombatLogic.ts';
 import {
+  VR_BOSS_ATLAS_CONSTANTS,
   VR_COMBAT_CONSTANTS,
   VR_EVOLUTION_CATALOG,
   VR_TUTORIAL_CONSTANTS,
@@ -2498,7 +2507,7 @@ test('PR2.5-1. Real SFX catalog uses strict ASCII filenames, BASE_URL builder, b
   const allKeys = Object.keys(VR_REAL_SFX_CATALOG) as Array<
     keyof typeof VR_REAL_SFX_CATALOG
   >;
-  assert.equal(allKeys.length, 39);
+  assert.equal(allKeys.length, 45);
 
   for (const key of allKeys) {
     const spec = VR_REAL_SFX_CATALOG[key];
@@ -3180,6 +3189,351 @@ test('PR3-6. Z-Card combat modifiers, special move priority, VrCombatLogicEngine
   assert.equal(sanitizedDirtySave.pendingDrops?.length, 1);
   assert.equal(sanitizedDirtySave.pendingDrops?.[0].rarity, 'SSR');
   assert.deepEqual(sanitizedDirtySave.equippedCardIds, ['pulse_accelerator']);
+});
+
+// =============================================================================
+// PR #4 (PHASE-7-ZF3-BOSS-ATLAS01): ATLAS-01 ボス純粋ロジック単体テスト
+// =============================================================================
+
+test('PR4-1. ATLAS-01 armor gauge reduction, 0.70x normal vs 2.0x BREAK for 5.0s, and full armor recovery', () => {
+  let boss = createInitialBossAtlasState(2400, 400);
+  assert.equal(boss.hp, 2400);
+  assert.equal(boss.armor, 400);
+  assert.equal(boss.isBroken, false);
+  assert.equal(boss.phase, 1);
+
+  // 通常時は被ダメージ 0.70 倍、装甲ゲージが減る
+  const hit1 = applyBossAtlasDamage(boss, { rawHpDamage: 100, armorDamage: 180 });
+  assert.equal(hit1.damageMultiplier, VR_BOSS_ATLAS_CONSTANTS.NORMAL_DAMAGE_MULT);
+  assert.equal(hit1.appliedHpDamage, 70);
+  assert.equal(hit1.nextState.hp, 2330);
+  assert.equal(hit1.nextState.armor, 220);
+  assert.equal(hit1.breakTriggered, false);
+  boss = hit1.nextState;
+
+  // 装甲ゲージが 0 になると BREAK!（5.0秒間）発動
+  const hitBreak = applyBossAtlasDamage(boss, { rawHpDamage: 100, armorDamage: 250 });
+  assert.equal(hitBreak.breakTriggered, true);
+  assert.equal(hitBreak.nextState.isBroken, true);
+  assert.equal(hitBreak.nextState.armor, 0);
+  assert.equal(
+    hitBreak.nextState.breakRemainingSec,
+    VR_BOSS_ATLAS_CONSTANTS.BREAK_DURATION_SEC,
+  );
+  boss = hitBreak.nextState;
+
+  // BREAK! 中は全ダメージ 2.0 倍
+  const hitDuringBreak = applyBossAtlasDamage(boss, {
+    rawHpDamage: 150,
+    armorDamage: 100,
+  });
+  assert.equal(
+    hitDuringBreak.damageMultiplier,
+    VR_BOSS_ATLAS_CONSTANTS.BREAK_DAMAGE_MULT,
+  );
+  assert.equal(hitDuringBreak.appliedHpDamage, 300);
+  assert.equal(hitDuringBreak.appliedArmorDamage, 0);
+  boss = hitDuringBreak.nextState;
+
+  // 4.9 秒経過ではまだ BREAK! 継続、5.0 秒到達で装甲全回復復帰
+  for (let i = 0; i < 49; i += 1) {
+    const step = stepBossAtlasState(boss, 0.1);
+    boss = step.nextState;
+    assert.equal(step.recoveredFromBreak, false);
+    assert.equal(boss.isBroken, true);
+  }
+  const recoverStep = stepBossAtlasState(boss, 0.1);
+  assert.equal(recoverStep.recoveredFromBreak, true);
+  assert.equal(recoverStep.nextState.isBroken, false);
+  assert.equal(recoverStep.nextState.armor, 400);
+  assert.equal(recoverStep.nextState.breakRemainingSec, 0);
+});
+
+test('PR4-2. ATLAS-01 HP<=50% Phase 2 transition, 3-attack selector, laser sweep phase, and cone hazard', () => {
+  let boss = createInitialBossAtlasState(2400, 400);
+  // HP 50% 超では Phase 1 のまま
+  const r1 = applyBossAtlasDamage(boss, { rawHpDamage: 1000, armorDamage: 0 });
+  assert.equal(r1.nextState.hp, 1700);
+  assert.equal(r1.phase2JustEntered, false);
+  assert.equal(r1.nextState.phase, 1);
+  boss = r1.nextState;
+
+  // HP 50%（1200）以下到達で Phase 2 移行（1回だけ発火）
+  const r2 = applyBossAtlasDamage(boss, { rawHpDamage: 800, armorDamage: 0 });
+  assert.equal(r2.nextState.hp, 1140);
+  assert.equal(r2.phase2JustEntered, true);
+  assert.equal(r2.nextState.phase, 2);
+  boss = r2.nextState;
+
+  const r3 = applyBossAtlasDamage(boss, { rawHpDamage: 100, armorDamage: 0 });
+  assert.equal(r3.phase2JustEntered, false);
+  assert.equal(r3.nextState.phase, 2);
+
+  // 3大攻撃選択：連続重複なし、近距離は四脚プレス優先、Phase 2 はテンポ短縮＆ミサイル 4発
+  const a1 = selectNextBossAtlasAttack({
+    phase: 1,
+    distanceToPlayerM: 11.0,
+    lastAttack: null,
+    attackIndex: 0,
+  });
+  assert.equal(a1.attack, 'laser_sweep');
+  assert.equal(a1.missileCount, 3);
+
+  const aClose = selectNextBossAtlasAttack({
+    phase: 1,
+    distanceToPlayerM: 6.0,
+    lastAttack: 'laser_sweep',
+    attackIndex: 1,
+  });
+  assert.equal(aClose.attack, 'quad_slam');
+
+  const aP2 = selectNextBossAtlasAttack({
+    phase: 2,
+    distanceToPlayerM: 16.0,
+    lastAttack: 'quad_slam',
+    attackIndex: 2,
+  });
+  assert.equal(aP2.attack, 'missile_barrage');
+  assert.equal(aP2.missileCount, 4);
+  assert.ok(aP2.cooldownAfterSec < a1.cooldownAfterSec);
+
+  // 連続同一攻撃禁止
+  let prev = a1.attack;
+  for (let i = 1; i <= 9; i += 1) {
+    const next = selectNextBossAtlasAttack({
+      phase: i >= 5 ? 2 : 1,
+      distanceToPlayerM: 11.0,
+      lastAttack: prev,
+      attackIndex: i,
+    });
+    assert.notEqual(next.attack, prev);
+    prev = next.attack;
+  }
+
+  // 熱線スイープ正規化位相 [0.30, 0.78] と扇状 cone ハザード判定
+  assert.equal(computeBossAtlasLaserSweepState(0.25, 0).beamActive, false);
+  const sweepStart = computeBossAtlasLaserSweepState(0.3, 0);
+  const sweepMid = computeBossAtlasLaserSweepState(0.54, 0);
+  const sweepEnd = computeBossAtlasLaserSweepState(0.78, 0);
+  assert.equal(sweepStart.beamActive, true);
+  assert.equal(sweepMid.beamActive, true);
+  assert.equal(sweepEnd.beamActive, true);
+  assert.ok(sweepStart.beamYawRad > sweepMid.beamYawRad);
+  assert.ok(sweepMid.beamYawRad > sweepEnd.beamYawRad);
+  assert.equal(computeBossAtlasLaserSweepState(0.82, 0).beamActive, false);
+
+  const coneWave = makeWave({
+    attackId: 'boss_cone_1',
+    sourceEnemyId: 'boss_1',
+    sourceKind: 'boss_atlas_01',
+    shape: 'cone',
+    strength: 'heavy',
+    originX: 0,
+    originZ: 0,
+    dirX: 0,
+    dirZ: 1,
+    radiusM: 0.62,
+    lengthM: 20,
+    impactMissionTimeSec: 1.0,
+  });
+  assert.equal(isPointInsideTelegraphHazard(0, 10, 0.42, coneWave), true);
+  assert.equal(isPointInsideTelegraphHazard(0, -10, 0.42, coneWave), false);
+  assert.equal(isPointInsideTelegraphHazard(15, 0, 0.42, coneWave), false);
+});
+
+test('PR4-3. ATLAS-01 rewards (500-900 ZC + 300 first bonus + 2 guaranteed high-rare drops, atlas_buster & LEGEND)', () => {
+  const firstS = computeVrCombatClearRewards({
+    stageId: 'chapter1_boss_atlas',
+    outcome: 'victory',
+    rank: 'S',
+    isFirstChapter1Clear: false,
+    isFirstBossAtlasClear: true,
+    seed: 20260401,
+    runId: 10,
+  });
+  assert.equal(firstS.zcEarned, 900);
+  assert.equal(firstS.firstClearBonusZc, 300);
+  assert.equal(firstS.totalZcEarned, 1200);
+  assert.equal(firstS.droppedCards.length, 2);
+  assert.notEqual(firstS.droppedCards[0].rarity, 'N');
+
+  const repeatC = computeVrCombatClearRewards({
+    stageId: 'chapter1_boss_atlas',
+    outcome: 'victory',
+    rank: 'C',
+    isFirstChapter1Clear: false,
+    isFirstBossAtlasClear: false,
+    seed: 20260402,
+    runId: 11,
+  });
+  assert.equal(repeatC.zcEarned, 500);
+  assert.equal(repeatC.firstClearBonusZc, 0);
+  assert.equal(repeatC.droppedCards.length, 2);
+  assert.notEqual(repeatC.droppedCards[0].rarity, 'N');
+
+  // 敗北時は 0 ZC / 0 ドロップ
+  const bossDefeat = computeVrCombatClearRewards({
+    stageId: 'chapter1_boss_atlas',
+    outcome: 'defeat',
+    rank: 'D',
+    isFirstChapter1Clear: false,
+    isFirstBossAtlasClear: true,
+    seed: 99,
+    runId: 12,
+  });
+  assert.equal(bossDefeat.totalZcEarned, 0);
+  assert.equal(bossDefeat.droppedCards.length, 0);
+
+  // Sランク 200 回試行で LEGEND 排出と SSR での atlas_buster 優遇を確認
+  let legendCount = 0;
+  let atlasBusterCount = 0;
+  let chronoCount = 0;
+  for (let s = 1; s <= 200; s += 1) {
+    const r = computeVrCombatClearRewards({
+      stageId: 'chapter1_boss_atlas',
+      outcome: 'victory',
+      rank: 'S',
+      isFirstChapter1Clear: false,
+      isFirstBossAtlasClear: false,
+      seed: s * 48271,
+      runId: s,
+    });
+    assert.equal(r.droppedCards.length, 2);
+    assert.notEqual(r.droppedCards[0].rarity, 'N');
+    for (const d of r.droppedCards) {
+      if (d.rarity === 'LEGEND') legendCount += 1;
+      if (d.cardId === 'atlas_buster') atlasBusterCount += 1;
+      if (d.cardId === 'chrono_distortion') chronoCount += 1;
+    }
+  }
+  assert.ok(legendCount >= 20, `Expected high S-rank LEGEND drops, got ${legendCount}`);
+  assert.ok(
+    atlasBusterCount > chronoCount,
+    `Expected atlas_buster (${atlasBusterCount}) > chrono_distortion (${chronoCount})`,
+  );
+});
+
+test('PR4-4. RANK D promotion, fastestAtlasSec update, ranking jump, unlock gate, comms, on-demand SFX, and save compat', () => {
+  // 未クリア UNRANKED はボス未解放、RANK E で解放
+  const unranked = createDefaultZeroFrontierDiverProfile();
+  assert.equal(isBossAtlasUnlocked(unranked, false), false);
+
+  const rankEProfile = {
+    ...unranked,
+    diverRank: 'RANK_E' as VrDiverRank,
+    bestScore: 4900,
+    clearCount: 1,
+    totalReversals: 6,
+  };
+  assert.equal(isBossAtlasUnlocked(rankEProfile, true), true);
+
+  const rankEProvisional = computeProvisionalOfficialRank(
+    rankEProfile.diverRank,
+    rankEProfile.bestScore,
+    rankEProfile.clearCount,
+  );
+  assert.ok(rankEProvisional !== null && rankEProvisional > 30);
+
+  // 初回ボス撃破（78.4秒）：RANK E -> RANK D（アデプト）昇格・仮順位大幅ジャンプアップ・fastestAtlasSec 保存
+  const firstBossWin = evaluateDiverRankProgression(rankEProfile, {
+    stageId: 'chapter1_boss_atlas',
+    outcome: 'victory',
+    totalScore: 6800,
+    reversalCount: 8,
+    missionTimeMs: 78_400,
+  });
+  assert.equal(firstBossWin.progression.promotedToRankD, true);
+  assert.equal(firstBossWin.progression.newRank, 'RANK_D');
+  assert.equal(firstBossWin.progression.isNewFastestAtlas, true);
+  assert.equal(firstBossWin.nextProfile.fastestAtlasSec, 78.4);
+  assert.equal(firstBossWin.nextProfile.atlasClearCount, 1);
+  assert.ok(
+    firstBossWin.progression.newProvisionalRank !== null &&
+      rankEProvisional !== null &&
+      firstBossWin.progression.newProvisionalRank < rankEProvisional - 15,
+  );
+
+  // 2回目撃破（遅いタイム 85.0秒）は fastestAtlasSec 上書きしない、速いタイム 62.5秒のみ更新
+  const slowerWin = evaluateDiverRankProgression(firstBossWin.nextProfile, {
+    stageId: 'chapter1_boss_atlas',
+    outcome: 'victory',
+    totalScore: 6500,
+    reversalCount: 6,
+    missionTimeMs: 85_000,
+  });
+  assert.equal(slowerWin.progression.promotedToRankD, false);
+  assert.equal(slowerWin.progression.isNewFastestAtlas, false);
+  assert.equal(slowerWin.nextProfile.fastestAtlasSec, 78.4);
+
+  const fasterWin = evaluateDiverRankProgression(slowerWin.nextProfile, {
+    stageId: 'chapter1_boss_atlas',
+    outcome: 'victory',
+    totalScore: 7200,
+    reversalCount: 10,
+    missionTimeMs: 62_500,
+  });
+  assert.equal(fasterWin.progression.isNewFastestAtlas, true);
+  assert.equal(fasterWin.nextProfile.fastestAtlasSec, 62.5);
+  assert.equal(fasterWin.nextProfile.atlasClearCount, 3);
+
+  // RANK D アリア会話・ショップ SSR 解放・ランキング表記
+  const ariaD = buildAriaReceptionDialogue('RANK_D');
+  assert.equal(ariaD.rankBadgeJa, 'RANK D（アデプト）');
+  assert.ok(ariaD.ariaLineJa.includes('ATLAS-01'));
+  const board = buildOfficialRankingBoard(fasterWin.nextProfile);
+  const playerRow = board.find((r) => r.isPlayer);
+  assert.ok(playerRow !== undefined);
+  assert.equal(playerRow.diverRankLabel, 'RANK D');
+  assert.ok(playerRow.styleJa.includes('62.5s'));
+
+  // ボス開始通信（初回 5.0秒 / 2回目以降 2.0秒）
+  const bossCommsFirst = selectBossAtlasDiveCommsScript(false);
+  const bossCommsRepeat = selectBossAtlasDiveCommsScript(true);
+  assert.equal(bossCommsFirst.totalDurationSec, 5.0);
+  assert.equal(bossCommsRepeat.totalDurationSec, 2.0);
+  assert.ok(bossCommsFirst.lines[0].textJa.includes('ATLAS-01'));
+  assert.ok(bossCommsFirst.lines[1].textJa.includes('装甲ゲージ'));
+
+  // ボス専用効果音はすべてオンデマンド（通常プリロード 23 件を 1 件も増やさない）
+  assert.equal(VR_PRELOAD_SFX_KEYS.length, 23);
+  for (const key of VR_BOSS_ATLAS_ONDEMAND_SFX_KEYS) {
+    assert.equal(VR_PRELOAD_SFX_KEYS.includes(key), false);
+    assert.ok(VR_REAL_SFX_CATALOG[key].filename.endsWith('.mp3'));
+  }
+
+  // セーブ後方互換：fastestAtlasSec 正常復元・不正値サニタイズ
+  const savedBoss = sanitizeZeroFrontierSave({
+    accessMode: 'action',
+    guardianUnlocked: true,
+    diverRank: 'RANK_D',
+    fastestAtlasSec: 62.534,
+    atlasClearCount: 3,
+    hasSeenBossAtlasIntro: true,
+  });
+  assert.equal(savedBoss.fastestAtlasSec, 62.53);
+  assert.equal(savedBoss.atlasClearCount, 3);
+  assert.equal(savedBoss.hasSeenBossAtlasIntro, true);
+
+  const sanitizedBadBoss = sanitizeZeroFrontierSave({
+    accessMode: 'action',
+    guardianUnlocked: true,
+    fastestAtlasSec: -10,
+    atlasClearCount: -5,
+  });
+  assert.equal(sanitizedBadBoss.fastestAtlasSec, null);
+  assert.equal(sanitizedBadBoss.atlasClearCount, 0);
+
+  // family モードでは chapter1_boss_atlas でのアクションを 100% 拒否
+  const familyBossCheck = canExecuteVrCombatAction({
+    phase: 'stage',
+    activeRunId: 5,
+    eventRunId: 5,
+    accessMode: 'family',
+    stageId: 'chapter1_boss_atlas',
+    action: 'pulse_fire',
+    targetKind: 'vr_drone',
+  });
+  assert.equal(familyBossCheck.allowed, false);
 });
 
 console.log(`\nALL ${passed} VR COMBAT LOGIC TESTS PASSED`);

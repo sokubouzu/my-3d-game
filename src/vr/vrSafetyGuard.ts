@@ -40,6 +40,7 @@ const VALID_ACCESS_MODES: ReadonlySet<string> = new Set<string>([
 const VALID_STAGE_IDS: ReadonlySet<string> = new Set<string>([
   'practice_abstract',
   'chapter1_lab',
+  'chapter1_boss_atlas',
 ]);
 
 const VALID_ACTIONS: ReadonlySet<string> = new Set<string>([
@@ -421,6 +422,20 @@ export function sanitizeZeroFrontierSave(raw: unknown): ZeroFrontierSaveRecord {
       resolvedRank,
     );
   }
+  if (obj.fastestAtlasSec !== undefined) {
+    record.fastestAtlasSec =
+      typeof obj.fastestAtlasSec === 'number' &&
+      Number.isFinite(obj.fastestAtlasSec) &&
+      obj.fastestAtlasSec > 0
+        ? Math.min(86_400, Math.round(obj.fastestAtlasSec * 100) / 100)
+        : null;
+  }
+  if (obj.atlasClearCount !== undefined) {
+    record.atlasClearCount = sanitizeNonNegativeInt(obj.atlasClearCount);
+  }
+  if (obj.hasSeenBossAtlasIntro !== undefined) {
+    record.hasSeenBossAtlasIntro = obj.hasSeenBossAtlasIntro === true;
+  }
 
   return record;
 }
@@ -439,7 +454,10 @@ export function canEnterVrStage(
   if (safeMode === 'disabled') {
     return { allowed: false, reason: 'mode_disabled' };
   }
-  if (stageId === 'chapter1_lab' && safeMode !== 'action') {
+  if (
+    (stageId === 'chapter1_lab' || stageId === 'chapter1_boss_atlas') &&
+    safeMode !== 'action'
+  ) {
     return { allowed: false, reason: 'requires_action_mode' };
   }
   return { allowed: true, reason: 'ok' };
@@ -494,6 +512,7 @@ export function canExecuteVrAction(
   if (safeMode === 'family') {
     if (
       input.stageId === 'chapter1_lab' ||
+      input.stageId === 'chapter1_boss_atlas' ||
       targetKey === 'vr_drone' ||
       !FAMILY_ALLOWED_ACTIONS.has(input.action)
     ) {
@@ -581,11 +600,13 @@ export function evaluateDirectVrUrlEntry(
       if (
         value === 'practice_abstract' ||
         value === 'chapter1_lab' ||
+        value === 'chapter1_boss_atlas' ||
         value === 'vr' ||
         value.startsWith('vr_') ||
         value.startsWith('vr-') ||
         value.startsWith('practice') ||
-        value.startsWith('chapter1')
+        value.startsWith('chapter1') ||
+        value.startsWith('boss')
       ) {
         bypassDetected = true;
         detectedParam = `stage=${rawValue}`;
@@ -614,9 +635,11 @@ export function evaluateDirectVrUrlEntry(
       if (
         value === 'practice_abstract' ||
         value === 'chapter1_lab' ||
+        value === 'chapter1_boss_atlas' ||
         value === 'vr_stage' ||
         value === 'vr_practice' ||
-        value === 'vr_lab'
+        value === 'vr_lab' ||
+        value === 'vr_boss'
       ) {
         bypassDetected = true;
         detectedParam = `${rawKey}=${rawValue}`;
@@ -832,6 +855,15 @@ export class VrSafetyStateMachine {
     }
     if (this.save.equippedCardIds !== undefined) {
       out.equippedCardIds = [...this.save.equippedCardIds];
+    }
+    if (this.save.fastestAtlasSec !== undefined) {
+      out.fastestAtlasSec = this.save.fastestAtlasSec;
+    }
+    if (this.save.atlasClearCount !== undefined) {
+      out.atlasClearCount = this.save.atlasClearCount;
+    }
+    if (this.save.hasSeenBossAtlasIntro !== undefined) {
+      out.hasSeenBossAtlasIntro = this.save.hasSeenBossAtlasIntro;
     }
     return out;
   }
@@ -1049,7 +1081,10 @@ export class VrSafetyStateMachine {
         ) {
           this.save.bestPracticeTimeMs = safeElapsedMs;
         }
-      } else if (this.activeStageId === 'chapter1_lab') {
+      } else if (
+        this.activeStageId === 'chapter1_lab' ||
+        this.activeStageId === 'chapter1_boss_atlas'
+      ) {
         if (!this.save.chapter1Cleared) {
           isNewBestScore = true;
         }
@@ -1061,7 +1096,9 @@ export class VrSafetyStateMachine {
       outcome === 'clear'
         ? this.activeStageId === 'practice_abstract'
           ? 'れんしゅうクリア きろく（かりリザルト・しょじきん へんこうなし）'
-          : '第1章テスト室 とうは（かりリザルト・しょじきん へんこうなし）'
+          : this.activeStageId === 'chapter1_boss_atlas'
+            ? 'ATLAS-01 鎮圧完了（ZC＆暗号化データ獲得・街の円変更なし）'
+            : '第1章テスト室 とうは（かりリザルト・しょじきん へんこうなし）'
         : 'ちゅうだん（きろく・しょじきん へんこうなし）';
 
     const result: VrResultSnapshot = {

@@ -26,6 +26,27 @@ export interface VrHomingMissileRenderItem {
   readonly isInfinityBolt?: boolean;
 }
 
+export interface VrBossLaserRenderState {
+  readonly active: boolean;
+  readonly startX: number;
+  readonly startY: number;
+  readonly startZ: number;
+  readonly endX: number;
+  readonly endY: number;
+  readonly endZ: number;
+  readonly impactOnFloor: boolean;
+}
+
+export interface VrBossMissileRenderItem {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly dirX: number;
+  readonly dirY: number;
+  readonly dirZ: number;
+  readonly scale: number;
+}
+
 export interface VrCombatVfxHandle {
   readonly root: THREE.Group;
   attachPlayerBlaster(handBoneOrParent: THREE.Object3D | null): void;
@@ -40,6 +61,10 @@ export interface VrCombatVfxHandle {
   syncEnemyProjectiles(items: readonly VrPulseProjectileRenderItem[]): void;
   syncHomingMissiles(items: readonly VrHomingMissileRenderItem[]): void;
   syncTelegraphs(items: readonly VrTelegraphRenderItem[]): void;
+  syncBossLaserBeam(state: VrBossLaserRenderState | null): void;
+  syncBossMissiles(items: readonly VrBossMissileRenderItem[]): void;
+  spawnBossArmorBreakEffect(x: number, y: number, z: number): void;
+  spawnBossSlamShockwave(x: number, y: number, z: number, radiusM: number): void;
   spawnHitSparks(
     x: number,
     y: number,
@@ -2804,7 +2829,333 @@ export function createVrCombatVfx(
     });
   }
 
+  // =========================================================================
+  // PR #4 (ATLAS-01 ボス専用事前確保 VFX プール：扇状赤予測帯・極太2重熱線・ボスミサイル・破砕/衝撃リング)
+  // =========================================================================
+  const MAX_CONE_TELEGRAPHS = 2;
+  const MAX_BOSS_MISSILES = 8;
+  const MAX_BOSS_WAVE_RINGS = 6;
+
+  // 1) 扇状赤予測帯プール（CircleGeometry 扇形 + 収束扇 + 反転閃光枠、Z-fighting 回避）
+  const coneHalfAngleDefault = 0.62;
+  const bossConeSectorGeo = regGeo(
+    new THREE.CircleGeometry(1.0, 24, -coneHalfAngleDefault, coneHalfAngleDefault * 2),
+  );
+  bossConeSectorGeo.rotateX(-Math.PI * 0.5);
+  bossConeSectorGeo.rotateY(-Math.PI * 0.5);
+
+  const bossConeBorderGeo = regGeo(
+    new THREE.RingGeometry(0.955, 1.0, 24, 1, -coneHalfAngleDefault, coneHalfAngleDefault * 2),
+  );
+  bossConeBorderGeo.rotateX(-Math.PI * 0.5);
+  bossConeBorderGeo.rotateY(-Math.PI * 0.5);
+
+  interface BossConeTelegraphSlot {
+    readonly group: THREE.Group;
+    readonly fillMesh: THREE.Mesh;
+    readonly fillMat: THREE.MeshBasicMaterial;
+    readonly progressMesh: THREE.Mesh;
+    readonly progressMat: THREE.MeshBasicMaterial;
+    readonly borderMesh: THREE.Mesh;
+    readonly borderMat: THREE.MeshBasicMaterial;
+  }
+  const bossConeSlots: BossConeTelegraphSlot[] = [];
+  for (let i = 0; i < MAX_CONE_TELEGRAPHS; i += 1) {
+    const group = new THREE.Group();
+    group.visible = false;
+
+    const fillMat = regMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xff2828,
+        transparent: true,
+        opacity: 0.24,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -2,
+      }),
+    );
+    const fillMesh = new THREE.Mesh(bossConeSectorGeo, fillMat);
+    fillMesh.castShadow = false;
+    fillMesh.receiveShadow = false;
+    fillMesh.frustumCulled = false;
+    fillMesh.renderOrder = 12;
+    group.add(fillMesh);
+
+    const progressMat = regMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xff6b5c,
+        transparent: true,
+        opacity: 0.36,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -3,
+      }),
+    );
+    const progressMesh = new THREE.Mesh(bossConeSectorGeo, progressMat);
+    progressMesh.position.y = 0.008;
+    progressMesh.castShadow = false;
+    progressMesh.receiveShadow = false;
+    progressMesh.frustumCulled = false;
+    progressMesh.renderOrder = 13;
+    group.add(progressMesh);
+
+    const borderMat = regMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xff3b2f,
+        transparent: true,
+        opacity: 0.88,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -4,
+      }),
+    );
+    const borderMesh = new THREE.Mesh(bossConeBorderGeo, borderMat);
+    borderMesh.position.y = 0.015;
+    borderMesh.castShadow = false;
+    borderMesh.receiveShadow = false;
+    borderMesh.frustumCulled = false;
+    borderMesh.renderOrder = 14;
+    group.add(borderMesh);
+
+    root.add(group);
+    bossConeSlots.push({
+      group,
+      fillMesh,
+      fillMat,
+      progressMesh,
+      progressMat,
+      borderMesh,
+      borderMat,
+    });
+  }
+
+  // 2) ボス連続掃射・極太赤熱2重ビーム（CylinderGeometry 2重）＋床接触灼熱スパークリング
+  const bossLaserOuterGeo = regGeo(
+    new THREE.CylinderGeometry(0.46, 0.42, 1.0, 14, 1, true),
+  );
+  bossLaserOuterGeo.rotateX(Math.PI * 0.5);
+  bossLaserOuterGeo.translate(0, 0, 0.5);
+
+  const bossLaserCoreGeo = regGeo(
+    new THREE.CylinderGeometry(0.19, 0.17, 1.0, 10, 1, true),
+  );
+  bossLaserCoreGeo.rotateX(Math.PI * 0.5);
+  bossLaserCoreGeo.translate(0, 0, 0.5);
+
+  const bossLaserImpactGeo = regGeo(new THREE.RingGeometry(0.32, 1.38, 20));
+  bossLaserImpactGeo.rotateX(-Math.PI * 0.5);
+
+  const bossLaserGroup = new THREE.Group();
+  bossLaserGroup.visible = false;
+
+  const bossLaserOuterMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xff3b18,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const bossLaserOuterMesh = new THREE.Mesh(bossLaserOuterGeo, bossLaserOuterMat);
+  bossLaserOuterMesh.castShadow = false;
+  bossLaserOuterMesh.receiveShadow = false;
+  bossLaserOuterMesh.frustumCulled = false;
+  bossLaserOuterMesh.renderOrder = 36;
+  bossLaserGroup.add(bossLaserOuterMesh);
+
+  const bossLaserCoreMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xfff5d6,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const bossLaserCoreMesh = new THREE.Mesh(bossLaserCoreGeo, bossLaserCoreMat);
+  bossLaserCoreMesh.castShadow = false;
+  bossLaserCoreMesh.receiveShadow = false;
+  bossLaserCoreMesh.frustumCulled = false;
+  bossLaserCoreMesh.renderOrder = 37;
+  bossLaserGroup.add(bossLaserCoreMesh);
+  root.add(bossLaserGroup);
+
+  const bossLaserImpactMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xff7a1f,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -3,
+    }),
+  );
+  const bossLaserImpactMesh = new THREE.Mesh(bossLaserImpactGeo, bossLaserImpactMat);
+  bossLaserImpactMesh.visible = false;
+  bossLaserImpactMesh.castShadow = false;
+  bossLaserImpactMesh.receiveShadow = false;
+  bossLaserImpactMesh.frustumCulled = false;
+  bossLaserImpactMesh.renderOrder = 38;
+  root.add(bossLaserImpactMesh);
+  let bossLaserSparkTimer = 0;
+
+  // 3) ボスミサイル斉射プール（InstancedMesh 本体 + 噴射フレア）
+  const bossMissileBodyGeo = regGeo(new THREE.ConeGeometry(0.18, 0.92, 8));
+  bossMissileBodyGeo.rotateX(Math.PI * 0.5);
+  const bossMissileBodyMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xff4020,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+    }),
+  );
+  const bossMissileBodyInst = new THREE.InstancedMesh(
+    bossMissileBodyGeo,
+    bossMissileBodyMat,
+    MAX_BOSS_MISSILES,
+  );
+  bossMissileBodyInst.castShadow = false;
+  bossMissileBodyInst.receiveShadow = false;
+  bossMissileBodyInst.frustumCulled = false;
+  bossMissileBodyInst.renderOrder = 32;
+  root.add(bossMissileBodyInst);
+
+  const bossMissileFlareGeo = regGeo(new THREE.ConeGeometry(0.24, 0.72, 8));
+  bossMissileFlareGeo.rotateX(-Math.PI * 0.5);
+  bossMissileFlareGeo.translate(0, 0, -0.58);
+  const bossMissileFlareMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffc838,
+      transparent: true,
+      opacity: 0.86,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+    }),
+  );
+  const bossMissileFlareInst = new THREE.InstancedMesh(
+    bossMissileFlareGeo,
+    bossMissileFlareMat,
+    MAX_BOSS_MISSILES,
+  );
+  bossMissileFlareInst.castShadow = false;
+  bossMissileFlareInst.receiveShadow = false;
+  bossMissileFlareInst.frustumCulled = false;
+  bossMissileFlareInst.renderOrder = 31;
+  root.add(bossMissileFlareInst);
+  let prevBossMissileCount = 0;
+
+  // 4) ボス装甲ブレイク破砕リング＆四脚プレス大衝撃波リングプール
+  const bossWaveRingGeo = regGeo(new THREE.RingGeometry(0.76, 1.0, 40));
+  bossWaveRingGeo.rotateX(-Math.PI * 0.5);
+
+  interface BossWaveRingSlot {
+    active: boolean;
+    age: number;
+    life: number;
+    maxRadiusM: number;
+    readonly mesh: THREE.Mesh;
+    readonly mat: THREE.MeshBasicMaterial;
+  }
+  const bossWaveRingSlots: BossWaveRingSlot[] = [];
+  let bossWaveRingCursor = 0;
+  let activeBossWaveRingCount = 0;
+  for (let i = 0; i < MAX_BOSS_WAVE_RINGS; i += 1) {
+    const mat = regMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x38f6ff,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -3,
+      }),
+    );
+    const mesh = new THREE.Mesh(bossWaveRingGeo, mat);
+    mesh.visible = false;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 35;
+    root.add(mesh);
+    bossWaveRingSlots.push({
+      active: false,
+      age: 0,
+      life: 0.65,
+      maxRadiusM: 12,
+      mesh,
+      mat,
+    });
+  }
+
+  const spawnBossWaveRingInternal = (
+    x: number,
+    y: number,
+    z: number,
+    maxRadiusM: number,
+    colorHex: number,
+    lifeSec: number,
+    tiltX = 0,
+    tiltZ = 0,
+  ): void => {
+    const idx = bossWaveRingCursor;
+    bossWaveRingCursor = (bossWaveRingCursor + 1) % MAX_BOSS_WAVE_RINGS;
+    const slot = bossWaveRingSlots[idx];
+    if (!slot.active) {
+      activeBossWaveRingCount += 1;
+    }
+    slot.active = true;
+    slot.age = 0;
+    slot.life = lifeSec;
+    slot.maxRadiusM = Math.max(2.0, maxRadiusM);
+    slot.mat.color.setHex(colorHex);
+    slot.mat.opacity = lowStimulus ? 0.62 : 0.94;
+    slot.mesh.visible = true;
+    slot.mesh.position.set(x, y, z);
+    slot.mesh.rotation.set(tiltX, 0, tiltZ);
+    slot.mesh.scale.set(0.6, 1, 0.6);
+  };
+
   const resetAllPools = (): void => {
+    // 0. PR #4 ボス専用プール退避
+    for (let i = 0; i < MAX_CONE_TELEGRAPHS; i += 1) {
+      bossConeSlots[i].group.visible = false;
+    }
+    bossLaserGroup.visible = false;
+    bossLaserImpactMesh.visible = false;
+    bossLaserSparkTimer = 0;
+    for (let i = 0; i < MAX_BOSS_MISSILES; i += 1) {
+      bossMissileBodyInst.setMatrixAt(i, zeroMatrix);
+      bossMissileFlareInst.setMatrixAt(i, zeroMatrix);
+    }
+    bossMissileBodyInst.instanceMatrix.needsUpdate = true;
+    bossMissileFlareInst.instanceMatrix.needsUpdate = true;
+    prevBossMissileCount = 0;
+    for (let i = 0; i < MAX_BOSS_WAVE_RINGS; i += 1) {
+      bossWaveRingSlots[i].active = false;
+      bossWaveRingSlots[i].mesh.visible = false;
+    }
+    activeBossWaveRingCount = 0;
+
     // 1. 光弾プール退避
     for (let i = 0; i < MAX_PROJECTILES; i += 1) {
       projCoreInst.setMatrixAt(i, zeroMatrix);
@@ -3285,6 +3636,104 @@ export function createVrCombatVfx(
       slot.muzzleMat.opacity = lowStimulus ? 0.55 : 0.92;
     },
 
+    syncBossLaserBeam(state: VrBossLaserRenderState | null): void {
+      if (disposed || !isActive || !state || !state.active) {
+        bossLaserGroup.visible = false;
+        bossLaserImpactMesh.visible = false;
+        return;
+      }
+      const dx = state.endX - state.startX;
+      const dy = state.endY - state.startY;
+      const dz = state.endZ - state.startZ;
+      const len = Math.hypot(dx, dy, dz);
+      if (!Number.isFinite(len) || len < 0.2) {
+        bossLaserGroup.visible = false;
+        bossLaserImpactMesh.visible = false;
+        return;
+      }
+      alignQuatToDirZ(dx / len, dy / len, dz / len);
+      const pulse = lowStimulus
+        ? 1.0 + 0.06 * Math.sin(elapsedTime * 24.0)
+        : 1.0 + 0.14 * Math.sin(elapsedTime * 38.0);
+
+      bossLaserGroup.visible = true;
+      bossLaserGroup.position.set(state.startX, state.startY, state.startZ);
+      bossLaserGroup.quaternion.copy(scratchQuat);
+      bossLaserGroup.scale.set(pulse, pulse, len);
+      bossLaserOuterMat.opacity = lowStimulus ? 0.52 : 0.78;
+      bossLaserCoreMat.opacity = lowStimulus ? 0.78 : 0.96;
+
+      if (state.impactOnFloor) {
+        bossLaserImpactMesh.visible = true;
+        bossLaserImpactMesh.position.set(state.endX, state.endY + 0.052, state.endZ);
+        const rScale = 0.85 + 0.25 * Math.sin(elapsedTime * 28.0);
+        bossLaserImpactMesh.scale.set(rScale, 1, rScale);
+        bossLaserImpactMesh.rotation.y = elapsedTime * 5.2;
+        bossLaserImpactMat.opacity = lowStimulus ? 0.58 : 0.9;
+        if (bossLaserSparkTimer <= 0) {
+          bossLaserSparkTimer = lowStimulus ? 0.09 : 0.045;
+          handle.spawnHitSparks(
+            state.endX,
+            state.endY + 0.12,
+            state.endZ,
+            'orange',
+            lowStimulus ? 2 : 5,
+          );
+        }
+      } else {
+        bossLaserImpactMesh.visible = false;
+      }
+    },
+
+    syncBossMissiles(items: readonly VrBossMissileRenderItem[]): void {
+      if (disposed) return;
+      const count = Math.min(items.length, MAX_BOSS_MISSILES);
+      for (let i = 0; i < count; i += 1) {
+        const it = items[i];
+        const sc = Number.isFinite(it.scale) && it.scale > 0 ? it.scale : 1.0;
+        alignQuatToDirZ(it.dirX, it.dirY, it.dirZ);
+        scratchPos.set(it.x, it.y, it.z);
+        scratchScale.set(sc, sc, sc);
+        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+        bossMissileBodyInst.setMatrixAt(i, scratchMatrix);
+
+        const flareScale = sc * (0.85 + 0.25 * Math.sin(elapsedTime * 34 + i));
+        scratchScale.set(flareScale, flareScale, flareScale);
+        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+        bossMissileFlareInst.setMatrixAt(i, scratchMatrix);
+      }
+      if (count < prevBossMissileCount) {
+        for (let i = count; i < prevBossMissileCount; i += 1) {
+          bossMissileBodyInst.setMatrixAt(i, zeroMatrix);
+          bossMissileFlareInst.setMatrixAt(i, zeroMatrix);
+        }
+      }
+      if (count > 0 || prevBossMissileCount > 0) {
+        bossMissileBodyInst.instanceMatrix.needsUpdate = true;
+        bossMissileFlareInst.instanceMatrix.needsUpdate = true;
+      }
+      prevBossMissileCount = count;
+    },
+
+    spawnBossArmorBreakEffect(x: number, y: number, z: number): void {
+      if (disposed || !isActive) return;
+      // シアン＆金の大破砕リング 3 重展開＋大量のシアン／ゴールド破砕スパーク
+      spawnBossWaveRingInternal(x, y + 0.08, z, 15.5, 0x38f6ff, 0.72, 0, 0);
+      spawnBossWaveRingInternal(x, y + 1.9, z, 11.5, 0xfde047, 0.62, 0.36, 0.2);
+      spawnBossWaveRingInternal(x, y + 2.1, z, 10.5, 0x67e8f9, 0.58, -0.34, -0.22);
+      handle.spawnHitSparks(x, y + 2.2, z, 'electric', lowStimulus ? 10 : 24);
+      handle.spawnHitSparks(x, y + 1.6, z, 'orange', lowStimulus ? 8 : 18);
+    },
+
+    spawnBossSlamShockwave(x: number, y: number, z: number, radiusM: number): void {
+      if (disposed || !isActive) return;
+      const safeR = Math.max(4.0, radiusM);
+      spawnBossWaveRingInternal(x, y + 0.075, z, safeR * 1.04, 0xff451a, 0.65, 0, 0);
+      spawnBossWaveRingInternal(x, y + 0.12, z, safeR * 0.78, 0xffb038, 0.52, 0, 0);
+      handle.spawnHitSparks(x, y + 0.4, z, 'orange', lowStimulus ? 10 : 22);
+      handle.spawnFootstepDust(x, y, z);
+    },
+
     syncTelegraphs(items: readonly VrTelegraphRenderItem[]): void {
       if (disposed) return;
 
@@ -3295,6 +3744,7 @@ export function createVrCombatVfx(
       let lineGaugeIdx = 0;
       let lineFlashIdx = 0;
       let enemyRingIdx = 0;
+      let coneIdx = 0;
       let hasReversalWindow = false;
 
       const flashPulse = lowStimulus
@@ -3456,7 +3906,7 @@ export function createVrCombatVfx(
           }
 
           ringFillIdx += 1;
-        } else {
+        } else if (item.shape === 'line') {
           // 直線ライン／照準コリドー
           if (lineGaugeIdx >= MAX_LINE_TELEGRAPHS) continue;
           const halfW = Math.max(0.2, item.radiusM);
@@ -3555,7 +4005,50 @@ export function createVrCombatVfx(
           }
 
           lineGaugeIdx += 1;
+        } else if (item.shape === 'cone') {
+          if (coneIdx >= MAX_CONE_TELEGRAPHS) continue;
+          const slot = bossConeSlots[coneIdx];
+          const rangeM = Math.max(2.0, item.lengthM);
+          const dirLen = Math.hypot(item.dirX, item.dirZ);
+          const nx = dirLen > 1e-4 ? item.dirX / dirLen : 0;
+          const nz = dirLen > 1e-4 ? item.dirZ / dirLen : 1;
+          const coneYaw = Math.atan2(nx, nz);
+
+          slot.group.visible = true;
+          slot.group.position.set(
+            item.originX,
+            item.originY + TELEGRAPH_Y_RING_FILL,
+            item.originZ,
+          );
+          slot.group.rotation.set(0, coneYaw, 0);
+          slot.group.scale.set(rangeM, 1, rangeM);
+
+          const progScale = Math.max(0.08, progress);
+          slot.progressMesh.scale.set(progScale, 1, progScale);
+
+          if (inReversal) {
+            slot.fillMat.color.copy(inPerfect ? COL_REVERSAL_GOLD : COL_REVERSAL_CYAN);
+            slot.fillMat.opacity = lowStimulus ? 0.24 : 0.36;
+            slot.progressMat.color.copy(
+              inPerfect ? COL_REVERSAL_WHITE_CYAN : COL_REVERSAL_GOLD,
+            );
+            slot.progressMat.opacity = lowStimulus ? 0.38 : 0.56;
+            slot.borderMat.color.copy(inPerfect ? COL_REVERSAL_GOLD : COL_REVERSAL_CYAN);
+            slot.borderMat.opacity = lowStimulus ? 0.78 : 0.98;
+          } else {
+            slot.fillMat.color.copy(COL_WARN_RED_DEEP);
+            slot.fillMat.opacity = lowStimulus ? 0.16 : 0.26;
+            slot.progressMat.color.copy(COL_WARN_RED_LIGHT);
+            slot.progressMat.opacity = lowStimulus ? 0.24 : 0.38;
+            slot.borderMat.color.copy(COL_WARN_RED);
+            slot.borderMat.opacity = lowStimulus ? 0.68 : 0.9;
+          }
+          coneIdx += 1;
         }
+      }
+
+      for (let i = coneIdx; i < MAX_CONE_TELEGRAPHS; i += 1) {
+        bossConeSlots[i].group.visible = false;
       }
 
       // 未使用スロットをスケール 0 へ退避
@@ -4929,6 +5422,29 @@ export function createVrCombatVfx(
           bm.muzzleMat.opacity = (lowStimulus ? 0.55 : 0.92) * fade;
         }
       }
+
+      // 14. PR #4 ボス熱線スパークタイマー ＆ 装甲ブレイク／プレス衝撃リング更新
+      if (bossLaserSparkTimer > 0) {
+        bossLaserSparkTimer = Math.max(0, bossLaserSparkTimer - safeDt);
+      }
+      if (activeBossWaveRingCount > 0) {
+        for (let i = 0; i < MAX_BOSS_WAVE_RINGS; i += 1) {
+          const wr = bossWaveRingSlots[i];
+          if (!wr.active) continue;
+          wr.age += safeDt;
+          if (wr.age >= wr.life) {
+            wr.active = false;
+            wr.mesh.visible = false;
+            activeBossWaveRingCount -= 1;
+            continue;
+          }
+          const t = wr.age / wr.life;
+          const easeOut = 1 - (1 - t) * (1 - t) * (1 - t);
+          const curR = 0.6 + easeOut * wr.maxRadiusM;
+          wr.mesh.scale.set(curR, 1, curR);
+          wr.mat.opacity = (lowStimulus ? 0.62 : 0.94) * Math.max(0, 1 - t * t);
+        }
+      }
     },
 
     dispose(): void {
@@ -4948,6 +5464,8 @@ export function createVrCombatVfx(
 
       homingBodyInst.dispose();
       homingAuraInst.dispose();
+      bossMissileBodyInst.dispose();
+      bossMissileFlareInst.dispose();
       for (let i = 0; i < localGeometries.length; i += 1) {
         localGeometries[i].dispose();
       }

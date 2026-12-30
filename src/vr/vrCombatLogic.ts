@@ -30,10 +30,13 @@ import {
   type ZeroFrontierEconomyState,
 } from './vrTypes.ts';
 import {
+  VR_BOSS_ATLAS_CONSTANTS,
   VR_COMBAT_CONSTANTS,
   VR_EVOLUTION_CATALOG,
   VR_TUTORIAL_CONSTANTS,
   type VrActiveTelegraphState,
+  type VrBossAttackKind,
+  type VrBossPhase,
   type VrCombatActionCheckInput,
   type VrCombatActionKind,
   type VrCombatLogicEvent,
@@ -94,6 +97,7 @@ const VALID_COMBAT_ACTIONS: ReadonlySet<string> = new Set<string>([
 const VALID_STAGE_IDS: ReadonlySet<string> = new Set<string>([
   'practice_abstract',
   'chapter1_lab',
+  'chapter1_boss_atlas',
 ]);
 
 const VALID_ACCESS_MODES: ReadonlySet<string> = new Set<string>([
@@ -197,6 +201,7 @@ function mapEnemyKindToTargetKind(enemyKind: VrEnemyKind): VrTargetKind {
       return 'vr_dummy';
     case 'sec_drone_01':
     case 'sentinel_02':
+    case 'boss_atlas_01':
       return 'vr_drone';
   }
 }
@@ -209,6 +214,10 @@ function mapWaveToDefeatReason(wave: VrTelegraphWaveSpec): VrDefeatReasonKind {
       return 'sentinel_shockwave';
     case 'hologram_target':
       return 'practice_wave';
+    case 'boss_atlas_01':
+      if (wave.shape === 'cone') return 'atlas_laser';
+      if (wave.shape === 'ring' && wave.strength === 'heavy') return 'atlas_slam';
+      return 'atlas_missile';
   }
 }
 
@@ -226,7 +235,7 @@ function roundTenth(value: number): number {
  * - `phase !== 'stage'`（`city`/`lobby`/`briefing`/`result`/`returning`）は 100% 拒否。
  * - 無効または不一致の `runId` は 100% 拒否。
  * - 街ターゲット（`city_npc`/`city_vehicle`/`city_building`）および未知ターゲットは 100% 拒否。
- * - `disabled` は全拒否、`family` は練習室の非機械ターゲットのみ許可、`action` は両ステージ全VRターゲット許可。
+ * - `disabled` は全拒否、`family` は練習室の非機械ターゲットのみ許可、`action` は全ステージ全VRターゲット許可。
  */
 export function canExecuteVrCombatAction(
   input: VrCombatActionCheckInput,
@@ -271,7 +280,11 @@ export function canExecuteVrCombatAction(
   }
 
   if (input.accessMode === 'family') {
-    if (input.stageId === 'chapter1_lab' || targetKey === 'vr_drone') {
+    if (
+      input.stageId === 'chapter1_lab' ||
+      input.stageId === 'chapter1_boss_atlas' ||
+      targetKey === 'vr_drone'
+    ) {
       return { allowed: false, reason: 'mode_restricted' };
     }
     return { allowed: true, reason: 'ok' };
@@ -281,7 +294,7 @@ export function canExecuteVrCombatAction(
 }
 
 /**
- * プレイヤー位置 `(px, pz)` と当たり半径 `playerRadiusM` が予告波（`ring` / `line`）の危険範囲内にあるか判定する。
+ * プレイヤー位置 `(px, pz)` と当たり半径 `playerRadiusM` が予告波（`ring` / `line` / `cone`）の危険範囲内にあるか判定する。
  */
 export function isPointInsideTelegraphHazard(
   px: number,
@@ -305,6 +318,35 @@ export function isPointInsideTelegraphHazard(
   if (wave.shape === 'ring') {
     const dist = Math.hypot(px - wave.originX, pz - wave.originZ);
     return dist <= hitRadius;
+  }
+
+  if (wave.shape === 'cone') {
+    // 扇状スイープ（originX/Z を起点、dirX/Z を扇の中心方向、lengthM を射程、radiusM を半角 rad として評価）
+    const safeRange = sanitizeNonNegativeNumber(wave.lengthM, 0);
+    const halfAngleRad = Math.max(0.05, Math.min(Math.PI, safeWaveR));
+    const vx = px - wave.originX;
+    const vz = pz - wave.originZ;
+    const dist = Math.hypot(vx, vz);
+    if (dist > safeRange + safePlayerR + FLOAT_EPS) {
+      return false;
+    }
+    if (dist <= safePlayerR + 0.85) {
+      return true;
+    }
+    const dirLen = Math.hypot(
+      Number.isFinite(wave.dirX) ? wave.dirX : 0,
+      Number.isFinite(wave.dirZ) ? wave.dirZ : 0,
+    );
+    if (dirLen <= FLOAT_EPS) {
+      return dist <= safeRange + safePlayerR + FLOAT_EPS;
+    }
+    const nx = wave.dirX / dirLen;
+    const nz = wave.dirZ / dirLen;
+    const dot = (vx * nx + vz * nz) / dist;
+    const clampedDot = Math.max(-1, Math.min(1, dot));
+    const angleDiff = Math.acos(clampedDot);
+    const angularPad = Math.asin(Math.min(1, safePlayerR / dist));
+    return angleDiff <= halfAngleRad + angularPad + FLOAT_EPS;
   }
 
   // shape === 'line': 始点 (originX, originZ) から正規化方向 (dirX, dirZ) 長さ lengthM のカプセル廊下
@@ -372,10 +414,11 @@ export function computeVrCombatScoreAndRank(
     };
   }
 
+  const isBoss = input.stageId === 'chapter1_boss_atlas';
   const isLab = input.stageId === 'chapter1_lab';
-  const clearBase = isLab ? 1200 : 800;
-  const targetParSec = isLab ? 120 : 60;
-  const maxTimeBonus = isLab ? 1500 : 1200;
+  const clearBase = isBoss ? 3200 : isLab ? 1200 : 800;
+  const targetParSec = isBoss ? 150 : isLab ? 120 : 60;
+  const maxTimeBonus = isBoss ? 2400 : isLab ? 1500 : 1200;
   const elapsedSec = safeTimeMs / 1000;
   const timeRatio = Math.max(
     0,
@@ -420,7 +463,17 @@ export function computeVrCombatScoreAndRank(
 
   // クリア時は S / A / B / C の 4 段階評価
   let rank: VrCombatRank;
-  if (isLab) {
+  if (isBoss) {
+    if (totalScore >= 6400) {
+      rank = 'S';
+    } else if (totalScore >= 5200) {
+      rank = 'A';
+    } else if (totalScore >= 4000) {
+      rank = 'B';
+    } else {
+      rank = 'C';
+    }
+  } else if (isLab) {
     if (totalScore >= 4800) {
       rank = 'S';
     } else if (totalScore >= 3800) {
@@ -469,6 +522,24 @@ export function buildVrDefeatHint(
         titleJa: 'れんしゅうは（トレーニングウェーブ）に あたった！',
         bodyJa:
           'れんしゅうしつでは「はんてん」の タイミングが ながめ（0.3びょう）だよ！ はもんが ぎらっと ひかったら かいひボタンを押してみよう。ちゅうおうの せいぎょたんまつで シールドかいふくも できるよ！',
+      };
+    case 'atlas_laser':
+      return {
+        titleJa: 'ATLAS-01 の 熱線スイープに あたった！',
+        bodyJa:
+          '床の赤い扇ゾーンが金・シアンに光る瞬間に「かいひ」すると『反転』で熱線をすり抜けつつ装甲ゲージへ特大ダメージ！ブレイクさせて一気に叩き込もう！',
+      };
+    case 'atlas_slam':
+      return {
+        titleJa: 'ATLAS-01 の 四脚プレス衝撃波に あたった！',
+        bodyJa:
+          'ボス周囲の大きな赤リングが光る瞬間にジャスト回避すると、エネルギー大量回収＆装甲ゲージ大削り！ピンチ時は中央の制御端末でシールド回復も使えるよ！',
+      };
+    case 'atlas_missile':
+      return {
+        titleJa: 'ATLAS-01 の ミサイル斉射に あたった！',
+        bodyJa:
+          '足元へ時間差で展開される赤い着弾ロックリングは連続『反転』の大チャンス！光る瞬間にステップ回避して装甲ゲージを削り切ろう！',
       };
     case 'unknown':
       return {
@@ -597,7 +668,11 @@ export class VrCombatLogicEngine {
     ) {
       return false;
     }
-    if (params.accessMode === 'family' && params.stageId === 'chapter1_lab') {
+    if (
+      params.accessMode === 'family' &&
+      (params.stageId === 'chapter1_lab' ||
+        params.stageId === 'chapter1_boss_atlas')
+    ) {
       return false;
     }
 
@@ -721,7 +796,9 @@ export class VrCombatLogicEngine {
     const restrictedNow =
       accessMode === 'disabled' ||
       !VALID_ACCESS_MODES.has(String(accessMode)) ||
-      (accessMode === 'family' && this.stageId === 'chapter1_lab');
+      (accessMode === 'family' &&
+        (this.stageId === 'chapter1_lab' ||
+          this.stageId === 'chapter1_boss_atlas'));
 
     if (phase !== 'stage' || restrictedNow) {
       if (this.outcome === 'playing') {
@@ -1632,11 +1709,13 @@ export class VrCombatLogicEngine {
     this.shield = Math.max(0, this.shield - damage);
     this.damageTaken += damage;
     this.lastHitReason =
-      params.sourceKind === 'sentinel_02'
-        ? 'sentinel_shockwave'
-        : params.sourceKind === 'sec_drone_01'
-          ? 'drone_line_pulse'
-          : 'practice_wave';
+      params.sourceKind === 'boss_atlas_01'
+        ? 'atlas_missile'
+        : params.sourceKind === 'sentinel_02'
+          ? 'sentinel_shockwave'
+          : params.sourceKind === 'sec_drone_01'
+            ? 'drone_line_pulse'
+            : 'practice_wave';
 
     const defeatedPlayer = this.shield <= 0;
     const lowShieldNow =
@@ -3023,7 +3102,7 @@ function formatDiverRankBadgeJa(diverRank: VrDiverRank): string {
     case 'RANK_E':
       return 'RANK E（公式ルーキー）';
     case 'RANK_D':
-      return 'RANK D（公式ダイバー）';
+      return 'RANK D（アデプト）';
     case 'RANK_C':
       return 'RANK C（上級ダイバー）';
     case 'RANK_B':
@@ -3041,22 +3120,44 @@ function formatDiverRankShortLabel(diverRank: VrDiverRank): string {
   return diverRank === 'UNRANKED' ? 'UNRANKED' : diverRank.replace('_', ' ');
 }
 
+const RANK_D_OR_HIGHER: ReadonlySet<VrDiverRank> = new Set<VrDiverRank>([
+  'RANK_D',
+  'RANK_C',
+  'RANK_B',
+  'RANK_A',
+  'RANK_S',
+]);
+
 /**
  * プレイヤーの現在ダイバーランクに応じた受付アンドロイド『アリア』公式導入セリフ＆カッチョのひとことを返す純粋関数。
  */
 export function buildAriaReceptionDialogue(
   diverRank: VrDiverRank,
 ): VrAriaReceptionDialogue {
+  if (RANK_D_OR_HIGHER.has(diverRank)) {
+    return {
+      diverRank,
+      ariaNameJa: 'アリア',
+      ariaTag: 'ARIA // OFFICIAL CONCIERGE',
+      ariaLineJa:
+        'おかえりなさい、アデプトダイバー。重装甲機『ATLAS-01』の鎮圧を確認済みです。ショップのSSRカード入荷および最速タイム更新に挑戦可能です。',
+      ariaProximityJa:
+        'おかえりなさい、RANK D アデプトダイバー。SSRカード入荷・ATLAS-01最速記録更新が可能です。',
+      kacchoLineJa:
+        'ATLAS-01を倒したな！最速タイム更新とSSR・LEGENDカードを狙おうぜ！',
+      rankBadgeJa: formatDiverRankBadgeJa(diverRank),
+    };
+  }
   if (diverRank !== 'UNRANKED') {
     return {
       diverRank,
       ariaNameJa: 'アリア',
       ariaTag: 'ARIA // OFFICIAL CONCIERGE',
       ariaLineJa:
-        'おかえりなさい、公式ダイバー。セクター01のハイスコア更新・Z-カード発行およびショップ利用が可能です。',
+        'おかえりなさい、公式ダイバー。最深部ボス『ATLAS-01』鎮圧戦が解放されています。Z-カード発行およびショップ利用も可能です。',
       ariaProximityJa:
-        'おかえりなさい、公式ダイバー。セクター01の記録更新・カード端末が利用可能です。',
-      kacchoLineJa: '次は S ランク狙っていこうぜ！',
+        'おかえりなさい、公式ダイバー。最深部『ATLAS-01』鎮圧戦とカード端末が利用可能です。',
+      kacchoLineJa: '次は最深部の重装甲機 ATLAS-01 と S ランク狙っていこうぜ！',
       rankBadgeJa: formatDiverRankBadgeJa(diverRank),
     };
   }
@@ -3075,7 +3176,7 @@ export function buildAriaReceptionDialogue(
 }
 
 /**
- * ダイバープロフィール（diverRank / bestScore / clearCount / totalReversals / hasSeenSector01Intro）を
+ * ダイバープロフィール（diverRank / bestScore / clearCount / totalReversals / hasSeenSector01Intro / fastestAtlasSec）を
  * 旧セーブ・null・破損入力から安全に復元・正規化する純粋関数。
  */
 export function sanitizeZeroFrontierDiverProfile(
@@ -3103,6 +3204,17 @@ export function sanitizeZeroFrontierDiverProfile(
     Math.floor(sanitizeNonNegativeNumber(Number(obj.totalReversals), 0)),
   );
   const hasSeenSector01Intro = obj.hasSeenSector01Intro === true;
+  const fastestAtlasSec =
+    typeof obj.fastestAtlasSec === 'number' &&
+    Number.isFinite(obj.fastestAtlasSec) &&
+    obj.fastestAtlasSec > 0
+      ? Math.min(86_400, Math.round(obj.fastestAtlasSec * 100) / 100)
+      : null;
+  const atlasClearCount = Math.min(
+    999_999,
+    Math.floor(sanitizeNonNegativeNumber(Number(obj.atlasClearCount), 0)),
+  );
+  const hasSeenBossAtlasIntro = obj.hasSeenBossAtlasIntro === true;
 
   return {
     diverRank,
@@ -3110,12 +3222,16 @@ export function sanitizeZeroFrontierDiverProfile(
     clearCount: typeof obj.clearCount === 'number' ? clearCount : 0,
     totalReversals: typeof obj.totalReversals === 'number' ? totalReversals : 0,
     hasSeenSector01Intro,
+    fastestAtlasSec,
+    atlasClearCount: typeof obj.atlasClearCount === 'number' ? atlasClearCount : 0,
+    hasSeenBossAtlasIntro,
   };
 }
 
 /**
  * ダイバーランク・ベストスコア・クリア回数から、公式ランキングボードの仮順位（#1〜#99 または未認定 null）を算出する純粋関数。
  * - 未認定（UNRANKED）または未クリア時は null（UNRANKED（圏外））。
+ * - RANK D（アデプト）昇格後は大幅ジャンプアップ補正を適用する。
  * - スコアが高いほど単調非増加（同じか上位の順位番号）になる。
  */
 export function computeProvisionalOfficialRank(
@@ -3136,7 +3252,23 @@ export function computeProvisionalOfficialRank(
   if (safeScore >= VR_OFFICIAL_TOP_RANKERS[1].score) return 2;
   if (safeScore >= VR_OFFICIAL_TOP_RANKERS[2].score) return 3;
 
-  // セクター01 認定ダイバー（RANK E 以上）は Top 100 圏内（#99〜#4）へ滑らかに順位変動
+  // RANK D（アデプト）以上は ATLAS-01 鎮圧実績により Top 30〜#4 へ大幅ジャンプアップ
+  if (RANK_D_OR_HIGHER.has(diverRank)) {
+    let adeptRank: number;
+    if (safeScore <= 8000) {
+      // 0..8,000pt -> #28..#14
+      adeptRank = 28 - (safeScore / 8000) * 14;
+    } else if (safeScore <= 25000) {
+      // 8,000..25,000pt -> #14..#8
+      adeptRank = 14 - ((safeScore - 8000) / 17000) * 6;
+    } else {
+      // 25,000..81,399pt -> #8..#4
+      adeptRank = 8 - ((safeScore - 25000) / 56400) * 4;
+    }
+    return Math.max(4, Math.min(28, Math.round(adeptRank)));
+  }
+
+  // セクター01 認定ダイバー（RANK E）は Top 100 圏内（#99〜#4）へ滑らかに順位変動
   let rawRank: number;
   if (safeScore <= 6000) {
     // 0..6,000pt -> #98..#30（C/B/A/S 評価更新で明確に順位上昇）
@@ -3164,6 +3296,11 @@ export function buildOfficialRankingBoard(
     profile.clearCount,
   );
 
+  const atlasSuffix =
+    profile.fastestAtlasSec !== null && profile.fastestAtlasSec > 0
+      ? `・ATLAS最速 ${profile.fastestAtlasSec.toFixed(1)}s`
+      : '';
+
   const playerRow: VrRankingBoardRow = {
     rank: playerRank,
     rankLabelJa:
@@ -3174,11 +3311,13 @@ export function buildOfficialRankingBoard(
         ? 'CHALLENGER'
         : profile.diverRank === 'RANK_E'
           ? 'ROOKIE'
-          : 'OFFICIAL',
+          : profile.diverRank === 'RANK_D'
+            ? 'ADEPT'
+            : 'OFFICIAL',
     score: playerRank !== null ? profile.bestScore : null,
     styleJa:
       playerRank !== null
-        ? `公式ダイバー認定済（クリア ${profile.clearCount}回・累計反転 ${profile.totalReversals}回）`
+        ? `公式ダイバー認定済（クリア ${profile.clearCount}回・累計反転 ${profile.totalReversals}回${atlasSuffix}）`
         : 'セクター01認定試験クリアで公式ランキング登録解放',
     diverRankLabel: formatDiverRankShortLabel(profile.diverRank),
     isPlayer: true,
@@ -3212,14 +3351,15 @@ export function buildOfficialRankingBoard(
 }
 
 /**
- * 戦闘結果を受けてダイバープロフィール更新・`UNRANKED → RANK E` 昇格判定・仮順位上昇量を算出する純粋関数。
+ * 戦闘結果を受けてダイバープロフィール更新・`UNRANKED → RANK E` / `RANK E → RANK D（アデプト）` 昇格判定・
+ * `fastestAtlasSec` 更新・仮順位上昇量を算出する純粋関数。
  */
 export function evaluateDiverRankProgression(
   prevProfile: ZeroFrontierDiverProfile,
   summary: Pick<
     VrCombatResultSummary,
     'stageId' | 'outcome' | 'totalScore' | 'reversalCount'
-  >,
+  > & { readonly missionTimeMs?: number },
 ): {
   readonly nextProfile: ZeroFrontierDiverProfile;
   readonly progression: VrDiverProgressionSummary;
@@ -3241,8 +3381,10 @@ export function evaluateDiverRankProgression(
 
   const isSector01Clear =
     summary.stageId === 'chapter1_lab' && summary.outcome === 'victory';
+  const isBossAtlasClear =
+    summary.stageId === 'chapter1_boss_atlas' && summary.outcome === 'victory';
 
-  if (!isSector01Clear) {
+  if (!isSector01Clear && !isBossAtlasClear) {
     const nextProfile: ZeroFrontierDiverProfile = {
       ...prevProfile,
       totalReversals: nextTotalReversals,
@@ -3253,17 +3395,56 @@ export function evaluateDiverRankProgression(
         previousRank: prevRank,
         newRank: prevRank,
         promotedToRankE: false,
+        promotedToRankD: false,
         previousProvisionalRank: prevProvisionalRank,
         newProvisionalRank: prevProvisionalRank,
         rankImprovedBy: 0,
         isNewBestScore: false,
+        isNewFastestAtlas: false,
+        fastestAtlasSec: prevProfile.fastestAtlasSec,
       },
     };
   }
 
-  const promotedToRankE = prevRank === 'UNRANKED';
-  const newRank: VrDiverRank = prevRank === 'UNRANKED' ? 'RANK_E' : prevRank;
+  let promotedToRankE = false;
+  let promotedToRankD = false;
+  let newRank: VrDiverRank = prevRank;
+
+  if (isBossAtlasClear) {
+    if (prevRank === 'UNRANKED' || prevRank === 'RANK_E') {
+      newRank = 'RANK_D';
+      promotedToRankD = true;
+    }
+  } else if (isSector01Clear) {
+    if (prevRank === 'UNRANKED') {
+      newRank = 'RANK_E';
+      promotedToRankE = true;
+    }
+  }
+
   const nextClearCount = Math.min(999_999, prevProfile.clearCount + 1);
+  const nextAtlasClearCount = isBossAtlasClear
+    ? Math.min(999_999, prevProfile.atlasClearCount + 1)
+    : prevProfile.atlasClearCount;
+
+  let nextFastestAtlasSec = prevProfile.fastestAtlasSec;
+  let isNewFastestAtlas = false;
+  if (
+    isBossAtlasClear &&
+    typeof summary.missionTimeMs === 'number' &&
+    Number.isFinite(summary.missionTimeMs) &&
+    summary.missionTimeMs > 0
+  ) {
+    const runSec = Math.max(
+      0.1,
+      Math.round((summary.missionTimeMs / 1000) * 100) / 100,
+    );
+    if (nextFastestAtlasSec === null || runSec < nextFastestAtlasSec) {
+      nextFastestAtlasSec = runSec;
+      isNewFastestAtlas = true;
+    }
+  }
+
   const isNewBestScore = safeScore > prevProfile.bestScore;
   const nextBestScore = Math.max(prevProfile.bestScore, safeScore);
   const newProvisionalRank = computeProvisionalOfficialRank(
@@ -3285,6 +3466,9 @@ export function evaluateDiverRankProgression(
     clearCount: nextClearCount,
     totalReversals: nextTotalReversals,
     hasSeenSector01Intro: prevProfile.hasSeenSector01Intro,
+    fastestAtlasSec: nextFastestAtlasSec,
+    atlasClearCount: nextAtlasClearCount,
+    hasSeenBossAtlasIntro: prevProfile.hasSeenBossAtlasIntro,
   };
 
   return {
@@ -3293,10 +3477,13 @@ export function evaluateDiverRankProgression(
       previousRank: prevRank,
       newRank,
       promotedToRankE,
+      promotedToRankD,
       previousProvisionalRank: prevProvisionalRank,
       newProvisionalRank,
       rankImprovedBy,
       isNewBestScore,
+      isNewFastestAtlas,
+      fastestAtlasSec: nextFastestAtlasSec,
     },
   };
 }
@@ -3350,6 +3537,46 @@ const SECTOR01_REPEAT_DIVE_COMMS_LINES: readonly VrDiveCommsLine[] = [
   },
 ] as const;
 
+const BOSS_ATLAS_FIRST_DIVE_COMMS_LINES: readonly VrDiveCommsLine[] = [
+  {
+    id: 'boss_atlas_first_1',
+    speaker: 'aria',
+    speakerTag: 'ARIA // SYSTEM',
+    textJa:
+      '高出力反応を確認。旧エネルギー研究所最深部の重装甲機『ATLAS-01』が起動します。',
+    durationSec: 2.5,
+    emotion: 'alert',
+  },
+  {
+    id: 'boss_atlas_first_2',
+    speaker: 'kaccho',
+    speakerTag: 'カッチョ',
+    textJa:
+      'デカい…！正面からじゃ硬いぞ！反転と必殺技で『装甲ゲージ』をぶち壊せ！',
+    durationSec: 2.5,
+    emotion: 'excited',
+  },
+] as const;
+
+const BOSS_ATLAS_REPEAT_DIVE_COMMS_LINES: readonly VrDiveCommsLine[] = [
+  {
+    id: 'boss_atlas_repeat_1',
+    speaker: 'aria',
+    speakerTag: 'ARIA // SYSTEM',
+    textJa: '重装甲機『ATLAS-01』起動。最深部リアクター緊急モードへ移行。',
+    durationSec: 1.0,
+    emotion: 'alert',
+  },
+  {
+    id: 'boss_atlas_repeat_2',
+    speaker: 'kaccho',
+    speakerTag: 'カッチョ',
+    textJa: '装甲をぶち壊して『BREAK!』に全火力を叩き込め！',
+    durationSec: 1.0,
+    emotion: 'excited',
+  },
+] as const;
+
 /**
  * セクター01模擬戦本編開始時のダイブ直後通信スクリプトを初回(8.0秒)／2回目以降(2.5秒)で選択する純粋関数。
  */
@@ -3374,6 +3601,29 @@ export function selectSector01DiveCommsScript(hasSeenSector01Intro: boolean): {
 }
 
 /**
+ * ボス戦『ATLAS-01』開始時の通信スクリプトを初回(5.0秒)／2回目以降(2.0秒)で選択する純粋関数。
+ */
+export function selectBossAtlasDiveCommsScript(hasSeenBossAtlasIntro: boolean): {
+  readonly isFirstDiveScript: boolean;
+  readonly totalDurationSec: number;
+  readonly lines: readonly VrDiveCommsLine[];
+} {
+  const isFirstDiveScript = !hasSeenBossAtlasIntro;
+  const lines = isFirstDiveScript
+    ? BOSS_ATLAS_FIRST_DIVE_COMMS_LINES
+    : BOSS_ATLAS_REPEAT_DIVE_COMMS_LINES;
+  let totalDurationSec = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    totalDurationSec += lines[i].durationSec;
+  }
+  return {
+    isFirstDiveScript,
+    totalDurationSec: Math.round(totalDurationSec * 100) / 100,
+    lines,
+  };
+}
+
+/**
  * ダイブ直後の非拘束・自動送りオペレーター＆カッチョ通信コントローラ（純粋ステートマシン）。
  * - 既存の戦闘コムバー（VrKacchoCombarQueue）と重ならないようアクティブ中を明示通知し、スキップで即座に解除できる。
  */
@@ -3386,6 +3636,18 @@ export class VrDiveCommsController {
 
   start(hasSeenSector01Intro: boolean): VrDiveCommsHudSnapshot | null {
     const script = selectSector01DiveCommsScript(hasSeenSector01Intro);
+    return this.startWithScript(script);
+  }
+
+  startBossAtlas(hasSeenBossAtlasIntro: boolean): VrDiveCommsHudSnapshot | null {
+    const script = selectBossAtlasDiveCommsScript(hasSeenBossAtlasIntro);
+    return this.startWithScript(script);
+  }
+
+  private startWithScript(script: {
+    readonly isFirstDiveScript: boolean;
+    readonly lines: readonly VrDiveCommsLine[];
+  }): VrDiveCommsHudSnapshot | null {
     if (script.lines.length === 0) {
       this.reset();
       return null;
@@ -3902,6 +4164,73 @@ export const VR_REAL_SFX_CATALOG: Readonly<Record<VrRealSfxKey, VrRealSfxSpec>> 
     maxConcurrent: 2,
     sendWet: true,
   },
+  // PR #4: ボス ATLAS-01 専用実録効果音（すべてオンデマンド読み込み、通常模擬戦プリロード容量は不変）
+  vr_space_base_siren: {
+    key: 'vr_space_base_siren',
+    filename: 'vr_space_base_siren.mp3',
+    preload: false,
+    gain: 0.74,
+    minIntervalSec: 0.4,
+    pitchMin: 0.98,
+    pitchMax: 1.02,
+    maxConcurrent: 1,
+    sendWet: true,
+  },
+  vr_alarm_siren: {
+    key: 'vr_alarm_siren',
+    filename: 'vr_alarm_siren.mp3',
+    preload: false,
+    gain: 0.78,
+    minIntervalSec: 0.4,
+    pitchMin: 0.98,
+    pitchMax: 1.02,
+    maxConcurrent: 1,
+    sendWet: true,
+  },
+  vr_mech_boot_2: {
+    key: 'vr_mech_boot_2',
+    filename: 'vr_mech_boot_2.mp3',
+    preload: false,
+    gain: 0.86,
+    minIntervalSec: 0.3,
+    pitchMin: 0.96,
+    pitchMax: 1.04,
+    maxConcurrent: 1,
+    sendWet: true,
+  },
+  vr_giant_mech_arm_3: {
+    key: 'vr_giant_mech_arm_3',
+    filename: 'vr_giant_mech_arm_3.mp3',
+    preload: false,
+    gain: 0.88,
+    minIntervalSec: 0.12,
+    pitchMin: 0.94,
+    pitchMax: 1.04,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_glass_shatter_1: {
+    key: 'vr_glass_shatter_1',
+    filename: 'vr_glass_shatter_1.mp3',
+    preload: false,
+    gain: 0.92,
+    minIntervalSec: 0.18,
+    pitchMin: 0.96,
+    pitchMax: 1.04,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_rock_split: {
+    key: 'vr_rock_split',
+    filename: 'vr_rock_split.mp3',
+    preload: false,
+    gain: 0.94,
+    minIntervalSec: 0.18,
+    pitchMin: 0.95,
+    pitchMax: 1.03,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
 };
 
 export const VR_PRELOAD_SFX_KEYS: readonly VrRealSfxKey[] = (
@@ -3917,6 +4246,18 @@ export const VR_LOBBY_ONDEMAND_SFX_KEYS: readonly VrRealSfxKey[] = [
   'vr_card_gleam_1',
   'vr_card_gleam_3',
   'vr_cheer_applause',
+  'vr_stadium_cheer',
+] as const;
+
+export const VR_BOSS_ATLAS_ONDEMAND_SFX_KEYS: readonly VrRealSfxKey[] = [
+  'vr_space_base_siren',
+  'vr_alarm_siren',
+  'vr_mech_boot_2',
+  'vr_giant_mech_arm_3',
+  'vr_glass_shatter_1',
+  'vr_rock_split',
+  'vr_missile',
+  'vr_cannon_fire_2',
   'vr_stadium_cheer',
 ] as const;
 
@@ -4335,15 +4676,127 @@ export function computeVrCombatClearRewards(params: {
   readonly outcome: 'victory' | 'defeat' | 'aborted';
   readonly rank: VrCombatRank;
   readonly isFirstChapter1Clear: boolean;
+  readonly isFirstBossAtlasClear?: boolean;
   readonly seed?: number;
   readonly runId?: number;
 }): VrCombatRewardGrant {
-  if (params.stageId !== 'chapter1_lab' || params.outcome !== 'victory') {
+  if (
+    (params.stageId !== 'chapter1_lab' &&
+      params.stageId !== 'chapter1_boss_atlas') ||
+    params.outcome !== 'victory'
+  ) {
     return {
       zcEarned: 0,
       firstClearBonusZc: 0,
       totalZcEarned: 0,
       droppedCards: [],
+    };
+  }
+
+  const baseSeed =
+    typeof params.seed === 'number' && Number.isFinite(params.seed)
+      ? Math.abs(Math.floor(params.seed)) >>> 0
+      : (Date.now() ^ ((params.runId ?? 1) * 2654435761)) >>> 0;
+  const rng = { value: baseSeed || 0x13579bdf };
+  const runTag = Math.max(1, Math.floor(params.runId ?? 1));
+
+  // PR #4: ボス『ATLAS-01』撃破報酬（500〜900 ZC ＋ 初回 +300 ZC ＋ 2個確定ドロップ・高レア保証・atlas_buster優遇）
+  if (params.stageId === 'chapter1_boss_atlas') {
+    let zcEarned = 500;
+    switch (params.rank) {
+      case 'S':
+        zcEarned = 900;
+        break;
+      case 'A':
+        zcEarned = 760;
+        break;
+      case 'B':
+        zcEarned = 620;
+        break;
+      case 'C':
+        zcEarned = 500;
+        break;
+      case 'D':
+        zcEarned = 500;
+        break;
+    }
+    const firstClearBonusZc = params.isFirstBossAtlasClear ? 300 : 0;
+    const totalZcEarned = zcEarned + firstClearBonusZc;
+
+    const droppedCards: VrPendingCardDrop[] = [];
+    for (let slot = 0; slot < 2; slot += 1) {
+      const rRoll = nextSeededUnit(rng);
+      const cRoll = nextSeededUnit(rng);
+      let rarity: VrZCardRarity;
+      if (slot === 0) {
+        // 1枠目は R〜SSR（Sランク時は LEGEND 排出率アップ）の高レア保証
+        if (params.rank === 'S') {
+          rarity = pickRarityFromWeights(rRoll, [
+            { rarity: 'R', weight: 10 },
+            { rarity: 'SR', weight: 28 },
+            { rarity: 'SSR', weight: 40 },
+            { rarity: 'LEGEND', weight: 22 },
+          ]);
+        } else if (params.rank === 'A') {
+          rarity = pickRarityFromWeights(rRoll, [
+            { rarity: 'R', weight: 22 },
+            { rarity: 'SR', weight: 38 },
+            { rarity: 'SSR', weight: 34 },
+            { rarity: 'LEGEND', weight: 6 },
+          ]);
+        } else {
+          rarity = pickRarityFromWeights(rRoll, [
+            { rarity: 'R', weight: 38 },
+            { rarity: 'SR', weight: 38 },
+            { rarity: 'SSR', weight: 24 },
+          ]);
+        }
+      } else {
+        // 2枠目もボス専用高テーブル
+        if (params.rank === 'S') {
+          rarity = pickRarityFromWeights(rRoll, [
+            { rarity: 'R', weight: 22 },
+            { rarity: 'SR', weight: 42 },
+            { rarity: 'SSR', weight: 26 },
+            { rarity: 'LEGEND', weight: 10 },
+          ]);
+        } else if (params.rank === 'A') {
+          rarity = pickRarityFromWeights(rRoll, [
+            { rarity: 'N', weight: 15 },
+            { rarity: 'R', weight: 35 },
+            { rarity: 'SR', weight: 35 },
+            { rarity: 'SSR', weight: 15 },
+          ]);
+        } else {
+          rarity = pickRarityFromWeights(rRoll, [
+            { rarity: 'N', weight: 25 },
+            { rarity: 'R', weight: 42 },
+            { rarity: 'SR', weight: 25 },
+            { rarity: 'SSR', weight: 8 },
+          ]);
+        }
+      }
+
+      // SSR 当選時はボス固有の『アトラス・バスター』を 75% で優遇排出
+      const cardId: VrZCardId =
+        rarity === 'SSR'
+          ? cRoll < 0.75
+            ? 'atlas_buster'
+            : 'chrono_distortion'
+          : pickCardIdForRarity(rarity, cRoll);
+
+      droppedCards.push({
+        dropId: `drop_boss_${runTag}_${baseSeed.toString(36)}_${slot}_${cardId}`,
+        cardId,
+        rarity,
+      });
+    }
+
+    return {
+      zcEarned,
+      firstClearBonusZc,
+      totalZcEarned,
+      droppedCards,
     };
   }
 
@@ -4368,13 +4821,6 @@ export function computeVrCombatClearRewards(params: {
 
   const firstClearBonusZc = params.isFirstChapter1Clear ? 120 : 0;
   const totalZcEarned = zcEarned + firstClearBonusZc;
-
-  const baseSeed =
-    typeof params.seed === 'number' && Number.isFinite(params.seed)
-      ? Math.abs(Math.floor(params.seed)) >>> 0
-      : (Date.now() ^ ((params.runId ?? 1) * 2654435761)) >>> 0;
-  const rng = { value: baseSeed || 0x13579bdf };
-  const runTag = Math.max(1, Math.floor(params.runId ?? 1));
 
   const droppedCards: VrPendingCardDrop[] = [];
   let dropCount = 1;
@@ -4899,6 +5345,311 @@ export function toggleEquipZCard(
   };
 }
 
+// =============================================================================
+// PR #4 (PHASE-7-ZF3-BOSS-ATLAS01): 4.5m四脚重装甲ボス『ATLAS-01』純粋ロジック
+// - 解放判定・装甲ゲージ＆BREAK(5.0s / 2.0x)・HP50%以下フェーズ2移行・3大攻撃選択・熱線スイープ角度同期
+// =============================================================================
 
+/**
+ * ボス戦『ATLAS-01』の解放条件を判定する純粋関数。
+ * `RANK E` 以上（セクター01模擬戦を 1 回クリア済み）で解放。
+ */
+export function isBossAtlasUnlocked(
+  profile: Pick<ZeroFrontierDiverProfile, 'diverRank' | 'clearCount'>,
+  chapter1Cleared = false,
+): boolean {
+  if (profile.diverRank !== 'UNRANKED') {
+    return true;
+  }
+  if (profile.clearCount > 0 || chapter1Cleared) {
+    return true;
+  }
+  return false;
+}
 
+export interface VrBossAtlasLogicState {
+  readonly hp: number;
+  readonly maxHp: number;
+  readonly armor: number;
+  readonly maxArmor: number;
+  readonly isBroken: boolean;
+  readonly breakRemainingSec: number;
+  readonly phase: VrBossPhase;
+  readonly phase2Triggered: boolean;
+  readonly lastAttack: VrBossAttackKind | null;
+  readonly attackCount: number;
+  readonly defeated: boolean;
+}
 
+export function createInitialBossAtlasState(
+  maxHp: number = VR_BOSS_ATLAS_CONSTANTS.MAX_HP,
+  maxArmor: number = VR_BOSS_ATLAS_CONSTANTS.MAX_ARMOR,
+): VrBossAtlasLogicState {
+  const safeHp = Math.max(1, Math.round(sanitizeNonNegativeNumber(maxHp, VR_BOSS_ATLAS_CONSTANTS.MAX_HP)));
+  const safeArmor = Math.max(1, Math.round(sanitizeNonNegativeNumber(maxArmor, VR_BOSS_ATLAS_CONSTANTS.MAX_ARMOR)));
+  return {
+    hp: safeHp,
+    maxHp: safeHp,
+    armor: safeArmor,
+    maxArmor: safeArmor,
+    isBroken: false,
+    breakRemainingSec: 0,
+    phase: 1,
+    phase2Triggered: false,
+    lastAttack: null,
+    attackCount: 0,
+    defeated: false,
+  };
+}
+
+export interface VrBossAtlasDamageInput {
+  readonly rawHpDamage: number;
+  readonly armorDamage: number;
+}
+
+export interface VrBossAtlasDamageResult {
+  readonly nextState: VrBossAtlasLogicState;
+  readonly appliedHpDamage: number;
+  readonly appliedArmorDamage: number;
+  readonly damageMultiplier: number;
+  readonly breakTriggered: boolean;
+  readonly phase2JustEntered: boolean;
+  readonly defeatedNow: boolean;
+}
+
+/**
+ * ATLAS-01 への HP＆装甲ダメージ適用を純粋計算する。
+ * - 通常時: 被ダメージ 0.70 倍
+ * - `BREAK!` 中: 被ダメージ 2.0 倍
+ * - 装甲が 0 到達で `BREAK!`（5.0 秒間）発動
+ * - HP 50% 以下到達でフェーズ 2（攻撃テンポ短縮＆ミサイル 4 発）へ移行
+ */
+export function applyBossAtlasDamage(
+  state: VrBossAtlasLogicState,
+  input: VrBossAtlasDamageInput,
+): VrBossAtlasDamageResult {
+  if (state.defeated || state.hp <= 0) {
+    return {
+      nextState: state,
+      appliedHpDamage: 0,
+      appliedArmorDamage: 0,
+      damageMultiplier: state.isBroken
+        ? VR_BOSS_ATLAS_CONSTANTS.BREAK_DAMAGE_MULT
+        : VR_BOSS_ATLAS_CONSTANTS.NORMAL_DAMAGE_MULT,
+      breakTriggered: false,
+      phase2JustEntered: false,
+      defeatedNow: false,
+    };
+  }
+
+  const damageMultiplier = state.isBroken
+    ? VR_BOSS_ATLAS_CONSTANTS.BREAK_DAMAGE_MULT
+    : VR_BOSS_ATLAS_CONSTANTS.NORMAL_DAMAGE_MULT;
+
+  const rawHp = sanitizeNonNegativeNumber(input.rawHpDamage, 0);
+  const appliedHpDamage =
+    rawHp > 0 ? Math.max(1, Math.round(rawHp * damageMultiplier)) : 0;
+  const nextHp = Math.max(0, state.hp - appliedHpDamage);
+  const defeatedNow = nextHp <= 0;
+
+  let nextArmor = state.armor;
+  let appliedArmorDamage = 0;
+  let nextIsBroken = state.isBroken;
+  let nextBreakRemainingSec = state.breakRemainingSec;
+  let breakTriggered = false;
+
+  if (!defeatedNow && !state.isBroken) {
+    const rawArmor = Math.round(sanitizeNonNegativeNumber(input.armorDamage, 0));
+    if (rawArmor > 0) {
+      nextArmor = Math.max(0, state.armor - rawArmor);
+      appliedArmorDamage = state.armor - nextArmor;
+      if (nextArmor <= 0) {
+        nextIsBroken = true;
+        nextBreakRemainingSec = VR_BOSS_ATLAS_CONSTANTS.BREAK_DURATION_SEC;
+        breakTriggered = true;
+      }
+    }
+  }
+
+  let nextPhase: VrBossPhase = state.phase;
+  let nextPhase2Triggered = state.phase2Triggered;
+  let phase2JustEntered = false;
+  if (
+    !defeatedNow &&
+    !state.phase2Triggered &&
+    nextHp <= state.maxHp * VR_BOSS_ATLAS_CONSTANTS.PHASE2_HP_RATIO + FLOAT_EPS
+  ) {
+    nextPhase = 2;
+    nextPhase2Triggered = true;
+    phase2JustEntered = true;
+  }
+
+  return {
+    nextState: {
+      ...state,
+      hp: nextHp,
+      armor: nextArmor,
+      isBroken: defeatedNow ? false : nextIsBroken,
+      breakRemainingSec: defeatedNow ? 0 : nextBreakRemainingSec,
+      phase: nextPhase,
+      phase2Triggered: nextPhase2Triggered,
+      defeated: defeatedNow,
+    },
+    appliedHpDamage,
+    appliedArmorDamage,
+    damageMultiplier,
+    breakTriggered,
+    phase2JustEntered,
+    defeatedNow,
+  };
+}
+
+export interface VrBossAtlasStepResult {
+  readonly nextState: VrBossAtlasLogicState;
+  readonly recoveredFromBreak: boolean;
+}
+
+/**
+ * ATLAS-01 の `BREAK!` 5.0 秒間カウントダウンと装甲全回復復帰を純粋計算する。
+ */
+export function stepBossAtlasState(
+  state: VrBossAtlasLogicState,
+  dtSec: number,
+): VrBossAtlasStepResult {
+  if (
+    state.defeated ||
+    !state.isBroken ||
+    typeof dtSec !== 'number' ||
+    !Number.isFinite(dtSec) ||
+    dtSec <= 0
+  ) {
+    return { nextState: state, recoveredFromBreak: false };
+  }
+
+  const safeDt = Math.min(dtSec, VR_COMBAT_CONSTANTS.MAX_DT_SEC);
+  const nextRem = state.breakRemainingSec - safeDt;
+  if (nextRem > FLOAT_EPS) {
+    return {
+      nextState: {
+        ...state,
+        breakRemainingSec: Math.max(0, nextRem),
+      },
+      recoveredFromBreak: false,
+    };
+  }
+
+  return {
+    nextState: {
+      ...state,
+      armor: state.maxArmor,
+      isBroken: false,
+      breakRemainingSec: 0,
+    },
+    recoveredFromBreak: true,
+  };
+}
+
+export interface VrBossAtlasAttackSelection {
+  readonly attack: VrBossAttackKind;
+  readonly telegraphChargeSec: number;
+  readonly cooldownAfterSec: number;
+  readonly missileCount: number;
+}
+
+const BOSS_ATTACK_CYCLE: readonly VrBossAttackKind[] = [
+  'laser_sweep',
+  'quad_slam',
+  'missile_barrage',
+] as const;
+
+/**
+ * ATLAS-01 の 3 大攻撃（熱線スイープ・四脚プレス・ミサイル斉射）を距離・フェーズ・直前攻撃から決定論的に選択する純粋関数。
+ * - 同一攻撃の連続選出を禁止し、距離に応じて最適なパターンを織り交ぜる。
+ * - フェーズ 2 では予兆・クールダウンを短縮し、ミサイル斉射を 3 発 → 4 発へ強化する。
+ */
+export function selectNextBossAtlasAttack(params: {
+  readonly phase: VrBossPhase;
+  readonly distanceToPlayerM: number;
+  readonly lastAttack: VrBossAttackKind | null;
+  readonly attackIndex: number;
+}): VrBossAtlasAttackSelection {
+  const safeDist = sanitizeNonNegativeNumber(params.distanceToPlayerM, 10);
+  const idx = Math.abs(Math.floor(params.attackIndex)) % BOSS_ATTACK_CYCLE.length;
+  let chosen: VrBossAttackKind;
+
+  if (params.lastAttack === null) {
+    // 初手は距離が近ければ四脚プレス、それ以外は象徴的な熱線スイープ
+    chosen = safeDist <= 7.5 ? 'quad_slam' : 'laser_sweep';
+  } else if (safeDist <= 8.2 && params.lastAttack !== 'quad_slam') {
+    chosen = 'quad_slam';
+  } else if (safeDist >= 14.5 && params.lastAttack !== 'missile_barrage') {
+    chosen = idx % 2 === 0 ? 'missile_barrage' : 'laser_sweep';
+    if (chosen === params.lastAttack) {
+      chosen = 'missile_barrage';
+    }
+  } else {
+    // 3大攻撃をバランスよくローテーション（連続回避）
+    const candidate = BOSS_ATTACK_CYCLE[idx];
+    if (candidate !== params.lastAttack) {
+      chosen = candidate;
+    } else {
+      chosen = BOSS_ATTACK_CYCLE[(idx + 1) % BOSS_ATTACK_CYCLE.length];
+    }
+  }
+
+  const isPhase2 = params.phase === 2;
+  const telegraphChargeSec =
+    chosen === 'laser_sweep'
+      ? isPhase2
+        ? VR_BOSS_ATLAS_CONSTANTS.LASER_TELEGRAPH_CHARGE_P2_SEC
+        : VR_BOSS_ATLAS_CONSTANTS.LASER_TELEGRAPH_CHARGE_P1_SEC
+      : chosen === 'quad_slam'
+        ? isPhase2
+          ? VR_BOSS_ATLAS_CONSTANTS.SLAM_TELEGRAPH_CHARGE_P2_SEC
+          : VR_BOSS_ATLAS_CONSTANTS.SLAM_TELEGRAPH_CHARGE_P1_SEC
+        : VR_BOSS_ATLAS_CONSTANTS.MISSILE_IMPACT_DELAY_SEC;
+
+  return {
+    attack: chosen,
+    telegraphChargeSec,
+    cooldownAfterSec: isPhase2 ? 1.35 : 2.1,
+    missileCount: isPhase2
+      ? VR_BOSS_ATLAS_CONSTANTS.MISSILE_COUNT_P2
+      : VR_BOSS_ATLAS_CONSTANTS.MISSILE_COUNT_P1,
+  };
+}
+
+export interface VrBossLaserSweepEval {
+  readonly beamActive: boolean;
+  readonly sweepProgress01: number;
+  readonly beamYawRad: number;
+}
+
+/**
+ * `Attack_Laser` モーションの正規化位相（0.0〜1.0）から、
+ * 薙ぎ払い区間（`0.30〜0.78`）のアクティブ判定および左→右掃射角度を算出する純粋関数。
+ */
+export function computeBossAtlasLaserSweepState(
+  normalizedClipTime01: number,
+  centerYawRad: number,
+  halfAngleRad: number = VR_BOSS_ATLAS_CONSTANTS.LASER_HALF_ANGLE_RAD,
+): VrBossLaserSweepEval {
+  const t = Number.isFinite(normalizedClipTime01) ? normalizedClipTime01 : 0;
+  const start = VR_BOSS_ATLAS_CONSTANTS.LASER_SWEEP_START_NORM;
+  const end = VR_BOSS_ATLAS_CONSTANTS.LASER_SWEEP_END_NORM;
+  if (t < start - FLOAT_EPS || t > end + FLOAT_EPS) {
+    return {
+      beamActive: false,
+      sweepProgress01: t < start ? 0 : 1,
+      beamYawRad: centerYawRad + (t < start ? halfAngleRad : -halfAngleRad),
+    };
+  }
+  const progress01 = Math.max(0, Math.min(1, (t - start) / Math.max(0.01, end - start)));
+  // 左 (+halfAngle) から右 (-halfAngle) へ滑らかに掃射
+  const beamYawRad = centerYawRad + halfAngleRad * (1 - 2 * progress01);
+  return {
+    beamActive: true,
+    sweepProgress01: progress01,
+    beamYawRad,
+  };
+}

@@ -397,31 +397,54 @@ export function createVrConciergeAndroid(
     welcomeCtx.fillStyle = bg;
     welcomeCtx.fill();
 
-    welcomeCtx.strokeStyle = rank === 'RANK_E' ? '#fde047' : '#8ef8ff';
+    const isRankDPlus =
+      rank === 'RANK_D' ||
+      rank === 'RANK_C' ||
+      rank === 'RANK_B' ||
+      rank === 'RANK_A' ||
+      rank === 'RANK_S';
+    const isRankE = rank === 'RANK_E';
+    welcomeCtx.strokeStyle = isRankDPlus
+      ? '#fb923c'
+      : isRankE
+        ? '#fde047'
+        : '#8ef8ff';
     welcomeCtx.lineWidth = 4.5;
     welcomeCtx.stroke();
 
     welcomeCtx.save();
     welcomeCtx.textAlign = 'center';
     welcomeCtx.textBaseline = 'middle';
-    welcomeCtx.shadowColor = rank === 'RANK_E' ? '#f59e0b' : '#00e5ff';
+    welcomeCtx.shadowColor = isRankDPlus
+      ? '#f97316'
+      : isRankE
+        ? '#f59e0b'
+        : '#00e5ff';
     welcomeCtx.shadowBlur = 14;
-    welcomeCtx.fillStyle = rank === 'RANK_E' ? '#fef08a' : '#8ef8ff';
+    welcomeCtx.fillStyle = isRankDPlus
+      ? '#fed7aa'
+      : isRankE
+        ? '#fef08a'
+        : '#8ef8ff';
     welcomeCtx.font = '800 20px "Segoe UI", Arial, monospace';
     welcomeCtx.fillText(
-      rank === 'RANK_E'
-        ? 'ARIA // OFFICIAL CONCIERGE [RANK E]'
-        : 'ARIA // OFFICIAL CONCIERGE',
+      isRankDPlus
+        ? `ARIA // OFFICIAL CONCIERGE [${rank.replace('_', ' ')}]`
+        : isRankE
+          ? 'ARIA // OFFICIAL CONCIERGE [RANK E]'
+          : 'ARIA // OFFICIAL CONCIERGE',
       w * 0.5,
       48,
     );
 
     welcomeCtx.fillStyle = '#ffffff';
-    welcomeCtx.font = '900 28px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
+    welcomeCtx.font = '900 27px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
     welcomeCtx.fillText(
-      rank === 'RANK_E'
-        ? 'おかえりなさい、公式ダイバー'
-        : 'セクター01認定試験 受付中',
+      isRankDPlus
+        ? 'おかえりなさい、アデプトダイバー'
+        : isRankE
+          ? '最深部 ATLAS-01 鎮圧戦 解放中'
+          : 'セクター01認定試験 受付中',
       w * 0.5,
       104,
     );

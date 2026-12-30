@@ -32,12 +32,16 @@ import {
   getVrStageTitleJa,
   verifyGuardianMathAnswer,
 } from './vrSafetyGuard.ts';
-import { preloadVrChapter1EnemyModels } from './vrAssetModels';
+import {
+  preloadVrBossAtlas01Model,
+  preloadVrChapter1EnemyModels,
+} from './vrAssetModels';
 import {
   applyCombatRewardsToEconomy,
   buyZCardWithYen,
   computeVrCombatClearRewards,
   evaluateDiverRankProgression,
+  isBossAtlasUnlocked,
   issueBulkNrPendingCards,
   issueSinglePendingCard,
   sanitizeZeroFrontierDiverProfile,
@@ -73,6 +77,7 @@ export interface VrSessionHostCallbacks {
     bestScoreSoFar: number;
     runTutorial?: boolean;
     hasSeenSector01Intro?: boolean;
+    hasSeenBossAtlasIntro?: boolean;
     equippedCardIds?: readonly VrZCardId[];
   }) => boolean;
   readonly onVrCombatPauseChanged?: (paused: boolean) => void;
@@ -519,6 +524,9 @@ export class VrSessionManager {
       clearCount: this.diverProfile.clearCount,
       totalReversals: this.diverProfile.totalReversals,
       hasSeenSector01Intro: this.diverProfile.hasSeenSector01Intro,
+      fastestAtlasSec: this.diverProfile.fastestAtlasSec,
+      atlasClearCount: this.diverProfile.atlasClearCount,
+      hasSeenBossAtlasIntro: this.diverProfile.hasSeenBossAtlasIntro,
       zc: this.economy.zc,
       ownedCards: { ...this.economy.ownedCards },
       pendingDrops: this.economy.pendingDrops.map((d) => ({ ...d })),
@@ -545,6 +553,17 @@ export class VrSessionManager {
     this.diverProfile = {
       ...this.diverProfile,
       hasSeenSector01Intro: true,
+    };
+    this.callbacks.onSaveDirty?.();
+    this.notifyStatusChanged();
+  }
+
+  markBossAtlasIntroSeen(): void {
+    if (this.disposed) return;
+    if (this.diverProfile.hasSeenBossAtlasIntro) return;
+    this.diverProfile = {
+      ...this.diverProfile,
+      hasSeenBossAtlasIntro: true,
     };
     this.callbacks.onSaveDirty?.();
     this.notifyStatusChanged();
@@ -687,8 +706,16 @@ export class VrSessionManager {
     } else {
       this.audio.playClickSe();
     }
-    // VR ロビー入場時点で第1章模擬戦の小型敵2種 GLB を先行プリロード（Wave 開始時の表示遅延を最小化）
+    // VR ロビー入場時点で第1章模擬戦の小型敵2種 GLB を先行プリロード（ボス解放済みなら ATLAS-01 も先行読込）
     void preloadVrChapter1EnemyModels();
+    if (
+      isBossAtlasUnlocked(
+        this.diverProfile,
+        this.guard.getSaveRecord().chapter1Cleared,
+      )
+    ) {
+      void preloadVrBossAtlas01Model();
+    }
     this.notifyStatusChanged();
     return true;
   }
@@ -892,16 +919,18 @@ export class VrSessionManager {
     }
 
     const prevClearCount = this.diverProfile.clearCount;
+    const prevAtlasClearCount = this.diverProfile.atlasClearCount;
     const progEval = evaluateDiverRankProgression(this.diverProfile, summary);
     this.diverProfile = progEval.nextProfile;
     this.lastProgression = progEval.progression;
 
-    // PR #3: 模擬戦クリア時の ZC ＆ 暗号化データドロップ（街の円は 1円も変更しない）
+    // PR #3 / #4: 模擬戦・ボス戦クリア時の ZC ＆ 暗号化データドロップ（街の円は 1円も変更しない）
     const rewardGrant = computeVrCombatClearRewards({
       stageId: summary.stageId,
       outcome: summary.outcome,
       rank: summary.rank,
       isFirstChapter1Clear: prevClearCount === 0,
+      isFirstBossAtlasClear: prevAtlasClearCount === 0,
       runId: summary.runId,
     });
     if (
@@ -925,7 +954,9 @@ export class VrSessionManager {
     if (
       mappedOutcome === 'clear' ||
       summary.reversalCount > 0 ||
-      rewardGrant.totalZcEarned > 0
+      rewardGrant.totalZcEarned > 0 ||
+      progEval.progression.promotedToRankD === true ||
+      progEval.progression.isNewFastestAtlas === true
     ) {
       this.callbacks.onSaveDirty?.();
     }
@@ -1048,6 +1079,20 @@ export class VrSessionManager {
       return false;
     }
 
+    if (
+      stageId === 'chapter1_boss_atlas' &&
+      !isBossAtlasUnlocked(
+        this.diverProfile,
+        this.guard.getSaveRecord().chapter1Cleared,
+      )
+    ) {
+      this.setToast(
+        'セクター01模擬戦をクリアして公式ダイバー（RANK E）になると解放されるよ！',
+      );
+      this.notifyStatusChanged();
+      return false;
+    }
+
     const snapshot = this.callbacks.captureCitySnapshot();
     const entry = this.guard.enterStage(stageId, snapshot);
     if (!entry.ok) {
@@ -1085,7 +1130,7 @@ export class VrSessionManager {
     });
 
     const bestScoreSoFar =
-      stageId === 'chapter1_lab'
+      stageId === 'chapter1_lab' || stageId === 'chapter1_boss_atlas'
         ? this.diverProfile.bestScore
         : this.guard.getSaveRecord().bestPracticeScore;
 
@@ -1108,6 +1153,7 @@ export class VrSessionManager {
           bestScoreSoFar,
           runTutorial,
           hasSeenSector01Intro: this.diverProfile.hasSeenSector01Intro,
+          hasSeenBossAtlasIntro: this.diverProfile.hasSeenBossAtlasIntro,
           equippedCardIds: [...this.economy.equippedCardIds],
         });
         if (!combatStarted) {
@@ -1298,7 +1344,7 @@ export class VrSessionManager {
     });
 
     const bestScoreSoFar =
-      activeStageId === 'chapter1_lab'
+      activeStageId === 'chapter1_lab' || activeStageId === 'chapter1_boss_atlas'
         ? this.diverProfile.bestScore
         : this.guard.getSaveRecord().bestPracticeScore;
 
@@ -1314,6 +1360,7 @@ export class VrSessionManager {
         bestScoreSoFar,
         runTutorial,
         hasSeenSector01Intro: this.diverProfile.hasSeenSector01Intro,
+        hasSeenBossAtlasIntro: this.diverProfile.hasSeenBossAtlasIntro,
         equippedCardIds: [...this.economy.equippedCardIds],
       });
       this.callbacks.onVrUiClickSe?.();
@@ -1322,7 +1369,11 @@ export class VrSessionManager {
       this.audio.playDiveStartSe();
     }
     this.callbacks.onSaveDirty?.();
-    this.setToast('スタートパッド から もういちど！');
+    this.setToast(
+      activeStageId === 'chapter1_boss_atlas'
+        ? 'ATLAS-01 鎮圧戦 即再戦スタート！'
+        : 'スタートパッド から もういちど！',
+    );
     this.notifyStatusChanged();
     return true;
   }

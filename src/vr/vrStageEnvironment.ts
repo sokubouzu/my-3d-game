@@ -42,6 +42,7 @@ export interface VrStageEnvironmentHandle {
   readonly ensureEnvironmentReady: (forceRebuild?: boolean) => THREE.Texture | null;
   readonly setActive: (active: boolean) => void;
   readonly resetStageRun: () => void;
+  readonly setBossReactorMode: (enabled: boolean) => void;
   readonly setThemeOverride?: (override: VrStageThemeOverride | null) => void;
   readonly setTutorialVisualState: (state: VrStageTutorialVisualState | null) => void;
   readonly triggerTerminalActivated: () => void;
@@ -2546,24 +2547,32 @@ export function createVrStageEnvironment(
   const colorTutorialOffline = new THREE.Color(0xff9224);
   const colorTutorialOnline = new THREE.Color(0x2ef2ff);
   const colorTutorialFlash = new THREE.Color(0xe8ffff);
+  const colorReactorCrimson = new THREE.Color(0xdc2626);
+  const colorReactorOrange = new THREE.Color(0xff6b1a);
+  const colorReactorHotCore = new THREE.Color(0xffb038);
+  const baseStartPadColor = startPadGlowMat.color.clone();
+  const baseNorthInnerColor = northCoreInnerMat.color.clone();
   const scratchColorA = new THREE.Color();
   const scratchColorB = new THREE.Color();
+  let bossReactorMode = false;
 
   const applyStandbyVisualState = (): void => {
     terminalCoreMat.emissive.copy(colorStandbyCyan);
-    terminalCoreMat.emissiveIntensity = 1.45;
+    terminalCoreMat.emissiveIntensity = bossReactorMode ? 1.85 : 1.45;
     terminalRingMat.color.copy(colorStandbyRing);
     terminalRingMat.opacity = 0.84;
     terminalAuraMat.color.copy(colorStandbyCyan);
     terminalAuraMat.opacity = 0.62;
     pillarBeamMat.color.copy(colorStandbyRing);
-    pillarBeamMat.opacity = 0.11;
+    pillarBeamMat.opacity = bossReactorMode ? 0.16 : 0.11;
     particleMat.color.copy(colorStandbyParticle);
     terminalPointLight.color.copy(colorStandbyCyan);
-    terminalPointLight.intensity = 1.4 * themeLightIntensityScale;
+    terminalPointLight.intensity = (bossReactorMode ? 1.9 : 1.4) * themeLightIntensityScale;
     cyanLedMat.color.copy(colorThemeAccent);
     floorHoloGridMat.color.copy(colorStandbyRing);
     northCoreOuterMat.color.copy(colorThemeAccent);
+    northCoreInnerMat.color.copy(bossReactorMode ? colorReactorHotCore : baseNorthInnerColor);
+    startPadGlowMat.color.copy(bossReactorMode ? colorReactorOrange : baseStartPadColor);
     pulseRing0.visible = false;
     pulseRing1.visible = false;
     pulseRingMat0.opacity = 0;
@@ -2585,16 +2594,47 @@ export function createVrStageEnvironment(
     hemiLight.intensity = VR_BASE_HEMI_INTENSITY * themeLightIntensityScale;
     keyDirLight.intensity = VR_BASE_KEY_DIR_INTENSITY * themeLightIntensityScale;
     cyanFillLight.intensity = VR_BASE_FILL_DIR_INTENSITY * themeLightIntensityScale;
-    terminalPointLight.intensity = 1.4 * themeLightIntensityScale;
+    terminalPointLight.intensity =
+      (bossReactorMode ? 1.9 : 1.4) * themeLightIntensityScale;
+  };
+
+  const setBossReactorMode = (enabled: boolean): void => {
+    if (isDisposed) return;
+    bossReactorMode = Boolean(enabled);
+    if (bossReactorMode) {
+      // 最深部リアクター（溶鉱炉・緊急警報モード）：新規ライト増設 0、既存ライト＆マテリアル発光色のみ切替
+      colorThemeAccent.setHex(0xff3b1f);
+      colorStandbyCyan.setHex(0xff5a1f);
+      colorStandbyRing.setHex(0xff7824);
+      colorStandbyParticle.setHex(0xffa04a);
+      colorRibPulseBright.setHex(0xffc066);
+      themeLightIntensityScale = 0.94;
+      hemiLight.color.setHex(0xffccb8);
+      hemiLight.groundColor.setHex(0x6b2218);
+      keyDirLight.color.setHex(0xffe0c2);
+      cyanFillLight.color.setHex(0xff4d24);
+    } else {
+      // 通常模擬戦・練習室・退室時は 100% 元の青白クリーン SF ラボへ完全復元
+      colorThemeAccent.setHex(0x28e5ff);
+      colorStandbyCyan.setHex(0x28e5ff);
+      colorStandbyRing.setHex(0x3beeff);
+      colorStandbyParticle.setHex(0x7ef4ff);
+      colorRibPulseBright.setHex(0xa8fcff);
+      themeLightIntensityScale = 1.0;
+      hemiLight.color.setHex(0xf8fcff);
+      hemiLight.groundColor.setHex(0xb2d0e6);
+      keyDirLight.color.setHex(0xffffff);
+      cyanFillLight.color.setHex(0xc4f2ff);
+    }
+    applyVrLightIntensitiesImmediate();
+    applyStandbyVisualState();
   };
 
   const setThemeOverride = (override: VrStageThemeOverride | null): void => {
     if (isDisposed) return;
     if (override === null) {
-      colorThemeAccent.setHex(0x28e5ff);
-      colorStandbyCyan.setHex(0x28e5ff);
-      colorStandbyRing.setHex(0x3beeff);
-      themeLightIntensityScale = 1.0;
+      setBossReactorMode(false);
+      return;
     } else {
       if (typeof override.accentColorHex === 'number') {
         colorThemeAccent.setHex(override.accentColorHex);
@@ -2665,11 +2705,14 @@ export function createVrStageEnvironment(
       vrLights[i].visible = active;
     }
     if (active) {
-      // 入室 0 フレーム目から即座に明るい白×シアンラボ照明＆ワールド行列を確定（補間ゼロ）
+      // 入室 0 フレーム目から即座に照明＆ワールド行列を確定（補間ゼロ）
       applyVrLightIntensitiesImmediate();
       root.updateMatrixWorld(true);
     } else {
       setTutorialVisualState(null);
+      if (bossReactorMode) {
+        setBossReactorMode(false);
+      }
     }
   };
 
@@ -2757,14 +2800,16 @@ export function createVrStageEnvironment(
       -ringPhaseSec * 0.36,
     );
 
-    // 待機シアン -> クリア時エメラルド＆ゴールド輝きへ滑らかに遷移
+    // 待機シアン（ボス戦時は灼熱オレンジ×深紅） -> 端末起動時エメラルド＆ゴールド輝きへ滑らかに遷移
     const clearShimmer = 0.5 + 0.5 * Math.sin(elapsedSec * 5.2);
     scratchColorA.copy(colorClearEmerald).lerp(colorClearGold, clearShimmer * 0.48);
 
     scratchColorB.copy(colorStandbyCyan).lerp(scratchColorA, activationBlend);
     terminalCoreMat.emissive.copy(scratchColorB);
     terminalCoreMat.emissiveIntensity =
-      1.45 + activationBlend * 1.25 + Math.sin(elapsedSec * 3.8) * 0.18;
+      (bossReactorMode ? 1.8 : 1.45) +
+      activationBlend * 1.25 +
+      Math.sin(elapsedSec * (bossReactorMode ? 5.2 : 3.8)) * 0.24;
 
     terminalRingMat.color
       .copy(colorStandbyRing)
@@ -2777,36 +2822,54 @@ export function createVrStageEnvironment(
 
     pillarBeamMat.color.copy(scratchColorB);
     pillarBeamMat.opacity =
-      0.105 + 0.025 * Math.sin(elapsedSec * 2.1) + activationBlend * 0.095;
+      (bossReactorMode ? 0.15 : 0.105) +
+      0.03 * Math.sin(elapsedSec * (bossReactorMode ? 3.8 : 2.1)) +
+      activationBlend * 0.095;
 
     terminalPointLight.color.copy(scratchColorB);
     terminalPointLight.intensity =
-      (1.38 + activationBlend * 1.35 + Math.sin(elapsedSec * 4.0) * 0.14) *
+      ((bossReactorMode ? 1.85 : 1.38) +
+        activationBlend * 1.35 +
+        Math.sin(elapsedSec * (bossReactorMode ? 5.4 : 4.0)) * 0.22) *
       themeLightIntensityScale;
 
-    floorHoloGridMat.opacity = 0.52 + 0.1 * Math.sin(elapsedSec * 1.8);
+    if (bossReactorMode) {
+      // 床中央グリッド：最深部灼熱炉心の脈動演出（深紅 <-> 灼熱オレンジ <-> 緊急橙）
+      const furnaceWave = 0.5 + 0.5 * Math.sin(elapsedSec * 3.8);
+      const alarmDoublePulse = Math.pow(0.5 + 0.5 * Math.sin(elapsedSec * 7.6), 2);
+      floorHoloGridMat.color
+        .copy(colorReactorCrimson)
+        .lerp(colorReactorOrange, furnaceWave * 0.72)
+        .lerp(colorReactorHotCore, alarmDoublePulse * 0.34);
+      floorHoloGridMat.opacity = 0.62 + 0.24 * furnaceWave + 0.08 * alarmDoublePulse;
+    } else {
+      floorHoloGridMat.color.copy(colorStandbyRing);
+      floorHoloGridMat.opacity = 0.52 + 0.1 * Math.sin(elapsedSec * 1.8);
+    }
 
-    // 1b. 斜めSFピラーのシアンエネルギーリブ緩やかな明滅アニメーション
-    const ribPulse = 0.5 + 0.5 * Math.sin(elapsedSec * 2.1);
+    // 1b. 斜めSFピラーのエネルギーリブ明滅アニメーション（ボス戦時は緊急警報パルス）
+    const ribPulse = 0.5 + 0.5 * Math.sin(elapsedSec * (bossReactorMode ? 4.4 : 2.1));
     ribEnergyMat.color
       .copy(colorThemeAccent)
-      .lerp(colorRibPulseBright, ribPulse * 0.48);
+      .lerp(colorRibPulseBright, ribPulse * (bossReactorMode ? 0.62 : 0.48));
 
     // 1c. 正面奥・中央コントロールゲート垂直エネルギーコアの脈動＆リング回転
-    northCoreInnerMat.opacity = 0.78 + 0.16 * Math.sin(elapsedSec * 3.4);
-    northCoreOuterMat.opacity = 0.28 + 0.12 * Math.sin(elapsedSec * 2.3 + 0.8);
-    const coreScaleXZ = 1.0 + 0.06 * Math.sin(elapsedSec * 2.8);
+    northCoreInnerMat.opacity = 0.78 + 0.16 * Math.sin(elapsedSec * (bossReactorMode ? 5.2 : 3.4));
+    northCoreOuterMat.opacity =
+      (bossReactorMode ? 0.38 : 0.28) +
+      0.14 * Math.sin(elapsedSec * (bossReactorMode ? 4.2 : 2.3) + 0.8);
+    const coreScaleXZ = 1.0 + (bossReactorMode ? 0.11 : 0.06) * Math.sin(elapsedSec * (bossReactorMode ? 4.4 : 2.8));
     northCoreOuterMesh.scale.set(coreScaleXZ, 1, coreScaleXZ);
     for (let rIdx = 0; rIdx < northCoreRings.length; rIdx += 1) {
       const ring = northCoreRings[rIdx];
       const dir = rIdx % 2 === 0 ? 1 : -1;
-      ring.rotation.z = elapsedSec * (0.65 + rIdx * 0.18) * dir;
+      ring.rotation.z = elapsedSec * (bossReactorMode ? 1.15 : 0.65 + rIdx * 0.18) * dir;
       ring.rotation.x = Math.PI * 0.5 + Math.sin(elapsedSec * 1.2 + rIdx) * 0.16;
     }
 
     // 2. スタートパッド回転リング
-    startInnerSpinMesh.rotation.y = elapsedSec * 0.55;
-    startPadGlowMat.opacity = 0.64 + 0.12 * Math.sin(elapsedSec * 2.6);
+    startInnerSpinMesh.rotation.y = elapsedSec * (bossReactorMode ? 0.95 : 0.55);
+    startPadGlowMat.opacity = 0.64 + 0.14 * Math.sin(elapsedSec * (bossReactorMode ? 4.4 : 2.6));
 
     // 3. クリア祝賀パルス波の拡大演出
     if (celebrationPulseAge >= 0) {
@@ -2971,6 +3034,7 @@ export function createVrStageEnvironment(
     ensureEnvironmentReady,
     setActive,
     resetStageRun,
+    setBossReactorMode,
     setThemeOverride,
     setTutorialVisualState,
     triggerTerminalActivated,

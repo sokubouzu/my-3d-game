@@ -174,6 +174,49 @@ export function createInitialVrTutorialHudSnapshot(): VrTutorialHudSnapshot {
   };
 }
 
+export const VR_BOSS_ATLAS_CONSTANTS = {
+  MAX_HP: 2400,
+  MAX_ARMOR: 400,
+  NORMAL_DAMAGE_MULT: 0.7,
+  BREAK_DAMAGE_MULT: 2.0,
+  BREAK_DURATION_SEC: 5.0,
+  PHASE2_HP_RATIO: 0.5,
+  INTRO_BANNER_DURATION_SEC: 3.0,
+  HITSTOP_BREAK_SEC: 0.08,
+  HITSTOP_DEFEAT_SEC: 0.08,
+  LASER_TELEGRAPH_CHARGE_P1_SEC: 0.95,
+  LASER_TELEGRAPH_CHARGE_P2_SEC: 0.85,
+  LASER_SWEEP_START_NORM: 0.3,
+  LASER_SWEEP_END_NORM: 0.78,
+  LASER_HALF_ANGLE_RAD: 0.62,
+  LASER_RANGE_M: 22.0,
+  LASER_DAMAGE: 26,
+  SLAM_TELEGRAPH_CHARGE_P1_SEC: 0.95,
+  SLAM_TELEGRAPH_CHARGE_P2_SEC: 0.85,
+  SLAM_RADIUS_M: 12.2,
+  SLAM_DAMAGE: 30,
+  MISSILE_COUNT_P1: 3,
+  MISSILE_COUNT_P2: 4,
+  MISSILE_RING_RADIUS_M: 3.4,
+  MISSILE_IMPACT_DELAY_SEC: 1.05,
+  MISSILE_DAMAGE: 20,
+  /** 装甲削り量（反転・プラズマブレード・アトラスバスター特効） */
+  ARMOR_DMG_PULSE_NORMAL: 6,
+  ARMOR_DMG_PULSE_EMPOWERED: 24,
+  ARMOR_DMG_CLUSTER: 18,
+  ARMOR_DMG_REVERSAL_GOOD: 125,
+  ARMOR_DMG_REVERSAL_PERFECT: 165,
+  ARMOR_DMG_ZERO_NOVA: 145,
+  ARMOR_DMG_TRI_MISSILE_EACH: 48,
+  ARMOR_DMG_PLASMA_BLADE: 195,
+  ARMOR_DMG_ATLAS_BUSTER: 215,
+  ARMOR_DMG_INFINITY_BOLT: 38,
+} as const;
+
+export type VrBossAttackKind = 'laser_sweep' | 'quad_slam' | 'missile_barrage';
+
+export type VrBossPhase = 1 | 2;
+
 export type VrCombatActionKind =
   | 'move'
   | 'pulse_fire'
@@ -186,7 +229,11 @@ export type VrCombatOutcome = 'playing' | 'victory' | 'defeat' | 'aborted';
 
 export type VrCombatRank = 'S' | 'A' | 'B' | 'C' | 'D';
 
-export type VrEnemyKind = 'hologram_target' | 'sec_drone_01' | 'sentinel_02';
+export type VrEnemyKind =
+  | 'hologram_target'
+  | 'sec_drone_01'
+  | 'sentinel_02'
+  | 'boss_atlas_01';
 
 export type VrEnemyAiState =
   | 'spawn'
@@ -198,7 +245,7 @@ export type VrEnemyAiState =
   | 'stunned'
   | 'defeated';
 
-export type VrTelegraphShape = 'ring' | 'line';
+export type VrTelegraphShape = 'ring' | 'line' | 'cone';
 
 export type VrTelegraphStrength = 'normal' | 'heavy';
 
@@ -209,6 +256,9 @@ export type VrDefeatReasonKind =
   | 'drone_line_pulse'
   | 'sentinel_shockwave'
   | 'practice_wave'
+  | 'atlas_laser'
+  | 'atlas_slam'
+  | 'atlas_missile'
   | 'unknown';
 
 export type VrBuddyCalloutKind =
@@ -694,7 +744,14 @@ export type VrRealSfxKey =
   | 'vr_missile'
   | 'vr_melee_hit_4'
   | 'vr_cannon_fire_2'
-  | 'vr_warp';
+  | 'vr_warp'
+  // PR #4: ボス ATLAS-01 専用実録効果音（すべてオンデマンド読み込み preload: false）
+  | 'vr_space_base_siren'
+  | 'vr_alarm_siren'
+  | 'vr_mech_boot_2'
+  | 'vr_giant_mech_arm_3'
+  | 'vr_glass_shatter_1'
+  | 'vr_rock_split';
 
 export interface VrRealSfxSpec {
   readonly key: VrRealSfxKey;
@@ -740,7 +797,15 @@ export type VrCombatSeKind =
   | 'card_tri_missile'
   | 'card_plasma_blade'
   | 'card_atlas_buster'
-  | 'card_zero_infinity';
+  | 'card_zero_infinity'
+  // PR #4: ATLAS-01 ボス専用 SE
+  | 'boss_intro_warning'
+  | 'boss_phase2_alarm'
+  | 'boss_laser_sweep'
+  | 'boss_slam_impact'
+  | 'boss_missile_launch'
+  | 'boss_armor_break'
+  | 'boss_defeat_climax';
 
 export interface VrCombatSePayload {
   readonly kind: VrCombatSeKind;
@@ -848,6 +913,23 @@ export interface VrDiveCommsHudSnapshot {
   readonly remainingSec: number;
 }
 
+export interface VrBossHudSnapshot {
+  readonly active: boolean;
+  readonly nameJa: string;
+  readonly codeName: string;
+  readonly hp: number;
+  readonly maxHp: number;
+  readonly armor: number;
+  readonly maxArmor: number;
+  readonly isBroken: boolean;
+  readonly breakRemainingSec: number;
+  readonly breakDurationSec: number;
+  readonly phase: VrBossPhase;
+  readonly activeAttack: VrBossAttackKind | null;
+  readonly introBannerRemainingSec: number;
+  readonly introBannerProgress01: number;
+}
+
 export interface VrCombatHudSnapshot {
   readonly active: boolean;
   readonly runId: number;
@@ -901,6 +983,7 @@ export interface VrCombatHudSnapshot {
   readonly activeEvolutions: readonly VrEvolutionDef[];
   readonly combatResult: VrCombatResultSummary | null;
   readonly tutorial: VrTutorialHudSnapshot;
+  readonly boss: VrBossHudSnapshot | null;
 }
 
 export function createInitialVrCombatHudSnapshot(): VrCombatHudSnapshot {
@@ -957,5 +1040,6 @@ export function createInitialVrCombatHudSnapshot(): VrCombatHudSnapshot {
     activeEvolutions: [],
     combatResult: null,
     tutorial: createInitialVrTutorialHudSnapshot(),
+    boss: null,
   };
 }

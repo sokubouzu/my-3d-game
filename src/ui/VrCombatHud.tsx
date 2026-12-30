@@ -25,6 +25,7 @@ import {
 } from '../vr/vrCombatTypes';
 import {
   computeProvisionalOfficialRank,
+  formatDiverRankBadgeJa,
   getZCardDefById,
 } from '../vr/vrCombatLogic';
 
@@ -123,6 +124,14 @@ const HUD_KEYFRAMES_CSS = `
   26% { opacity: 1; transform: translate(-50%, 0px) scaleX(1) scaleY(1); }
   82% { opacity: 1; transform: translate(-50%, 0px) scaleX(1) scaleY(1); }
   100% { opacity: 0; transform: translate(-50%, -8px) scaleX(1.06) scaleY(0.86); }
+}
+@keyframes zf2BossBreakFlash {
+  0%, 100% { filter: brightness(1); box-shadow: 0 0 18px rgba(56, 246, 255, 0.85), 0 0 28px rgba(253, 224, 71, 0.55); }
+  50% { filter: brightness(1.24); box-shadow: 0 0 28px rgba(253, 224, 71, 0.98), 0 0 42px rgba(56, 246, 255, 0.85); }
+}
+@keyframes zf2BossWarnPulse {
+  0%, 100% { box-shadow: 0 0 28px rgba(239, 68, 68, 0.65), inset 0 0 20px rgba(251, 146, 60, 0.25); }
+  50% { box-shadow: 0 0 48px rgba(249, 115, 22, 0.92), inset 0 0 32px rgba(254, 215, 170, 0.36); }
 }
 `;
 
@@ -828,18 +837,25 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
     !isTutorialInFreePractice &&
     !hud.isPaused &&
     typeof onSkipTutorial === 'function';
+  const isBossStage = hud.stageId === 'chapter1_boss_atlas';
   const waveTag = isTutorialActive
     ? 'TUTORIAL'
     : hud.stageId === 'practice_abstract'
       ? 'STEP'
-      : 'WAVE';
+      : isBossStage
+        ? 'BOSS'
+        : 'WAVE';
   const waveBadgeLabel = isTutorialInFreePractice
     ? 'FREE PRACTICE'
     : isTutorialActive
       ? `${waveTag} ${hud.tutorial.stepNumber}/${hud.tutorial.totalSteps}`
       : showTutorialReadyBanner
         ? 'READY'
-        : `${waveTag} ${hud.waveIndex}/${hud.totalWaves}`;
+        : isBossStage
+          ? hud.boss?.phase === 2
+            ? 'BOSS // PHASE 2'
+            : 'BOSS BATTLE'
+          : `${waveTag} ${hud.waveIndex}/${hud.totalWaves}`;
 
   const result = hud.combatResult;
 
@@ -1004,6 +1020,69 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
               </div>
             );
           })()}
+
+          {/* PHASE 7-ZF3 PR #4: ボス登場 3秒帯演出（操作を塞がない pointer-events: none） */}
+          {hud.boss !== null &&
+            hud.boss.active &&
+            hud.boss.introBannerRemainingSec > 0.01 &&
+            !isOverlayPaused && (() => {
+              const introOpacity =
+                hud.boss.introBannerRemainingSec < 0.35
+                  ? Math.max(0, hud.boss.introBannerRemainingSec / 0.35)
+                  : 1;
+              return (
+                <div
+                  aria-live="assertive"
+                  style={{
+                    position: 'absolute',
+                    top: '27%',
+                    left: '50%',
+                    transform: 'translateX(-50%)',
+                    zIndex: 9,
+                    pointerEvents: 'none',
+                    width: 'min(680px, 92vw)',
+                    padding: '12px 24px 11px',
+                    borderRadius: '14px',
+                    background:
+                      'linear-gradient(90deg, rgba(69, 10, 10, 0.14) 0%, rgba(127, 29, 29, 0.92) 16%, rgba(154, 52, 18, 0.95) 50%, rgba(127, 29, 29, 0.92) 84%, rgba(69, 10, 10, 0.14) 100%)',
+                    borderTop: '2.5px solid #fed7aa',
+                    borderBottom: '2.5px solid #fb923c',
+                    textAlign: 'center',
+                    opacity: introOpacity,
+                    animation: hud.lowStimulus
+                      ? 'none'
+                      : 'zf2BossWarnPulse 0.85s ease-in-out infinite',
+                  }}
+                >
+                  <div
+                    style={{
+                      fontFamily: MONO_FONT,
+                      fontSize: 'clamp(17px, 2.5vw, 25px)',
+                      fontWeight: 900,
+                      letterSpacing: '0.12em',
+                      color: '#fff7ed',
+                      textShadow: hud.lowStimulus
+                        ? '0 2px 8px rgba(40, 8, 8, 0.88)'
+                        : '0 0 16px rgba(251, 146, 60, 0.96), 0 0 28px rgba(239, 68, 68, 0.82)',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    ⚠ WARNING // GUARDIAN UNIT : ATLAS-01
+                  </div>
+                  <div
+                    style={{
+                      marginTop: '4px',
+                      fontSize: '12px',
+                      fontWeight: 900,
+                      letterSpacing: '0.08em',
+                      color: '#fed7aa',
+                    }}
+                  >
+                    SECTOR-01 DEEP REACTOR // 四脚重装甲機 起動確認 — 反転＆必殺技で装甲を砕け！
+                  </div>
+                </div>
+              );
+            })()}
 
           {/* 反転成功 画面端シアンホワイト一瞬フラッシュ */}
           {hud.reversalFlash01 > 0.01 && (
@@ -1343,34 +1422,283 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
             )}
           </div>
 
-          {/* 上部中央: シールドバー・エネルギーゲージ(25%目盛り)・連続反転コンボ */}
+          {/* 上部中央: ボス専用 HP＆ARMOR バー（ATLAS-01戦のみ）＋ シールド＆エネルギーゲージ */}
           <div
-            onPointerDown={stopPointerProp}
-            onTouchStart={stopTouchProp}
             style={{
               position: 'absolute',
-              top: 'max(12px, env(safe-area-inset-top))',
+              top: 'max(10px, env(safe-area-inset-top))',
               left: '50%',
               transform: 'translateX(-50%)',
               zIndex: 5,
-              pointerEvents: 'auto',
-              width: 'min(330px, 34vw)',
+              pointerEvents: 'none',
               display: 'flex',
               flexDirection: 'column',
+              alignItems: 'center',
               gap: '6px',
-              padding: '9px 13px',
-              borderRadius: '14px',
-              background: 'rgba(6, 19, 36, 0.84)',
-              border: isLowShield
-                ? '1.5px solid rgba(251, 146, 60, 0.88)'
-                : '1.5px solid rgba(56, 189, 248, 0.5)',
-              backdropFilter: 'blur(9px)',
-              WebkitBackdropFilter: 'blur(9px)',
-              boxShadow: isLowShield
-                ? '0 0 20px rgba(251, 146, 60, 0.34)'
-                : '0 8px 24px rgba(0, 10, 24, 0.45)',
             }}
           >
+            {hud.boss !== null && hud.boss.active && (() => {
+              const boss = hud.boss;
+              const bossHpPct =
+                boss.maxHp > 0
+                  ? Math.max(0, Math.min(100, (boss.hp / boss.maxHp) * 100))
+                  : 0;
+              const bossArmorPct =
+                boss.maxArmor > 0
+                  ? Math.max(
+                      0,
+                      Math.min(100, (boss.armor / boss.maxArmor) * 100),
+                    )
+                  : 0;
+              const bossBreakRatio =
+                boss.breakDurationSec > 0
+                  ? Math.max(
+                      0,
+                      Math.min(
+                        100,
+                        (boss.breakRemainingSec / boss.breakDurationSec) * 100,
+                      ),
+                    )
+                  : 0;
+              return (
+                <div
+                  style={{
+                    width: 'min(420px, 42vw)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '5px',
+                    padding: '8px 13px 9px',
+                    borderRadius: '14px',
+                    background: boss.isBroken
+                      ? 'linear-gradient(135deg, rgba(8, 47, 73, 0.92), rgba(113, 63, 18, 0.86))'
+                      : 'linear-gradient(135deg, rgba(56, 10, 12, 0.9), rgba(24, 12, 20, 0.9))',
+                    border: boss.isBroken
+                      ? '2px solid #38f6ff'
+                      : boss.phase === 2
+                        ? '2px solid #fb923c'
+                        : '1.5px solid rgba(248, 113, 113, 0.85)',
+                    backdropFilter: 'blur(9px)',
+                    WebkitBackdropFilter: 'blur(9px)',
+                    boxShadow: boss.isBroken
+                      ? '0 0 26px rgba(56, 246, 255, 0.55)'
+                      : '0 8px 26px rgba(45, 5, 5, 0.62)',
+                  }}
+                >
+                  {/* ボス名・フェーズ・HP数値 */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        minWidth: 0,
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontFamily: MONO_FONT,
+                          fontSize: '11.5px',
+                          fontWeight: 900,
+                          letterSpacing: '0.08em',
+                          color: boss.isBroken ? '#ecfeff' : '#fff7ed',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {boss.nameEn}
+                      </span>
+                      {boss.phase === 2 && !boss.isBroken && (
+                        <span
+                          style={{
+                            padding: '1px 6px',
+                            borderRadius: '999px',
+                            background: 'rgba(234, 88, 12, 0.5)',
+                            border: '1px solid #fdba74',
+                            color: '#ffedd5',
+                            fontFamily: MONO_FONT,
+                            fontSize: '9.5px',
+                            fontWeight: 900,
+                          }}
+                        >
+                          PHASE 2
+                        </span>
+                      )}
+                    </div>
+                    <span
+                      style={{
+                        fontFamily: MONO_FONT,
+                        fontVariantNumeric: 'tabular-nums',
+                        fontSize: '11.5px',
+                        fontWeight: 900,
+                        color: '#fecaca',
+                      }}
+                    >
+                      HP {Math.ceil(boss.hp)} / {boss.maxHp}
+                    </span>
+                  </div>
+
+                  {/* 大型 HP バー（赤） */}
+                  <div
+                    style={{
+                      height: '13px',
+                      borderRadius: '999px',
+                      background: 'rgba(15, 10, 14, 0.94)',
+                      border: '1px solid rgba(252, 165, 165, 0.55)',
+                      overflow: 'hidden',
+                      position: 'relative',
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${bossHpPct}%`,
+                        height: '100%',
+                        borderRadius: '999px',
+                        background:
+                          boss.phase === 2
+                            ? 'linear-gradient(90deg, #b91c1c 0%, #ef4444 55%, #f97316 100%)'
+                            : 'linear-gradient(90deg, #991b1b 0%, #dc2626 55%, #f87171 100%)',
+                        transition: 'width 0.1s ease-out',
+                      }}
+                    />
+                    {/* 50% フェーズ移行マーカー */}
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        position: 'absolute',
+                        left: '50%',
+                        top: 0,
+                        bottom: 0,
+                        width: '1.5px',
+                        background: 'rgba(255, 255, 255, 0.45)',
+                      }}
+                    />
+                  </div>
+
+                  {/* 装甲ゲージ ARMOR（金／シアン）または BREAK!! 点滅バー */}
+                  {boss.isBroken ? (
+                    <div
+                      style={{
+                        position: 'relative',
+                        height: '20px',
+                        borderRadius: '999px',
+                        background: 'rgba(2, 18, 34, 0.94)',
+                        border: '1.5px solid #fde047',
+                        overflow: 'hidden',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        animation: hud.lowStimulus
+                          ? 'none'
+                          : 'zf2BossBreakFlash 0.55s ease-in-out infinite',
+                      }}
+                    >
+                      <div
+                        style={{
+                          position: 'absolute',
+                          left: 0,
+                          top: 0,
+                          bottom: 0,
+                          width: `${bossBreakRatio}%`,
+                          background:
+                            'linear-gradient(90deg, #06b6d4 0%, #38f6ff 55%, #fde047 100%)',
+                          opacity: 0.78,
+                          transition: 'width 0.08s linear',
+                        }}
+                      />
+                      <span
+                        style={{
+                          position: 'relative',
+                          zIndex: 1,
+                          fontFamily: MONO_FONT,
+                          fontSize: '11.5px',
+                          fontWeight: 900,
+                          letterSpacing: '0.05em',
+                          color: '#ffffff',
+                          textShadow: '0 1px 6px rgba(2, 12, 26, 0.95)',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        ⚡ BREAK!! DAMAGE x2.0（残り {boss.breakRemainingSec.toFixed(1)}s）
+                      </span>
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          fontSize: '10px',
+                          fontWeight: 900,
+                        }}
+                      >
+                        <span style={{ color: '#fde047', fontFamily: MONO_FONT }}>
+                          🛡️ ARMOR（装甲）
+                        </span>
+                        <span
+                          style={{
+                            color: '#67e8f9',
+                            fontFamily: MONO_FONT,
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {Math.ceil(boss.armor)} / {boss.maxArmor}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          height: '8px',
+                          borderRadius: '999px',
+                          background: 'rgba(15, 23, 42, 0.92)',
+                          border: '1px solid rgba(253, 224, 71, 0.55)',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: `${bossArmorPct}%`,
+                            height: '100%',
+                            borderRadius: '999px',
+                            background:
+                              'linear-gradient(90deg, #f59e0b 0%, #fde047 52%, #38f6ff 100%)',
+                            transition: 'width 0.1s ease-out',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            <div
+              onPointerDown={stopPointerProp}
+              onTouchStart={stopTouchProp}
+              style={{
+                pointerEvents: 'auto',
+                width: 'min(330px, 34vw)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: hud.boss !== null && hud.boss.active ? '4px' : '6px',
+                padding: hud.boss !== null && hud.boss.active ? '6px 12px' : '9px 13px',
+                borderRadius: '14px',
+                background: 'rgba(6, 19, 36, 0.84)',
+                border: isLowShield
+                  ? '1.5px solid rgba(251, 146, 60, 0.88)'
+                  : '1.5px solid rgba(56, 189, 248, 0.5)',
+                backdropFilter: 'blur(9px)',
+                WebkitBackdropFilter: 'blur(9px)',
+                boxShadow: isLowShield
+                  ? '0 0 20px rgba(251, 146, 60, 0.34)'
+                  : '0 8px 24px rgba(0, 10, 24, 0.45)',
+              }}
+            >
             {/* シールドゲージ */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
               <div
@@ -1553,6 +1881,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                 </div>
               </div>
             )}
+            </div>
           </div>
 
           {/* 上部右: 低刺激 ON/OFF 切替 ＋ ポーズボタン ＋ チュートリアルスキップ */}
@@ -3010,35 +3339,48 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
           {(() => {
             const isVictory = result.outcome === 'victory';
             const isDefeat = result.outcome === 'defeat';
+            const isBossResult = result.stageId === 'chapter1_boss_atlas';
             const rankVis = getRankVisual(result.rank);
 
             const badgeBg = isVictory
-              ? 'rgba(16, 185, 129, 0.25)'
+              ? isBossResult
+                ? 'rgba(234, 88, 12, 0.34)'
+                : 'rgba(16, 185, 129, 0.25)'
               : isDefeat
                 ? 'rgba(234, 88, 12, 0.26)'
                 : 'rgba(245, 158, 11, 0.24)';
             const badgeBorder = isVictory
-              ? '1px solid rgba(52, 211, 153, 0.82)'
+              ? isBossResult
+                ? '1px solid rgba(251, 146, 60, 0.9)'
+                : '1px solid rgba(52, 211, 153, 0.82)'
               : isDefeat
                 ? '1px solid rgba(251, 146, 60, 0.85)'
                 : '1px solid rgba(251, 191, 36, 0.78)';
             const badgeColor = isVictory
-              ? '#d1fae5'
+              ? isBossResult
+                ? '#ffedd5'
+                : '#d1fae5'
               : isDefeat
                 ? '#fed7aa'
                 : '#fef3c7';
             const badgeText = isVictory
-              ? '✨ MISSION CLEAR'
+              ? isBossResult
+                ? '🔥 BOSS DEFEATED // ATLAS-01'
+                : '✨ MISSION CLEAR'
               : isDefeat
                 ? '🛡️ SHIELD DOWN'
                 : '⏹ MISSION ABORTED';
             const titleText = isVictory
-              ? 'にんむ せいこう！（CLEAR）'
+              ? isBossResult
+                ? '重装甲機 ATLAS-01 鎮圧完了！'
+                : 'にんむ せいこう！（CLEAR）'
               : isDefeat
                 ? 'シールドダウン（SHIELD DOWN）'
                 : 'ちゅうだん（ABORTED）';
             const titleColor = isVictory
-              ? '#6ee7b7'
+              ? isBossResult
+                ? '#fde047'
+                : '#6ee7b7'
               : isDefeat
                 ? '#fdba74'
                 : '#fde68a';
@@ -3056,11 +3398,16 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
               isVictory &&
               result.stageId === 'chapter1_lab' &&
               Boolean(lastProgression?.promotedToRankE);
+            const showRankDPromotionBanner =
+              isVictory &&
+              isBossResult &&
+              Boolean(lastProgression?.promotedToRankD);
             const showOfficialRankStrip =
               isVictory &&
-              result.stageId === 'chapter1_lab' &&
+              (result.stageId === 'chapter1_lab' || isBossResult) &&
               !showRankEPromotionBanner &&
-              effectiveDiverRank === 'RANK_E';
+              !showRankDPromotionBanner &&
+              effectiveDiverRank !== 'UNRANKED';
 
             return (
               <div
@@ -3136,6 +3483,23 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                           🏆 NEW BEST!
                         </span>
                       )}
+                      {isBossResult &&
+                        isVictory &&
+                        Boolean(lastProgression?.isNewFastestAtlas) && (
+                          <span
+                            style={{
+                              padding: '2px 9px',
+                              borderRadius: '999px',
+                              background: 'rgba(234, 88, 12, 0.32)',
+                              border: '1px solid rgba(251, 146, 60, 0.9)',
+                              color: '#ffedd5',
+                              fontSize: '11.5px',
+                              fontWeight: 900,
+                            }}
+                          >
+                            ⚡ NEW FASTEST ATLAS!
+                          </span>
+                        )}
                     </div>
                   </div>
 
@@ -3260,7 +3624,84 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                         color: '#ecfeff',
                       }}
                     >
-                      公式ダイバー認定！ランキング登録＆記録更新が解放されました
+                      公式ダイバー認定！ランキング登録＆記録更新・最深部ボス『ATLAS-01』が解放されました
+                    </div>
+                  </div>
+                )}
+
+                {/* ダイバーランク昇格演出バナー（初回 ATLAS-01 鎮圧：RANK E → RANK D） */}
+                {showRankDPromotionBanner && (
+                  <div
+                    aria-live="assertive"
+                    style={{
+                      padding: '13px 16px',
+                      borderRadius: '16px',
+                      background:
+                        'linear-gradient(135deg, rgba(185, 28, 28, 0.56), rgba(217, 119, 6, 0.56), rgba(14, 116, 144, 0.52))',
+                      border: '2px solid #fde047',
+                      boxShadow: hud.lowStimulus
+                        ? '0 8px 20px rgba(0, 10, 26, 0.48)'
+                        : '0 0 32px rgba(251, 146, 60, 0.6), 0 0 46px rgba(253, 224, 71, 0.36)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '5px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '10px',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontFamily: MONO_FONT,
+                          fontSize: '11.5px',
+                          fontWeight: 900,
+                          letterSpacing: '0.12em',
+                          color: '#fef08a',
+                        }}
+                      >
+                        🔥 MAJOR DIVER RANK UP!!
+                      </span>
+                      {provisionalRank !== null && (
+                        <span
+                          style={{
+                            padding: '2px 10px',
+                            borderRadius: '999px',
+                            background: 'rgba(4, 18, 36, 0.82)',
+                            border: '1px solid rgba(253, 224, 71, 0.85)',
+                            color: '#fef08a',
+                            fontFamily: MONO_FONT,
+                            fontSize: '11.5px',
+                            fontWeight: 900,
+                          }}
+                        >
+                          🏆 公式ランキング #{provisionalRank} へジャンプ！
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '18.5px',
+                        fontWeight: 900,
+                        color: '#ffffff',
+                        letterSpacing: '0.03em',
+                      }}
+                    >
+                      RANK E → <span style={{ color: '#fde047' }}>RANK D（アデプト）</span>
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '12.5px',
+                        fontWeight: 800,
+                        color: '#ffedd5',
+                      }}
+                    >
+                      第1章最深部ボス鎮圧！SSRカードショップ解禁・公式ランキング大幅上昇・アリア特別認定！
                     </div>
                   </div>
                 )}
@@ -3288,7 +3729,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                         color: '#e0f2fe',
                       }}
                     >
-                      🎖️ RANK E（公式ルーキー）
+                      🎖️ {formatDiverRankBadgeJa(effectiveDiverRank)}
                     </span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       {provisionalRank !== null && (
@@ -3854,9 +4295,20 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                       width: '100%',
                       minHeight: '54px',
                       fontSize: '16.5px',
+                      ...(isBossResult
+                        ? {
+                            background:
+                              'linear-gradient(135deg, #dc2626 0%, #ea580c 52%, #f59e0b 100%)',
+                            border: '1.5px solid #fed7aa',
+                            color: '#ffffff',
+                            boxShadow: '0 8px 26px rgba(234, 88, 12, 0.48)',
+                          }
+                        : {}),
                     }}
                   >
-                    🔄 もういちど（1タップそくさいせん）
+                    {isBossResult
+                      ? '▶ もう1回挑む（即再戦）'
+                      : '🔄 もういちど（1タップそくさいせん）'}
                   </button>
                   <div
                     style={{
@@ -3870,7 +4322,9 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                       onClick={onReturnToLobby}
                       style={{ ...SECONDARY_BTN_STYLE, minHeight: '48px' }}
                     >
-                      🏛️ うけつけへ もどる
+                      {isBossResult
+                        ? '🏛️ ロビーへ戻る（カード発行機へ）'
+                        : '🏛️ うけつけへ もどる'}
                     </button>
                     <button
                       type="button"

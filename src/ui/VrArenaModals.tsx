@@ -29,6 +29,7 @@ import {
   getShopCardAvailability,
   getZCardDefById,
   getZCardEquipSlotLimit,
+  isBossAtlasUnlocked,
   type VrCardEquipToggleResult,
   type VrCardIssueBulkResult,
   type VrCardIssueSingleResult,
@@ -223,9 +224,9 @@ const VR_BRIEFING_CARDS: readonly VrBriefingCardSpec[] = [
     accentColor: '#34d399',
     borderRgba: 'rgba(52, 211, 153, 0.78)',
     glowRgba: 'rgba(16, 185, 129, 0.24)',
-    titleJa: 'ダイバーランク昇格 ＆ 頂点のランカーを目指せ！',
+    titleJa: 'ダイバーランク昇格 ＆ 最深部ボス ATLAS-01 に挑め！',
     bodyJa:
-      'Wave 1・2クリア後には3択の能力進化を選んで自分だけの戦術を構築可能！クリア時のスコアとタイム・PERFECT反転数でS〜C評価が決まり、公式ランキングの順位が駆け上がる！',
+      '模擬戦（Wave 1〜3）をクリアして公式ダイバー（RANK E）になると、最深部『重装甲機 ATLAS-01 鎮圧戦』が解放！装備中のZ-カードはそのまま反映され、撃破で RANK D 昇格＆高レア暗号化データを確定入手！',
     points: [
       {
         icon: '🧬',
@@ -233,14 +234,14 @@ const VR_BRIEFING_CARDS: readonly VrBriefingCardSpec[] = [
         descJa: 'クロノ・リバースやカウンター・ショックなど、その場で戦闘スタイル強化！',
       },
       {
-        icon: '⭐',
-        labelJa: '総合評価（S / A / B / C）',
-        descJa: 'ノーダメージ・PERFECT反転・クリアタイムで高スコア＆Sランクを狙え！',
+        icon: '🔥',
+        labelJa: '最深部ボス：ATLAS-01（RANK E解放）',
+        descJa: '反転＆必殺技で装甲を砕く『BREAK!』5秒間（ダメージ2.0倍）を狙い撃て！',
       },
       {
         icon: '🥇',
-        labelJa: '公式ランキングボード挑戦',
-        descJa: '絶対王者レン・カグラらトップ3の背中を追い、Top 100から駆け上がれ！',
+        labelJa: 'RANK D 昇格 ＆ 公式ランキング',
+        descJa: 'ボス鎮圧で RANK D（アデプト）昇格・SSRショップ解禁・公式順位が大幅ジャンプ！',
       },
     ],
   },
@@ -573,8 +574,14 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
 
   const modeInfo = VR_ACCESS_MODE_LABELS[status.accessMode];
   const missionStage = findStageEntry('chapter1_lab');
+  const bossStage = findStageEntry('chapter1_boss_atlas');
   const practiceStage = findStageEntry('practice_abstract');
   const diverProfile = status.diverProfile;
+  const isOfficialDiver = diverProfile.diverRank !== 'UNRANKED';
+  const bossUnlocked = isBossAtlasUnlocked(
+    diverProfile,
+    status.save.chapter1Cleared,
+  );
   const economy = status.economy;
   const equipSlotLimit = getZCardEquipSlotLimit(diverProfile.diverRank);
   const activeZCardMods = computeZCardCombatModifiers(economy.equippedCardIds);
@@ -1110,18 +1117,15 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                     borderRadius: '999px',
                     fontSize: '12.5px',
                     fontWeight: 900,
-                    background:
-                      diverProfile.diverRank === 'RANK_E'
-                        ? 'linear-gradient(135deg, rgba(251, 191, 36, 0.28), rgba(14, 165, 233, 0.34))'
-                        : 'rgba(30, 41, 59, 0.72)',
-                    border:
-                      diverProfile.diverRank === 'RANK_E'
-                        ? '1px solid rgba(253, 224, 71, 0.85)'
-                        : '1px solid rgba(148, 163, 184, 0.55)',
-                    color:
-                      diverProfile.diverRank === 'RANK_E'
-                        ? '#fef08a'
-                        : '#cbd5e1',
+                    background: isOfficialDiver
+                      ? diverProfile.diverRank === 'RANK_D'
+                        ? 'linear-gradient(135deg, rgba(249, 115, 22, 0.34), rgba(251, 191, 36, 0.36))'
+                        : 'linear-gradient(135deg, rgba(251, 191, 36, 0.28), rgba(14, 165, 233, 0.34))'
+                      : 'rgba(30, 41, 59, 0.72)',
+                    border: isOfficialDiver
+                      ? '1px solid rgba(253, 224, 71, 0.85)'
+                      : '1px solid rgba(148, 163, 184, 0.55)',
+                    color: isOfficialDiver ? '#fef08a' : '#cbd5e1',
                   }}
                 >
                   🎖️ {ariaDialogue.rankBadgeJa}
@@ -1199,10 +1203,9 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                 borderRadius: '14px',
                 background:
                   'linear-gradient(135deg, rgba(8, 42, 74, 0.86), rgba(10, 25, 48, 0.9))',
-                border:
-                  diverProfile.diverRank === 'RANK_E'
-                    ? '1.5px solid rgba(253, 224, 71, 0.58)'
-                    : '1.5px solid rgba(56, 246, 255, 0.52)',
+                border: isOfficialDiver
+                  ? '1.5px solid rgba(253, 224, 71, 0.58)'
+                  : '1.5px solid rgba(56, 246, 255, 0.52)',
                 boxShadow: 'inset 0 1px 0 rgba(186, 230, 253, 0.16)',
               }}
             >
@@ -1527,11 +1530,11 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))',
                     gap: '14px',
                   }}
                 >
-                  {/* 柱1: にんむ（SECTOR-01：旧エネルギー研究所） */}
+                  {/* 柱1A: にんむ（SECTOR-01 模擬戦 Wave 1〜3） */}
                   <section
                     style={{
                       display: 'flex',
@@ -1600,12 +1603,12 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                       <h3
                         style={{
                           margin: 0,
-                          fontSize: '18px',
+                          fontSize: '17.5px',
                           fontWeight: 900,
                           color: '#f0f9ff',
                         }}
                       >
-                        SECTOR-01：旧エネルギー研究所
+                        SECTOR-01 模擬戦（Wave 1〜3）
                       </h3>
                       <p
                         style={{
@@ -1615,7 +1618,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                           color: '#cbd5e1',
                         }}
                       >
-                        都市インフラ統合AI『フロンティア』の暴走を想定した公式鎮圧シナリオ。クリアで ZC ＆ 暗号化Z-カードデータを獲得！
+                        都市インフラ統合AI『フロンティア』の暴走を想定した公式鎮圧シナリオ。クリアで公式ダイバー（RANK E）認定・ZC＆暗号化Z-カードデータを獲得！
                       </p>
 
                       {/* 現在の装備Z-カード＆アクティブ必殺技サマリー */}
@@ -1810,7 +1813,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                           onClick={() => onStartStage('chapter1_lab')}
                           style={{ ...PRIMARY_BTN_STYLE, width: '100%' }}
                         >
-                          ⚡ セクター01 に ダイブする（0円）
+                          ⚡ 模擬戦（Wave 1〜3）へ ダイブ（0円）
                         </button>
                       ) : status.accessMode === 'family' ? (
                         <button
@@ -1850,6 +1853,191 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                             🔐 ほごしゃ せってい を ひらく
                           </button>
                         </div>
+                      )}
+                    </div>
+                  </section>
+
+                  {/* 柱1B: 第1章クライマックス ボス戦（SECTOR-01 最深部：重装甲機 ATLAS-01 鎮圧戦） */}
+                  <section
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      padding: '16px',
+                      borderRadius: '16px',
+                      background:
+                        bossUnlocked && status.accessMode === 'action'
+                          ? 'linear-gradient(160deg, rgba(153, 27, 27, 0.38), rgba(67, 20, 7, 0.72), rgba(15, 23, 42, 0.88))'
+                          : 'linear-gradient(160deg, rgba(69, 10, 10, 0.34), rgba(15, 23, 42, 0.82))',
+                      border:
+                        bossUnlocked && status.accessMode === 'action'
+                          ? '1.5px solid rgba(251, 146, 60, 0.86)'
+                          : '1.5px solid rgba(248, 113, 113, 0.42)',
+                      boxShadow:
+                        bossUnlocked && status.accessMode === 'action'
+                          ? '0 0 24px rgba(234, 88, 12, 0.24)'
+                          : 'none',
+                    }}
+                  >
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontSize: '11.5px',
+                            fontWeight: 900,
+                            color: '#fdba74',
+                            letterSpacing: '0.08em',
+                          }}
+                        >
+                          DEEP REACTOR BOSS // {bossStage.subtitleJa}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: '11px',
+                            fontWeight: 900,
+                            padding: '3px 9px',
+                            borderRadius: '999px',
+                            background: !bossUnlocked
+                              ? 'rgba(127, 29, 29, 0.55)'
+                              : status.accessMode === 'action'
+                                ? 'rgba(234, 88, 12, 0.36)'
+                                : 'rgba(245, 158, 11, 0.22)',
+                            border: !bossUnlocked
+                              ? '1px solid rgba(248, 113, 113, 0.65)'
+                              : status.accessMode === 'action'
+                                ? '1px solid rgba(251, 146, 60, 0.88)'
+                                : '1px solid rgba(251, 191, 36, 0.55)',
+                            color: !bossUnlocked
+                              ? '#fecaca'
+                              : status.accessMode === 'action'
+                                ? '#ffedd5'
+                                : '#fde68a',
+                          }}
+                        >
+                          {!bossUnlocked
+                            ? '🔒 RANK E で解放'
+                            : status.accessMode === 'action'
+                              ? '🔥 挑戦可能'
+                              : status.accessMode === 'family'
+                                ? '🔒 アクション限定'
+                                : '🔒 VRむこう（オフ）'}
+                        </span>
+                      </div>
+
+                      <h3
+                        style={{
+                          margin: 0,
+                          fontSize: '17.5px',
+                          fontWeight: 900,
+                          color: '#fff7ed',
+                          lineHeight: 1.32,
+                        }}
+                      >
+                        SECTOR-01 最深部：重装甲機 ATLAS-01 鎮圧戦
+                      </h3>
+
+                      <p
+                        style={{
+                          margin: 0,
+                          fontSize: '12.5px',
+                          lineHeight: 1.52,
+                          color: '#fed7aa',
+                        }}
+                      >
+                        全高4.5mの四脚重装甲ボスが溶鉱炉リアクターで起動！熱線スイープ・四脚プレス・ミサイル斉射を反転で切り抜け、装甲を砕く『BREAK!』5秒間（ダメージ2.0倍）に全火力を叩き込め！
+                      </p>
+
+                      {/* ボス報酬・装備反映・最速記録サマリー */}
+                      <div
+                        style={{
+                          padding: '9px 11px',
+                          borderRadius: '11px',
+                          background: 'rgba(28, 12, 12, 0.72)',
+                          border: '1px solid rgba(251, 146, 60, 0.5)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '5px',
+                          fontSize: '11.5px',
+                        }}
+                      >
+                        <div style={{ color: '#fef08a', fontWeight: 900 }}>
+                          💎 報酬：500〜900 ZC（初回 +300 ZC）＋ 暗号化データ 2個確定（SSR / LEGEND高確率）
+                        </div>
+                        <div style={{ color: '#bae6fd', fontWeight: 700 }}>
+                          🎖️ 初回撃破で <strong style={{ color: '#fde047' }}>RANK D（アデプト）</strong> へ昇格 ／ 装備中のZ-カード（{economy.equippedCardIds.length}枚）＆強化そのまま反映
+                        </div>
+                        {diverProfile.fastestAtlasSec !== null && (
+                          <div
+                            style={{
+                              color: '#6ee7b7',
+                              fontWeight: 800,
+                              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                            }}
+                          >
+                            ⚡ 最速撃破：{formatVrTimeMs(Math.round(diverProfile.fastestAtlasSec * 1000))}（鎮圧 {diverProfile.atlasClearCount}回）
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {!bossUnlocked ? (
+                        <div
+                          style={{
+                            padding: '10px 12px',
+                            borderRadius: '11px',
+                            background: 'rgba(69, 10, 10, 0.62)',
+                            border: '1px solid rgba(248, 113, 113, 0.55)',
+                            color: '#fecaca',
+                            fontSize: '12px',
+                            fontWeight: 800,
+                            lineHeight: 1.48,
+                            textAlign: 'center',
+                          }}
+                        >
+                          🔒 セクター01模擬戦をクリアして公式ダイバー（RANK E）になると解放
+                        </div>
+                      ) : status.accessMode === 'action' ? (
+                        <button
+                          type="button"
+                          onClick={() => onStartStage('chapter1_boss_atlas')}
+                          style={{
+                            ...PRIMARY_BTN_STYLE,
+                            width: '100%',
+                            background:
+                              'linear-gradient(135deg, #dc2626 0%, #ea580c 52%, #f59e0b 100%)',
+                            border: '1.5px solid #fed7aa',
+                            color: '#ffffff',
+                            boxShadow: '0 8px 24px rgba(234, 88, 12, 0.45)',
+                          }}
+                        >
+                          🔥 ATLAS-01 鎮圧戦 へ ダイブ（0円）
+                        </button>
+                      ) : status.accessMode === 'family' ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenGuardianModal('action')}
+                          style={{ ...AMBER_BTN_STYLE, width: '100%' }}
+                        >
+                          🔒 ほごしゃ かくにん で かいほう
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onOpenGuardianModal('action')}
+                          style={{ ...SECONDARY_BTN_STYLE, width: '100%' }}
+                        >
+                          🔐 ほごしゃ せってい を ひらく
+                        </button>
                       )}
                     </div>
                   </section>
@@ -3105,10 +3293,9 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                       padding: '14px',
                       borderRadius: '14px',
                       background: 'rgba(15, 30, 52, 0.78)',
-                      border:
-                        diverProfile.diverRank === 'RANK_E'
-                          ? '1.5px solid rgba(253, 224, 71, 0.65)'
-                          : '1px solid rgba(56, 189, 248, 0.35)',
+                      border: isOfficialDiver
+                        ? '1.5px solid rgba(253, 224, 71, 0.65)'
+                        : '1px solid rgba(56, 189, 248, 0.35)',
                     }}
                   >
                     <div style={{ fontSize: '12px', color: '#7dd3fc', fontWeight: 700 }}>
@@ -3119,13 +3306,69 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                         fontSize: '20px',
                         fontWeight: 900,
                         marginTop: '6px',
-                        color:
-                          diverProfile.diverRank === 'RANK_E'
-                            ? '#fde047'
-                            : '#cbd5e1',
+                        color: isOfficialDiver ? '#fde047' : '#cbd5e1',
                       }}
                     >
                       {ariaDialogue.rankBadgeJa}
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: '14px',
+                      borderRadius: '14px',
+                      background: 'rgba(42, 16, 16, 0.78)',
+                      border:
+                        diverProfile.fastestAtlasSec !== null
+                          ? '1.5px solid rgba(251, 146, 60, 0.72)'
+                          : '1px solid rgba(248, 113, 113, 0.35)',
+                    }}
+                  >
+                    <div style={{ fontSize: '12px', color: '#fdba74', fontWeight: 800 }}>
+                      ATLAS-01 最速撃破タイム
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                        fontVariantNumeric: 'tabular-nums',
+                        fontSize: '22px',
+                        fontWeight: 900,
+                        marginTop: '6px',
+                        color:
+                          diverProfile.fastestAtlasSec !== null
+                            ? '#fef08a'
+                            : '#94a3b8',
+                      }}
+                    >
+                      {diverProfile.fastestAtlasSec !== null
+                        ? formatVrTimeMs(
+                            Math.round(diverProfile.fastestAtlasSec * 1000),
+                          )
+                        : '未記録'}
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: '14px',
+                      borderRadius: '14px',
+                      background: 'rgba(42, 16, 16, 0.78)',
+                      border: '1px solid rgba(251, 146, 60, 0.45)',
+                    }}
+                  >
+                    <div style={{ fontSize: '12px', color: '#fdba74', fontWeight: 800 }}>
+                      ATLAS-01 鎮圧回数
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '26px',
+                        fontWeight: 900,
+                        marginTop: '4px',
+                        color: '#fed7aa',
+                      }}
+                    >
+                      {diverProfile.atlasClearCount}{' '}
+                      <span style={{ fontSize: '14px', fontWeight: 700 }}>かい</span>
                     </div>
                   </div>
 
