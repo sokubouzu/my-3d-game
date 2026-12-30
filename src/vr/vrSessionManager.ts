@@ -79,6 +79,7 @@ export interface VrSessionHostCallbacks {
     runTutorial?: boolean;
     hasSeenSector01Intro?: boolean;
     hasSeenBossAtlasIntro?: boolean;
+    hasSeenSector02Intro?: boolean;
     equippedCardIds?: readonly VrZCardId[];
   }) => boolean;
   readonly onVrCombatPauseChanged?: (paused: boolean) => void;
@@ -528,6 +529,10 @@ export class VrSessionManager {
       fastestAtlasSec: this.diverProfile.fastestAtlasSec,
       atlasClearCount: this.diverProfile.atlasClearCount,
       hasSeenBossAtlasIntro: this.diverProfile.hasSeenBossAtlasIntro,
+      fastestSector02Sec: this.diverProfile.fastestSector02Sec,
+      sector02ClearCount: this.diverProfile.sector02ClearCount,
+      hasSeenSector02Intro: this.diverProfile.hasSeenSector02Intro,
+      beatBlazeRecord: this.diverProfile.beatBlazeRecord,
       zc: this.economy.zc,
       ownedCards: { ...this.economy.ownedCards },
       pendingDrops: this.economy.pendingDrops.map((d) => ({ ...d })),
@@ -565,6 +570,17 @@ export class VrSessionManager {
     this.diverProfile = {
       ...this.diverProfile,
       hasSeenBossAtlasIntro: true,
+    };
+    this.callbacks.onSaveDirty?.();
+    this.notifyStatusChanged();
+  }
+
+  markSector02IntroSeen(): void {
+    if (this.disposed) return;
+    if (this.diverProfile.hasSeenSector02Intro) return;
+    this.diverProfile = {
+      ...this.diverProfile,
+      hasSeenSector02Intro: true,
     };
     this.callbacks.onSaveDirty?.();
     this.notifyStatusChanged();
@@ -921,17 +937,20 @@ export class VrSessionManager {
 
     const prevClearCount = this.diverProfile.clearCount;
     const prevAtlasClearCount = this.diverProfile.atlasClearCount;
+    const prevSector02ClearCount = this.diverProfile.sector02ClearCount;
     const progEval = evaluateDiverRankProgression(this.diverProfile, summary);
     this.diverProfile = progEval.nextProfile;
     this.lastProgression = progEval.progression;
 
-    // PR #3 / #4: 模擬戦・ボス戦クリア時の ZC ＆ 暗号化データドロップ（街の円は 1円も変更しない）
+    // PR #3〜#6: 模擬戦・ボス戦・電脳竹芝本戦クリア時の ZC ＆ 暗号化データドロップ（街の円は 1円も変更しない）
     const rewardGrant = computeVrCombatClearRewards({
       stageId: summary.stageId,
       outcome: summary.outcome,
       rank: summary.rank,
       isFirstChapter1Clear: prevClearCount === 0,
       isFirstBossAtlasClear: prevAtlasClearCount === 0,
+      isFirstSector02Clear: prevSector02ClearCount === 0,
+      beatBlazeRecord: progEval.progression.beatBlazeRecordThisRun === true,
       runId: summary.runId,
     });
     if (
@@ -957,7 +976,10 @@ export class VrSessionManager {
       summary.reversalCount > 0 ||
       rewardGrant.totalZcEarned > 0 ||
       progEval.progression.promotedToRankD === true ||
-      progEval.progression.isNewFastestAtlas === true
+      progEval.progression.promotedToRankC === true ||
+      progEval.progression.isNewFastestAtlas === true ||
+      progEval.progression.isNewFastestSector02 === true ||
+      progEval.progression.beatBlazeRecordThisRun === true
     ) {
       this.callbacks.onSaveDirty?.();
     }
@@ -1168,6 +1190,7 @@ export class VrSessionManager {
           runTutorial,
           hasSeenSector01Intro: this.diverProfile.hasSeenSector01Intro,
           hasSeenBossAtlasIntro: this.diverProfile.hasSeenBossAtlasIntro,
+          hasSeenSector02Intro: this.diverProfile.hasSeenSector02Intro,
           equippedCardIds: [...this.economy.equippedCardIds],
         });
         if (!combatStarted) {
@@ -1377,6 +1400,7 @@ export class VrSessionManager {
         runTutorial,
         hasSeenSector01Intro: this.diverProfile.hasSeenSector01Intro,
         hasSeenBossAtlasIntro: this.diverProfile.hasSeenBossAtlasIntro,
+        hasSeenSector02Intro: this.diverProfile.hasSeenSector02Intro,
         equippedCardIds: [...this.economy.equippedCardIds],
       });
       this.callbacks.onVrUiClickSe?.();
@@ -1389,7 +1413,7 @@ export class VrSessionManager {
       activeStageId === 'chapter1_boss_atlas'
         ? 'ATLAS-01 鎮圧戦 即再戦スタート！'
         : activeStageId === 'sector02_cyber_takeshiba'
-          ? 'SECTOR-02 電脳竹芝 試走リトライ！'
+          ? 'SECTOR-02 電脳竹芝本戦 即再戦スタート！'
           : 'スタートパッド から もういちど！',
     );
     this.notifyStatusChanged();

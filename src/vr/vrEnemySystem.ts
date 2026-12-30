@@ -11,21 +11,27 @@ import * as THREE from 'three';
 import {
   VR_BOSS_ATLAS_CONSTANTS,
   VR_COMBAT_CONSTANTS,
+  VR_SNIPER_DRONE_CONSTANTS,
   type VrBossAttackKind,
   type VrBossHudSnapshot,
+  type VrBossProfileConfig,
+  type VrBossVariantId,
   type VrEnemyAiState,
   type VrEnemyKind,
   type VrEnemySnapshot,
   type VrEnemyWaveProgress,
+  type VrSniperLaserRenderItem,
   type VrStageArenaDefinition,
   type VrTelegraphWaveSpec,
 } from './vrCombatTypes';
 import {
+  VR_BOSS_PROFILES,
   applyBossAtlasDamage,
   clampPositionToStageArena,
   computeBossAtlasLaserSweepState,
   computeZeroNovaKnockbackOffset,
   createInitialBossAtlasState,
+  evaluateSniperLaserLine,
   getStageArenaDefinition,
   selectNextBossAtlasAttack,
   stepBossAtlasState,
@@ -81,6 +87,22 @@ export interface VrBossMissileLaunchSpec {
 
 export interface VrEnemySystemCallbacks {
   readonly onEmitTelegraph?: (wave: VrTelegraphWaveSpec) => void;
+  readonly onUpdateTelegraphLine?: (
+    attackId: string,
+    originX: number,
+    originZ: number,
+    dirX: number,
+    dirZ: number,
+    lengthM: number,
+  ) => void;
+  readonly onSniperAimStart?: (enemy: VrEnemySnapshot) => void;
+  readonly onSniperFire?: (
+    enemy: VrEnemySnapshot,
+    endX: number,
+    endY: number,
+    endZ: number,
+    blockedByMonolith: boolean,
+  ) => void;
   readonly onEmitEnemyProjectile?: (spec: VrEnemyProjectileSpawnSpec) => void;
   readonly onEnemyChargeStart?: (enemy: VrEnemySnapshot, heavy: boolean) => void;
   readonly onSentinelFootstep?: (
@@ -95,6 +117,10 @@ export interface VrEnemySystemCallbacks {
     nextWaveIndex: number,
   ) => void;
   readonly onWalkerSpawned?: (enemy: VrEnemySnapshot) => void;
+  readonly onBossSpawned?: (
+    enemy: VrEnemySnapshot,
+    profile: VrBossProfileConfig,
+  ) => void;
   readonly onBossLaserSweepStart?: (enemy: VrEnemySnapshot) => void;
   readonly onBossSlamImpact?: (
     enemy: VrEnemySnapshot,
@@ -138,6 +164,9 @@ export interface VrEnemySystemHandle {
   enforceSafetyMode(phase: VrScenePhase, accessMode: VrAccessMode): void;
   getActiveEnemies(): readonly VrEnemySnapshot[];
   getWaveProgress(): VrEnemyWaveProgress;
+  setExternalDamageMultiplier(mult: number): void;
+  applyGlobalFlinch(flinchSec: number): void;
+  getSniperLaserRenderItems(): readonly VrSniperLaserRenderItem[];
   applyDamageToEnemy(
     enemyId: string,
     damage: number,
@@ -228,6 +257,7 @@ interface WaveSpawnSpec {
   readonly canTelegraph: boolean;
   readonly telegraphIntervalSec: number;
   readonly orbitSign: 1 | -1;
+  readonly bossVariantId?: VrBossVariantId;
 }
 
 interface WaveConfig {
@@ -431,6 +461,17 @@ interface EnemyRuntime {
   bossMissileBurstRemaining: number;
   bossMissileBurstTimerSec: number;
   bossMissileFiredCount: number;
+  bossVariantId: VrBossVariantId;
+  bossProfile: VrBossProfileConfig;
+  bossOverclockHaloGroup: THREE.Group | null;
+  sniperLaserActive: boolean;
+  sniperLaserBlockedByMonolith: boolean;
+  sniperLaserEndX: number;
+  sniperLaserEndY: number;
+  sniperLaserEndZ: number;
+  sniperLaserNormalX: number;
+  sniperLaserNormalZ: number;
+  sniperAimCallbackFired: boolean;
 }
 
 const ARENA_MIN_CENTER_RADIUS_M = 3.45;
@@ -691,28 +732,28 @@ const BOSS_ATLAS_WAVES: readonly WaveConfig[] = [
   },
 ];
 
-const SECTOR02_TRIAL_WAVES: readonly WaveConfig[] = [
+const SECTOR02_BATTLE_WAVES: readonly WaveConfig[] = [
   {
     waveIndex: 1,
     objectiveJa:
-      'WAVE 1/3：電脳竹芝ベイサイド 試走開幕！ブーストパッドで駆け抜け、広域ドローン 3機を撃破せよ！',
+      'PHASE 1/3：電脳竹芝ベイサイド前哨戦！柱で狙撃レーザーを遮断し全5機を撃破せよ！',
     spawns: [
       {
         kind: 'sec_drone_01',
         x: -16.5,
         z: -6.5,
-        initialDelaySec: 0.85,
+        initialDelaySec: 0.9,
         canTelegraph: true,
-        telegraphIntervalSec: 1.65,
+        telegraphIntervalSec: 1.75,
         orbitSign: 1,
       },
       {
         kind: 'sec_drone_01',
         x: 0.0,
-        z: -14.5,
+        z: -13.5,
         initialDelaySec: 1.35,
         canTelegraph: true,
-        telegraphIntervalSec: 1.75,
+        telegraphIntervalSec: 1.85,
         orbitSign: -1,
       },
       {
@@ -721,103 +762,113 @@ const SECTOR02_TRIAL_WAVES: readonly WaveConfig[] = [
         z: -6.5,
         initialDelaySec: 1.8,
         canTelegraph: true,
-        telegraphIntervalSec: 1.8,
+        telegraphIntervalSec: 1.9,
         orbitSign: 1,
+      },
+      {
+        kind: 'sniper_drone_02',
+        x: -24.0,
+        z: -19.5,
+        initialDelaySec: 1.25,
+        canTelegraph: true,
+        telegraphIntervalSec: VR_SNIPER_DRONE_CONSTANTS.ATTACK_INTERVAL_SEC,
+        orbitSign: 1,
+      },
+      {
+        kind: 'sniper_drone_02',
+        x: 24.0,
+        z: -19.5,
+        initialDelaySec: 2.15,
+        canTelegraph: true,
+        telegraphIntervalSec: VR_SNIPER_DRONE_CONSTANTS.ATTACK_INTERVAL_SEC,
+        orbitSign: -1,
       },
     ],
   },
   {
     waveIndex: 2,
     objectiveJa:
-      'WAVE 2/3：大型ウォーカー投入！遮蔽モノリスで射線を切りながら全4機を制圧せよ！',
+      'PHASE 2/3：暴走データリレー2基を破壊して敵バリアを解除し、全5機を制圧せよ！',
     spawns: [
       {
         kind: 'sentinel_02',
-        x: 0.0,
-        z: -18.5,
-        initialDelaySec: 0.8,
+        x: -11.5,
+        z: -17.5,
+        initialDelaySec: 0.9,
         canTelegraph: true,
-        telegraphIntervalSec: 1.4,
+        telegraphIntervalSec: 1.5,
         orbitSign: 1,
       },
       {
-        kind: 'sec_drone_01',
-        x: -24.0,
-        z: 4.5,
-        initialDelaySec: 1.0,
+        kind: 'sentinel_02',
+        x: 11.5,
+        z: -17.5,
+        initialDelaySec: 1.65,
         canTelegraph: true,
-        telegraphIntervalSec: 1.75,
+        telegraphIntervalSec: 1.6,
+        orbitSign: -1,
+      },
+      {
+        kind: 'sniper_drone_02',
+        x: -27.5,
+        z: -8.5,
+        initialDelaySec: 1.35,
+        canTelegraph: true,
+        telegraphIntervalSec: VR_SNIPER_DRONE_CONSTANTS.ATTACK_INTERVAL_SEC,
         orbitSign: 1,
       },
       {
-        kind: 'sec_drone_01',
-        x: 24.0,
-        z: 4.5,
-        initialDelaySec: 1.55,
+        kind: 'sniper_drone_02',
+        x: 27.5,
+        z: -8.5,
+        initialDelaySec: 2.25,
         canTelegraph: true,
-        telegraphIntervalSec: 1.85,
+        telegraphIntervalSec: VR_SNIPER_DRONE_CONSTANTS.ATTACK_INTERVAL_SEC,
         orbitSign: -1,
       },
       {
         kind: 'sec_drone_01',
         x: 0.0,
-        z: -5.5,
-        initialDelaySec: 2.0,
+        z: -7.5,
+        initialDelaySec: 1.9,
         canTelegraph: true,
-        telegraphIntervalSec: 1.9,
-        orbitSign: -1,
+        telegraphIntervalSec: 1.95,
+        orbitSign: 1,
       },
     ],
   },
   {
     waveIndex: 3,
     objectiveJa:
-      'WAVE 3/3：公開マッチ最終ウェーブ！ブースト加速＆反転コンボで竹芝セクターを完全制圧！',
+      'PHASE 3/3：過電流ボス『ATLAS-01 OVERCLOCK』＋護衛ドローン2機を撃破せよ！',
     spawns: [
       {
-        kind: 'sentinel_02',
-        x: -14.5,
-        z: -18.0,
-        initialDelaySec: 0.75,
-        canTelegraph: true,
-        telegraphIntervalSec: 1.45,
-        orbitSign: 1,
-      },
-      {
-        kind: 'sentinel_02',
-        x: 14.5,
-        z: -18.0,
-        initialDelaySec: 1.55,
-        canTelegraph: true,
-        telegraphIntervalSec: 1.55,
-        orbitSign: -1,
-      },
-      {
-        kind: 'sec_drone_01',
-        x: -26.5,
-        z: -8.0,
-        initialDelaySec: 1.1,
-        canTelegraph: true,
-        telegraphIntervalSec: 1.8,
-        orbitSign: -1,
-      },
-      {
-        kind: 'sec_drone_01',
+        kind: 'boss_atlas_01',
+        bossVariantId: 'atlas_01_overclock',
         x: 0.0,
-        z: -21.0,
-        initialDelaySec: 1.65,
+        z: -14.0,
+        initialDelaySec: 2.35,
         canTelegraph: true,
         telegraphIntervalSec: 1.85,
         orbitSign: 1,
       },
       {
         kind: 'sec_drone_01',
-        x: 26.5,
-        z: -8.0,
-        initialDelaySec: 2.1,
+        x: -18.0,
+        z: -10.0,
+        initialDelaySec: 1.5,
         canTelegraph: true,
-        telegraphIntervalSec: 1.9,
+        telegraphIntervalSec: 2.1,
         orbitSign: 1,
+      },
+      {
+        kind: 'sec_drone_01',
+        x: 18.0,
+        z: -10.0,
+        initialDelaySec: 2.05,
+        canTelegraph: true,
+        telegraphIntervalSec: 2.15,
+        orbitSign: -1,
       },
     ],
   },
@@ -842,6 +893,11 @@ const COLOR_REVERSAL_CYAN_FLASH = new THREE.Color(0x38f6ff);
 const COLOR_PEARL_BASE = new THREE.Color(0xf4f9ff);
 const COLOR_SENTINEL_VULN = new THREE.Color(0x2deeff);
 const COLOR_DARK_OFF = new THREE.Color(0x162432);
+const COLOR_SNIPER_ARMOR_TINT = new THREE.Color(0x9b287b);
+const COLOR_SNIPER_CORE_RED = new THREE.Color(0xff1438);
+const COLOR_OVERCLOCK_ARMOR_TINT = new THREE.Color(0x6e2cff);
+const COLOR_OVERCLOCK_CYAN = new THREE.Color(0x24f5ff);
+const COLOR_RELAY_BARRIER_TINT = new THREE.Color(0xff2e55);
 
 // =============================================================================
 // ユーティリティ関数
@@ -885,8 +941,17 @@ function isEnemyKindAllowed(
   if (stageId === 'chapter1_boss_atlas') {
     return accessMode === 'action' && kind === 'boss_atlas_01';
   }
+  if (stageId === 'sector02_cyber_takeshiba') {
+    return (
+      accessMode === 'action' &&
+      (kind === 'sec_drone_01' ||
+        kind === 'sniper_drone_02' ||
+        kind === 'sentinel_02' ||
+        kind === 'boss_atlas_01')
+    );
+  }
   return (
-    (stageId === 'chapter1_lab' || stageId === 'sector02_cyber_takeshiba') &&
+    stageId === 'chapter1_lab' &&
     accessMode === 'action' &&
     (kind === 'sec_drone_01' || kind === 'sentinel_02')
   );
@@ -1358,6 +1423,8 @@ interface SharedEnemyGeometries {
 
   // ATLAS-01 Boss Core Beacon
   readonly bossCoreGeo: THREE.BufferGeometry;
+  readonly bossOverclockHaloOuterGeo: THREE.BufferGeometry;
+  readonly bossOverclockHaloInnerGeo: THREE.BufferGeometry;
 }
 
 function createSharedEnemyGeometries(): SharedEnemyGeometries {
@@ -1646,6 +1713,8 @@ function createSharedEnemyGeometries(): SharedEnemyGeometries {
   const sentFootToeGeo = track(new THREE.BoxGeometry(0.075, 0.065, 0.20));
   const sentFootHeelGeo = track(new THREE.BoxGeometry(0.13, 0.06, 0.13));
   const bossCoreGeo = track(new THREE.SphereGeometry(0.46, 14, 10));
+  const bossOverclockHaloOuterGeo = track(new THREE.TorusGeometry(2.15, 0.085, 8, 40));
+  const bossOverclockHaloInnerGeo = track(new THREE.TorusGeometry(1.48, 0.06, 8, 32));
 
   return {
     all,
@@ -1698,6 +1767,8 @@ function createSharedEnemyGeometries(): SharedEnemyGeometries {
     sentFootToeGeo,
     sentFootHeelGeo,
     bossCoreGeo,
+    bossOverclockHaloOuterGeo,
+    bossOverclockHaloInnerGeo,
   };
 }
 
@@ -1794,6 +1865,7 @@ export function createVrEnemySystem(
   let allWavesEnemiesCleared = false;
   let holdWaveAdvance = false;
   let awaitingNextWaveAdvance = false;
+  let externalDamageMultiplier = 1.0;
   let enemySeq = 0;
   let attackSeq = 0;
   let lastKnownMissionTimeSec = 0;
@@ -1801,6 +1873,7 @@ export function createVrEnemySystem(
   const enemies: EnemyRuntime[] = [];
   const activeEnemiesCache: VrEnemySnapshot[] = [];
   const novaCandidateIds: string[] = [];
+  const sniperLaserRenderBuffer: VrSniperLaserRenderItem[] = [];
 
   const waveProgressCache: MutableWaveProgress = {
     stageId: null,
@@ -1832,6 +1905,10 @@ export function createVrEnemySystem(
     activeAttack: null,
     introBannerRemainingSec: 0,
     introBannerProgress01: 0,
+    variantId: 'atlas_01_standard',
+    warningBannerTitle: VR_BOSS_PROFILES.atlas_01_standard.warningBannerTitle,
+    warningBannerSubtitle:
+      VR_BOSS_PROFILES.atlas_01_standard.warningBannerSubtitle,
   };
 
   const bossLaserStateCache = {
@@ -2417,10 +2494,111 @@ export function createVrEnemySystem(
     return { mesh, mat };
   }
 
+  function applySniperDroneMaterialTint(glb: VrClonedModelInstance): void {
+    const mats = glb.materials;
+    for (let i = 0; i < mats.length; i += 1) {
+      const rec = mats[i];
+      const nameLower = rec.material.name.toLowerCase();
+      const isCore =
+        nameLower.includes('emiss') ||
+        nameLower.includes('glow') ||
+        nameLower.includes('core') ||
+        nameLower.includes('eye') ||
+        nameLower.includes('lens') ||
+        nameLower.includes('light') ||
+        rec.baseEmissiveIntensity > 0.45;
+      if (isCore) {
+        rec.baseColor.copy(COLOR_SNIPER_CORE_RED);
+        rec.baseEmissive.copy(COLOR_SNIPER_CORE_RED);
+        rec.baseEmissiveIntensity = Math.max(1.85, rec.baseEmissiveIntensity * 1.45);
+      } else {
+        rec.baseColor.lerp(COLOR_SNIPER_ARMOR_TINT, 0.72);
+        rec.baseEmissive.copy(COLOR_SNIPER_ARMOR_TINT);
+        rec.baseEmissiveIntensity = Math.max(0.32, rec.baseEmissiveIntensity);
+      }
+      rec.material.color.copy(rec.baseColor);
+      rec.material.emissive.copy(rec.baseEmissive);
+      rec.material.emissiveIntensity = rec.baseEmissiveIntensity;
+    }
+  }
+
+  function applyOverclockBossMaterialTint(glb: VrClonedModelInstance): void {
+    const mats = glb.materials;
+    for (let i = 0; i < mats.length; i += 1) {
+      const rec = mats[i];
+      const nameLower = rec.material.name.toLowerCase();
+      const isCore =
+        nameLower.includes('emiss') ||
+        nameLower.includes('glow') ||
+        nameLower.includes('core') ||
+        nameLower.includes('eye') ||
+        nameLower.includes('light') ||
+        rec.baseEmissiveIntensity > 0.45;
+      if (isCore) {
+        rec.baseColor.copy(COLOR_OVERCLOCK_CYAN);
+        rec.baseEmissive.copy(COLOR_OVERCLOCK_CYAN);
+        rec.baseEmissiveIntensity = Math.max(1.65, rec.baseEmissiveIntensity * 1.5);
+      } else {
+        rec.baseColor.lerp(COLOR_OVERCLOCK_ARMOR_TINT, 0.56);
+        rec.baseEmissive.copy(COLOR_OVERCLOCK_ARMOR_TINT);
+        rec.baseEmissiveIntensity = Math.max(0.28, rec.baseEmissiveIntensity * 1.25);
+      }
+      rec.material.color.copy(rec.baseColor);
+      rec.material.emissive.copy(rec.baseEmissive);
+      rec.material.emissiveIntensity = rec.baseEmissiveIntensity;
+    }
+  }
+
+  function attachBossOverclockHaloRig(
+    targetParent: THREE.Object3D,
+    owned: THREE.Material[],
+    attachedToTorso: boolean,
+  ): THREE.Group {
+    const group = new THREE.Group();
+    group.name = 'BossOverclockHaloRig';
+    group.position.set(0, attachedToTorso ? 0.55 : 2.95, attachedToTorso ? -1.15 : -1.25);
+
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0x24f5ff,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+    });
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: 0xba3bff,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    owned.push(outerMat, innerMat);
+
+    const outerMesh = new THREE.Mesh(geos.bossOverclockHaloOuterGeo, outerMat);
+    outerMesh.castShadow = false;
+    outerMesh.receiveShadow = false;
+    outerMesh.renderOrder = 26;
+    group.add(outerMesh);
+
+    const innerMesh = new THREE.Mesh(geos.bossOverclockHaloInnerGeo, innerMat);
+    innerMesh.rotation.y = Math.PI * 0.18;
+    innerMesh.castShadow = false;
+    innerMesh.receiveShadow = false;
+    innerMesh.renderOrder = 27;
+    group.add(innerMesh);
+
+    targetParent.add(group);
+    return group;
+  }
+
   function spawnEnemyFromSpec(spec: WaveSpawnSpec): EnemyRuntime | null {
     if (!isEnemyKindAllowed(spec.kind, currentStageId, currentAccessMode)) {
       return null;
     }
+
+    const bossVariantId: VrBossVariantId =
+      spec.kind === 'boss_atlas_01'
+        ? (spec.bossVariantId ?? 'atlas_01_standard')
+        : 'atlas_01_standard';
+    const bossProfile = VR_BOSS_PROFILES[bossVariantId];
 
     enemySeq += 1;
     const id = `${spec.kind}_${activeRunId}_w${waveIndex}_${enemySeq}`;
@@ -2441,7 +2619,9 @@ export function createVrEnemySystem(
           ? 0.92
           : spec.kind === 'sentinel_02'
             ? 1.52
-            : 0.78;
+            : spec.kind === 'sniper_drone_02'
+              ? 0.86
+              : 0.78;
     const shadowMesh = new THREE.Mesh(geos.groundAoGeo, sharedGroundAoMat);
     shadowMesh.position.y = 0.015;
     shadowMesh.scale.set(baseShadowScale, 1, baseShadowScale);
@@ -2459,6 +2639,7 @@ export function createVrEnemySystem(
     let bossAnim: BossAtlasAnimRig | null = null;
     let bossCoreMesh: THREE.Mesh | null = null;
     let bossCoreMat: THREE.MeshBasicMaterial | null = null;
+    let bossOverclockHaloGroup: THREE.Group | null = null;
     let droneThruster: DroneThrusterRig | null = null;
 
     // 外部テスト用 GLB フックを最優先し、未指定時は実 GLB を適用（未読込時はプロシージャルでフォールバック）
@@ -2468,18 +2649,33 @@ export function createVrEnemySystem(
       modelWrapper.add(overrideObj);
     } else if (spec.kind === 'hologram_target') {
       holoParts = buildHologramVisual(modelWrapper, ownedMaterials);
-    } else if (spec.kind === 'sec_drone_01') {
+    } else if (spec.kind === 'sec_drone_01' || spec.kind === 'sniper_drone_02') {
       glbInstance = createVrAssetModelSync('sec_drone_01');
       if (glbInstance) {
+        if (spec.kind === 'sniper_drone_02') {
+          applySniperDroneMaterialTint(glbInstance);
+        }
         modelWrapper.add(glbInstance.root);
         droneThruster = attachDroneThrusterRig(modelWrapper, ownedMaterials);
+        if (spec.kind === 'sniper_drone_02' && droneThruster) {
+          droneThruster.outerMat.color.setHex(0xff2a6d);
+          droneThruster.coreMat.color.setHex(0xff80a8);
+        }
       } else {
         droneParts = buildSecDroneVisual(modelWrapper, ownedMaterials);
+        if (spec.kind === 'sniper_drone_02') {
+          droneParts.armorMat.color.lerp(COLOR_SNIPER_ARMOR_TINT, 0.72);
+          droneParts.visorMat.emissive.copy(COLOR_SNIPER_CORE_RED);
+          droneParts.accentMat.emissive.copy(COLOR_SNIPER_CORE_RED);
+        }
         void preloadVrChapter1EnemyModels();
       }
     } else if (spec.kind === 'boss_atlas_01') {
       glbInstance = createVrAssetModelSync('boss_atlas_01');
       if (glbInstance) {
+        if (bossProfile.variantId === 'atlas_01_overclock') {
+          applyOverclockBossMaterialTint(glbInstance);
+        }
         modelWrapper.add(glbInstance.root);
         bossAnim = createBossAtlasAnimRig(glbInstance);
         const coreParent = bossAnim?.torsoNode ?? modelWrapper;
@@ -2490,11 +2686,25 @@ export function createVrEnemySystem(
         );
         bossCoreMesh = core.mesh;
         bossCoreMat = core.mat;
+        if (bossProfile.hasOverclockRing) {
+          bossOverclockHaloGroup = attachBossOverclockHaloRig(
+            coreParent,
+            ownedMaterials,
+            bossAnim?.torsoNode !== null,
+          );
+        }
       } else {
         buildBossAtlasFallbackVisual(modelWrapper, ownedMaterials);
         const core = attachBossCoreBeacon(modelWrapper, ownedMaterials, false);
         bossCoreMesh = core.mesh;
         bossCoreMat = core.mat;
+        if (bossProfile.hasOverclockRing) {
+          bossOverclockHaloGroup = attachBossOverclockHaloRig(
+            modelWrapper,
+            ownedMaterials,
+            false,
+          );
+        }
         void preloadVrBossAtlas01Model();
       }
     } else {
@@ -2512,28 +2722,34 @@ export function createVrEnemySystem(
 
     const maxHp =
       spec.kind === 'boss_atlas_01'
-        ? VR_BOSS_ATLAS_CONSTANTS.MAX_HP
+        ? bossProfile.maxHp
         : spec.kind === 'hologram_target'
           ? HOLOGRAM_HP
-          : spec.kind === 'sec_drone_01'
-            ? DRONE_HP
-            : SENTINEL_HP;
+          : spec.kind === 'sniper_drone_02'
+            ? VR_SNIPER_DRONE_CONSTANTS.HP
+            : spec.kind === 'sec_drone_01'
+              ? DRONE_HP
+              : SENTINEL_HP;
     const aimHeightOffsetM =
       spec.kind === 'boss_atlas_01'
         ? 2.45
         : spec.kind === 'hologram_target'
           ? 1.28
-          : spec.kind === 'sec_drone_01'
-            ? DRONE_HOVER_Y
-            : 1.75;
+          : spec.kind === 'sniper_drone_02'
+            ? VR_SNIPER_DRONE_CONSTANTS.HOVER_Y
+            : spec.kind === 'sec_drone_01'
+              ? DRONE_HOVER_Y
+              : 1.75;
     const hitRadiusM =
       spec.kind === 'boss_atlas_01'
         ? 2.55
         : spec.kind === 'hologram_target'
           ? 0.72
-          : spec.kind === 'sec_drone_01'
-            ? 0.72
-            : 1.15;
+          : spec.kind === 'sniper_drone_02'
+            ? 0.80
+            : spec.kind === 'sec_drone_01'
+              ? 0.72
+              : 1.15;
 
     const initialYaw = Math.atan2(
       VR_STAGE_CONFIG.spawnPose.x - spec.x,
@@ -2550,7 +2766,9 @@ export function createVrEnemySystem(
           ? 0.42
           : 0.34;
     const bossLogic =
-      spec.kind === 'boss_atlas_01' ? createInitialBossAtlasState() : null;
+      spec.kind === 'boss_atlas_01'
+        ? createInitialBossAtlasState(bossProfile.maxHp, bossProfile.maxArmor)
+        : null;
 
     const snapshot: MutableEnemySnapshot = {
       id,
@@ -2640,15 +2858,29 @@ export function createVrEnemySystem(
       bossLogic,
       bossAttackKind: 'laser_sweep',
       bossAttackIndex: 0,
-      bossNextCooldownSec: 2.1,
+      bossNextCooldownSec: Math.max(0.95, 2.1 / bossProfile.tempoScale),
       bossLaserCenterYaw: initialYaw,
       bossLaserSweepSoundPlayed: false,
       bossMissileBurstRemaining: 0,
       bossMissileBurstTimerSec: 0,
       bossMissileFiredCount: 0,
+      bossVariantId,
+      bossProfile,
+      bossOverclockHaloGroup,
+      sniperLaserActive: false,
+      sniperLaserBlockedByMonolith: false,
+      sniperLaserEndX: spec.x,
+      sniperLaserEndY: aimHeightOffsetM,
+      sniperLaserEndZ: spec.z,
+      sniperLaserNormalX: 0,
+      sniperLaserNormalZ: 0,
+      sniperAimCallbackFired: false,
     };
 
     enemies.push(runtime);
+    if (spec.kind === 'boss_atlas_01') {
+      callbacks?.onBossSpawned?.(cloneSnapshot(runtime), bossProfile);
+    }
     return runtime;
   }
 
@@ -3017,7 +3249,7 @@ export function createVrEnemySystem(
   function getWavesForStage(stageId: VrStageId): readonly WaveConfig[] {
     if (stageId === 'practice_abstract') return PRACTICE_WAVES;
     if (stageId === 'chapter1_boss_atlas') return BOSS_ATLAS_WAVES;
-    if (stageId === 'sector02_cyber_takeshiba') return SECTOR02_TRIAL_WAVES;
+    if (stageId === 'sector02_cyber_takeshiba') return SECTOR02_BATTLE_WAVES;
     return CHAPTER1_WAVES;
   }
 
@@ -3083,15 +3315,18 @@ export function createVrEnemySystem(
     }
     if (
       e.kind !== 'sec_drone_01' &&
+      e.kind !== 'sniper_drone_02' &&
       e.kind !== 'sentinel_02' &&
       e.kind !== 'boss_atlas_01'
     ) {
       return;
     }
-    if (!isVrAssetModelReady(e.kind)) {
+    const modelKey =
+      e.kind === 'sniper_drone_02' ? 'sec_drone_01' : e.kind;
+    if (!isVrAssetModelReady(modelKey)) {
       return;
     }
-    const glb = createVrAssetModelSync(e.kind);
+    const glb = createVrAssetModelSync(modelKey);
     if (!glb) return;
 
     while (e.modelWrapper.children.length > 0) {
@@ -3102,6 +3337,10 @@ export function createVrEnemySystem(
     }
     e.bossCoreMesh = null;
     e.bossCoreMat = null;
+    if (e.bossOverclockHaloGroup && e.bossOverclockHaloGroup.parent) {
+      e.bossOverclockHaloGroup.parent.remove(e.bossOverclockHaloGroup);
+    }
+    e.bossOverclockHaloGroup = null;
     for (let m = 0; m < e.ownedMaterials.length; m += 1) {
       e.ownedMaterials[m].dispose();
     }
@@ -3114,11 +3353,23 @@ export function createVrEnemySystem(
     e.bossAnim = null;
     e.droneThruster = null;
     e.glbInstance = glb;
+    if (e.kind === 'sniper_drone_02') {
+      applySniperDroneMaterialTint(glb);
+    } else if (
+      e.kind === 'boss_atlas_01' &&
+      e.bossProfile.variantId === 'atlas_01_overclock'
+    ) {
+      applyOverclockBossMaterialTint(glb);
+    }
     e.modelWrapper.add(glb.root);
     if (e.kind === 'sentinel_02') {
       e.sentinelAnim = createSentinelAnimRig(glb);
-    } else if (e.kind === 'sec_drone_01') {
+    } else if (e.kind === 'sec_drone_01' || e.kind === 'sniper_drone_02') {
       e.droneThruster = attachDroneThrusterRig(e.modelWrapper, e.ownedMaterials);
+      if (e.kind === 'sniper_drone_02' && e.droneThruster) {
+        e.droneThruster.outerMat.color.setHex(0xff2a6d);
+        e.droneThruster.coreMat.color.setHex(0xff80a8);
+      }
     } else if (e.kind === 'boss_atlas_01') {
       e.bossAnim = createBossAtlasAnimRig(glb);
       const coreParent = e.bossAnim?.torsoNode ?? e.modelWrapper;
@@ -3129,6 +3380,13 @@ export function createVrEnemySystem(
       );
       e.bossCoreMesh = core.mesh;
       e.bossCoreMat = core.mat;
+      if (e.bossProfile.hasOverclockRing) {
+        e.bossOverclockHaloGroup = attachBossOverclockHaloRig(
+          coreParent,
+          e.ownedMaterials,
+          e.bossAnim?.torsoNode !== null,
+        );
+      }
     }
   }
 
@@ -3147,6 +3405,10 @@ export function createVrEnemySystem(
     }
     e.bossCoreMesh = null;
     e.bossCoreMat = null;
+    if (e.bossOverclockHaloGroup && e.bossOverclockHaloGroup.parent) {
+      e.bossOverclockHaloGroup.parent.remove(e.bossOverclockHaloGroup);
+    }
+    e.bossOverclockHaloGroup = null;
     e.droneThruster = null;
     if (e.glbInstance) {
       e.glbInstance.dispose();
@@ -3164,6 +3426,7 @@ export function createVrEnemySystem(
     }
     enemies.length = 0;
     activeEnemiesCache.length = 0;
+    sniperLaserRenderBuffer.length = 0;
     bossHudCache.active = false;
     bossLaserStateCache.active = false;
   }
@@ -3237,13 +3500,20 @@ export function createVrEnemySystem(
     }
 
     if (waveIndex < totalWaves) {
-      if (holdWaveAdvance && currentStageId === 'chapter1_lab') {
+      if (
+        holdWaveAdvance &&
+        (currentStageId === 'chapter1_lab' ||
+          (currentStageId === 'sector02_cyber_takeshiba' && waveIndex === 2))
+      ) {
         if (!awaitingNextWaveAdvance) {
           awaitingNextWaveAdvance = true;
           syncWaveProgressCache();
           callbacks?.onWaveCleared?.(waveIndex, waveIndex + 1);
         }
         return;
+      }
+      if (currentStageId === 'sector02_cyber_takeshiba') {
+        callbacks?.onWaveCleared?.(waveIndex, waveIndex + 1);
       }
       spawnWave(waveIndex + 1);
       return;
@@ -3254,7 +3524,10 @@ export function createVrEnemySystem(
       if (terminalActivatedCount > 0) {
         allWavesEnemiesCleared = true;
       }
-    } else if (currentStageId === 'chapter1_boss_atlas') {
+    } else if (
+      currentStageId === 'chapter1_boss_atlas' ||
+      currentStageId === 'sector02_cyber_takeshiba'
+    ) {
       // ATLAS-01 撃破崩れ落ち演出（Defeat クリップ + 連続爆発）を 1.65s 見せてからリザルト遷移
       let bossCollapseDone = true;
       for (let i = 0; i < enemies.length; i += 1) {
@@ -3402,13 +3675,19 @@ export function createVrEnemySystem(
     enemy: EnemyRuntime,
     playerY: number,
   ): void {
+    const isSniper = enemy.kind === 'sniper_drone_02';
     const dirX = enemy.chargeDirX;
     const dirZ = enemy.chargeDirZ;
+    const muzzleYOffset = isSniper
+      ? VR_SNIPER_DRONE_CONSTANTS.HOVER_Y
+      : DRONE_HOVER_Y;
     const muzzleX = enemy.x + dirX * 0.55;
-    const muzzleY = enemy.y + DRONE_HOVER_Y;
+    const muzzleY = enemy.y + muzzleYOffset;
     const muzzleZ = enemy.z + dirZ * 0.55;
     const targetY = playerY + 1.02;
-    const approxDist = 8.0;
+    const approxDist = isSniper
+      ? Math.max(4.0, Math.hypot(enemy.sniperLaserEndX - muzzleX, enemy.sniperLaserEndZ - muzzleZ))
+      : 8.0;
     const rawDy = (targetY - muzzleY) / approxDist;
     const norm = Math.hypot(dirX, rawDy, dirZ) || 1;
 
@@ -3423,13 +3702,77 @@ export function createVrEnemySystem(
       dirX: dirX / norm,
       dirY: rawDy / norm,
       dirZ: dirZ / norm,
-      speedMps: DRONE_BOLT_SPEED_MPS,
+      speedMps: isSniper
+        ? VR_SNIPER_DRONE_CONSTANTS.SHOT_SPEED_MPS
+        : DRONE_BOLT_SPEED_MPS,
       // ライン予告波がダメージ＆反転を担うため、視覚エネルギー弾は二重ダメージ防止で damage = 0
       damage: 0,
-      hitRadiusM: 0.35,
-      scale: 0.85,
-      heavy: false,
+      hitRadiusM: isSniper ? 0.30 : 0.35,
+      scale: isSniper ? 1.15 : 0.85,
+      heavy: isSniper,
     });
+  }
+
+  function updateSniperLaserGeometry(
+    enemy: EnemyRuntime,
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+    allowTrack: boolean,
+  ): void {
+    const startY = enemy.y + VR_SNIPER_DRONE_CONSTANTS.HOVER_Y;
+    if (allowTrack) {
+      const dx = playerX - enemy.x;
+      const dz = playerZ - enemy.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.001) {
+        enemy.chargeDirX = dx / dist;
+        enemy.chargeDirZ = dz / dist;
+        enemy.yaw = Math.atan2(enemy.chargeDirX, enemy.chargeDirZ);
+      }
+    }
+    const targetDist = allowTrack
+      ? Math.min(
+          VR_SNIPER_DRONE_CONSTANTS.MAX_RANGE_M,
+          Math.max(1.0, Math.hypot(playerX - enemy.x, playerZ - enemy.z)),
+        )
+      : VR_SNIPER_DRONE_CONSTANTS.MAX_RANGE_M;
+    const targetX = enemy.x + enemy.chargeDirX * targetDist;
+    const targetY = playerY + 1.05;
+    const targetZ = enemy.z + enemy.chargeDirZ * targetDist;
+
+    const evalRes = evaluateSniperLaserLine({
+      originX: enemy.x,
+      originY: startY,
+      originZ: enemy.z,
+      targetX,
+      targetY,
+      targetZ,
+      monoliths: activeArenaDef.monoliths,
+      paddingM: 0.08,
+    });
+
+    enemy.sniperLaserActive = true;
+    enemy.sniperLaserBlockedByMonolith = evalRes.blockedByMonolith;
+    enemy.sniperLaserEndX = evalRes.endX;
+    enemy.sniperLaserEndY = evalRes.endY;
+    enemy.sniperLaserEndZ = evalRes.endZ;
+    enemy.sniperLaserNormalX = evalRes.normalX;
+    enemy.sniperLaserNormalZ = evalRes.normalZ;
+
+    if (enemy.currentAttackId) {
+      const telegraphLen = evalRes.blockedByMonolith
+        ? Math.max(0.25, evalRes.distanceM)
+        : VR_SNIPER_DRONE_CONSTANTS.MAX_RANGE_M;
+      callbacks?.onUpdateTelegraphLine?.(
+        enemy.currentAttackId,
+        enemy.x,
+        enemy.z,
+        enemy.chargeDirX,
+        enemy.chargeDirZ,
+        telegraphLen,
+      );
+    }
   }
 
   function beginTelegraphCharge(
@@ -3439,6 +3782,7 @@ export function createVrEnemySystem(
     playerZ: number,
     playerVx = 0,
     playerVz = 0,
+    playerY = VR_STAGE_CONFIG.floorY,
   ): void {
     enemy.state = 'telegraph_charge';
     enemy.stateTimer = 0;
@@ -3457,7 +3801,38 @@ export function createVrEnemySystem(
     let dirZ = 1;
     let heavy = false;
 
-    if (enemy.kind === 'sec_drone_01') {
+    if (enemy.kind === 'sniper_drone_02') {
+      shape = 'line';
+      strength = 'heavy';
+      heavy = true;
+      radiusM = VR_SNIPER_DRONE_CONSTANTS.LASER_HALF_WIDTH_M;
+      chargeSec = VR_SNIPER_DRONE_CONSTANTS.TELEGRAPH_CHARGE_SEC;
+      damage = VR_SNIPER_DRONE_CONSTANTS.SHOT_DAMAGE;
+      const dx = playerX - enemy.x;
+      const dz = playerZ - enemy.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.001) {
+        dirX = dx / dist;
+        dirZ = dz / dist;
+      } else {
+        dirX = Math.sin(enemy.yaw);
+        dirZ = Math.cos(enemy.yaw);
+      }
+      enemy.yaw = Math.atan2(dirX, dirZ);
+      enemy.chargeDirX = dirX;
+      enemy.chargeDirZ = dirZ;
+      enemy.sniperAimCallbackFired = false;
+      updateSniperLaserGeometry(enemy, playerX, playerY, playerZ, true);
+      lengthM = enemy.sniperLaserBlockedByMonolith
+        ? Math.max(
+            0.25,
+            Math.hypot(
+              enemy.sniperLaserEndX - enemy.x,
+              enemy.sniperLaserEndZ - enemy.z,
+            ),
+          )
+        : VR_SNIPER_DRONE_CONSTANTS.MAX_RANGE_M;
+    } else if (enemy.kind === 'sec_drone_01') {
       shape = 'line';
       strength = 'normal';
       radiusM = DRONE_TELEGRAPH_HALF_WIDTH_M;
@@ -3503,7 +3878,12 @@ export function createVrEnemySystem(
 
     syncEnemySnapshotInPlace(enemy);
     const snapCopy = cloneSnapshot(enemy);
-    callbacks?.onEnemyChargeStart?.(snapCopy, heavy);
+    if (enemy.kind === 'sniper_drone_02') {
+      enemy.sniperAimCallbackFired = true;
+      callbacks?.onSniperAimStart?.(snapCopy);
+    } else {
+      callbacks?.onEnemyChargeStart?.(snapCopy, heavy);
+    }
 
     const waveSpec: VrTelegraphWaveSpec = {
       attackId,
@@ -3692,7 +4072,15 @@ export function createVrEnemySystem(
         : SENTINEL_VULNERABLE_DAMAGE_MULT;
     }
     if (enemy.flinchRemainingSec > 0) {
-      dmgMult *= VR_COMBAT_CONSTANTS.REVERSAL_ENEMY_FLINCH_DAMAGE_MULT;
+      dmgMult *=
+        enemy.kind === 'sniper_drone_02'
+          ? VR_SNIPER_DRONE_CONSTANTS.REVERSAL_DAMAGE_MULT
+          : VR_COMBAT_CONSTANTS.REVERSAL_ENEMY_FLINCH_DAMAGE_MULT;
+    } else if (enemy.kind === 'sniper_drone_02' && enemy.state === 'stunned') {
+      dmgMult *= VR_SNIPER_DRONE_CONSTANTS.REVERSAL_DAMAGE_MULT;
+    }
+    if (externalDamageMultiplier < 0.999) {
+      dmgMult *= externalDamageMultiplier;
     }
 
     const effectiveDamage = Math.max(0, damage * dmgMult);
@@ -3709,6 +4097,7 @@ export function createVrEnemySystem(
       enemy.flinchRemainingSec = 0;
       enemy.defeatAnimTimer = 0;
       enemy.currentAttackId = null;
+      enemy.sniperLaserActive = false;
       enemy.burstRemaining = 0;
       if (enemy.sentinelAnim) {
         enemy.sentinelAnim.mixer.stopAllAction();
@@ -3740,6 +4129,7 @@ export function createVrEnemySystem(
       enemy.stateDuration = enemy.stunRemainingSec;
       enemy.isArmored = false;
       enemy.currentAttackId = null;
+      enemy.sniperLaserActive = false;
       enemy.burstRemaining = 0;
     }
 
@@ -4029,12 +4419,23 @@ export function createVrEnemySystem(
     const spreadR = shotIdx === 0 ? 0.45 : 1.75 + (shotIdx % 2) * 1.1;
     let targetX = playerX + playerVx * leadSec + Math.cos(spreadAngle) * spreadR;
     let targetZ = playerZ + playerVz * leadSec + Math.sin(spreadAngle) * spreadR;
-    const tRad = Math.hypot(targetX, targetZ);
-    const maxTargetR = ARENA_MAX_RADIUS_M - 1.2;
-    if (tRad > maxTargetR && tRad > 0.001) {
-      const s = maxTargetR / tRad;
-      targetX *= s;
-      targetZ *= s;
+    if (activeArenaDef.shape === 'rect') {
+      const clamped = clampPositionToStageArena(
+        targetX,
+        targetZ,
+        activeArenaDef,
+        1.6,
+      );
+      targetX = clamped.x;
+      targetZ = clamped.z;
+    } else {
+      const tRad = Math.hypot(targetX, targetZ);
+      const maxTargetR = ARENA_MAX_RADIUS_M - 1.2;
+      if (tRad > maxTargetR && tRad > 0.001) {
+        const s = maxTargetR / tRad;
+        targetX *= s;
+        targetZ *= s;
+      }
     }
 
     attackSeq += 1;
@@ -4056,7 +4457,9 @@ export function createVrEnemySystem(
       lengthM: 0,
       spawnMissionTimeSec: missionTimeSec,
       impactMissionTimeSec: missionTimeSec + impactDelaySec,
-      damage: VR_BOSS_ATLAS_CONSTANTS.MISSILE_DAMAGE,
+      damage: Math.round(
+        VR_BOSS_ATLAS_CONSTANTS.MISSILE_DAMAGE * enemy.bossProfile.damageScale,
+      ),
     };
     callbacks?.onEmitTelegraph?.(waveSpec);
     callbacks?.onBossMissileLaunch?.({
@@ -4166,17 +4569,23 @@ export function createVrEnemySystem(
     }
 
     if (enemy.bossLogic === null) {
-      enemy.bossLogic = createInitialBossAtlasState();
+      enemy.bossLogic = createInitialBossAtlasState(
+        enemy.bossProfile.maxHp,
+        enemy.bossProfile.maxArmor,
+      );
     }
+
+    const tempoScale = enemy.bossProfile.tempoScale;
+    const damageScale = enemy.bossProfile.damageScale;
 
     // スポーン出現（3秒帯演出中は威圧アイドル待機）
     if (enemy.state === 'spawn') {
       enemy.stateTimer += dt;
-      enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 3.0);
+      enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 3.0 * tempoScale);
       if (enemy.stateTimer >= enemy.stateDuration) {
         enemy.state = 'patrol';
         enemy.stateTimer = 0;
-        enemy.stateDuration = Math.max(1.6, enemy.initialAttackDelaySec);
+        enemy.stateDuration = Math.max(1.2, enemy.initialAttackDelaySec / tempoScale);
         enemy.isArmored = true;
       }
       updateBossAtlasRiggedAnimation(enemy, dt, distToPlayer);
@@ -4196,7 +4605,10 @@ export function createVrEnemySystem(
       if (stepRes.recoveredFromBreak || !stepRes.nextState.isBroken) {
         enemy.state = 'patrol';
         enemy.stateTimer = 0;
-        enemy.stateDuration = enemy.bossLogic.phase === 2 ? 1.15 : 1.65;
+        enemy.stateDuration = Math.max(
+          0.9,
+          (enemy.bossLogic.phase === 2 ? 1.15 : 1.65) / tempoScale,
+        );
         enemy.isArmored = true;
         enemy.stunRemainingSec = 0;
       }
@@ -4210,7 +4622,11 @@ export function createVrEnemySystem(
     if (enemy.state === 'patrol') {
       bossLaserStateCache.active = false;
       enemy.isArmored = true;
-      enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * (isPhase2 ? 3.2 : 2.4));
+      enemy.yaw = stepYawToward(
+        enemy.yaw,
+        yawToPlayer,
+        dt * (isPhase2 ? 3.2 : 2.4) * tempoScale,
+      );
 
       const nx = distToPlayer > 0.001 ? toPlayerX / distToPlayer : 0;
       const nz = distToPlayer > 0.001 ? toPlayerZ / distToPlayer : 1;
@@ -4220,14 +4636,14 @@ export function createVrEnemySystem(
       let moveSpeed = 0;
       let strafeSpeed = 0;
       if (distToPlayer > 12.2) {
-        moveSpeed = isPhase2 ? 3.45 : 2.85;
-        strafeSpeed = 0.6;
+        moveSpeed = (isPhase2 ? 3.45 : 2.85) * tempoScale;
+        strafeSpeed = 0.6 * tempoScale;
       } else if (distToPlayer < 6.8) {
-        moveSpeed = -0.6;
-        strafeSpeed = isPhase2 ? 1.85 : 1.35;
+        moveSpeed = -0.6 * tempoScale;
+        strafeSpeed = (isPhase2 ? 1.85 : 1.35) * tempoScale;
       } else {
-        moveSpeed = isPhase2 ? 1.35 : 0.95;
-        strafeSpeed = isPhase2 ? 1.55 : 1.15;
+        moveSpeed = (isPhase2 ? 1.35 : 0.95) * tempoScale;
+        strafeSpeed = (isPhase2 ? 1.55 : 1.15) * tempoScale;
       }
 
       const targetVx = nx * moveSpeed + tx * strafeSpeed;
@@ -4245,6 +4661,7 @@ export function createVrEnemySystem(
           distanceToPlayerM: distToPlayer,
           lastAttack: enemy.bossLogic.lastAttack,
           attackIndex: enemy.bossAttackIndex,
+          tempoScale,
         });
         enemy.bossAttackIndex += 1;
         enemy.bossAttackKind = selection.attack;
@@ -4289,7 +4706,7 @@ export function createVrEnemySystem(
             lengthM: VR_BOSS_ATLAS_CONSTANTS.LASER_RANGE_M,
             spawnMissionTimeSec: missionTimeSec,
             impactMissionTimeSec: missionTimeSec + selection.telegraphChargeSec,
-            damage: VR_BOSS_ATLAS_CONSTANTS.LASER_DAMAGE,
+            damage: Math.round(VR_BOSS_ATLAS_CONSTANTS.LASER_DAMAGE * damageScale),
           });
         } else if (selection.attack === 'quad_slam') {
           enemy.state = 'telegraph_charge';
@@ -4320,19 +4737,20 @@ export function createVrEnemySystem(
             lengthM: 0,
             spawnMissionTimeSec: missionTimeSec,
             impactMissionTimeSec: missionTimeSec + selection.telegraphChargeSec,
-            damage: VR_BOSS_ATLAS_CONSTANTS.SLAM_DAMAGE,
+            damage: Math.round(VR_BOSS_ATLAS_CONSTANTS.SLAM_DAMAGE * damageScale),
           });
         } else {
           // ミサイル斉射：背部ポッドから 3 発（P2は 4 発）を時間差発射
+          const staggerSec = VR_BOSS_ATLAS_CONSTANTS.MISSILE_STAGGER_SEC / tempoScale;
           enemy.state = 'attack_release';
           enemy.stateTimer = 0;
           enemy.bossMissileBurstRemaining = selection.missileCount;
           enemy.bossMissileFiredCount = 0;
-          enemy.bossMissileBurstTimerSec = 0.22;
+          enemy.bossMissileBurstTimerSec = 0.22 / tempoScale;
           enemy.stateDuration =
-            0.22 +
-            selection.missileCount * VR_BOSS_ATLAS_CONSTANTS.MISSILE_STAGGER_SEC +
-            0.45;
+            0.22 / tempoScale +
+            selection.missileCount * staggerSec +
+            0.4 / tempoScale;
           enemy.currentAttackId = null;
           syncEnemySnapshotInPlace(enemy);
           callbacks?.onEnemyChargeStart?.(cloneSnapshot(enemy), false);
@@ -4350,14 +4768,17 @@ export function createVrEnemySystem(
         enemy.currentAttackId = null;
 
         if (enemy.bossAttackKind === 'laser_sweep') {
-          enemy.stateDuration = isPhase2 ? 0.92 : 1.08;
+          enemy.stateDuration = Math.max(
+            0.78,
+            (isPhase2 ? 0.92 : 1.08) / tempoScale,
+          );
           if (!enemy.bossLaserSweepSoundPlayed) {
             enemy.bossLaserSweepSoundPlayed = true;
             syncEnemySnapshotInPlace(enemy);
             callbacks?.onBossLaserSweepStart?.(cloneSnapshot(enemy));
           }
         } else if (enemy.bossAttackKind === 'quad_slam') {
-          enemy.stateDuration = 0.58;
+          enemy.stateDuration = Math.max(0.45, 0.58 / tempoScale);
           syncEnemySnapshotInPlace(enemy);
           callbacks?.onBossSlamImpact?.(
             cloneSnapshot(enemy),
@@ -4371,7 +4792,7 @@ export function createVrEnemySystem(
       enemy.vz *= Math.max(0, 1 - dt * 10);
 
       if (enemy.bossAttackKind === 'missile_barrage') {
-        enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 3.0);
+        enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 3.0 * tempoScale);
         if (enemy.bossMissileBurstRemaining > 0) {
           enemy.bossMissileBurstTimerSec -= dt;
           if (enemy.bossMissileBurstTimerSec <= 0) {
@@ -4385,7 +4806,7 @@ export function createVrEnemySystem(
             );
             enemy.bossMissileBurstRemaining -= 1;
             enemy.bossMissileBurstTimerSec =
-              VR_BOSS_ATLAS_CONSTANTS.MISSILE_STAGGER_SEC;
+              VR_BOSS_ATLAS_CONSTANTS.MISSILE_STAGGER_SEC / tempoScale;
           }
         }
       }
@@ -4397,11 +4818,14 @@ export function createVrEnemySystem(
         bossLaserStateCache.active = false;
         enemy.state = 'recovery';
         enemy.stateTimer = 0;
-        enemy.stateDuration = isPhase2 ? 0.42 : 0.62;
+        enemy.stateDuration = Math.max(
+          0.35,
+          (isPhase2 ? 0.42 : 0.62) / tempoScale,
+        );
       }
     } else if (enemy.state === 'recovery') {
       bossLaserStateCache.active = false;
-      enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 2.2);
+      enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 2.2 * tempoScale);
       if (enemy.stateTimer >= enemy.stateDuration) {
         enemy.state = 'patrol';
         enemy.stateTimer = 0;
@@ -4640,6 +5064,106 @@ export function createVrEnemySystem(
         }
       } else if (enemy.state === 'recovery') {
         enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 3.2);
+        if (enemy.stateTimer >= enemy.stateDuration) {
+          enemy.state = 'hover';
+          enemy.stateTimer = 0;
+          enemy.stateDuration = enemy.telegraphIntervalSec;
+        }
+      }
+      return;
+    }
+
+    // -----------------------------------------------------------------------
+    // 2.5) 遠距離スナイプ型ドローン SNIPER-DRONE-02 AI
+    //      高高度・遠距離(18〜28m)維持 → 1.10s 細赤レーザー照準(柱遮断) → 高速弾発射
+    // -----------------------------------------------------------------------
+    if (enemy.kind === 'sniper_drone_02') {
+      enemy.stateTimer += dt;
+
+      if (enemy.state === 'hover') {
+        enemy.sniperLaserActive = false;
+        enemy.isArmored = false;
+        enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 6.0);
+
+        enemy.orbitFlipTimerSec -= dt;
+        if (enemy.orbitFlipTimerSec <= 0) {
+          enemy.orbitSign = enemy.orbitSign === 1 ? -1 : 1;
+          enemy.orbitFlipTimerSec = 3.2 + (enemy.animPhase % 1.6);
+        }
+
+        const nx = distToPlayer > 0.001 ? toPlayerX / distToPlayer : 0;
+        const nz = distToPlayer > 0.001 ? toPlayerZ / distToPlayer : 1;
+        const tx = -nz * enemy.orbitSign;
+        const tz = nx * enemy.orbitSign;
+
+        let radialSpeed = 0;
+        if (distToPlayer < VR_SNIPER_DRONE_CONSTANTS.PREFERRED_MIN_DIST_M) {
+          radialSpeed = -5.4;
+        } else if (distToPlayer > VR_SNIPER_DRONE_CONSTANTS.PREFERRED_MAX_DIST_M) {
+          radialSpeed = 3.2;
+        }
+        const orbitSpeed = 3.4;
+        const targetVx = nx * radialSpeed + tx * orbitSpeed;
+        const targetVz = nz * radialSpeed + tz * orbitSpeed;
+        const blend = Math.min(1, dt * 4.8);
+        enemy.vx += (targetVx - enemy.vx) * blend;
+        enemy.vz += (targetVz - enemy.vz) * blend;
+        enemy.x += enemy.vx * dt;
+        enemy.z += enemy.vz * dt;
+        clampEnemyPositionInArena(enemy);
+
+        if (enemy.stateTimer >= enemy.stateDuration) {
+          beginTelegraphCharge(
+            enemy,
+            missionTimeSec,
+            playerX,
+            playerZ,
+            playerVx,
+            playerVz,
+            playerY,
+          );
+        }
+      } else if (enemy.state === 'telegraph_charge') {
+        enemy.vx *= Math.max(0, 1 - dt * 8.0);
+        enemy.vz *= Math.max(0, 1 - dt * 8.0);
+        const remainingSec = enemy.chargeImpactMissionTimeSec - missionTimeSec;
+        const allowTrack =
+          remainingSec > VR_SNIPER_DRONE_CONSTANTS.TRACK_CUTOFF_REMAINING_SEC;
+        updateSniperLaserGeometry(enemy, playerX, playerY, playerZ, allowTrack);
+
+        if (
+          missionTimeSec >= enemy.chargeImpactMissionTimeSec ||
+          enemy.stateTimer >= enemy.stateDuration
+        ) {
+          const endX = enemy.sniperLaserEndX;
+          const endY = enemy.sniperLaserEndY;
+          const endZ = enemy.sniperLaserEndZ;
+          const blocked = enemy.sniperLaserBlockedByMonolith;
+          emitDroneVisualBolt(enemy, playerY);
+          enemy.sniperLaserActive = false;
+          enemy.currentAttackId = null;
+          enemy.state = 'attack_release';
+          enemy.stateTimer = 0;
+          enemy.stateDuration = 0.28;
+          syncEnemySnapshotInPlace(enemy);
+          callbacks?.onSniperFire?.(
+            cloneSnapshot(enemy),
+            endX,
+            endY,
+            endZ,
+            blocked,
+          );
+        }
+      } else if (enemy.state === 'attack_release') {
+        enemy.sniperLaserActive = false;
+        if (enemy.stateTimer >= enemy.stateDuration) {
+          enemy.state = 'recovery';
+          enemy.stateTimer = 0;
+          enemy.stateDuration = VR_SNIPER_DRONE_CONSTANTS.RECOVERY_SEC;
+        }
+      } else if (enemy.state === 'recovery') {
+        enemy.sniperLaserActive = false;
+        enemy.yaw = stepYawToward(enemy.yaw, yawToPlayer, dt * 3.0);
         if (enemy.stateTimer >= enemy.stateDuration) {
           enemy.state = 'hover';
           enemy.stateTimer = 0;
@@ -5105,7 +5629,11 @@ export function createVrEnemySystem(
       }
 
       const flinchDipY = enemy.flinchRemainingSec > 0 ? -0.2 : 0;
-      d.bodyPivot.position.set(0, DRONE_HOVER_Y + bob + flinchDipY, recoilZ);
+      const droneHoverY =
+        enemy.kind === 'sniper_drone_02'
+          ? VR_SNIPER_DRONE_CONSTANTS.HOVER_Y
+          : DRONE_HOVER_Y;
+      d.bodyPivot.position.set(0, droneHoverY + bob + flinchDipY, recoilZ);
       d.bodyPivot.rotation.x = pitchX;
 
       // 左右上下 4枚のスタビライザーフィン可動
@@ -5158,19 +5686,43 @@ export function createVrEnemySystem(
         d.accentMat.emissiveIntensity = 0.55;
         d.visorRingMesh.scale.set(1, 1, 1);
       } else {
-        d.visorMat.emissive.copy(COLOR_ORANGE_ALERT);
+        d.visorMat.emissive.copy(
+          enemy.kind === 'sniper_drone_02'
+            ? COLOR_SNIPER_CORE_RED
+            : COLOR_ORANGE_ALERT,
+        );
         d.visorMat.emissiveIntensity = 1.55 + Math.sin(t * 5.0) * 0.2;
-        d.accentMat.emissive.copy(COLOR_ORANGE_ALERT);
+        d.accentMat.emissive.copy(
+          enemy.kind === 'sniper_drone_02'
+            ? COLOR_SNIPER_CORE_RED
+            : COLOR_ORANGE_ALERT,
+        );
         d.accentMat.emissiveIntensity = 1.25;
         d.visorRingMesh.scale.set(1, 1, 1);
       }
 
-      // 被弾ヒットフラッシュ（白シアン）
-      SCRATCH_COLOR_B.copy(COLOR_PEARL_BASE).lerp(COLOR_WHITE_FLASH, flash01 * 0.8);
+      // 被弾ヒットフラッシュ（白シアン）＋Phase 2 バリア赤脈動
+      SCRATCH_COLOR_B.copy(
+        enemy.kind === 'sniper_drone_02'
+          ? COLOR_SNIPER_ARMOR_TINT
+          : COLOR_PEARL_BASE,
+      ).lerp(COLOR_WHITE_FLASH, flash01 * 0.8);
       d.armorMat.color.copy(SCRATCH_COLOR_B);
-      d.armorMat.emissive.copy(flash01 > 0 ? COLOR_CYAN_ICE : COLOR_CYAN_BRIGHT);
+      const hasBarrier = externalDamageMultiplier < 0.999 && enemy.alive;
+      if (flash01 > 0) {
+        d.armorMat.emissive.copy(COLOR_CYAN_ICE);
+      } else if (hasBarrier) {
+        d.armorMat.emissive.copy(COLOR_RELAY_BARRIER_TINT);
+      } else if (enemy.kind === 'sniper_drone_02') {
+        d.armorMat.emissive.copy(COLOR_SNIPER_ARMOR_TINT);
+      } else {
+        d.armorMat.emissive.copy(COLOR_CYAN_BRIGHT);
+      }
       d.armorMat.emissiveIntensity =
-        0.16 + flash01 * 1.45 + (enemy.state === 'stunned' ? 0.35 : 0);
+        0.16 +
+        flash01 * 1.45 +
+        (enemy.state === 'stunned' ? 0.35 : 0) +
+        (hasBarrier ? 0.32 + Math.sin(t * 6.0) * 0.14 : 0);
 
       d.thrusterMat.opacity =
         enemy.state === 'stunned' ? 0.28 : 0.72 + Math.sin(t * 14) * 0.14;
@@ -5369,7 +5921,7 @@ export function createVrEnemySystem(
 
     // 実 GLB（または外部オーバーライド）時の行動演出：ホバリング・移動傾き・スラスター噴射・リグ接地同期・赤→金シアン発光テレグラフ・被弾フラッシュ
     let glbShadowMult = 1.0;
-    if (enemy.kind === 'sec_drone_01') {
+    if (enemy.kind === 'sec_drone_01' || enemy.kind === 'sniper_drone_02') {
       const bob = Math.sin(t * 3.1) * 0.085;
       const safeDt = Math.max(0.004, dt);
       const sinY = Math.sin(enemy.yaw);
@@ -5392,7 +5944,6 @@ export function createVrEnemySystem(
       );
 
       if (enemy.state === 'hover') {
-        // 移動速度ベクトルに応じた進行方向への前傾ピッチ＆旋回・横移動時の滑らかなバンク角
         targetPitchX = Math.max(-0.24, Math.min(0.32, fwdVel * 0.058 + 0.04));
         targetRollZ = Math.max(
           -0.40,
@@ -5414,7 +5965,6 @@ export function createVrEnemySystem(
         targetRollZ = Math.sin(t * 2.2) * 0.06;
         targetBoost01 = 0.25;
       } else if (enemy.state === 'stunned') {
-        // 反転ひるみ時は大きく斜めに傾いて体勢崩れを視認しやすくする
         const flinchTilt = enemy.flinchRemainingSec > 0 ? 0.36 : 0.14;
         targetPitchX = 0.28 + Math.cos(t * 36) * 0.1;
         targetRollZ = flinchTilt + Math.sin(t * 46) * 0.22;
@@ -5429,9 +5979,12 @@ export function createVrEnemySystem(
       enemy.prevVz = enemy.vz;
       enemy.prevYaw = enemy.yaw;
 
-      // 中心原点の 0.95m ドローン GLB を DRONE_HOVER_Y (1.35m) へ空中ホバリング配置（ひるみ時は高度低下）
       const flinchDipY = enemy.flinchRemainingSec > 0 ? -0.22 : 0;
-      enemy.modelWrapper.position.set(0, DRONE_HOVER_Y + bob + flinchDipY, recoilZ);
+      const hoverY =
+        enemy.kind === 'sniper_drone_02'
+          ? VR_SNIPER_DRONE_CONSTANTS.HOVER_Y
+          : DRONE_HOVER_Y;
+      enemy.modelWrapper.position.set(0, hoverY + bob + flinchDipY, recoilZ);
       enemy.modelWrapper.rotation.set(enemy.flightPitchX, 0, enemy.flightRollZ);
       glbShadowMult = 1 - bob * 0.6;
 
@@ -5498,6 +6051,19 @@ export function createVrEnemySystem(
       // 4.5m 四脚ボスは骨格アニメーション自体が歩行・攻撃・ダウンを表現するため厳密接地維持
       enemy.modelWrapper.position.set(0, 0, 0);
       enemy.modelWrapper.rotation.set(0, 0, 0);
+      if (enemy.bossOverclockHaloGroup) {
+        const isAlive = enemy.alive && enemy.state !== 'defeated';
+        enemy.bossOverclockHaloGroup.visible = isAlive;
+        if (isAlive) {
+          const isPhase2 = enemy.bossLogic?.phase === 2;
+          const spinRate = isPhase2 ? 2.6 : 1.45;
+          enemy.bossOverclockHaloGroup.rotation.z += dt * spinRate;
+          const innerRing = enemy.bossOverclockHaloGroup.children[1];
+          if (innerRing) {
+            innerRing.rotation.z -= dt * spinRate * 1.45;
+          }
+        }
+      }
       if (enemy.bossCoreMesh && enemy.bossCoreMat) {
         const isBroken = enemy.bossLogic?.isBroken === true;
         const isPhase2 = enemy.bossLogic?.phase === 2;
@@ -5523,13 +6089,17 @@ export function createVrEnemySystem(
       enemy.modelWrapper.position.set(0, Math.sin(t * 2.5) * 0.06, 0);
     }
 
-    // 個体独立クローン済み GLB マテリアルへの攻撃テレグラフ（赤→金シアン閃光）・BREAK!発光・被弾フラッシュ適用
+    // 個体独立クローン済み GLB マテリアルへの攻撃テレグラフ（赤→金シアン閃光）・BREAK!発光・被弾フラッシュ・データバリア脈動適用
     if (enemy.glbInstance) {
       const mats = enemy.glbInstance.materials;
       const isBossBroken =
         enemy.kind === 'boss_atlas_01' && enemy.bossLogic?.isBroken === true;
       const isBossPhase2 =
         enemy.kind === 'boss_atlas_01' && enemy.bossLogic?.phase === 2;
+      const hasDataBarrier =
+        enemy.kind !== 'boss_atlas_01' &&
+        enemy.alive &&
+        externalDamageMultiplier < 0.999;
 
       for (let m = 0; m < mats.length; m += 1) {
         const rec = mats[m];
@@ -5579,6 +6149,13 @@ export function createVrEnemySystem(
           const heat = 0.5 + 0.5 * Math.sin(t * 7.0);
           SCRATCH_COLOR_B.lerp(COLOR_ORANGE_ALERT, 0.48 + heat * 0.24);
           emIntensity = Math.max(0.55, rec.baseEmissiveIntensity * (1.35 + heat * 0.45));
+        } else if (hasDataBarrier) {
+          const pulse = 0.5 + 0.5 * Math.sin(t * 6.5);
+          SCRATCH_COLOR_B.lerp(COLOR_RELAY_BARRIER_TINT, 0.35 + pulse * 0.25);
+          emIntensity = Math.max(
+            0.48,
+            rec.baseEmissiveIntensity * (1.2 + pulse * 0.4),
+          );
         }
 
         if (novaFlash01 > 0) {
@@ -5619,6 +6196,8 @@ export function createVrEnemySystem(
     allWavesEnemiesCleared = false;
     holdWaveAdvance = false;
     awaitingNextWaveAdvance = false;
+    externalDamageMultiplier = 1.0;
+    sniperLaserRenderBuffer.length = 0;
     root.visible = false;
     clearEnemyInstances();
     syncWaveProgressCache();
@@ -5676,12 +6255,12 @@ export function createVrEnemySystem(
     }
 
     // ステージ別 GLB を事前プリロード（既に完了済みなら即時キャッシュから展開）
-    if (
-      params.stageId === 'chapter1_lab' ||
-      params.stageId === 'sector02_cyber_takeshiba'
-    ) {
+    if (params.stageId === 'chapter1_lab') {
       void preloadVrChapter1EnemyModels();
     } else if (params.stageId === 'chapter1_boss_atlas') {
+      void preloadVrBossAtlas01Model();
+    } else if (params.stageId === 'sector02_cyber_takeshiba') {
+      void preloadVrChapter1EnemyModels();
       void preloadVrBossAtlas01Model();
     }
 
@@ -5699,6 +6278,8 @@ export function createVrEnemySystem(
     allWavesEnemiesCleared = false;
     holdWaveAdvance = params.holdWaveAdvance === true;
     awaitingNextWaveAdvance = false;
+    externalDamageMultiplier = 1.0;
+    sniperLaserRenderBuffer.length = 0;
     attackSeq = 0;
     root.visible = true;
 
@@ -5873,7 +6454,7 @@ export function createVrEnemySystem(
           const instantPushM =
             enemy.kind === 'boss_atlas_01'
               ? 0.14
-              : enemy.kind === 'sec_drone_01'
+              : enemy.kind === 'sec_drone_01' || enemy.kind === 'sniper_drone_02'
                 ? 0.65
                 : enemy.kind === 'sentinel_02'
                   ? 0.42
@@ -5881,7 +6462,7 @@ export function createVrEnemySystem(
           const slideSpeedMps =
             enemy.kind === 'boss_atlas_01'
               ? 2.2
-              : enemy.kind === 'sec_drone_01'
+              : enemy.kind === 'sec_drone_01' || enemy.kind === 'sniper_drone_02'
                 ? 14.5
                 : enemy.kind === 'sentinel_02'
                   ? 9.2
@@ -6037,8 +6618,11 @@ export function createVrEnemySystem(
       return;
     }
     bossHudCache.active = true;
-    bossHudCache.nameJa = VR_BOSS_ATLAS_CONSTANTS.BOSS_NAME_JA;
-    bossHudCache.codeName = VR_BOSS_ATLAS_CONSTANTS.BOSS_CODE_NAME;
+    bossHudCache.nameJa = foundBoss.bossProfile.nameJa;
+    bossHudCache.codeName = foundBoss.bossProfile.codeName;
+    bossHudCache.variantId = foundBoss.bossProfile.variantId;
+    bossHudCache.warningBannerTitle = foundBoss.bossProfile.warningBannerTitle;
+    bossHudCache.warningBannerSubtitle = foundBoss.bossProfile.warningBannerSubtitle;
     bossHudCache.hp = foundBoss.bossLogic.hp;
     bossHudCache.maxHp = foundBoss.bossLogic.maxHp;
     bossHudCache.armor = foundBoss.bossLogic.armor;
@@ -6051,6 +6635,77 @@ export function createVrEnemySystem(
       foundBoss.state === 'telegraph_charge' || foundBoss.state === 'attack_release'
         ? foundBoss.bossAttackKind
         : null;
+  }
+
+  function setExternalDamageMultiplier(mult: number): void {
+    externalDamageMultiplier =
+      typeof mult === 'number' && Number.isFinite(mult)
+        ? Math.max(0.2, Math.min(2.0, mult))
+        : 1.0;
+  }
+
+  function applyGlobalFlinch(flinchSec: number): void {
+    if (!isRunning || currentPhase !== 'stage' || flinchSec <= 0) return;
+    for (let i = 0; i < enemies.length; i += 1) {
+      const e = enemies[i];
+      if (!e.alive || e.state === 'defeated' || e.kind === 'boss_atlas_01') {
+        continue;
+      }
+      applyFlinchInternal(e, flinchSec);
+      e.sniperLaserActive = false;
+      syncEnemySnapshotInPlace(e);
+    }
+    rebuildActiveEnemiesCache();
+  }
+
+  function getSniperLaserRenderItems(): readonly VrSniperLaserRenderItem[] {
+    return sniperLaserRenderBuffer;
+  }
+
+  function rebuildSniperLaserRenderBuffer(): void {
+    sniperLaserRenderBuffer.length = 0;
+    const goodWindowSec = VR_COMBAT_CONSTANTS.REVERSAL_WINDOW_GOOD_SEC;
+    const perfectWindowSec = VR_COMBAT_CONSTANTS.REVERSAL_WINDOW_PERFECT_SEC;
+    for (let i = 0; i < enemies.length; i += 1) {
+      const e = enemies[i];
+      if (
+        !e.alive ||
+        e.kind !== 'sniper_drone_02' ||
+        e.state !== 'telegraph_charge' ||
+        !e.sniperLaserActive
+      ) {
+        continue;
+      }
+      const totalDur = Math.max(
+        0.01,
+        e.chargeImpactMissionTimeSec - e.chargeSpawnMissionTimeSec,
+      );
+      const progress01 = clamp01(
+        (lastKnownMissionTimeSec - e.chargeSpawnMissionTimeSec) / totalDur,
+      );
+      const remainingSec = e.chargeImpactMissionTimeSec - lastKnownMissionTimeSec;
+      const isInReversalWindow =
+        remainingSec >= -VR_COMBAT_CONSTANTS.FLOAT_EPS &&
+        remainingSec <= goodWindowSec + VR_COMBAT_CONSTANTS.FLOAT_EPS;
+      const isInPerfectWindow =
+        remainingSec >= -VR_COMBAT_CONSTANTS.FLOAT_EPS &&
+        remainingSec <= perfectWindowSec + VR_COMBAT_CONSTANTS.FLOAT_EPS;
+
+      sniperLaserRenderBuffer.push({
+        startX: e.x,
+        startY: e.y + VR_SNIPER_DRONE_CONSTANTS.HOVER_Y,
+        startZ: e.z,
+        endX: e.sniperLaserEndX,
+        endY: e.sniperLaserEndY,
+        endZ: e.sniperLaserEndZ,
+        blockedByMonolith: e.sniperLaserBlockedByMonolith,
+        normalX: e.sniperLaserNormalX,
+        normalZ: e.sniperLaserNormalZ,
+        progress01,
+        isInReversalWindow,
+        isInPerfectWindow,
+      });
+    }
   }
 
   function getBossHudState(): VrBossHudSnapshot | null {
@@ -6131,6 +6786,7 @@ export function createVrEnemySystem(
     ) {
       if (root.visible) root.visible = false;
       bossLaserStateCache.active = false;
+      sniperLaserRenderBuffer.length = 0;
       return;
     }
 
@@ -6181,6 +6837,7 @@ export function createVrEnemySystem(
 
     pruneFinishedDefeatedEnemies();
     rebuildActiveEnemiesCache();
+    rebuildSniperLaserRenderBuffer();
     syncBossHudCache();
     syncWaveProgressCache();
   }
@@ -6222,6 +6879,9 @@ export function createVrEnemySystem(
     getWaveProgress(): VrEnemyWaveProgress {
       return waveProgressCache;
     },
+    setExternalDamageMultiplier,
+    applyGlobalFlinch,
+    getSniperLaserRenderItems,
     applyDamageToEnemy,
     applyBossArmorDamage,
     applyFlinchToEnemy,

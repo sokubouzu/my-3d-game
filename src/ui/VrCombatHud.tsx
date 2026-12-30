@@ -1044,9 +1044,17 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                     padding: '12px 24px 11px',
                     borderRadius: '14px',
                     background:
-                      'linear-gradient(90deg, rgba(69, 10, 10, 0.14) 0%, rgba(127, 29, 29, 0.92) 16%, rgba(154, 52, 18, 0.95) 50%, rgba(127, 29, 29, 0.92) 84%, rgba(69, 10, 10, 0.14) 100%)',
-                    borderTop: '2.5px solid #fed7aa',
-                    borderBottom: '2.5px solid #fb923c',
+                      hud.boss.variantId === 'atlas_01_overclock'
+                        ? 'linear-gradient(90deg, rgba(46, 16, 101, 0.16) 0%, rgba(88, 28, 135, 0.94) 18%, rgba(14, 116, 144, 0.94) 50%, rgba(88, 28, 135, 0.94) 82%, rgba(46, 16, 101, 0.16) 100%)'
+                        : 'linear-gradient(90deg, rgba(69, 10, 10, 0.14) 0%, rgba(127, 29, 29, 0.92) 16%, rgba(154, 52, 18, 0.95) 50%, rgba(127, 29, 29, 0.92) 84%, rgba(69, 10, 10, 0.14) 100%)',
+                    borderTop:
+                      hud.boss.variantId === 'atlas_01_overclock'
+                        ? '2.5px solid #a5f3fc'
+                        : '2.5px solid #fed7aa',
+                    borderBottom:
+                      hud.boss.variantId === 'atlas_01_overclock'
+                        ? '2.5px solid #e879f9'
+                        : '2.5px solid #fb923c',
                     textAlign: 'center',
                     opacity: introOpacity,
                     animation: hud.lowStimulus
@@ -1060,14 +1068,20 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                       fontSize: 'clamp(17px, 2.5vw, 25px)',
                       fontWeight: 900,
                       letterSpacing: '0.12em',
-                      color: '#fff7ed',
+                      color:
+                        hud.boss.variantId === 'atlas_01_overclock'
+                          ? '#ecfeff'
+                          : '#fff7ed',
                       textShadow: hud.lowStimulus
                         ? '0 2px 8px rgba(40, 8, 8, 0.88)'
-                        : '0 0 16px rgba(251, 146, 60, 0.96), 0 0 28px rgba(239, 68, 68, 0.82)',
+                        : hud.boss.variantId === 'atlas_01_overclock'
+                          ? '0 0 18px rgba(56, 246, 255, 0.95), 0 0 28px rgba(217, 70, 239, 0.85)'
+                          : '0 0 16px rgba(251, 146, 60, 0.96), 0 0 28px rgba(239, 68, 68, 0.82)',
                       whiteSpace: 'nowrap',
                     }}
                   >
-                    ⚠ WARNING // GUARDIAN UNIT : ATLAS-01
+                    {hud.boss.warningBannerTitle ??
+                      '⚠ WARNING // GUARDIAN UNIT : ATLAS-01'}
                   </div>
                   <div
                     style={{
@@ -1075,10 +1089,14 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                       fontSize: '12px',
                       fontWeight: 900,
                       letterSpacing: '0.08em',
-                      color: '#fed7aa',
+                      color:
+                        hud.boss.variantId === 'atlas_01_overclock'
+                          ? '#f5d0fe'
+                          : '#fed7aa',
                     }}
                   >
-                    SECTOR-01 DEEP REACTOR // 四脚重装甲機 起動確認 — 反転＆必殺技で装甲を砕け！
+                    {hud.boss.warningBannerSubtitle ??
+                      'SECTOR-01 DEEP REACTOR // 四脚重装甲機 起動確認 — 反転＆必殺技で装甲を砕け！'}
                   </div>
                 </div>
               );
@@ -2340,17 +2358,125 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
             </div>
           )}
 
-          {/* ダイブ直後：オペレーター（アリア）＆カッチョ掛け合い通信（非拘束・スキップ可・戦術コムバーと完全排他） */}
+          {/* 第2章 公開リーグ：BLAZE 記録ライブ比較バー ＆ Phase 2 暴走データリレー目標（pointer-events: none） */}
+          {!isOverlayPaused &&
+            (hud.blazePace !== null ||
+              (hud.dataRelay !== null &&
+                hud.dataRelay.active &&
+                hud.dataRelay.aliveCount > 0)) && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: hud.boss?.active ? '118px' : '64px',
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  zIndex: 6,
+                  pointerEvents: 'none',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: '5px',
+                  maxWidth: '92vw',
+                }}
+              >
+                {hud.blazePace !== null && (() => {
+                  const pace = hud.blazePace;
+                  const isOk = pace.status === 'pace_ok';
+                  const isWarn = pace.status === 'warning';
+                  const accentColor = isOk
+                    ? '#67e8f9'
+                    : isWarn
+                      ? '#fde047'
+                      : '#fb923c';
+                  const borderColor = isOk
+                    ? 'rgba(56, 246, 255, 0.72)'
+                    : isWarn
+                      ? 'rgba(253, 224, 71, 0.85)'
+                      : 'rgba(249, 115, 22, 0.82)';
+                  return (
+                    <div
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        padding: '3px 11px',
+                        borderRadius: '999px',
+                        background: 'rgba(6, 14, 34, 0.82)',
+                        border: `1.5px solid ${borderColor}`,
+                        fontFamily: MONO_FONT,
+                        fontSize: '11px',
+                        fontWeight: 900,
+                        letterSpacing: '0.05em',
+                        color: '#f1f5f9',
+                        whiteSpace: 'nowrap',
+                        boxShadow: '0 4px 12px rgba(0, 8, 22, 0.45)',
+                      }}
+                    >
+                      <span style={{ color: '#fb923c' }}>LIVE</span>
+                      <span style={{ color: '#94a3b8' }}>//</span>
+                      <span>
+                        vs <strong style={{ color: '#f472b6' }}>#2 BLAZE</strong> 03:00
+                      </span>
+                      <span style={{ color: '#cbd5e1' }}>
+                        ({formatVrTimeMs(pace.elapsedSec * 1000)})
+                      </span>
+                      <span
+                        style={{
+                          padding: '1px 7px',
+                          borderRadius: '999px',
+                          background: 'rgba(15, 23, 42, 0.85)',
+                          color: accentColor,
+                          border: `1px solid ${borderColor}`,
+                          fontSize: '10px',
+                        }}
+                      >
+                        {pace.statusLabelJa}
+                      </span>
+                    </div>
+                  );
+                })()}
+
+                {hud.dataRelay !== null &&
+                  hud.dataRelay.active &&
+                  hud.dataRelay.aliveCount > 0 && (
+                    <div
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                        padding: '4px 13px',
+                        borderRadius: '999px',
+                        background:
+                          'linear-gradient(90deg, rgba(127, 29, 29, 0.9), rgba(159, 18, 57, 0.9))',
+                        border: '1.5px solid rgba(251, 113, 133, 0.92)',
+                        color: '#fff1f2',
+                        fontSize: '12px',
+                        fontWeight: 900,
+                        whiteSpace: 'nowrap',
+                        boxShadow: '0 0 18px rgba(244, 63, 94, 0.4)',
+                      }}
+                    >
+                      <span>
+                        ⚡ 暴走データリレー残り {hud.dataRelay.aliveCount}/
+                        {hud.dataRelay.totalCount}（破壊で敵バリア解除）
+                      </span>
+                    </div>
+                  )}
+              </div>
+            )}
+
+          {/* ダイブ直後：オペレーター（アリア）＆ライバル（BLAZE）＆カッチョ掛け合い通信（非拘束・スキップ可・戦術コムバーと完全排他） */}
           {hud.diveComms !== null && !isOverlayPaused && (() => {
             const comms = hud.diveComms;
             const isAria = comms.speaker === 'aria';
+            const isBlaze = comms.speaker === 'blaze';
             return (
               <div
                 key={`dive-comms-${comms.lineIndex}`}
                 aria-live="polite"
                 style={{
                   position: 'absolute',
-                  top: showComboBadge ? '124px' : '100px',
+                  top: showComboBadge ? '138px' : '116px',
                   left: '50%',
                   transform: 'translateX(-50%)',
                   zIndex: 7,
@@ -2363,13 +2489,19 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                   borderRadius: '16px',
                   background: isAria
                     ? 'linear-gradient(135deg, rgba(6, 32, 58, 0.92), rgba(7, 22, 42, 0.94))'
-                    : 'linear-gradient(135deg, rgba(42, 28, 6, 0.92), rgba(10, 26, 48, 0.94))',
+                    : isBlaze
+                      ? 'linear-gradient(135deg, rgba(67, 20, 7, 0.94), rgba(80, 7, 36, 0.94))'
+                      : 'linear-gradient(135deg, rgba(42, 28, 6, 0.92), rgba(10, 26, 48, 0.94))',
                   border: isAria
                     ? '1.5px solid rgba(56, 246, 255, 0.88)'
-                    : '1.5px solid rgba(253, 224, 71, 0.88)',
+                    : isBlaze
+                      ? '1.5px solid rgba(251, 146, 60, 0.94)'
+                      : '1.5px solid rgba(253, 224, 71, 0.88)',
                   boxShadow: isAria
                     ? '0 0 22px rgba(56, 246, 255, 0.34), 0 8px 22px rgba(0, 10, 26, 0.52)'
-                    : '0 0 22px rgba(253, 224, 71, 0.32), 0 8px 22px rgba(0, 10, 26, 0.52)',
+                    : isBlaze
+                      ? '0 0 24px rgba(236, 72, 153, 0.44), 0 0 14px rgba(251, 146, 60, 0.42)'
+                      : '0 0 22px rgba(253, 224, 71, 0.32), 0 8px 22px rgba(0, 10, 26, 0.52)',
                   backdropFilter: 'blur(8px)',
                   WebkitBackdropFilter: 'blur(8px)',
                   animation: hud.lowStimulus
@@ -2396,6 +2528,25 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                   >
                     🤖
                   </div>
+                ) : isBlaze ? (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      width: '36px',
+                      height: '36px',
+                      borderRadius: '11px',
+                      background:
+                        'linear-gradient(135deg, rgba(249, 115, 22, 0.44), rgba(219, 39, 119, 0.42))',
+                      border: '1.5px solid rgba(251, 146, 60, 0.94)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '18px',
+                      flexShrink: 0,
+                    }}
+                  >
+                    🔥
+                  </div>
                 ) : (
                   <KacchoFaceIcon emotion={comms.emotion} />
                 )}
@@ -2414,7 +2565,20 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                         fontSize: '10.5px',
                         fontWeight: 900,
                         letterSpacing: '0.08em',
-                        color: isAria ? '#67e8f9' : '#fde047',
+                        color: isAria
+                          ? '#67e8f9'
+                          : isBlaze
+                            ? '#fdba74'
+                            : '#fde047',
+                        ...(isBlaze
+                          ? {
+                              padding: '1px 7px',
+                              borderRadius: '999px',
+                              background:
+                                'linear-gradient(90deg, rgba(249, 115, 22, 0.36), rgba(219, 39, 119, 0.36))',
+                              border: '1px solid rgba(244, 114, 182, 0.72)',
+                            }
+                          : {}),
                       }}
                     >
                       {comms.speakerTag}
@@ -2439,7 +2603,11 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                       fontSize: '13px',
                       fontWeight: 800,
                       lineHeight: 1.38,
-                      color: isAria ? '#ecfeff' : '#fef9c3',
+                      color: isAria
+                        ? '#ecfeff'
+                        : isBlaze
+                          ? '#ffedd5'
+                          : '#fef9c3',
                     }}
                   >
                     「{comms.textJa}」
@@ -3419,7 +3587,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
               ? isBossResult
                 ? '🔥 BOSS DEFEATED // ATLAS-01'
                 : isSector02Result
-                  ? '⚡ SECTOR-02 TRIAL CLEAR // CYBER TAKESHIBA'
+                  ? '⚡ SECTOR-02 CLEAR // OFFICIAL LEAGUE'
                   : '✨ MISSION CLEAR'
               : isDefeat
                 ? '🛡️ SHIELD DOWN'
@@ -3428,7 +3596,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
               ? isBossResult
                 ? '重装甲機 ATLAS-01 鎮圧完了！'
                 : isSector02Result
-                  ? '電脳竹芝ベイサイド 試走制圧完了！'
+                  ? '電脳竹芝ベイサイド 公開リーグ制覇！'
                   : 'にんむ せいこう！（CLEAR）'
               : isDefeat
                 ? 'シールドダウン（SHIELD DOWN）'
@@ -3460,11 +3628,20 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
               isVictory &&
               isBossResult &&
               Boolean(lastProgression?.promotedToRankD);
+            const showRankCPromotionBanner =
+              isVictory &&
+              isSector02Result &&
+              Boolean(lastProgression?.promotedToRankC);
+            const showBlazeBeatBanner =
+              isVictory &&
+              isSector02Result &&
+              Boolean(lastProgression?.beatBlazeRecordThisRun);
             const showOfficialRankStrip =
               isVictory &&
-              (result.stageId === 'chapter1_lab' || isBossResult) &&
+              (result.stageId === 'chapter1_lab' || isBossResult || isSector02Result) &&
               !showRankEPromotionBanner &&
               !showRankDPromotionBanner &&
+              !showRankCPromotionBanner &&
               effectiveDiverRank !== 'UNRANKED';
 
             return (
@@ -3760,6 +3937,113 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                       }}
                     >
                       第1章最深部ボス鎮圧！SSRカードショップ解禁・公式ランキング大幅上昇・アリア特別認定！
+                    </div>
+                  </div>
+                )}
+
+                {/* ダイバーランク昇格演出バナー（第2章初回クリア：RANK D → RANK C・カード枠3解放） */}
+                {showRankCPromotionBanner && (
+                  <div
+                    aria-live="assertive"
+                    style={{
+                      padding: '13px 16px',
+                      borderRadius: '16px',
+                      background:
+                        'linear-gradient(135deg, rgba(14, 116, 144, 0.62), rgba(107, 33, 168, 0.58), rgba(217, 119, 6, 0.48))',
+                      border: '2px solid #67e8f9',
+                      boxShadow: hud.lowStimulus
+                        ? '0 8px 20px rgba(0, 10, 26, 0.48)'
+                        : '0 0 32px rgba(56, 246, 255, 0.56), 0 0 42px rgba(217, 70, 239, 0.36)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '5px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '10px',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontFamily: MONO_FONT,
+                          fontSize: '11.5px',
+                          fontWeight: 900,
+                          letterSpacing: '0.12em',
+                          color: '#a5f3fc',
+                        }}
+                      >
+                        🎉 VETERAN DIVER RANK UP!!
+                      </span>
+                      {provisionalRank !== null && (
+                        <span
+                          style={{
+                            padding: '2px 10px',
+                            borderRadius: '999px',
+                            background: 'rgba(4, 18, 36, 0.82)',
+                            border: '1px solid rgba(103, 232, 249, 0.85)',
+                            color: '#fef08a',
+                            fontFamily: MONO_FONT,
+                            fontSize: '11.5px',
+                            fontWeight: 900,
+                          }}
+                        >
+                          🏆 公式ランキング #{provisionalRank} へジャンプ！
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '18px',
+                        fontWeight: 900,
+                        color: '#ffffff',
+                        letterSpacing: '0.02em',
+                      }}
+                    >
+                      🎉 <span style={{ color: '#67e8f9' }}>RANK C（ベテラン）</span>昇格！ Z-カード装備枠が【2枠 → 3枠】に解放されました！
+                    </div>
+                  </div>
+                )}
+
+                {/* #2 BLAZE 記録撃破バナー＆称賛セリフ */}
+                {showBlazeBeatBanner && (
+                  <div
+                    aria-live="polite"
+                    style={{
+                      padding: '11px 15px',
+                      borderRadius: '14px',
+                      background:
+                        'linear-gradient(135deg, rgba(124, 45, 18, 0.68), rgba(131, 24, 67, 0.66))',
+                      border: '1.5px solid #fb923c',
+                      boxShadow: hud.lowStimulus
+                        ? '0 6px 16px rgba(0, 10, 26, 0.42)'
+                        : '0 0 24px rgba(251, 146, 60, 0.46), 0 0 30px rgba(236, 72, 153, 0.34)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '4px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: '15.5px',
+                        fontWeight: 900,
+                        color: '#fef08a',
+                      }}
+                    >
+                      🏆 #2 BLAZE 記録撃破!! (+250 ZC)
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '12.5px',
+                        fontWeight: 800,
+                        color: '#ffedd5',
+                      }}
+                    >
+                      🔥 #2 BLAZE「マジかよ…私の記録抜くなんて！次は絶対負けないからね！」
                     </div>
                   </div>
                 )}
@@ -4256,6 +4540,21 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                               初回 +{lastCombatReward.firstClearBonusZc} ZC
                             </span>
                           )}
+                          {(lastCombatReward.blazeBonusZc ?? 0) > 0 && (
+                            <span
+                              style={{
+                                padding: '2px 8px',
+                                borderRadius: '999px',
+                                background: 'rgba(219, 39, 119, 0.34)',
+                                border: '1px solid #fb923c',
+                                fontSize: '11px',
+                                fontWeight: 900,
+                                color: '#ffedd5',
+                              }}
+                            >
+                              BLAZE +{lastCombatReward.blazeBonusZc} ZC
+                            </span>
+                          )}
                         </div>
                       </div>
                       {lastCombatReward.droppedCards.length > 0 && (
@@ -4361,10 +4660,18 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                             color: '#ffffff',
                             boxShadow: '0 8px 26px rgba(234, 88, 12, 0.48)',
                           }
-                        : {}),
+                        : isSector02Result
+                          ? {
+                              background:
+                                'linear-gradient(135deg, #0284c7 0%, #06b6d4 48%, #a855f7 100%)',
+                              border: '1.5px solid #a5f3fc',
+                              color: '#ffffff',
+                              boxShadow: '0 8px 26px rgba(6, 182, 212, 0.46)',
+                            }
+                          : {}),
                     }}
                   >
-                    {isBossResult
+                    {isBossResult || isSector02Result
                       ? '▶ もう1回挑む（即再戦）'
                       : '🔄 もういちど（1タップそくさいせん）'}
                   </button>
@@ -4380,7 +4687,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                       onClick={onReturnToLobby}
                       style={{ ...SECONDARY_BTN_STYLE, minHeight: '48px' }}
                     >
-                      {isBossResult
+                      {isBossResult || isSector02Result
                         ? '🏛️ ロビーへ戻る（カード発行機へ）'
                         : '🏛️ うけつけへ もどる'}
                     </button>

@@ -1123,10 +1123,20 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                     background: isOfficialDiver
                       ? diverProfile.diverRank === 'RANK_D'
                         ? 'linear-gradient(135deg, rgba(249, 115, 22, 0.34), rgba(251, 191, 36, 0.36))'
-                        : 'linear-gradient(135deg, rgba(251, 191, 36, 0.28), rgba(14, 165, 233, 0.34))'
+                        : diverProfile.diverRank === 'RANK_C' ||
+                            diverProfile.diverRank === 'RANK_B' ||
+                            diverProfile.diverRank === 'RANK_A' ||
+                            diverProfile.diverRank === 'RANK_S'
+                          ? 'linear-gradient(135deg, rgba(6, 182, 212, 0.38), rgba(168, 85, 247, 0.38), rgba(251, 191, 36, 0.32))'
+                          : 'linear-gradient(135deg, rgba(251, 191, 36, 0.28), rgba(14, 165, 233, 0.34))'
                       : 'rgba(30, 41, 59, 0.72)',
                     border: isOfficialDiver
-                      ? '1px solid rgba(253, 224, 71, 0.85)'
+                      ? diverProfile.diverRank === 'RANK_C' ||
+                        diverProfile.diverRank === 'RANK_B' ||
+                        diverProfile.diverRank === 'RANK_A' ||
+                        diverProfile.diverRank === 'RANK_S'
+                        ? '1.5px solid rgba(103, 232, 249, 0.92)'
+                        : '1px solid rgba(253, 224, 71, 0.85)'
                       : '1px solid rgba(148, 163, 184, 0.55)',
                     color: isOfficialDiver ? '#fef08a' : '#cbd5e1',
                   }}
@@ -2045,7 +2055,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                     </div>
                   </section>
 
-                  {/* 柱1C: 第2章 公開リーグ戦・試走解放（SECTOR-02：電脳竹芝ベイサイド） */}
+                  {/* 柱1C: 第2章 公開リーグ本戦（SECTOR-02：電脳竹芝ベイサイド） */}
                   <section
                     style={{
                       display: 'flex',
@@ -2114,7 +2124,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                           {!sector02Unlocked
                             ? '🔒 RANK D で解放'
                             : status.accessMode === 'action'
-                              ? '⚡ 試走解放中'
+                              ? '⚡ 公開リーグ本戦'
                               : status.accessMode === 'family'
                                 ? '🔒 アクション限定'
                                 : '🔒 VRむこう（オフ）'}
@@ -2158,11 +2168,58 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                         }}
                       >
                         <div style={{ color: '#67e8f9', fontWeight: 900 }}>
-                          🌆 76m×56m 公開ベイサイド戦場 ／ ブーストパッド 4基（速度1.55x・EN+20・回避CD短縮）＆ 遮蔽モノリス 6基
+                          🌆 推奨：RANK D〜 ／ 狙撃ドローン・暴走データリレー2基・OVERCLOCK決戦（全3 Phase）
                         </div>
                         <div style={{ color: '#fef08a', fontWeight: 800 }}>
-                          💎 試走クリア報酬：250〜520 ZC ＋ 暗号化データ 1〜2個 ／ 即再戦＆装備Z-カード反映
+                          💎 本戦報酬：700〜1,200 ZC（初回+350 / BLAZE撃破+250）＋ 暗号化データ 2〜3個（1枠SR+確定）／ RANK C昇格＆Z-カード枠3解放
                         </div>
+                        {(diverProfile.fastestSector02Sec !== null ||
+                          diverProfile.beatBlazeRecord) && (
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '8px',
+                              flexWrap: 'wrap',
+                              marginTop: '2px',
+                            }}
+                          >
+                            {diverProfile.fastestSector02Sec !== null && (
+                              <span
+                                style={{
+                                  color: '#a5f3fc',
+                                  fontWeight: 900,
+                                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                                }}
+                              >
+                                ⏱ 最速記録：
+                                {String(
+                                  Math.floor(diverProfile.fastestSector02Sec / 60),
+                                ).padStart(2, '0')}
+                                :
+                                {(diverProfile.fastestSector02Sec % 60)
+                                  .toFixed(1)
+                                  .padStart(4, '0')}
+                              </span>
+                            )}
+                            {diverProfile.beatBlazeRecord && (
+                              <span
+                                style={{
+                                  padding: '2px 8px',
+                                  borderRadius: '999px',
+                                  background:
+                                    'linear-gradient(90deg, rgba(249, 115, 22, 0.36), rgba(219, 39, 119, 0.36))',
+                                  border: '1px solid #fb923c',
+                                  color: '#fef08a',
+                                  fontSize: '10.5px',
+                                  fontWeight: 900,
+                                }}
+                              >
+                                🏆 #2 BLAZE 記録撃破済
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
 

@@ -397,42 +397,50 @@ export function createVrConciergeAndroid(
     welcomeCtx.fillStyle = bg;
     welcomeCtx.fill();
 
-    const isRankDPlus =
-      rank === 'RANK_D' ||
+    const isRankCPlus =
       rank === 'RANK_C' ||
       rank === 'RANK_B' ||
       rank === 'RANK_A' ||
       rank === 'RANK_S';
+    const isRankD = rank === 'RANK_D';
     const isRankE = rank === 'RANK_E';
-    welcomeCtx.strokeStyle = isRankDPlus
-      ? '#fb923c'
-      : isRankE
-        ? '#fde047'
-        : '#8ef8ff';
+    welcomeCtx.strokeStyle = isRankCPlus
+      ? '#38f6ff'
+      : isRankD
+        ? '#fb923c'
+        : isRankE
+          ? '#fde047'
+          : '#8ef8ff';
     welcomeCtx.lineWidth = 4.5;
     welcomeCtx.stroke();
 
     welcomeCtx.save();
     welcomeCtx.textAlign = 'center';
     welcomeCtx.textBaseline = 'middle';
-    welcomeCtx.shadowColor = isRankDPlus
-      ? '#f97316'
-      : isRankE
-        ? '#f59e0b'
-        : '#00e5ff';
+    welcomeCtx.shadowColor = isRankCPlus
+      ? '#00e5ff'
+      : isRankD
+        ? '#f97316'
+        : isRankE
+          ? '#f59e0b'
+          : '#00e5ff';
     welcomeCtx.shadowBlur = 14;
-    welcomeCtx.fillStyle = isRankDPlus
-      ? '#fed7aa'
-      : isRankE
-        ? '#fef08a'
-        : '#8ef8ff';
+    welcomeCtx.fillStyle = isRankCPlus
+      ? '#fef08a'
+      : isRankD
+        ? '#fed7aa'
+        : isRankE
+          ? '#fef08a'
+          : '#8ef8ff';
     welcomeCtx.font = '800 20px "Segoe UI", Arial, monospace';
     welcomeCtx.fillText(
-      isRankDPlus
+      isRankCPlus
         ? `ARIA // OFFICIAL CONCIERGE [${rank.replace('_', ' ')}]`
-        : isRankE
-          ? 'ARIA // OFFICIAL CONCIERGE [RANK E]'
-          : 'ARIA // OFFICIAL CONCIERGE',
+        : isRankD
+          ? 'ARIA // OFFICIAL CONCIERGE [RANK D]'
+          : isRankE
+            ? 'ARIA // OFFICIAL CONCIERGE [RANK E]'
+            : 'ARIA // OFFICIAL CONCIERGE',
       w * 0.5,
       48,
     );
@@ -440,9 +448,11 @@ export function createVrConciergeAndroid(
     welcomeCtx.fillStyle = '#ffffff';
     welcomeCtx.font = '900 27px "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif';
     welcomeCtx.fillText(
-      isRankDPlus
-        ? 'おかえりなさい、アデプトダイバー'
-        : isRankE
+      isRankCPlus
+        ? 'おかえりなさい、ベテランダイバー'
+        : isRankD
+          ? 'おかえりなさい、アデプトダイバー'
+          : isRankE
           ? '最深部 ATLAS-01 鎮圧戦 解放中'
           : 'セクター01認定試験 受付中',
       w * 0.5,

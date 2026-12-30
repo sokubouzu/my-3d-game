@@ -4400,6 +4400,9 @@ export function startGameEngine(
     onBossAtlasIntroSeen: () => {
       vrSessionManager?.markBossAtlasIntroSeen();
     },
+    onSector02IntroSeen: () => {
+      vrSessionManager?.markSector02IntroSeen();
+    },
     onHudDirty: () => {
       emitStatusSafe?.();
     },

@@ -18,6 +18,8 @@ import {
   VR_BOOST_PAD_CONSTANTS,
   VR_BOSS_ATLAS_CONSTANTS,
   VR_COMBAT_CONSTANTS,
+  VR_SECTOR02_BLAZE_CONSTANTS,
+  VR_SNIPER_DRONE_CONSTANTS,
   VR_TUTORIAL_CONSTANTS,
   createInitialVrCombatHudSnapshot,
   type IVrCombatAudioEngine,
@@ -33,6 +35,8 @@ import {
   type VrCombatLogicState,
   type VrCombatResultSummary,
   type VrCombatSePayload,
+  type VrDataRelayRenderItem,
+  type VrDataRelayState,
   type VrEnemyKind,
   type VrEnemySnapshot,
   type VrEvolutionDef,
@@ -41,6 +45,7 @@ import {
   type VrKacchoHudCallout,
   type VrLockOnHudTarget,
   type VrPulseProjectileRenderItem,
+  type VrRelayLinkRenderItem,
   type VrReversalGrade,
   type VrReversalPopupSnapshot,
   type VrStageArenaDefinition,
@@ -49,13 +54,18 @@ import {
   type VrZCardCombatModifiers,
 } from './vrCombatTypes';
 import {
+  SECTOR02_BLAZE_INTERRUPT_LINES,
   VR_BOSS_ATLAS_ONDEMAND_SFX_KEYS,
   VR_LOBBY_ONDEMAND_SFX_KEYS,
+  VR_SECTOR02_ONDEMAND_SFX_KEYS,
   VrChapter1TutorialStateMachine,
   VrCombatLogicEngine,
   VrDiveCommsController,
   VrKacchoCombarQueue,
+  applyDamageToDataRelay,
+  buildDataRelayHudSnapshot,
   canExecuteVrCombatAction,
+  canTriggerAudienceCheer,
   clampPositionToStageArena,
   combineVrCombatFovOffsetDeg,
   computeBoostPadFovOffsetDeg,
@@ -68,8 +78,11 @@ import {
   computeZeroNovaFxState,
   createInitialBoostBuffState,
   createInitialBoostPadRuntimeStates,
+  createInitialDataRelayStates,
   drawEvolutionChoices,
+  evaluateBlazePace,
   evaluateReversalTiming,
+  getDataRelayBarrierDamageMult,
   getEvolutionDefById,
   getRequiredSfxKeysForEquippedCards,
   getStageArenaDefinition,
@@ -136,6 +149,7 @@ export interface VrCombatManagerHost {
   readonly onTutorialCompleted?: () => void;
   readonly onSector01IntroSeen?: () => void;
   readonly onBossAtlasIntroSeen?: () => void;
+  readonly onSector02IntroSeen?: () => void;
   readonly addCameraShake?: (intensity: number, decayRate?: number) => void;
   readonly setCameraFovOffsetDeg?: (offsetDeg: number) => void;
   readonly getAudioContext: () => AudioContext | null;
@@ -155,6 +169,7 @@ export interface StartVrStageCombatParams {
   readonly runTutorial?: boolean;
   readonly hasSeenSector01Intro?: boolean;
   readonly hasSeenBossAtlasIntro?: boolean;
+  readonly hasSeenSector02Intro?: boolean;
   readonly equippedCardIds?: readonly VrZCardId[];
 }
 
@@ -577,6 +592,47 @@ export class VrCombatManager {
   private readonly diveComms = new VrDiveCommsController();
   private runHasSeenSector01Intro = false;
   private runHasSeenBossAtlasIntro = false;
+  private runHasSeenSector02Intro = false;
+  private sniperIntroCalloutShown = false;
+  private dataRelays: readonly VrDataRelayState[] = [];
+  private dataRelaysActive = false;
+  private consecutiveReversalStreak = 0;
+  private lastAudienceCheerSec = -999;
+  private readonly relayRenderBuffer: VrDataRelayRenderItem[] = [];
+  private readonly relayLinkRenderBuffer: VrRelayLinkRenderItem[] = [];
+  private readonly scratchRelaySnapshot: {
+    id: string;
+    kind: VrEnemyKind;
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    aimHeightOffsetM: number;
+    hitRadiusM: number;
+    hp: number;
+    maxHp: number;
+    state: 'hover';
+    stunRemainingSec: number;
+    flinchRemainingSec: number;
+    isArmored: boolean;
+    alive: boolean;
+  } = {
+    id: 's02_relay_nw',
+    kind: 'hologram_target',
+    x: 0,
+    y: VR_STAGE_CONFIG.floorY,
+    z: 0,
+    yaw: 0,
+    aimHeightOffsetM: 1.65,
+    hitRadiusM: 1.35,
+    hp: 140,
+    maxHp: 140,
+    state: 'hover',
+    stunRemainingSec: 0,
+    flinchRemainingSec: 0,
+    isArmored: false,
+    alive: true,
+  };
   private bossIntroBannerRemainingSec = 0;
   private bossDefeatExplosionsRemaining = 0;
   private bossDefeatExplosionTimerSec = 0;
@@ -838,6 +894,60 @@ export class VrCombatManager {
             this.enqueueKacchoCombar('telegraph_warn');
           }
         },
+        onUpdateTelegraphLine: (attackId, originX, originZ, dirX, dirZ, lengthM) => {
+          const state = this.logic.getState();
+          if (state.phase !== 'stage' || state.outcome !== 'playing') return;
+          this.logic.updateActiveTelegraphLine(
+            attackId,
+            originX,
+            originZ,
+            dirX,
+            dirZ,
+            lengthM,
+          );
+        },
+        onSniperAimStart: () => {
+          const state = this.logic.getState();
+          if (state.phase !== 'stage' || state.outcome !== 'playing') return;
+          this.audio.playSe({ kind: 'sniper_lock_cue' });
+          if (!this.sniperIntroCalloutShown) {
+            this.sniperIntroCalloutShown = true;
+            this.triggerCustomKacchoCallout(
+              '狙撃レーザーだ！柱に隠れるか反転しろ！',
+              'alert',
+              3.8,
+              false,
+              'orange',
+            );
+          }
+        },
+        onSniperFire: (_enemy, endX, endY, endZ, blockedByMonolith) => {
+          const state = this.logic.getState();
+          if (state.phase !== 'stage' || state.outcome !== 'playing') return;
+          this.audio.playSe({ kind: 'sniper_fire' });
+          if (blockedByMonolith) {
+            this.vfx.spawnHitSparks(
+              endX,
+              endY,
+              endZ,
+              'orange',
+              this.lowStimulus ? 5 : 10,
+            );
+          }
+        },
+        onBossSpawned: (_enemy, profile) => {
+          const state = this.logic.getState();
+          if (state.phase !== 'stage' || state.outcome !== 'playing') return;
+          if (profile.variantId === 'atlas_01_overclock') {
+            this.bossIntroBannerRemainingSec = 3.0;
+            this.audio.playSe({ kind: 'boss_phase2_alarm' });
+            this.audio.playSe({ kind: 'boss_intro_warning' });
+            this.diveComms.triggerInterruptLine(
+              SECTOR02_BLAZE_INTERRUPT_LINES.phase3Overclock,
+            );
+            this.hudDirtyFlag = true;
+          }
+        },
         onEmitEnemyProjectile: (spec) => {
           const state = this.logic.getState();
           if (state.phase !== 'stage' || state.outcome !== 'playing') return;
@@ -917,6 +1027,7 @@ export class VrCombatManager {
           }
           this.logic.removeWavesByEnemy(enemy.id);
           this.audio.playSe({ kind: 'boss_armor_break' });
+          this.tryPlayAudienceCheer(state.missionTimeSec, true);
           this.vfx.spawnBossArmorBreakEffect(
             enemy.x,
             enemy.y + 2.3,
@@ -1005,6 +1116,14 @@ export class VrCombatManager {
     this.tutorialNovaHintTimerSec = 0;
     this.runHasSeenSector01Intro = Boolean(params.hasSeenSector01Intro);
     this.runHasSeenBossAtlasIntro = Boolean(params.hasSeenBossAtlasIntro);
+    this.runHasSeenSector02Intro = Boolean(params.hasSeenSector02Intro);
+    this.sniperIntroCalloutShown = false;
+    this.dataRelays = [];
+    this.dataRelaysActive = false;
+    this.consecutiveReversalStreak = 0;
+    this.lastAudienceCheerSec = -999;
+    this.relayRenderBuffer.length = 0;
+    this.relayLinkRenderBuffer.length = 0;
     this.bossIntroBannerRemainingSec = 0;
     this.bossDefeatExplosionsRemaining = 0;
     this.bossDefeatExplosionTimerSec = 0;
@@ -1050,14 +1169,16 @@ export class VrCombatManager {
     for (let i = 0; i < cardSfxKeys.length; i += 1) {
       this.audio.preloadSfxKey?.(cardSfxKeys[i]);
     }
-    // ボス戦開始時のみ、ボス専用実録 .mp3 をオンデマンドでプリロード（通常模擬戦の初期容量を増やさない）
+    // ボス戦・第2章開始時のみ、専用実録 .mp3 をオンデマンドでプリロード（第1章模擬戦の初期容量を増やさない）
     if (params.stageId === 'chapter1_boss_atlas') {
       for (let i = 0; i < VR_BOSS_ATLAS_ONDEMAND_SFX_KEYS.length; i += 1) {
         this.audio.preloadSfxKey?.(VR_BOSS_ATLAS_ONDEMAND_SFX_KEYS[i]);
       }
     } else if (params.stageId === 'sector02_cyber_takeshiba') {
-      // PR #5: 電脳竹芝ブーストパッド実録効果音 vr_warp.mp3 をオンデマンドプリロード
       this.audio.preloadSfxKey?.('vr_warp');
+      for (let i = 0; i < VR_SECTOR02_ONDEMAND_SFX_KEYS.length; i += 1) {
+        this.audio.preloadSfxKey?.(VR_SECTOR02_ONDEMAND_SFX_KEYS[i]);
+      }
     }
 
     const runTutorial =
@@ -1121,7 +1242,7 @@ export class VrCombatManager {
         : 'zero_frontier_engage';
     this.audio.startBgm(trackId, params.stageId === 'chapter1_boss_atlas' ? 3 : 1);
 
-    // チュートリアル初期ガイド OR 模擬戦／ボス戦／電脳竹芝ダイブ通信 OR 練習室コール
+    // チュートリアル初期ガイド OR 模擬戦／ボス戦／電脳竹芝公開リーグダイブ通信 OR 練習室コール
     if (runTutorial) {
       this.triggerCustomKacchoCallout(
         'まえの ひかる ゆか へ すすもう！',
@@ -1136,13 +1257,9 @@ export class VrCombatManager {
       this.audio.playSe({ kind: 'boss_intro_warning' });
       this.startBossAtlasDiveComms();
     } else if (params.stageId === 'sector02_cyber_takeshiba') {
-      this.triggerCustomKacchoCallout(
-        '電脳竹芝リンク完了！ブーストパッドで駆け抜けろ！',
-        'excited',
-        3.2,
-        true,
-        'cyan',
-      );
+      this.diveComms.startSector02(this.runHasSeenSector02Intro);
+      this.runHasSeenSector02Intro = true;
+      this.host.onSector02IntroSeen?.();
     } else if (params.stageId === 'chapter1_lab') {
       this.startSector01DiveComms();
     } else {
@@ -1295,6 +1412,15 @@ export class VrCombatManager {
     this.tutorialActiveWaveAttackId = null;
     this.tutorialNextWaveCooldownSec = 0;
     this.tutorialNovaHintTimerSec = 0;
+    this.dataRelays = [];
+    this.dataRelaysActive = false;
+    this.consecutiveReversalStreak = 0;
+    this.lastAudienceCheerSec = -999;
+    this.sniperIntroCalloutShown = false;
+    this.relayRenderBuffer.length = 0;
+    this.relayLinkRenderBuffer.length = 0;
+    this.vfx.syncSniperLasers([]);
+    this.vfx.syncDataRelays([], []);
     this.host.syncTutorialVisual?.(null);
 
     // ブラスター・タクティカルVRスーツ・戦闘構えIKを確実に解除（街での残存 0 件・普段着100%復元）
@@ -1588,6 +1714,13 @@ export class VrCombatManager {
         VR_COMBAT_CONSTANTS.ZERO_NOVA_RADIUS_M,
         VR_COMBAT_CONSTANTS.ZERO_NOVA_DAMAGE,
         VR_COMBAT_CONSTANTS.ZERO_NOVA_STUN_SEC,
+      );
+      this.damageDataRelaysInRadius(
+        pose.x,
+        pose.z,
+        VR_COMBAT_CONSTANTS.ZERO_NOVA_RADIUS_M,
+        VR_COMBAT_CONSTANTS.ZERO_NOVA_DAMAGE,
+        this.logic.getMissionTimeSec(),
       );
 
       const hasArcImpact = this.ownedEvolutions.includes('arc_impact');
@@ -2153,9 +2286,12 @@ export class VrCombatManager {
       return true;
     }
 
-    // 7. 予告波ビジュアル同期 & ボス熱線ビーム同期 & VFX 更新
+    // 7. 予告波ビジュアル同期 & ボス熱線ビーム同期 & 狙撃レーザー/リレー同期 & VFX 更新
     this.syncTelegraphVisuals(statePostProj);
     this.vfx.syncBossLaserBeam(this.enemies.getBossLaserRenderState());
+    this.vfx.syncSniperLasers(this.enemies.getSniperLaserRenderItems());
+    this.tickDataRelayHitFlash(combatDt);
+    this.syncRelayVisuals();
     this.scratchPlayerPos.x = playerX;
     this.scratchPlayerPos.y = playerY;
     this.scratchPlayerPos.z = playerZ;
@@ -2177,6 +2313,13 @@ export class VrCombatManager {
       const waveProgress = this.enemies.getWaveProgress();
       if (waveProgress.waveIndex > this.lastWaveIndex) {
         this.lastWaveIndex = waveProgress.waveIndex;
+        if (statePostProj.stageId === 'sector02_cyber_takeshiba') {
+          if (waveProgress.waveIndex === 2) {
+            this.activateSector02DataRelays();
+          } else {
+            this.deactivateSector02DataRelays();
+          }
+        }
         this.hudDirtyFlag = true;
       }
 
@@ -2223,6 +2366,12 @@ export class VrCombatManager {
     this.purgeTransientCombatObjects();
     this.resetEvolutionAndCombarState();
     this.diveComms.reset();
+    this.dataRelays = [];
+    this.dataRelaysActive = false;
+    this.relayRenderBuffer.length = 0;
+    this.relayLinkRenderBuffer.length = 0;
+    this.vfx.syncSniperLasers([]);
+    this.vfx.syncDataRelays([], []);
     this.tutorial.reset();
     this.tutorialMainWavesStarted = true;
     this.tutorialActiveWaveAttackId = null;
@@ -2246,6 +2395,197 @@ export class VrCombatManager {
   // =========================================================================
   // 内部ヘルパー
   // =========================================================================
+
+  private tryPlayAudienceCheer(missionTimeSec: number, big: boolean): void {
+    const st = this.logic.getState();
+    if (st.stageId !== 'sector02_cyber_takeshiba') return;
+    if (
+      !canTriggerAudienceCheer(
+        missionTimeSec,
+        this.lastAudienceCheerSec,
+        VR_SECTOR02_BLAZE_CONSTANTS.AUDIENCE_CHEER_COOLDOWN_SEC,
+      )
+    ) {
+      return;
+    }
+    this.lastAudienceCheerSec = missionTimeSec;
+    this.audio.playSe({
+      kind: 'audience_cheer',
+      heavy: big,
+    });
+  }
+
+  private activateSector02DataRelays(): void {
+    this.dataRelays = createInitialDataRelayStates();
+    this.dataRelaysActive = true;
+    this.enemies.setExternalDamageMultiplier(
+      getDataRelayBarrierDamageMult(this.dataRelays),
+    );
+    this.triggerCustomKacchoCallout(
+      '暴走データリレー2基が展開！先に破壊してバリアを解除しろ！',
+      'alert',
+      3.8,
+      false,
+      'orange',
+    );
+    this.syncRelayVisuals();
+    this.hudDirtyFlag = true;
+  }
+
+  private deactivateSector02DataRelays(): void {
+    this.dataRelays = [];
+    this.dataRelaysActive = false;
+    this.relayRenderBuffer.length = 0;
+    this.relayLinkRenderBuffer.length = 0;
+    this.enemies.setExternalDamageMultiplier(1.0);
+    this.vfx.syncDataRelays(this.relayRenderBuffer, this.relayLinkRenderBuffer);
+  }
+
+  private tickDataRelayHitFlash(dt: number): void {
+    if (!this.dataRelaysActive || this.dataRelays.length === 0 || dt <= 0) {
+      return;
+    }
+    let anyDirty = false;
+    for (let i = 0; i < this.dataRelays.length; i += 1) {
+      if (this.dataRelays[i].hitFlashTimerSec > 0) {
+        anyDirty = true;
+        break;
+      }
+    }
+    if (!anyDirty) return;
+    const next: VrDataRelayState[] = [];
+    for (let i = 0; i < this.dataRelays.length; i += 1) {
+      const r = this.dataRelays[i];
+      next.push(
+        r.hitFlashTimerSec > 0
+          ? { ...r, hitFlashTimerSec: Math.max(0, r.hitFlashTimerSec - dt) }
+          : r,
+      );
+    }
+    this.dataRelays = next;
+  }
+
+  private damageDataRelay(
+    relayId: string,
+    rawDamage: number,
+    hitX: number,
+    hitY: number,
+    hitZ: number,
+    missionTimeSec: number,
+  ): boolean {
+    if (!this.dataRelaysActive || rawDamage <= 0) return false;
+    const res = applyDamageToDataRelay(this.dataRelays, relayId, rawDamage);
+    if (!res.hit) return false;
+
+    this.dataRelays = res.nextRelays;
+    this.vfx.spawnHitSparks(
+      hitX,
+      hitY,
+      hitZ,
+      res.destroyedNow ? 'orange' : 'cyan',
+      this.lowStimulus ? 6 : res.destroyedNow ? 16 : 8,
+    );
+    this.audio.playSe({ kind: 'pulse_hit', armored: false });
+    this.enemies.setExternalDamageMultiplier(res.barrierDamageMult);
+
+    if (res.destroyedNow) {
+      this.vfx.spawnClusterExplosion(hitX, hitY, hitZ, 3.2);
+      if (res.energyReward > 0) {
+        const energyRes = this.logic.grantBonusEnergy(res.energyReward);
+        if (energyRes.novaBecameReady) {
+          this.audio.playSe({ kind: 'nova_ready' });
+          this.enqueueKacchoCombar('energy_full');
+        }
+      }
+      if (res.allDestroyedNow) {
+        this.enemies.setExternalDamageMultiplier(1.0);
+        this.enemies.applyGlobalFlinch(res.flinchAllEnemiesSec);
+        this.audio.playSe({ kind: 'relay_all_break' });
+        this.tryPlayAudienceCheer(missionTimeSec, true);
+        if (!this.lowStimulus) {
+          this.host.addCameraShake?.(0.45, 5.2);
+        }
+        this.diveComms.triggerInterruptLine(
+          SECTOR02_BLAZE_INTERRUPT_LINES.relayAllDestroyed,
+        );
+      } else {
+        this.audio.playSe({ kind: 'relay_destroy' });
+        this.tryPlayAudienceCheer(missionTimeSec, false);
+        if (!this.lowStimulus) {
+          this.host.addCameraShake?.(0.28, 6.2);
+        }
+      }
+    }
+
+    this.syncRelayVisuals();
+    this.hudDirtyFlag = true;
+    return true;
+  }
+
+  private damageDataRelaysInRadius(
+    centerX: number,
+    centerZ: number,
+    radiusM: number,
+    rawDamage: number,
+    missionTimeSec: number,
+  ): void {
+    if (!this.dataRelaysActive || rawDamage <= 0) return;
+    for (let i = 0; i < this.dataRelays.length; i += 1) {
+      const r = this.dataRelays[i];
+      if (!r.alive) continue;
+      const dist = Math.hypot(r.x - centerX, r.z - centerZ);
+      if (dist <= radiusM + r.hitRadiusM) {
+        this.damageDataRelay(
+          r.id,
+          rawDamage,
+          r.x,
+          VR_STAGE_CONFIG.floorY + r.aimHeightM,
+          r.z,
+          missionTimeSec,
+        );
+      }
+    }
+  }
+
+  private syncRelayVisuals(): void {
+    this.relayRenderBuffer.length = 0;
+    this.relayLinkRenderBuffer.length = 0;
+    if (!this.dataRelaysActive || this.dataRelays.length === 0) {
+      this.vfx.syncDataRelays(this.relayRenderBuffer, this.relayLinkRenderBuffer);
+      return;
+    }
+
+    const activeEnemies = this.enemies.getActiveEnemies();
+    for (let i = 0; i < this.dataRelays.length; i += 1) {
+      const r = this.dataRelays[i];
+      this.relayRenderBuffer.push({
+        x: r.x,
+        y: VR_STAGE_CONFIG.floorY,
+        z: r.z,
+        hp01: r.maxHp > 0 ? clamp01(r.hp / r.maxHp) : 0,
+        alive: r.alive,
+        hitFlash01: clamp01(r.hitFlashTimerSec / 0.16),
+      });
+      if (!r.alive) continue;
+      for (let eIdx = 0; eIdx < activeEnemies.length; eIdx += 1) {
+        const e = activeEnemies[eIdx];
+        if (!e.alive || e.state === 'defeated' || e.kind === 'boss_atlas_01') {
+          continue;
+        }
+        if (this.relayLinkRenderBuffer.length >= 12) break;
+        this.relayLinkRenderBuffer.push({
+          startX: r.x,
+          startY: VR_STAGE_CONFIG.floorY + 2.35,
+          startZ: r.z,
+          endX: e.x,
+          endY: e.y + e.aimHeightOffsetM,
+          endZ: e.z,
+          active: true,
+        });
+      }
+    }
+    this.vfx.syncDataRelays(this.relayRenderBuffer, this.relayLinkRenderBuffer);
+  }
 
   private ensureBlasterAttached(visible: boolean): void {
     const playerModel = this.host.getPlayerModel();
@@ -2301,6 +2641,30 @@ export class VrCombatManager {
   private handleWaveClearedForEvolution(clearedWave: number): void {
     const st = this.logic.getState();
     if (st.phase !== 'stage' || st.outcome !== 'playing') return;
+
+    if (st.stageId === 'sector02_cyber_takeshiba') {
+      if (clearedWave === 1 || clearedWave === 2) {
+        this.tryPlayAudienceCheer(st.missionTimeSec, clearedWave === 2);
+      }
+      if (clearedWave === 2) {
+        this.deactivateSector02DataRelays();
+        const choices = drawEvolutionChoices(this.ownedEvolutions, 3);
+        if (choices.length > 0) {
+          this.pendingEvolutionChoices = choices;
+          this.pendingEvolutionAfterWave = clearedWave;
+          this.releaseAllCombatInputs();
+          this.hitstopRemainingSec = 0;
+          this.audio.playSe({ kind: 'nova_ready' });
+          this.hudDirtyFlag = true;
+          this.rebuildHudSnapshot('stage', st.accessMode);
+          this.notifyHudDirty();
+          return;
+        }
+        this.enemies.advanceToNextWave();
+        return;
+      }
+      return;
+    }
 
     // 模擬戦（chapter1_lab）の Wave 1 / Wave 2 クリア後のみ 3 択能力進化を表示（チュートリアル中は出さない）
     if (
@@ -2660,6 +3024,34 @@ export class VrCombatManager {
       }
     }
 
+    if (this.dataRelaysActive) {
+      const mTime = this.logic.getMissionTimeSec();
+      for (let i = 0; i < this.dataRelays.length; i += 1) {
+        const r = this.dataRelays[i];
+        if (!r.alive) continue;
+        const rx = r.x - slashX;
+        const rz = r.z - slashZ;
+        const dist = Math.hypot(rx, rz);
+        if (dist > slashRadiusM + r.hitRadiusM) continue;
+        const dot = dist > 1e-4 ? (rx * fwdX + rz * fwdZ) / dist : 1;
+        if (dist <= 3.2 || dot >= -0.05) {
+          const baseDmg = hasArcImpact ? Math.round(165 * 1.35) : 165;
+          if (
+            this.damageDataRelay(
+              r.id,
+              baseDmg,
+              r.x,
+              VR_STAGE_CONFIG.floorY + r.aimHeightM,
+              r.z,
+              mTime,
+            )
+          ) {
+            hitAny = true;
+          }
+        }
+      }
+    }
+
     if (hitAny) {
       if (0.085 > this.hitstopRemainingSec) {
         this.hitstopRemainingSec = 0.085;
@@ -2730,6 +3122,36 @@ export class VrCombatManager {
         );
         this.vfx.spawnClusterExplosion(e.x, e.y + 0.8, e.z, 2.8);
         hitAny = true;
+      }
+    }
+
+    if (this.dataRelaysActive) {
+      const mTime = this.logic.getMissionTimeSec();
+      for (let i = 0; i < this.dataRelays.length; i += 1) {
+        const r = this.dataRelays[i];
+        if (!r.alive) continue;
+        const vx = r.x - originX;
+        const vz = r.z - originZ;
+        const along = vx * dirX + vz * dirZ;
+        if (along < -1.0 || along > beamLengthM + r.hitRadiusM) continue;
+        const clampedT = Math.max(0, Math.min(beamLengthM, along));
+        const cx = originX + dirX * clampedT;
+        const cz = originZ + dirZ * clampedT;
+        const perpDist = Math.hypot(r.x - cx, r.z - cz);
+        if (perpDist <= beamHalfWidthM + r.hitRadiusM) {
+          if (
+            this.damageDataRelay(
+              r.id,
+              210,
+              r.x,
+              VR_STAGE_CONFIG.floorY + r.aimHeightM,
+              r.z,
+              mTime,
+            )
+          ) {
+            hitAny = true;
+          }
+        }
       }
     }
 
@@ -2860,6 +3282,54 @@ export class VrCombatManager {
         }
       }
 
+      if (hitEnemy === null && this.dataRelaysActive) {
+        const mTime = this.logic.getMissionTimeSec();
+        for (let rIdx = 0; rIdx < this.dataRelays.length; rIdx += 1) {
+          const r = this.dataRelays[rIdx];
+          if (!r.alive) continue;
+          const hitR = r.hitRadiusM + 0.65;
+          const dSq = segmentPointDistSq3D(
+            prevX,
+            prevY,
+            prevZ,
+            nextX,
+            nextY,
+            nextZ,
+            r.x,
+            VR_STAGE_CONFIG.floorY + r.aimHeightM,
+            r.z,
+          );
+          if (dSq <= hitR * hitR) {
+            this.damageDataRelay(
+              r.id,
+              m.damage,
+              r.x,
+              VR_STAGE_CONFIG.floorY + r.aimHeightM,
+              r.z,
+              mTime,
+            );
+            if (m.splashRadiusM > 0 && m.splashDamage > 0) {
+              this.damageDataRelaysInRadius(
+                r.x,
+                r.z,
+                m.splashRadiusM,
+                m.splashDamage,
+                mTime,
+              );
+              this.vfx.spawnClusterExplosion(
+                r.x,
+                VR_STAGE_CONFIG.floorY + r.aimHeightM * 0.7,
+                r.z,
+                m.splashRadiusM,
+              );
+            }
+            m.active = false;
+            break;
+          }
+        }
+        if (!m.active) continue;
+      }
+
       if (hitEnemy !== null) {
         const missileArmorDmg = m.isInfinityBolt
           ? VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_INFINITY_BOLT
@@ -2877,6 +3347,13 @@ export class VrCombatManager {
             m.splashRadiusM,
             m.splashDamage,
             1.4,
+          );
+          this.damageDataRelaysInRadius(
+            hitEnemy.x,
+            hitEnemy.z,
+            m.splashRadiusM,
+            m.splashDamage,
+            this.logic.getMissionTimeSec(),
           );
           this.vfx.spawnClusterExplosion(
             hitEnemy.x,
@@ -3856,21 +4333,53 @@ export class VrCombatManager {
         : VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_REVERSAL_GOOD) +
       (params.heavy ? 8 : 0);
     let appliedBossArmor = false;
+    const activeSnapshot = this.enemies.getActiveEnemies();
     for (let i = 0; i < params.sourceEnemyIds.length; i += 1) {
       const enemyId = params.sourceEnemyIds[i];
       if (enemyId) {
-        this.enemies.applyFlinchToEnemy(
-          enemyId,
-          VR_COMBAT_CONSTANTS.REVERSAL_ENEMY_FLINCH_SEC,
-        );
+        let isSniper = false;
+        for (let k = 0; k < activeSnapshot.length; k += 1) {
+          if (
+            activeSnapshot[k].id === enemyId &&
+            activeSnapshot[k].kind === 'sniper_drone_02'
+          ) {
+            isSniper = true;
+            break;
+          }
+        }
+        if (isSniper) {
+          this.enemies.applyDamageToEnemy(
+            enemyId,
+            0,
+            VR_SNIPER_DRONE_CONSTANTS.REVERSAL_STUN_SEC,
+          );
+          this.enemies.applyFlinchToEnemy(
+            enemyId,
+            VR_SNIPER_DRONE_CONSTANTS.REVERSAL_STUN_SEC,
+          );
+        } else {
+          this.enemies.applyFlinchToEnemy(
+            enemyId,
+            VR_COMBAT_CONSTANTS.REVERSAL_ENEMY_FLINCH_SEC,
+          );
+        }
         const bossRes = this.enemies.applyBossArmorDamage(enemyId, reversalArmorDmg);
         if (bossRes.hit) {
           appliedBossArmor = true;
         }
       }
     }
-    if (!appliedBossArmor && this.logic.getState().stageId === 'chapter1_boss_atlas') {
+    const curStageId = this.logic.getState().stageId;
+    if (
+      !appliedBossArmor &&
+      (curStageId === 'chapter1_boss_atlas' ||
+        curStageId === 'sector02_cyber_takeshiba')
+    ) {
       this.enemies.applyBossArmorDamage('', reversalArmorDmg);
+    }
+    this.consecutiveReversalStreak += 1;
+    if (this.consecutiveReversalStreak >= 2) {
+      this.tryPlayAudienceCheer(this.logic.getMissionTimeSec(), false);
     }
 
     // 進化「クロノ・リバース」: 反転成功後 1.5 秒間、敵全体の移動・攻撃速度 0.45 倍
@@ -4138,6 +4647,7 @@ export class VrCombatManager {
           this.hudDirtyFlag = true;
           break;
         case 'player_hit': {
+          this.consecutiveReversalStreak = 0;
           this.hitFlash01 = this.lowStimulus ? 0.35 : 0.82;
           this.audio.playSe({ kind: 'player_hit' });
           this.vfx.spawnHitSparks(
@@ -4245,6 +4755,8 @@ export class VrCombatManager {
     this.vfx.syncEnemyProjectiles(this.enemyProjectileRenderBuffer);
     this.vfx.syncBossMissiles(this.bossMissileRenderBuffer);
     this.vfx.syncBossLaserBeam(null);
+    this.vfx.syncSniperLasers([]);
+    this.deactivateSector02DataRelays();
     this.vfx.syncTelegraphs(this.telegraphRenderBuffer);
     this.vfx.setBlasterVisible(false);
     this.tacticalSuit?.setBoostIntensity(0);
@@ -4256,11 +4768,18 @@ export class VrCombatManager {
       rank: enrichedSummary.rank,
     });
 
+    const st = this.logic.getState();
     if (enrichedSummary.outcome === 'victory') {
+      if (st.stageId === 'sector02_cyber_takeshiba') {
+        this.audio.playSe({
+          kind: 'audience_cheer',
+          heavy: true,
+          rank: enrichedSummary.rank,
+        });
+      }
       this.triggerKacchoCallout('victory', true);
     }
 
-    const st = this.logic.getState();
     this.rebuildHudSnapshot('result', st.accessMode);
     this.host.onCombatFinished?.(enrichedSummary);
     this.notifyHudDirty();
@@ -4406,6 +4925,52 @@ export class VrCombatManager {
         bestDistPlayer = distPlayer;
         bestScreenX01 = sx01;
         bestScreenY01 = sy01;
+      }
+    }
+
+    // 第2章 Phase 2 暴走データリレーもロックオン対象として評価
+    if (this.dataRelaysActive) {
+      for (let rIdx = 0; rIdx < this.dataRelays.length; rIdx += 1) {
+        const relay = this.dataRelays[rIdx];
+        if (!relay.alive) continue;
+        const tx = relay.x;
+        const ty = VR_STAGE_CONFIG.floorY + relay.aimHeightM;
+        const tz = relay.z;
+        const distPlayer = Math.hypot(tx - playerX, tz - playerZ);
+        if (distPlayer > VR_COMBAT_CONSTANTS.AIM_ASSIST_MAX_DIST_M) continue;
+        const cdx = tx - camX;
+        const cdy = ty - camY;
+        const cdz = tz - camZ;
+        const camDist = Math.hypot(cdx, cdy, cdz);
+        if (camDist < 0.08) continue;
+        const invCamDist = 1 / camDist;
+        const ndx = cdx * invCamDist;
+        const ndy = cdy * invCamDist;
+        const ndz = cdz * invCamDist;
+        const dot = ndx * fwdX + ndy * fwdY + ndz * fwdZ;
+        if (dot < VR_COMBAT_CONSTANTS.AIM_ASSIST_MIN_DOT) continue;
+        this.scratchNdc.set(tx, ty, tz).project(camera);
+        if (this.scratchNdc.z < -1 || this.scratchNdc.z > 1) continue;
+        const sx01 = (this.scratchNdc.x + 1) * 0.5;
+        const sy01 = (1 - this.scratchNdc.y) * 0.5;
+        if (sx01 < 0.02 || sx01 > 0.98 || sy01 < 0.02 || sy01 > 0.98) continue;
+        const score = dot - distPlayer * 0.004 + 0.02;
+        if (score > bestScore) {
+          this.scratchRelaySnapshot.id = relay.id;
+          this.scratchRelaySnapshot.x = relay.x;
+          this.scratchRelaySnapshot.y = VR_STAGE_CONFIG.floorY;
+          this.scratchRelaySnapshot.z = relay.z;
+          this.scratchRelaySnapshot.aimHeightOffsetM = relay.aimHeightM;
+          this.scratchRelaySnapshot.hitRadiusM = relay.hitRadiusM;
+          this.scratchRelaySnapshot.hp = relay.hp;
+          this.scratchRelaySnapshot.maxHp = relay.maxHp;
+          this.scratchRelaySnapshot.alive = true;
+          bestScore = score;
+          bestEnemy = this.scratchRelaySnapshot;
+          bestDistPlayer = distPlayer;
+          bestScreenX01 = sx01;
+          bestScreenY01 = sy01;
+        }
       }
     }
 
@@ -4903,6 +5468,7 @@ export class VrCombatManager {
           });
           if (hitRes.hit) {
             p.active = false;
+            this.consecutiveReversalStreak = 0;
             this.hitFlash01 = this.lowStimulus ? 0.35 : 0.82;
             this.audio.playSe({ kind: 'player_hit' });
             this.vfx.spawnHitSparks(
@@ -5130,6 +5696,13 @@ export class VrCombatManager {
       0,
       VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_CLUSTER,
     );
+    this.damageDataRelaysInRadius(
+      x,
+      z,
+      VR_COMBAT_CONSTANTS.EVO_CLUSTER_PULSE_RADIUS_M,
+      VR_COMBAT_CONSTANTS.EVO_CLUSTER_PULSE_DAMAGE,
+      this.logic.getMissionTimeSec(),
+    );
     this.vfx.spawnClusterExplosion(
       x,
       y,
@@ -5284,6 +5857,65 @@ export class VrCombatManager {
           p.active = false;
           this.hudDirtyFlag = true;
           continue;
+        }
+      }
+
+      // 0c. 第2章 Phase 2 暴走データリレーへの直接パルス命中判定
+      if (this.dataRelaysActive) {
+        let hitRelay: VrDataRelayState | null = null;
+        let closestRelayDistSq = Infinity;
+        for (let rIdx = 0; rIdx < this.dataRelays.length; rIdx += 1) {
+          const relay = this.dataRelays[rIdx];
+          if (!relay.alive) continue;
+          if (p.piercingCrit && p.hitEnemyIds.includes(relay.id)) continue;
+          const hitR = relay.hitRadiusM + VR_COMBAT_CONSTANTS.PULSE_HIT_RADIUS_M;
+          const dSq = segmentPointDistSq3D(
+            prevX,
+            prevY,
+            prevZ,
+            nextX,
+            nextY,
+            nextZ,
+            relay.x,
+            VR_STAGE_CONFIG.floorY + relay.aimHeightM,
+            relay.z,
+          );
+          if (dSq <= hitR * hitR && dSq < closestRelayDistSq) {
+            closestRelayDistSq = dSq;
+            hitRelay = relay;
+          }
+        }
+        if (hitRelay !== null) {
+          const distToRelayM = Math.hypot(
+            hitRelay.x - playerX,
+            hitRelay.z - playerZ,
+          );
+          const attackFx = computePlayerAttackEffect({
+            baseDamage: p.piercingCrit
+              ? VR_COMBAT_CONSTANTS.PULSE_DAMAGE * 2
+              : VR_COMBAT_CONSTANTS.PULSE_DAMAGE,
+            isZeroNova: false,
+            isCounterBoosted: p.empowered,
+            distanceToTargetM: distToRelayM,
+            ownedEvolutions: this.ownedEvolutions,
+          });
+          this.damageDataRelay(
+            hitRelay.id,
+            attackFx.damage,
+            nextX,
+            nextY,
+            nextZ,
+            this.logic.getMissionTimeSec(),
+          );
+          if (p.isCluster) {
+            this.triggerClusterPulseImpact(nextX, nextY, nextZ, playerX, playerZ);
+          }
+          if (p.piercingCrit) {
+            p.hitEnemyIds.push(hitRelay.id);
+          } else {
+            p.active = false;
+            continue;
+          }
         }
       }
 
@@ -5733,6 +6365,13 @@ export class VrCombatManager {
             : null,
       diveComms: diveCommsSnap,
       boss: bossHudSnap,
+      dataRelay: isStageActive
+        ? buildDataRelayHudSnapshot(this.dataRelays, this.dataRelaysActive)
+        : null,
+      blazePace:
+        isStageActive && st.stageId === 'sector02_cyber_takeshiba'
+          ? evaluateBlazePace(st.missionTimeSec)
+          : null,
       boostRemainingSec: isStageActive
         ? this.boostBuffState.speedRemainingSec
         : 0,
