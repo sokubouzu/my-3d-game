@@ -1511,7 +1511,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {boss.nameEn}
+                        {boss.codeName}
                       </span>
                       {boss.phase === 2 && !boss.isBroken && (
                         <span

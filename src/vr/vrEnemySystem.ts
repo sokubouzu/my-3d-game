@@ -1679,18 +1679,23 @@ export function createVrEnemySystem(
   };
 
   // ボス HUD & 熱線スイープ用ゼロアロケーションキャッシュ
-  const bossHudCache = {
+  const bossHudCache: {
+    -readonly [K in keyof VrBossHudSnapshot]: VrBossHudSnapshot[K];
+  } = {
     active: false,
     nameJa: VR_BOSS_ATLAS_CONSTANTS.BOSS_NAME_JA,
+    codeName: VR_BOSS_ATLAS_CONSTANTS.BOSS_CODE_NAME,
     hp: 0,
     maxHp: VR_BOSS_ATLAS_CONSTANTS.MAX_HP,
     armor: 0,
     maxArmor: VR_BOSS_ATLAS_CONSTANTS.MAX_ARMOR,
     isBroken: false,
     breakRemainingSec: 0,
-    phase: 1 as 1 | 2,
+    breakDurationSec: VR_BOSS_ATLAS_CONSTANTS.BREAK_DURATION_SEC,
+    phase: 1,
+    activeAttack: null,
     introBannerRemainingSec: 0,
-    currentAttackKind: null as VrBossAttackKind | null,
+    introBannerProgress01: 0,
   };
 
   const bossLaserStateCache = {
@@ -3897,7 +3902,7 @@ export function createVrEnemySystem(
       originZ: targetZ,
       dirX: 0,
       dirZ: 1,
-      radiusM: VR_BOSS_ATLAS_CONSTANTS.MISSILE_BLAST_RADIUS_M,
+      radiusM: VR_BOSS_ATLAS_CONSTANTS.MISSILE_RING_RADIUS_M,
       lengthM: 0,
       spawnMissionTimeSec: missionTimeSec,
       impactMissionTimeSec: missionTimeSec + impactDelaySec,
@@ -5878,14 +5883,16 @@ export function createVrEnemySystem(
     }
     bossHudCache.active = true;
     bossHudCache.nameJa = VR_BOSS_ATLAS_CONSTANTS.BOSS_NAME_JA;
+    bossHudCache.codeName = VR_BOSS_ATLAS_CONSTANTS.BOSS_CODE_NAME;
     bossHudCache.hp = foundBoss.bossLogic.hp;
     bossHudCache.maxHp = foundBoss.bossLogic.maxHp;
     bossHudCache.armor = foundBoss.bossLogic.armor;
     bossHudCache.maxArmor = foundBoss.bossLogic.maxArmor;
     bossHudCache.isBroken = foundBoss.bossLogic.isBroken;
     bossHudCache.breakRemainingSec = foundBoss.bossLogic.breakRemainingSec;
+    bossHudCache.breakDurationSec = VR_BOSS_ATLAS_CONSTANTS.BREAK_DURATION_SEC;
     bossHudCache.phase = foundBoss.bossLogic.phase;
-    bossHudCache.currentAttackKind =
+    bossHudCache.activeAttack =
       foundBoss.state === 'telegraph_charge' || foundBoss.state === 'attack_release'
         ? foundBoss.bossAttackKind
         : null;
