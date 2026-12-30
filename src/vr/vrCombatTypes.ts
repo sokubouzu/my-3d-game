@@ -9,8 +9,11 @@ import type {
   VrAccessMode,
   VrActionCheckResult,
   VrScenePhase,
+  VrSpecialMoveId,
   VrStageId,
   VrTargetKind,
+  VrZCardId,
+  VrZCardRarity,
 } from './vrTypes.ts';
 
 export const VR_COMBAT_CONSTANTS = {
@@ -677,7 +680,21 @@ export type VrRealSfxKey =
   | 'vr_evo_pick'
   | 'vr_evo_chrono'
   | 'vr_evo_bolt'
-  | 'vr_evo_heal';
+  | 'vr_evo_heal'
+  // PR #3: ロビー・カード発行・ショップ・Z-カード専用技（すべてオンデマンド読み込み）
+  | 'vr_ui_confirm_10'
+  | 'vr_ui_confirm_14'
+  | 'vr_shop_register'
+  | 'vr_card_display_1'
+  | 'vr_item_get_2'
+  | 'vr_card_gleam_1'
+  | 'vr_card_gleam_3'
+  | 'vr_stadium_cheer'
+  | 'vr_cheer_applause'
+  | 'vr_missile'
+  | 'vr_melee_hit_4'
+  | 'vr_cannon_fire_2'
+  | 'vr_warp';
 
 export interface VrRealSfxSpec {
   readonly key: VrRealSfxKey;
@@ -714,7 +731,16 @@ export type VrCombatSeKind =
   | 'evo_pick'
   | 'evo_chrono'
   | 'evo_bolt'
-  | 'evo_heal';
+  | 'evo_heal'
+  // PR #3: ロビー・発行機・ショップ・Z-カード必殺技 SE
+  | 'ui_confirm'
+  | 'shop_register'
+  | 'card_issue_start'
+  | 'card_issue_reveal'
+  | 'card_tri_missile'
+  | 'card_plasma_blade'
+  | 'card_atlas_buster'
+  | 'card_zero_infinity';
 
 export interface VrCombatSePayload {
   readonly kind: VrCombatSeKind;
@@ -727,6 +753,23 @@ export interface VrCombatSePayload {
   readonly outcome?: 'victory' | 'defeat' | 'aborted';
   readonly rank?: VrCombatRank;
   readonly distanceM?: number;
+  readonly cardRarity?: VrZCardRarity;
+}
+
+export interface VrZCardCombatModifiers {
+  readonly equippedCardIds: readonly VrZCardId[];
+  readonly pulseIntervalScale: number;
+  readonly pulseSpeedScale: number;
+  readonly reversalWindowBonusSec: number;
+  readonly damageTakenScale: number;
+  readonly dodgeDistanceScale: number;
+  readonly hasThunderPhantom: boolean;
+  readonly hasChronoDistortion: boolean;
+  readonly hasZeroInfinity: boolean;
+  readonly specialMoveId: VrSpecialMoveId;
+  readonly specialMoveLabelEn: string;
+  readonly specialMoveLabelJa: string;
+  readonly specialMoveIcon: string;
 }
 
 export interface VrCombatBgmIntensityParams {
@@ -847,6 +890,12 @@ export interface VrCombatHudSnapshot {
   readonly novaFlash01: number;
   readonly novaCutinRemainingSec: number;
   readonly novaCutinSeq: number;
+  readonly activeSpecialMoveId: VrSpecialMoveId;
+  readonly activeSpecialMoveLabelEn: string;
+  readonly activeSpecialMoveLabelJa: string;
+  readonly activeSpecialMoveIcon: string;
+  readonly equippedCardIds: readonly VrZCardId[];
+  readonly chronoPiercingReady: boolean;
   readonly pendingEvolutionChoices: readonly VrEvolutionDef[] | null;
   readonly pendingEvolutionAfterWave: number;
   readonly activeEvolutions: readonly VrEvolutionDef[];
@@ -897,6 +946,12 @@ export function createInitialVrCombatHudSnapshot(): VrCombatHudSnapshot {
     novaFlash01: 0,
     novaCutinRemainingSec: 0,
     novaCutinSeq: 0,
+    activeSpecialMoveId: 'zero_nova',
+    activeSpecialMoveLabelEn: 'ZERO NOVA',
+    activeSpecialMoveLabelJa: 'ゼロ・ノヴァ',
+    activeSpecialMoveIcon: '💥',
+    equippedCardIds: [],
+    chronoPiercingReady: false,
     pendingEvolutionChoices: null,
     pendingEvolutionAfterWave: 0,
     activeEvolutions: [],

@@ -85,7 +85,188 @@ export interface GuardianMathChallenge {
   readonly choices: readonly number[];
 }
 
-export type VrDiverRank = 'UNRANKED' | 'RANK_E';
+export type VrDiverRank =
+  | 'UNRANKED'
+  | 'RANK_E'
+  | 'RANK_D'
+  | 'RANK_C'
+  | 'RANK_B'
+  | 'RANK_A'
+  | 'RANK_S';
+
+export type VrZCardRarity = 'N' | 'R' | 'SR' | 'SSR' | 'LEGEND';
+
+export type VrZCardId =
+  | 'pulse_accelerator'
+  | 'aegis_reflect'
+  | 'tri_missile_pod'
+  | 'thunder_phantom'
+  | 'plasma_blade_kai'
+  | 'chrono_distortion'
+  | 'atlas_buster'
+  | 'zero_infinity';
+
+export type VrSpecialMoveId =
+  | 'zero_nova'
+  | 'tri_missile'
+  | 'plasma_blade'
+  | 'atlas_buster';
+
+export interface VrPendingCardDrop {
+  readonly dropId: string;
+  readonly cardId: VrZCardId;
+  readonly rarity: VrZCardRarity;
+}
+
+export interface VrZCardDef {
+  readonly id: VrZCardId;
+  readonly rarity: VrZCardRarity;
+  readonly nameJa: string;
+  readonly codeName: string;
+  readonly issueCostZc: number;
+  readonly sellPriceYen: number;
+  /** null の場合はショップ非売品（LEGEND ドロップ限定） */
+  readonly buyPriceYen: number | null;
+  readonly icon: string;
+  readonly accentColor: string;
+  readonly effectSummaryJa: string;
+  readonly detailJa: string;
+  readonly specialMoveId?: Exclude<VrSpecialMoveId, 'zero_nova'>;
+}
+
+export const VR_ZCARD_MAX_PENDING_DROPS = 40;
+
+export const VR_ZCARD_CATALOG: readonly VrZCardDef[] = [
+  {
+    id: 'pulse_accelerator',
+    rarity: 'N',
+    nameJa: 'パルス・アクセラレータ',
+    codeName: 'PULSE ACCEL',
+    issueCostZc: 100,
+    sellPriceYen: 500,
+    buyPriceYen: 1500,
+    icon: '⚡',
+    accentColor: '#38bdf8',
+    effectSummaryJa: '連射速度 +25% ＆ パルス弾速 +20%',
+    detailJa:
+      '通常パルスの発射間隔を 20% 短縮し弾速を 20% 引き上げる高速射撃チューニングチップ。',
+  },
+  {
+    id: 'aegis_reflect',
+    rarity: 'R',
+    nameJa: 'イージス・リフレクト',
+    codeName: 'AEGIS REFLECT',
+    issueCostZc: 250,
+    sellPriceYen: 2000,
+    buyPriceYen: 5000,
+    icon: '🛡️',
+    accentColor: '#34d399',
+    effectSummaryJa: '反転受付 +0.06秒 ＆ 被ダメージ 25% 軽減',
+    detailJa:
+      'PERFECT/GOOD の反転受付ウィンドウを +0.06秒 拡張し、万一の被弾ダメージも 25% 軽減する防衛ユニット。',
+  },
+  {
+    id: 'tri_missile_pod',
+    rarity: 'R',
+    nameJa: 'トライ・ミサイルポッド',
+    codeName: 'TRI MISSILE',
+    issueCostZc: 250,
+    sellPriceYen: 2000,
+    buyPriceYen: 5000,
+    icon: '🚀',
+    accentColor: '#22d3ee',
+    effectSummaryJa: 'とくしゅ換装：3連追尾ホーミングミサイル',
+    detailJa:
+      '「とくしゅ」がロック対象・最寄り敵を自動追尾する 3連ホーミングミサイル（着弾爆発付き）へ変化！',
+    specialMoveId: 'tri_missile',
+  },
+  {
+    id: 'thunder_phantom',
+    rarity: 'SR',
+    nameJa: 'サンダー・ファントム',
+    codeName: 'THUNDER PHANTOM',
+    issueCostZc: 600,
+    sellPriceYen: 8000,
+    buyPriceYen: 20000,
+    icon: '🌩️',
+    accentColor: '#a78bfa',
+    effectSummaryJa: '回避距離 1.4倍 ＆ 感電スロー残像リング展開',
+    detailJa:
+      '回避ステップ距離が 1.4倍 に伸び、通過地点へ敵速度 0.65倍＆継続ダメージの感電残像リングを展開する。',
+  },
+  {
+    id: 'plasma_blade_kai',
+    rarity: 'SR',
+    nameJa: 'プラズマ・ブレード改',
+    codeName: 'PLASMA BLADE',
+    issueCostZc: 600,
+    sellPriceYen: 8000,
+    buyPriceYen: 20000,
+    icon: '⚔️',
+    accentColor: '#c084fc',
+    effectSummaryJa: 'とくしゅ換装：高速突進＋広範囲プラズマ斬撃',
+    detailJa:
+      '「とくしゅ」が敵へ高速突進して広範囲を薙ぎ払う高火力光のブレード斬撃（3.5秒強ひるみ）へ変化！',
+    specialMoveId: 'plasma_blade',
+  },
+  {
+    id: 'chrono_distortion',
+    rarity: 'SSR',
+    nameJa: 'クロノ・ディストーション',
+    codeName: 'CHRONO DISTORT',
+    issueCostZc: 1500,
+    sellPriceYen: 45000,
+    buyPriceYen: 98000,
+    icon: '⏳',
+    accentColor: '#fbbf24',
+    effectSummaryJa: '反転で敵全体 2.5秒スロー(0.4x) ＋ 次弾 貫通2.0倍',
+    detailJa:
+      '反転成功で周囲の敵全員を 2.5秒間 0.40倍 スロー化し、次の射撃 1発が必ず貫通クリティカル（威力 2.0倍）になる。',
+  },
+  {
+    id: 'atlas_buster',
+    rarity: 'SSR',
+    nameJa: 'アトラス・バスター',
+    codeName: 'ATLAS BUSTER',
+    issueCostZc: 1500,
+    sellPriceYen: 45000,
+    buyPriceYen: 98000,
+    icon: '☄️',
+    accentColor: '#f59e0b',
+    effectSummaryJa: 'とくしゅ換装：前方極太貫通レーザーキャノン',
+    detailJa:
+      '「とくしゅ」が前方直線上のすべての敵を貫く多層極太レーザーキャノン（特大火力＋強シェイク）へ変化！',
+    specialMoveId: 'atlas_buster',
+  },
+  {
+    id: 'zero_infinity',
+    rarity: 'LEGEND',
+    nameJa: 'ゼロ・インフィニティ',
+    codeName: 'ZERO INFINITY',
+    issueCostZc: 3000,
+    sellPriceYen: 120000,
+    buyPriceYen: null,
+    icon: '🌌',
+    accentColor: '#67e8f9',
+    effectSummaryJa: '限定白銀×虹シアンVRスーツ ＋ 反転で即100%＆自動追撃2発',
+    detailJa:
+      '白銀×虹シアン発光の限定VRスーツを解放！さらに反転成功でエネルギー即 100% チャージ＆自動追撃弾 2発を発射。',
+  },
+] as const;
+
+export interface ZeroFrontierEconomyState {
+  zc: number;
+  ownedCards: Record<string, number>;
+  pendingDrops: VrPendingCardDrop[];
+  equippedCardIds: VrZCardId[];
+}
+
+export interface VrCombatRewardGrant {
+  readonly zcEarned: number;
+  readonly firstClearBonusZc: number;
+  readonly totalZcEarned: number;
+  readonly droppedCards: readonly VrPendingCardDrop[];
+}
 
 export interface ZeroFrontierDiverProfile {
   diverRank: VrDiverRank;
@@ -171,6 +352,11 @@ export interface ZeroFrontierSaveRecord {
   clearCount?: number;
   totalReversals?: number;
   hasSeenSector01Intro?: boolean;
+  /** UPGRADE-ZF3-ZCARD-AND-DUAL-ECONOMY: 二層経済・Z-カード後方互換オプショナル永続化フィールド */
+  zc?: number;
+  ownedCards?: Record<string, number>;
+  pendingDrops?: VrPendingCardDrop[];
+  equippedCardIds?: string[];
 }
 
 export interface VrCityReturnSnapshot {
@@ -226,6 +412,8 @@ export interface ZeroFrontierStatusSnapshot {
   readonly save: ZeroFrontierSaveRecord;
   readonly diverProfile: ZeroFrontierDiverProfile;
   readonly lastProgression: VrDiverProgressionSummary | null;
+  readonly economy: ZeroFrontierEconomyState;
+  readonly lastCombatReward: VrCombatRewardGrant | null;
 }
 
 export interface VrStageCatalogEntry {
@@ -538,6 +726,15 @@ export function createDefaultZeroFrontierDiverProfile(): ZeroFrontierDiverProfil
   };
 }
 
+export function createDefaultZeroFrontierEconomy(): ZeroFrontierEconomyState {
+  return {
+    zc: 0,
+    ownedCards: {},
+    pendingDrops: [],
+    equippedCardIds: [],
+  };
+}
+
 export function createDefaultZeroFrontierSave(): ZeroFrontierSaveRecord {
   return {
     accessMode: 'family',
@@ -578,5 +775,7 @@ export function createInitialZeroFrontierStatus(): ZeroFrontierStatusSnapshot {
     save: createDefaultZeroFrontierSave(),
     diverProfile: createDefaultZeroFrontierDiverProfile(),
     lastProgression: null,
+    economy: createDefaultZeroFrontierEconomy(),
+    lastCombatReward: null,
   };
 }

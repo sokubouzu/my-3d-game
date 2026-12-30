@@ -2,20 +2,27 @@ import {
   VR_ARENA_PLACEMENT,
   VR_STAGE_CONFIG,
   createDefaultZeroFrontierDiverProfile,
+  createDefaultZeroFrontierEconomy,
   type GuardianMathChallenge,
   type VrAccessMode,
   type VrCityReturnSnapshot,
+  type VrCombatRewardGrant,
   type VrDirectEntryCheckResult,
   type VrDiverProgressionSummary,
   type VrResultOutcome,
   type VrResultSnapshot,
   type VrScenePhase,
   type VrStageId,
+  type VrZCardId,
   type ZeroFrontierDiverProfile,
+  type ZeroFrontierEconomyState,
   type ZeroFrontierSaveRecord,
   type ZeroFrontierStatusSnapshot,
 } from './vrTypes.ts';
-import type { VrCombatResultSummary } from './vrCombatTypes.ts';
+import type {
+  VrCombatResultSummary,
+  VrCombatSePayload,
+} from './vrCombatTypes.ts';
 import {
   VrSafetyStateMachine,
   canExecuteVrAction,
@@ -27,9 +34,22 @@ import {
 } from './vrSafetyGuard.ts';
 import { preloadVrChapter1EnemyModels } from './vrAssetModels';
 import {
+  applyCombatRewardsToEconomy,
+  buyZCardWithYen,
+  computeVrCombatClearRewards,
   evaluateDiverRankProgression,
+  issueBulkNrPendingCards,
+  issueSinglePendingCard,
   sanitizeZeroFrontierDiverProfile,
+  sanitizeZeroFrontierEconomy,
+  sellZCardForYen,
   shouldRunChapter1Tutorial,
+  toggleEquipZCard,
+  type VrCardEquipToggleResult,
+  type VrCardIssueBulkResult,
+  type VrCardIssueSingleResult,
+  type VrShopBuyResult,
+  type VrShopSellResult,
 } from './vrCombatLogic.ts';
 
 /**
@@ -53,6 +73,7 @@ export interface VrSessionHostCallbacks {
     bestScoreSoFar: number;
     runTutorial?: boolean;
     hasSeenSector01Intro?: boolean;
+    equippedCardIds?: readonly VrZCardId[];
   }) => boolean;
   readonly onVrCombatPauseChanged?: (paused: boolean) => void;
   readonly onVrCombatTerminalActivate?: (runId: number) => boolean;
@@ -62,6 +83,12 @@ export interface VrSessionHostCallbacks {
     accessMode: VrAccessMode,
   ) => void;
   readonly onVrUiClickSe?: () => void;
+  readonly onPreloadLobbySfx?: () => void;
+  readonly onPlayLobbySe?: (event: VrCombatSePayload) => void;
+  /** PR #3: カードショップの円売買専用コールバック（戦闘中・リザルト時は絶対に呼ばない） */
+  readonly getCityWalletBalanceYen?: () => number;
+  readonly spendCityWalletYen?: (amount: number) => boolean;
+  readonly addCityWalletYen?: (amount: number) => number;
   readonly onSaveDirty?: () => void;
   readonly onStatusChanged?: () => void;
   readonly getAudioContext?: () => AudioContext | null;
@@ -354,7 +381,10 @@ export class VrSessionManager {
   private resultSnapshot: VrResultSnapshot | null = null;
   private diverProfile: ZeroFrontierDiverProfile =
     createDefaultZeroFrontierDiverProfile();
+  private economy: ZeroFrontierEconomyState =
+    createDefaultZeroFrontierEconomy();
   private lastProgression: VrDiverProgressionSummary | null = null;
+  private lastCombatReward: VrCombatRewardGrant | null = null;
   private blockedBannerMessage: string | null = null;
   private toastMessage: string | null = null;
   private toastExpiresAtMs = 0;
@@ -363,6 +393,10 @@ export class VrSessionManager {
     this.callbacks = callbacks;
     this.guard = new VrSafetyStateMachine(initialSave);
     this.diverProfile = sanitizeZeroFrontierDiverProfile(initialSave);
+    this.economy = sanitizeZeroFrontierEconomy(
+      initialSave,
+      this.diverProfile.diverRank,
+    );
     this.audio = new VrSynthAudioController(callbacks);
     const prefs = loadVrOnboardingPrefs();
     this.briefingSeen = prefs.briefingSeen;
@@ -410,6 +444,7 @@ export class VrSessionManager {
     this.terminalActivated = false;
     this.resultSnapshot = null;
     this.lastProgression = null;
+    this.lastCombatReward = null;
   }
 
   getStatusSnapshot(): ZeroFrontierStatusSnapshot {
@@ -442,6 +477,13 @@ export class VrSessionManager {
       save: this.getSaveRecord(),
       diverProfile: { ...this.diverProfile },
       lastProgression: this.lastProgression,
+      economy: {
+        zc: this.economy.zc,
+        ownedCards: { ...this.economy.ownedCards },
+        pendingDrops: this.economy.pendingDrops.map((d) => ({ ...d })),
+        equippedCardIds: [...this.economy.equippedCardIds],
+      },
+      lastCombatReward: this.lastCombatReward,
     };
   }
 
@@ -477,6 +519,10 @@ export class VrSessionManager {
       clearCount: this.diverProfile.clearCount,
       totalReversals: this.diverProfile.totalReversals,
       hasSeenSector01Intro: this.diverProfile.hasSeenSector01Intro,
+      zc: this.economy.zc,
+      ownedCards: { ...this.economy.ownedCards },
+      pendingDrops: this.economy.pendingDrops.map((d) => ({ ...d })),
+      equippedCardIds: [...this.economy.equippedCardIds],
     };
   }
 
@@ -484,7 +530,12 @@ export class VrSessionManager {
     if (this.disposed) return;
     this.guard.restoreFromSave(raw);
     this.diverProfile = sanitizeZeroFrontierDiverProfile(raw);
+    this.economy = sanitizeZeroFrontierEconomy(
+      raw,
+      this.diverProfile.diverRank,
+    );
     this.lastProgression = null;
+    this.lastCombatReward = null;
     this.notifyStatusChanged();
   }
 
@@ -630,7 +681,12 @@ export class VrSessionManager {
     this.guardianModalTargetMode = null;
     this.guardianChallenge = null;
     this.callbacks.clearAllInputs();
-    this.audio.playClickSe();
+    this.callbacks.onPreloadLobbySfx?.();
+    if (this.callbacks.onPlayLobbySe) {
+      this.callbacks.onPlayLobbySe({ kind: 'ui_confirm', heavy: false });
+    } else {
+      this.audio.playClickSe();
+    }
     // VR ロビー入場時点で第1章模擬戦の小型敵2種 GLB を先行プリロード（Wave 開始時の表示遅延を最小化）
     void preloadVrChapter1EnemyModels();
     this.notifyStatusChanged();
@@ -835,9 +891,28 @@ export class VrSessionManager {
       return;
     }
 
+    const prevClearCount = this.diverProfile.clearCount;
     const progEval = evaluateDiverRankProgression(this.diverProfile, summary);
     this.diverProfile = progEval.nextProfile;
     this.lastProgression = progEval.progression;
+
+    // PR #3: 模擬戦クリア時の ZC ＆ 暗号化データドロップ（街の円は 1円も変更しない）
+    const rewardGrant = computeVrCombatClearRewards({
+      stageId: summary.stageId,
+      outcome: summary.outcome,
+      rank: summary.rank,
+      isFirstChapter1Clear: prevClearCount === 0,
+      runId: summary.runId,
+    });
+    if (
+      rewardGrant.totalZcEarned > 0 ||
+      rewardGrant.droppedCards.length > 0
+    ) {
+      this.economy = applyCombatRewardsToEconomy(this.economy, rewardGrant);
+      this.lastCombatReward = rewardGrant;
+    } else {
+      this.lastCombatReward = null;
+    }
 
     this.stageElapsedMs = summary.missionTimeMs;
     this.nearbyTerminal = false;
@@ -847,10 +922,125 @@ export class VrSessionManager {
 
     this.audio.stopAmbient();
     this.callbacks.clearAllInputs();
-    if (mappedOutcome === 'clear' || summary.reversalCount > 0) {
+    if (
+      mappedOutcome === 'clear' ||
+      summary.reversalCount > 0 ||
+      rewardGrant.totalZcEarned > 0
+    ) {
       this.callbacks.onSaveDirty?.();
     }
     this.notifyStatusChanged();
+  }
+
+  /** PR #3: ロビー【カード発行機】1枚発行（ZC 消費・物理カード獲得） */
+  issueSingleCard(dropId: string): VrCardIssueSingleResult {
+    const res = issueSinglePendingCard(this.economy, dropId);
+    if (res.ok && res.issuedCard) {
+      this.economy = res.nextEconomy;
+      this.callbacks.onPlayLobbySe?.({ kind: 'card_issue_start' });
+      this.callbacks.onSaveDirty?.();
+      this.notifyStatusChanged();
+    }
+    return res;
+  }
+
+  /** PR #3: ロビー【カード発行機】N / R 一括発行 */
+  issueBulkNrCards(): VrCardIssueBulkResult {
+    const res = issueBulkNrPendingCards(this.economy);
+    if (res.ok && res.issuedCards.length > 0) {
+      this.economy = res.nextEconomy;
+      const hasRare = res.issuedCards.some((c) => c.rarity === 'R');
+      this.callbacks.onPlayLobbySe?.({
+        kind: 'card_issue_reveal',
+        cardRarity: hasRare ? 'R' : 'N',
+      });
+      this.setToast(
+        `N/R カード ${res.issuedCards.length}枚を一括発行したよ！（-${res.totalZcSpent} ZC）`,
+      );
+      this.callbacks.onSaveDirty?.();
+      this.notifyStatusChanged();
+    }
+    return res;
+  }
+
+  /** PR #3: ロビー【カードショップ】現実の「円」で Z-カード購入（唯一の円消費接続口） */
+  buyCardWithYen(cardId: VrZCardId): VrShopBuyResult {
+    const currentYen = this.callbacks.getCityWalletBalanceYen?.() ?? 0;
+    const res = buyZCardWithYen(
+      this.economy,
+      cardId,
+      currentYen,
+      this.diverProfile,
+    );
+    if (!res.ok || !res.card) {
+      return res;
+    }
+    const spent = this.callbacks.spendCityWalletYen?.(res.yenSpent) ?? false;
+    if (!spent) {
+      return {
+        ok: false,
+        reason: 'insufficient_yen',
+        card: res.card,
+        yenSpent: 0,
+        nextWalletBalanceYen: currentYen,
+        nextEconomy: this.economy,
+      };
+    }
+    this.economy = res.nextEconomy;
+    this.callbacks.onPlayLobbySe?.({ kind: 'shop_register' });
+    this.setToast(
+      `「${res.card.nameJa}」を購入したよ！（-¥${res.yenSpent.toLocaleString('en-US')}）`,
+    );
+    this.callbacks.onSaveDirty?.();
+    this.notifyStatusChanged();
+    return res;
+  }
+
+  /** PR #3: ロビー【カードショップ】物理 Z-カードを売却して「円」を獲得（0枚時自動装備解除） */
+  sellCardForYen(cardId: VrZCardId): VrShopSellResult {
+    const res = sellZCardForYen(this.economy, cardId);
+    if (!res.ok || !res.card) {
+      return res;
+    }
+    this.economy = res.nextEconomy;
+    this.callbacks.addCityWalletYen?.(res.yenEarned);
+    this.callbacks.onPlayLobbySe?.({ kind: 'shop_register' });
+    const unequipNote = res.autoUnequipped ? '（装備も自動解除）' : '';
+    this.setToast(
+      `「${res.card.nameJa}」を売却！ +¥${res.yenEarned.toLocaleString('en-US')}${unequipNote}`,
+    );
+    this.callbacks.onSaveDirty?.();
+    this.notifyStatusChanged();
+    return res;
+  }
+
+  /** PR #3: ロビー【カード装備】1タップ着脱（重複装備不可・ランク別枠上限管理） */
+  toggleEquipCard(cardId: VrZCardId): VrCardEquipToggleResult {
+    const res = toggleEquipZCard(
+      this.economy,
+      cardId,
+      this.diverProfile.diverRank,
+    );
+    if (res.ok) {
+      this.economy = res.nextEconomy;
+      this.callbacks.onPlayLobbySe?.({
+        kind: 'ui_confirm',
+        heavy: res.equipped,
+      });
+      this.callbacks.onSaveDirty?.();
+      this.notifyStatusChanged();
+    } else if (res.reason === 'slot_limit_reached') {
+      this.setToast(
+        `装備枠がいっぱい（最大 ${res.slotLimit}枠）だよ！別のカードを外してから装備してね。`,
+      );
+      this.notifyStatusChanged();
+    }
+    return res;
+  }
+
+  playLobbyUiSe(event: VrCombatSePayload): void {
+    if (this.disposed) return;
+    this.callbacks.onPlayLobbySe?.(event);
   }
 
   startStage(stageId: VrStageId): boolean {
@@ -918,6 +1108,7 @@ export class VrSessionManager {
           bestScoreSoFar,
           runTutorial,
           hasSeenSector01Intro: this.diverProfile.hasSeenSector01Intro,
+          equippedCardIds: [...this.economy.equippedCardIds],
         });
         if (!combatStarted) {
           throw new Error('VrCombatManager refused stage start');
@@ -1123,6 +1314,7 @@ export class VrSessionManager {
         bestScoreSoFar,
         runTutorial,
         hasSeenSector01Intro: this.diverProfile.hasSeenSector01Intro,
+        equippedCardIds: [...this.economy.equippedCardIds],
       });
       this.callbacks.onVrUiClickSe?.();
     } else {
@@ -1206,7 +1398,12 @@ export class VrSessionManager {
     this.callbacks.clearAllInputs();
     this.lobbyModalOpen = this.guard.getPhase() === 'lobby';
     this.startWithTutorial = !this.chapter1TutorialCompleted;
-    if (this.callbacks.onVrUiClickSe) {
+    if (this.lobbyModalOpen) {
+      this.callbacks.onPreloadLobbySfx?.();
+    }
+    if (this.callbacks.onPlayLobbySe) {
+      this.callbacks.onPlayLobbySe({ kind: 'ui_confirm', heavy: false });
+    } else if (this.callbacks.onVrUiClickSe) {
       this.callbacks.onVrUiClickSe();
     } else {
       this.audio.playReturnSe();

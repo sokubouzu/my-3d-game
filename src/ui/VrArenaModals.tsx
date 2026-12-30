@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useRef,
   useState,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
@@ -9,22 +10,36 @@ import {
 import {
   VR_ACCESS_MODE_LABELS,
   VR_STAGE_CATALOG,
-  VR_WORKSHOP_PREVIEW_ITEMS,
+  VR_ZCARD_CATALOG,
   type GuardianMathChallenge,
   type VrAccessMode,
   type VrStageCatalogEntry,
   type VrStageId,
+  type VrZCardDef,
+  type VrZCardId,
+  type VrZCardRarity,
   type ZeroFrontierStatusSnapshot,
 } from '../vr/vrTypes';
+import type { VrCombatSePayload } from '../vr/vrCombatTypes';
 import {
   buildAriaReceptionDialogue,
   buildOfficialRankingBoard,
   computeProvisionalOfficialRank,
+  computeZCardCombatModifiers,
+  getShopCardAvailability,
+  getZCardDefById,
+  getZCardEquipSlotLimit,
+  type VrCardEquipToggleResult,
+  type VrCardIssueBulkResult,
+  type VrCardIssueSingleResult,
+  type VrShopBuyResult,
+  type VrShopSellResult,
 } from '../vr/vrCombatLogic';
 
 export interface VrArenaUiProps {
   readonly status: ZeroFrontierStatusSnapshot;
   readonly fps: number;
+  readonly walletBalance: number;
   readonly guardianChallenge: GuardianMathChallenge | null;
   readonly onCloseLobby: () => void;
   readonly onOpenBriefing: () => void;
@@ -44,11 +59,68 @@ export interface VrArenaUiProps {
   readonly onReturnToLobby: () => void;
   readonly onExitToCity: () => void;
   readonly onDismissBanner: () => void;
+  readonly onIssueSingleCard: (dropId: string) => VrCardIssueSingleResult | null;
+  readonly onIssueBulkNrCards: () => VrCardIssueBulkResult | null;
+  readonly onBuyCardWithYen: (cardId: VrZCardId) => VrShopBuyResult | null;
+  readonly onSellCardForYen: (cardId: VrZCardId) => VrShopSellResult | null;
+  readonly onToggleEquipCard: (cardId: VrZCardId) => VrCardEquipToggleResult | null;
+  readonly onPlayLobbySe?: (event: VrCombatSePayload) => void;
   /** PHASE 7-ZF2: true の場合は stage HUD ＆ result 画面を VrCombatHud へ委譲し重複表示を防ぐ */
   readonly combatHudActive?: boolean;
 }
 
-type LobbyTabId = 'dive' | 'ranking' | 'workshop' | 'records';
+type LobbyTabId = 'dive' | 'issuer' | 'shop' | 'equip' | 'ranking' | 'records';
+
+function getZCardRarityStyle(rarity: VrZCardRarity): {
+  readonly border: string;
+  readonly bg: string;
+  readonly badgeBg: string;
+  readonly color: string;
+  readonly glow: string;
+} {
+  switch (rarity) {
+    case 'LEGEND':
+      return {
+        border: '#67e8f9',
+        bg: 'linear-gradient(135deg, rgba(14, 165, 233, 0.28), rgba(168, 85, 247, 0.28), rgba(251, 191, 36, 0.22))',
+        badgeBg: 'linear-gradient(135deg, #06b6d4, #a855f7, #f59e0b)',
+        color: '#ecfeff',
+        glow: '0 0 28px rgba(103, 232, 249, 0.55)',
+      };
+    case 'SSR':
+      return {
+        border: '#fbbf24',
+        bg: 'linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(180, 83, 9, 0.26))',
+        badgeBg: 'linear-gradient(135deg, #f59e0b, #fde047)',
+        color: '#fef08a',
+        glow: '0 0 22px rgba(251, 191, 36, 0.45)',
+      };
+    case 'SR':
+      return {
+        border: '#c084fc',
+        bg: 'linear-gradient(135deg, rgba(147, 51, 234, 0.26), rgba(79, 70, 229, 0.24))',
+        badgeBg: 'linear-gradient(135deg, #9333ea, #c084fc)',
+        color: '#f3e8ff',
+        glow: '0 0 18px rgba(192, 132, 252, 0.36)',
+      };
+    case 'R':
+      return {
+        border: '#34d399',
+        bg: 'linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(6, 182, 212, 0.22))',
+        badgeBg: 'linear-gradient(135deg, #059669, #34d399)',
+        color: '#d1fae5',
+        glow: '0 0 14px rgba(52, 211, 153, 0.28)',
+      };
+    case 'N':
+      return {
+        border: '#7dd3fc',
+        bg: 'rgba(15, 37, 64, 0.78)',
+        badgeBg: 'rgba(14, 116, 144, 0.9)',
+        color: '#e0f2fe',
+        glow: 'none',
+      };
+  }
+}
 
 interface VrBriefingCardSpec {
   readonly id: string;
@@ -351,6 +423,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
   const {
     status,
     fps,
+    walletBalance,
     guardianChallenge,
     onCloseLobby,
     onOpenBriefing,
@@ -368,10 +441,27 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
     onReturnToLobby,
     onExitToCity,
     onDismissBanner,
+    onIssueSingleCard,
+    onIssueBulkNrCards,
+    onBuyCardWithYen,
+    onSellCardForYen,
+    onToggleEquipCard,
+    onPlayLobbySe,
     combatHudActive = false,
   } = props;
 
   const [lobbyTab, setLobbyTab] = useState<LobbyTabId>('dive');
+  const [shopMode, setShopMode] = useState<'buy' | 'sell'>('buy');
+  const [issuingFx, setIssuingFx] = useState<{
+    readonly phase: 'scanning' | 'revealed';
+    readonly card: VrZCardDef;
+  } | null>(null);
+  const [bulkSummary, setBulkSummary] = useState<{
+    readonly count: number;
+    readonly zcSpent: number;
+    readonly names: readonly string[];
+  } | null>(null);
+  const issueTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [briefingCardIdx, setBriefingCardIdx] = useState<number>(0);
   const [selectedGuardianMode, setSelectedGuardianMode] =
     useState<VrAccessMode>('action');
@@ -380,8 +470,22 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
   useEffect(() => {
     if (status.lobbyModalOpen) {
       setLobbyTab('dive');
+      setIssuingFx(null);
+      setBulkSummary(null);
+    } else if (issueTimerRef.current !== null) {
+      clearTimeout(issueTimerRef.current);
+      issueTimerRef.current = null;
     }
   }, [status.lobbyModalOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (issueTimerRef.current !== null) {
+        clearTimeout(issueTimerRef.current);
+        issueTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (status.briefingModalOpen) {
@@ -471,6 +575,17 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
   const missionStage = findStageEntry('chapter1_lab');
   const practiceStage = findStageEntry('practice_abstract');
   const diverProfile = status.diverProfile;
+  const economy = status.economy;
+  const equipSlotLimit = getZCardEquipSlotLimit(diverProfile.diverRank);
+  const activeZCardMods = computeZCardCombatModifiers(economy.equippedCardIds);
+  const equippedCardDefs: VrZCardDef[] = [];
+  for (let i = 0; i < economy.equippedCardIds.length; i += 1) {
+    const def = getZCardDefById(economy.equippedCardIds[i]);
+    if (def) equippedCardDefs.push(def);
+  }
+  const nrPendingCount = economy.pendingDrops.filter(
+    (d) => d.rarity === 'N' || d.rarity === 'R',
+  ).length;
   const ariaDialogue = buildAriaReceptionDialogue(diverProfile.diverRank);
   const rankingRows = buildOfficialRankingBoard(diverProfile);
   const playerProvisionalRank = computeProvisionalOfficialRank(
@@ -478,6 +593,39 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
     diverProfile.bestScore,
     diverProfile.clearCount,
   );
+
+  const selectLobbyTab = (tab: LobbyTabId) => {
+    setLobbyTab(tab);
+    onPlayLobbySe?.({ kind: 'ui_confirm', heavy: false });
+  };
+
+  const handleIssueSingleClick = (dropId: string) => {
+    const res = onIssueSingleCard(dropId);
+    if (!res || !res.ok || !res.issuedCard) return;
+    const card = res.issuedCard;
+    setBulkSummary(null);
+    if (issueTimerRef.current !== null) {
+      clearTimeout(issueTimerRef.current);
+      issueTimerRef.current = null;
+    }
+    setIssuingFx({ phase: 'scanning', card });
+    issueTimerRef.current = setTimeout(() => {
+      issueTimerRef.current = null;
+      setIssuingFx({ phase: 'revealed', card });
+      onPlayLobbySe?.({ kind: 'card_issue_reveal', cardRarity: card.rarity });
+    }, 480);
+  };
+
+  const handleIssueBulkNrClick = () => {
+    const res = onIssueBulkNrCards();
+    if (!res || !res.ok || res.issuedCards.length === 0) return;
+    setIssuingFx(null);
+    setBulkSummary({
+      count: res.issuedCards.length,
+      zcSpent: res.totalZcSpent,
+      names: res.issuedCards.map((c) => `${c.icon} ${c.nameJa}`),
+    });
+  };
 
   const handleGuardianChoiceClick = (choice: number) => {
     const res = onSubmitGuardianAnswer(choice);
@@ -1162,21 +1310,21 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
               </div>
             </div>
 
-            {/* 受付メニュー ナビゲーション */}
+            {/* 受付メニュー ナビゲーション ＋ 二層通貨残高バー（ZC / 現実の円） */}
             <div
               style={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: '8px',
+                gap: '6px',
                 flexWrap: 'wrap',
               }}
             >
               <button
                 type="button"
-                onClick={() => setLobbyTab('dive')}
+                onClick={() => selectLobbyTab('dive')}
                 style={{
-                  minHeight: '42px',
-                  padding: '8px 14px',
+                  minHeight: '40px',
+                  padding: '7px 11px',
                   borderRadius: '11px',
                   border:
                     lobbyTab === 'dive'
@@ -1184,22 +1332,110 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                       : '1px solid rgba(148, 163, 184, 0.3)',
                   background:
                     lobbyTab === 'dive'
-                      ? 'rgba(14, 165, 233, 0.28)'
+                      ? 'rgba(14, 165, 233, 0.3)'
                       : 'rgba(15, 23, 42, 0.55)',
                   color: lobbyTab === 'dive' ? '#f0f9ff' : '#94a3b8',
                   fontWeight: 800,
-                  fontSize: '13.5px',
+                  fontSize: '12.5px',
                   cursor: 'pointer',
                 }}
               >
-                🚀 にんむ ＆ れんしゅう
+                🚀 にんむ
               </button>
               <button
                 type="button"
-                onClick={() => setLobbyTab('ranking')}
+                onClick={() => selectLobbyTab('issuer')}
                 style={{
-                  minHeight: '42px',
-                  padding: '8px 14px',
+                  minHeight: '40px',
+                  padding: '7px 11px',
+                  borderRadius: '11px',
+                  border:
+                    lobbyTab === 'issuer'
+                      ? '1.5px solid #67e8f9'
+                      : economy.pendingDrops.length > 0
+                        ? '1.5px solid rgba(56, 246, 255, 0.65)'
+                        : '1px solid rgba(148, 163, 184, 0.3)',
+                  background:
+                    lobbyTab === 'issuer'
+                      ? 'rgba(6, 182, 212, 0.32)'
+                      : 'rgba(15, 23, 42, 0.55)',
+                  color: lobbyTab === 'issuer' ? '#ecfeff' : '#67e8f9',
+                  fontWeight: 800,
+                  fontSize: '12.5px',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                }}
+              >
+                <span>🖨️ カード発行機</span>
+                {economy.pendingDrops.length > 0 && (
+                  <span
+                    style={{
+                      padding: '1px 6px',
+                      borderRadius: '999px',
+                      background: '#06b6d4',
+                      color: '#031222',
+                      fontSize: '11px',
+                      fontWeight: 900,
+                    }}
+                  >
+                    {economy.pendingDrops.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => selectLobbyTab('shop')}
+                style={{
+                  minHeight: '40px',
+                  padding: '7px 11px',
+                  borderRadius: '11px',
+                  border:
+                    lobbyTab === 'shop'
+                      ? '1.5px solid #34d399'
+                      : '1px solid rgba(52, 211, 153, 0.42)',
+                  background:
+                    lobbyTab === 'shop'
+                      ? 'rgba(16, 185, 129, 0.3)'
+                      : 'rgba(15, 23, 42, 0.55)',
+                  color: lobbyTab === 'shop' ? '#ecfdf5' : '#6ee7b7',
+                  fontWeight: 800,
+                  fontSize: '12.5px',
+                  cursor: 'pointer',
+                }}
+              >
+                💴 カードショップ
+              </button>
+              <button
+                type="button"
+                onClick={() => selectLobbyTab('equip')}
+                style={{
+                  minHeight: '40px',
+                  padding: '7px 11px',
+                  borderRadius: '11px',
+                  border:
+                    lobbyTab === 'equip'
+                      ? '1.5px solid #c084fc'
+                      : '1px solid rgba(192, 132, 252, 0.42)',
+                  background:
+                    lobbyTab === 'equip'
+                      ? 'rgba(147, 51, 234, 0.3)'
+                      : 'rgba(15, 23, 42, 0.55)',
+                  color: lobbyTab === 'equip' ? '#faf5ff' : '#d8b4fe',
+                  fontWeight: 800,
+                  fontSize: '12.5px',
+                  cursor: 'pointer',
+                }}
+              >
+                🃏 カード装備 ({economy.equippedCardIds.length}/{equipSlotLimit})
+              </button>
+              <button
+                type="button"
+                onClick={() => selectLobbyTab('ranking')}
+                style={{
+                  minHeight: '40px',
+                  padding: '7px 11px',
                   borderRadius: '11px',
                   border:
                     lobbyTab === 'ranking'
@@ -1211,41 +1447,18 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                       : 'rgba(15, 23, 42, 0.55)',
                   color: lobbyTab === 'ranking' ? '#fef9c3' : '#fde68a',
                   fontWeight: 800,
-                  fontSize: '13.5px',
+                  fontSize: '12.5px',
                   cursor: 'pointer',
                 }}
               >
-                🏆 公式ランキング
+                🏆 ランキング
               </button>
               <button
                 type="button"
-                onClick={() => setLobbyTab('workshop')}
+                onClick={() => selectLobbyTab('records')}
                 style={{
-                  minHeight: '42px',
-                  padding: '8px 14px',
-                  borderRadius: '11px',
-                  border:
-                    lobbyTab === 'workshop'
-                      ? '1.5px solid #38bdf8'
-                      : '1px solid rgba(148, 163, 184, 0.3)',
-                  background:
-                    lobbyTab === 'workshop'
-                      ? 'rgba(14, 165, 233, 0.28)'
-                      : 'rgba(15, 23, 42, 0.55)',
-                  color: lobbyTab === 'workshop' ? '#f0f9ff' : '#94a3b8',
-                  fontWeight: 800,
-                  fontSize: '13.5px',
-                  cursor: 'pointer',
-                }}
-              >
-                🔧 こうぼう
-              </button>
-              <button
-                type="button"
-                onClick={() => setLobbyTab('records')}
-                style={{
-                  minHeight: '42px',
-                  padding: '8px 14px',
+                  minHeight: '40px',
+                  padding: '7px 11px',
                   borderRadius: '11px',
                   border:
                     lobbyTab === 'records'
@@ -1257,23 +1470,46 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                       : 'rgba(15, 23, 42, 0.55)',
                   color: lobbyTab === 'records' ? '#f0f9ff' : '#94a3b8',
                   fontWeight: 800,
-                  fontSize: '13.5px',
+                  fontSize: '12.5px',
                   cursor: 'pointer',
                 }}
               >
                 📊 じっせき
               </button>
               <div style={{ flex: 1 }} />
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '5px 10px',
+                  borderRadius: '10px',
+                  background: 'rgba(6, 28, 48, 0.85)',
+                  border: '1px solid rgba(56, 246, 255, 0.45)',
+                  fontSize: '12px',
+                  fontWeight: 900,
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                }}
+              >
+                <span style={{ color: '#67e8f9' }}>
+                  💎 {economy.zc.toLocaleString()} ZC
+                </span>
+                <span style={{ color: '#475569' }}>|</span>
+                <span style={{ color: '#6ee7b7' }}>
+                  💴 ¥{walletBalance.toLocaleString('en-US')}
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={onCloseLobby}
                 style={{
                   ...SECONDARY_BTN_STYLE,
-                  minHeight: '42px',
-                  padding: '8px 14px',
+                  minHeight: '40px',
+                  padding: '7px 12px',
+                  fontSize: '13px',
                 }}
               >
-                🏙️ まちへ もどる
+                🏙️ もどる
               </button>
             </div>
 
@@ -1379,10 +1615,10 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                           color: '#cbd5e1',
                         }}
                       >
-                        都市インフラ統合AI『フロンティア』の暴走を想定した公式鎮圧シナリオ。侵食源の警備システムを無力化し、最深部の重装甲機『ATLAS-01』へ通じる電力ロックを解除すると公式ダイバー（RANK E）に認定！
+                        都市インフラ統合AI『フロンティア』の暴走を想定した公式鎮圧シナリオ。クリアで ZC ＆ 暗号化Z-カードデータを獲得！
                       </p>
 
-                      {/* 標準装備ガイド：ゼロ・ノヴァ */}
+                      {/* 現在の装備Z-カード＆アクティブ必殺技サマリー */}
                       <div
                         style={{
                           padding: '9px 11px',
@@ -1392,37 +1628,83 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                           border: '1px solid rgba(251, 191, 36, 0.58)',
                           display: 'flex',
                           flexDirection: 'column',
-                          gap: '3px',
+                          gap: '4px',
                         }}
                       >
                         <div
                           style={{
-                            fontSize: '12px',
-                            fontWeight: 900,
-                            color: '#fde047',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '8px',
+                            flexWrap: 'wrap',
                           }}
                         >
-                          💥 標準装備 とくしゅ：『ゼロ・ノヴァ』
+                          <div
+                            style={{
+                              fontSize: '12px',
+                              fontWeight: 900,
+                              color: '#fde047',
+                            }}
+                          >
+                            {activeZCardMods.specialMoveIcon} 現在のとくしゅ：『
+                            {activeZCardMods.specialMoveLabelEn}』（
+                            {activeZCardMods.specialMoveLabelJa}）
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => selectLobbyTab('equip')}
+                            style={{
+                              padding: '2px 8px',
+                              borderRadius: '8px',
+                              border: '1px solid rgba(192, 132, 252, 0.7)',
+                              background: 'rgba(88, 28, 135, 0.45)',
+                              color: '#f3e8ff',
+                              fontSize: '11px',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            🃏 装備変更 ({economy.equippedCardIds.length}/{equipSlotLimit})
+                          </button>
                         </div>
-                        <div
-                          style={{
-                            fontSize: '11.5px',
-                            lineHeight: 1.45,
-                            color: '#fef3c7',
-                            fontWeight: 600,
-                          }}
-                        >
-                          反転や撃破でエネルギーを100%溜めると発動可能。周囲の敵をまとめて吹き飛ばし大ダメージを与える切り札！
-                        </div>
-                        <div
-                          style={{
-                            fontSize: '10.5px',
-                            color: '#93c5fd',
-                            fontWeight: 700,
-                          }}
-                        >
-                          ※上位ランク＆データカードで別の必殺技へ換装可能
-                        </div>
+                        {equippedCardDefs.length > 0 ? (
+                          <div
+                            style={{
+                              display: 'flex',
+                              flexWrap: 'wrap',
+                              gap: '5px',
+                            }}
+                          >
+                            {equippedCardDefs.map((c) => (
+                              <span
+                                key={c.id}
+                                style={{
+                                  fontSize: '11px',
+                                  fontWeight: 800,
+                                  padding: '2px 7px',
+                                  borderRadius: '999px',
+                                  background: 'rgba(15, 23, 42, 0.78)',
+                                  border: `1px solid ${c.accentColor}`,
+                                  color: '#f0f9ff',
+                                }}
+                              >
+                                {c.icon} {c.nameJa}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <div
+                            style={{
+                              fontSize: '11.5px',
+                              lineHeight: 1.45,
+                              color: '#fef3c7',
+                              fontWeight: 600,
+                            }}
+                          >
+                            標準必殺技『ゼロ・ノヴァ』装備中。Z-カードを装備すると専用必殺技や特殊能力へ換装できるよ！
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -1930,95 +2212,881 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                 </div>
               )}
 
-              {/* 柱3: こうぼう（そうび・きょうか） */}
-              {lobbyTab === 'workshop' && (
+              {/* 端末1: 物理Z-カード発行機（ZC 消費・1枚スキャン演出＆N/R一括発行） */}
+              {lobbyTab === 'issuer' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                   <div
                     style={{
-                      padding: '10px 14px',
-                      borderRadius: '12px',
-                      background: 'rgba(14, 165, 233, 0.14)',
-                      border: '1px solid rgba(56, 189, 248, 0.42)',
-                      fontSize: '13px',
-                      color: '#bae6fd',
-                      fontWeight: 700,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      flexWrap: 'wrap',
+                      padding: '12px 14px',
+                      borderRadius: '14px',
+                      background:
+                        'linear-gradient(135deg, rgba(6, 78, 99, 0.45), rgba(15, 23, 42, 0.88))',
+                      border: '1.5px solid rgba(56, 246, 255, 0.58)',
                     }}
                   >
-                    🔧 VRこうぼう ラインナップ（プレビュー）— すべて STEP 4 で かいほう よてい です。げんだいかい では こうにゅう できません（おかねは へりません）。
+                    <div>
+                      <div
+                        style={{
+                          fontSize: '14.5px',
+                          fontWeight: 900,
+                          color: '#ecfeff',
+                        }}
+                      >
+                        🖨️ 物理 Z-カード発行機（VR専用データ通貨 ZC を使用）
+                      </div>
+                      <div
+                        style={{
+                          fontSize: '12px',
+                          color: '#bae6fd',
+                          marginTop: '2px',
+                        }}
+                      >
+                        模擬戦クリアで拾った暗号化データを ZC で物理カード化！発行したカードは装備やショップ売却に使えるよ。
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <span
+                        style={{
+                          padding: '6px 12px',
+                          borderRadius: '10px',
+                          background: 'rgba(2, 16, 34, 0.82)',
+                          border: '1px solid #38f6ff',
+                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                          fontSize: '14px',
+                          fontWeight: 900,
+                          color: '#67e8f9',
+                        }}
+                      >
+                        💎 所持 {economy.zc.toLocaleString()} ZC
+                      </span>
+                      <button
+                        type="button"
+                        disabled={nrPendingCount === 0 || economy.zc < 100}
+                        onClick={handleIssueBulkNrClick}
+                        style={{
+                          minHeight: '40px',
+                          padding: '8px 14px',
+                          borderRadius: '11px',
+                          border:
+                            nrPendingCount > 0 && economy.zc >= 100
+                              ? '1.5px solid #34d399'
+                              : '1px solid rgba(148, 163, 184, 0.35)',
+                          background:
+                            nrPendingCount > 0 && economy.zc >= 100
+                              ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.35), rgba(6, 182, 212, 0.35))'
+                              : 'rgba(30, 41, 59, 0.55)',
+                          color:
+                            nrPendingCount > 0 && economy.zc >= 100
+                              ? '#ecfdf5'
+                              : '#64748b',
+                          fontSize: '12.5px',
+                          fontWeight: 900,
+                          cursor:
+                            nrPendingCount > 0 && economy.zc >= 100
+                              ? 'pointer'
+                              : 'not-allowed',
+                        }}
+                      >
+                        ⚡ N / R をまとめて一括発行（{nrPendingCount}件）
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 1枚発行スキャン＆カード排出演出パネル（約 1.0 秒） */}
+                  {issuingFx !== null && (() => {
+                    const vis = getZCardRarityStyle(issuingFx.card.rarity);
+                    const isRevealed = issuingFx.phase === 'revealed';
+                    return (
+                      <div
+                        style={{
+                          padding: '16px',
+                          borderRadius: '16px',
+                          background: isRevealed
+                            ? vis.bg
+                            : 'linear-gradient(135deg, rgba(8, 32, 56, 0.96), rgba(14, 116, 144, 0.4))',
+                          border: `2px solid ${isRevealed ? vis.border : '#38f6ff'}`,
+                          boxShadow: isRevealed ? vis.glow : '0 0 24px rgba(56, 246, 255, 0.45)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '14px',
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                          <span style={{ fontSize: '36px' }}>
+                            {isRevealed ? issuingFx.card.icon : '📡'}
+                          </span>
+                          <div>
+                            <div
+                              style={{
+                                fontSize: '11.5px',
+                                fontWeight: 900,
+                                letterSpacing: '0.1em',
+                                color: isRevealed ? vis.color : '#67e8f9',
+                              }}
+                            >
+                              {isRevealed
+                                ? `✨ PHYSICAL Z-CARD ISSUED!! [${issuingFx.card.rarity}]`
+                                : 'PRINTING & DECRYPTING Z-CARD DATA...'}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: '18px',
+                                fontWeight: 900,
+                                color: '#ffffff',
+                                marginTop: '2px',
+                              }}
+                            >
+                              {isRevealed
+                                ? `${issuingFx.card.nameJa}（${issuingFx.card.codeName}）`
+                                : '暗号化データをスキャン＆物理カード生成中...'}
+                            </div>
+                            {isRevealed && (
+                              <div
+                                style={{
+                                  fontSize: '12.5px',
+                                  color: '#e0f2fe',
+                                  marginTop: '3px',
+                                  fontWeight: 700,
+                                }}
+                              >
+                                {issuingFx.card.effectSummaryJa}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        {isRevealed && (
+                          <button
+                            type="button"
+                            onClick={() => setIssuingFx(null)}
+                            style={{ ...SECONDARY_BTN_STYLE, minHeight: '38px' }}
+                          >
+                            OK
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* N/R 一括発行結果サマリー */}
+                  {bulkSummary !== null && (
+                    <div
+                      style={{
+                        padding: '10px 14px',
+                        borderRadius: '12px',
+                        background: 'rgba(6, 78, 59, 0.36)',
+                        border: '1.5px solid #34d399',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '10px',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <div style={{ fontSize: '12.5px', color: '#ecfdf5', fontWeight: 800 }}>
+                        ✅ {bulkSummary.count}枚を一括発行（-{bulkSummary.zcSpent} ZC）：
+                        {bulkSummary.names.join(' / ')}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setBulkSummary(null)}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: '8px',
+                          border: '1px solid rgba(110, 231, 183, 0.6)',
+                          background: 'rgba(6, 42, 34, 0.7)',
+                          color: '#d1fae5',
+                          fontSize: '12px',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        とじる
+                      </button>
+                    </div>
+                  )}
+
+                  {/* 未発行暗号化データ一覧 */}
+                  {economy.pendingDrops.length === 0 ? (
+                    <div
+                      style={{
+                        padding: '26px 16px',
+                        borderRadius: '14px',
+                        background: 'rgba(15, 23, 42, 0.72)',
+                        border: '1px dashed rgba(125, 211, 252, 0.4)',
+                        textAlign: 'center',
+                        color: '#cbd5e1',
+                        fontSize: '13.5px',
+                        fontWeight: 700,
+                      }}
+                    >
+                      🔐 未発行の暗号化データはまだありません。
+                      <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '6px' }}>
+                        SECTOR-01 模擬戦（Wave 1〜3）をクリアすると ZC と一緒に暗号化データがドロップするよ！
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))',
+                        gap: '10px',
+                      }}
+                    >
+                      {economy.pendingDrops.map((drop) => {
+                        const card = getZCardDefById(drop.cardId);
+                        if (!card) return null;
+                        const vis = getZCardRarityStyle(card.rarity);
+                        const canAfford = economy.zc >= card.issueCostZc;
+                        return (
+                          <div
+                            key={drop.dropId}
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              justifyContent: 'space-between',
+                              gap: '10px',
+                              padding: '13px',
+                              borderRadius: '14px',
+                              background: vis.bg,
+                              border: `1.5px solid ${vis.border}`,
+                              boxShadow: vis.glow,
+                            }}
+                          >
+                            <div>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: '6px',
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    padding: '2px 8px',
+                                    borderRadius: '999px',
+                                    background: vis.badgeBg,
+                                    color:
+                                      card.rarity === 'SSR' || card.rarity === 'R'
+                                        ? '#041221'
+                                        : '#ffffff',
+                                    fontSize: '11px',
+                                    fontWeight: 900,
+                                  }}
+                                >
+                                  {card.rarity}
+                                </span>
+                                <span
+                                  style={{
+                                    fontSize: '11.5px',
+                                    fontWeight: 800,
+                                    color: '#cbd5e1',
+                                  }}
+                                >
+                                  🔐 未発行データ
+                                </span>
+                              </div>
+                              <div
+                                style={{
+                                  marginTop: '6px',
+                                  fontSize: '15px',
+                                  fontWeight: 900,
+                                  color: '#ffffff',
+                                }}
+                              >
+                                {card.icon} {card.nameJa}
+                              </div>
+                              <div
+                                style={{
+                                  marginTop: '3px',
+                                  fontSize: '11.5px',
+                                  color: '#e2e8f0',
+                                  lineHeight: 1.45,
+                                }}
+                              >
+                                {card.effectSummaryJa}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!canAfford}
+                              onClick={() => handleIssueSingleClick(drop.dropId)}
+                              style={{
+                                minHeight: '40px',
+                                padding: '8px 12px',
+                                borderRadius: '10px',
+                                border: canAfford
+                                  ? `1.5px solid ${vis.border}`
+                                  : '1px solid rgba(148, 163, 184, 0.35)',
+                                background: canAfford
+                                  ? 'linear-gradient(135deg, rgba(14, 165, 233, 0.9), rgba(6, 182, 212, 0.9))'
+                                  : 'rgba(30, 41, 59, 0.65)',
+                                color: canAfford ? '#031222' : '#94a3b8',
+                                fontSize: '12.5px',
+                                fontWeight: 900,
+                                cursor: canAfford ? 'pointer' : 'not-allowed',
+                              }}
+                            >
+                              {canAfford
+                                ? `🖨️ 1枚発行（${card.issueCostZc.toLocaleString()} ZC）`
+                                : `ZC 不足（必要 ${card.issueCostZc.toLocaleString()} ZC）`}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 端末2: カードショップ（街の現実通貨「円」との唯一の二層経済接続） */}
+              {lobbyTab === 'shop' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  {/* 二層通貨対比バナー（円 vs ZC） */}
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                      gap: '10px',
+                      padding: '12px 14px',
+                      borderRadius: '14px',
+                      background:
+                        'linear-gradient(135deg, rgba(6, 78, 59, 0.42), rgba(15, 23, 42, 0.9))',
+                      border: '1.5px solid rgba(52, 211, 153, 0.62)',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: '11px', fontWeight: 800, color: '#6ee7b7' }}>
+                        💴 現実の通貨（街の財布・ショップ売買用）
+                      </div>
+                      <div
+                        style={{
+                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                          fontSize: '22px',
+                          fontWeight: 900,
+                          color: '#ecfdf5',
+                        }}
+                      >
+                        ¥{walletBalance.toLocaleString('en-US')}
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '11px', fontWeight: 800, color: '#67e8f9' }}>
+                        💎 VR専用データ通貨（発行機専用・円とは分離）
+                      </div>
+                      <div
+                        style={{
+                          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                          fontSize: '22px',
+                          fontWeight: 900,
+                          color: '#ecfeff',
+                        }}
+                      >
+                        {economy.zc.toLocaleString()} ZC
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 購入／売却 切替 */}
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShopMode('buy');
+                        onPlayLobbySe?.({ kind: 'ui_confirm', heavy: false });
+                      }}
+                      style={{
+                        flex: 1,
+                        minHeight: '42px',
+                        borderRadius: '11px',
+                        border:
+                          shopMode === 'buy'
+                            ? '1.5px solid #34d399'
+                            : '1px solid rgba(148, 163, 184, 0.35)',
+                        background:
+                          shopMode === 'buy'
+                            ? 'rgba(16, 185, 129, 0.3)'
+                            : 'rgba(15, 23, 42, 0.65)',
+                        color: shopMode === 'buy' ? '#ecfdf5' : '#94a3b8',
+                        fontWeight: 900,
+                        fontSize: '13.5px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      🛒 カードを買う（円で購入）
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShopMode('sell');
+                        onPlayLobbySe?.({ kind: 'ui_confirm', heavy: false });
+                      }}
+                      style={{
+                        flex: 1,
+                        minHeight: '42px',
+                        borderRadius: '11px',
+                        border:
+                          shopMode === 'sell'
+                            ? '1.5px solid #fbbf24'
+                            : '1px solid rgba(148, 163, 184, 0.35)',
+                        background:
+                          shopMode === 'sell'
+                            ? 'rgba(245, 158, 11, 0.28)'
+                            : 'rgba(15, 23, 42, 0.65)',
+                        color: shopMode === 'sell' ? '#fef3c7' : '#94a3b8',
+                        fontWeight: 900,
+                        fontSize: '13.5px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      💴 カードを売る（円に換金）
+                    </button>
+                  </div>
+
+                  {shopMode === 'buy' ? (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(255px, 1fr))',
+                        gap: '10px',
+                      }}
+                    >
+                      {VR_ZCARD_CATALOG.map((card) => {
+                        const vis = getZCardRarityStyle(card.rarity);
+                        const avail = getShopCardAvailability(card, diverProfile);
+                        const ownedQty = economy.ownedCards[card.id] ?? 0;
+                        const canBuy =
+                          avail.purchasable &&
+                          card.buyPriceYen !== null &&
+                          walletBalance >= card.buyPriceYen;
+                        return (
+                          <div
+                            key={card.id}
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              justifyContent: 'space-between',
+                              gap: '8px',
+                              padding: '13px',
+                              borderRadius: '14px',
+                              background: vis.bg,
+                              border: `1.5px solid ${vis.border}`,
+                              opacity: avail.purchasable ? 1 : 0.72,
+                            }}
+                          >
+                            <div>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: '6px',
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    padding: '2px 8px',
+                                    borderRadius: '999px',
+                                    background: vis.badgeBg,
+                                    color:
+                                      card.rarity === 'SSR' || card.rarity === 'R'
+                                        ? '#041221'
+                                        : '#ffffff',
+                                    fontSize: '11px',
+                                    fontWeight: 900,
+                                  }}
+                                >
+                                  {card.rarity}
+                                </span>
+                                <span
+                                  style={{
+                                    fontSize: '11.5px',
+                                    fontWeight: 800,
+                                    color: '#cbd5e1',
+                                  }}
+                                >
+                                  所持 {ownedQty}枚
+                                </span>
+                              </div>
+                              <div
+                                style={{
+                                  marginTop: '6px',
+                                  fontSize: '15px',
+                                  fontWeight: 900,
+                                  color: '#ffffff',
+                                }}
+                              >
+                                {card.icon} {card.nameJa}
+                              </div>
+                              <div
+                                style={{
+                                  marginTop: '3px',
+                                  fontSize: '11.5px',
+                                  color: '#e2e8f0',
+                                  lineHeight: 1.42,
+                                }}
+                              >
+                                {card.effectSummaryJa}
+                              </div>
+                              {!avail.purchasable && (
+                                <div
+                                  style={{
+                                    marginTop: '5px',
+                                    fontSize: '11px',
+                                    fontWeight: 800,
+                                    color: '#fde68a',
+                                  }}
+                                >
+                                  🔒 {avail.unlockHintJa}
+                                </div>
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={!canBuy}
+                              onClick={() => onBuyCardWithYen(card.id)}
+                              style={{
+                                minHeight: '40px',
+                                padding: '8px 12px',
+                                borderRadius: '10px',
+                                border: canBuy
+                                  ? '1.5px solid #34d399'
+                                  : '1px solid rgba(148, 163, 184, 0.35)',
+                                background: canBuy
+                                  ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.92), rgba(6, 182, 212, 0.92))'
+                                  : 'rgba(30, 41, 59, 0.65)',
+                                color: canBuy ? '#031222' : '#94a3b8',
+                                fontSize: '12.5px',
+                                fontWeight: 900,
+                                cursor: canBuy ? 'pointer' : 'not-allowed',
+                              }}
+                            >
+                              {card.buyPriceYen === null
+                                ? '👑 非売品（Sランク限定）'
+                                : !avail.purchasable
+                                  ? `🔒 ¥${card.buyPriceYen.toLocaleString('en-US')}`
+                                  : canBuy
+                                    ? `🛒 購入（¥${card.buyPriceYen.toLocaleString('en-US')}）`
+                                    : `円不足（¥${card.buyPriceYen.toLocaleString('en-US')}）`}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (() => {
+                    const ownedList = VR_ZCARD_CATALOG.filter(
+                      (c) => (economy.ownedCards[c.id] ?? 0) > 0,
+                    );
+                    if (ownedList.length === 0) {
+                      return (
+                        <div
+                          style={{
+                            padding: '24px 16px',
+                            borderRadius: '14px',
+                            background: 'rgba(15, 23, 42, 0.72)',
+                            border: '1px dashed rgba(251, 191, 36, 0.45)',
+                            textAlign: 'center',
+                            color: '#cbd5e1',
+                            fontSize: '13.5px',
+                            fontWeight: 700,
+                          }}
+                        >
+                          売却できる物理 Z-カードをまだ持っていません。発行機で発行するかショップで購入しよう！
+                        </div>
+                      );
+                    }
+                    return (
+                      <div
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(auto-fit, minmax(255px, 1fr))',
+                          gap: '10px',
+                        }}
+                      >
+                        {ownedList.map((card) => {
+                          const vis = getZCardRarityStyle(card.rarity);
+                          const qty = economy.ownedCards[card.id] ?? 0;
+                          const isEquipped = economy.equippedCardIds.includes(card.id);
+                          return (
+                            <div
+                              key={card.id}
+                              style={{
+                                display: 'flex',
+                                flexDirection: 'column',
+                                justifyContent: 'space-between',
+                                gap: '8px',
+                                padding: '13px',
+                                borderRadius: '14px',
+                                background: vis.bg,
+                                border: `1.5px solid ${vis.border}`,
+                              }}
+                            >
+                              <div>
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: '6px',
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      padding: '2px 8px',
+                                      borderRadius: '999px',
+                                      background: vis.badgeBg,
+                                      color:
+                                        card.rarity === 'SSR' || card.rarity === 'R'
+                                          ? '#041221'
+                                          : '#ffffff',
+                                      fontSize: '11px',
+                                      fontWeight: 900,
+                                    }}
+                                  >
+                                    {card.rarity}
+                                  </span>
+                                  <span
+                                    style={{
+                                      fontSize: '11.5px',
+                                      fontWeight: 900,
+                                      color: '#fef08a',
+                                    }}
+                                  >
+                                    所持 {qty}枚{isEquipped ? '（装備中）' : ''}
+                                  </span>
+                                </div>
+                                <div
+                                  style={{
+                                    marginTop: '6px',
+                                    fontSize: '15px',
+                                    fontWeight: 900,
+                                    color: '#ffffff',
+                                  }}
+                                >
+                                  {card.icon} {card.nameJa}
+                                </div>
+                                {isEquipped && qty === 1 && (
+                                  <div
+                                    style={{
+                                      marginTop: '4px',
+                                      fontSize: '11px',
+                                      fontWeight: 800,
+                                      color: '#fde68a',
+                                    }}
+                                  >
+                                    ※最後の1枚を売却すると自動で装備解除されます
+                                  </div>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => onSellCardForYen(card.id)}
+                                style={{
+                                  ...AMBER_BTN_STYLE,
+                                  minHeight: '40px',
+                                  width: '100%',
+                                  fontSize: '12.5px',
+                                }}
+                              >
+                                💴 1枚売る（+¥{card.sellPriceYen.toLocaleString('en-US')}）
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {/* 端末3: Z-カード装備（1タップ着脱・ランク別枠上限・必殺技プレビュー） */}
+              {lobbyTab === 'equip' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      flexWrap: 'wrap',
+                      padding: '12px 14px',
+                      borderRadius: '14px',
+                      background:
+                        'linear-gradient(135deg, rgba(88, 28, 135, 0.38), rgba(15, 23, 42, 0.88))',
+                      border: '1.5px solid rgba(192, 132, 252, 0.6)',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: '14.5px', fontWeight: 900, color: '#faf5ff' }}>
+                        🃏 Z-カード装備スロット：{economy.equippedCardIds.length} / {equipSlotLimit} 枠
+                      </div>
+                      <div style={{ fontSize: '11.5px', color: '#e9d5ff', marginTop: '2px' }}>
+                        UNRANKED: 1枠 ／ RANK E・D: 2枠 ／ RANK C・B・A: 3枠 ／ RANK S: 4枠（重複装備不可）
+                      </div>
+                    </div>
+                    <div
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: '10px',
+                        background: 'rgba(15, 23, 42, 0.85)',
+                        border: '1px solid #fde047',
+                        fontSize: '12.5px',
+                        fontWeight: 900,
+                        color: '#fef08a',
+                      }}
+                    >
+                      {activeZCardMods.specialMoveIcon} とくしゅ：{activeZCardMods.specialMoveLabelEn}（
+                      {activeZCardMods.specialMoveLabelJa}）
+                    </div>
                   </div>
 
                   <div
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-                      gap: '12px',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(255px, 1fr))',
+                      gap: '10px',
                     }}
                   >
-                    {VR_WORKSHOP_PREVIEW_ITEMS.map((item) => (
-                      <div
-                        key={item.id}
-                        style={{
-                          display: 'flex',
-                          flexDirection: 'column',
-                          justifyContent: 'space-between',
-                          gap: '10px',
-                          padding: '14px',
-                          borderRadius: '14px',
-                          background: 'rgba(15, 23, 42, 0.78)',
-                          border: '1px solid rgba(56, 189, 248, 0.32)',
-                        }}
-                      >
-                        <div>
-                          <div
-                            style={{
-                              fontSize: '11.5px',
-                              fontWeight: 800,
-                              color: '#38bdf8',
-                              marginBottom: '4px',
-                            }}
-                          >
-                            {item.categoryJa}
-                          </div>
-                          <div
-                            style={{
-                              fontSize: '16px',
-                              fontWeight: 900,
-                              color: '#f0f9ff',
-                              marginBottom: '6px',
-                            }}
-                          >
-                            {item.nameJa}
-                          </div>
-                          <div
-                            style={{
-                              fontSize: '12.5px',
-                              lineHeight: 1.5,
-                              color: '#cbd5e1',
-                            }}
-                          >
-                            {item.specJa}
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          disabled
+                    {VR_ZCARD_CATALOG.map((card) => {
+                      const vis = getZCardRarityStyle(card.rarity);
+                      const qty = economy.ownedCards[card.id] ?? 0;
+                      const isEquipped = economy.equippedCardIds.includes(card.id);
+                      const slotFull =
+                        !isEquipped && economy.equippedCardIds.length >= equipSlotLimit;
+                      const disabled = qty <= 0 || slotFull;
+                      return (
+                        <div
+                          key={card.id}
                           style={{
-                            minHeight: '38px',
-                            padding: '8px 12px',
-                            borderRadius: '10px',
-                            border: '1px dashed rgba(148, 163, 184, 0.45)',
-                            background: 'rgba(30, 41, 59, 0.55)',
-                            color: '#94a3b8',
-                            fontSize: '12px',
-                            fontWeight: 800,
-                            cursor: 'not-allowed',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            justifyContent: 'space-between',
+                            gap: '8px',
+                            padding: '13px',
+                            borderRadius: '14px',
+                            background: isEquipped
+                              ? vis.bg
+                              : qty > 0
+                                ? 'rgba(15, 23, 42, 0.82)'
+                                : 'rgba(15, 23, 42, 0.48)',
+                            border: isEquipped
+                              ? `2px solid ${vis.border}`
+                              : `1px solid ${qty > 0 ? vis.border : 'rgba(148, 163, 184, 0.25)'}`,
+                            boxShadow: isEquipped ? vis.glow : 'none',
+                            opacity: qty > 0 ? 1 : 0.55,
                           }}
                         >
-                          🔒 {item.releaseStepLabel}
-                        </button>
-                      </div>
-                    ))}
+                          <div>
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '6px',
+                              }}
+                            >
+                              <span
+                                style={{
+                                  padding: '2px 8px',
+                                  borderRadius: '999px',
+                                  background: vis.badgeBg,
+                                  color:
+                                    card.rarity === 'SSR' || card.rarity === 'R'
+                                      ? '#041221'
+                                      : '#ffffff',
+                                  fontSize: '11px',
+                                  fontWeight: 900,
+                                }}
+                              >
+                                {card.rarity}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: '11.5px',
+                                  fontWeight: 900,
+                                  color: isEquipped
+                                    ? '#fde047'
+                                    : qty > 0
+                                      ? '#cbd5e1'
+                                      : '#64748b',
+                                }}
+                              >
+                                {isEquipped
+                                  ? '✅ 装備中'
+                                  : qty > 0
+                                    ? `所持 ${qty}枚`
+                                    : '未所持'}
+                              </span>
+                            </div>
+                            <div
+                              style={{
+                                marginTop: '6px',
+                                fontSize: '15px',
+                                fontWeight: 900,
+                                color: '#ffffff',
+                              }}
+                            >
+                              {card.icon} {card.nameJa}
+                            </div>
+                            <div
+                              style={{
+                                marginTop: '3px',
+                                fontSize: '11.5px',
+                                color: '#e2e8f0',
+                                lineHeight: 1.44,
+                              }}
+                            >
+                              {card.detailJa}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => onToggleEquipCard(card.id)}
+                            style={{
+                              minHeight: '40px',
+                              padding: '8px 12px',
+                              borderRadius: '10px',
+                              border: isEquipped
+                                ? '1.5px solid #fb7185'
+                                : !disabled
+                                  ? `1.5px solid ${vis.border}`
+                                  : '1px solid rgba(148, 163, 184, 0.3)',
+                              background: isEquipped
+                                ? 'rgba(136, 19, 55, 0.45)'
+                                : !disabled
+                                  ? 'linear-gradient(135deg, rgba(147, 51, 234, 0.78), rgba(14, 165, 233, 0.78))'
+                                  : 'rgba(30, 41, 59, 0.55)',
+                              color: isEquipped
+                                ? '#ffe4e6'
+                                : !disabled
+                                  ? '#ffffff'
+                                  : '#64748b',
+                              fontSize: '12.5px',
+                              fontWeight: 900,
+                              cursor: !disabled || isEquipped ? 'pointer' : 'not-allowed',
+                            }}
+                          >
+                            {isEquipped
+                              ? '✕ 装備を外す'
+                              : qty <= 0
+                                ? '未所持（発行機／ショップで入手）'
+                                : slotFull
+                                  ? `装備枠いっぱい (${economy.equippedCardIds.length}/${equipSlotLimit})`
+                                  : '⚡ 装備する'}
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -2895,6 +3963,23 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                       }}
                     >
                       {card.specialGuide.hintJa}
+                    </div>
+                    <div
+                      style={{
+                        marginTop: '6px',
+                        paddingTop: '6px',
+                        borderTop: '1px solid rgba(251, 191, 36, 0.3)',
+                        fontSize: '12px',
+                        fontWeight: 900,
+                        color: '#fef08a',
+                      }}
+                    >
+                      現在の装備とくしゅ：{activeZCardMods.specialMoveIcon}{' '}
+                      {activeZCardMods.specialMoveLabelEn}（
+                      {activeZCardMods.specialMoveLabelJa}）
+                      {equippedCardDefs.length > 0
+                        ? ` ／ 装備Z-カード：${equippedCardDefs.map((c) => `${c.icon}${c.nameJa}`).join('・')}`
+                        : ''}
                     </div>
                   </div>
                 )}

@@ -8,6 +8,8 @@
 
 import {
   VR_STAGE_CATALOG,
+  VR_ZCARD_CATALOG,
+  VR_ZCARD_MAX_PENDING_DROPS,
   createDefaultZeroFrontierSave,
   type GuardianMathChallenge,
   type VrAccessMode,
@@ -16,12 +18,16 @@ import {
   type VrActionKind,
   type VrCityReturnSnapshot,
   type VrDirectEntryCheckResult,
+  type VrDiverRank,
+  type VrPendingCardDrop,
   type VrResultOutcome,
   type VrResultSnapshot,
   type VrScenePhase,
   type VrStageEntryCheckResult,
   type VrStageId,
   type VrTargetKind,
+  type VrZCardDef,
+  type VrZCardId,
   type ZeroFrontierSaveRecord,
 } from './vrTypes.ts';
 
@@ -233,6 +239,109 @@ export function sanitizeVrAccessMode(raw: unknown): VrAccessMode {
   return 'family';
 }
 
+const VALID_DIVER_RANKS: ReadonlySet<string> = new Set<string>([
+  'UNRANKED',
+  'RANK_E',
+  'RANK_D',
+  'RANK_C',
+  'RANK_B',
+  'RANK_A',
+  'RANK_S',
+]);
+
+const ZCARD_BY_ID: ReadonlyMap<string, VrZCardDef> = new Map(
+  VR_ZCARD_CATALOG.map((card) => [card.id, card]),
+);
+
+const MAX_SAVE_ZC = 9_999_999;
+const MAX_CARD_STACK = 999;
+
+function sanitizeDiverRankValue(raw: unknown): VrDiverRank {
+  if (typeof raw === 'string' && VALID_DIVER_RANKS.has(raw)) {
+    return raw as VrDiverRank;
+  }
+  return 'UNRANKED';
+}
+
+function getEquipSlotLimitForRank(rank: VrDiverRank): number {
+  switch (rank) {
+    case 'UNRANKED':
+      return 1;
+    case 'RANK_E':
+    case 'RANK_D':
+      return 2;
+    case 'RANK_C':
+    case 'RANK_B':
+    case 'RANK_A':
+      return 3;
+    case 'RANK_S':
+      return 4;
+  }
+}
+
+function sanitizeOwnedCardsRecord(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return out;
+  }
+  const entries = Object.entries(raw as Record<string, unknown>);
+  for (let i = 0; i < entries.length; i += 1) {
+    const [cardId, countRaw] = entries[i];
+    if (!ZCARD_BY_ID.has(cardId)) continue;
+    const count = sanitizeNonNegativeInt(countRaw, MAX_CARD_STACK);
+    if (count > 0) {
+      out[cardId] = count;
+    }
+  }
+  return out;
+}
+
+function sanitizePendingDropsList(raw: unknown): VrPendingCardDrop[] {
+  if (!Array.isArray(raw)) return [];
+  const out: VrPendingCardDrop[] = [];
+  const seenIds = new Set<string>();
+  for (let i = 0; i < raw.length && out.length < VR_ZCARD_MAX_PENDING_DROPS; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const cardId = typeof obj.cardId === 'string' ? obj.cardId : '';
+    const cardDef = ZCARD_BY_ID.get(cardId);
+    if (!cardDef) continue;
+    const rawDropId =
+      typeof obj.dropId === 'string' && obj.dropId.trim().length > 0
+        ? obj.dropId.trim().slice(0, 64)
+        : `drop_sanitized_${i}_${cardDef.id}`;
+    if (seenIds.has(rawDropId)) continue;
+    seenIds.add(rawDropId);
+    out.push({
+      dropId: rawDropId,
+      cardId: cardDef.id,
+      rarity: cardDef.rarity,
+    });
+  }
+  return out;
+}
+
+function sanitizeEquippedCardIdsList(
+  raw: unknown,
+  ownedCards: Readonly<Record<string, number>>,
+  diverRank: VrDiverRank,
+): VrZCardId[] {
+  if (!Array.isArray(raw)) return [];
+  const maxSlots = getEquipSlotLimitForRank(diverRank);
+  const out: VrZCardId[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < raw.length && out.length < maxSlots; i += 1) {
+    const item = raw[i];
+    if (typeof item !== 'string') continue;
+    if (!ZCARD_BY_ID.has(item) || seen.has(item)) continue;
+    if ((ownedCards[item] ?? 0) <= 0) continue;
+    seen.add(item);
+    out.push(item as VrZCardId);
+  }
+  return out;
+}
+
 /**
  * 旧セーブデータ（undefined / null / 破損オブジェクト）から後方互換で安全な
  * ZeroFrontierSaveRecord を復元する。
@@ -277,8 +386,9 @@ export function sanitizeZeroFrontierSave(raw: unknown): ZeroFrontierSaveRecord {
     chapter1Cleared,
   };
 
+  const resolvedRank = sanitizeDiverRankValue(obj.diverRank);
   if (obj.diverRank !== undefined) {
-    record.diverRank = obj.diverRank === 'RANK_E' ? 'RANK_E' : 'UNRANKED';
+    record.diverRank = resolvedRank;
   }
   if (obj.bestScore !== undefined) {
     record.bestScore = sanitizeNonNegativeInt(obj.bestScore);
@@ -291,6 +401,25 @@ export function sanitizeZeroFrontierSave(raw: unknown): ZeroFrontierSaveRecord {
   }
   if (obj.hasSeenSector01Intro !== undefined) {
     record.hasSeenSector01Intro = obj.hasSeenSector01Intro === true;
+  }
+
+  if (obj.zc !== undefined) {
+    record.zc = sanitizeNonNegativeInt(obj.zc, MAX_SAVE_ZC);
+  }
+  const sanitizedOwned =
+    obj.ownedCards !== undefined ? sanitizeOwnedCardsRecord(obj.ownedCards) : undefined;
+  if (sanitizedOwned !== undefined) {
+    record.ownedCards = sanitizedOwned;
+  }
+  if (obj.pendingDrops !== undefined) {
+    record.pendingDrops = sanitizePendingDropsList(obj.pendingDrops);
+  }
+  if (obj.equippedCardIds !== undefined) {
+    record.equippedCardIds = sanitizeEquippedCardIdsList(
+      obj.equippedCardIds,
+      sanitizedOwned ?? {},
+      resolvedRank,
+    );
   }
 
   return record;
@@ -691,6 +820,18 @@ export class VrSafetyStateMachine {
     }
     if (this.save.hasSeenSector01Intro !== undefined) {
       out.hasSeenSector01Intro = this.save.hasSeenSector01Intro;
+    }
+    if (this.save.zc !== undefined) {
+      out.zc = this.save.zc;
+    }
+    if (this.save.ownedCards !== undefined) {
+      out.ownedCards = { ...this.save.ownedCards };
+    }
+    if (this.save.pendingDrops !== undefined) {
+      out.pendingDrops = this.save.pendingDrops.map((d) => ({ ...d }));
+    }
+    if (this.save.equippedCardIds !== undefined) {
+      out.equippedCardIds = [...this.save.equippedCardIds];
     }
     return out;
   }
