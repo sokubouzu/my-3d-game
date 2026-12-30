@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import {
+  SECTOR02_BLAZE_INTERRUPT_LINES,
   SECTOR02_BOOST_PADS,
   SECTOR02_COVER_MONOLITHS,
+  SECTOR02_DATA_RELAYS,
   VR_BOSS_ATLAS_ONDEMAND_SFX_KEYS,
+  VR_BOSS_PROFILES,
   VR_LOBBY_ONDEMAND_SFX_KEYS,
   VR_PRELOAD_SFX_KEYS,
   VR_REAL_SFX_CATALOG,
+  VR_SECTOR02_ONDEMAND_SFX_KEYS,
   VR_STAGE_ARENA_DEFINITIONS,
   VrChapter1TutorialStateMachine,
   VrCombatLogicEngine,
@@ -13,13 +17,16 @@ import {
   VrKacchoCombarQueue,
   applyBossAtlasDamage,
   applyCombatRewardsToEconomy,
+  applyDamageToDataRelay,
   buildAriaReceptionDialogue,
+  buildDataRelayHudSnapshot,
   buildKacchoCombarEntry,
   buildOfficialRankingBoard,
   buildVrDefeatHint,
   buildVrSfxUrl,
   buyZCardWithYen,
   canExecuteVrCombatAction,
+  canTriggerAudienceCheer,
   clampPositionToStageArena,
   combineVrCombatFovOffsetDeg,
   computeBoostPadFovOffsetDeg,
@@ -38,10 +45,15 @@ import {
   createInitialBoostBuffState,
   createInitialBoostPadRuntimeStates,
   createInitialBossAtlasState,
+  createInitialDataRelayStates,
+  didBeatBlazeRecord,
   drawEvolutionChoices,
+  evaluateBlazePace,
   evaluateDiverRankProgression,
   evaluateRealSfxPlaybackPlan,
   evaluateReversalTiming,
+  evaluateSniperLaserLine,
+  getDataRelayBarrierDamageMult,
   getRequiredSfxKeysForEquippedCards,
   getShopCardAvailability,
   getStageArenaDefinition,
@@ -59,6 +71,7 @@ import {
   selectBossAtlasDiveCommsScript,
   selectNextBossAtlasAttack,
   selectSector01DiveCommsScript,
+  selectSector02DiveCommsScript,
   sellZCardForYen,
   shouldRunChapter1Tutorial,
   simulateTimedCombatSequence,
@@ -71,7 +84,9 @@ import {
   VR_BOOST_PAD_CONSTANTS,
   VR_BOSS_ATLAS_CONSTANTS,
   VR_COMBAT_CONSTANTS,
+  VR_DATA_RELAY_CONSTANTS,
   VR_EVOLUTION_CATALOG,
+  VR_SECTOR02_BLAZE_CONSTANTS,
   VR_TUTORIAL_CONSTANTS,
   type VrCombatActionKind,
   type VrCombatResultSummary,
@@ -2522,7 +2537,7 @@ test('PR2.5-1. Real SFX catalog uses strict ASCII filenames, BASE_URL builder, b
   const allKeys = Object.keys(VR_REAL_SFX_CATALOG) as Array<
     keyof typeof VR_REAL_SFX_CATALOG
   >;
-  assert.equal(allKeys.length, 45);
+  assert.equal(allKeys.length, 48);
 
   for (const key of allKeys) {
     const spec = VR_REAL_SFX_CATALOG[key];
@@ -2537,10 +2552,13 @@ test('PR2.5-1. Real SFX catalog uses strict ASCII filenames, BASE_URL builder, b
     assert.ok(spec.maxConcurrent >= 1 && spec.maxConcurrent <= 6);
   }
 
-  // プリロード厳選リスト（23件：合計約1.40MB <= 1.8MB 目安・ロビー/カード音はオンデマンド専用）
+  // プリロード厳選リスト（23件：合計約1.40MB <= 1.8MB 目安・ロビー/カード/第2章音はオンデマンド専用）
   assert.equal(VR_PRELOAD_SFX_KEYS.length, 23);
   for (const lobbyKey of VR_LOBBY_ONDEMAND_SFX_KEYS) {
     assert.equal(VR_PRELOAD_SFX_KEYS.includes(lobbyKey), false);
+  }
+  for (const s02Key of VR_SECTOR02_ONDEMAND_SFX_KEYS) {
+    assert.equal(VR_REAL_SFX_CATALOG[s02Key].preload, false);
   }
   assert.ok(VR_PRELOAD_SFX_KEYS.includes('vr_pulse_shot'));
   assert.ok(VR_PRELOAD_SFX_KEYS.includes('vr_reversal_slash'));
@@ -3821,7 +3839,7 @@ test('PR5-3. Tactical boost pad activation (1.55x speed, +20 EN, 0.65x dodge CD,
   assert.equal(reTrig.energyGained, 20);
 });
 
-test('PR5-4. Sector-02 RANK D unlock gate, trial clear rewards without RANK C promotion, and safety/audio invariants', () => {
+test('PR5-4. Sector-02 RANK D unlock gate, official clear progression to RANK C, and safety/audio invariants', () => {
   const baseProfile = createDefaultZeroFrontierDiverProfile();
   assert.equal(isSector02CyberTakeshibaUnlocked(baseProfile), false);
   assert.equal(
@@ -3841,7 +3859,7 @@ test('PR5-4. Sector-02 RANK D unlock gate, trial clear rewards without RANK C pr
     true,
   );
 
-  // 試走クリア時は RANK D 維持（RANK C 昇格は PR #6）＆スコア/クリア回数更新＆ZC＋ドロップ獲得
+  // PR #6: 本戦初回クリアで RANK D → RANK C 昇格＆装備枠 3 枠解放＆スコア/クリア回数更新
   const rankDProfile = {
     ...baseProfile,
     diverRank: 'RANK_D' as VrDiverRank,
@@ -3857,21 +3875,26 @@ test('PR5-4. Sector-02 RANK D unlock gate, trial clear rewards without RANK C pr
     reversalCount: 5,
     missionTimeMs: 112_000,
   });
-  assert.equal(prog.nextProfile.diverRank, 'RANK_D');
+  assert.equal(prog.nextProfile.diverRank, 'RANK_C');
+  assert.equal(prog.progression.promotedToRankC, true);
+  assert.equal(prog.progression.unlockedEquipSlotCount, 3);
   assert.equal(prog.nextProfile.bestScore, 5800);
   assert.equal(prog.nextProfile.clearCount, 4);
   assert.equal(prog.progression.isNewBestScore, true);
+  assert.equal(prog.progression.beatBlazeRecordThisRun, true);
 
   const rewardS = computeVrCombatClearRewards({
     stageId: 'sector02_cyber_takeshiba',
     outcome: 'victory',
     rank: 'S',
     isFirstChapter1Clear: false,
+    isFirstSector02Clear: false,
+    beatBlazeRecord: false,
     seed: 20260505,
     runId: 12,
   });
-  assert.equal(rewardS.totalZcEarned, 520);
-  assert.equal(rewardS.droppedCards.length, 2);
+  assert.equal(rewardS.totalZcEarned, 1200);
+  assert.ok(rewardS.droppedCards.length >= 2 && rewardS.droppedCards.length <= 3);
 
   // family モードでは sector02_cyber_takeshiba でのアクションを 100% 拒否
   const familyS02Check = canExecuteVrCombatAction({
@@ -3885,10 +3908,261 @@ test('PR5-4. Sector-02 RANK D unlock gate, trial clear rewards without RANK C pr
   });
   assert.equal(familyS02Check.allowed, false);
 
-  // vr_warp.mp3 はオンデマンドのまま、通常プリロード 23 件を維持
+  // vr_warp.mp3 および第2章追加音はオンデマンドのまま、通常プリロード 23 件を維持
   assert.equal(VR_PRELOAD_SFX_KEYS.length, 23);
   assert.equal(VR_REAL_SFX_CATALOG.vr_warp.filename, 'vr_warp.mp3');
   assert.equal(VR_REAL_SFX_CATALOG.vr_warp.preload, false);
+});
+
+// =============================================================================
+// PR #6 (PHASE-8-ZF4B-SECTOR02-BATTLE-AND-RANKC):
+// 狙撃レーザー遮蔽・データリレー2基・BLAZE比較・観客歓声CD・RANK C昇格・高報酬・通信＆OVERCLOCK
+// =============================================================================
+
+test('PR6-1. Sniper laser line occlusion by monoliths stops at surface intersection and blocks hit', () => {
+  const mono = SECTOR02_COVER_MONOLITHS[0];
+  // モノリスの手前から奥を貫く狙撃レーザー → 遮蔽成功
+  const blocked = evaluateSniperLaserLine({
+    originX: mono.x,
+    originY: 3.15,
+    originZ: mono.z - 10,
+    targetX: mono.x,
+    targetY: 1.05,
+    targetZ: mono.z + 10,
+    monoliths: SECTOR02_COVER_MONOLITHS,
+    paddingM: 0.08,
+  });
+  assert.equal(blocked.blockedByMonolith, true);
+  assert.equal(blocked.monolithId, mono.id);
+  assert.equal(blocked.canHitPlayer, false);
+  assert.ok(blocked.endZ < mono.z, 'laser must stop before monolith center');
+  assert.ok(blocked.distanceM > 0 && blocked.distanceM < 10);
+  assert.ok(Math.abs(blocked.normalZ) > 0.5 || Math.abs(blocked.normalX) > 0.5);
+
+  // 遮蔽物のないオープンレーン → プレイヤーまで到達
+  const clear = evaluateSniperLaserLine({
+    originX: 0,
+    originY: 3.15,
+    originZ: -20,
+    targetX: 0,
+    targetY: 1.05,
+    targetZ: 10,
+    monoliths: SECTOR02_COVER_MONOLITHS,
+    paddingM: 0.08,
+  });
+  assert.equal(clear.blockedByMonolith, false);
+  assert.equal(clear.monolithId, null);
+  assert.equal(clear.canHitPlayer, true);
+  assert.equal(clear.endX, 0);
+  assert.equal(clear.endZ, 10);
+});
+
+test('PR6-2. Phase 2 data relays enforce 0.55x -> 1.0x barrier, +25 EN per destroy, and 3.0s global flinch on all clear', () => {
+  assert.equal(SECTOR02_DATA_RELAYS.length, 2);
+  let relays = createInitialDataRelayStates();
+  assert.equal(relays.length, 2);
+  assert.equal(getDataRelayBarrierDamageMult(relays), VR_DATA_RELAY_CONSTANTS.BARRIER_DAMAGE_MULT);
+
+  const hud2 = buildDataRelayHudSnapshot(relays, true);
+  assert.equal(hud2.active, true);
+  assert.equal(hud2.aliveCount, 2);
+  assert.equal(hud2.totalCount, 2);
+  assert.equal(hud2.barrierActive, true);
+  assert.equal(hud2.barrierDamageMult, 0.55);
+
+  // 1基目を破壊 → 残り1基のためバリア継続・EN+25
+  const hit1 = applyDamageToDataRelay(relays, SECTOR02_DATA_RELAYS[0].id, 999);
+  assert.equal(hit1.hit, true);
+  assert.equal(hit1.destroyedNow, true);
+  assert.equal(hit1.allDestroyedNow, false);
+  assert.equal(hit1.aliveCount, 1);
+  assert.equal(hit1.barrierDamageMult, 0.55);
+  assert.equal(hit1.energyReward, 25);
+  assert.equal(hit1.flinchAllEnemiesSec, 0);
+  relays = hit1.nextRelays;
+
+  // 既に破壊済みの1基目への追撃は無効
+  const hitDead = applyDamageToDataRelay(relays, SECTOR02_DATA_RELAYS[0].id, 50);
+  assert.equal(hitDead.hit, false);
+  assert.equal(hitDead.destroyedNow, false);
+
+  // 2基目を破壊 → バリア完全解除 (1.0x)・EN+25・全敵3.0秒ひるみ
+  const hit2 = applyDamageToDataRelay(relays, SECTOR02_DATA_RELAYS[1].id, 999);
+  assert.equal(hit2.hit, true);
+  assert.equal(hit2.destroyedNow, true);
+  assert.equal(hit2.allDestroyedNow, true);
+  assert.equal(hit2.aliveCount, 0);
+  assert.equal(hit2.barrierDamageMult, 1.0);
+  assert.equal(hit2.energyReward, 25);
+  assert.equal(hit2.flinchAllEnemiesSec, 3.0);
+
+  const hud0 = buildDataRelayHudSnapshot(hit2.nextRelays, true);
+  assert.equal(hud0.aliveCount, 0);
+  assert.equal(hud0.barrierActive, false);
+  assert.equal(hud0.barrierDamageMult, 1.0);
+});
+
+test('PR6-3. #2 BLAZE live pace thresholds, record beat check, and 6.0s audience cheer cooldown', () => {
+  const paceOk = evaluateBlazePace(100);
+  assert.equal(paceOk.status, 'pace_ok');
+  assert.equal(paceOk.targetSec, VR_SECTOR02_BLAZE_CONSTANTS.TARGET_TIME_SEC);
+  assert.equal(paceOk.remainingSec, 80);
+
+  const paceWarn = evaluateBlazePace(155);
+  assert.equal(paceWarn.status, 'warning');
+  assert.equal(paceWarn.remainingSec, 25);
+
+  const paceOver = evaluateBlazePace(195);
+  assert.equal(paceOver.status, 'target_over');
+  assert.equal(paceOver.remainingSec, -15);
+
+  assert.equal(didBeatBlazeRecord(179_900, 'victory'), true);
+  assert.equal(didBeatBlazeRecord(180_000, 'victory'), true);
+  assert.equal(didBeatBlazeRecord(180_100, 'victory'), false);
+  assert.equal(didBeatBlazeRecord(120_000, 'defeat'), false);
+
+  assert.equal(canTriggerAudienceCheer(10.0, -999), true);
+  assert.equal(canTriggerAudienceCheer(10.0, 4.1), false);
+  assert.equal(canTriggerAudienceCheer(10.0, 4.0), true);
+  assert.equal(canTriggerAudienceCheer(15.0, 8.0, 6.0), true);
+});
+
+test('PR6-4. RANK D -> RANK C promotion unlocks Z-card slot 3, boosts official rank, updates Aria, and keeps legacy save compat', () => {
+  const legacySave = sanitizeZeroFrontierSave({
+    diverRank: 'RANK_D',
+    bestScore: 4200,
+    clearCount: 2,
+    atlasClearCount: 1,
+    fastestAtlasSec: 88.5,
+  });
+  assert.equal(legacySave.fastestSector02Sec, undefined);
+  assert.equal(legacySave.hasSeenSector02Intro, undefined);
+  assert.equal(legacySave.beatBlazeRecord, undefined);
+
+  const legacyProfile = sanitizeZeroFrontierDiverProfile({
+    diverRank: 'RANK_D',
+    bestScore: 4200,
+    clearCount: 2,
+    atlasClearCount: 1,
+    fastestAtlasSec: 88.5,
+  });
+  assert.equal(legacyProfile.fastestSector02Sec, null);
+  assert.equal(legacyProfile.sector02ClearCount, 0);
+  assert.equal(legacyProfile.hasSeenSector02Intro, false);
+  assert.equal(legacyProfile.beatBlazeRecord, false);
+
+  const rankD = computeProvisionalOfficialRank('RANK_D', 5000, 3);
+  const rankC = computeProvisionalOfficialRank('RANK_C', 6000, 4);
+  assert.ok(rankD !== null && rankC !== null && rankC <= rankD);
+  assert.equal(getZCardEquipSlotLimit('RANK_D'), 2);
+  assert.equal(getZCardEquipSlotLimit('RANK_C'), 3);
+
+  const prog = evaluateDiverRankProgression(legacyProfile, {
+    stageId: 'sector02_cyber_takeshiba',
+    outcome: 'victory',
+    totalScore: 6000,
+    reversalCount: 6,
+    missionTimeMs: 145_000,
+  });
+  assert.equal(prog.nextProfile.diverRank, 'RANK_C');
+  assert.equal(prog.nextProfile.sector02ClearCount, 1);
+  assert.equal(prog.nextProfile.fastestSector02Sec, 145);
+  assert.equal(prog.nextProfile.beatBlazeRecord, true);
+  assert.equal(prog.progression.promotedToRankC, true);
+  assert.equal(prog.progression.unlockedEquipSlotCount, 3);
+
+  const ariaC = buildAriaReceptionDialogue('RANK_C');
+  assert.match(ariaC.rankBadgeJa, /RANK C/);
+  const board = buildOfficialRankingBoard(prog.nextProfile);
+  assert.ok(board.some((row) => row.isPlayer && row.callsign.includes('VETERAN')));
+});
+
+test('PR6-5. Chapter 2 rewards grant 700-1200 ZC, +350 first clear, +250 BLAZE bonus, 2-3 drops with slot 0 SR+', () => {
+  const rankRanges: Array<[ 'S' | 'A' | 'B' | 'C', number ]> = [
+    ['C', 700],
+    ['B', 860],
+    ['A', 1020],
+    ['S', 1200],
+  ];
+  for (const [rank, expectedBase] of rankRanges) {
+    const r = computeVrCombatClearRewards({
+      stageId: 'sector02_cyber_takeshiba',
+      outcome: 'victory',
+      rank,
+      isFirstChapter1Clear: false,
+      isFirstSector02Clear: false,
+      beatBlazeRecord: false,
+      seed: 1000 + expectedBase,
+      runId: 31,
+    });
+    assert.equal(r.zcEarned, expectedBase);
+    assert.equal(r.totalZcEarned, expectedBase);
+    assert.ok(r.droppedCards.length >= 2 && r.droppedCards.length <= 3);
+    assert.ok(
+      r.droppedCards[0].rarity === 'SR' ||
+        r.droppedCards[0].rarity === 'SSR' ||
+        r.droppedCards[0].rarity === 'LEGEND',
+      `slot 0 must be SR+ for rank ${rank}, got ${r.droppedCards[0].rarity}`,
+    );
+  }
+
+  const firstAndBlaze = computeVrCombatClearRewards({
+    stageId: 'sector02_cyber_takeshiba',
+    outcome: 'victory',
+    rank: 'S',
+    isFirstChapter1Clear: false,
+    isFirstSector02Clear: true,
+    beatBlazeRecord: true,
+    seed: 99991,
+    runId: 44,
+  });
+  assert.equal(firstAndBlaze.firstClearBonusZc, 350);
+  assert.equal(firstAndBlaze.blazeBonusZc, 250);
+  assert.equal(firstAndBlaze.totalZcEarned, 1800);
+});
+
+test('PR6-6. Sector-02 comms first vs repeat + interrupts and OVERCLOCK boss profile tempoScale', () => {
+  const firstScript = selectSector02DiveCommsScript(false);
+  const repeatScript = selectSector02DiveCommsScript(true);
+  assert.ok(firstScript.totalDurationSec >= 5.5 && firstScript.totalDurationSec <= 7.5);
+  assert.ok(repeatScript.totalDurationSec >= 2.0 && repeatScript.totalDurationSec <= 3.2);
+  assert.ok(firstScript.lines.some((l) => l.speaker === 'blaze'));
+  assert.ok(repeatScript.lines.some((l) => l.speaker === 'blaze'));
+
+  const comms = new VrDiveCommsController();
+  const snapStart = comms.startSector02(false);
+  assert.ok(snapStart !== null);
+  comms.skip();
+  const snapInt = comms.triggerInterruptLine(
+    SECTOR02_BLAZE_INTERRUPT_LINES.relayAllDestroyed,
+  );
+  assert.ok(snapInt !== null && snapInt.speaker === 'blaze');
+  const snapP3 = comms.triggerInterruptLine(
+    SECTOR02_BLAZE_INTERRUPT_LINES.phase3Overclock,
+  );
+  assert.ok(snapP3 !== null && snapP3.speaker === 'blaze');
+
+  assert.equal(VR_BOSS_PROFILES.atlas_01_standard.tempoScale, 1.0);
+  assert.equal(VR_BOSS_PROFILES.atlas_01_standard.hasOverclockRing, false);
+  assert.equal(VR_BOSS_PROFILES.atlas_01_overclock.tempoScale, 1.15);
+  assert.equal(VR_BOSS_PROFILES.atlas_01_overclock.hasOverclockRing, true);
+
+  const stdSel = selectNextBossAtlasAttack({
+    phase: 1,
+    distanceToPlayerM: 10,
+    lastAttack: null,
+    attackIndex: 0,
+    tempoScale: 1.0,
+  });
+  const ocSel = selectNextBossAtlasAttack({
+    phase: 1,
+    distanceToPlayerM: 10,
+    lastAttack: null,
+    attackIndex: 0,
+    tempoScale: 1.15,
+  });
+  assert.ok(ocSel.telegraphChargeSec < stdSel.telegraphChargeSec);
+  assert.ok(ocSel.cooldownAfterSec < stdSel.cooldownAfterSec);
 });
 
 console.log(`\nALL ${passed} VR COMBAT LOGIC TESTS PASSED`);

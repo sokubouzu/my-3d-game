@@ -268,6 +268,7 @@ export interface ZeroFrontierEconomyState {
 export interface VrCombatRewardGrant {
   readonly zcEarned: number;
   readonly firstClearBonusZc: number;
+  readonly blazeBonusZc?: number;
   readonly totalZcEarned: number;
   readonly droppedCards: readonly VrPendingCardDrop[];
 }
@@ -282,6 +283,11 @@ export interface ZeroFrontierDiverProfile {
   fastestAtlasSec: number | null;
   atlasClearCount: number;
   hasSeenBossAtlasIntro: boolean;
+  /** PR #6: SECTOR-02 本戦最速撃破タイム（秒・未クリア時 null）＆クリア回数・初回通信済み・BLAZE記録撃破フラグ */
+  fastestSector02Sec: number | null;
+  sector02ClearCount: number;
+  hasSeenSector02Intro: boolean;
+  beatBlazeRecord: boolean;
 }
 
 export interface VrOfficialRankingNpcEntry {
@@ -311,12 +317,18 @@ export interface VrDiverProgressionSummary {
   readonly newRank: VrDiverRank;
   readonly promotedToRankE: boolean;
   readonly promotedToRankD?: boolean;
+  readonly promotedToRankC?: boolean;
+  readonly unlockedEquipSlotCount?: number;
   readonly previousProvisionalRank: number | null;
   readonly newProvisionalRank: number | null;
   readonly rankImprovedBy: number;
   readonly isNewBestScore: boolean;
   readonly isNewFastestAtlas?: boolean;
   readonly fastestAtlasSec?: number | null;
+  readonly isNewFastestSector02?: boolean;
+  readonly fastestSector02Sec?: number | null;
+  readonly beatBlazeRecordThisRun?: boolean;
+  readonly blazeTargetSec?: number;
 }
 
 export const VR_OFFICIAL_TOP_RANKERS: readonly VrOfficialRankingNpcEntry[] = [
@@ -372,6 +384,11 @@ export interface ZeroFrontierSaveRecord {
   fastestAtlasSec?: number | null;
   atlasClearCount?: number;
   hasSeenBossAtlasIntro?: boolean;
+  /** PHASE-8-ZF4B-SECTOR02-BATTLE-AND-RANKC: 第2章本戦最速記録・クリア回数・初回通信・BLAZE記録撃破後方互換オプショナルフィールド */
+  fastestSector02Sec?: number | null;
+  sector02ClearCount?: number;
+  hasSeenSector02Intro?: boolean;
+  beatBlazeRecord?: boolean;
 }
 
 export interface VrCityReturnSnapshot {
@@ -478,11 +495,11 @@ export const VR_STAGE_CATALOG: readonly VrStageCatalogEntry[] = [
   },
   {
     id: 'sector02_cyber_takeshiba',
-    titleJa: 'SECTOR-02：電脳竹芝ベイサイド（公開リーグ戦・試走解放）',
+    titleJa: 'SECTOR-02：電脳竹芝ベイサイド（公開リーグ本戦）',
     subtitleJa: 'CHAPTER 2 // PUBLIC LEAGUE : CYBER TAKESHIBA',
-    badgeJa: 'RANK D 解放・76m×56m 公開電脳戦場（試走）',
+    badgeJa: '推奨：RANK D〜 ／ クリア報酬：RANK C昇格＆カード枠3解放',
     descriptionJa:
-      '暴走 AI『フロンティア』の侵食コードが竹芝都市ネットワークへ拡散。満員の観客が見守る公開電脳戦場で、ブーストパッドと遮蔽モノリスを駆使してセクターを制圧せよ！（目標タイム：#2 BLAZE 03:00）',
+      '暴走 AI『フロンティア』の侵食コードが竹芝都市ネットワークへ拡散。狙撃ドローン・暴走データリレー2基・過電流ボス『ATLAS-01 OVERCLOCK』を突破し、#2 BLAZE の記録 03:00 に挑め！',
     requiredMode: 'action',
     entryFeeYen: 0,
     isPreviewBuild: false,
@@ -763,6 +780,10 @@ export function createDefaultZeroFrontierDiverProfile(): ZeroFrontierDiverProfil
     fastestAtlasSec: null,
     atlasClearCount: 0,
     hasSeenBossAtlasIntro: false,
+    fastestSector02Sec: null,
+    sector02ClearCount: 0,
+    hasSeenSector02Intro: false,
+    beatBlazeRecord: false,
   };
 }
 

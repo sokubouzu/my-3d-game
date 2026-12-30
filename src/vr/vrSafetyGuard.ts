@@ -437,6 +437,23 @@ export function sanitizeZeroFrontierSave(raw: unknown): ZeroFrontierSaveRecord {
   if (obj.hasSeenBossAtlasIntro !== undefined) {
     record.hasSeenBossAtlasIntro = obj.hasSeenBossAtlasIntro === true;
   }
+  if (obj.fastestSector02Sec !== undefined) {
+    record.fastestSector02Sec =
+      typeof obj.fastestSector02Sec === 'number' &&
+      Number.isFinite(obj.fastestSector02Sec) &&
+      obj.fastestSector02Sec > 0
+        ? Math.min(86_400, Math.round(obj.fastestSector02Sec * 100) / 100)
+        : null;
+  }
+  if (obj.sector02ClearCount !== undefined) {
+    record.sector02ClearCount = sanitizeNonNegativeInt(obj.sector02ClearCount);
+  }
+  if (obj.hasSeenSector02Intro !== undefined) {
+    record.hasSeenSector02Intro = obj.hasSeenSector02Intro === true;
+  }
+  if (obj.beatBlazeRecord !== undefined) {
+    record.beatBlazeRecord = obj.beatBlazeRecord === true;
+  }
 
   return record;
 }

@@ -220,6 +220,123 @@ export type VrBossAttackKind = 'laser_sweep' | 'quad_slam' | 'missile_barrage';
 
 export type VrBossPhase = 1 | 2;
 
+export type VrBossVariantId = 'atlas_01_standard' | 'atlas_01_overclock';
+
+export interface VrBossProfileConfig {
+  readonly variantId: VrBossVariantId;
+  readonly nameJa: string;
+  readonly codeName: string;
+  readonly warningBannerTitle: string;
+  readonly warningBannerSubtitle: string;
+  readonly maxHp: number;
+  readonly maxArmor: number;
+  readonly tempoScale: number;
+  readonly damageScale: number;
+  readonly hasOverclockRing: boolean;
+  readonly modelKey: 'boss_atlas_01';
+}
+
+export const VR_SNIPER_DRONE_CONSTANTS = {
+  HP: 95,
+  HOVER_Y: 3.15,
+  TELEGRAPH_CHARGE_SEC: 1.1,
+  TRACK_CUTOFF_REMAINING_SEC: 0.36,
+  REVERSAL_STUN_SEC: 3.5,
+  REVERSAL_DAMAGE_MULT: 1.5,
+  SHOT_SPEED_MPS: 64.0,
+  SHOT_DAMAGE: 24,
+  MAX_RANGE_M: 46.0,
+  PREFERRED_MIN_DIST_M: 18.0,
+  PREFERRED_MAX_DIST_M: 28.0,
+  LASER_HALF_WIDTH_M: 0.72,
+  RECOVERY_SEC: 0.95,
+  ATTACK_INTERVAL_SEC: 2.35,
+} as const;
+
+export const VR_DATA_RELAY_CONSTANTS = {
+  MAX_HP: 140,
+  HIT_RADIUS_M: 1.35,
+  AIM_HEIGHT_M: 1.65,
+  BARRIER_DAMAGE_MULT: 0.55,
+  DESTROY_ENERGY_GAIN: 25,
+  ALL_DESTROYED_FLINCH_SEC: 3.0,
+} as const;
+
+export const VR_SECTOR02_BLAZE_CONSTANTS = {
+  TARGET_TIME_SEC: 180,
+  WARNING_REMAINING_SEC: 30,
+  BEAT_BLAZE_BONUS_ZC: 250,
+  FIRST_CLEAR_BONUS_ZC: 350,
+  AUDIENCE_CHEER_COOLDOWN_SEC: 6.0,
+} as const;
+
+export interface VrDataRelaySpec {
+  readonly id: string;
+  readonly labelJa: string;
+  readonly x: number;
+  readonly z: number;
+  readonly maxHp: number;
+  readonly hitRadiusM: number;
+  readonly aimHeightM: number;
+}
+
+export interface VrDataRelayState extends VrDataRelaySpec {
+  readonly hp: number;
+  readonly alive: boolean;
+  readonly hitFlashTimerSec: number;
+}
+
+export interface VrDataRelayHudSnapshot {
+  readonly active: boolean;
+  readonly aliveCount: number;
+  readonly totalCount: number;
+  readonly barrierActive: boolean;
+  readonly barrierDamageMult: number;
+}
+
+export type VrBlazePaceStatus = 'pace_ok' | 'warning' | 'target_over';
+
+export interface VrBlazePaceHudSnapshot {
+  readonly elapsedSec: number;
+  readonly targetSec: number;
+  readonly remainingSec: number;
+  readonly status: VrBlazePaceStatus;
+  readonly statusLabelJa: string;
+}
+
+export interface VrSniperLaserRenderItem {
+  readonly startX: number;
+  readonly startY: number;
+  readonly startZ: number;
+  readonly endX: number;
+  readonly endY: number;
+  readonly endZ: number;
+  readonly blockedByMonolith: boolean;
+  readonly normalX: number;
+  readonly normalZ: number;
+  readonly progress01: number;
+  readonly isInReversalWindow: boolean;
+  readonly isInPerfectWindow: boolean;
+}
+
+export interface VrDataRelayRenderItem {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly hp01: number;
+  readonly alive: boolean;
+  readonly hitFlash01: number;
+}
+
+export interface VrRelayLinkRenderItem {
+  readonly startX: number;
+  readonly startY: number;
+  readonly startZ: number;
+  readonly endX: number;
+  readonly endY: number;
+  readonly endZ: number;
+}
+
 export type VrArenaEnvironmentId = 'sector01_lab' | 'sector02_cyber_takeshiba';
 
 export interface VrCoverMonolithSpec {
@@ -318,6 +435,7 @@ export type VrCombatRank = 'S' | 'A' | 'B' | 'C' | 'D';
 export type VrEnemyKind =
   | 'hologram_target'
   | 'sec_drone_01'
+  | 'sniper_drone_02'
   | 'sentinel_02'
   | 'boss_atlas_01';
 
@@ -340,6 +458,7 @@ export type VrReversalGrade = 'perfect' | 'good' | 'miss';
 
 export type VrDefeatReasonKind =
   | 'drone_line_pulse'
+  | 'sniper_drone_shot'
   | 'sentinel_shockwave'
   | 'practice_wave'
   | 'atlas_laser'
@@ -837,7 +956,11 @@ export type VrRealSfxKey =
   | 'vr_mech_boot_2'
   | 'vr_giant_mech_arm_3'
   | 'vr_glass_shatter_1'
-  | 'vr_rock_split';
+  | 'vr_rock_split'
+  // PR #6: 第2章 狙撃ドローン・公開マッチ大歓声（オンデマンド読込）
+  | 'vr_heavy_sniper_fire'
+  | 'vr_radar_detector'
+  | 'vr_big_applause';
 
 export interface VrRealSfxSpec {
   readonly key: VrRealSfxKey;
@@ -893,7 +1016,13 @@ export type VrCombatSeKind =
   | 'boss_armor_break'
   | 'boss_defeat_climax'
   // PR #5: 電脳竹芝 戦術ブーストパッド発動 SE
-  | 'boost_pad_trigger';
+  | 'boost_pad_trigger'
+  // PR #6: 狙撃ドローン・データリレー破壊・公開マッチ大歓声 SE
+  | 'sniper_lock_cue'
+  | 'sniper_fire'
+  | 'relay_destroy'
+  | 'relay_all_break'
+  | 'audience_cheer';
 
 export interface VrCombatSePayload {
   readonly kind: VrCombatSeKind;
@@ -978,7 +1107,7 @@ export interface VrKacchoHudCallout {
   readonly priority?: VrKacchoCombarPriority;
 }
 
-export type VrDiveCommsSpeaker = 'aria' | 'kaccho';
+export type VrDiveCommsSpeaker = 'aria' | 'kaccho' | 'blaze';
 
 export interface VrDiveCommsLine {
   readonly id: string;
@@ -1005,6 +1134,9 @@ export interface VrBossHudSnapshot {
   readonly active: boolean;
   readonly nameJa: string;
   readonly codeName: string;
+  readonly variantId?: VrBossVariantId;
+  readonly warningBannerTitle?: string;
+  readonly warningBannerSubtitle?: string;
   readonly hp: number;
   readonly maxHp: number;
   readonly armor: number;
@@ -1072,6 +1204,8 @@ export interface VrCombatHudSnapshot {
   readonly combatResult: VrCombatResultSummary | null;
   readonly tutorial: VrTutorialHudSnapshot;
   readonly boss: VrBossHudSnapshot | null;
+  readonly dataRelay: VrDataRelayHudSnapshot | null;
+  readonly blazePace: VrBlazePaceHudSnapshot | null;
   readonly boostRemainingSec: number;
   readonly boostEnergyBonus: number;
   readonly boostDodgeCdRemainingSec: number;
@@ -1132,6 +1266,8 @@ export function createInitialVrCombatHudSnapshot(): VrCombatHudSnapshot {
     combatResult: null,
     tutorial: createInitialVrTutorialHudSnapshot(),
     boss: null,
+    dataRelay: null,
+    blazePace: null,
     boostRemainingSec: 0,
     boostEnergyBonus: 0,
     boostDodgeCdRemainingSec: 0,

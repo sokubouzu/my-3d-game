@@ -1,6 +1,6 @@
 /**
  * PHASE 7-ZF2: ZERO FRONTIER 戦闘 VFX ＆ 携行パルスブラスター描画モジュール（Agent B）。
- * - カスタム ShaderMaterial および THREE.Points を一切使用せず、標準 MeshBasicMaterial /
+ * - カスタムシェーダーおよび点群オブジェクトを一切使用せず、標準 MeshBasicMaterial /
  *   MeshStandardMaterial + 固定長 InstancedMesh / 再利用メッシュプールで構成（M1 iPad Air 60FPS 維持）。
  * - 毎フレームの GC アロケーション（new Vector3 / Matrix4 / Quaternion / Color 等）完全ゼロ。
  * - Z ファイティング防止（地面予告波 Y = originY + 0.036〜0.055m 階層分離 + polygonOffset）と
@@ -9,8 +9,11 @@
 
 import * as THREE from 'three';
 import type {
+  VrDataRelayRenderItem,
   VrEnemyKind,
   VrPulseProjectileRenderItem,
+  VrRelayLinkRenderItem,
+  VrSniperLaserRenderItem,
   VrTelegraphRenderItem,
 } from './vrCombatTypes';
 import { getOrCreateVrPbrTextures } from './vrPbrTextures';
@@ -63,6 +66,11 @@ export interface VrCombatVfxHandle {
   syncTelegraphs(items: readonly VrTelegraphRenderItem[]): void;
   syncBossLaserBeam(state: VrBossLaserRenderState | null): void;
   syncBossMissiles(items: readonly VrBossMissileRenderItem[]): void;
+  syncSniperLasers(items: readonly VrSniperLaserRenderItem[]): void;
+  syncDataRelays(
+    relays: readonly VrDataRelayRenderItem[],
+    links: readonly VrRelayLinkRenderItem[],
+  ): void;
   spawnBossArmorBreakEffect(x: number, y: number, z: number): void;
   spawnBossSlamShockwave(x: number, y: number, z: number, radiusM: number): void;
   spawnHitSparks(
@@ -138,6 +146,10 @@ export interface VrCombatVfxHandle {
 // =============================================================================
 // 固定長プール上限・定数
 // =============================================================================
+
+const MAX_SNIPER_LASERS = 4;
+const MAX_DATA_RELAYS = 2;
+const MAX_RELAY_LINKS = 12;
 
 const MAX_RING_TELEGRAPHS = 12;
 const MAX_RING_OUTER_INSTANCES = MAX_RING_TELEGRAPHS * 2; // normal + heavy 外側強化リング
@@ -3107,6 +3119,204 @@ export function createVrCombatVfx(
     });
   }
 
+  // ---------------------------------------------------------------------------
+  // 5) PR #6: 狙撃ドローン長射程赤レーザー照準線＆モノリス着弾スパークプール（NormalBlending）
+  // ---------------------------------------------------------------------------
+  const sniperCoreGeo = regGeo(
+    new THREE.CylinderGeometry(0.022, 0.022, 1.0, 6, 1, true),
+  );
+  sniperCoreGeo.rotateX(Math.PI * 0.5);
+  sniperCoreGeo.translate(0, 0, 0.5);
+  const sniperGlowGeo = regGeo(
+    new THREE.CylinderGeometry(0.068, 0.068, 1.0, 6, 1, true),
+  );
+  sniperGlowGeo.rotateX(Math.PI * 0.5);
+  sniperGlowGeo.translate(0, 0, 0.5);
+  const sniperSparkGeo = regGeo(new THREE.RingGeometry(0.11, 0.34, 16));
+
+  interface SniperLaserSlot {
+    readonly group: THREE.Group;
+    readonly coreMesh: THREE.Mesh;
+    readonly glowMesh: THREE.Mesh;
+    readonly coreMat: THREE.MeshBasicMaterial;
+    readonly glowMat: THREE.MeshBasicMaterial;
+    readonly sparkMesh: THREE.Mesh;
+    readonly sparkMat: THREE.MeshBasicMaterial;
+  }
+  const sniperLaserSlots: SniperLaserSlot[] = [];
+  for (let i = 0; i < MAX_SNIPER_LASERS; i += 1) {
+    const group = new THREE.Group();
+    group.visible = false;
+    const coreMat = regMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xff2a5a,
+        transparent: true,
+        opacity: 0.94,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+      }),
+    );
+    const glowMat = regMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xff1e56,
+        transparent: true,
+        opacity: 0.42,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+      }),
+    );
+    const coreMesh = new THREE.Mesh(sniperCoreGeo, coreMat);
+    coreMesh.castShadow = false;
+    coreMesh.receiveShadow = false;
+    coreMesh.frustumCulled = false;
+    coreMesh.renderOrder = 39;
+    const glowMesh = new THREE.Mesh(sniperGlowGeo, glowMat);
+    glowMesh.castShadow = false;
+    glowMesh.receiveShadow = false;
+    glowMesh.frustumCulled = false;
+    glowMesh.renderOrder = 38;
+    group.add(glowMesh);
+    group.add(coreMesh);
+    root.add(group);
+
+    const sparkMat = regMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xff3b64,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const sparkMesh = new THREE.Mesh(sniperSparkGeo, sparkMat);
+    sparkMesh.visible = false;
+    sparkMesh.castShadow = false;
+    sparkMesh.receiveShadow = false;
+    sparkMesh.frustumCulled = false;
+    sparkMesh.renderOrder = 40;
+    root.add(sparkMesh);
+
+    sniperLaserSlots.push({
+      group,
+      coreMesh,
+      glowMesh,
+      coreMat,
+      glowMat,
+      sparkMesh,
+      sparkMat,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 6) PR #6: Phase 2 暴走データリレー 2 基プール（合計 4 DC / InstancedMesh / NormalBlending）
+  // ---------------------------------------------------------------------------
+  const relayPillarGeo = regGeo(new THREE.CylinderGeometry(0.42, 0.72, 2.2, 8));
+  relayPillarGeo.translate(0, 1.1, 0);
+  const relayPillarMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xd946ef,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.NormalBlending,
+    }),
+  );
+  const relayPillarInst = new THREE.InstancedMesh(
+    relayPillarGeo,
+    relayPillarMat,
+    MAX_DATA_RELAYS,
+  );
+  relayPillarInst.castShadow = false;
+  relayPillarInst.receiveShadow = false;
+  relayPillarInst.frustumCulled = false;
+  relayPillarInst.renderOrder = 26;
+  root.add(relayPillarInst);
+
+  const relayCrystalGeo = regGeo(new THREE.OctahedronGeometry(0.58, 0));
+  const relayCrystalMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xff2a5a,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.NormalBlending,
+    }),
+  );
+  const relayCrystalInst = new THREE.InstancedMesh(
+    relayCrystalGeo,
+    relayCrystalMat,
+    MAX_DATA_RELAYS,
+  );
+  relayCrystalInst.castShadow = false;
+  relayCrystalInst.receiveShadow = false;
+  relayCrystalInst.frustumCulled = false;
+  relayCrystalInst.renderOrder = 27;
+  root.add(relayCrystalInst);
+
+  const relayRingGeo = regGeo(new THREE.RingGeometry(1.15, 1.62, 24));
+  relayRingGeo.rotateX(-Math.PI * 0.5);
+  const relayRingMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xff2a5a,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    }),
+  );
+  const relayRingInst = new THREE.InstancedMesh(
+    relayRingGeo,
+    relayRingMat,
+    MAX_DATA_RELAYS,
+  );
+  relayRingInst.castShadow = false;
+  relayRingInst.receiveShadow = false;
+  relayRingInst.frustumCulled = false;
+  relayRingInst.renderOrder = 25;
+  root.add(relayRingInst);
+
+  const relayLinkGeo = regGeo(
+    new THREE.CylinderGeometry(0.055, 0.055, 1.0, 6, 1, true),
+  );
+  relayLinkGeo.rotateX(Math.PI * 0.5);
+  relayLinkGeo.translate(0, 0, 0.5);
+  const relayLinkMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xff3864,
+      transparent: true,
+      opacity: 0.68,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+    }),
+  );
+  const relayLinkInst = new THREE.InstancedMesh(
+    relayLinkGeo,
+    relayLinkMat,
+    MAX_RELAY_LINKS,
+  );
+  relayLinkInst.castShadow = false;
+  relayLinkInst.receiveShadow = false;
+  relayLinkInst.frustumCulled = false;
+  relayLinkInst.renderOrder = 24;
+  root.add(relayLinkInst);
+
+  let prevRelayCount = 0;
+  let prevRelayLinkCount = 0;
+  let sniperSparkFxTimer = 0;
+  const cachedRelayPos = [
+    { x: 0, y: 0, z: 0, hp01: 1, alive: false, hitFlash01: 0 },
+    { x: 0, y: 0, z: 0, hp01: 1, alive: false, hitFlash01: 0 },
+  ];
+
+  const scratchRelayColor = new THREE.Color();
+  const relayColorBase = new THREE.Color(0x9b1c6d);
+  const relayColorFlash = new THREE.Color(0xffffff);
+  const relayCrystalBase = new THREE.Color(0xff2a5a);
+  const relayCrystalLow = new THREE.Color(0xfbbf24);
+
   const spawnBossWaveRingInternal = (
     x: number,
     y: number,
@@ -3136,6 +3346,28 @@ export function createVrCombatVfx(
   };
 
   const resetAllPools = (): void => {
+    // 0a. PR #6 狙撃レーザー＆暴走データリレープール退避
+    for (let i = 0; i < MAX_SNIPER_LASERS; i += 1) {
+      sniperLaserSlots[i].group.visible = false;
+      sniperLaserSlots[i].sparkMesh.visible = false;
+    }
+    sniperSparkFxTimer = 0;
+    for (let i = 0; i < MAX_DATA_RELAYS; i += 1) {
+      relayPillarInst.setMatrixAt(i, zeroMatrix);
+      relayCrystalInst.setMatrixAt(i, zeroMatrix);
+      relayRingInst.setMatrixAt(i, zeroMatrix);
+      cachedRelayPos[i].alive = false;
+    }
+    relayPillarInst.instanceMatrix.needsUpdate = true;
+    relayCrystalInst.instanceMatrix.needsUpdate = true;
+    relayRingInst.instanceMatrix.needsUpdate = true;
+    for (let i = 0; i < MAX_RELAY_LINKS; i += 1) {
+      relayLinkInst.setMatrixAt(i, zeroMatrix);
+    }
+    relayLinkInst.instanceMatrix.needsUpdate = true;
+    prevRelayCount = 0;
+    prevRelayLinkCount = 0;
+
     // 0. PR #4 ボス専用プール退避
     for (let i = 0; i < MAX_CONE_TELEGRAPHS; i += 1) {
       bossConeSlots[i].group.visible = false;
@@ -3713,6 +3945,213 @@ export function createVrCombatVfx(
         bossMissileFlareInst.instanceMatrix.needsUpdate = true;
       }
       prevBossMissileCount = count;
+    },
+
+    syncSniperLasers(items: readonly VrSniperLaserRenderItem[]): void {
+      if (disposed || !isActive) {
+        for (let i = 0; i < MAX_SNIPER_LASERS; i += 1) {
+          sniperLaserSlots[i].group.visible = false;
+          sniperLaserSlots[i].sparkMesh.visible = false;
+        }
+        return;
+      }
+      const count = Math.min(items.length, MAX_SNIPER_LASERS);
+      for (let i = 0; i < MAX_SNIPER_LASERS; i += 1) {
+        const slot = sniperLaserSlots[i];
+        if (i >= count) {
+          slot.group.visible = false;
+          slot.sparkMesh.visible = false;
+          continue;
+        }
+        const it = items[i];
+        const dx = it.endX - it.startX;
+        const dy = it.endY - it.startY;
+        const dz = it.endZ - it.startZ;
+        const len = Math.hypot(dx, dy, dz);
+        if (!Number.isFinite(len) || len < 0.08) {
+          slot.group.visible = false;
+          slot.sparkMesh.visible = false;
+          continue;
+        }
+        alignQuatToDirZ(dx / len, dy / len, dz / len);
+        slot.group.visible = true;
+        slot.group.position.set(it.startX, it.startY, it.startZ);
+        slot.group.quaternion.copy(scratchQuat);
+
+        const strobe = 0.5 + 0.5 * Math.sin(elapsedTime * 34.0 + i * 1.7);
+        const thickness = it.isInReversalWindow
+          ? 1.55 + strobe * 0.75
+          : 0.92 + it.progress01 * 0.48;
+        slot.group.scale.set(thickness, thickness, len);
+
+        if (it.isInReversalWindow) {
+          const flashHex = it.isInPerfectWindow && strobe > 0.45 ? 0x38f6ff : 0xfde047;
+          slot.coreMat.color.setHex(flashHex);
+          slot.glowMat.color.setHex(0x38f6ff);
+          slot.coreMat.opacity = lowStimulus ? 0.8 : 0.98;
+          slot.glowMat.opacity = lowStimulus ? 0.45 : 0.72;
+        } else {
+          slot.coreMat.color.setHex(0xff2a5a);
+          slot.glowMat.color.setHex(0xc026d3);
+          slot.coreMat.opacity = lowStimulus ? 0.65 : 0.92;
+          slot.glowMat.opacity = lowStimulus ? 0.25 : 0.44;
+        }
+
+        if (it.blockedByMonolith) {
+          const nx = Number.isFinite(it.normalX) ? it.normalX : 0;
+          const nz = Number.isFinite(it.normalZ) ? it.normalZ : 1;
+          const nLen = Math.hypot(nx, nz) || 1;
+          const unx = nx / nLen;
+          const unz = nz / nLen;
+          alignQuatToDirZ(unx, 0, unz);
+          slot.sparkMesh.visible = true;
+          slot.sparkMesh.position.set(
+            it.endX + unx * 0.04,
+            it.endY,
+            it.endZ + unz * 0.04,
+          );
+          slot.sparkMesh.quaternion.copy(scratchQuat);
+          const sScale = 0.85 + 0.4 * strobe;
+          slot.sparkMesh.scale.set(sScale, sScale, 1);
+          slot.sparkMat.color.setHex(it.isInReversalWindow ? 0xfde047 : 0xff2a5a);
+          slot.sparkMat.opacity = lowStimulus ? 0.6 : 0.92;
+          if (sniperSparkFxTimer <= 0) {
+            sniperSparkFxTimer = lowStimulus ? 0.14 : 0.08;
+            handle.spawnHitSparks(
+              it.endX + unx * 0.05,
+              it.endY,
+              it.endZ + unz * 0.05,
+              'orange',
+              lowStimulus ? 2 : 3,
+            );
+          }
+        } else {
+          slot.sparkMesh.visible = false;
+        }
+      }
+    },
+
+    syncDataRelays(
+      relays: readonly VrDataRelayRenderItem[],
+      links: readonly VrRelayLinkRenderItem[],
+    ): void {
+      if (disposed || !isActive) {
+        if (prevRelayCount > 0 || prevRelayLinkCount > 0) {
+          for (let i = 0; i < MAX_DATA_RELAYS; i += 1) {
+            relayPillarInst.setMatrixAt(i, zeroMatrix);
+            relayCrystalInst.setMatrixAt(i, zeroMatrix);
+            relayRingInst.setMatrixAt(i, zeroMatrix);
+            cachedRelayPos[i].alive = false;
+          }
+          relayPillarInst.instanceMatrix.needsUpdate = true;
+          relayCrystalInst.instanceMatrix.needsUpdate = true;
+          relayRingInst.instanceMatrix.needsUpdate = true;
+          for (let i = 0; i < MAX_RELAY_LINKS; i += 1) {
+            relayLinkInst.setMatrixAt(i, zeroMatrix);
+          }
+          relayLinkInst.instanceMatrix.needsUpdate = true;
+          prevRelayCount = 0;
+          prevRelayLinkCount = 0;
+        }
+        return;
+      }
+
+      const rCount = Math.min(relays.length, MAX_DATA_RELAYS);
+      let aliveIdx = 0;
+      for (let i = 0; i < rCount; i += 1) {
+        const r = relays[i];
+        cachedRelayPos[i].x = r.x;
+        cachedRelayPos[i].y = r.y;
+        cachedRelayPos[i].z = r.z;
+        cachedRelayPos[i].hp01 = r.hp01;
+        cachedRelayPos[i].alive = r.alive;
+        cachedRelayPos[i].hitFlash01 = r.hitFlash01;
+
+        if (!r.alive) {
+          relayPillarInst.setMatrixAt(i, zeroMatrix);
+          relayCrystalInst.setMatrixAt(i, zeroMatrix);
+          relayRingInst.setMatrixAt(i, zeroMatrix);
+          continue;
+        }
+
+        scratchQuat.identity();
+        scratchPos.set(r.x, r.y, r.z);
+        const hScale = 0.85 + 0.15 * Math.max(0, Math.min(1, r.hp01));
+        scratchScale.set(1, hScale, 1);
+        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+        relayPillarInst.setMatrixAt(i, scratchMatrix);
+        scratchRelayColor
+          .copy(relayColorBase)
+          .lerp(relayColorFlash, Math.max(0, Math.min(1, r.hitFlash01)));
+        relayPillarInst.setColorAt(i, scratchRelayColor);
+
+        const bobY = r.y + 2.75 + Math.sin(elapsedTime * 3.4 + i * 2.1) * 0.16;
+        scratchPos.set(r.x, bobY, r.z);
+        scratchEuler.set(elapsedTime * 1.1, elapsedTime * 2.2 + i, 0);
+        scratchQuat.setFromEuler(scratchEuler);
+        const cScale = 0.92 + Math.sin(elapsedTime * 6.0 + i) * 0.08 + r.hitFlash01 * 0.25;
+        scratchScale.set(cScale, cScale, cScale);
+        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+        relayCrystalInst.setMatrixAt(i, scratchMatrix);
+        scratchRelayColor
+          .copy(relayCrystalLow)
+          .lerp(relayCrystalBase, Math.max(0, Math.min(1, r.hp01)));
+        scratchRelayColor.lerp(
+          relayColorFlash,
+          Math.max(0, Math.min(1, r.hitFlash01)),
+        );
+        relayCrystalInst.setColorAt(i, scratchRelayColor);
+
+        scratchQuat.identity();
+        scratchPos.set(r.x, r.y + 0.05, r.z);
+        const ringPulse = 0.95 + 0.12 * Math.sin(elapsedTime * 4.5 + i);
+        scratchScale.set(ringPulse, 1, ringPulse);
+        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+        relayRingInst.setMatrixAt(i, scratchMatrix);
+        aliveIdx += 1;
+      }
+      for (let i = rCount; i < MAX_DATA_RELAYS; i += 1) {
+        relayPillarInst.setMatrixAt(i, zeroMatrix);
+        relayCrystalInst.setMatrixAt(i, zeroMatrix);
+        relayRingInst.setMatrixAt(i, zeroMatrix);
+        cachedRelayPos[i].alive = false;
+      }
+      relayPillarInst.instanceMatrix.needsUpdate = true;
+      relayCrystalInst.instanceMatrix.needsUpdate = true;
+      relayRingInst.instanceMatrix.needsUpdate = true;
+      if (relayPillarInst.instanceColor) {
+        relayPillarInst.instanceColor.needsUpdate = true;
+      }
+      if (relayCrystalInst.instanceColor) {
+        relayCrystalInst.instanceColor.needsUpdate = true;
+      }
+      prevRelayCount = aliveIdx;
+
+      const lCount = Math.min(links.length, MAX_RELAY_LINKS);
+      for (let i = 0; i < lCount; i += 1) {
+        const lk = links[i];
+        const dx = lk.endX - lk.startX;
+        const dy = lk.endY - lk.startY;
+        const dz = lk.endZ - lk.startZ;
+        const len = Math.hypot(dx, dy, dz);
+        if (!Number.isFinite(len) || len < 0.1) {
+          relayLinkInst.setMatrixAt(i, zeroMatrix);
+          continue;
+        }
+        alignQuatToDirZ(dx / len, dy / len, dz / len);
+        scratchPos.set(lk.startX, lk.startY, lk.startZ);
+        const beamW = 0.9 + 0.35 * Math.sin(elapsedTime * 16.0 + i * 1.1);
+        scratchScale.set(beamW, beamW, len);
+        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+        relayLinkInst.setMatrixAt(i, scratchMatrix);
+      }
+      for (let i = lCount; i < prevRelayLinkCount; i += 1) {
+        relayLinkInst.setMatrixAt(i, zeroMatrix);
+      }
+      if (lCount > 0 || prevRelayLinkCount > 0) {
+        relayLinkInst.instanceMatrix.needsUpdate = true;
+      }
+      prevRelayLinkCount = lCount;
     },
 
     spawnBossArmorBreakEffect(x: number, y: number, z: number): void {
@@ -5427,6 +5866,29 @@ export function createVrCombatVfx(
       if (bossLaserSparkTimer > 0) {
         bossLaserSparkTimer = Math.max(0, bossLaserSparkTimer - safeDt);
       }
+      // 15. PR #6 狙撃モノリススパークタイマー ＆ 生存中データリレー上空クリスタル回転同期
+      if (sniperSparkFxTimer > 0) {
+        sniperSparkFxTimer = Math.max(0, sniperSparkFxTimer - safeDt);
+      }
+      if (prevRelayCount > 0) {
+        let updatedRelayCrystal = false;
+        for (let i = 0; i < MAX_DATA_RELAYS; i += 1) {
+          const r = cachedRelayPos[i];
+          if (!r.alive) continue;
+          const bobY = r.y + 2.75 + Math.sin(elapsedTime * 3.4 + i * 2.1) * 0.16;
+          scratchPos.set(r.x, bobY, r.z);
+          scratchEuler.set(elapsedTime * 1.1, elapsedTime * 2.2 + i, 0);
+          scratchQuat.setFromEuler(scratchEuler);
+          const cScale = 0.92 + Math.sin(elapsedTime * 6.0 + i) * 0.08 + r.hitFlash01 * 0.25;
+          scratchScale.set(cScale, cScale, cScale);
+          scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+          relayCrystalInst.setMatrixAt(i, scratchMatrix);
+          updatedRelayCrystal = true;
+        }
+        if (updatedRelayCrystal) {
+          relayCrystalInst.instanceMatrix.needsUpdate = true;
+        }
+      }
       if (activeBossWaveRingCount > 0) {
         for (let i = 0; i < MAX_BOSS_WAVE_RINGS; i += 1) {
           const wr = bossWaveRingSlots[i];
@@ -5466,6 +5928,10 @@ export function createVrCombatVfx(
       homingAuraInst.dispose();
       bossMissileBodyInst.dispose();
       bossMissileFlareInst.dispose();
+      relayPillarInst.dispose();
+      relayCrystalInst.dispose();
+      relayRingInst.dispose();
+      relayLinkInst.dispose();
       for (let i = 0; i < localGeometries.length; i += 1) {
         localGeometries[i].dispose();
       }

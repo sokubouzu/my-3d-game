@@ -1399,6 +1399,70 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
         }
         break;
       }
+      // PR #6: 狙撃ドローン・暴走データリレー破壊・公開マッチ大歓声（オンデマンド未ロード時シンセフォールバック）
+      case 'sniper_lock_cue': {
+        const radarRes = this.tryPlayRealSfx(ctx, now, 'vr_radar_detector', {
+          priority: 8,
+          gainScale: 0.9,
+          rateScale: 1.08,
+        });
+        if (radarRes === 'fallback') {
+          this.playSeReversalWindowCue(ctx, now);
+        }
+        break;
+      }
+      case 'sniper_fire': {
+        const sniperRes = this.tryPlayRealSfx(ctx, now, 'vr_heavy_sniper_fire', {
+          priority: 10,
+          gainScale: 1.0,
+          forceWet: true,
+        });
+        if (sniperRes === 'fallback') {
+          this.playSeEnemyPlasmaFire(ctx, now, true);
+        }
+        break;
+      }
+      case 'relay_destroy': {
+        const glassRes = this.tryPlayRealSfx(ctx, now, 'vr_glass_shatter_1', {
+          priority: 11,
+          forceWet: true,
+        });
+        if (glassRes === 'fallback') {
+          this.playSeEnemyProjectileImpact(ctx, now, 6, true);
+        }
+        break;
+      }
+      case 'relay_all_break': {
+        const splitRes = this.tryPlayRealSfx(ctx, now, 'vr_rock_split', {
+          priority: 12,
+          forceWet: true,
+        });
+        this.tryPlayRealSfx(ctx, now, 'vr_glass_shatter_1', {
+          priority: 11,
+          delaySec: 0.08,
+          forceWet: true,
+        });
+        if (splitRes === 'fallback') {
+          this.playSeZeroNovaCast(ctx, now);
+        }
+        break;
+      }
+      case 'audience_cheer': {
+        const key: VrRealSfxKey = event.heavy
+          ? 'vr_stadium_cheer'
+          : event.rank === 'S'
+            ? 'vr_big_applause'
+            : 'vr_cheer_applause';
+        const cheerRes = this.tryPlayRealSfx(ctx, now, key, {
+          priority: 8,
+          gainScale: event.heavy ? 0.95 : 0.78,
+          forceWet: true,
+        });
+        if (cheerRes === 'fallback') {
+          this.playSeNovaReady(ctx, now);
+        }
+        break;
+      }
     }
   }
 
@@ -2017,6 +2081,16 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
         return 0.4;
       case 'boost_pad_trigger':
         return 0.12;
+      case 'sniper_lock_cue':
+        return 0.25;
+      case 'sniper_fire':
+        return 0.15;
+      case 'relay_destroy':
+        return 0.12;
+      case 'relay_all_break':
+        return 0.25;
+      case 'audience_cheer':
+        return 0.5;
     }
   }
 

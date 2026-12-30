@@ -34,15 +34,21 @@ import {
   VR_BOOST_PAD_CONSTANTS,
   VR_BOSS_ATLAS_CONSTANTS,
   VR_COMBAT_CONSTANTS,
+  VR_DATA_RELAY_CONSTANTS,
   VR_EVOLUTION_CATALOG,
+  VR_SECTOR02_BLAZE_CONSTANTS,
   VR_TUTORIAL_CONSTANTS,
   type VrActiveTelegraphState,
   type VrArenaEnvironmentId,
+  type VrBlazePaceHudSnapshot,
+  type VrBlazePaceStatus,
   type VrBoostBuffState,
   type VrBoostPadRuntimeState,
   type VrBoostPadSpec,
   type VrBossAttackKind,
   type VrBossPhase,
+  type VrBossProfileConfig,
+  type VrBossVariantId,
   type VrCombatActionCheckInput,
   type VrCombatActionKind,
   type VrCombatLogicEvent,
@@ -52,6 +58,9 @@ import {
   type VrCombatResultSummary,
   type VrCombatStageRuleConfig,
   type VrCoverMonolithSpec,
+  type VrDataRelayHudSnapshot,
+  type VrDataRelaySpec,
+  type VrDataRelayState,
   type VrDefeatReasonKind,
   type VrDiveCommsHudSnapshot,
   type VrDiveCommsLine,
@@ -210,6 +219,7 @@ function mapEnemyKindToTargetKind(enemyKind: VrEnemyKind): VrTargetKind {
     case 'hologram_target':
       return 'vr_dummy';
     case 'sec_drone_01':
+    case 'sniper_drone_02':
     case 'sentinel_02':
     case 'boss_atlas_01':
       return 'vr_drone';
@@ -220,6 +230,8 @@ function mapWaveToDefeatReason(wave: VrTelegraphWaveSpec): VrDefeatReasonKind {
   switch (wave.sourceKind) {
     case 'sec_drone_01':
       return 'drone_line_pulse';
+    case 'sniper_drone_02':
+      return 'sniper_drone_shot';
     case 'sentinel_02':
       return 'sentinel_shockwave';
     case 'hologram_target':
@@ -532,6 +544,12 @@ export function buildVrDefeatHint(
         titleJa: 'ドローンの ちょくせんパルスに あたった！',
         bodyJa:
           'ドローンの まえに あかいラインが でたら、よこに ステップかいひ しよう！ さいごに ひかる しゅんかんに かいひすると「はんてん」で エネルギーが たまるよ。シールドが へったら ちゅうおうの せいぎょたんまつで かいふくしよう！',
+      };
+    case 'sniper_drone_shot':
+      return {
+        titleJa: '狙撃ドローンの 長射程スナイプ弾に あたった！',
+        bodyJa:
+          '赤い狙撃レーザーが伸びたら、遮蔽モノリス（柱）の裏に隠れると無傷でブロックできるよ！レーザーが金・シアンに光る直前でステップ回避すると『反転』で 3.5秒間ロングスタン＋大チャンスになるよ！',
       };
     case 'sentinel_shockwave':
       return {
@@ -1149,6 +1167,42 @@ export class VrCombatLogicEngine {
     }
   }
 
+  /**
+   * 狙撃ドローンの照準追尾・遮蔽モノリス遮断に連動して、進行中ライン予告波の向き・射程長をインプレース更新する（GC ゼロ）。
+   */
+  updateActiveTelegraphLine(
+    attackId: string,
+    originX: number,
+    originZ: number,
+    dirX: number,
+    dirZ: number,
+    lengthM: number,
+  ): boolean {
+    if (!attackId) return false;
+    const safeOx = Number.isFinite(originX) ? originX : 0;
+    const safeOz = Number.isFinite(originZ) ? originZ : 0;
+    const safeDx = Number.isFinite(dirX) ? dirX : 0;
+    const safeDz = Number.isFinite(dirZ) ? dirZ : 1;
+    const safeLen = Math.max(0, sanitizeNonNegativeNumber(lengthM, 0));
+    let updated = false;
+    for (let i = 0; i < this.waves.length; i += 1) {
+      const wave = this.waves[i];
+      if (wave.attackId !== attackId || wave.resolved || wave.absorbed) {
+        continue;
+      }
+      this.waves[i] = {
+        ...wave,
+        originX: safeOx,
+        originZ: safeOz,
+        dirX: safeDx,
+        dirZ: safeDz,
+        lengthM: safeLen,
+      };
+      updated = true;
+    }
+    return updated;
+  }
+
   tryStartDodge(params: {
     eventRunId: number;
     moveInputX: number;
@@ -1752,9 +1806,11 @@ export class VrCombatLogicEngine {
         ? 'atlas_missile'
         : params.sourceKind === 'sentinel_02'
           ? 'sentinel_shockwave'
-          : params.sourceKind === 'sec_drone_01'
-            ? 'drone_line_pulse'
-            : 'practice_wave';
+          : params.sourceKind === 'sniper_drone_02'
+            ? 'sniper_drone_shot'
+            : params.sourceKind === 'sec_drone_01'
+              ? 'drone_line_pulse'
+              : 'practice_wave';
 
     const defeatedPlayer = this.shield <= 0;
     const lowShieldNow =
@@ -3152,7 +3208,7 @@ export function formatDiverRankBadgeJa(diverRank: VrDiverRank): string {
     case 'RANK_D':
       return 'RANK D（アデプト）';
     case 'RANK_C':
-      return 'RANK C（上級ダイバー）';
+      return 'RANK C（ベテラン）';
     case 'RANK_B':
       return 'RANK B（熟練ダイバー）';
     case 'RANK_A':
@@ -3176,23 +3232,44 @@ const RANK_D_OR_HIGHER: ReadonlySet<VrDiverRank> = new Set<VrDiverRank>([
   'RANK_S',
 ]);
 
+const RANK_C_OR_HIGHER: ReadonlySet<VrDiverRank> = new Set<VrDiverRank>([
+  'RANK_C',
+  'RANK_B',
+  'RANK_A',
+  'RANK_S',
+]);
+
 /**
  * プレイヤーの現在ダイバーランクに応じた受付アンドロイド『アリア』公式導入セリフ＆カッチョのひとことを返す純粋関数。
  */
 export function buildAriaReceptionDialogue(
   diverRank: VrDiverRank,
 ): VrAriaReceptionDialogue {
+  if (RANK_C_OR_HIGHER.has(diverRank)) {
+    return {
+      diverRank,
+      ariaNameJa: 'アリア',
+      ariaTag: 'ARIA // OFFICIAL CONCIERGE',
+      ariaLineJa:
+        'おかえりなさい、ベテランダイバー。電脳竹芝セクター02制圧を確認済み。Z-カード装備枠【3枠】解放中です。さらなる記録更新に挑戦可能です。',
+      ariaProximityJa:
+        'おかえりなさい、RANK C ベテランダイバー。カード装備枠3枠解放＆#2 BLAZE記録挑戦が可能です。',
+      kacchoLineJa:
+        'セクター02制圧だぜ！3枠フル装備で #2 BLAZE の記録もぶち抜こう！',
+      rankBadgeJa: formatDiverRankBadgeJa(diverRank),
+    };
+  }
   if (RANK_D_OR_HIGHER.has(diverRank)) {
     return {
       diverRank,
       ariaNameJa: 'アリア',
       ariaTag: 'ARIA // OFFICIAL CONCIERGE',
       ariaLineJa:
-        'おかえりなさい、アデプトダイバー。重装甲機『ATLAS-01』の鎮圧を確認済みです。ショップのSSRカード入荷および最速タイム更新に挑戦可能です。',
+        'おかえりなさい、アデプトダイバー。ATLAS-01 鎮圧を確認済み。公開リーグ戦『SECTOR-02：電脳竹芝ベイサイド』が解放されています。突破で RANK C 昇格＆カード枠3解放です。',
       ariaProximityJa:
-        'おかえりなさい、RANK D アデプトダイバー。SSRカード入荷・ATLAS-01最速記録更新が可能です。',
+        'おかえりなさい、RANK D アデプトダイバー。公開リーグ戦 SECTOR-02 本戦が挑戦可能です。',
       kacchoLineJa:
-        'ATLAS-01を倒したな！最速タイム更新とSSR・LEGENDカードを狙おうぜ！',
+        '次は公開リーグ戦 SECTOR-02 だ！#2 BLAZE の記録 03:00 に挑もうぜ！',
       rankBadgeJa: formatDiverRankBadgeJa(diverRank),
     };
   }
@@ -3224,7 +3301,7 @@ export function buildAriaReceptionDialogue(
 }
 
 /**
- * ダイバープロフィール（diverRank / bestScore / clearCount / totalReversals / hasSeenSector01Intro / fastestAtlasSec）を
+ * ダイバープロフィール（diverRank / bestScore / clearCount / totalReversals / fastestAtlasSec / fastestSector02Sec 等）を
  * 旧セーブ・null・破損入力から安全に復元・正規化する純粋関数。
  */
 export function sanitizeZeroFrontierDiverProfile(
@@ -3263,6 +3340,18 @@ export function sanitizeZeroFrontierDiverProfile(
     Math.floor(sanitizeNonNegativeNumber(Number(obj.atlasClearCount), 0)),
   );
   const hasSeenBossAtlasIntro = obj.hasSeenBossAtlasIntro === true;
+  const fastestSector02Sec =
+    typeof obj.fastestSector02Sec === 'number' &&
+    Number.isFinite(obj.fastestSector02Sec) &&
+    obj.fastestSector02Sec > 0
+      ? Math.min(86_400, Math.round(obj.fastestSector02Sec * 100) / 100)
+      : null;
+  const sector02ClearCount = Math.min(
+    999_999,
+    Math.floor(sanitizeNonNegativeNumber(Number(obj.sector02ClearCount), 0)),
+  );
+  const hasSeenSector02Intro = obj.hasSeenSector02Intro === true;
+  const beatBlazeRecord = obj.beatBlazeRecord === true;
 
   return {
     diverRank,
@@ -3273,13 +3362,18 @@ export function sanitizeZeroFrontierDiverProfile(
     fastestAtlasSec,
     atlasClearCount: typeof obj.atlasClearCount === 'number' ? atlasClearCount : 0,
     hasSeenBossAtlasIntro,
+    fastestSector02Sec,
+    sector02ClearCount:
+      typeof obj.sector02ClearCount === 'number' ? sector02ClearCount : 0,
+    hasSeenSector02Intro,
+    beatBlazeRecord,
   };
 }
 
 /**
  * ダイバーランク・ベストスコア・クリア回数から、公式ランキングボードの仮順位（#1〜#99 または未認定 null）を算出する純粋関数。
  * - 未認定（UNRANKED）または未クリア時は null（UNRANKED（圏外））。
- * - RANK D（アデプト）昇格後は大幅ジャンプアップ補正を適用する。
+ * - RANK D（アデプト）昇格後は Top 28〜#4、RANK C（ベテラン）昇格後はさらに上位 #16〜#4 へ進出。
  * - スコアが高いほど単調非増加（同じか上位の順位番号）になる。
  */
 export function computeProvisionalOfficialRank(
@@ -3300,7 +3394,23 @@ export function computeProvisionalOfficialRank(
   if (safeScore >= VR_OFFICIAL_TOP_RANKERS[1].score) return 2;
   if (safeScore >= VR_OFFICIAL_TOP_RANKERS[2].score) return 3;
 
-  // RANK D（アデプト）以上は ATLAS-01 鎮圧実績により Top 30〜#4 へ大幅ジャンプアップ
+  // RANK C（ベテラン）以上は電脳竹芝本戦制圧実績により Top 16〜#4 へさらに上位進出
+  if (RANK_C_OR_HIGHER.has(diverRank)) {
+    let vetRank: number;
+    if (safeScore <= 8000) {
+      // 0..8,000pt -> #16..#9
+      vetRank = 16 - (safeScore / 8000) * 7;
+    } else if (safeScore <= 25000) {
+      // 8,000..25,000pt -> #9..#6
+      vetRank = 9 - ((safeScore - 8000) / 17000) * 3;
+    } else {
+      // 25,000..81,399pt -> #6..#4
+      vetRank = 6 - ((safeScore - 25000) / 56400) * 2;
+    }
+    return Math.max(4, Math.min(16, Math.round(vetRank)));
+  }
+
+  // RANK D（アデプト）は ATLAS-01 鎮圧実績により Top 28〜#4 へ大幅ジャンプアップ
   if (RANK_D_OR_HIGHER.has(diverRank)) {
     let adeptRank: number;
     if (safeScore <= 8000) {
@@ -3348,6 +3458,12 @@ export function buildOfficialRankingBoard(
     profile.fastestAtlasSec !== null && profile.fastestAtlasSec > 0
       ? `・ATLAS最速 ${profile.fastestAtlasSec.toFixed(1)}s`
       : '';
+  const sector02Suffix =
+    profile.fastestSector02Sec !== null && profile.fastestSector02Sec > 0
+      ? `・竹芝最速 ${profile.fastestSector02Sec.toFixed(1)}s${
+          profile.beatBlazeRecord ? ' [BLAZE撃破]' : ''
+        }`
+      : '';
 
   const playerRow: VrRankingBoardRow = {
     rank: playerRank,
@@ -3361,11 +3477,13 @@ export function buildOfficialRankingBoard(
           ? 'ROOKIE'
           : profile.diverRank === 'RANK_D'
             ? 'ADEPT'
-            : 'OFFICIAL',
+            : profile.diverRank === 'RANK_C'
+              ? 'VETERAN'
+              : 'OFFICIAL',
     score: playerRank !== null ? profile.bestScore : null,
     styleJa:
       playerRank !== null
-        ? `公式ダイバー認定済（クリア ${profile.clearCount}回・累計反転 ${profile.totalReversals}回${atlasSuffix}）`
+        ? `公式ダイバー認定済（クリア ${profile.clearCount}回・累計反転 ${profile.totalReversals}回${atlasSuffix}${sector02Suffix}）`
         : 'セクター01認定試験クリアで公式ランキング登録解放',
     diverRankLabel: formatDiverRankShortLabel(profile.diverRank),
     isPlayer: true,
@@ -3399,8 +3517,8 @@ export function buildOfficialRankingBoard(
 }
 
 /**
- * 戦闘結果を受けてダイバープロフィール更新・`UNRANKED → RANK E` / `RANK E → RANK D（アデプト）` 昇格判定・
- * `fastestAtlasSec` 更新・仮順位上昇量を算出する純粋関数。
+ * 戦闘結果を受けてダイバープロフィール更新・`UNRANKED → RANK E` / `RANK E → RANK D` / `RANK D → RANK C` 昇格判定・
+ * 最速タイム更新・`#2 BLAZE` 記録撃破判定・仮順位上昇量を算出する純粋関数。
  */
 export function evaluateDiverRankProgression(
   prevProfile: ZeroFrontierDiverProfile,
@@ -3431,11 +3549,11 @@ export function evaluateDiverRankProgression(
     summary.stageId === 'chapter1_lab' && summary.outcome === 'victory';
   const isBossAtlasClear =
     summary.stageId === 'chapter1_boss_atlas' && summary.outcome === 'victory';
-  const isSector02TrialClear =
+  const isSector02Clear =
     summary.stageId === 'sector02_cyber_takeshiba' &&
     summary.outcome === 'victory';
 
-  if (!isSector01Clear && !isBossAtlasClear && !isSector02TrialClear) {
+  if (!isSector01Clear && !isBossAtlasClear && !isSector02Clear) {
     const nextProfile: ZeroFrontierDiverProfile = {
       ...prevProfile,
       totalReversals: nextTotalReversals,
@@ -3447,21 +3565,37 @@ export function evaluateDiverRankProgression(
         newRank: prevRank,
         promotedToRankE: false,
         promotedToRankD: false,
+        promotedToRankC: false,
+        unlockedEquipSlotCount: getZCardEquipSlotLimit(prevRank),
         previousProvisionalRank: prevProvisionalRank,
         newProvisionalRank: prevProvisionalRank,
         rankImprovedBy: 0,
         isNewBestScore: false,
         isNewFastestAtlas: false,
         fastestAtlasSec: prevProfile.fastestAtlasSec,
+        isNewFastestSector02: false,
+        fastestSector02Sec: prevProfile.fastestSector02Sec,
+        beatBlazeRecordThisRun: false,
+        blazeTargetSec: VR_SECTOR02_BLAZE_CONSTANTS.TARGET_TIME_SEC,
       },
     };
   }
 
   let promotedToRankE = false;
   let promotedToRankD = false;
+  let promotedToRankC = false;
   let newRank: VrDiverRank = prevRank;
 
-  if (isBossAtlasClear) {
+  if (isSector02Clear) {
+    if (
+      prevRank === 'UNRANKED' ||
+      prevRank === 'RANK_E' ||
+      prevRank === 'RANK_D'
+    ) {
+      newRank = 'RANK_C';
+      promotedToRankC = true;
+    }
+  } else if (isBossAtlasClear) {
     if (prevRank === 'UNRANKED' || prevRank === 'RANK_E') {
       newRank = 'RANK_D';
       promotedToRankD = true;
@@ -3472,12 +3606,14 @@ export function evaluateDiverRankProgression(
       promotedToRankE = true;
     }
   }
-  // PR #5: sector02_cyber_takeshiba 試走クリア時は RANK D 維持（RANK C 昇格＆カード3枠目解放は PR #6 で実装）
 
   const nextClearCount = Math.min(999_999, prevProfile.clearCount + 1);
   const nextAtlasClearCount = isBossAtlasClear
     ? Math.min(999_999, prevProfile.atlasClearCount + 1)
     : prevProfile.atlasClearCount;
+  const nextSector02ClearCount = isSector02Clear
+    ? Math.min(999_999, prevProfile.sector02ClearCount + 1)
+    : prevProfile.sector02ClearCount;
 
   let nextFastestAtlasSec = prevProfile.fastestAtlasSec;
   let isNewFastestAtlas = false;
@@ -3497,6 +3633,32 @@ export function evaluateDiverRankProgression(
     }
   }
 
+  let nextFastestSector02Sec = prevProfile.fastestSector02Sec;
+  let isNewFastestSector02 = false;
+  let beatBlazeRecordThisRun = false;
+  if (
+    isSector02Clear &&
+    typeof summary.missionTimeMs === 'number' &&
+    Number.isFinite(summary.missionTimeMs) &&
+    summary.missionTimeMs > 0
+  ) {
+    const runSec = Math.max(
+      0.1,
+      Math.round((summary.missionTimeMs / 1000) * 100) / 100,
+    );
+    if (nextFastestSector02Sec === null || runSec < nextFastestSector02Sec) {
+      nextFastestSector02Sec = runSec;
+      isNewFastestSector02 = true;
+    }
+    beatBlazeRecordThisRun = didBeatBlazeRecord(
+      summary.missionTimeMs,
+      summary.outcome,
+      VR_SECTOR02_BLAZE_CONSTANTS.TARGET_TIME_SEC,
+    );
+  }
+
+  const nextBeatBlazeRecord =
+    prevProfile.beatBlazeRecord || beatBlazeRecordThisRun;
   const isNewBestScore = safeScore > prevProfile.bestScore;
   const nextBestScore = Math.max(prevProfile.bestScore, safeScore);
   const newProvisionalRank = computeProvisionalOfficialRank(
@@ -3521,6 +3683,10 @@ export function evaluateDiverRankProgression(
     fastestAtlasSec: nextFastestAtlasSec,
     atlasClearCount: nextAtlasClearCount,
     hasSeenBossAtlasIntro: prevProfile.hasSeenBossAtlasIntro,
+    fastestSector02Sec: nextFastestSector02Sec,
+    sector02ClearCount: nextSector02ClearCount,
+    hasSeenSector02Intro: prevProfile.hasSeenSector02Intro,
+    beatBlazeRecord: nextBeatBlazeRecord,
   };
 
   return {
@@ -3530,12 +3696,18 @@ export function evaluateDiverRankProgression(
       newRank,
       promotedToRankE,
       promotedToRankD,
+      promotedToRankC,
+      unlockedEquipSlotCount: getZCardEquipSlotLimit(newRank),
       previousProvisionalRank: prevProvisionalRank,
       newProvisionalRank,
       rankImprovedBy,
       isNewBestScore,
       isNewFastestAtlas,
       fastestAtlasSec: nextFastestAtlasSec,
+      isNewFastestSector02,
+      fastestSector02Sec: nextFastestSector02Sec,
+      beatBlazeRecordThisRun,
+      blazeTargetSec: VR_SECTOR02_BLAZE_CONSTANTS.TARGET_TIME_SEC,
     },
   };
 }
@@ -3629,6 +3801,71 @@ const BOSS_ATLAS_REPEAT_DIVE_COMMS_LINES: readonly VrDiveCommsLine[] = [
   },
 ] as const;
 
+const SECTOR02_FIRST_DIVE_COMMS_LINES: readonly VrDiveCommsLine[] = [
+  {
+    id: 's02_first_1',
+    speaker: 'aria',
+    speakerTag: 'ARIA // LIVE FEED',
+    textJa: '公開リーグ・セクター02接続完了。全国4万8千人が観戦中です。',
+    durationSec: 2.2,
+    emotion: 'normal',
+  },
+  {
+    id: 's02_first_2',
+    speaker: 'blaze',
+    speakerTag: '#2 BLAZE',
+    textJa: 'おっ、噂の新人じゃん！私の竹芝記録 03:00、抜けるもんなら抜いてみな！',
+    durationSec: 2.3,
+    emotion: 'excited',
+  },
+  {
+    id: 's02_first_3',
+    speaker: 'kaccho',
+    speakerTag: 'カッチョ',
+    textJa: '燃えてきた！ブースト全開でブチ抜いてやろうぜ！',
+    durationSec: 2.0,
+    emotion: 'excited',
+  },
+] as const;
+
+const SECTOR02_REPEAT_DIVE_COMMS_LINES: readonly VrDiveCommsLine[] = [
+  {
+    id: 's02_repeat_1',
+    speaker: 'blaze',
+    speakerTag: '#2 BLAZE',
+    textJa: 'また挑戦？いいよ、本気で見せてもらおうじゃん！',
+    durationSec: 1.4,
+    emotion: 'happy',
+  },
+  {
+    id: 's02_repeat_2',
+    speaker: 'kaccho',
+    speakerTag: 'カッチョ',
+    textJa: 'よし、記録更新いこうぜ！',
+    durationSec: 1.1,
+    emotion: 'excited',
+  },
+] as const;
+
+export const SECTOR02_BLAZE_INTERRUPT_LINES = {
+  relayAllDestroyed: {
+    id: 's02_blaze_relay_clear',
+    speaker: 'blaze',
+    speakerTag: '#2 BLAZE',
+    textJa: 'やるじゃん、リレー落とすの速っ！',
+    durationSec: 2.6,
+    emotion: 'happy',
+  } as VrDiveCommsLine,
+  phase3Overclock: {
+    id: 's02_blaze_phase3_overclock',
+    speaker: 'blaze',
+    speakerTag: '#2 BLAZE',
+    textJa: 'ここからが本番！過電流アトラスを止められるかな？',
+    durationSec: 2.8,
+    emotion: 'excited',
+  } as VrDiveCommsLine,
+} as const;
+
 /**
  * セクター01模擬戦本編開始時のダイブ直後通信スクリプトを初回(8.0秒)／2回目以降(2.5秒)で選択する純粋関数。
  */
@@ -3676,7 +3913,30 @@ export function selectBossAtlasDiveCommsScript(hasSeenBossAtlasIntro: boolean): 
 }
 
 /**
- * ダイブ直後の非拘束・自動送りオペレーター＆カッチョ通信コントローラ（純粋ステートマシン）。
+ * 第2章公開リーグ戦『SECTOR-02』開始時の通信スクリプトを初回(6.5秒)／2回目以降(2.5秒)で選択する純粋関数。
+ */
+export function selectSector02DiveCommsScript(hasSeenSector02Intro: boolean): {
+  readonly isFirstDiveScript: boolean;
+  readonly totalDurationSec: number;
+  readonly lines: readonly VrDiveCommsLine[];
+} {
+  const isFirstDiveScript = !hasSeenSector02Intro;
+  const lines = isFirstDiveScript
+    ? SECTOR02_FIRST_DIVE_COMMS_LINES
+    : SECTOR02_REPEAT_DIVE_COMMS_LINES;
+  let totalDurationSec = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    totalDurationSec += lines[i].durationSec;
+  }
+  return {
+    isFirstDiveScript,
+    totalDurationSec: Math.round(totalDurationSec * 100) / 100,
+    lines,
+  };
+}
+
+/**
+ * ダイブ直後の非拘束・自動送りオペレーター＆カッチョ＆ライバル通信コントローラ（純粋ステートマシン）。
  * - 既存の戦闘コムバー（VrKacchoCombarQueue）と重ならないようアクティブ中を明示通知し、スキップで即座に解除できる。
  */
 export class VrDiveCommsController {
@@ -3694,6 +3954,18 @@ export class VrDiveCommsController {
   startBossAtlas(hasSeenBossAtlasIntro: boolean): VrDiveCommsHudSnapshot | null {
     const script = selectBossAtlasDiveCommsScript(hasSeenBossAtlasIntro);
     return this.startWithScript(script);
+  }
+
+  startSector02(hasSeenSector02Intro: boolean): VrDiveCommsHudSnapshot | null {
+    const script = selectSector02DiveCommsScript(hasSeenSector02Intro);
+    return this.startWithScript(script);
+  }
+
+  triggerInterruptLine(line: VrDiveCommsLine): VrDiveCommsHudSnapshot | null {
+    return this.startWithScript({
+      isFirstDiveScript: false,
+      lines: [line],
+    });
   }
 
   private startWithScript(script: {
@@ -4283,6 +4555,40 @@ export const VR_REAL_SFX_CATALOG: Readonly<Record<VrRealSfxKey, VrRealSfxSpec>> 
     maxConcurrent: 2,
     sendWet: true,
   },
+  // PR #6: 第2章 狙撃ドローン＆公開マッチ大歓声（すべて preload: false オンデマンド読込）
+  vr_heavy_sniper_fire: {
+    key: 'vr_heavy_sniper_fire',
+    filename: 'vr_heavy_sniper_fire.mp3',
+    preload: false,
+    gain: 0.92,
+    minIntervalSec: 0.15,
+    pitchMin: 0.96,
+    pitchMax: 1.04,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_radar_detector: {
+    key: 'vr_radar_detector',
+    filename: 'vr_radar_detector.mp3',
+    preload: false,
+    gain: 0.42,
+    minIntervalSec: 0.25,
+    pitchMin: 0.98,
+    pitchMax: 1.05,
+    maxConcurrent: 1,
+    sendWet: false,
+  },
+  vr_big_applause: {
+    key: 'vr_big_applause',
+    filename: 'vr_big_applause.mp3',
+    preload: false,
+    gain: 0.72,
+    minIntervalSec: 0.6,
+    pitchMin: 0.97,
+    pitchMax: 1.03,
+    maxConcurrent: 1,
+    sendWet: true,
+  },
 };
 
 export const VR_PRELOAD_SFX_KEYS: readonly VrRealSfxKey[] = (
@@ -4311,6 +4617,23 @@ export const VR_BOSS_ATLAS_ONDEMAND_SFX_KEYS: readonly VrRealSfxKey[] = [
   'vr_missile',
   'vr_cannon_fire_2',
   'vr_stadium_cheer',
+] as const;
+
+export const VR_SECTOR02_ONDEMAND_SFX_KEYS: readonly VrRealSfxKey[] = [
+  'vr_heavy_sniper_fire',
+  'vr_radar_detector',
+  'vr_glass_shatter_1',
+  'vr_rock_split',
+  'vr_stadium_cheer',
+  'vr_cheer_applause',
+  'vr_big_applause',
+  'vr_alarm_siren',
+  'vr_space_base_siren',
+  'vr_mech_boot_2',
+  'vr_giant_mech_arm_3',
+  'vr_missile',
+  'vr_cannon_fire_2',
+  'vr_warp',
 ] as const;
 
 /**
@@ -4729,6 +5052,8 @@ export function computeVrCombatClearRewards(params: {
   readonly rank: VrCombatRank;
   readonly isFirstChapter1Clear: boolean;
   readonly isFirstBossAtlasClear?: boolean;
+  readonly isFirstSector02Clear?: boolean;
+  readonly beatBlazeRecord?: boolean;
   readonly seed?: number;
   readonly runId?: number;
 }): VrCombatRewardGrant {
@@ -4741,6 +5066,7 @@ export function computeVrCombatClearRewards(params: {
     return {
       zcEarned: 0,
       firstClearBonusZc: 0,
+      blazeBonusZc: 0,
       totalZcEarned: 0,
       droppedCards: [],
     };
@@ -4753,52 +5079,85 @@ export function computeVrCombatClearRewards(params: {
   const rng = { value: baseSeed || 0x13579bdf };
   const runTag = Math.max(1, Math.floor(params.runId ?? 1));
 
-  // PR #5: SECTOR-02 電脳竹芝（試走解放）クリア報酬（250〜520 ZC ＋ 暗号化データ 1〜2個・街の円変更ゼロ）
+  // PR #6: SECTOR-02 電脳竹芝本戦クリア報酬（700〜1,200 ZC ＋ 初回 +350 ZC ＋ BLAZE記録撃破 +250 ZC ＋ 2〜3個ドロップ［1枠SR+確定］）
   if (params.stageId === 'sector02_cyber_takeshiba') {
-    let zcEarned = 250;
+    let zcEarned = 700;
     switch (params.rank) {
       case 'S':
-        zcEarned = 520;
+        zcEarned = 1200;
         break;
       case 'A':
-        zcEarned = 420;
+        zcEarned = 1020;
         break;
       case 'B':
-        zcEarned = 320;
+        zcEarned = 860;
         break;
       case 'C':
-        zcEarned = 250;
+        zcEarned = 700;
         break;
       case 'D':
-        zcEarned = 250;
+        zcEarned = 700;
         break;
     }
-    const dropCount = params.rank === 'S' || params.rank === 'A' ? 2 : 1;
+    const firstClearBonusZc = params.isFirstSector02Clear
+      ? VR_SECTOR02_BLAZE_CONSTANTS.FIRST_CLEAR_BONUS_ZC
+      : 0;
+    const blazeBonusZc = params.beatBlazeRecord
+      ? VR_SECTOR02_BLAZE_CONSTANTS.BEAT_BLAZE_BONUS_ZC
+      : 0;
+    const totalZcEarned = zcEarned + firstClearBonusZc + blazeBonusZc;
+
+    const dropCount = params.rank === 'S' || params.rank === 'A' ? 3 : 2;
     const droppedCards: VrPendingCardDrop[] = [];
     for (let slot = 0; slot < dropCount; slot += 1) {
       const rRoll = nextSeededUnit(rng);
       const cRoll = nextSeededUnit(rng);
-      const rarity: VrZCardRarity =
-        params.rank === 'S'
-          ? pickRarityFromWeights(rRoll, [
-              { rarity: 'R', weight: 28 },
-              { rarity: 'SR', weight: 40 },
-              { rarity: 'SSR', weight: 24 },
-              { rarity: 'LEGEND', weight: 8 },
-            ])
-          : params.rank === 'A'
-            ? pickRarityFromWeights(rRoll, [
-                { rarity: 'N', weight: 15 },
-                { rarity: 'R', weight: 40 },
-                { rarity: 'SR', weight: 32 },
-                { rarity: 'SSR', weight: 13 },
-              ])
-            : pickRarityFromWeights(rRoll, [
-                { rarity: 'N', weight: 30 },
-                { rarity: 'R', weight: 45 },
-                { rarity: 'SR', weight: 20 },
-                { rarity: 'SSR', weight: 5 },
-              ]);
+      let rarity: VrZCardRarity;
+      if (slot === 0) {
+        // 1枠目は必ず SR 以上確定（第1章ボスより SSR / LEGEND 排出率を上方優遇）
+        if (params.rank === 'S') {
+          rarity = pickRarityFromWeights(rRoll, [
+            { rarity: 'SR', weight: 22 },
+            { rarity: 'SSR', weight: 48 },
+            { rarity: 'LEGEND', weight: 30 },
+          ]);
+        } else if (params.rank === 'A') {
+          rarity = pickRarityFromWeights(rRoll, [
+            { rarity: 'SR', weight: 40 },
+            { rarity: 'SSR', weight: 44 },
+            { rarity: 'LEGEND', weight: 16 },
+          ]);
+        } else {
+          rarity = pickRarityFromWeights(rRoll, [
+            { rarity: 'SR', weight: 58 },
+            { rarity: 'SSR', weight: 34 },
+            { rarity: 'LEGEND', weight: 8 },
+          ]);
+        }
+      } else {
+        if (params.rank === 'S') {
+          rarity = pickRarityFromWeights(rRoll, [
+            { rarity: 'R', weight: 14 },
+            { rarity: 'SR', weight: 38 },
+            { rarity: 'SSR', weight: 32 },
+            { rarity: 'LEGEND', weight: 16 },
+          ]);
+        } else if (params.rank === 'A') {
+          rarity = pickRarityFromWeights(rRoll, [
+            { rarity: 'R', weight: 28 },
+            { rarity: 'SR', weight: 40 },
+            { rarity: 'SSR', weight: 24 },
+            { rarity: 'LEGEND', weight: 8 },
+          ]);
+        } else {
+          rarity = pickRarityFromWeights(rRoll, [
+            { rarity: 'R', weight: 40 },
+            { rarity: 'SR', weight: 38 },
+            { rarity: 'SSR', weight: 18 },
+            { rarity: 'LEGEND', weight: 4 },
+          ]);
+        }
+      }
       const cardId = pickCardIdForRarity(rarity, cRoll);
       droppedCards.push({
         dropId: `drop_s02_${runTag}_${baseSeed.toString(36)}_${slot}_${cardId}`,
@@ -4808,8 +5167,9 @@ export function computeVrCombatClearRewards(params: {
     }
     return {
       zcEarned,
-      firstClearBonusZc: 0,
-      totalZcEarned: zcEarned,
+      firstClearBonusZc,
+      blazeBonusZc,
+      totalZcEarned,
       droppedCards,
     };
   }
@@ -5686,9 +6046,15 @@ export function selectNextBossAtlasAttack(params: {
   readonly distanceToPlayerM: number;
   readonly lastAttack: VrBossAttackKind | null;
   readonly attackIndex: number;
+  readonly tempoScale?: number;
 }): VrBossAtlasAttackSelection {
   const safeDist = sanitizeNonNegativeNumber(params.distanceToPlayerM, 10);
   const idx = Math.abs(Math.floor(params.attackIndex)) % BOSS_ATTACK_CYCLE.length;
+  const rawTempo = params.tempoScale;
+  const safeTempo =
+    typeof rawTempo === 'number' && Number.isFinite(rawTempo) && rawTempo > 0.25
+      ? Math.min(2.0, rawTempo)
+      : 1.0;
   let chosen: VrBossAttackKind;
 
   if (params.lastAttack === null) {
@@ -5712,7 +6078,7 @@ export function selectNextBossAtlasAttack(params: {
   }
 
   const isPhase2 = params.phase === 2;
-  const telegraphChargeSec =
+  const baseChargeSec =
     chosen === 'laser_sweep'
       ? isPhase2
         ? VR_BOSS_ATLAS_CONSTANTS.LASER_TELEGRAPH_CHARGE_P2_SEC
@@ -5722,11 +6088,21 @@ export function selectNextBossAtlasAttack(params: {
           ? VR_BOSS_ATLAS_CONSTANTS.SLAM_TELEGRAPH_CHARGE_P2_SEC
           : VR_BOSS_ATLAS_CONSTANTS.SLAM_TELEGRAPH_CHARGE_P1_SEC
         : VR_BOSS_ATLAS_CONSTANTS.MISSILE_IMPACT_DELAY_SEC;
+  const baseCooldownSec = isPhase2 ? 1.35 : 2.1;
+
+  const telegraphChargeSec =
+    safeTempo === 1.0
+      ? baseChargeSec
+      : Math.max(0.68, Math.round((baseChargeSec / safeTempo) * 100) / 100);
+  const cooldownAfterSec =
+    safeTempo === 1.0
+      ? baseCooldownSec
+      : Math.max(0.95, Math.round((baseCooldownSec / safeTempo) * 100) / 100);
 
   return {
     attack: chosen,
     telegraphChargeSec,
-    cooldownAfterSec: isPhase2 ? 1.35 : 2.1,
+    cooldownAfterSec,
     missileCount: isPhase2
       ? VR_BOSS_ATLAS_CONSTANTS.MISSILE_COUNT_P2
       : VR_BOSS_ATLAS_CONSTANTS.MISSILE_COUNT_P1,
@@ -6452,4 +6828,339 @@ export function isSector02CyberTakeshibaUnlocked(
   }
   return false;
 }
+
+// =============================================================================
+// PR #6 (PHASE-8-ZF4B-SECTOR02-BATTLE-AND-RANKC):
+// 狙撃レーザー遮蔽判定・暴走データリレー2基＆バリア倍率・BLAZE ペース比較・
+// 観客歓声クールダウン・データ駆動ボスプロファイル（ATLAS-01 OVERCLOCK）
+// =============================================================================
+
+export const VR_BOSS_PROFILES: Readonly<
+  Record<VrBossVariantId, VrBossProfileConfig>
+> = {
+  atlas_01_standard: {
+    variantId: 'atlas_01_standard',
+    nameJa: VR_BOSS_ATLAS_CONSTANTS.BOSS_NAME_JA,
+    codeName: VR_BOSS_ATLAS_CONSTANTS.BOSS_CODE_NAME,
+    warningBannerTitle: '⚠ WARNING // GUARDIAN UNIT : ATLAS-01',
+    warningBannerSubtitle:
+      'SECTOR-01 DEEP REACTOR // 四脚重装甲機 起動確認 — 反転＆必殺技で装甲を砕け！',
+    maxHp: VR_BOSS_ATLAS_CONSTANTS.MAX_HP,
+    maxArmor: VR_BOSS_ATLAS_CONSTANTS.MAX_ARMOR,
+    tempoScale: 1.0,
+    damageScale: 1.0,
+    hasOverclockRing: false,
+    modelKey: 'boss_atlas_01',
+  },
+  atlas_01_overclock: {
+    variantId: 'atlas_01_overclock',
+    nameJa: '過電流重装甲機 ATLAS-01 OVERCLOCK',
+    codeName: 'ATLAS-01 OVERCLOCK',
+    warningBannerTitle: '⚠ WARNING // OVERCLOCKED UNIT : ATLAS-01',
+    warningBannerSubtitle:
+      'SECTOR-02 CYBER CORE // 過電流暴走ユニット 起動確認 — 反転＆BREAKで撃破せよ！',
+    maxHp: 3000,
+    maxArmor: 480,
+    tempoScale: 1.15,
+    damageScale: 1.1,
+    hasOverclockRing: true,
+    modelKey: 'boss_atlas_01',
+  },
+} as const;
+
+export interface VrSniperLaserEvalResult {
+  readonly blockedByMonolith: boolean;
+  readonly monolithId: string | null;
+  readonly endX: number;
+  readonly endY: number;
+  readonly endZ: number;
+  readonly distanceM: number;
+  readonly normalX: number;
+  readonly normalZ: number;
+  readonly canHitPlayer: boolean;
+}
+
+/**
+ * 狙撃ドローンからプレイヤー方向への 2D 線分を `intersectSegmentWithMonoliths2D` で評価し、
+ * 遮蔽モノリスに当たる場合はその手前の表面交点座標でレーザーを止める純粋関数。
+ */
+export function evaluateSniperLaserLine(params: {
+  readonly originX: number;
+  readonly originY: number;
+  readonly originZ: number;
+  readonly targetX: number;
+  readonly targetY: number;
+  readonly targetZ: number;
+  readonly monoliths: readonly VrCoverMonolithSpec[];
+  readonly paddingM?: number;
+}): VrSniperLaserEvalResult {
+  const ox = Number.isFinite(params.originX) ? params.originX : 0;
+  const oy = Number.isFinite(params.originY) ? params.originY : 0;
+  const oz = Number.isFinite(params.originZ) ? params.originZ : 0;
+  const tx = Number.isFinite(params.targetX) ? params.targetX : ox;
+  const ty = Number.isFinite(params.targetY) ? params.targetY : oy;
+  const tz = Number.isFinite(params.targetZ) ? params.targetZ : oz;
+  const pad =
+    typeof params.paddingM === 'number' && Number.isFinite(params.paddingM)
+      ? Math.max(0, params.paddingM)
+      : 0.08;
+
+  const hit = intersectSegmentWithMonoliths2D(
+    ox,
+    oz,
+    tx,
+    tz,
+    params.monoliths,
+    pad,
+  );
+  if (hit.hit) {
+    const rawY = oy + (ty - oy) * hit.t;
+    const clampedY = Math.min(2.45, Math.max(0.35, rawY));
+    return {
+      blockedByMonolith: true,
+      monolithId: hit.monolithId,
+      endX: hit.hitX,
+      endY: clampedY,
+      endZ: hit.hitZ,
+      distanceM: hit.distanceM,
+      normalX: hit.normalX,
+      normalZ: hit.normalZ,
+      canHitPlayer: false,
+    };
+  }
+  return {
+    blockedByMonolith: false,
+    monolithId: null,
+    endX: tx,
+    endY: ty,
+    endZ: tz,
+    distanceM: hit.distanceM,
+    normalX: 0,
+    normalZ: 0,
+    canHitPlayer: true,
+  };
+}
+
+/**
+ * 第2章 Phase 2『暴走データリレー 2 基』（アリーナ対角・遮蔽モノリス 6基およびブーストパッド 4基と非干渉）。
+ */
+export const SECTOR02_DATA_RELAYS: readonly VrDataRelaySpec[] = [
+  {
+    id: 's02_relay_nw',
+    labelJa: '北西データリレー',
+    x: -26.5,
+    z: -14.0,
+    maxHp: VR_DATA_RELAY_CONSTANTS.MAX_HP,
+    hitRadiusM: VR_DATA_RELAY_CONSTANTS.HIT_RADIUS_M,
+    aimHeightM: VR_DATA_RELAY_CONSTANTS.AIM_HEIGHT_M,
+  },
+  {
+    id: 's02_relay_se',
+    labelJa: '南東データリレー',
+    x: 26.5,
+    z: 10.0,
+    maxHp: VR_DATA_RELAY_CONSTANTS.MAX_HP,
+    hitRadiusM: VR_DATA_RELAY_CONSTANTS.HIT_RADIUS_M,
+    aimHeightM: VR_DATA_RELAY_CONSTANTS.AIM_HEIGHT_M,
+  },
+] as const;
+
+export function createInitialDataRelayStates(
+  specs: readonly VrDataRelaySpec[] = SECTOR02_DATA_RELAYS,
+): VrDataRelayState[] {
+  return specs.map((spec) => ({
+    ...spec,
+    hp: spec.maxHp,
+    alive: true,
+    hitFlashTimerSec: 0,
+  }));
+}
+
+export function getDataRelayBarrierDamageMult(
+  relays: readonly VrDataRelayState[],
+): number {
+  for (let i = 0; i < relays.length; i += 1) {
+    if (relays[i].alive) {
+      return VR_DATA_RELAY_CONSTANTS.BARRIER_DAMAGE_MULT;
+    }
+  }
+  return 1.0;
+}
+
+export interface VrDataRelayDamageResult {
+  readonly nextRelays: readonly VrDataRelayState[];
+  readonly hit: boolean;
+  readonly destroyedNow: boolean;
+  readonly allDestroyedNow: boolean;
+  readonly aliveCount: number;
+  readonly totalCount: number;
+  readonly barrierDamageMult: number;
+  readonly energyReward: number;
+  readonly flinchAllEnemiesSec: number;
+  readonly destroyedRelay: VrDataRelayState | null;
+}
+
+export function applyDamageToDataRelay(
+  relays: readonly VrDataRelayState[],
+  relayId: string,
+  damage: number,
+): VrDataRelayDamageResult {
+  const safeDmg = sanitizeNonNegativeNumber(damage, 0);
+  let prevAliveCount = 0;
+  for (let i = 0; i < relays.length; i += 1) {
+    if (relays[i].alive) prevAliveCount += 1;
+  }
+
+  let hit = false;
+  let destroyedNow = false;
+  let destroyedRelay: VrDataRelayState | null = null;
+  let nextAliveCount = 0;
+  const nextRelays: VrDataRelayState[] = [];
+
+  for (let i = 0; i < relays.length; i += 1) {
+    const r = relays[i];
+    if (r.id === relayId && r.alive && safeDmg > 0) {
+      hit = true;
+      const nextHp = Math.max(0, r.hp - safeDmg);
+      const alive = nextHp > 0;
+      const updated: VrDataRelayState = {
+        ...r,
+        hp: nextHp,
+        alive,
+        hitFlashTimerSec: 0.16,
+      };
+      nextRelays.push(updated);
+      if (!alive) {
+        destroyedNow = true;
+        destroyedRelay = updated;
+      } else {
+        nextAliveCount += 1;
+      }
+    } else {
+      nextRelays.push(r);
+      if (r.alive) nextAliveCount += 1;
+    }
+  }
+
+  const allDestroyedNow =
+    destroyedNow && prevAliveCount > 0 && nextAliveCount === 0;
+
+  return {
+    nextRelays,
+    hit,
+    destroyedNow,
+    allDestroyedNow,
+    aliveCount: nextAliveCount,
+    totalCount: nextRelays.length,
+    barrierDamageMult: getDataRelayBarrierDamageMult(nextRelays),
+    energyReward: destroyedNow ? VR_DATA_RELAY_CONSTANTS.DESTROY_ENERGY_GAIN : 0,
+    flinchAllEnemiesSec: allDestroyedNow
+      ? VR_DATA_RELAY_CONSTANTS.ALL_DESTROYED_FLINCH_SEC
+      : 0,
+    destroyedRelay,
+  };
+}
+
+export function buildDataRelayHudSnapshot(
+  relays: readonly VrDataRelayState[],
+  active: boolean,
+): VrDataRelayHudSnapshot | null {
+  if (!active || relays.length === 0) {
+    return null;
+  }
+  let aliveCount = 0;
+  for (let i = 0; i < relays.length; i += 1) {
+    if (relays[i].alive) aliveCount += 1;
+  }
+  const barrierDamageMult =
+    aliveCount > 0 ? VR_DATA_RELAY_CONSTANTS.BARRIER_DAMAGE_MULT : 1.0;
+  return {
+    active: true,
+    aliveCount,
+    totalCount: relays.length,
+    barrierActive: aliveCount > 0,
+    barrierDamageMult,
+  };
+}
+
+/**
+ * ライブ記録比較 `vs #2 BLAZE 03:00` の現在ステータスを算出する純粋関数。
+ */
+export function evaluateBlazePace(
+  elapsedSec: number,
+  targetSec: number = VR_SECTOR02_BLAZE_CONSTANTS.TARGET_TIME_SEC,
+): VrBlazePaceHudSnapshot {
+  const safeTarget =
+    typeof targetSec === 'number' && Number.isFinite(targetSec) && targetSec > 0
+      ? targetSec
+      : VR_SECTOR02_BLAZE_CONSTANTS.TARGET_TIME_SEC;
+  const safeElapsed = sanitizeNonNegativeNumber(elapsedSec, 0);
+  const remainingSec = safeTarget - safeElapsed;
+
+  let status: VrBlazePaceStatus;
+  let statusLabelJa: string;
+  if (remainingSec < -FLOAT_EPS) {
+    status = 'target_over';
+    statusLabelJa = 'TARGET OVER';
+  } else if (
+    remainingSec <=
+    VR_SECTOR02_BLAZE_CONSTANTS.WARNING_REMAINING_SEC + FLOAT_EPS
+  ) {
+    status = 'warning';
+    statusLabelJa = 'FINAL 30s';
+  } else {
+    status = 'pace_ok';
+    statusLabelJa = 'PACE OK';
+  }
+
+  return {
+    elapsedSec: safeElapsed,
+    targetSec: safeTarget,
+    remainingSec,
+    status,
+    statusLabelJa,
+  };
+}
+
+/**
+ * `#2 BLAZE` の目標タイム（既定 `180秒 / 03:00`）以内で勝利クリアしたかを判定する純粋関数。
+ */
+export function didBeatBlazeRecord(
+  missionTimeMs: number,
+  outcome: 'victory' | 'defeat' | 'aborted',
+  targetSec: number = VR_SECTOR02_BLAZE_CONSTANTS.TARGET_TIME_SEC,
+): boolean {
+  if (outcome !== 'victory') return false;
+  if (
+    typeof missionTimeMs !== 'number' ||
+    !Number.isFinite(missionTimeMs) ||
+    missionTimeMs <= 0
+  ) {
+    return false;
+  }
+  const safeTarget =
+    typeof targetSec === 'number' && Number.isFinite(targetSec) && targetSec > 0
+      ? targetSec
+      : VR_SECTOR02_BLAZE_CONSTANTS.TARGET_TIME_SEC;
+  return missionTimeMs <= safeTarget * 1000 + FLOAT_EPS;
+}
+
+/**
+ * 公開マッチ観客歓声の最低クールダウン（既定 6.0 秒）を判定する純粋関数。
+ */
+export function canTriggerAudienceCheer(
+  nowSec: number,
+  lastCheerAtSec: number,
+  cooldownSec: number = VR_SECTOR02_BLAZE_CONSTANTS.AUDIENCE_CHEER_COOLDOWN_SEC,
+): boolean {
+  if (typeof nowSec !== 'number' || !Number.isFinite(nowSec)) {
+    return false;
+  }
+  if (!Number.isFinite(lastCheerAtSec)) {
+    return true;
+  }
+  const safeCd = Math.max(0, sanitizeNonNegativeNumber(cooldownSec, 6.0));
+  return nowSec - lastCheerAtSec >= safeCd - FLOAT_EPS;
+}
+
 
