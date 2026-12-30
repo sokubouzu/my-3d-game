@@ -893,8 +893,8 @@ export class VrCombatManager {
         onBossArmorBreak: (enemy) => {
           const state = this.logic.getState();
           if (state.phase !== 'stage' || state.outcome !== 'playing') return;
-          if (VR_BOSS_ATLAS_CONSTANTS.BREAK_HITSTOP_SEC > this.hitstopRemainingSec) {
-            this.hitstopRemainingSec = VR_BOSS_ATLAS_CONSTANTS.BREAK_HITSTOP_SEC;
+          if (VR_BOSS_ATLAS_CONSTANTS.HITSTOP_BREAK_SEC > this.hitstopRemainingSec) {
+            this.hitstopRemainingSec = VR_BOSS_ATLAS_CONSTANTS.HITSTOP_BREAK_SEC;
           }
           this.logic.removeWavesByEnemy(enemy.id);
           this.audio.playSe({ kind: 'boss_armor_break' });
@@ -932,8 +932,8 @@ export class VrCombatManager {
           this.hudDirtyFlag = true;
         },
         onBossDefeatStart: (enemy) => {
-          if (VR_BOSS_ATLAS_CONSTANTS.BREAK_HITSTOP_SEC > this.hitstopRemainingSec) {
-            this.hitstopRemainingSec = VR_BOSS_ATLAS_CONSTANTS.BREAK_HITSTOP_SEC;
+          if (VR_BOSS_ATLAS_CONSTANTS.HITSTOP_DEFEAT_SEC > this.hitstopRemainingSec) {
+            this.hitstopRemainingSec = VR_BOSS_ATLAS_CONSTANTS.HITSTOP_DEFEAT_SEC;
           }
           this.bossDefeatPos.x = enemy.x;
           this.bossDefeatPos.y = enemy.y;
@@ -2752,7 +2752,7 @@ export class VrCombatManager {
       if (hitEnemy !== null) {
         const missileArmorDmg = m.isInfinityBolt
           ? VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_INFINITY_BOLT
-          : VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_TRI_MISSILE;
+          : VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_TRI_MISSILE_EACH;
         this.enemies.applyDamageToEnemy(
           hitEnemy.id,
           m.damage,
@@ -3699,10 +3699,10 @@ export class VrCombatManager {
     // 戦術ボーナス: 攻撃元の敵を 2.5 秒間ひるみ状態（被ダメージ 1.35 倍・ドローン体勢崩れ）
     // ボス ATLAS-01 に対しては反転成功で装甲ゲージ（ARMOR）へ特大ダメージ！
     const reversalArmorDmg =
-      (params.heavy
-        ? VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_REVERSAL_HEAVY
-        : VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_REVERSAL_NORMAL) +
-      (isPerfect ? 8 : 0);
+      (isPerfect
+        ? VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_REVERSAL_PERFECT
+        : VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_REVERSAL_GOOD) +
+      (params.heavy ? 8 : 0);
     let appliedBossArmor = false;
     for (let i = 0; i < params.sourceEnemyIds.length; i += 1) {
       const enemyId = params.sourceEnemyIds[i];
@@ -5110,8 +5110,8 @@ export class VrCombatManager {
         });
         const pulseArmorDmg = Math.round(
           (p.empowered
-            ? VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_COUNTER_PULSE
-            : VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_PULSE) *
+            ? VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_PULSE_EMPOWERED
+            : VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_PULSE_NORMAL) *
             (p.piercingCrit ? 1.5 : 1.0),
         );
         const dmgRes: VrEnemyDamageResult = this.enemies.applyDamageToEnemy(
@@ -5401,11 +5401,19 @@ export class VrCombatManager {
         : null;
 
     const rawBossState = isStageActive ? this.enemies.getBossHudState() : null;
+    const introDurSec = VR_BOSS_ATLAS_CONSTANTS.INTRO_BANNER_DURATION_SEC;
     const bossHudSnap: VrBossHudSnapshot | null =
       rawBossState !== null
         ? {
             ...rawBossState,
             introBannerRemainingSec: this.bossIntroBannerRemainingSec,
+            introBannerProgress01:
+              introDurSec > 0
+                ? Math.max(
+                    0,
+                    Math.min(1, 1 - this.bossIntroBannerRemainingSec / introDurSec),
+                  )
+                : 1,
           }
         : null;
 

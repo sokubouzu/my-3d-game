@@ -175,6 +175,8 @@ export function createInitialVrTutorialHudSnapshot(): VrTutorialHudSnapshot {
 }
 
 export const VR_BOSS_ATLAS_CONSTANTS = {
+  BOSS_NAME_JA: '重装甲機 ATLAS-01',
+  BOSS_CODE_NAME: 'ATLAS-01',
   MAX_HP: 2400,
   MAX_ARMOR: 400,
   NORMAL_DAMAGE_MULT: 0.7,
@@ -199,6 +201,7 @@ export const VR_BOSS_ATLAS_CONSTANTS = {
   MISSILE_COUNT_P2: 4,
   MISSILE_RING_RADIUS_M: 3.4,
   MISSILE_IMPACT_DELAY_SEC: 1.05,
+  MISSILE_STAGGER_SEC: 0.28,
   MISSILE_DAMAGE: 20,
   /** 装甲削り量（反転・プラズマブレード・アトラスバスター特効） */
   ARMOR_DMG_PULSE_NORMAL: 6,

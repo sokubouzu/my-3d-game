@@ -3097,7 +3097,7 @@ const VALID_VR_DIVER_RANKS: ReadonlySet<VrDiverRank> = new Set([
   'RANK_S',
 ]);
 
-function formatDiverRankBadgeJa(diverRank: VrDiverRank): string {
+export function formatDiverRankBadgeJa(diverRank: VrDiverRank): string {
   switch (diverRank) {
     case 'RANK_E':
       return 'RANK E（公式ルーキー）';
