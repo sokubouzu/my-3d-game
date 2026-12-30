@@ -8,16 +8,26 @@
 import {
   VR_OFFICIAL_TOP_RANKERS,
   VR_STAGE_CATALOG,
+  VR_ZCARD_CATALOG,
+  VR_ZCARD_MAX_PENDING_DROPS,
   createDefaultZeroFrontierDiverProfile,
+  createDefaultZeroFrontierEconomy,
   type VrAccessMode,
   type VrActionCheckResult,
+  type VrCombatRewardGrant,
   type VrDiverProgressionSummary,
   type VrDiverRank,
+  type VrPendingCardDrop,
   type VrRankingBoardRow,
   type VrScenePhase,
+  type VrSpecialMoveId,
   type VrStageId,
   type VrTargetKind,
+  type VrZCardDef,
+  type VrZCardId,
+  type VrZCardRarity,
   type ZeroFrontierDiverProfile,
+  type ZeroFrontierEconomyState,
 } from './vrTypes.ts';
 import {
   VR_COMBAT_CONSTANTS,
@@ -53,6 +63,7 @@ import {
   type VrTutorialCompletionReason,
   type VrTutorialHudSnapshot,
   type VrTutorialStepId,
+  type VrZCardCombatModifiers,
   type VrZeroNovaAttemptResult,
 } from './vrCombatTypes.ts';
 
@@ -507,6 +518,9 @@ export class VrCombatLogicEngine {
   private lastHitReason: VrDefeatReasonKind = 'unknown';
   private bestScoreSoFar = 0;
   private tutorialPracticeWindowActive = false;
+  private pulseIntervalScale = 1.0;
+  private reversalWindowBonusSec = 0;
+  private damageTakenScale = 1.0;
 
   private readonly waves: VrActiveTelegraphState[] = [];
   private readonly absorbedAttackIds = new Set<string>();
@@ -625,6 +639,9 @@ export class VrCombatLogicEngine {
         ? Math.floor(params.bestScoreSoFar)
         : 0;
     this.tutorialPracticeWindowActive = false;
+    this.pulseIntervalScale = 1.0;
+    this.reversalWindowBonusSec = 0;
+    this.damageTakenScale = 1.0;
 
     this.waves.length = 0;
     this.absorbedAttackIds.clear();
@@ -665,10 +682,36 @@ export class VrCombatLogicEngine {
     this.lastHitReason = 'unknown';
     this.bestScoreSoFar = 0;
     this.tutorialPracticeWindowActive = false;
+    this.pulseIntervalScale = 1.0;
+    this.reversalWindowBonusSec = 0;
+    this.damageTakenScale = 1.0;
 
     this.waves.length = 0;
     this.absorbedAttackIds.clear();
     this.pendingEvents.length = 0;
+  }
+
+  setZCardModifiers(
+    modifiers: Pick<
+      VrZCardCombatModifiers,
+      'pulseIntervalScale' | 'reversalWindowBonusSec' | 'damageTakenScale'
+    >,
+  ): void {
+    this.pulseIntervalScale =
+      Number.isFinite(modifiers.pulseIntervalScale) &&
+      modifiers.pulseIntervalScale > 0.2
+        ? modifiers.pulseIntervalScale
+        : 1.0;
+    this.reversalWindowBonusSec =
+      Number.isFinite(modifiers.reversalWindowBonusSec) &&
+      modifiers.reversalWindowBonusSec >= 0
+        ? Math.min(0.25, modifiers.reversalWindowBonusSec)
+        : 0;
+    this.damageTakenScale =
+      Number.isFinite(modifiers.damageTakenScale) &&
+      modifiers.damageTakenScale > 0.1
+        ? Math.min(1.5, modifiers.damageTakenScale)
+        : 1.0;
   }
 
   setPhaseAndMode(phase: VrScenePhase, accessMode: VrAccessMode): void {
@@ -828,16 +871,18 @@ export class VrCombatLogicEngine {
   }
 
   getReversalWindowSec(): number {
-    if (this.stageId === 'practice_abstract' || this.tutorialPracticeWindowActive) {
-      return this.config.reversalWindowPracticeSec;
-    }
-    return this.config.reversalWindowStandardSec;
+    const base =
+      this.stageId === 'practice_abstract' || this.tutorialPracticeWindowActive
+        ? this.config.reversalWindowPracticeSec
+        : this.config.reversalWindowStandardSec;
+    return base + this.reversalWindowBonusSec;
   }
 
   getReversalPerfectWindowSec(): number {
     const perfect =
-      this.config.reversalWindowPerfectSec ??
-      VR_COMBAT_CONSTANTS.REVERSAL_WINDOW_PERFECT_SEC;
+      (this.config.reversalWindowPerfectSec ??
+        VR_COMBAT_CONSTANTS.REVERSAL_WINDOW_PERFECT_SEC) +
+      this.reversalWindowBonusSec;
     return Math.min(perfect, this.getReversalWindowSec());
   }
 
@@ -1215,7 +1260,8 @@ export class VrCombatLogicEngine {
     }
 
     this.pulseCooldownUntilSec =
-      this.missionTimeSec + VR_COMBAT_CONSTANTS.PULSE_FIRE_INTERVAL_SEC;
+      this.missionTimeSec +
+      VR_COMBAT_CONSTANTS.PULSE_FIRE_INTERVAL_SEC * this.pulseIntervalScale;
     return { fired: true, reason: 'ok' };
   }
 
@@ -1469,10 +1515,11 @@ export class VrCombatLogicEngine {
         continue;
       }
 
-      const damage = Math.max(
-        0,
-        Math.round(sanitizeNonNegativeNumber(wave.damage, 0)),
-      );
+      const rawDamage = sanitizeNonNegativeNumber(wave.damage, 0);
+      const damage =
+        rawDamage > 0
+          ? Math.max(1, Math.round(rawDamage * this.damageTakenScale))
+          : 0;
       if (damage <= 0) {
         events.push({
           type: 'wave_expired_harmless',
@@ -1577,10 +1624,11 @@ export class VrCombatLogicEngine {
       };
     }
 
-    const damage = Math.max(
-      0,
-      Math.round(sanitizeNonNegativeNumber(params.damage, 0)),
-    );
+    const rawDamage = sanitizeNonNegativeNumber(params.damage, 0);
+    const damage =
+      rawDamage > 0
+        ? Math.max(1, Math.round(rawDamage * this.damageTakenScale))
+        : 0;
     this.shield = Math.max(0, this.shield - damage);
     this.damageTaken += damage;
     this.lastHitReason =
@@ -2960,23 +3008,56 @@ export interface VrAriaReceptionDialogue {
   readonly rankBadgeJa: string;
 }
 
+const VALID_VR_DIVER_RANKS: ReadonlySet<VrDiverRank> = new Set([
+  'UNRANKED',
+  'RANK_E',
+  'RANK_D',
+  'RANK_C',
+  'RANK_B',
+  'RANK_A',
+  'RANK_S',
+]);
+
+function formatDiverRankBadgeJa(diverRank: VrDiverRank): string {
+  switch (diverRank) {
+    case 'RANK_E':
+      return 'RANK E（公式ルーキー）';
+    case 'RANK_D':
+      return 'RANK D（公式ダイバー）';
+    case 'RANK_C':
+      return 'RANK C（上級ダイバー）';
+    case 'RANK_B':
+      return 'RANK B（熟練ダイバー）';
+    case 'RANK_A':
+      return 'RANK A（エリートダイバー）';
+    case 'RANK_S':
+      return 'RANK S（レジェンドダイバー）';
+    default:
+      return 'UNRANKED（未認定）';
+  }
+}
+
+function formatDiverRankShortLabel(diverRank: VrDiverRank): string {
+  return diverRank === 'UNRANKED' ? 'UNRANKED' : diverRank.replace('_', ' ');
+}
+
 /**
  * プレイヤーの現在ダイバーランクに応じた受付アンドロイド『アリア』公式導入セリフ＆カッチョのひとことを返す純粋関数。
  */
 export function buildAriaReceptionDialogue(
   diverRank: VrDiverRank,
 ): VrAriaReceptionDialogue {
-  if (diverRank === 'RANK_E') {
+  if (diverRank !== 'UNRANKED') {
     return {
-      diverRank: 'RANK_E',
+      diverRank,
       ariaNameJa: 'アリア',
       ariaTag: 'ARIA // OFFICIAL CONCIERGE',
       ariaLineJa:
-        'おかえりなさい、公式ダイバー。セクター01のハイスコア更新および記録登録が可能です。',
+        'おかえりなさい、公式ダイバー。セクター01のハイスコア更新・Z-カード発行およびショップ利用が可能です。',
       ariaProximityJa:
-        'おかえりなさい、公式ダイバー。セクター01の記録更新・登録が可能です。',
+        'おかえりなさい、公式ダイバー。セクター01の記録更新・カード端末が利用可能です。',
       kacchoLineJa: '次は S ランク狙っていこうぜ！',
-      rankBadgeJa: 'RANK E（公式ルーキー）',
+      rankBadgeJa: formatDiverRankBadgeJa(diverRank),
     };
   }
   return {
@@ -3004,7 +3085,11 @@ export function sanitizeZeroFrontierDiverProfile(
     return createDefaultZeroFrontierDiverProfile();
   }
   const obj = raw as Record<string, unknown>;
-  const diverRank: VrDiverRank = obj.diverRank === 'RANK_E' ? 'RANK_E' : 'UNRANKED';
+  const diverRank: VrDiverRank =
+    typeof obj.diverRank === 'string' &&
+    VALID_VR_DIVER_RANKS.has(obj.diverRank as VrDiverRank)
+      ? (obj.diverRank as VrDiverRank)
+      : 'UNRANKED';
   const bestScore = Math.min(
     999_999,
     Math.floor(sanitizeNonNegativeNumber(Number(obj.bestScore), 0)),
@@ -3051,7 +3136,7 @@ export function computeProvisionalOfficialRank(
   if (safeScore >= VR_OFFICIAL_TOP_RANKERS[1].score) return 2;
   if (safeScore >= VR_OFFICIAL_TOP_RANKERS[2].score) return 3;
 
-  // セクター01 認定ダイバー（RANK E）は Top 100 圏内（#99〜#4）へ滑らかに順位変動
+  // セクター01 認定ダイバー（RANK E 以上）は Top 100 圏内（#99〜#4）へ滑らかに順位変動
   let rawRank: number;
   if (safeScore <= 6000) {
     // 0..6,000pt -> #98..#30（C/B/A/S 評価更新で明確に順位上昇）
@@ -3084,13 +3169,18 @@ export function buildOfficialRankingBoard(
     rankLabelJa:
       playerRank !== null ? `#${playerRank}` : 'UNRANKED（圏外）',
     nameJa: playerNameJa,
-    callsign: profile.diverRank === 'RANK_E' ? 'ROOKIE' : 'CHALLENGER',
+    callsign:
+      profile.diverRank === 'UNRANKED'
+        ? 'CHALLENGER'
+        : profile.diverRank === 'RANK_E'
+          ? 'ROOKIE'
+          : 'OFFICIAL',
     score: playerRank !== null ? profile.bestScore : null,
     styleJa:
       playerRank !== null
-        ? `公式ルーキー認定済（クリア ${profile.clearCount}回・累計反転 ${profile.totalReversals}回）`
+        ? `公式ダイバー認定済（クリア ${profile.clearCount}回・累計反転 ${profile.totalReversals}回）`
         : 'セクター01認定試験クリアで公式ランキング登録解放',
-    diverRankLabel: profile.diverRank === 'RANK_E' ? 'RANK E' : 'UNRANKED',
+    diverRankLabel: formatDiverRankShortLabel(profile.diverRank),
     isPlayer: true,
     inTop100: playerRank !== null && playerRank <= 100,
   };
@@ -3172,7 +3262,7 @@ export function evaluateDiverRankProgression(
   }
 
   const promotedToRankE = prevRank === 'UNRANKED';
-  const newRank: VrDiverRank = 'RANK_E';
+  const newRank: VrDiverRank = prevRank === 'UNRANKED' ? 'RANK_E' : prevRank;
   const nextClearCount = Math.min(999_999, prevProfile.clearCount + 1);
   const isNewBestScore = safeScore > prevProfile.bestScore;
   const nextBestScore = Math.max(prevProfile.bestScore, safeScore);
@@ -3668,11 +3758,167 @@ export const VR_REAL_SFX_CATALOG: Readonly<Record<VrRealSfxKey, VrRealSfxSpec>> 
     maxConcurrent: 2,
     sendWet: true,
   },
+  // PR #3: ロビーUI・カード発行機・ショップ・Z-カード専用技（すべてオンデマンド読み込み）
+  vr_ui_confirm_10: {
+    key: 'vr_ui_confirm_10',
+    filename: 'vr_ui_confirm_10.mp3',
+    preload: false,
+    gain: 0.56,
+    minIntervalSec: 0.06,
+    pitchMin: 0.98,
+    pitchMax: 1.02,
+    maxConcurrent: 3,
+    sendWet: false,
+  },
+  vr_ui_confirm_14: {
+    key: 'vr_ui_confirm_14',
+    filename: 'vr_ui_confirm_14.mp3',
+    preload: false,
+    gain: 0.60,
+    minIntervalSec: 0.06,
+    pitchMin: 0.98,
+    pitchMax: 1.02,
+    maxConcurrent: 3,
+    sendWet: false,
+  },
+  vr_shop_register: {
+    key: 'vr_shop_register',
+    filename: 'vr_shop_register.mp3',
+    preload: false,
+    gain: 0.72,
+    minIntervalSec: 0.12,
+    pitchMin: 0.98,
+    pitchMax: 1.02,
+    maxConcurrent: 2,
+    sendWet: false,
+  },
+  vr_card_display_1: {
+    key: 'vr_card_display_1',
+    filename: 'vr_card_display_1.mp3',
+    preload: false,
+    gain: 0.74,
+    minIntervalSec: 0.12,
+    pitchMin: 0.98,
+    pitchMax: 1.02,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_item_get_2: {
+    key: 'vr_item_get_2',
+    filename: 'vr_item_get_2.mp3',
+    preload: false,
+    gain: 0.78,
+    minIntervalSec: 0.12,
+    pitchMin: 0.98,
+    pitchMax: 1.02,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_card_gleam_1: {
+    key: 'vr_card_gleam_1',
+    filename: 'vr_card_gleam_1.mp3',
+    preload: false,
+    gain: 0.78,
+    minIntervalSec: 0.08,
+    pitchMin: 0.96,
+    pitchMax: 1.04,
+    maxConcurrent: 3,
+    sendWet: true,
+  },
+  vr_card_gleam_3: {
+    key: 'vr_card_gleam_3',
+    filename: 'vr_card_gleam_3.mp3',
+    preload: false,
+    gain: 0.84,
+    minIntervalSec: 0.10,
+    pitchMin: 0.98,
+    pitchMax: 1.03,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_stadium_cheer: {
+    key: 'vr_stadium_cheer',
+    filename: 'vr_stadium_cheer.mp3',
+    preload: false,
+    gain: 0.76,
+    minIntervalSec: 0.25,
+    pitchMin: 0.98,
+    pitchMax: 1.02,
+    maxConcurrent: 1,
+    sendWet: true,
+  },
+  vr_cheer_applause: {
+    key: 'vr_cheer_applause',
+    filename: 'vr_cheer_applause.mp3',
+    preload: false,
+    gain: 0.74,
+    minIntervalSec: 0.25,
+    pitchMin: 0.98,
+    pitchMax: 1.02,
+    maxConcurrent: 1,
+    sendWet: true,
+  },
+  vr_missile: {
+    key: 'vr_missile',
+    filename: 'vr_missile.mp3',
+    preload: false,
+    gain: 0.84,
+    minIntervalSec: 0.08,
+    pitchMin: 0.95,
+    pitchMax: 1.05,
+    maxConcurrent: 3,
+    sendWet: true,
+  },
+  vr_melee_hit_4: {
+    key: 'vr_melee_hit_4',
+    filename: 'vr_melee_hit_4.mp3',
+    preload: false,
+    gain: 0.86,
+    minIntervalSec: 0.08,
+    pitchMin: 0.96,
+    pitchMax: 1.04,
+    maxConcurrent: 3,
+    sendWet: true,
+  },
+  vr_cannon_fire_2: {
+    key: 'vr_cannon_fire_2',
+    filename: 'vr_cannon_fire_2.mp3',
+    preload: false,
+    gain: 0.92,
+    minIntervalSec: 0.20,
+    pitchMin: 0.97,
+    pitchMax: 1.03,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_warp: {
+    key: 'vr_warp',
+    filename: 'vr_warp.mp3',
+    preload: false,
+    gain: 0.76,
+    minIntervalSec: 0.12,
+    pitchMin: 0.96,
+    pitchMax: 1.04,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
 };
 
 export const VR_PRELOAD_SFX_KEYS: readonly VrRealSfxKey[] = (
   Object.keys(VR_REAL_SFX_CATALOG) as VrRealSfxKey[]
 ).filter((key) => VR_REAL_SFX_CATALOG[key].preload);
+
+export const VR_LOBBY_ONDEMAND_SFX_KEYS: readonly VrRealSfxKey[] = [
+  'vr_ui_confirm_10',
+  'vr_ui_confirm_14',
+  'vr_shop_register',
+  'vr_card_display_1',
+  'vr_item_get_2',
+  'vr_card_gleam_1',
+  'vr_card_gleam_3',
+  'vr_cheer_applause',
+  'vr_stadium_cheer',
+] as const;
 
 /**
  * `import.meta.env.BASE_URL` 準拠の安全な VR 音声 URL を構築する純粋関数。
@@ -3802,6 +4048,857 @@ export function computeZeroNovaKnockbackOffset(
     dz: (vz / len) * safePush,
   };
 }
+
+// =============================================================================
+// PR #3: Z-カード 8 種カタログ・二層経済（ZC / 円）・発行機・ショップ・装備枠・戦闘補正（純粋ロジック）
+// =============================================================================
+
+const ZCARD_CATALOG_BY_ID: ReadonlyMap<string, VrZCardDef> = new Map(
+  VR_ZCARD_CATALOG.map((card) => [card.id, card]),
+);
+
+const ZCARD_IDS_BY_RARITY: Readonly<Record<VrZCardRarity, readonly VrZCardId[]>> = {
+  N: VR_ZCARD_CATALOG.filter((c) => c.rarity === 'N').map((c) => c.id),
+  R: VR_ZCARD_CATALOG.filter((c) => c.rarity === 'R').map((c) => c.id),
+  SR: VR_ZCARD_CATALOG.filter((c) => c.rarity === 'SR').map((c) => c.id),
+  SSR: VR_ZCARD_CATALOG.filter((c) => c.rarity === 'SSR').map((c) => c.id),
+  LEGEND: VR_ZCARD_CATALOG.filter((c) => c.rarity === 'LEGEND').map((c) => c.id),
+};
+
+const MAX_ZC_BALANCE = 9_999_999;
+const MAX_OWNED_CARD_STACK = 999;
+
+const SPECIAL_MOVE_META: Readonly<
+  Record<
+    VrSpecialMoveId,
+    {
+      readonly labelEn: string;
+      readonly labelJa: string;
+      readonly icon: string;
+    }
+  >
+> = {
+  zero_nova: {
+    labelEn: 'ZERO NOVA',
+    labelJa: 'ゼロ・ノヴァ',
+    icon: '💥',
+  },
+  tri_missile: {
+    labelEn: 'TRI MISSILE',
+    labelJa: 'トライ・ミサイルポッド',
+    icon: '🚀',
+  },
+  plasma_blade: {
+    labelEn: 'PLASMA BLADE',
+    labelJa: 'プラズマ・ブレード改',
+    icon: '⚔️',
+  },
+  atlas_buster: {
+    labelEn: 'ATLAS BUSTER',
+    labelJa: 'アトラス・バスター',
+    icon: '☄️',
+  },
+};
+
+export function getZCardDefById(cardId: string): VrZCardDef | null {
+  return ZCARD_CATALOG_BY_ID.get(cardId) ?? null;
+}
+
+/**
+ * ランク別 Z-カード装備枠上限を返す純粋関数。
+ * - `UNRANKED`: 1枠
+ * - `RANK E` / `RANK D`: 2枠
+ * - `RANK C` / `RANK B` / `RANK A`: 3枠
+ * - `RANK S`: 4枠
+ */
+export function getZCardEquipSlotLimit(rank: VrDiverRank): number {
+  switch (rank) {
+    case 'UNRANKED':
+      return 1;
+    case 'RANK_E':
+    case 'RANK_D':
+      return 2;
+    case 'RANK_C':
+    case 'RANK_B':
+    case 'RANK_A':
+      return 3;
+    case 'RANK_S':
+      return 4;
+  }
+}
+
+/**
+ * 旧セーブ・破損オブジェクトから安全に二層経済データを復元する純粋関数。
+ */
+export function sanitizeZeroFrontierEconomy(
+  raw: unknown,
+  diverRank: VrDiverRank = 'UNRANKED',
+): ZeroFrontierEconomyState {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return createDefaultZeroFrontierEconomy();
+  }
+  const obj = raw as Record<string, unknown>;
+  const zc =
+    typeof obj.zc === 'number' && Number.isFinite(obj.zc) && obj.zc >= 0
+      ? Math.min(MAX_ZC_BALANCE, Math.floor(obj.zc))
+      : 0;
+
+  const ownedCards: Record<string, number> = {};
+  if (obj.ownedCards && typeof obj.ownedCards === 'object' && !Array.isArray(obj.ownedCards)) {
+    const entries = Object.entries(obj.ownedCards as Record<string, unknown>);
+    for (let i = 0; i < entries.length; i += 1) {
+      const [id, countRaw] = entries[i];
+      if (!ZCARD_CATALOG_BY_ID.has(id)) continue;
+      if (typeof countRaw !== 'number' || !Number.isFinite(countRaw) || countRaw <= 0) {
+        continue;
+      }
+      ownedCards[id] = Math.min(MAX_OWNED_CARD_STACK, Math.floor(countRaw));
+    }
+  }
+
+  const pendingDrops: VrPendingCardDrop[] = [];
+  if (Array.isArray(obj.pendingDrops)) {
+    const seenDropIds = new Set<string>();
+    for (
+      let i = 0;
+      i < obj.pendingDrops.length && pendingDrops.length < VR_ZCARD_MAX_PENDING_DROPS;
+      i += 1
+    ) {
+      const item = obj.pendingDrops[i];
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const d = item as Record<string, unknown>;
+      const cardId = typeof d.cardId === 'string' ? d.cardId : '';
+      const def = ZCARD_CATALOG_BY_ID.get(cardId);
+      if (!def) continue;
+      const dropId =
+        typeof d.dropId === 'string' && d.dropId.trim().length > 0
+          ? d.dropId.trim().slice(0, 64)
+          : `drop_${i}_${def.id}`;
+      if (seenDropIds.has(dropId)) continue;
+      seenDropIds.add(dropId);
+      pendingDrops.push({
+        dropId,
+        cardId: def.id,
+        rarity: def.rarity,
+      });
+    }
+  }
+
+  const maxSlots = getZCardEquipSlotLimit(diverRank);
+  const equippedCardIds: VrZCardId[] = [];
+  if (Array.isArray(obj.equippedCardIds)) {
+    const seenEquip = new Set<string>();
+    for (let i = 0; i < obj.equippedCardIds.length && equippedCardIds.length < maxSlots; i += 1) {
+      const rawId = obj.equippedCardIds[i];
+      if (typeof rawId !== 'string') continue;
+      if (!ZCARD_CATALOG_BY_ID.has(rawId) || seenEquip.has(rawId)) continue;
+      if ((ownedCards[rawId] ?? 0) <= 0) continue;
+      seenEquip.add(rawId);
+      equippedCardIds.push(rawId as VrZCardId);
+    }
+  }
+
+  return {
+    zc,
+    ownedCards,
+    pendingDrops,
+    equippedCardIds,
+  };
+}
+
+/**
+ * 装備中 Z-カード一覧から、戦闘中の実戦補正およびアクティブ必殺技を算出する純粋関数。
+ * 必殺技換装の固定優先順位: `atlas_buster > plasma_blade > tri_missile > zero_nova`
+ */
+export function computeZCardCombatModifiers(
+  equippedCardIds: readonly VrZCardId[],
+): VrZCardCombatModifiers {
+  const unique: VrZCardId[] = [];
+  const set = new Set<VrZCardId>();
+  for (let i = 0; i < equippedCardIds.length; i += 1) {
+    const id = equippedCardIds[i];
+    if (ZCARD_CATALOG_BY_ID.has(id) && !set.has(id)) {
+      set.add(id);
+      unique.push(id);
+    }
+  }
+
+  const hasPulseAccel = set.has('pulse_accelerator');
+  const hasAegis = set.has('aegis_reflect');
+  const hasTriMissile = set.has('tri_missile_pod');
+  const hasThunderPhantom = set.has('thunder_phantom');
+  const hasPlasmaBlade = set.has('plasma_blade_kai');
+  const hasChronoDistortion = set.has('chrono_distortion');
+  const hasAtlasBuster = set.has('atlas_buster');
+  const hasZeroInfinity = set.has('zero_infinity');
+
+  let specialMoveId: VrSpecialMoveId = 'zero_nova';
+  if (hasAtlasBuster) {
+    specialMoveId = 'atlas_buster';
+  } else if (hasPlasmaBlade) {
+    specialMoveId = 'plasma_blade';
+  } else if (hasTriMissile) {
+    specialMoveId = 'tri_missile';
+  }
+
+  const meta = SPECIAL_MOVE_META[specialMoveId];
+
+  return {
+    equippedCardIds: unique,
+    pulseIntervalScale: hasPulseAccel ? 0.8 : 1.0,
+    pulseSpeedScale: hasPulseAccel ? 1.2 : 1.0,
+    reversalWindowBonusSec: hasAegis ? 0.06 : 0,
+    damageTakenScale: hasAegis ? 0.75 : 1.0,
+    dodgeDistanceScale: hasThunderPhantom ? 1.4 : 1.0,
+    hasThunderPhantom,
+    hasChronoDistortion,
+    hasZeroInfinity,
+    specialMoveId,
+    specialMoveLabelEn: meta.labelEn,
+    specialMoveLabelJa: meta.labelJa,
+    specialMoveIcon: meta.icon,
+  };
+}
+
+/**
+ * 装備中 Z-カードが必要とするオンデマンド効果音キー一覧を返す純粋関数。
+ */
+export function getRequiredSfxKeysForEquippedCards(
+  equippedCardIds: readonly VrZCardId[],
+): readonly VrRealSfxKey[] {
+  const keys: VrRealSfxKey[] = [];
+  const add = (k: VrRealSfxKey): void => {
+    if (!keys.includes(k)) keys.push(k);
+  };
+  for (let i = 0; i < equippedCardIds.length; i += 1) {
+    switch (equippedCardIds[i]) {
+      case 'tri_missile_pod':
+        add('vr_missile');
+        break;
+      case 'thunder_phantom':
+        add('vr_evo_bolt');
+        break;
+      case 'plasma_blade_kai':
+        add('vr_card_gleam_1');
+        add('vr_melee_hit_4');
+        break;
+      case 'chrono_distortion':
+        add('vr_evo_chrono');
+        break;
+      case 'atlas_buster':
+        add('vr_cannon_fire_2');
+        break;
+      case 'zero_infinity':
+        add('vr_warp');
+        break;
+      default:
+        break;
+    }
+  }
+  return keys;
+}
+
+function nextSeededUnit(seedState: { value: number }): number {
+  seedState.value = (Math.imul(seedState.value, 1_664_525) + 1_013_904_223) >>> 0;
+  return seedState.value / 4_294_967_296;
+}
+
+function pickRarityFromWeights(
+  roll01: number,
+  weights: readonly { readonly rarity: VrZCardRarity; readonly weight: number }[],
+): VrZCardRarity {
+  let total = 0;
+  for (let i = 0; i < weights.length; i += 1) {
+    total += weights[i].weight;
+  }
+  let cursor = Math.max(0, Math.min(0.999999, roll01)) * total;
+  for (let i = 0; i < weights.length; i += 1) {
+    cursor -= weights[i].weight;
+    if (cursor < 0) return weights[i].rarity;
+  }
+  return weights[weights.length - 1].rarity;
+}
+
+function pickCardIdForRarity(rarity: VrZCardRarity, roll01: number): VrZCardId {
+  const pool = ZCARD_IDS_BY_RARITY[rarity];
+  const idx = Math.min(pool.length - 1, Math.floor(Math.max(0, roll01) * pool.length));
+  return pool[idx];
+}
+
+/**
+ * 模擬戦クリア報酬（ZC ＋ 未発行暗号化データドロップ 1〜2 個）を決定論的に算出する純粋関数。
+ * - `chapter1_lab` の勝利時のみ付与。練習室・敗北・中断は 0 ZC / 0 ドロップ。
+ * - 街の円（Wallet）は一切参照・変更しない。
+ */
+export function computeVrCombatClearRewards(params: {
+  readonly stageId: VrStageId;
+  readonly outcome: 'victory' | 'defeat' | 'aborted';
+  readonly rank: VrCombatRank;
+  readonly isFirstChapter1Clear: boolean;
+  readonly seed?: number;
+  readonly runId?: number;
+}): VrCombatRewardGrant {
+  if (params.stageId !== 'chapter1_lab' || params.outcome !== 'victory') {
+    return {
+      zcEarned: 0,
+      firstClearBonusZc: 0,
+      totalZcEarned: 0,
+      droppedCards: [],
+    };
+  }
+
+  let zcEarned = 150;
+  switch (params.rank) {
+    case 'S':
+      zcEarned = 340;
+      break;
+    case 'A':
+      zcEarned = 260;
+      break;
+    case 'B':
+      zcEarned = 200;
+      break;
+    case 'C':
+      zcEarned = 150;
+      break;
+    case 'D':
+      zcEarned = 120;
+      break;
+  }
+
+  const firstClearBonusZc = params.isFirstChapter1Clear ? 120 : 0;
+  const totalZcEarned = zcEarned + firstClearBonusZc;
+
+  const baseSeed =
+    typeof params.seed === 'number' && Number.isFinite(params.seed)
+      ? Math.abs(Math.floor(params.seed)) >>> 0
+      : (Date.now() ^ ((params.runId ?? 1) * 2654435761)) >>> 0;
+  const rng = { value: baseSeed || 0x13579bdf };
+  const runTag = Math.max(1, Math.floor(params.runId ?? 1));
+
+  const droppedCards: VrPendingCardDrop[] = [];
+  let dropCount = 1;
+  if (params.rank === 'S' || params.rank === 'A') {
+    dropCount = 2;
+  } else if (params.rank === 'B') {
+    dropCount = nextSeededUnit(rng) < 0.4 ? 2 : 1;
+  }
+
+  for (let slot = 0; slot < dropCount; slot += 1) {
+    const rRoll = nextSeededUnit(rng);
+    const cRoll = nextSeededUnit(rng);
+    let rarity: VrZCardRarity;
+    if (params.rank === 'S') {
+      rarity =
+        slot === 0
+          ? pickRarityFromWeights(rRoll, [
+              { rarity: 'SR', weight: 55 },
+              { rarity: 'SSR', weight: 37 },
+              { rarity: 'LEGEND', weight: 8 },
+            ])
+          : pickRarityFromWeights(rRoll, [
+              { rarity: 'R', weight: 45 },
+              { rarity: 'SR', weight: 43 },
+              { rarity: 'SSR', weight: 10 },
+              { rarity: 'LEGEND', weight: 2 },
+            ]);
+    } else if (params.rank === 'A') {
+      rarity =
+        slot === 0
+          ? pickRarityFromWeights(rRoll, [
+              { rarity: 'R', weight: 42 },
+              { rarity: 'SR', weight: 46 },
+              { rarity: 'SSR', weight: 12 },
+            ])
+          : pickRarityFromWeights(rRoll, [
+              { rarity: 'N', weight: 40 },
+              { rarity: 'R', weight: 45 },
+              { rarity: 'SR', weight: 15 },
+            ]);
+    } else if (params.rank === 'B') {
+      rarity =
+        slot === 0
+          ? pickRarityFromWeights(rRoll, [
+              { rarity: 'N', weight: 40 },
+              { rarity: 'R', weight: 48 },
+              { rarity: 'SR', weight: 12 },
+            ])
+          : pickRarityFromWeights(rRoll, [
+              { rarity: 'N', weight: 65 },
+              { rarity: 'R', weight: 35 },
+            ]);
+    } else {
+      rarity = pickRarityFromWeights(rRoll, [
+        { rarity: 'N', weight: 65 },
+        { rarity: 'R', weight: 35 },
+      ]);
+    }
+
+    const cardId = pickCardIdForRarity(rarity, cRoll);
+    droppedCards.push({
+      dropId: `drop_${runTag}_${baseSeed.toString(36)}_${slot}_${cardId}`,
+      cardId,
+      rarity,
+    });
+  }
+
+  return {
+    zcEarned,
+    firstClearBonusZc,
+    totalZcEarned,
+    droppedCards,
+  };
+}
+
+/**
+ * 戦闘報酬（ZC ＋ 未発行ドロップ）を経済状態へ安全に加算する純粋関数（pendingDrops 上限 40 件保護）。
+ */
+export function applyCombatRewardsToEconomy(
+  economy: ZeroFrontierEconomyState,
+  reward: VrCombatRewardGrant,
+): ZeroFrontierEconomyState {
+  const nextZc = Math.min(
+    MAX_ZC_BALANCE,
+    Math.max(0, Math.floor(economy.zc)) + Math.max(0, Math.floor(reward.totalZcEarned)),
+  );
+  const nextPending = economy.pendingDrops.map((d) => ({ ...d }));
+  const seen = new Set<string>(nextPending.map((d) => d.dropId));
+  for (
+    let i = 0;
+    i < reward.droppedCards.length && nextPending.length < VR_ZCARD_MAX_PENDING_DROPS;
+    i += 1
+  ) {
+    const drop = reward.droppedCards[i];
+    if (seen.has(drop.dropId)) continue;
+    seen.add(drop.dropId);
+    nextPending.push({ ...drop });
+  }
+  return {
+    zc: nextZc,
+    ownedCards: { ...economy.ownedCards },
+    pendingDrops: nextPending,
+    equippedCardIds: [...economy.equippedCardIds],
+  };
+}
+
+export interface VrCardIssueSingleResult {
+  readonly ok: boolean;
+  readonly reason: 'ok' | 'drop_not_found' | 'insufficient_zc';
+  readonly issuedCard: VrZCardDef | null;
+  readonly dropId: string;
+  readonly zcSpent: number;
+  readonly requiredZc: number;
+  readonly nextEconomy: ZeroFrontierEconomyState;
+}
+
+/**
+ * 【カード発行機】未発行の暗号化データ 1 件を ZC 消費で物理 Z-カードへ発行する純粋関数。
+ */
+export function issueSinglePendingCard(
+  economy: ZeroFrontierEconomyState,
+  dropId: string,
+): VrCardIssueSingleResult {
+  const idx = economy.pendingDrops.findIndex((d) => d.dropId === dropId);
+  if (idx < 0) {
+    return {
+      ok: false,
+      reason: 'drop_not_found',
+      issuedCard: null,
+      dropId,
+      zcSpent: 0,
+      requiredZc: 0,
+      nextEconomy: economy,
+    };
+  }
+  const drop = economy.pendingDrops[idx];
+  const cardDef = getZCardDefById(drop.cardId);
+  if (!cardDef) {
+    return {
+      ok: false,
+      reason: 'drop_not_found',
+      issuedCard: null,
+      dropId,
+      zcSpent: 0,
+      requiredZc: 0,
+      nextEconomy: economy,
+    };
+  }
+  if (economy.zc < cardDef.issueCostZc) {
+    return {
+      ok: false,
+      reason: 'insufficient_zc',
+      issuedCard: cardDef,
+      dropId,
+      zcSpent: 0,
+      requiredZc: cardDef.issueCostZc,
+      nextEconomy: economy,
+    };
+  }
+
+  const nextPending = economy.pendingDrops.filter((_, i) => i !== idx);
+  const nextOwned: Record<string, number> = { ...economy.ownedCards };
+  nextOwned[cardDef.id] = Math.min(
+    MAX_OWNED_CARD_STACK,
+    (nextOwned[cardDef.id] ?? 0) + 1,
+  );
+
+  return {
+    ok: true,
+    reason: 'ok',
+    issuedCard: cardDef,
+    dropId,
+    zcSpent: cardDef.issueCostZc,
+    requiredZc: cardDef.issueCostZc,
+    nextEconomy: {
+      zc: economy.zc - cardDef.issueCostZc,
+      ownedCards: nextOwned,
+      pendingDrops: nextPending,
+      equippedCardIds: [...economy.equippedCardIds],
+    },
+  };
+}
+
+export interface VrCardIssueBulkResult {
+  readonly ok: boolean;
+  readonly issuedCards: readonly VrZCardDef[];
+  readonly totalZcSpent: number;
+  readonly skippedForZcCount: number;
+  readonly nextEconomy: ZeroFrontierEconomyState;
+}
+
+/**
+ * 【カード発行機】N / R レアの未発行データを所持 ZC の範囲でまとめて一括発行する純粋関数。
+ * SR / SSR / LEGEND は演出を楽しむため未発行のまま保持する。
+ */
+export function issueBulkNrPendingCards(
+  economy: ZeroFrontierEconomyState,
+): VrCardIssueBulkResult {
+  let remainingZc = economy.zc;
+  const nextOwned: Record<string, number> = { ...economy.ownedCards };
+  const nextPending: VrPendingCardDrop[] = [];
+  const issuedCards: VrZCardDef[] = [];
+  let totalZcSpent = 0;
+  let skippedForZcCount = 0;
+
+  for (let i = 0; i < economy.pendingDrops.length; i += 1) {
+    const drop = economy.pendingDrops[i];
+    const def = getZCardDefById(drop.cardId);
+    if (!def || (def.rarity !== 'N' && def.rarity !== 'R')) {
+      nextPending.push({ ...drop });
+      continue;
+    }
+    if (remainingZc >= def.issueCostZc) {
+      remainingZc -= def.issueCostZc;
+      totalZcSpent += def.issueCostZc;
+      nextOwned[def.id] = Math.min(MAX_OWNED_CARD_STACK, (nextOwned[def.id] ?? 0) + 1);
+      issuedCards.push(def);
+    } else {
+      skippedForZcCount += 1;
+      nextPending.push({ ...drop });
+    }
+  }
+
+  return {
+    ok: issuedCards.length > 0,
+    issuedCards,
+    totalZcSpent,
+    skippedForZcCount,
+    nextEconomy: {
+      zc: remainingZc,
+      ownedCards: nextOwned,
+      pendingDrops: nextPending,
+      equippedCardIds: [...economy.equippedCardIds],
+    },
+  };
+}
+
+export interface VrShopCardAvailability {
+  readonly purchasable: boolean;
+  readonly reason: 'ok' | 'not_for_sale' | 'rank_locked';
+  readonly unlockHintJa: string;
+}
+
+const HIGH_RANK_SSR_UNLOCKED: ReadonlySet<VrDiverRank> = new Set<VrDiverRank>([
+  'RANK_D',
+  'RANK_C',
+  'RANK_B',
+  'RANK_A',
+  'RANK_S',
+]);
+
+/**
+ * 【カードショップ】ランク・ベストスコア連動の購入解放条件を判定する純粋関数。
+ * - `UNRANKED`: N のみ購入可
+ * - `RANK E`: R・SR 入荷
+ * - `RANK E` かつベストスコア `45,000` 以上、または `RANK D` 以上: SSR 入荷
+ * - `LEGEND`: 非売品
+ */
+export function getShopCardAvailability(
+  card: VrZCardDef,
+  profile: Pick<ZeroFrontierDiverProfile, 'diverRank' | 'bestScore'>,
+): VrShopCardAvailability {
+  if (card.buyPriceYen === null || card.rarity === 'LEGEND') {
+    return {
+      purchasable: false,
+      reason: 'not_for_sale',
+      unlockHintJa: '非売品（Sランク勝利ドロップ限定）',
+    };
+  }
+  if (card.rarity === 'N') {
+    return { purchasable: true, reason: 'ok', unlockHintJa: '' };
+  }
+  if (card.rarity === 'R' || card.rarity === 'SR') {
+    if (profile.diverRank !== 'UNRANKED') {
+      return { purchasable: true, reason: 'ok', unlockHintJa: '' };
+    }
+    return {
+      purchasable: false,
+      reason: 'rank_locked',
+      unlockHintJa: 'RANK E 昇格で入荷（セクター01初回クリア）',
+    };
+  }
+  // SSR
+  if (
+    HIGH_RANK_SSR_UNLOCKED.has(profile.diverRank) ||
+    (profile.diverRank === 'RANK_E' && profile.bestScore >= 45_000)
+  ) {
+    return { purchasable: true, reason: 'ok', unlockHintJa: '' };
+  }
+  return {
+    purchasable: false,
+    reason: 'rank_locked',
+    unlockHintJa: 'RANK E ＆ ベストスコア 45,000 以上（または上位ランク）で入荷',
+  };
+}
+
+export interface VrShopBuyResult {
+  readonly ok: boolean;
+  readonly reason:
+    | 'ok'
+    | 'card_not_found'
+    | 'not_for_sale'
+    | 'rank_locked'
+    | 'insufficient_yen';
+  readonly card: VrZCardDef | null;
+  readonly yenSpent: number;
+  readonly nextWalletBalanceYen: number;
+  readonly nextEconomy: ZeroFrontierEconomyState;
+}
+
+/**
+ * 【カードショップ】街の現実通貨（円）で Z-カードを購入する純粋計算関数。
+ */
+export function buyZCardWithYen(
+  economy: ZeroFrontierEconomyState,
+  cardId: VrZCardId,
+  walletBalanceYen: number,
+  profile: Pick<ZeroFrontierDiverProfile, 'diverRank' | 'bestScore'>,
+): VrShopBuyResult {
+  const safeWallet = Math.max(0, Math.floor(sanitizeNonNegativeNumber(walletBalanceYen, 0)));
+  const card = getZCardDefById(cardId);
+  if (!card) {
+    return {
+      ok: false,
+      reason: 'card_not_found',
+      card: null,
+      yenSpent: 0,
+      nextWalletBalanceYen: safeWallet,
+      nextEconomy: economy,
+    };
+  }
+  const avail = getShopCardAvailability(card, profile);
+  if (!avail.purchasable || card.buyPriceYen === null) {
+    return {
+      ok: false,
+      reason: avail.reason === 'not_for_sale' ? 'not_for_sale' : 'rank_locked',
+      card,
+      yenSpent: 0,
+      nextWalletBalanceYen: safeWallet,
+      nextEconomy: economy,
+    };
+  }
+  if (safeWallet < card.buyPriceYen) {
+    return {
+      ok: false,
+      reason: 'insufficient_yen',
+      card,
+      yenSpent: 0,
+      nextWalletBalanceYen: safeWallet,
+      nextEconomy: economy,
+    };
+  }
+
+  const nextOwned: Record<string, number> = { ...economy.ownedCards };
+  nextOwned[card.id] = Math.min(MAX_OWNED_CARD_STACK, (nextOwned[card.id] ?? 0) + 1);
+
+  return {
+    ok: true,
+    reason: 'ok',
+    card,
+    yenSpent: card.buyPriceYen,
+    nextWalletBalanceYen: safeWallet - card.buyPriceYen,
+    nextEconomy: {
+      zc: economy.zc,
+      ownedCards: nextOwned,
+      pendingDrops: economy.pendingDrops.map((d) => ({ ...d })),
+      equippedCardIds: [...economy.equippedCardIds],
+    },
+  };
+}
+
+export interface VrShopSellResult {
+  readonly ok: boolean;
+  readonly reason: 'ok' | 'card_not_found' | 'not_owned';
+  readonly card: VrZCardDef | null;
+  readonly yenEarned: number;
+  readonly autoUnequipped: boolean;
+  readonly nextEconomy: ZeroFrontierEconomyState;
+}
+
+/**
+ * 【カードショップ】所持物理 Z-カードを 1 枚売却して街の現実通貨（円）を得る純粋計算関数。
+ * 売却後に所持枚数が 0 になったカードが装備中だった場合、自動的に装備解除する安全処理を含む。
+ */
+export function sellZCardForYen(
+  economy: ZeroFrontierEconomyState,
+  cardId: VrZCardId,
+): VrShopSellResult {
+  const card = getZCardDefById(cardId);
+  if (!card) {
+    return {
+      ok: false,
+      reason: 'card_not_found',
+      card: null,
+      yenEarned: 0,
+      autoUnequipped: false,
+      nextEconomy: economy,
+    };
+  }
+  const currentCount = economy.ownedCards[card.id] ?? 0;
+  if (currentCount <= 0) {
+    return {
+      ok: false,
+      reason: 'not_owned',
+      card,
+      yenEarned: 0,
+      autoUnequipped: false,
+      nextEconomy: economy,
+    };
+  }
+
+  const nextOwned: Record<string, number> = { ...economy.ownedCards };
+  const remaining = currentCount - 1;
+  if (remaining > 0) {
+    nextOwned[card.id] = remaining;
+  } else {
+    delete nextOwned[card.id];
+  }
+
+  let autoUnequipped = false;
+  let nextEquipped = [...economy.equippedCardIds];
+  if (remaining <= 0 && nextEquipped.includes(card.id)) {
+    nextEquipped = nextEquipped.filter((id) => id !== card.id);
+    autoUnequipped = true;
+  }
+
+  return {
+    ok: true,
+    reason: 'ok',
+    card,
+    yenEarned: card.sellPriceYen,
+    autoUnequipped,
+    nextEconomy: {
+      zc: economy.zc,
+      ownedCards: nextOwned,
+      pendingDrops: economy.pendingDrops.map((d) => ({ ...d })),
+      equippedCardIds: nextEquipped,
+    },
+  };
+}
+
+export interface VrCardEquipToggleResult {
+  readonly ok: boolean;
+  readonly equipped: boolean;
+  readonly reason:
+    | 'equipped'
+    | 'unequipped'
+    | 'card_not_found'
+    | 'not_owned'
+    | 'slot_limit_reached';
+  readonly slotLimit: number;
+  readonly nextEconomy: ZeroFrontierEconomyState;
+}
+
+/**
+ * 【カード装備】Z-カードの装備／解除をトグルする純粋関数（重複装備不可・ランク別枠上限厳守）。
+ */
+export function toggleEquipZCard(
+  economy: ZeroFrontierEconomyState,
+  cardId: VrZCardId,
+  diverRank: VrDiverRank,
+): VrCardEquipToggleResult {
+  const slotLimit = getZCardEquipSlotLimit(diverRank);
+  const card = getZCardDefById(cardId);
+  if (!card) {
+    return {
+      ok: false,
+      equipped: false,
+      reason: 'card_not_found',
+      slotLimit,
+      nextEconomy: economy,
+    };
+  }
+
+  const alreadyEquipped = economy.equippedCardIds.includes(card.id);
+  if (alreadyEquipped) {
+    return {
+      ok: true,
+      equipped: false,
+      reason: 'unequipped',
+      slotLimit,
+      nextEconomy: {
+        zc: economy.zc,
+        ownedCards: { ...economy.ownedCards },
+        pendingDrops: economy.pendingDrops.map((d) => ({ ...d })),
+        equippedCardIds: economy.equippedCardIds.filter((id) => id !== card.id),
+      },
+    };
+  }
+
+  if ((economy.ownedCards[card.id] ?? 0) <= 0) {
+    return {
+      ok: false,
+      equipped: false,
+      reason: 'not_owned',
+      slotLimit,
+      nextEconomy: economy,
+    };
+  }
+
+  if (economy.equippedCardIds.length >= slotLimit) {
+    return {
+      ok: false,
+      equipped: false,
+      reason: 'slot_limit_reached',
+      slotLimit,
+      nextEconomy: economy,
+    };
+  }
+
+  return {
+    ok: true,
+    equipped: true,
+    reason: 'equipped',
+    slotLimit,
+    nextEconomy: {
+      zc: economy.zc,
+      ownedCards: { ...economy.ownedCards },
+      pendingDrops: economy.pendingDrops.map((d) => ({ ...d })),
+      equippedCardIds: [...economy.equippedCardIds, card.id],
+    },
+  };
+}
+
 
 
 

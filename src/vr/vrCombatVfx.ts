@@ -15,6 +15,17 @@ import type {
 } from './vrCombatTypes';
 import { getOrCreateVrPbrTextures } from './vrPbrTextures';
 
+export interface VrHomingMissileRenderItem {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly dirX: number;
+  readonly dirY: number;
+  readonly dirZ: number;
+  readonly scale: number;
+  readonly isInfinityBolt?: boolean;
+}
+
 export interface VrCombatVfxHandle {
   readonly root: THREE.Group;
   attachPlayerBlaster(handBoneOrParent: THREE.Object3D | null): void;
@@ -27,6 +38,7 @@ export interface VrCombatVfxHandle {
   resetRun(): void;
   syncProjectiles(items: readonly VrPulseProjectileRenderItem[]): void;
   syncEnemyProjectiles(items: readonly VrPulseProjectileRenderItem[]): void;
+  syncHomingMissiles(items: readonly VrHomingMissileRenderItem[]): void;
   syncTelegraphs(items: readonly VrTelegraphRenderItem[]): void;
   spawnHitSparks(
     x: number,
@@ -45,6 +57,21 @@ export interface VrCombatVfxHandle {
     heavy?: boolean;
   }): void;
   spawnZeroNovaDome(x: number, y: number, z: number, maxRadiusM: number): void;
+  spawnPlasmaBladeSlash(
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    radiusM: number,
+  ): void;
+  spawnAtlasBusterBeam(
+    x: number,
+    y: number,
+    z: number,
+    dirX: number,
+    dirZ: number,
+    lengthM: number,
+  ): void;
   spawnEnemyDefeatEffect(
     x: number,
     y: number,
@@ -95,6 +122,9 @@ const MAX_LINE_TELEGRAPHS = 12;
 const MAX_LINE_CORRIDOR_INSTANCES = MAX_LINE_TELEGRAPHS * 2; // normal + heavy 外側ガード枠
 const MAX_PROJECTILES = 48;
 const MAX_ENEMY_PROJECTILES = 32;
+const MAX_HOMING_MISSILES = 12;
+const MAX_BLADE_SLASHES = 2;
+const MAX_LASER_BEAMS = 2;
 const MAX_HIT_SPARKS = 96;
 const MAX_REVERSAL_BURSTS = 6;
 const MAX_REVERSAL_RINGS = MAX_REVERSAL_BURSTS * 2;
@@ -2513,6 +2543,267 @@ export function createVrCombatVfx(
     }
   };
 
+  // -------------------------------------------------------------------------
+  // 12. PR #3 Z-カード必殺技プール（3連ミサイル／プラズマ斬撃弧／極太レーザー）
+  //     すべて事前確保・MeshBasicMaterial・NormalBlending・depthWrite: false・regGeo/regMat 登録
+  // -------------------------------------------------------------------------
+  const COL_MISSILE_BODY = new THREE.Color(0x67f8ff);
+  const COL_MISSILE_TRAIL = new THREE.Color(0xfbbf24);
+  const COL_INFINITY_BOLT = new THREE.Color(0xe0ffff);
+  const COL_INFINITY_AURA = new THREE.Color(0xa78bfa);
+
+  const homingBodyGeo = regGeo(new THREE.ConeGeometry(0.11, 0.72, 8));
+  homingBodyGeo.rotateX(Math.PI * 0.5);
+  const homingAuraGeo = regGeo(new THREE.CylinderGeometry(0.15, 0.05, 1.05, 8, 1, true));
+  homingAuraGeo.rotateX(Math.PI * 0.5);
+  homingAuraGeo.translate(0, 0, -0.35);
+
+  const homingBodyMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+    }),
+  );
+  const homingAuraMat = regMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.68,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+
+  const homingBodyInst = new THREE.InstancedMesh(
+    homingBodyGeo,
+    homingBodyMat,
+    MAX_HOMING_MISSILES,
+  );
+  homingBodyInst.name = 'VrVfxHomingMissileBody';
+  homingBodyInst.castShadow = false;
+  homingBodyInst.receiveShadow = false;
+  homingBodyInst.frustumCulled = false;
+  homingBodyInst.renderOrder = 32;
+  root.add(homingBodyInst);
+
+  const homingAuraInst = new THREE.InstancedMesh(
+    homingAuraGeo,
+    homingAuraMat,
+    MAX_HOMING_MISSILES,
+  );
+  homingAuraInst.name = 'VrVfxHomingMissileAura';
+  homingAuraInst.castShadow = false;
+  homingAuraInst.receiveShadow = false;
+  homingAuraInst.frustumCulled = false;
+  homingAuraInst.renderOrder = 31;
+  root.add(homingAuraInst);
+  let prevHomingMissileCount = 0;
+
+  // プラズマ・ブレード改：弧状斬撃プール（2層：外側シアン紫弧＋内側白金刃）
+  const bladeArcOuterGeo = regGeo(
+    new THREE.RingGeometry(0.46, 1.0, 28, 1, -Math.PI * 0.58, Math.PI * 1.16),
+  );
+  bladeArcOuterGeo.rotateX(-Math.PI * 0.5);
+  const bladeArcInnerGeo = regGeo(
+    new THREE.RingGeometry(0.74, 0.98, 28, 1, -Math.PI * 0.52, Math.PI * 1.04),
+  );
+  bladeArcInnerGeo.rotateX(-Math.PI * 0.5);
+
+  interface BladeSlashSlot {
+    active: boolean;
+    age: number;
+    life: number;
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    radiusM: number;
+    group: THREE.Group;
+    outerMesh: THREE.Mesh;
+    outerMat: THREE.MeshBasicMaterial;
+    innerMesh: THREE.Mesh;
+    innerMat: THREE.MeshBasicMaterial;
+  }
+  const bladeSlashSlots: BladeSlashSlot[] = [];
+  let activeBladeSlashCount = 0;
+  let bladeSlashCursor = 0;
+  for (let i = 0; i < MAX_BLADE_SLASHES; i += 1) {
+    const group = new THREE.Group();
+    group.name = `VrVfxPlasmaBlade_${i}`;
+    group.visible = false;
+    const outerMat = regMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xa855f7,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const outerMesh = new THREE.Mesh(bladeArcOuterGeo, outerMat);
+    outerMesh.castShadow = false;
+    outerMesh.receiveShadow = false;
+    outerMesh.frustumCulled = false;
+    outerMesh.renderOrder = 38;
+    group.add(outerMesh);
+
+    const innerMat = regMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xe0ffff,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const innerMesh = new THREE.Mesh(bladeArcInnerGeo, innerMat);
+    innerMesh.position.y = 0.03;
+    innerMesh.castShadow = false;
+    innerMesh.receiveShadow = false;
+    innerMesh.frustumCulled = false;
+    innerMesh.renderOrder = 39;
+    group.add(innerMesh);
+
+    root.add(group);
+    bladeSlashSlots.push({
+      active: false,
+      age: 0,
+      life: 0.38,
+      x: 0,
+      y: 0,
+      z: 0,
+      yaw: 0,
+      radiusM: 6.5,
+      group,
+      outerMesh,
+      outerMat,
+      innerMesh,
+      innerMat,
+    });
+  }
+
+  // アトラス・バスター：極太貫通レーザーキャノン 3層円柱プール
+  const laserOuterGeo = regGeo(new THREE.CylinderGeometry(1.15, 1.15, 1.0, 16, 1, true));
+  laserOuterGeo.rotateX(Math.PI * 0.5);
+  laserOuterGeo.translate(0, 0, 0.5);
+  const laserMidGeo = regGeo(new THREE.CylinderGeometry(0.68, 0.68, 1.0, 14, 1, true));
+  laserMidGeo.rotateX(Math.PI * 0.5);
+  laserMidGeo.translate(0, 0, 0.5);
+  const laserCoreGeo = regGeo(new THREE.CylinderGeometry(0.32, 0.32, 1.0, 12, 1, true));
+  laserCoreGeo.rotateX(Math.PI * 0.5);
+  laserCoreGeo.translate(0, 0, 0.5);
+  const laserMuzzleGeo = regGeo(new THREE.RingGeometry(0.45, 1.45, 24));
+
+  interface LaserBeamSlot {
+    active: boolean;
+    age: number;
+    life: number;
+    lengthM: number;
+    group: THREE.Group;
+    outerMat: THREE.MeshBasicMaterial;
+    midMat: THREE.MeshBasicMaterial;
+    coreMat: THREE.MeshBasicMaterial;
+    muzzleMesh: THREE.Mesh;
+    muzzleMat: THREE.MeshBasicMaterial;
+  }
+  const laserBeamSlots: LaserBeamSlot[] = [];
+  let activeLaserBeamCount = 0;
+  let laserBeamCursor = 0;
+  for (let i = 0; i < MAX_LASER_BEAMS; i += 1) {
+    const group = new THREE.Group();
+    group.name = `VrVfxAtlasBuster_${i}`;
+    group.visible = false;
+
+    const outerMat = regMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        transparent: true,
+        opacity: 0.48,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const outerMesh = new THREE.Mesh(laserOuterGeo, outerMat);
+    outerMesh.castShadow = false;
+    outerMesh.receiveShadow = false;
+    outerMesh.frustumCulled = false;
+    outerMesh.renderOrder = 37;
+    group.add(outerMesh);
+
+    const midMat = regMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x38f6ff,
+        transparent: true,
+        opacity: 0.78,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const midMesh = new THREE.Mesh(laserMidGeo, midMat);
+    midMesh.castShadow = false;
+    midMesh.receiveShadow = false;
+    midMesh.frustumCulled = false;
+    midMesh.renderOrder = 38;
+    group.add(midMesh);
+
+    const coreMat = regMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const coreMesh = new THREE.Mesh(laserCoreGeo, coreMat);
+    coreMesh.castShadow = false;
+    coreMesh.receiveShadow = false;
+    coreMesh.frustumCulled = false;
+    coreMesh.renderOrder = 39;
+    group.add(coreMesh);
+
+    const muzzleMat = regMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.NormalBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    const muzzleMesh = new THREE.Mesh(laserMuzzleGeo, muzzleMat);
+    muzzleMesh.position.z = 0.25;
+    muzzleMesh.castShadow = false;
+    muzzleMesh.receiveShadow = false;
+    muzzleMesh.frustumCulled = false;
+    muzzleMesh.renderOrder = 40;
+    group.add(muzzleMesh);
+
+    root.add(group);
+    laserBeamSlots.push({
+      active: false,
+      age: 0,
+      life: 0.62,
+      lengthM: 28,
+      group,
+      outerMat,
+      midMat,
+      coreMat,
+      muzzleMesh,
+      muzzleMat,
+    });
+  }
+
   const resetAllPools = (): void => {
     // 1. 光弾プール退避
     for (let i = 0; i < MAX_PROJECTILES; i += 1) {
@@ -2522,6 +2813,26 @@ export function createVrCombatVfx(
     projCoreInst.instanceMatrix.needsUpdate = true;
     projAuraInst.instanceMatrix.needsUpdate = true;
     prevProjectileCount = 0;
+
+    for (let i = 0; i < MAX_HOMING_MISSILES; i += 1) {
+      homingBodyInst.setMatrixAt(i, zeroMatrix);
+      homingAuraInst.setMatrixAt(i, zeroMatrix);
+    }
+    homingBodyInst.instanceMatrix.needsUpdate = true;
+    homingAuraInst.instanceMatrix.needsUpdate = true;
+    prevHomingMissileCount = 0;
+
+    for (let i = 0; i < MAX_BLADE_SLASHES; i += 1) {
+      bladeSlashSlots[i].active = false;
+      bladeSlashSlots[i].group.visible = false;
+    }
+    activeBladeSlashCount = 0;
+
+    for (let i = 0; i < MAX_LASER_BEAMS; i += 1) {
+      laserBeamSlots[i].active = false;
+      laserBeamSlots[i].group.visible = false;
+    }
+    activeLaserBeamCount = 0;
 
     for (let i = 0; i < MAX_ENEMY_PROJECTILES; i += 1) {
       enemyProjCoreInst.setMatrixAt(i, zeroMatrix);
@@ -2864,6 +3175,114 @@ export function createVrCombatVfx(
         enemyProjTrailInst.instanceMatrix.needsUpdate = true;
       }
       prevEnemyProjectileCount = count;
+    },
+
+    syncHomingMissiles(items: readonly VrHomingMissileRenderItem[]): void {
+      if (disposed) return;
+      const count = Math.min(items.length, MAX_HOMING_MISSILES);
+
+      for (let i = 0; i < count; i += 1) {
+        const it = items[i];
+        const sc = Number.isFinite(it.scale) && it.scale > 0 ? it.scale : 1.0;
+        const isInf = it.isInfinityBolt === true;
+        alignQuatToDirZ(it.dirX, it.dirY, it.dirZ);
+
+        scratchPos.set(it.x, it.y, it.z);
+        scratchScale.set(sc, sc, sc);
+        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+        homingBodyInst.setMatrixAt(i, scratchMatrix);
+        homingBodyInst.setColorAt(
+          i,
+          isInf ? COL_INFINITY_BOLT : COL_MISSILE_BODY,
+        );
+
+        scratchScale.set(sc * 1.15, sc * 1.15, sc * 1.25);
+        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+        homingAuraInst.setMatrixAt(i, scratchMatrix);
+        homingAuraInst.setColorAt(
+          i,
+          isInf ? COL_INFINITY_AURA : COL_MISSILE_TRAIL,
+        );
+      }
+
+      if (count < prevHomingMissileCount) {
+        for (let i = count; i < prevHomingMissileCount; i += 1) {
+          homingBodyInst.setMatrixAt(i, zeroMatrix);
+          homingAuraInst.setMatrixAt(i, zeroMatrix);
+        }
+      }
+
+      if (count > 0 || prevHomingMissileCount > 0) {
+        homingBodyInst.instanceMatrix.needsUpdate = true;
+        homingAuraInst.instanceMatrix.needsUpdate = true;
+        if (homingBodyInst.instanceColor) homingBodyInst.instanceColor.needsUpdate = true;
+        if (homingAuraInst.instanceColor) homingAuraInst.instanceColor.needsUpdate = true;
+      }
+      prevHomingMissileCount = count;
+    },
+
+    spawnPlasmaBladeSlash(
+      x: number,
+      y: number,
+      z: number,
+      yaw: number,
+      radiusM: number,
+    ): void {
+      if (disposed || !isActive) return;
+      const idx = bladeSlashCursor;
+      bladeSlashCursor = (bladeSlashCursor + 1) % MAX_BLADE_SLASHES;
+      const slot = bladeSlashSlots[idx];
+      if (!slot.active) {
+        activeBladeSlashCount += 1;
+      }
+      slot.active = true;
+      slot.age = 0;
+      slot.life = lowStimulus ? 0.3 : 0.4;
+      slot.x = x;
+      slot.y = y + 1.05;
+      slot.z = z;
+      slot.yaw = yaw;
+      slot.radiusM = Math.max(2.0, radiusM);
+      slot.group.visible = true;
+      slot.group.position.set(slot.x, slot.y, slot.z);
+      slot.group.rotation.set(0.12, yaw - 0.8, 0.08);
+      slot.group.scale.set(slot.radiusM * 0.45, 1, slot.radiusM * 0.45);
+      slot.outerMat.opacity = lowStimulus ? 0.55 : 0.88;
+      slot.innerMat.opacity = lowStimulus ? 0.65 : 0.96;
+    },
+
+    spawnAtlasBusterBeam(
+      x: number,
+      y: number,
+      z: number,
+      dirX: number,
+      dirZ: number,
+      lengthM: number,
+    ): void {
+      if (disposed || !isActive) return;
+      const idx = laserBeamCursor;
+      laserBeamCursor = (laserBeamCursor + 1) % MAX_LASER_BEAMS;
+      const slot = laserBeamSlots[idx];
+      if (!slot.active) {
+        activeLaserBeamCount += 1;
+      }
+      const len = Math.hypot(dirX, dirZ);
+      const nx = len > 1e-4 ? dirX / len : 0;
+      const nz = len > 1e-4 ? dirZ / len : 1;
+      const beamYaw = Math.atan2(nx, nz);
+
+      slot.active = true;
+      slot.age = 0;
+      slot.life = lowStimulus ? 0.46 : 0.64;
+      slot.lengthM = Math.max(6.0, lengthM);
+      slot.group.visible = true;
+      slot.group.position.set(x, y + 1.15, z);
+      slot.group.rotation.set(0, beamYaw, 0);
+      slot.group.scale.set(0.55, 0.55, slot.lengthM);
+      slot.outerMat.opacity = lowStimulus ? 0.34 : 0.54;
+      slot.midMat.opacity = lowStimulus ? 0.56 : 0.84;
+      slot.coreMat.opacity = lowStimulus ? 0.72 : 0.98;
+      slot.muzzleMat.opacity = lowStimulus ? 0.55 : 0.92;
     },
 
     syncTelegraphs(items: readonly VrTelegraphRenderItem[]): void {
@@ -4460,6 +4879,56 @@ export function createVrCombatVfx(
           scorchMarkInst.instanceColor.needsUpdate = true;
         }
       }
+
+      // 12. プラズマ・ブレード改 弧状斬撃アニメーション更新
+      if (activeBladeSlashCount > 0) {
+        for (let i = 0; i < MAX_BLADE_SLASHES; i += 1) {
+          const sl = bladeSlashSlots[i];
+          if (!sl.active) continue;
+          sl.age += safeDt;
+          if (sl.age >= sl.life) {
+            sl.active = false;
+            sl.group.visible = false;
+            activeBladeSlashCount -= 1;
+            continue;
+          }
+          const t = sl.age / sl.life;
+          const easeOut = 1 - (1 - t) * (1 - t) * (1 - t);
+          const curRadius = sl.radiusM * (0.48 + 0.56 * easeOut);
+          sl.group.rotation.y = sl.yaw - 0.95 + easeOut * 2.15;
+          sl.group.scale.set(curRadius, 1, curRadius);
+          const fade = Math.max(0, 1 - t * t);
+          sl.outerMat.opacity = (lowStimulus ? 0.52 : 0.86) * fade;
+          sl.innerMat.opacity = (lowStimulus ? 0.65 : 0.96) * fade;
+        }
+      }
+
+      // 13. アトラス・バスター 極太レーザーアニメーション更新
+      if (activeLaserBeamCount > 0) {
+        for (let i = 0; i < MAX_LASER_BEAMS; i += 1) {
+          const bm = laserBeamSlots[i];
+          if (!bm.active) continue;
+          bm.age += safeDt;
+          if (bm.age >= bm.life) {
+            bm.active = false;
+            bm.group.visible = false;
+            activeLaserBeamCount -= 1;
+            continue;
+          }
+          const t = bm.age / bm.life;
+          const pulseWidth =
+            t < 0.16
+              ? 0.45 + (t / 0.16) * 0.95
+              : Math.max(0.08, 1.4 * (1 - ((t - 0.16) / 0.84) * 0.86));
+          bm.group.scale.set(pulseWidth, pulseWidth, bm.lengthM);
+          bm.muzzleMesh.rotation.z = elapsedTime * 8.0 + i;
+          const fade = t < 0.25 ? 1.0 : Math.max(0, 1 - (t - 0.25) / 0.75);
+          bm.outerMat.opacity = (lowStimulus ? 0.34 : 0.54) * fade;
+          bm.midMat.opacity = (lowStimulus ? 0.56 : 0.84) * fade;
+          bm.coreMat.opacity = (lowStimulus ? 0.72 : 0.98) * fade;
+          bm.muzzleMat.opacity = (lowStimulus ? 0.55 : 0.92) * fade;
+        }
+      }
     },
 
     dispose(): void {
@@ -4477,6 +4946,8 @@ export function createVrCombatVfx(
         root.parent.remove(root);
       }
 
+      homingBodyInst.dispose();
+      homingAuraInst.dispose();
       for (let i = 0; i < localGeometries.length; i += 1) {
         localGeometries[i].dispose();
       }

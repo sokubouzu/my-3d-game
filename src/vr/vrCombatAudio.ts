@@ -1157,6 +1157,128 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
         }
         break;
       }
+      case 'ui_confirm': {
+        const key: VrRealSfxKey = event.heavy
+          ? 'vr_ui_confirm_14'
+          : 'vr_ui_confirm_10';
+        const res = this.tryPlayRealSfx(ctx, now, key, {
+          priority: 6,
+        });
+        if (res === 'fallback') {
+          this.playSeUiClick(ctx, now);
+        }
+        break;
+      }
+      case 'shop_register': {
+        const res = this.tryPlayRealSfx(ctx, now, 'vr_shop_register', {
+          priority: 8,
+        });
+        if (res === 'fallback') {
+          this.playSeTerminalActivate(ctx, now);
+        }
+        break;
+      }
+      case 'card_issue_start': {
+        const res = this.tryPlayRealSfx(ctx, now, 'vr_card_display_1', {
+          priority: 9,
+          forceWet: true,
+        });
+        if (res === 'fallback') {
+          this.playSeReversalWindowCue(ctx, now);
+        }
+        break;
+      }
+      case 'card_issue_reveal': {
+        const rarity = event.cardRarity ?? 'N';
+        if (rarity === 'LEGEND' || rarity === 'SSR') {
+          const gleamRes = this.tryPlayRealSfx(ctx, now, 'vr_card_gleam_3', {
+            priority: 11,
+            forceWet: true,
+          });
+          const getRes = this.tryPlayRealSfx(ctx, now, 'vr_item_get_2', {
+            priority: 10,
+            delaySec: 0.14,
+            forceWet: true,
+          });
+          const cheerKey: VrRealSfxKey =
+            rarity === 'LEGEND' ? 'vr_stadium_cheer' : 'vr_cheer_applause';
+          this.tryPlayRealSfx(ctx, now, cheerKey, {
+            priority: 9,
+            delaySec: 0.24,
+            forceWet: true,
+          });
+          if (gleamRes === 'fallback' && getRes === 'fallback') {
+            this.playSeResultFanfare(ctx, now, 'victory', 'S');
+          }
+        } else if (rarity === 'SR') {
+          const gleamRes = this.tryPlayRealSfx(ctx, now, 'vr_card_gleam_3', {
+            priority: 10,
+            forceWet: true,
+          });
+          const getRes = this.tryPlayRealSfx(ctx, now, 'vr_item_get_2', {
+            priority: 9,
+            delaySec: 0.12,
+            forceWet: true,
+          });
+          if (gleamRes === 'fallback' && getRes === 'fallback') {
+            this.playSeTerminalActivate(ctx, now);
+          }
+        } else {
+          const gleamRes = this.tryPlayRealSfx(ctx, now, 'vr_card_gleam_1', {
+            priority: 9,
+            forceWet: true,
+          });
+          if (gleamRes === 'fallback') {
+            this.playSeNovaReady(ctx, now);
+          }
+        }
+        break;
+      }
+      case 'card_tri_missile': {
+        const res = this.tryPlayRealSfx(ctx, now, 'vr_missile', {
+          priority: 11,
+          forceWet: true,
+        });
+        if (res === 'fallback') {
+          this.playSeZeroNovaCast(ctx, now);
+        }
+        break;
+      }
+      case 'card_plasma_blade': {
+        const gleamRes = this.tryPlayRealSfx(ctx, now, 'vr_card_gleam_1', {
+          priority: 11,
+          forceWet: true,
+        });
+        const slashRes = this.tryPlayRealSfx(ctx, now, 'vr_melee_hit_4', {
+          priority: 12,
+          delaySec: 0.08,
+          forceWet: true,
+        });
+        if (gleamRes === 'fallback' && slashRes === 'fallback') {
+          this.playSeReversalSuccess(ctx, now, 1.4, true);
+        }
+        break;
+      }
+      case 'card_atlas_buster': {
+        const res = this.tryPlayRealSfx(ctx, now, 'vr_cannon_fire_2', {
+          priority: 12,
+          forceWet: true,
+        });
+        if (res === 'fallback') {
+          this.playSeZeroNovaCast(ctx, now);
+        }
+        break;
+      }
+      case 'card_zero_infinity': {
+        const res = this.tryPlayRealSfx(ctx, now, 'vr_warp', {
+          priority: 10,
+          forceWet: true,
+        });
+        if (res === 'fallback') {
+          this.playSeNovaReady(ctx, now);
+        }
+        break;
+      }
     }
   }
 
@@ -1743,6 +1865,22 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
         return 0.1;
       case 'evo_heal':
         return 0.14;
+      case 'ui_confirm':
+        return 0.05;
+      case 'shop_register':
+        return 0.1;
+      case 'card_issue_start':
+        return 0.1;
+      case 'card_issue_reveal':
+        return 0.1;
+      case 'card_tri_missile':
+        return 0.08;
+      case 'card_plasma_blade':
+        return 0.15;
+      case 'card_atlas_buster':
+        return 0.2;
+      case 'card_zero_infinity':
+        return 0.12;
     }
   }
 

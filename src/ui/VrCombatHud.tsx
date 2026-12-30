@@ -11,7 +11,9 @@ import {
 import {
   VR_ACCESS_MODE_LABELS,
   type VrAccessMode,
+  type VrCombatRewardGrant,
   type VrDiverProgressionSummary,
+  type VrZCardRarity,
   type ZeroFrontierDiverProfile,
 } from '../vr/vrTypes';
 import {
@@ -21,13 +23,17 @@ import {
   type VrCombatRank,
   type VrEvolutionId,
 } from '../vr/vrCombatTypes';
-import { computeProvisionalOfficialRank } from '../vr/vrCombatLogic';
+import {
+  computeProvisionalOfficialRank,
+  getZCardDefById,
+} from '../vr/vrCombatLogic';
 
 export interface VrCombatHudProps {
   readonly hud: VrCombatHudSnapshot;
   readonly fps: number;
   readonly diverProfile?: ZeroFrontierDiverProfile;
   readonly lastProgression?: VrDiverProgressionSummary | null;
+  readonly lastCombatReward?: VrCombatRewardGrant | null;
   readonly onMoveInput: (x: number, y: number) => void;
   readonly onLookDelta: (dx: number, dy: number) => void;
   readonly onPulseFireChange: (held: boolean) => void;
@@ -44,6 +50,45 @@ export interface VrCombatHudProps {
   readonly onAbortStage: () => void;
   readonly onReturnToLobby: () => void;
   readonly onExitToCity: () => void;
+}
+
+function getCardRarityVisual(rarity: VrZCardRarity): {
+  readonly border: string;
+  readonly bg: string;
+  readonly text: string;
+} {
+  switch (rarity) {
+    case 'LEGEND':
+      return {
+        border: '#67e8f9',
+        bg: 'linear-gradient(135deg, rgba(14, 165, 233, 0.34), rgba(168, 85, 247, 0.34), rgba(251, 191, 36, 0.28))',
+        text: '#ecfeff',
+      };
+    case 'SSR':
+      return {
+        border: '#fbbf24',
+        bg: 'linear-gradient(135deg, rgba(245, 158, 11, 0.32), rgba(234, 179, 8, 0.22))',
+        text: '#fef08a',
+      };
+    case 'SR':
+      return {
+        border: '#c084fc',
+        bg: 'linear-gradient(135deg, rgba(147, 51, 234, 0.3), rgba(99, 102, 241, 0.24))',
+        text: '#f3e8ff',
+      };
+    case 'R':
+      return {
+        border: '#34d399',
+        bg: 'linear-gradient(135deg, rgba(16, 185, 129, 0.26), rgba(6, 182, 212, 0.24))',
+        text: '#d1fae5',
+      };
+    case 'N':
+      return {
+        border: '#7dd3fc',
+        bg: 'rgba(15, 37, 64, 0.82)',
+        text: '#e0f2fe',
+      };
+  }
 }
 
 const FONT_FAMILY =
@@ -400,6 +445,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
     fps,
     diverProfile,
     lastProgression,
+    lastCombatReward,
     onMoveInput,
     onLookDelta,
     onPulseFireChange,
@@ -907,7 +953,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  ⚡ ZERO NOVA // FULL RELEASE
+                  {hud.activeSpecialMoveIcon} {hud.activeSpecialMoveLabelEn} // FULL RELEASE
                 </div>
                 <div
                   style={{
@@ -922,7 +968,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                     letterSpacing: '0.06em',
                   }}
                 >
-                  <span>エネルギー全解放 — 広域衝撃波</span>
+                  <span>必殺技発動 — {hud.activeSpecialMoveLabelJa}</span>
                   <span
                     style={{
                       fontFamily: MONO_FONT,
@@ -1389,8 +1435,10 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                   }}
                 >
                   {hud.isNovaReady
-                    ? '⚡ ZERO NOVA じゅんびOK!'
-                    : '⚡ エネルギー'}
+                    ? `${hud.activeSpecialMoveIcon} ${hud.activeSpecialMoveLabelEn} OK!`
+                    : hud.chronoPiercingReady
+                      ? '⏳ 次弾 貫通クリティカル2.0x!'
+                      : '⚡ エネルギー'}
                 </span>
                 <span
                   style={{
@@ -2383,7 +2431,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
               {/* とくしゅ（ZERO NOVA）ボタン：左上配置（満タン時はゴールド脈動で誘導） */}
               <button
                 type="button"
-                aria-label="とくしゅ ZERO NOVA"
+                aria-label={`とくしゅ ${hud.activeSpecialMoveLabelEn}`}
                 data-game-touch-control="true"
                 disabled={!hud.isNovaReady}
                 onPointerDown={(e) => {
@@ -2464,19 +2512,36 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                 )}
                 <span
                   style={{
-                    fontSize: hud.isNovaReady ? '14px' : '11.5px',
+                    fontSize: hud.isNovaReady ? '12.5px' : '11px',
                     fontWeight: 900,
-                    lineHeight: 1.15,
+                    lineHeight: 1.1,
                   }}
                 >
-                  {hud.isNovaReady ? '⚡ とくしゅ' : 'とくしゅ'}
+                  {hud.isNovaReady
+                    ? `${hud.activeSpecialMoveIcon} とくしゅ`
+                    : 'とくしゅ'}
                 </span>
                 <span
                   style={{
                     fontFamily: MONO_FONT,
-                    fontSize: hud.isNovaReady ? '11.5px' : '13px',
+                    fontSize: '8.5px',
                     fontWeight: 900,
-                    marginTop: '2px',
+                    letterSpacing: '0.02em',
+                    maxWidth: '72px',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    opacity: hud.isNovaReady ? 1 : 0.85,
+                  }}
+                >
+                  {hud.activeSpecialMoveLabelEn}
+                </span>
+                <span
+                  style={{
+                    fontFamily: MONO_FONT,
+                    fontSize: hud.isNovaReady ? '10.5px' : '12px',
+                    fontWeight: 900,
+                    marginTop: '1px',
                   }}
                 >
                   {hud.isNovaReady ? 'MAX!!' : `${hud.energy}%`}
@@ -3627,6 +3692,135 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                     </div>
                   )}
 
+                {/* PR #3: 模擬戦クリア報酬（ZC ＋ 未発行の暗号化データドロップ・ロビー発行機へ誘導） */}
+                {lastCombatReward !== null &&
+                  lastCombatReward !== undefined &&
+                  (lastCombatReward.totalZcEarned > 0 ||
+                    lastCombatReward.droppedCards.length > 0) && (
+                    <div
+                      style={{
+                        padding: '12px 14px',
+                        borderRadius: '14px',
+                        background:
+                          'linear-gradient(135deg, rgba(14, 116, 144, 0.34), rgba(15, 23, 42, 0.88))',
+                        border: '1.5px solid rgba(56, 246, 255, 0.65)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px',
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontSize: '12.5px',
+                            fontWeight: 900,
+                            color: '#67e8f9',
+                          }}
+                        >
+                          💎 獲得 VRデータ報酬（ZC ＆ 暗号化データ）
+                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <span
+                            style={{
+                              padding: '2px 10px',
+                              borderRadius: '999px',
+                              background: 'rgba(6, 182, 212, 0.28)',
+                              border: '1px solid #38f6ff',
+                              fontFamily: MONO_FONT,
+                              fontSize: '13.5px',
+                              fontWeight: 900,
+                              color: '#ecfeff',
+                            }}
+                          >
+                            +{lastCombatReward.totalZcEarned.toLocaleString()} ZC
+                          </span>
+                          {lastCombatReward.firstClearBonusZc > 0 && (
+                            <span
+                              style={{
+                                padding: '2px 8px',
+                                borderRadius: '999px',
+                                background: 'rgba(245, 158, 11, 0.3)',
+                                border: '1px solid #fde047',
+                                fontSize: '11px',
+                                fontWeight: 900,
+                                color: '#fef08a',
+                              }}
+                            >
+                              初回 +{lastCombatReward.firstClearBonusZc} ZC
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {lastCombatReward.droppedCards.length > 0 && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexWrap: 'wrap',
+                            gap: '8px',
+                          }}
+                        >
+                          {lastCombatReward.droppedCards.map((drop) => {
+                            const cardDef = getZCardDefById(drop.cardId);
+                            const vis = getCardRarityVisual(drop.rarity);
+                            return (
+                              <div
+                                key={drop.dropId}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '6px',
+                                  padding: '6px 10px',
+                                  borderRadius: '10px',
+                                  background: vis.bg,
+                                  border: `1.5px solid ${vis.border}`,
+                                  color: vis.text,
+                                  fontSize: '12px',
+                                  fontWeight: 900,
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    fontFamily: MONO_FONT,
+                                    fontSize: '10.5px',
+                                    padding: '1px 6px',
+                                    borderRadius: '6px',
+                                    background: 'rgba(2, 12, 26, 0.65)',
+                                    border: `1px solid ${vis.border}`,
+                                  }}
+                                >
+                                  {drop.rarity}
+                                </span>
+                                <span>🔐 暗号化データ</span>
+                                {cardDef && (
+                                  <span style={{ opacity: 0.9, fontSize: '11.5px' }}>
+                                    ({cardDef.icon} 発行 {cardDef.issueCostZc} ZC)
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                      <div
+                        style={{
+                          fontSize: '11.5px',
+                          fontWeight: 800,
+                          color: '#fef08a',
+                        }}
+                      >
+                        🖨️ ロビーの【Z-カード発行機】で物理カード化できます！
+                      </div>
+                    </div>
+                  )}
+
                 {/* 仮リザルト注記 */}
                 <div
                   style={{
@@ -3640,7 +3834,7 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                     lineHeight: 1.45,
                   }}
                 >
-                  ※ かりリザルトきろく（街のおさいふ・しょじきんは へんこうされません）
+                  ※ VR戦闘中は街のおさいふ（円）は 1円も変更されません（ショップ売買のみ円連動）
                   {result.mockRewardLabel ? ` ／ ${result.mockRewardLabel}` : ''}
                 </div>
 

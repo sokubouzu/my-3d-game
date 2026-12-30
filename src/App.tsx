@@ -88,9 +88,11 @@ import {
   createInitialZeroFrontierStatus,
   type VrAccessMode,
   type VrStageId,
+  type VrZCardId,
 } from './vr/vrTypes';
 import {
   createInitialVrCombatHudSnapshot,
+  type VrCombatSePayload,
   type VrEvolutionId,
 } from './vr/vrCombatTypes';
 import { buildAriaReceptionDialogue } from './vr/vrCombatLogic';
@@ -1253,6 +1255,24 @@ export function App() {
   }, []);
   const handleSelectVrEvolution = useCallback((id: VrEvolutionId) => {
     engineRef.current?.selectVrCombatEvolution(id);
+  }, []);
+  const handleIssueVrSingleCard = useCallback((dropId: string) => {
+    return engineRef.current?.issueVrSingleCard(dropId) ?? null;
+  }, []);
+  const handleIssueVrBulkNrCards = useCallback(() => {
+    return engineRef.current?.issueVrBulkNrCards() ?? null;
+  }, []);
+  const handleBuyVrCardWithYen = useCallback((cardId: VrZCardId) => {
+    return engineRef.current?.buyVrCardWithYen(cardId) ?? null;
+  }, []);
+  const handleSellVrCardForYen = useCallback((cardId: VrZCardId) => {
+    return engineRef.current?.sellVrCardForYen(cardId) ?? null;
+  }, []);
+  const handleToggleEquipVrCard = useCallback((cardId: VrZCardId) => {
+    return engineRef.current?.toggleEquipVrCard(cardId) ?? null;
+  }, []);
+  const handlePlayVrLobbySe = useCallback((event: VrCombatSePayload) => {
+    engineRef.current?.playVrLobbySe(event);
   }, []);
 
   const arrestCinematic = status.arrestCinematic;
@@ -4030,7 +4050,7 @@ export function App() {
           onCookFish={handleFishingCookFish}
         />
       )}
-      {/* PHASE 7-ZF2: ZERO FRONTIER iPad横画面専用 VRバトルHUD ＆ リッチ戦闘リザルト（1タップ即再戦） */}
+      {/* PHASE 7-ZF2 / 7-ZF3: ZERO FRONTIER iPad横画面専用 VRバトルHUD ＆ リッチ戦闘リザルト（Z-カード＆ZC報酬対応） */}
       {showGameplayHud &&
         (zeroFrontier.phase === 'stage' || zeroFrontier.phase === 'result') && (
           <VrCombatHud
@@ -4038,6 +4058,7 @@ export function App() {
             fps={status.fps}
             diverProfile={zeroFrontier.diverProfile}
             lastProgression={zeroFrontier.lastProgression}
+            lastCombatReward={zeroFrontier.lastCombatReward}
             onMoveInput={handleVrCombatMoveInput}
             onLookDelta={handleLookDelta}
             onPulseFireChange={handleVrCombatPulseFireChange}
@@ -4056,7 +4077,7 @@ export function App() {
             onExitToCity={handleExitVrToCity}
           />
         )}
-      {/* PHASE 7-ZF1 / 7-ZF2: ZERO FRONTIER VR受付ロビー・世界観ブリーフィング・保護者確認・安全ブロック＆トーストバナー */}
+      {/* PHASE 7-ZF1 / 7-ZF2 / 7-ZF3: ZERO FRONTIER VR受付ロビー（カード発行機・ショップ・装備）・ブリーフィング・保護者確認・安全ブロック */}
       {(showGameplayHud ||
         zeroFrontier.guardianModalOpen ||
         zeroFrontier.briefingModalOpen ||
@@ -4064,6 +4085,7 @@ export function App() {
         <VrArenaUiLayer
           status={zeroFrontier}
           fps={status.fps}
+          walletBalance={status.wallet.balance}
           combatHudActive={status.vrCombat.active}
           guardianChallenge={
             zeroFrontier.guardianModalOpen
@@ -4086,10 +4108,16 @@ export function App() {
           onReturnToLobby={handleReturnVrToLobby}
           onExitToCity={handleExitVrToCity}
           onDismissBanner={handleDismissVrBanner}
+          onIssueSingleCard={handleIssueVrSingleCard}
+          onIssueBulkNrCards={handleIssueVrBulkNrCards}
+          onBuyCardWithYen={handleBuyVrCardWithYen}
+          onSellCardForYen={handleSellVrCardForYen}
+          onToggleEquipCard={handleToggleEquipVrCard}
+          onPlayLobbySe={handlePlayVrLobbySe}
         />
       )}
       <div className="build-version-tag" aria-hidden="true">
-        BUILD: PHASE 7-ZF2
+        BUILD: PHASE 7-ZF3
       </div>
     </div>
   );

@@ -208,6 +208,8 @@ export class VrTacticalSuitController {
 
   // VR 入場前の普段着（赤キャップ・青リュック・私服・メガネ/マフラー等）可視状態退避
   private readonly savedCasualVisibility = new Map<THREE.Object3D, boolean>();
+  private readonly scratchRainbowColor = new THREE.Color();
+  private skinVariant: 'standard' | 'zero_infinity' = 'standard';
   private active = false;
   private disposed = false;
   private currentBoost01 = 0;
@@ -289,6 +291,65 @@ export class VrTacticalSuitController {
   }
 
   /**
+   * PR #3: LEGEND カード「ゼロ・インフィニティ」装備時の限定白銀×虹シアン発光スーツ切替（マテリアル色・発光切替のみで負荷ゼロ）。
+   */
+  public setSkinVariant(variant: 'standard' | 'zero_infinity'): void {
+    if (this.disposed) return;
+    if (this.skinVariant === variant) return;
+    this.skinVariant = variant;
+
+    if (variant === 'zero_infinity') {
+      this.whiteArmorMat.color.setHex(0xffffff);
+      this.whiteArmorMat.emissive.setHex(0x4b779e);
+      this.whiteArmorMat.emissiveIntensity = 0.56;
+      this.whiteArmorMat.roughness = 0.18;
+      this.whiteArmorMat.metalness = 0.42;
+
+      this.darkArmorMat.color.setHex(0xe8f4ff);
+      this.darkArmorMat.emissive.setHex(0x3a6486);
+      this.darkArmorMat.emissiveIntensity = 0.44;
+      this.darkArmorMat.roughness = 0.24;
+      this.darkArmorMat.metalness = 0.48;
+
+      this.visorMat.emissive.setHex(0x67f8ff);
+      this.cyanTrimMat.emissive.setHex(0x67f8ff);
+      this.thrusterFlameMat.color.setHex(0x98fbff);
+    } else {
+      this.whiteArmorMat.color.setHex(0xf7fbff);
+      this.whiteArmorMat.emissive.setHex(0x283f58);
+      this.whiteArmorMat.emissiveIntensity = 0.36;
+      this.whiteArmorMat.roughness = 0.34;
+      this.whiteArmorMat.metalness = 0.12;
+
+      this.darkArmorMat.color.setHex(0xdce6f2);
+      this.darkArmorMat.emissive.setHex(0x182738);
+      this.darkArmorMat.emissiveIntensity = 0.3;
+      this.darkArmorMat.roughness = 0.44;
+      this.darkArmorMat.metalness = 0.22;
+
+      this.visorMat.emissive.setHex(0x38f4ff);
+      this.cyanTrimMat.emissive.setHex(0x28f2ff);
+      this.thrusterFlameMat.color.setHex(0x6ef8ff);
+    }
+  }
+
+  /**
+   * ゼロ・インフィニティ装備中のみ虹シアン発光の微小色相シフトを更新（毎フレーム GC ゼロ）。
+   */
+  public updateSkinAnimation(elapsedSec: number): void {
+    if (this.disposed || !this.active || this.skinVariant !== 'zero_infinity') {
+      return;
+    }
+    const wave = 0.5 + 0.5 * Math.sin(elapsedSec * 2.4);
+    // シアン(0.50)〜プリズムブルー(0.57)〜オーロラバイオレット(0.74)を滑らかに循環
+    const hue = 0.48 + wave * 0.24;
+    this.scratchRainbowColor.setHSL(hue, 0.96, 0.62);
+    this.cyanTrimMat.emissive.copy(this.scratchRainbowColor);
+    this.visorMat.emissive.copy(this.scratchRainbowColor);
+    this.thrusterFlameMat.color.copy(this.scratchRainbowColor);
+  }
+
+  /**
    * VR タクティカルスーツの有効／無効を切り替える。
    * - `true`: 普段着メッシュの元可視状態を保存して非表示化し、VRスーツを表示。
    * - `false`: VRスーツを非表示化し、保存していた普段着メッシュを 100% 復元。
@@ -311,6 +372,7 @@ export class VrTacticalSuitController {
       this.setBoostIntensity(0);
     } else {
       this.setVisibleAll(false);
+      this.setSkinVariant('standard');
       this.savedCasualVisibility.forEach((wasVisible, obj) => {
         obj.visible = wasVisible;
       });
@@ -330,8 +392,10 @@ export class VrTacticalSuitController {
     }
     this.currentBoost01 = clamped;
 
-    this.cyanTrimMat.emissiveIntensity = 1.45 + clamped * 2.15;
-    this.visorMat.emissiveIntensity = 1.6 + clamped * 0.75;
+    const baseTrim = this.skinVariant === 'zero_infinity' ? 1.85 : 1.45;
+    const baseVisor = this.skinVariant === 'zero_infinity' ? 1.9 : 1.6;
+    this.cyanTrimMat.emissiveIntensity = baseTrim + clamped * 2.15;
+    this.visorMat.emissiveIntensity = baseVisor + clamped * 0.75;
     this.thrusterFlameMat.opacity = 0.24 + clamped * 0.72;
 
     const lengthScale = 0.45 + clamped * 1.65;

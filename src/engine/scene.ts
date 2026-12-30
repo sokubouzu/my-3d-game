@@ -332,6 +332,7 @@ import {
   type VrCityReturnSnapshot,
   type VrDiverRank,
   type VrStageId,
+  type VrZCardId,
   type ZeroFrontierStatusSnapshot,
 } from '../vr/vrTypes';
 import {
@@ -347,8 +348,16 @@ import { VrSessionManager } from '../vr/vrSessionManager';
 import {
   createInitialVrCombatHudSnapshot,
   type VrCombatHudSnapshot,
+  type VrCombatSePayload,
   type VrEvolutionId,
 } from '../vr/vrCombatTypes';
+import type {
+  VrCardEquipToggleResult,
+  VrCardIssueBulkResult,
+  VrCardIssueSingleResult,
+  VrShopBuyResult,
+  VrShopSellResult,
+} from '../vr/vrCombatLogic';
 import { VrCombatManager } from '../vr/vrCombatManager';
 import {
   ArrestCinematicController,
@@ -802,6 +811,13 @@ export interface GameEngineHandle {
   startVrMainBattleFromTutorial: () => void;
   skipVrDiveComms: () => void;
   selectVrCombatEvolution: (id: VrEvolutionId) => void;
+  /** UPGRADE-ZF3: Z-カード発行機・カードショップ（円売買）・Z-カード装備・オンデマンドロビーSE API */
+  issueVrSingleCard: (dropId: string) => VrCardIssueSingleResult | null;
+  issueVrBulkNrCards: () => VrCardIssueBulkResult | null;
+  buyVrCardWithYen: (cardId: VrZCardId) => VrShopBuyResult | null;
+  sellVrCardForYen: (cardId: VrZCardId) => VrShopSellResult | null;
+  toggleEquipVrCard: (cardId: VrZCardId) => VrCardEquipToggleResult | null;
+  playVrLobbySe: (event: VrCombatSePayload) => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
   setTouchSprint: (active: boolean) => void;
@@ -4409,6 +4425,15 @@ export function startGameEngine(
       onVrUiClickSe: () => {
         vrCombatManager?.playUiClickSe();
       },
+      onPreloadLobbySfx: () => {
+        vrCombatManager?.preloadLobbySfx();
+      },
+      onPlayLobbySe: (event) => {
+        vrCombatManager?.playLobbySe(event);
+      },
+      getCityWalletBalanceYen: () => walletSystem.getBalance(),
+      spendCityWalletYen: (amount) => walletSystem.spend(amount),
+      addCityWalletYen: (amount) => walletSystem.addBonus(amount),
       onSaveDirty: persistZeroFrontierSaveImmediate,
       onStatusChanged: () => {
         syncVrConciergeDiverRank();
@@ -11821,6 +11846,46 @@ export function startGameEngine(
       if (vrCombatManager.selectEvolution(id)) {
         emitStatus();
       }
+    },
+    issueVrSingleCard: (dropId: string) => {
+      if (isDisposed || !vrSessionManager) return null;
+      soundManager.unlock(false);
+      const res = vrSessionManager.issueSingleCard(dropId);
+      emitStatus();
+      return res;
+    },
+    issueVrBulkNrCards: () => {
+      if (isDisposed || !vrSessionManager) return null;
+      soundManager.unlock(false);
+      const res = vrSessionManager.issueBulkNrCards();
+      emitStatus();
+      return res;
+    },
+    buyVrCardWithYen: (cardId: VrZCardId) => {
+      if (isDisposed || !vrSessionManager) return null;
+      soundManager.unlock(false);
+      const res = vrSessionManager.buyCardWithYen(cardId);
+      emitStatus();
+      return res;
+    },
+    sellVrCardForYen: (cardId: VrZCardId) => {
+      if (isDisposed || !vrSessionManager) return null;
+      soundManager.unlock(false);
+      const res = vrSessionManager.sellCardForYen(cardId);
+      emitStatus();
+      return res;
+    },
+    toggleEquipVrCard: (cardId: VrZCardId) => {
+      if (isDisposed || !vrSessionManager) return null;
+      soundManager.unlock(false);
+      const res = vrSessionManager.toggleEquipCard(cardId);
+      emitStatus();
+      return res;
+    },
+    playVrLobbySe: (event: VrCombatSePayload) => {
+      if (isDisposed || !vrSessionManager) return;
+      soundManager.unlock(false);
+      vrSessionManager.playLobbyUiSe(event);
     },
     dispose: () => {
       isDisposed = true;

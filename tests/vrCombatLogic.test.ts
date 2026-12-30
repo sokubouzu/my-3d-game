@@ -1,34 +1,48 @@
 import assert from 'node:assert/strict';
 import {
+  VR_LOBBY_ONDEMAND_SFX_KEYS,
   VR_PRELOAD_SFX_KEYS,
   VR_REAL_SFX_CATALOG,
   VrChapter1TutorialStateMachine,
   VrCombatLogicEngine,
   VrDiveCommsController,
   VrKacchoCombarQueue,
+  applyCombatRewardsToEconomy,
   buildAriaReceptionDialogue,
   buildKacchoCombarEntry,
   buildOfficialRankingBoard,
   buildVrDefeatHint,
   buildVrSfxUrl,
+  buyZCardWithYen,
   canExecuteVrCombatAction,
   computeClusterPulseTrigger,
   computeEnemyTimeScale,
   computePlayerAttackEffect,
   computePlayerSpeedMultiplier,
   computeProvisionalOfficialRank,
+  computeVrCombatClearRewards,
   computeVrCombatScoreAndRank,
+  computeZCardCombatModifiers,
   computeZeroNovaFxState,
   computeZeroNovaKnockbackOffset,
   drawEvolutionChoices,
   evaluateDiverRankProgression,
   evaluateRealSfxPlaybackPlan,
   evaluateReversalTiming,
+  getRequiredSfxKeysForEquippedCards,
+  getShopCardAvailability,
+  getZCardDefById,
+  getZCardEquipSlotLimit,
   isPointInsideTelegraphHazard,
+  issueBulkNrPendingCards,
+  issueSinglePendingCard,
   sanitizeZeroFrontierDiverProfile,
+  sanitizeZeroFrontierEconomy,
   selectSector01DiveCommsScript,
+  sellZCardForYen,
   shouldRunChapter1Tutorial,
   simulateTimedCombatSequence,
+  toggleEquipZCard,
   type VrTimedCombatCommand,
 } from '../src/vr/vrCombatLogic.ts';
 import {
@@ -44,12 +58,18 @@ import {
 } from '../src/vr/vrCombatTypes.ts';
 import {
   VR_OFFICIAL_TOP_RANKERS,
+  VR_ZCARD_CATALOG,
+  VR_ZCARD_MAX_PENDING_DROPS,
   createDefaultZeroFrontierDiverProfile,
+  createDefaultZeroFrontierEconomy,
   type VrAccessMode,
+  type VrDiverRank,
   type VrScenePhase,
   type VrStageId,
   type VrTargetKind,
+  type VrZCardId,
 } from '../src/vr/vrTypes.ts';
+import { sanitizeZeroFrontierSave } from '../src/vr/vrSafetyGuard.ts';
 
 let passed = 0;
 
@@ -2478,7 +2498,7 @@ test('PR2.5-1. Real SFX catalog uses strict ASCII filenames, BASE_URL builder, b
   const allKeys = Object.keys(VR_REAL_SFX_CATALOG) as Array<
     keyof typeof VR_REAL_SFX_CATALOG
   >;
-  assert.equal(allKeys.length, 26);
+  assert.equal(allKeys.length, 39);
 
   for (const key of allKeys) {
     const spec = VR_REAL_SFX_CATALOG[key];
@@ -2493,8 +2513,11 @@ test('PR2.5-1. Real SFX catalog uses strict ASCII filenames, BASE_URL builder, b
     assert.ok(spec.maxConcurrent >= 1 && spec.maxConcurrent <= 6);
   }
 
-  // プリロード厳選リスト（23件：合計約1.40MB <= 1.5MB 目安）
+  // プリロード厳選リスト（23件：合計約1.40MB <= 1.8MB 目安・ロビー/カード音はオンデマンド専用）
   assert.equal(VR_PRELOAD_SFX_KEYS.length, 23);
+  for (const lobbyKey of VR_LOBBY_ONDEMAND_SFX_KEYS) {
+    assert.equal(VR_PRELOAD_SFX_KEYS.includes(lobbyKey), false);
+  }
   assert.ok(VR_PRELOAD_SFX_KEYS.includes('vr_pulse_shot'));
   assert.ok(VR_PRELOAD_SFX_KEYS.includes('vr_reversal_slash'));
   assert.ok(VR_PRELOAD_SFX_KEYS.includes('vr_nova_release'));
@@ -2635,6 +2658,528 @@ test('PR2.5-4. Zero Nova knockback pushes enemies directly away from player with
   const zeroPush = computeZeroNovaKnockbackOffset(0, 0, 4, 4, -2);
   assert.equal(zeroPush.dx, 0);
   assert.equal(zeroPush.dz, 0);
+});
+
+// =============================================================================
+// PR #3: Z-カード 8 種カタログ・二層経済・発行機・ショップ・装備枠・実戦補正
+// =============================================================================
+test('PR3-1. Z-Card catalog defines exact 8 cards with prices/costs and on-demand SFX requirements', () => {
+  assert.equal(VR_ZCARD_CATALOG.length, 8);
+  const expected: Array<{
+    id: VrZCardId;
+    rarity: string;
+    issueCostZc: number;
+    sellPriceYen: number;
+    buyPriceYen: number | null;
+  }> = [
+    { id: 'pulse_accelerator', rarity: 'N', issueCostZc: 100, sellPriceYen: 500, buyPriceYen: 1500 },
+    { id: 'aegis_reflect', rarity: 'R', issueCostZc: 250, sellPriceYen: 2000, buyPriceYen: 5000 },
+    { id: 'tri_missile_pod', rarity: 'R', issueCostZc: 250, sellPriceYen: 2000, buyPriceYen: 5000 },
+    { id: 'thunder_phantom', rarity: 'SR', issueCostZc: 600, sellPriceYen: 8000, buyPriceYen: 20000 },
+    { id: 'plasma_blade_kai', rarity: 'SR', issueCostZc: 600, sellPriceYen: 8000, buyPriceYen: 20000 },
+    { id: 'chrono_distortion', rarity: 'SSR', issueCostZc: 1500, sellPriceYen: 45000, buyPriceYen: 98000 },
+    { id: 'atlas_buster', rarity: 'SSR', issueCostZc: 1500, sellPriceYen: 45000, buyPriceYen: 98000 },
+    { id: 'zero_infinity', rarity: 'LEGEND', issueCostZc: 3000, sellPriceYen: 120000, buyPriceYen: null },
+  ];
+
+  for (const exp of expected) {
+    const def = getZCardDefById(exp.id);
+    assert.ok(def !== null, `Missing card ${exp.id}`);
+    assert.equal(def.rarity, exp.rarity);
+    assert.equal(def.issueCostZc, exp.issueCostZc);
+    assert.equal(def.sellPriceYen, exp.sellPriceYen);
+    assert.equal(def.buyPriceYen, exp.buyPriceYen);
+    assert.ok(def.nameJa.length > 0 && def.effectSummaryJa.length > 0 && def.detailJa.length > 0);
+  }
+  assert.equal(getZCardDefById('nonexistent_card'), null);
+
+  // 装備カード連動オンデマンド効果音キー抽出（重複なし）
+  const sfxKeys = getRequiredSfxKeysForEquippedCards([
+    'tri_missile_pod',
+    'plasma_blade_kai',
+    'atlas_buster',
+    'thunder_phantom',
+    'chrono_distortion',
+    'zero_infinity',
+  ]);
+  assert.ok(sfxKeys.includes('vr_missile'));
+  assert.ok(sfxKeys.includes('vr_card_gleam_1'));
+  assert.ok(sfxKeys.includes('vr_melee_hit_4'));
+  assert.ok(sfxKeys.includes('vr_cannon_fire_2'));
+  assert.ok(sfxKeys.includes('vr_evo_bolt'));
+  assert.ok(sfxKeys.includes('vr_evo_chrono'));
+  assert.ok(sfxKeys.includes('vr_warp'));
+  assert.equal(new Set(sfxKeys).size, sfxKeys.length);
+});
+
+test('PR3-2. Rank-based equip slot limits, duplicate/unowned rejection, and 1-tap toggle', () => {
+  const rankExpectedSlots: Array<[VrDiverRank, number]> = [
+    ['UNRANKED', 1],
+    ['RANK_E', 2],
+    ['RANK_D', 2],
+    ['RANK_C', 3],
+    ['RANK_B', 3],
+    ['RANK_A', 3],
+    ['RANK_S', 4],
+  ];
+  for (const [rank, limit] of rankExpectedSlots) {
+    assert.equal(getZCardEquipSlotLimit(rank), limit, `slot limit mismatch for ${rank}`);
+  }
+
+  let econ = {
+    ...createDefaultZeroFrontierEconomy(),
+    ownedCards: {
+      pulse_accelerator: 2,
+      aegis_reflect: 1,
+      tri_missile_pod: 1,
+    },
+  };
+
+  // 未所持カードは装備不可
+  const unowned = toggleEquipZCard(econ, 'atlas_buster', 'RANK_E');
+  assert.equal(unowned.ok, false);
+  assert.equal(unowned.reason, 'not_owned');
+
+  // UNRANKED は 1 枠まで
+  const eq1 = toggleEquipZCard(econ, 'pulse_accelerator', 'UNRANKED');
+  assert.equal(eq1.ok, true);
+  assert.equal(eq1.equipped, true);
+  assert.deepEqual(eq1.nextEconomy.equippedCardIds, ['pulse_accelerator']);
+  econ = eq1.nextEconomy;
+
+  const eq2Blocked = toggleEquipZCard(econ, 'aegis_reflect', 'UNRANKED');
+  assert.equal(eq2Blocked.ok, false);
+  assert.equal(eq2Blocked.reason, 'slot_limit_reached');
+  assert.equal(eq2Blocked.slotLimit, 1);
+
+  // RANK_E なら 2 枠目も装備可能、3 枠目はブロック
+  const eq2 = toggleEquipZCard(econ, 'aegis_reflect', 'RANK_E');
+  assert.equal(eq2.ok, true);
+  assert.deepEqual(eq2.nextEconomy.equippedCardIds, ['pulse_accelerator', 'aegis_reflect']);
+  econ = eq2.nextEconomy;
+
+  const eq3Blocked = toggleEquipZCard(econ, 'tri_missile_pod', 'RANK_E');
+  assert.equal(eq3Blocked.ok, false);
+  assert.equal(eq3Blocked.reason, 'slot_limit_reached');
+
+  // 同じカードを再度トグルすると重複装備にならず解除される
+  const uneq = toggleEquipZCard(econ, 'pulse_accelerator', 'RANK_E');
+  assert.equal(uneq.ok, true);
+  assert.equal(uneq.equipped, false);
+  assert.equal(uneq.reason, 'unequipped');
+  assert.deepEqual(uneq.nextEconomy.equippedCardIds, ['aegis_reflect']);
+
+  // sanitizeZeroFrontierEconomy でも重複・未所持・枠超過が厳格に排除される
+  const dirty = sanitizeZeroFrontierEconomy(
+    {
+      zc: 500,
+      ownedCards: { pulse_accelerator: 1, aegis_reflect: 1, fake_id: 99 },
+      pendingDrops: [],
+      equippedCardIds: [
+        'pulse_accelerator',
+        'pulse_accelerator',
+        'atlas_buster',
+        'aegis_reflect',
+      ],
+    },
+    'UNRANKED',
+  );
+  assert.equal(dirty.ownedCards.fake_id, undefined);
+  assert.deepEqual(dirty.equippedCardIds, ['pulse_accelerator']);
+});
+
+test('PR3-3. Card issuer handles single issuance, insufficient ZC rejection, and N/R bulk issuance preserving SR+', () => {
+  const baseEcon = {
+    zc: 400,
+    ownedCards: {},
+    pendingDrops: [
+      { dropId: 'd_n1', cardId: 'pulse_accelerator' as const, rarity: 'N' as const },
+      { dropId: 'd_r1', cardId: 'aegis_reflect' as const, rarity: 'R' as const },
+      { dropId: 'd_sr1', cardId: 'plasma_blade_kai' as const, rarity: 'SR' as const },
+      { dropId: 'd_r2', cardId: 'tri_missile_pod' as const, rarity: 'R' as const },
+    ],
+    equippedCardIds: [],
+  };
+
+  // ZC 不足 (400 < 600) の SR は拒否され経済状態不変
+  const srFail = issueSinglePendingCard(baseEcon, 'd_sr1');
+  assert.equal(srFail.ok, false);
+  assert.equal(srFail.reason, 'insufficient_zc');
+  assert.equal(srFail.requiredZc, 600);
+  assert.equal(srFail.nextEconomy.zc, 400);
+  assert.equal(srFail.nextEconomy.pendingDrops.length, 4);
+
+  // 存在しない dropId は拒否
+  const missing = issueSinglePendingCard(baseEcon, 'no_such_drop');
+  assert.equal(missing.ok, false);
+  assert.equal(missing.reason, 'drop_not_found');
+
+  // 1 枚発行成功 (N: 100 ZC)
+  const singleOk = issueSinglePendingCard(baseEcon, 'd_n1');
+  assert.equal(singleOk.ok, true);
+  assert.equal(singleOk.zcSpent, 100);
+  assert.equal(singleOk.nextEconomy.zc, 300);
+  assert.equal(singleOk.nextEconomy.ownedCards.pulse_accelerator, 1);
+  assert.equal(singleOk.nextEconomy.pendingDrops.length, 3);
+
+  // N / R 一括発行（所持 ZC 400 -> N(100) + R(250) = 350 消費、残り 50 で 2 枚目 R はスキップ、SR はそのまま保持）
+  const bulk = issueBulkNrPendingCards(baseEcon);
+  assert.equal(bulk.ok, true);
+  assert.equal(bulk.issuedCards.length, 2);
+  assert.equal(bulk.totalZcSpent, 350);
+  assert.equal(bulk.skippedForZcCount, 1);
+  assert.equal(bulk.nextEconomy.zc, 50);
+  assert.equal(bulk.nextEconomy.ownedCards.pulse_accelerator, 1);
+  assert.equal(bulk.nextEconomy.ownedCards.aegis_reflect, 1);
+  assert.equal(bulk.nextEconomy.pendingDrops.length, 2);
+  assert.deepEqual(
+    bulk.nextEconomy.pendingDrops.map((d) => d.dropId),
+    ['d_sr1', 'd_r2'],
+  );
+});
+
+test('PR3-4. Card shop enforces rank/score unlock tiers, yen buy/sell, and auto-unequip when selling last equipped copy', () => {
+  const nCard = getZCardDefById('pulse_accelerator')!;
+  const rCard = getZCardDefById('tri_missile_pod')!;
+  const srCard = getZCardDefById('thunder_phantom')!;
+  const ssrCard = getZCardDefById('atlas_buster')!;
+  const legendCard = getZCardDefById('zero_infinity')!;
+
+  // UNRANKED: N のみ購入可
+  assert.equal(getShopCardAvailability(nCard, { diverRank: 'UNRANKED', bestScore: 0 }).purchasable, true);
+  assert.equal(getShopCardAvailability(rCard, { diverRank: 'UNRANKED', bestScore: 0 }).purchasable, false);
+  assert.equal(getShopCardAvailability(srCard, { diverRank: 'UNRANKED', bestScore: 0 }).purchasable, false);
+  assert.equal(getShopCardAvailability(ssrCard, { diverRank: 'UNRANKED', bestScore: 50_000 }).purchasable, false);
+  assert.equal(getShopCardAvailability(legendCard, { diverRank: 'RANK_S', bestScore: 999_999 }).reason, 'not_for_sale');
+
+  // RANK E (score < 45,000): N / R / SR 入荷、SSR 未入荷
+  assert.equal(getShopCardAvailability(rCard, { diverRank: 'RANK_E', bestScore: 12_000 }).purchasable, true);
+  assert.equal(getShopCardAvailability(srCard, { diverRank: 'RANK_E', bestScore: 12_000 }).purchasable, true);
+  assert.equal(getShopCardAvailability(ssrCard, { diverRank: 'RANK_E', bestScore: 44_999 }).purchasable, false);
+
+  // RANK E ＆ score >= 45,000 または RANK D 以上: SSR 入荷
+  assert.equal(getShopCardAvailability(ssrCard, { diverRank: 'RANK_E', bestScore: 45_000 }).purchasable, true);
+  assert.equal(getShopCardAvailability(ssrCard, { diverRank: 'RANK_D', bestScore: 0 }).purchasable, true);
+
+  // 円購入：残高不足拒否 & 成功時減算
+  const econ0 = createDefaultZeroFrontierEconomy();
+  const buyShort = buyZCardWithYen(econ0, 'pulse_accelerator', 1499, {
+    diverRank: 'UNRANKED',
+    bestScore: 0,
+  });
+  assert.equal(buyShort.ok, false);
+  assert.equal(buyShort.reason, 'insufficient_yen');
+  assert.equal(buyShort.nextWalletBalanceYen, 1499);
+
+  const buyOk = buyZCardWithYen(econ0, 'pulse_accelerator', 3000, {
+    diverRank: 'UNRANKED',
+    bestScore: 0,
+  });
+  assert.equal(buyOk.ok, true);
+  assert.equal(buyOk.yenSpent, 1500);
+  assert.equal(buyOk.nextWalletBalanceYen, 1500);
+  assert.equal(buyOk.nextEconomy.ownedCards.pulse_accelerator, 1);
+
+  // 非売品 LEGEND 購入拒否
+  const buyLegend = buyZCardWithYen(econ0, 'zero_infinity', 999_999, {
+    diverRank: 'RANK_S',
+    bestScore: 999_999,
+  });
+  assert.equal(buyLegend.ok, false);
+  assert.equal(buyLegend.reason, 'not_for_sale');
+
+  // 売却：2 枚所持中の 1 枚売却は装備維持、残り 1 枚売却で自動装備解除
+  let econEquipped = {
+    zc: 200,
+    ownedCards: { aegis_reflect: 2, zero_infinity: 1 },
+    pendingDrops: [],
+    equippedCardIds: ['aegis_reflect' as const, 'zero_infinity' as const],
+  };
+  const sell1 = sellZCardForYen(econEquipped, 'aegis_reflect');
+  assert.equal(sell1.ok, true);
+  assert.equal(sell1.yenEarned, 2000);
+  assert.equal(sell1.autoUnequipped, false);
+  assert.equal(sell1.nextEconomy.ownedCards.aegis_reflect, 1);
+  assert.deepEqual(sell1.nextEconomy.equippedCardIds, ['aegis_reflect', 'zero_infinity']);
+  econEquipped = sell1.nextEconomy;
+
+  const sell2 = sellZCardForYen(econEquipped, 'aegis_reflect');
+  assert.equal(sell2.ok, true);
+  assert.equal(sell2.yenEarned, 2000);
+  assert.equal(sell2.autoUnequipped, true);
+  assert.equal(sell2.nextEconomy.ownedCards.aegis_reflect, undefined);
+  assert.deepEqual(sell2.nextEconomy.equippedCardIds, ['zero_infinity']);
+
+  // LEGEND は売却可能（120,000円）＋最後1枚売却で自動装備解除
+  const sellLegend = sellZCardForYen(sell2.nextEconomy, 'zero_infinity');
+  assert.equal(sellLegend.ok, true);
+  assert.equal(sellLegend.yenEarned, 120_000);
+  assert.equal(sellLegend.autoUnequipped, true);
+  assert.deepEqual(sellLegend.nextEconomy.equippedCardIds, []);
+});
+
+test('PR3-5. Combat clear rewards compute ZC + first-clear bonus + 1-2 encrypted drops with 40-item cap and S-rank LEGEND chance', () => {
+  // 練習室・敗北・中断は 0 ZC / 0 ドロップ
+  const practice = computeVrCombatClearRewards({
+    stageId: 'practice_abstract',
+    outcome: 'victory',
+    rank: 'S',
+    isFirstChapter1Clear: true,
+    seed: 42,
+    runId: 1,
+  });
+  assert.equal(practice.totalZcEarned, 0);
+  assert.equal(practice.droppedCards.length, 0);
+
+  const defeat = computeVrCombatClearRewards({
+    stageId: 'chapter1_lab',
+    outcome: 'defeat',
+    rank: 'D',
+    isFirstChapter1Clear: true,
+    seed: 42,
+    runId: 2,
+  });
+  assert.equal(defeat.totalZcEarned, 0);
+  assert.equal(defeat.droppedCards.length, 0);
+
+  // ランク別 ZC と初回ボーナス (+120 ZC)
+  const rC = computeVrCombatClearRewards({
+    stageId: 'chapter1_lab',
+    outcome: 'victory',
+    rank: 'C',
+    isFirstChapter1Clear: true,
+    seed: 101,
+    runId: 3,
+  });
+  assert.equal(rC.zcEarned, 150);
+  assert.equal(rC.firstClearBonusZc, 120);
+  assert.equal(rC.totalZcEarned, 270);
+  assert.equal(rC.droppedCards.length, 1);
+
+  const rB = computeVrCombatClearRewards({
+    stageId: 'chapter1_lab',
+    outcome: 'victory',
+    rank: 'B',
+    isFirstChapter1Clear: false,
+    seed: 102,
+    runId: 4,
+  });
+  assert.equal(rB.zcEarned, 200);
+  assert.equal(rB.firstClearBonusZc, 0);
+  assert.ok(rB.droppedCards.length >= 1 && rB.droppedCards.length <= 2);
+
+  const rA = computeVrCombatClearRewards({
+    stageId: 'chapter1_lab',
+    outcome: 'victory',
+    rank: 'A',
+    isFirstChapter1Clear: false,
+    seed: 103,
+    runId: 5,
+  });
+  assert.equal(rA.zcEarned, 260);
+  assert.equal(rA.droppedCards.length, 2);
+
+  const rS = computeVrCombatClearRewards({
+    stageId: 'chapter1_lab',
+    outcome: 'victory',
+    rank: 'S',
+    isFirstChapter1Clear: false,
+    seed: 104,
+    runId: 6,
+  });
+  assert.equal(rS.zcEarned, 340);
+  assert.equal(rS.droppedCards.length, 2);
+
+  // S ランク複数シード試行で LEGEND ロマン枠が排出され得ることを確認（C ランクでは非排出）
+  let sLegendHits = 0;
+  let cLegendHits = 0;
+  for (let seed = 1; seed <= 200; seed += 1) {
+    const sRoll = computeVrCombatClearRewards({
+      stageId: 'chapter1_lab',
+      outcome: 'victory',
+      rank: 'S',
+      isFirstChapter1Clear: false,
+      seed,
+      runId: seed,
+    });
+    for (const d of sRoll.droppedCards) {
+      if (d.rarity === 'LEGEND') sLegendHits += 1;
+    }
+    const cRoll = computeVrCombatClearRewards({
+      stageId: 'chapter1_lab',
+      outcome: 'victory',
+      rank: 'C',
+      isFirstChapter1Clear: false,
+      seed,
+      runId: seed,
+    });
+    for (const d of cRoll.droppedCards) {
+      if (d.rarity === 'LEGEND') cLegendHits += 1;
+    }
+  }
+  assert.ok(sLegendHits > 0, 'S rank should be able to drop LEGEND');
+  assert.equal(cLegendHits, 0, 'C rank must never drop LEGEND');
+
+  // pendingDrops 上限 40 件保護
+  let econ = createDefaultZeroFrontierEconomy();
+  for (let i = 0; i < 30; i += 1) {
+    const rew = computeVrCombatClearRewards({
+      stageId: 'chapter1_lab',
+      outcome: 'victory',
+      rank: 'S',
+      isFirstChapter1Clear: false,
+      seed: 500 + i,
+      runId: 500 + i,
+    });
+    econ = applyCombatRewardsToEconomy(econ, rew);
+  }
+  assert.equal(econ.pendingDrops.length, VR_ZCARD_MAX_PENDING_DROPS);
+  assert.equal(econ.zc, 30 * 340);
+});
+
+test('PR3-6. Z-Card combat modifiers, special move priority, VrCombatLogicEngine integration, and legacy save compatibility', () => {
+  // 装備なし -> ZERO NOVA & 標準倍率
+  const base = computeZCardCombatModifiers([]);
+  assert.equal(base.specialMoveId, 'zero_nova');
+  assert.equal(base.specialMoveLabelEn, 'ZERO NOVA');
+  assert.equal(base.pulseIntervalScale, 1.0);
+  assert.equal(base.pulseSpeedScale, 1.0);
+  assert.equal(base.reversalWindowBonusSec, 0);
+  assert.equal(base.damageTakenScale, 1.0);
+  assert.equal(base.dodgeDistanceScale, 1.0);
+  assert.equal(base.hasThunderPhantom, false);
+  assert.equal(base.hasChronoDistortion, false);
+  assert.equal(base.hasZeroInfinity, false);
+
+  // 必殺技優先順位: atlas_buster > plasma_blade_kai > tri_missile_pod > zero_nova
+  assert.equal(
+    computeZCardCombatModifiers(['tri_missile_pod']).specialMoveId,
+    'tri_missile',
+  );
+  assert.equal(
+    computeZCardCombatModifiers(['tri_missile_pod', 'plasma_blade_kai']).specialMoveId,
+    'plasma_blade',
+  );
+  assert.equal(
+    computeZCardCombatModifiers(['tri_missile_pod', 'plasma_blade_kai', 'atlas_buster']).specialMoveId,
+    'atlas_buster',
+  );
+
+  // 全 8 種カードの効果フラグ＆数値検証
+  const allMods = computeZCardCombatModifiers([
+    'pulse_accelerator',
+    'aegis_reflect',
+    'tri_missile_pod',
+    'thunder_phantom',
+    'plasma_blade_kai',
+    'chrono_distortion',
+    'atlas_buster',
+    'zero_infinity',
+  ]);
+  assert.equal(allMods.pulseIntervalScale, 0.8);
+  assert.equal(allMods.pulseSpeedScale, 1.2);
+  assert.equal(allMods.reversalWindowBonusSec, 0.06);
+  assert.equal(allMods.damageTakenScale, 0.75);
+  assert.equal(allMods.dodgeDistanceScale, 1.4);
+  assert.equal(allMods.hasThunderPhantom, true);
+  assert.equal(allMods.hasChronoDistortion, true);
+  assert.equal(allMods.hasZeroInfinity, true);
+  assert.equal(allMods.specialMoveId, 'atlas_buster');
+  assert.equal(allMods.specialMoveLabelEn, 'ATLAS BUSTER');
+
+  // VrCombatLogicEngine への反映（パルス間隔 0.8x / 反転窓 +0.06s / 被ダメ 0.75x）
+  const engine = new VrCombatLogicEngine();
+  engine.startRun({
+    runId: 300,
+    stageId: 'chapter1_lab',
+    accessMode: 'action',
+  });
+  engine.setZCardModifiers({
+    pulseIntervalScale: 0.8,
+    reversalWindowBonusSec: 0.06,
+    damageTakenScale: 0.75,
+  });
+
+  // パルス間隔が 0.8 倍に短縮されていること
+  assert.equal(engine.tryFirePulse({ eventRunId: 300 }).fired, true);
+  advanceExact(engine, VR_COMBAT_CONSTANTS.PULSE_FIRE_INTERVAL_SEC * 0.81);
+  assert.equal(engine.tryFirePulse({ eventRunId: 300 }).fired, true);
+
+  // 反転窓 +0.06s 拡張（通常 GOOD=0.36s 外側の 0.40s 手前でも 0.42s 以内となり good 反転成立）
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'aegis_rev_wave',
+      impactMissionTimeSec: engine.getMissionTimeSec() + 0.4,
+      damage: 20,
+    }),
+    300,
+  );
+  const dodgeRes = engine.tryStartDodge({
+    eventRunId: 300,
+    moveInputX: 1,
+    moveInputZ: 0,
+    playerYaw: 0,
+    playerX: 0,
+    playerZ: 0,
+  });
+  assert.equal(dodgeRes.started, true);
+  assert.equal(dodgeRes.reversalTriggered, true);
+  assert.equal(dodgeRes.reversalGrade, 'good');
+
+  // 被ダメ 25% 軽減（20 * 0.75 = 15）
+  advanceExact(engine, engine.getMissionTimeSec() + 1.0);
+  const shieldBefore = engine.getState().shield;
+  engine.registerTelegraphWave(
+    makeWave({
+      attackId: 'aegis_dmg_wave',
+      impactMissionTimeSec: engine.getMissionTimeSec() + 0.25,
+      damage: 20,
+    }),
+    300,
+  );
+  advanceExact(engine, engine.getMissionTimeSec() + 0.35);
+  assert.equal(shieldBefore - engine.getState().shield, 15);
+
+  // 旧セーブ後方互換（zc / ownedCards / pendingDrops / equippedCardIds 欠損データから安全に復元）
+  const legacySave = sanitizeZeroFrontierSave({
+    accessMode: 'action',
+    guardianUnlocked: true,
+    bestPracticeScore: 1200,
+    chapter1Cleared: true,
+    diverRank: 'RANK_E',
+    bestScore: 4800,
+    clearCount: 1,
+    totalReversals: 5,
+  });
+  assert.equal(legacySave.diverRank, 'RANK_E');
+  const legacyEcon = sanitizeZeroFrontierEconomy(
+    legacySave,
+    legacySave.diverRank ?? 'UNRANKED',
+  );
+  assert.equal(legacyEcon.zc, 0);
+  assert.deepEqual(legacyEcon.ownedCards, {});
+  assert.deepEqual(legacyEcon.pendingDrops, []);
+  assert.deepEqual(legacyEcon.equippedCardIds, []);
+
+  // 破損した PR #3 セーブデータも安全にサニタイズされること
+  const sanitizedDirtySave = sanitizeZeroFrontierSave({
+    accessMode: 'action',
+    guardianUnlocked: true,
+    diverRank: 'UNRANKED',
+    zc: -500,
+    ownedCards: { pulse_accelerator: 2, fake_card: 99, aegis_reflect: -3 },
+    pendingDrops: [
+      { dropId: 'ok1', cardId: 'atlas_buster', rarity: 'N' },
+      { dropId: 'ok1', cardId: 'atlas_buster', rarity: 'SSR' },
+      { dropId: 'bad1', cardId: 'no_such_card', rarity: 'N' },
+    ],
+    equippedCardIds: ['pulse_accelerator', 'pulse_accelerator', 'atlas_buster'],
+  });
+  assert.equal(sanitizedDirtySave.zc, 0);
+  assert.deepEqual(sanitizedDirtySave.ownedCards, { pulse_accelerator: 2 });
+  assert.equal(sanitizedDirtySave.pendingDrops?.length, 1);
+  assert.equal(sanitizedDirtySave.pendingDrops?.[0].rarity, 'SSR');
+  assert.deepEqual(sanitizedDirtySave.equippedCardIds, ['pulse_accelerator']);
 });
 
 console.log(`\nALL ${passed} VR COMBAT LOGIC TESTS PASSED`);
