@@ -85,7 +85,7 @@ export const VR_ASSET_MODEL_SPECS: Readonly<Record<VrAssetModelKey, VrAssetModel
   },
   boss_atlas_01: {
     key: 'boss_atlas_01',
-    relativePath: 'assets/vr/zf_boss_atlas01_hq.glb',
+    relativePath: 'assets/vr/zf_boss_atlas01_rigged.glb',
     targetHeightM: 4.5,
     anchorMode: 'grounded',
     facingYawOffset: VR_MODEL_FACING_YAW_OFFSET.boss_atlas_01,
@@ -448,6 +448,12 @@ export async function preloadVrChapter1EnemyModels(): Promise<void> {
     loadTemplateInternal('sec_drone_01'),
     loadTemplateInternal('sentinel_02'),
   ]);
+}
+
+/** 第1章ボス『ATLAS-01』（17ボーン7クリップリグ付き GLB）をオンデマンドプリロードする */
+export async function preloadVrBossAtlas01Model(): Promise<boolean> {
+  const tpl = await loadTemplateInternal('boss_atlas_01');
+  return tpl !== null;
 }
 
 /** 指定モデルがキャッシュ済みで同期クローン可能かを返す */

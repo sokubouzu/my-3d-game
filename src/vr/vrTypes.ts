@@ -15,7 +15,10 @@ export type VrScenePhase =
 
 export type VrAccessMode = 'disabled' | 'family' | 'action';
 
-export type VrStageId = 'practice_abstract' | 'chapter1_lab';
+export type VrStageId =
+  | 'practice_abstract'
+  | 'chapter1_lab'
+  | 'chapter1_boss_atlas';
 
 export type VrActionKind =
   | 'move'
@@ -274,6 +277,10 @@ export interface ZeroFrontierDiverProfile {
   clearCount: number;
   totalReversals: number;
   hasSeenSector01Intro: boolean;
+  /** PR #4: ATLAS-01 ボス戦最速撃破タイム（秒・未撃破時 null）＆撃破回数・初回通信済みフラグ */
+  fastestAtlasSec: number | null;
+  atlasClearCount: number;
+  hasSeenBossAtlasIntro: boolean;
 }
 
 export interface VrOfficialRankingNpcEntry {
@@ -302,10 +309,13 @@ export interface VrDiverProgressionSummary {
   readonly previousRank: VrDiverRank;
   readonly newRank: VrDiverRank;
   readonly promotedToRankE: boolean;
+  readonly promotedToRankD?: boolean;
   readonly previousProvisionalRank: number | null;
   readonly newProvisionalRank: number | null;
   readonly rankImprovedBy: number;
   readonly isNewBestScore: boolean;
+  readonly isNewFastestAtlas?: boolean;
+  readonly fastestAtlasSec?: number | null;
 }
 
 export const VR_OFFICIAL_TOP_RANKERS: readonly VrOfficialRankingNpcEntry[] = [
@@ -357,6 +367,10 @@ export interface ZeroFrontierSaveRecord {
   ownedCards?: Record<string, number>;
   pendingDrops?: VrPendingCardDrop[];
   equippedCardIds?: string[];
+  /** PHASE-7-ZF3-BOSS-ATLAS01: ボス戦最速撃破タイム・撃破回数後方互換オプショナルフィールド */
+  fastestAtlasSec?: number | null;
+  atlasClearCount?: number;
+  hasSeenBossAtlasIntro?: boolean;
 }
 
 export interface VrCityReturnSnapshot {
@@ -446,6 +460,17 @@ export const VR_STAGE_CATALOG: readonly VrStageCatalogEntry[] = [
     badgeJa: 'アクションモード限定（模擬戦：警備機械迎撃）',
     descriptionJa:
       'けいびドローン SEC-DRONE-01 と 二足歩行センチネル SENTINEL-02 を げいげき！ 0.18びょうの ジャストかいひ「はんてん」と こうはんいパルス で 全3ウェーブを とっぱしよう！',
+    requiredMode: 'action',
+    entryFeeYen: 0,
+    isPreviewBuild: false,
+  },
+  {
+    id: 'chapter1_boss_atlas',
+    titleJa: 'SECTOR-01 最深部：重装甲機 ATLAS-01 鎮圧戦',
+    subtitleJa: 'CHAPTER 1 CLIMAX // GUARDIAN UNIT : ATLAS-01',
+    badgeJa: 'RANK E 解放・4.5m四脚重装甲ボス戦',
+    descriptionJa:
+      '旧エネルギー研究所最深部の 4.5m 四脚重装甲機『ATLAS-01』との決戦！熱線スイープ・四脚プレス・ミサイル斉射を反転して装甲ゲージを破壊し、『BREAK!』5秒間に全火力を叩き込め！',
     requiredMode: 'action',
     entryFeeYen: 0,
     isPreviewBuild: false,
@@ -723,6 +748,9 @@ export function createDefaultZeroFrontierDiverProfile(): ZeroFrontierDiverProfil
     clearCount: 0,
     totalReversals: 0,
     hasSeenSector01Intro: false,
+    fastestAtlasSec: null,
+    atlasClearCount: 0,
+    hasSeenBossAtlasIntro: false,
   };
 }
 

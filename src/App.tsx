@@ -1914,7 +1914,7 @@ export function App() {
           const ariaWelcome = buildAriaReceptionDialogue(
             zeroFrontier.diverProfile.diverRank,
           );
-          const isRankE = ariaWelcome.diverRank === 'RANK_E';
+          const isOfficialDiver = ariaWelcome.diverRank !== 'UNRANKED';
           return (
             <div
               style={{
@@ -1940,7 +1940,7 @@ export function App() {
                   padding: '8px 14px',
                   borderRadius: 14,
                   background: 'rgba(6, 22, 42, 0.9)',
-                  border: isRankE
+                  border: isOfficialDiver
                     ? '1.5px solid rgba(253, 224, 71, 0.78)'
                     : '1.5px solid rgba(103, 232, 249, 0.78)',
                   boxShadow:
@@ -1979,13 +1979,13 @@ export function App() {
                         fontWeight: 900,
                         padding: '1px 7px',
                         borderRadius: 999,
-                        background: isRankE
+                        background: isOfficialDiver
                           ? 'rgba(250, 204, 21, 0.25)'
                           : 'rgba(30, 41, 59, 0.75)',
-                        border: isRankE
+                        border: isOfficialDiver
                           ? '1px solid rgba(253, 224, 71, 0.8)'
                           : '1px solid rgba(148, 163, 184, 0.55)',
-                        color: isRankE ? '#fef08a' : '#cbd5e1',
+                        color: isOfficialDiver ? '#fef08a' : '#cbd5e1',
                       }}
                     >
                       {ariaWelcome.rankBadgeJa}

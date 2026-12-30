@@ -4115,6 +4115,7 @@ export function startGameEngine(
     VR_STAGE_CONFIG.fogColorHex,
     VR_STAGE_CONFIG.fogDensity,
   );
+  let vrBossReactorActive = false;
 
   applyVrStageLightingImmediate = (options?: { rebuildEnv?: boolean }): void => {
     if (!vrStageEnv) return;
@@ -4122,7 +4123,17 @@ export function startGameEngine(
     dirLight.visible = false;
     hemiLight.visible = false;
     playerHeadlightSpot.intensity = 0;
+    vrStageEnv.setBossReactorMode(vrBossReactorActive);
     vrStageEnv.setActive(true);
+    if (vrBossReactorActive) {
+      vrBgColor.setHex(0x220807);
+      vrFogInstance.color.setHex(0x360d0a);
+      vrFogInstance.density = 0.0068;
+    } else {
+      vrBgColor.setHex(VR_STAGE_CONFIG.backgroundColorHex);
+      vrFogInstance.color.setHex(VR_STAGE_CONFIG.fogColorHex);
+      vrFogInstance.density = VR_STAGE_CONFIG.fogDensity;
+    }
     scene.background = vrBgColor;
     scene.fog = vrFogInstance;
     const vrEnvTex = vrStageEnv.ensureEnvironmentReady(Boolean(options?.rebuildEnv));
@@ -4131,8 +4142,8 @@ export function startGameEngine(
     } else {
       cityEnv.ensureEnvironmentAttached();
     }
-    scene.environmentIntensity = 1.15;
-    rendererBundle.syncColorManagement(1.16);
+    scene.environmentIntensity = vrBossReactorActive ? 0.92 : 1.15;
+    rendererBundle.syncColorManagement(vrBossReactorActive ? 1.12 : 1.16);
     vrStageEnv.root.updateMatrixWorld(true);
   };
 
@@ -4163,7 +4174,7 @@ export function startGameEngine(
     };
   };
 
-  const enterVrWorldVisuals = (): void => {
+  const enterVrWorldVisuals = (stageId: VrStageId): void => {
     if (!vrStageEnv) {
       throw new Error('VR stage environment is not initialized');
     }
@@ -4198,6 +4209,7 @@ export function startGameEngine(
       vrVisualsIsolated = true;
     }
 
+    vrBossReactorActive = stageId === 'chapter1_boss_atlas';
     vrStageEnv.resetStageRun();
     applyVrStageLightingImmediate?.();
     soundManager.setVrAudioSuspended(true);
@@ -4206,6 +4218,8 @@ export function startGameEngine(
   };
 
   const restoreCityWorldVisuals = (snapshot: VrCityReturnSnapshot): void => {
+    vrBossReactorActive = false;
+    vrStageEnv?.setBossReactorMode(false);
     vrStageEnv?.setActive(false);
 
     if (vrVisualsIsolated) {
@@ -4359,6 +4373,9 @@ export function startGameEngine(
     onSector01IntroSeen: () => {
       vrSessionManager?.markSector01IntroSeen();
     },
+    onBossAtlasIntroSeen: () => {
+      vrSessionManager?.markBossAtlasIntroSeen();
+    },
     onHudDirty: () => {
       emitStatusSafe?.();
     },
@@ -4368,8 +4385,8 @@ export function startGameEngine(
   vrSessionManager = new VrSessionManager(
     {
       captureCitySnapshot: captureVrCitySnapshot,
-      enterVrWorldVisuals: () => {
-        enterVrWorldVisuals();
+      enterVrWorldVisuals: (stageId) => {
+        enterVrWorldVisuals(stageId);
       },
       restoreCityWorldVisuals,
       clearAllInputs: () => {

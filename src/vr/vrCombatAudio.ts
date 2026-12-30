@@ -1279,6 +1279,115 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
         }
         break;
       }
+      // PR #4: ATLAS-01 ボス専用オンデマンド実録効果音（未ロード時は既存シンセへ安全フォールバック）
+      case 'boss_intro_warning': {
+        const sirenRes = this.tryPlayRealSfx(ctx, now, 'vr_space_base_siren', {
+          priority: 11,
+          forceWet: true,
+        });
+        const bootRes = this.tryPlayRealSfx(ctx, now, 'vr_mech_boot_2', {
+          priority: 11,
+          delaySec: 0.28,
+          forceWet: true,
+        });
+        if (sirenRes === 'fallback' && bootRes === 'fallback') {
+          this.playSeTelegraphCharge(ctx, now, true);
+          this.playSeShieldLowWarn(ctx, now + 0.12);
+        }
+        break;
+      }
+      case 'boss_phase2_alarm': {
+        const alarmRes = this.tryPlayRealSfx(ctx, now, 'vr_alarm_siren', {
+          priority: 11,
+          forceWet: true,
+        });
+        if (alarmRes === 'fallback') {
+          this.playSeShieldLowWarn(ctx, now);
+          this.playSeTelegraphCharge(ctx, now + 0.08, true);
+        }
+        break;
+      }
+      case 'boss_laser_sweep': {
+        const beamRes = this.tryPlayRealSfx(ctx, now, 'vr_cannon_fire_2', {
+          priority: 11,
+          forceWet: true,
+        });
+        if (beamRes === 'fallback') {
+          this.playSeEnemyPlasmaFire(ctx, now, true);
+        }
+        break;
+      }
+      case 'boss_slam_impact': {
+        const dist = event.distanceM ?? 8;
+        const att = clamp(1.18 - dist / 26, 0.35, 1.0);
+        const boomRes = this.tryPlayRealSfx(ctx, now, 'vr_impact_boom', {
+          priority: 11,
+          gainScale: att * 1.08,
+          rateScale: 0.88,
+          forceWet: true,
+        });
+        const armRes = this.tryPlayRealSfx(ctx, now, 'vr_giant_mech_arm_3', {
+          priority: 10,
+          delaySec: 0.04,
+          gainScale: att,
+          forceWet: true,
+        });
+        if (boomRes === 'fallback' && armRes === 'fallback') {
+          this.playSeEnemyProjectileImpact(ctx, now, dist, true);
+        }
+        break;
+      }
+      case 'boss_missile_launch': {
+        const misRes = this.tryPlayRealSfx(ctx, now, 'vr_missile', {
+          priority: 9,
+          forceWet: true,
+        });
+        if (misRes === 'fallback') {
+          this.playSeEnemyPlasmaFire(ctx, now, false);
+        }
+        break;
+      }
+      case 'boss_armor_break': {
+        const glassRes = this.tryPlayRealSfx(ctx, now, 'vr_glass_shatter_1', {
+          priority: 12,
+          forceWet: true,
+        });
+        const rockRes = this.tryPlayRealSfx(ctx, now, 'vr_rock_split', {
+          priority: 12,
+          delaySec: 0.05,
+          forceWet: true,
+        });
+        if (glassRes === 'fallback' && rockRes === 'fallback') {
+          this.playSeZeroNovaCast(ctx, now);
+          this.playSeReversalSuccess(ctx, now + 0.04, 1.5, true);
+        }
+        break;
+      }
+      case 'boss_defeat_climax': {
+        const walkRes = this.tryPlayRealSfx(ctx, now, 'vr_defeat_walker', {
+          priority: 12,
+          forceWet: true,
+        });
+        const colRes = this.tryPlayRealSfx(ctx, now, 'vr_mech_collapse', {
+          priority: 12,
+          delaySec: 0.16,
+          forceWet: true,
+        });
+        const cheerRes = this.tryPlayRealSfx(ctx, now, 'vr_stadium_cheer', {
+          priority: 11,
+          delaySec: 0.42,
+          forceWet: true,
+        });
+        if (
+          walkRes === 'fallback' &&
+          colRes === 'fallback' &&
+          cheerRes === 'fallback'
+        ) {
+          this.playSeEnemyDefeat(ctx, now, 'boss_atlas_01');
+          this.playSeResultFanfare(ctx, now + 0.25, 'victory', 'S');
+        }
+        break;
+      }
     }
   }
 
@@ -1881,6 +1990,20 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
         return 0.2;
       case 'card_zero_infinity':
         return 0.12;
+      case 'boss_intro_warning':
+        return 0.4;
+      case 'boss_phase2_alarm':
+        return 0.4;
+      case 'boss_laser_sweep':
+        return 0.25;
+      case 'boss_slam_impact':
+        return 0.18;
+      case 'boss_missile_launch':
+        return 0.08;
+      case 'boss_armor_break':
+        return 0.2;
+      case 'boss_defeat_climax':
+        return 0.4;
     }
   }
 
@@ -3562,7 +3685,8 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     enemyKind: VrEnemyKind,
   ): void {
     if (!this.seBus || !this.seWetSend || !this.sharedBuffers) return;
-    const isHeavy = enemyKind === 'sentinel_02';
+    const isHeavy =
+      enemyKind === 'sentinel_02' || enemyKind === 'boss_atlas_01';
     const isHolo = enemyKind === 'hologram_target';
 
     const sources: AudioScheduledSourceNode[] = [];
