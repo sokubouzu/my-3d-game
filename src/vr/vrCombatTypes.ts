@@ -220,6 +220,89 @@ export type VrBossAttackKind = 'laser_sweep' | 'quad_slam' | 'missile_barrage';
 
 export type VrBossPhase = 1 | 2;
 
+export type VrArenaEnvironmentId = 'sector01_lab' | 'sector02_cyber_takeshiba';
+
+export interface VrCoverMonolithSpec {
+  readonly id: string;
+  readonly x: number;
+  readonly z: number;
+  readonly widthX: number;
+  readonly depthZ: number;
+  readonly heightY: number;
+  readonly radiusM: number;
+}
+
+export interface VrBoostPadSpec {
+  readonly id: string;
+  readonly x: number;
+  readonly z: number;
+  readonly triggerRadiusM: number;
+  readonly cooldownSec: number;
+}
+
+export interface VrStageArenaDefinition {
+  readonly id: VrArenaEnvironmentId;
+  readonly shape: 'circle' | 'rect';
+  readonly floorY: number;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+  readonly innerWalkableRadiusM: number;
+  readonly enemyMaxRadiusM: number;
+  readonly centralTerminalRadiusM: number;
+  readonly hasCentralTerminal: boolean;
+  readonly spawnPose: {
+    readonly x: number;
+    readonly y: number;
+    readonly z: number;
+    readonly yaw: number;
+  };
+  readonly monoliths: readonly VrCoverMonolithSpec[];
+  readonly boostPads: readonly VrBoostPadSpec[];
+}
+
+export const VR_BOOST_PAD_CONSTANTS = {
+  TRIGGER_RADIUS_M: 2.2,
+  PAD_COOLDOWN_SEC: 7.0,
+  SPEED_MULT: 1.55,
+  SPEED_DURATION_SEC: 3.5,
+  MAX_COMBINED_SPEED_MULT: 1.75,
+  ENERGY_GAIN: 20,
+  DODGE_COOLDOWN_SCALE: 0.65,
+  DODGE_COOLDOWN_DURATION_SEC: 2.5,
+  FOV_OFFSET_MAX_DEG: 4.5,
+  FOV_OFFSET_LOW_STIM_DEG: 2.2,
+  FOV_RAMP_IN_SEC: 0.16,
+  FOV_RAMP_OUT_SEC: 0.45,
+} as const;
+
+export interface VrBoostPadRuntimeState {
+  readonly id: string;
+  readonly cooldownRemainingSec: number;
+  readonly ready: boolean;
+  readonly justActivatedPulse01: number;
+}
+
+export interface VrBoostBuffState {
+  readonly speedRemainingSec: number;
+  readonly dodgeCooldownRemainingSec: number;
+  readonly activeElapsedSec: number;
+  readonly lastEnergyGained: number;
+  readonly activationCount: number;
+}
+
+export interface VrSegmentMonolithHit {
+  readonly hit: boolean;
+  readonly monolithId: string | null;
+  readonly hitX: number;
+  readonly hitZ: number;
+  readonly t: number;
+  readonly distanceM: number;
+  readonly normalX: number;
+  readonly normalZ: number;
+}
+
 export type VrCombatActionKind =
   | 'move'
   | 'pulse_fire'
@@ -808,7 +891,9 @@ export type VrCombatSeKind =
   | 'boss_slam_impact'
   | 'boss_missile_launch'
   | 'boss_armor_break'
-  | 'boss_defeat_climax';
+  | 'boss_defeat_climax'
+  // PR #5: 電脳竹芝 戦術ブーストパッド発動 SE
+  | 'boost_pad_trigger';
 
 export interface VrCombatSePayload {
   readonly kind: VrCombatSeKind;
@@ -987,6 +1072,9 @@ export interface VrCombatHudSnapshot {
   readonly combatResult: VrCombatResultSummary | null;
   readonly tutorial: VrTutorialHudSnapshot;
   readonly boss: VrBossHudSnapshot | null;
+  readonly boostRemainingSec: number;
+  readonly boostEnergyBonus: number;
+  readonly boostDodgeCdRemainingSec: number;
 }
 
 export function createInitialVrCombatHudSnapshot(): VrCombatHudSnapshot {
@@ -1044,5 +1132,8 @@ export function createInitialVrCombatHudSnapshot(): VrCombatHudSnapshot {
     combatResult: null,
     tutorial: createInitialVrTutorialHudSnapshot(),
     boss: null,
+    boostRemainingSec: 0,
+    boostEnergyBonus: 0,
+    boostDodgeCdRemainingSec: 0,
   };
 }

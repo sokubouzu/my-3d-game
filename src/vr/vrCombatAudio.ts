@@ -1279,6 +1279,17 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
         }
         break;
       }
+      case 'boost_pad_trigger': {
+        const res = this.tryPlayRealSfx(ctx, now, 'vr_warp', {
+          priority: 10,
+          forceWet: true,
+        });
+        if (res === 'fallback') {
+          this.playSeDodgeStep(ctx, now);
+          this.playSeNovaReady(ctx, now + 0.03);
+        }
+        break;
+      }
       // PR #4: ATLAS-01 ボス専用オンデマンド実録効果音（未ロード時は既存シンセへ安全フォールバック）
       case 'boss_intro_warning': {
         const sirenRes = this.tryPlayRealSfx(ctx, now, 'vr_space_base_siren', {
@@ -2004,6 +2015,8 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
         return 0.2;
       case 'boss_defeat_climax':
         return 0.4;
+      case 'boost_pad_trigger':
+        return 0.12;
     }
   }
 

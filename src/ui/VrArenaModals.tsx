@@ -30,6 +30,7 @@ import {
   getZCardDefById,
   getZCardEquipSlotLimit,
   isBossAtlasUnlocked,
+  isSector02CyberTakeshibaUnlocked,
   type VrCardEquipToggleResult,
   type VrCardIssueBulkResult,
   type VrCardIssueSingleResult,
@@ -575,6 +576,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
   const modeInfo = VR_ACCESS_MODE_LABELS[status.accessMode];
   const missionStage = findStageEntry('chapter1_lab');
   const bossStage = findStageEntry('chapter1_boss_atlas');
+  const sector02Stage = findStageEntry('sector02_cyber_takeshiba');
   const practiceStage = findStageEntry('practice_abstract');
   const diverProfile = status.diverProfile;
   const isOfficialDiver = diverProfile.diverRank !== 'UNRANKED';
@@ -582,6 +584,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
     diverProfile,
     status.save.chapter1Cleared,
   );
+  const sector02Unlocked = isSector02CyberTakeshibaUnlocked(diverProfile);
   const economy = status.economy;
   const equipSlotLimit = getZCardEquipSlotLimit(diverProfile.diverRank);
   const activeZCardMods = computeZCardCombatModifiers(economy.equippedCardIds);
@@ -2021,6 +2024,180 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                           }}
                         >
                           🔥 ATLAS-01 鎮圧戦 へ ダイブ（0円）
+                        </button>
+                      ) : status.accessMode === 'family' ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenGuardianModal('action')}
+                          style={{ ...AMBER_BTN_STYLE, width: '100%' }}
+                        >
+                          🔒 ほごしゃ かくにん で かいほう
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onOpenGuardianModal('action')}
+                          style={{ ...SECONDARY_BTN_STYLE, width: '100%' }}
+                        >
+                          🔐 ほごしゃ せってい を ひらく
+                        </button>
+                      )}
+                    </div>
+                  </section>
+
+                  {/* 柱1C: 第2章 公開リーグ戦・試走解放（SECTOR-02：電脳竹芝ベイサイド） */}
+                  <section
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      padding: '16px',
+                      borderRadius: '16px',
+                      background:
+                        sector02Unlocked && status.accessMode === 'action'
+                          ? 'linear-gradient(160deg, rgba(14, 116, 144, 0.36), rgba(88, 28, 135, 0.44), rgba(15, 23, 42, 0.88))'
+                          : 'linear-gradient(160deg, rgba(30, 27, 75, 0.38), rgba(15, 23, 42, 0.82))',
+                      border:
+                        sector02Unlocked && status.accessMode === 'action'
+                          ? '1.5px solid rgba(56, 246, 255, 0.86)'
+                          : '1.5px solid rgba(167, 139, 250, 0.42)',
+                      boxShadow:
+                        sector02Unlocked && status.accessMode === 'action'
+                          ? '0 0 24px rgba(56, 246, 255, 0.22)'
+                          : 'none',
+                    }}
+                  >
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '8px',
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontSize: '11.5px',
+                            fontWeight: 900,
+                            color: '#67e8f9',
+                            letterSpacing: '0.08em',
+                          }}
+                        >
+                          {sector02Stage.subtitleJa}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: '11px',
+                            fontWeight: 900,
+                            padding: '3px 9px',
+                            borderRadius: '999px',
+                            background: !sector02Unlocked
+                              ? 'rgba(76, 29, 149, 0.55)'
+                              : status.accessMode === 'action'
+                                ? 'rgba(6, 182, 212, 0.32)'
+                                : 'rgba(245, 158, 11, 0.22)',
+                            border: !sector02Unlocked
+                              ? '1px solid rgba(196, 181, 253, 0.65)'
+                              : status.accessMode === 'action'
+                                ? '1px solid rgba(56, 246, 255, 0.88)'
+                                : '1px solid rgba(251, 191, 36, 0.55)',
+                            color: !sector02Unlocked
+                              ? '#e9d5ff'
+                              : status.accessMode === 'action'
+                                ? '#ecfeff'
+                                : '#fde68a',
+                          }}
+                        >
+                          {!sector02Unlocked
+                            ? '🔒 RANK D で解放'
+                            : status.accessMode === 'action'
+                              ? '⚡ 試走解放中'
+                              : status.accessMode === 'family'
+                                ? '🔒 アクション限定'
+                                : '🔒 VRむこう（オフ）'}
+                        </span>
+                      </div>
+
+                      <h3
+                        style={{
+                          margin: 0,
+                          fontSize: '17.5px',
+                          fontWeight: 900,
+                          color: '#ecfeff',
+                          lineHeight: 1.32,
+                        }}
+                      >
+                        {sector02Stage.titleJa}
+                      </h3>
+
+                      <p
+                        style={{
+                          margin: 0,
+                          fontSize: '12.5px',
+                          lineHeight: 1.52,
+                          color: '#cffafe',
+                        }}
+                      >
+                        {sector02Stage.descriptionJa}
+                      </p>
+
+                      {/* 電脳竹芝フィールド仕様・報酬サマリー */}
+                      <div
+                        style={{
+                          padding: '9px 11px',
+                          borderRadius: '11px',
+                          background: 'rgba(10, 18, 46, 0.76)',
+                          border: '1px solid rgba(56, 246, 255, 0.45)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '5px',
+                          fontSize: '11.5px',
+                        }}
+                      >
+                        <div style={{ color: '#67e8f9', fontWeight: 900 }}>
+                          🌆 76m×56m 公開ベイサイド戦場 ／ ブーストパッド 4基（速度1.55x・EN+20・回避CD短縮）＆ 遮蔽モノリス 6基
+                        </div>
+                        <div style={{ color: '#fef08a', fontWeight: 800 }}>
+                          💎 試走クリア報酬：250〜520 ZC ＋ 暗号化データ 1〜2個 ／ 即再戦＆装備Z-カード反映
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      {!sector02Unlocked ? (
+                        <div
+                          style={{
+                            padding: '10px 12px',
+                            borderRadius: '11px',
+                            background: 'rgba(46, 16, 101, 0.62)',
+                            border: '1px solid rgba(196, 181, 253, 0.55)',
+                            color: '#e9d5ff',
+                            fontSize: '12px',
+                            fontWeight: 800,
+                            lineHeight: 1.48,
+                            textAlign: 'center',
+                          }}
+                        >
+                          🔒 セクター01最深部の ATLAS-01 を撃破し RANK D になると解放
+                        </div>
+                      ) : status.accessMode === 'action' ? (
+                        <button
+                          type="button"
+                          onClick={() => onStartStage('sector02_cyber_takeshiba')}
+                          style={{
+                            ...PRIMARY_BTN_STYLE,
+                            width: '100%',
+                            background:
+                              'linear-gradient(135deg, #0284c7 0%, #06b6d4 48%, #a855f7 100%)',
+                            border: '1.5px solid #a5f3fc',
+                            color: '#ffffff',
+                            boxShadow: '0 8px 24px rgba(6, 182, 212, 0.42)',
+                          }}
+                        >
+                          ⚡ 電脳竹芝ベイサイド へ ダイブ（0円）
                         </button>
                       ) : status.accessMode === 'family' ? (
                         <button

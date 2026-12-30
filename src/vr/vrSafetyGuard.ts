@@ -41,6 +41,7 @@ const VALID_STAGE_IDS: ReadonlySet<string> = new Set<string>([
   'practice_abstract',
   'chapter1_lab',
   'chapter1_boss_atlas',
+  'sector02_cyber_takeshiba',
 ]);
 
 const VALID_ACTIONS: ReadonlySet<string> = new Set<string>([
@@ -455,7 +456,9 @@ export function canEnterVrStage(
     return { allowed: false, reason: 'mode_disabled' };
   }
   if (
-    (stageId === 'chapter1_lab' || stageId === 'chapter1_boss_atlas') &&
+    (stageId === 'chapter1_lab' ||
+      stageId === 'chapter1_boss_atlas' ||
+      stageId === 'sector02_cyber_takeshiba') &&
     safeMode !== 'action'
   ) {
     return { allowed: false, reason: 'requires_action_mode' };
@@ -513,6 +516,7 @@ export function canExecuteVrAction(
     if (
       input.stageId === 'chapter1_lab' ||
       input.stageId === 'chapter1_boss_atlas' ||
+      input.stageId === 'sector02_cyber_takeshiba' ||
       targetKey === 'vr_drone' ||
       !FAMILY_ALLOWED_ACTIONS.has(input.action)
     ) {
@@ -601,11 +605,14 @@ export function evaluateDirectVrUrlEntry(
         value === 'practice_abstract' ||
         value === 'chapter1_lab' ||
         value === 'chapter1_boss_atlas' ||
+        value === 'sector02_cyber_takeshiba' ||
         value === 'vr' ||
         value.startsWith('vr_') ||
         value.startsWith('vr-') ||
         value.startsWith('practice') ||
         value.startsWith('chapter1') ||
+        value.startsWith('chapter2') ||
+        value.startsWith('sector02') ||
         value.startsWith('boss')
       ) {
         bypassDetected = true;
@@ -636,10 +643,12 @@ export function evaluateDirectVrUrlEntry(
         value === 'practice_abstract' ||
         value === 'chapter1_lab' ||
         value === 'chapter1_boss_atlas' ||
+        value === 'sector02_cyber_takeshiba' ||
         value === 'vr_stage' ||
         value === 'vr_practice' ||
         value === 'vr_lab' ||
-        value === 'vr_boss'
+        value === 'vr_boss' ||
+        value === 'vr_sector02'
       ) {
         bypassDetected = true;
         detectedParam = `${rawKey}=${rawValue}`;
@@ -1098,7 +1107,9 @@ export class VrSafetyStateMachine {
           ? 'れんしゅうクリア きろく（かりリザルト・しょじきん へんこうなし）'
           : this.activeStageId === 'chapter1_boss_atlas'
             ? 'ATLAS-01 鎮圧完了（ZC＆暗号化データ獲得・街の円変更なし）'
-            : '第1章テスト室 とうは（かりリザルト・しょじきん へんこうなし）'
+            : this.activeStageId === 'sector02_cyber_takeshiba'
+              ? '電脳竹芝ベイサイド 試走制圧完了（ZC＆暗号化データ獲得・街の円変更なし）'
+              : '第1章テスト室 とうは（かりリザルト・しょじきん へんこうなし）'
         : 'ちゅうだん（きろく・しょじきん へんこうなし）';
 
     const result: VrResultSnapshot = {
