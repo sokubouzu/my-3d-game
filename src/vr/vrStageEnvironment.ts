@@ -2,15 +2,22 @@ import * as THREE from 'three';
 import { CollisionWorld } from '../world/collisionWorld';
 import { mergeSimpleGeometries } from '../world/infraGeometry';
 import { getOrCreateVrPbrTextures } from './vrPbrTextures';
-import { VR_STAGE_CONFIG } from './vrTypes';
+import { VR_STAGE_CONFIG, type VrStageId } from './vrTypes';
+import type {
+  VrArenaEnvironmentId,
+  VrBoostPadRuntimeState,
+} from './vrCombatTypes';
+import {
+  createVrCyberTakeshibaStage,
+  type VrCyberTakeshibaStageHandle,
+} from './vrCyberTakeshibaStage';
 
 /**
- * PHASE 7-ZF1: ZERO FRONTIER 独立 VR クリーン SF 試験室環境モジュール。
- * - 白×シアンの角丸八角形 50m×50m（高さ 14.2m）クリーン SF 試験アリーナを構築する。
+ * PHASE 7-ZF1 / PHASE 8-ZF4A: ZERO FRONTIER マルチステージ独立 VR 環境モジュール。
+ * - 第1章：白×シアンの角丸八角形 50m×50m クリーン SF 試験室（通常／溶鉱炉モード）
+ * - 第2章：超軽量 76m×56m 電脳竹芝ベイサイドステージ（オンデマンド生成＆切替・退室時完全 dispose）
  * - PMREMGenerator による専用環境反射マップをモジュール単位で参照カウントキャッシュし、
  *   10往復以上の入退場や dispose→再生成でも WebGLRenderTarget を一切リークさせない。
- * - 街側とは完全に独立した CollisionWorld・VR専用ライティング・InstancedMesh ビルボード粒子
- *   （32個・毎フレームゼロアロケーション）を備える。
  */
 
 export interface VrStageTutorialVisualState {
@@ -40,6 +47,9 @@ export interface VrStageEnvironmentHandle {
   readonly collisionWorld: CollisionWorld;
   readonly envMap: THREE.Texture | null;
   readonly ensureEnvironmentReady: (forceRebuild?: boolean) => THREE.Texture | null;
+  readonly setStageEnvironment: (stageId: VrStageId) => void;
+  readonly getActiveEnvironmentId: () => VrArenaEnvironmentId;
+  readonly syncBoostPadStates: (states: readonly VrBoostPadRuntimeState[]) => void;
   readonly setActive: (active: boolean) => void;
   readonly resetStageRun: () => void;
   readonly setBossReactorMode: (enabled: boolean) => void;
@@ -688,10 +698,18 @@ export function createVrStageEnvironment(
   let envTarget = acquireVrLabEnvTarget(renderer);
   let envMap: THREE.Texture | null = envTarget ? envTarget.texture : null;
 
+  const stageContainer = new THREE.Group();
+  stageContainer.name = VR_STAGE_CONFIG.rootName;
+  stageContainer.visible = false;
+  scene.add(stageContainer);
+
   const root = new THREE.Group();
-  root.name = VR_STAGE_CONFIG.rootName;
+  root.name = 'ZeroFrontierLabVisualRoot';
   root.visible = false;
-  scene.add(root);
+  stageContainer.add(root);
+
+  let activeEnvironmentId: VrArenaEnvironmentId = 'sector01_lab';
+  let cyberTakeshibaStage: VrCyberTakeshibaStageHandle | null = null;
 
   const disposableGeometries: THREE.BufferGeometry[] = [];
   const disposableMaterials: THREE.Material[] = [];
@@ -2697,18 +2715,86 @@ export function createVrStageEnvironment(
     }
   };
 
+  const disposeCyberStageIfMounted = (): void => {
+    if (cyberTakeshibaStage !== null) {
+      cyberTakeshibaStage.dispose();
+      cyberTakeshibaStage = null;
+    }
+  };
+
+  const setStageEnvironment = (stageId: VrStageId): void => {
+    if (isDisposed) return;
+    if (stageId === 'sector02_cyber_takeshiba') {
+      activeEnvironmentId = 'sector02_cyber_takeshiba';
+      if (bossReactorMode) {
+        setBossReactorMode(false);
+      }
+      setTutorialVisualState(null);
+      root.visible = false;
+      for (let i = 0; i < vrLights.length; i += 1) {
+        vrLights[i].visible = false;
+      }
+      if (cyberTakeshibaStage === null) {
+        cyberTakeshibaStage = createVrCyberTakeshibaStage(
+          stageContainer,
+          maxAnisotropy,
+        );
+      }
+      cyberTakeshibaStage.setActive(isActive);
+      return;
+    }
+
+    activeEnvironmentId = 'sector01_lab';
+    disposeCyberStageIfMounted();
+    root.visible = isActive;
+    for (let i = 0; i < vrLights.length; i += 1) {
+      vrLights[i].visible = isActive;
+    }
+    if (isActive) {
+      applyVrLightIntensitiesImmediate();
+    }
+  };
+
+  const getActiveEnvironmentId = (): VrArenaEnvironmentId => activeEnvironmentId;
+
+  const syncBoostPadStates = (states: readonly VrBoostPadRuntimeState[]): void => {
+    if (isDisposed || cyberTakeshibaStage === null) return;
+    cyberTakeshibaStage.syncBoostPadStates(states);
+  };
+
   const setActive = (active: boolean): void => {
     if (isDisposed) return;
     isActive = active;
-    root.visible = active;
-    for (let i = 0; i < vrLights.length; i += 1) {
-      vrLights[i].visible = active;
-    }
+    stageContainer.visible = active;
     if (active) {
-      // 入室 0 フレーム目から即座に照明＆ワールド行列を確定（補間ゼロ）
-      applyVrLightIntensitiesImmediate();
-      root.updateMatrixWorld(true);
+      if (activeEnvironmentId === 'sector02_cyber_takeshiba') {
+        root.visible = false;
+        for (let i = 0; i < vrLights.length; i += 1) {
+          vrLights[i].visible = false;
+        }
+        if (cyberTakeshibaStage === null) {
+          cyberTakeshibaStage = createVrCyberTakeshibaStage(
+            stageContainer,
+            maxAnisotropy,
+          );
+        }
+        cyberTakeshibaStage.setActive(true);
+      } else {
+        root.visible = true;
+        for (let i = 0; i < vrLights.length; i += 1) {
+          vrLights[i].visible = true;
+        }
+        // 入室 0 フレーム目から即座に照明＆ワールド行列を確定（補間ゼロ）
+        applyVrLightIntensitiesImmediate();
+      }
+      stageContainer.updateMatrixWorld(true);
     } else {
+      root.visible = false;
+      for (let i = 0; i < vrLights.length; i += 1) {
+        vrLights[i].visible = false;
+      }
+      disposeCyberStageIfMounted();
+      activeEnvironmentId = 'sector01_lab';
       setTutorialVisualState(null);
       if (bossReactorMode) {
         setBossReactorMode(false);
@@ -2718,6 +2804,10 @@ export function createVrStageEnvironment(
 
   const resetStageRun = (): void => {
     if (isDisposed) return;
+    if (activeEnvironmentId === 'sector02_cyber_takeshiba') {
+      cyberTakeshibaStage?.resetStageRun();
+      return;
+    }
     terminalActivated = false;
     activationBlend = 0;
     celebrationPulseAge = -1;
@@ -2726,7 +2816,7 @@ export function createVrStageEnvironment(
   };
 
   const triggerTerminalActivated = (): void => {
-    if (isDisposed) return;
+    if (isDisposed || activeEnvironmentId === 'sector02_cyber_takeshiba') return;
     terminalActivated = true;
     celebrationPulseAge = 0;
     pulseRing0.visible = true;
@@ -2743,6 +2833,9 @@ export function createVrStageEnvironment(
     px: number,
     pz: number,
   ): { near: boolean; distM: number } => {
+    if (activeEnvironmentId === 'sector02_cyber_takeshiba') {
+      return { near: false, distM: Infinity };
+    }
     const dx = px - VR_STAGE_CONFIG.terminalPos.x;
     const dz = pz - VR_STAGE_CONFIG.terminalPos.z;
     const distM = Math.hypot(dx, dz);
@@ -2754,6 +2847,10 @@ export function createVrStageEnvironment(
 
   const update = (dt: number, camera: THREE.Camera): void => {
     if (isDisposed || !isActive) return;
+    if (activeEnvironmentId === 'sector02_cyber_takeshiba') {
+      cyberTakeshibaStage?.update(dt);
+      return;
+    }
     const safeDt = dt > 0 ? (dt < 0.1 ? dt : 0.1) : 0;
     if (safeDt <= 0) return;
 
@@ -3003,12 +3100,14 @@ export function createVrStageEnvironment(
     isDisposed = true;
     isActive = false;
 
+    disposeCyberStageIfMounted();
+
     for (let i = 0; i < vrLights.length; i += 1) {
       vrLights[i].visible = false;
     }
 
     removeGroundProvider();
-    scene.remove(root);
+    scene.remove(stageContainer);
 
     for (let i = 0; i < disposableGeometries.length; i += 1) {
       disposableGeometries[i].dispose();
@@ -3026,12 +3125,20 @@ export function createVrStageEnvironment(
   };
 
   return {
-    root,
-    collisionWorld,
+    root: stageContainer,
+    get collisionWorld() {
+      return activeEnvironmentId === 'sector02_cyber_takeshiba' &&
+        cyberTakeshibaStage !== null
+        ? cyberTakeshibaStage.collisionWorld
+        : collisionWorld;
+    },
     get envMap() {
       return envMap;
     },
     ensureEnvironmentReady,
+    setStageEnvironment,
+    getActiveEnvironmentId,
+    syncBoostPadStates,
     setActive,
     resetStageRun,
     setBossReactorMode,

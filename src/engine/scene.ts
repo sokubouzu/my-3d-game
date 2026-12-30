@@ -344,6 +344,7 @@ import {
   createVrStageEnvironment,
   type VrStageEnvironmentHandle,
 } from '../vr/vrStageEnvironment';
+import { VR_CYBER_TAKESHIBA_THEME } from '../vr/vrCyberTakeshibaStage';
 import { VrSessionManager } from '../vr/vrSessionManager';
 import {
   createInitialVrCombatHudSnapshot,
@@ -4116,16 +4117,23 @@ export function startGameEngine(
     VR_STAGE_CONFIG.fogDensity,
   );
   let vrBossReactorActive = false;
+  let vrActiveStageId: VrStageId = 'chapter1_lab';
 
   applyVrStageLightingImmediate = (options?: { rebuildEnv?: boolean }): void => {
     if (!vrStageEnv) return;
-    // 街ライト・車両スポットを確実に遮断し、VR 試験室専用の明るい照明・環境・露出を補間ゼロで即時確定
+    // 街ライト・車両スポットを確実に遮断し、選択ステージ専用の照明・環境・露出を補間ゼロで即時確定
     dirLight.visible = false;
     hemiLight.visible = false;
     playerHeadlightSpot.intensity = 0;
-    vrStageEnv.setBossReactorMode(vrBossReactorActive);
+    const isCyberTakeshiba = vrActiveStageId === 'sector02_cyber_takeshiba';
+    vrStageEnv.setStageEnvironment(vrActiveStageId);
+    vrStageEnv.setBossReactorMode(!isCyberTakeshiba && vrBossReactorActive);
     vrStageEnv.setActive(true);
-    if (vrBossReactorActive) {
+    if (isCyberTakeshiba) {
+      vrBgColor.setHex(VR_CYBER_TAKESHIBA_THEME.backgroundColorHex);
+      vrFogInstance.color.setHex(VR_CYBER_TAKESHIBA_THEME.fogColorHex);
+      vrFogInstance.density = VR_CYBER_TAKESHIBA_THEME.fogDensity;
+    } else if (vrBossReactorActive) {
       vrBgColor.setHex(0x220807);
       vrFogInstance.color.setHex(0x360d0a);
       vrFogInstance.density = 0.0068;
@@ -4142,8 +4150,18 @@ export function startGameEngine(
     } else {
       cityEnv.ensureEnvironmentAttached();
     }
-    scene.environmentIntensity = vrBossReactorActive ? 0.92 : 1.15;
-    rendererBundle.syncColorManagement(vrBossReactorActive ? 1.12 : 1.16);
+    scene.environmentIntensity = isCyberTakeshiba
+      ? VR_CYBER_TAKESHIBA_THEME.environmentIntensity
+      : vrBossReactorActive
+        ? 0.92
+        : 1.15;
+    rendererBundle.syncColorManagement(
+      isCyberTakeshiba
+        ? VR_CYBER_TAKESHIBA_THEME.toneMappingExposure
+        : vrBossReactorActive
+          ? 1.12
+          : 1.16,
+    );
     vrStageEnv.root.updateMatrixWorld(true);
   };
 
@@ -4209,7 +4227,9 @@ export function startGameEngine(
       vrVisualsIsolated = true;
     }
 
+    vrActiveStageId = stageId;
     vrBossReactorActive = stageId === 'chapter1_boss_atlas';
+    vrStageEnv.setStageEnvironment(stageId);
     vrStageEnv.resetStageRun();
     applyVrStageLightingImmediate?.();
     soundManager.setVrAudioSuspended(true);
@@ -4218,6 +4238,7 @@ export function startGameEngine(
   };
 
   const restoreCityWorldVisuals = (snapshot: VrCityReturnSnapshot): void => {
+    vrActiveStageId = 'chapter1_lab';
     vrBossReactorActive = false;
     vrStageEnv?.setBossReactorMode(false);
     vrStageEnv?.setActive(false);
@@ -4366,6 +4387,9 @@ export function startGameEngine(
     },
     syncTutorialVisual: (state) => {
       vrStageEnv?.setTutorialVisualState(state);
+    },
+    syncBoostPadStates: (states) => {
+      vrStageEnv?.syncBoostPadStates(states);
     },
     onTutorialCompleted: () => {
       vrSessionManager?.markChapter1TutorialCompleted();

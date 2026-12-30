@@ -17,13 +17,16 @@ import {
   type VrEnemyKind,
   type VrEnemySnapshot,
   type VrEnemyWaveProgress,
+  type VrStageArenaDefinition,
   type VrTelegraphWaveSpec,
 } from './vrCombatTypes';
 import {
   applyBossAtlasDamage,
+  clampPositionToStageArena,
   computeBossAtlasLaserSweepState,
   computeZeroNovaKnockbackOffset,
   createInitialBossAtlasState,
+  getStageArenaDefinition,
   selectNextBossAtlasAttack,
   stepBossAtlasState,
   type VrBossAtlasLogicState,
@@ -688,6 +691,138 @@ const BOSS_ATLAS_WAVES: readonly WaveConfig[] = [
   },
 ];
 
+const SECTOR02_TRIAL_WAVES: readonly WaveConfig[] = [
+  {
+    waveIndex: 1,
+    objectiveJa:
+      'WAVE 1/3：電脳竹芝ベイサイド 試走開幕！ブーストパッドで駆け抜け、広域ドローン 3機を撃破せよ！',
+    spawns: [
+      {
+        kind: 'sec_drone_01',
+        x: -16.5,
+        z: -6.5,
+        initialDelaySec: 0.85,
+        canTelegraph: true,
+        telegraphIntervalSec: 1.65,
+        orbitSign: 1,
+      },
+      {
+        kind: 'sec_drone_01',
+        x: 0.0,
+        z: -14.5,
+        initialDelaySec: 1.35,
+        canTelegraph: true,
+        telegraphIntervalSec: 1.75,
+        orbitSign: -1,
+      },
+      {
+        kind: 'sec_drone_01',
+        x: 16.5,
+        z: -6.5,
+        initialDelaySec: 1.8,
+        canTelegraph: true,
+        telegraphIntervalSec: 1.8,
+        orbitSign: 1,
+      },
+    ],
+  },
+  {
+    waveIndex: 2,
+    objectiveJa:
+      'WAVE 2/3：大型ウォーカー投入！遮蔽モノリスで射線を切りながら全4機を制圧せよ！',
+    spawns: [
+      {
+        kind: 'sentinel_02',
+        x: 0.0,
+        z: -18.5,
+        initialDelaySec: 0.8,
+        canTelegraph: true,
+        telegraphIntervalSec: 1.4,
+        orbitSign: 1,
+      },
+      {
+        kind: 'sec_drone_01',
+        x: -24.0,
+        z: 4.5,
+        initialDelaySec: 1.0,
+        canTelegraph: true,
+        telegraphIntervalSec: 1.75,
+        orbitSign: 1,
+      },
+      {
+        kind: 'sec_drone_01',
+        x: 24.0,
+        z: 4.5,
+        initialDelaySec: 1.55,
+        canTelegraph: true,
+        telegraphIntervalSec: 1.85,
+        orbitSign: -1,
+      },
+      {
+        kind: 'sec_drone_01',
+        x: 0.0,
+        z: -5.5,
+        initialDelaySec: 2.0,
+        canTelegraph: true,
+        telegraphIntervalSec: 1.9,
+        orbitSign: -1,
+      },
+    ],
+  },
+  {
+    waveIndex: 3,
+    objectiveJa:
+      'WAVE 3/3：公開マッチ最終ウェーブ！ブースト加速＆反転コンボで竹芝セクターを完全制圧！',
+    spawns: [
+      {
+        kind: 'sentinel_02',
+        x: -14.5,
+        z: -18.0,
+        initialDelaySec: 0.75,
+        canTelegraph: true,
+        telegraphIntervalSec: 1.45,
+        orbitSign: 1,
+      },
+      {
+        kind: 'sentinel_02',
+        x: 14.5,
+        z: -18.0,
+        initialDelaySec: 1.55,
+        canTelegraph: true,
+        telegraphIntervalSec: 1.55,
+        orbitSign: -1,
+      },
+      {
+        kind: 'sec_drone_01',
+        x: -26.5,
+        z: -8.0,
+        initialDelaySec: 1.1,
+        canTelegraph: true,
+        telegraphIntervalSec: 1.8,
+        orbitSign: -1,
+      },
+      {
+        kind: 'sec_drone_01',
+        x: 0.0,
+        z: -21.0,
+        initialDelaySec: 1.65,
+        canTelegraph: true,
+        telegraphIntervalSec: 1.85,
+        orbitSign: 1,
+      },
+      {
+        kind: 'sec_drone_01',
+        x: 26.5,
+        z: -8.0,
+        initialDelaySec: 2.1,
+        canTelegraph: true,
+        telegraphIntervalSec: 1.9,
+        orbitSign: 1,
+      },
+    ],
+  },
+];
+
 // モジュール事前確保スクラッチカラー・ベクトル（毎フレーム GC ゼロ）
 const SCRATCH_COLOR_A = new THREE.Color();
 const SCRATCH_COLOR_B = new THREE.Color();
@@ -751,7 +886,7 @@ function isEnemyKindAllowed(
     return accessMode === 'action' && kind === 'boss_atlas_01';
   }
   return (
-    stageId === 'chapter1_lab' &&
+    (stageId === 'chapter1_lab' || stageId === 'sector02_cyber_takeshiba') &&
     accessMode === 'action' &&
     (kind === 'sec_drone_01' || kind === 'sentinel_02')
   );
@@ -1651,6 +1786,7 @@ export function createVrEnemySystem(
   let currentPhase: VrScenePhase = 'city';
   let currentAccessMode: VrAccessMode = 'family';
   let currentStageId: VrStageId | null = null;
+  let activeArenaDef: VrStageArenaDefinition = getStageArenaDefinition(null);
   let waveIndex = 1;
   let totalWaves = 3;
   let terminalActivatedCount = 0;
@@ -2881,6 +3017,7 @@ export function createVrEnemySystem(
   function getWavesForStage(stageId: VrStageId): readonly WaveConfig[] {
     if (stageId === 'practice_abstract') return PRACTICE_WAVES;
     if (stageId === 'chapter1_boss_atlas') return BOSS_ATLAS_WAVES;
+    if (stageId === 'sector02_cyber_takeshiba') return SECTOR02_TRIAL_WAVES;
     return CHAPTER1_WAVES;
   }
 
@@ -3411,7 +3548,20 @@ export function createVrEnemySystem(
       }
     }
 
-    // 中央端末台座 (0, 0) とのクリアランス確保
+    if (activeArenaDef.shape === 'rect') {
+      const clamped = clampPositionToStageArena(
+        enemy.x,
+        enemy.z,
+        Math.max(0.85, enemy.hitRadiusM + 0.25),
+        activeArenaDef,
+        { isEnemy: true },
+      );
+      enemy.x = clamped.x;
+      enemy.z = clamped.z;
+      return;
+    }
+
+    // 中央端末台座 (0, 0) とのクリアランス確保（第1章ラボ既存挙動維持）
     const rSq = enemy.x * enemy.x + enemy.z * enemy.z;
     if (rSq < ARENA_MIN_CENTER_RADIUS_M * ARENA_MIN_CENTER_RADIUS_M) {
       const r = Math.sqrt(rSq);
@@ -5515,7 +5665,8 @@ export function createVrEnemySystem(
     if (
       params.stageId !== 'practice_abstract' &&
       params.stageId !== 'chapter1_lab' &&
-      params.stageId !== 'chapter1_boss_atlas'
+      params.stageId !== 'chapter1_boss_atlas' &&
+      params.stageId !== 'sector02_cyber_takeshiba'
     ) {
       return false;
     }
@@ -5525,7 +5676,10 @@ export function createVrEnemySystem(
     }
 
     // ステージ別 GLB を事前プリロード（既に完了済みなら即時キャッシュから展開）
-    if (params.stageId === 'chapter1_lab') {
+    if (
+      params.stageId === 'chapter1_lab' ||
+      params.stageId === 'sector02_cyber_takeshiba'
+    ) {
       void preloadVrChapter1EnemyModels();
     } else if (params.stageId === 'chapter1_boss_atlas') {
       void preloadVrBossAtlas01Model();
@@ -5536,6 +5690,7 @@ export function createVrEnemySystem(
     currentPhase = 'stage';
     currentAccessMode = params.accessMode;
     currentStageId = params.stageId;
+    activeArenaDef = getStageArenaDefinition(params.stageId);
     lastKnownMissionTimeSec = params.missionTimeSec;
     waveIndex = 1;
     totalWaves = getWavesForStage(params.stageId).length;

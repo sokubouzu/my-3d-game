@@ -1881,6 +1881,51 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                 </div>
               </div>
             )}
+
+            {/* PR #5: 電脳竹芝 戦術ブーストパッド発動バッジ */}
+            {hud.boostRemainingSec > 0.01 && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  padding: '3px 9px',
+                  borderRadius: '9px',
+                  background:
+                    'linear-gradient(135deg, rgba(6, 182, 212, 0.36), rgba(168, 85, 247, 0.28))',
+                  border: '1px solid rgba(56, 246, 255, 0.88)',
+                  boxShadow: hud.lowStimulus
+                    ? 'none'
+                    : '0 0 14px rgba(56, 246, 255, 0.42)',
+                }}
+              >
+                <span
+                  style={{
+                    fontFamily: MONO_FONT,
+                    fontVariantNumeric: 'tabular-nums',
+                    fontSize: '11.5px',
+                    fontWeight: 900,
+                    color: '#ecfeff',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  ⚡ BOOST {hud.boostRemainingSec.toFixed(1)}s (+
+                  {hud.boostEnergyBonus > 0 ? hud.boostEnergyBonus : 20} EN)
+                </span>
+                <span
+                  style={{
+                    fontFamily: MONO_FONT,
+                    fontSize: '10px',
+                    fontWeight: 900,
+                    color: '#fde047',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  1.55× SPD
+                </span>
+              </div>
+            )}
             </div>
           </div>
 
@@ -3340,47 +3385,60 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
             const isVictory = result.outcome === 'victory';
             const isDefeat = result.outcome === 'defeat';
             const isBossResult = result.stageId === 'chapter1_boss_atlas';
+            const isSector02Result = result.stageId === 'sector02_cyber_takeshiba';
             const rankVis = getRankVisual(result.rank);
 
             const badgeBg = isVictory
               ? isBossResult
                 ? 'rgba(234, 88, 12, 0.34)'
-                : 'rgba(16, 185, 129, 0.25)'
+                : isSector02Result
+                  ? 'rgba(6, 182, 212, 0.32)'
+                  : 'rgba(16, 185, 129, 0.25)'
               : isDefeat
                 ? 'rgba(234, 88, 12, 0.26)'
                 : 'rgba(245, 158, 11, 0.24)';
             const badgeBorder = isVictory
               ? isBossResult
                 ? '1px solid rgba(251, 146, 60, 0.9)'
-                : '1px solid rgba(52, 211, 153, 0.82)'
+                : isSector02Result
+                  ? '1px solid rgba(56, 246, 255, 0.9)'
+                  : '1px solid rgba(52, 211, 153, 0.82)'
               : isDefeat
                 ? '1px solid rgba(251, 146, 60, 0.85)'
                 : '1px solid rgba(251, 191, 36, 0.78)';
             const badgeColor = isVictory
               ? isBossResult
                 ? '#ffedd5'
-                : '#d1fae5'
+                : isSector02Result
+                  ? '#ecfeff'
+                  : '#d1fae5'
               : isDefeat
                 ? '#fed7aa'
                 : '#fef3c7';
             const badgeText = isVictory
               ? isBossResult
                 ? '🔥 BOSS DEFEATED // ATLAS-01'
-                : '✨ MISSION CLEAR'
+                : isSector02Result
+                  ? '⚡ SECTOR-02 TRIAL CLEAR // CYBER TAKESHIBA'
+                  : '✨ MISSION CLEAR'
               : isDefeat
                 ? '🛡️ SHIELD DOWN'
                 : '⏹ MISSION ABORTED';
             const titleText = isVictory
               ? isBossResult
                 ? '重装甲機 ATLAS-01 鎮圧完了！'
-                : 'にんむ せいこう！（CLEAR）'
+                : isSector02Result
+                  ? '電脳竹芝ベイサイド 試走制圧完了！'
+                  : 'にんむ せいこう！（CLEAR）'
               : isDefeat
                 ? 'シールドダウン（SHIELD DOWN）'
                 : 'ちゅうだん（ABORTED）';
             const titleColor = isVictory
               ? isBossResult
                 ? '#fde047'
-                : '#6ee7b7'
+                : isSector02Result
+                  ? '#67e8f9'
+                  : '#6ee7b7'
               : isDefeat
                 ? '#fdba74'
                 : '#fde68a';

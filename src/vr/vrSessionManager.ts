@@ -1,6 +1,5 @@
 import {
   VR_ARENA_PLACEMENT,
-  VR_STAGE_CONFIG,
   createDefaultZeroFrontierDiverProfile,
   createDefaultZeroFrontierEconomy,
   type GuardianMathChallenge,
@@ -41,7 +40,9 @@ import {
   buyZCardWithYen,
   computeVrCombatClearRewards,
   evaluateDiverRankProgression,
+  getStageArenaDefinition,
   isBossAtlasUnlocked,
+  isSector02CyberTakeshibaUnlocked,
   issueBulkNrPendingCards,
   issueSinglePendingCard,
   sanitizeZeroFrontierDiverProfile,
@@ -1093,6 +1094,17 @@ export class VrSessionManager {
       return false;
     }
 
+    if (
+      stageId === 'sector02_cyber_takeshiba' &&
+      !isSector02CyberTakeshibaUnlocked(this.diverProfile)
+    ) {
+      this.setToast(
+        'セクター01最深部の ATLAS-01 を撃破し RANK D になると解放されるよ！',
+      );
+      this.notifyStatusChanged();
+      return false;
+    }
+
     const snapshot = this.callbacks.captureCitySnapshot();
     const entry = this.guard.enterStage(stageId, snapshot);
     if (!entry.ok) {
@@ -1130,7 +1142,9 @@ export class VrSessionManager {
     });
 
     const bestScoreSoFar =
-      stageId === 'chapter1_lab' || stageId === 'chapter1_boss_atlas'
+      stageId === 'chapter1_lab' ||
+      stageId === 'chapter1_boss_atlas' ||
+      stageId === 'sector02_cyber_takeshiba'
         ? this.diverProfile.bestScore
         : this.guard.getSaveRecord().bestPracticeScore;
 
@@ -1139,7 +1153,7 @@ export class VrSessionManager {
       this.callbacks.enterVrWorldVisuals(stageId);
       this.vrVisualsActive = true;
 
-      const spawn = VR_STAGE_CONFIG.spawnPose;
+      const spawn = getStageArenaDefinition(stageId).spawnPose;
       this.callbacks.teleportPlayerInVr(spawn.x, spawn.y, spawn.z, spawn.yaw);
 
       const titleJa = getVrStageTitleJa(stageId);
@@ -1344,12 +1358,14 @@ export class VrSessionManager {
     });
 
     const bestScoreSoFar =
-      activeStageId === 'chapter1_lab' || activeStageId === 'chapter1_boss_atlas'
+      activeStageId === 'chapter1_lab' ||
+      activeStageId === 'chapter1_boss_atlas' ||
+      activeStageId === 'sector02_cyber_takeshiba'
         ? this.diverProfile.bestScore
         : this.guard.getSaveRecord().bestPracticeScore;
 
     this.callbacks.clearAllInputs();
-    const spawn = VR_STAGE_CONFIG.spawnPose;
+    const spawn = getStageArenaDefinition(activeStageId).spawnPose;
     this.callbacks.teleportPlayerInVr(spawn.x, spawn.y, spawn.z, spawn.yaw);
 
     if (this.callbacks.onVrCombatStart) {
@@ -1372,7 +1388,9 @@ export class VrSessionManager {
     this.setToast(
       activeStageId === 'chapter1_boss_atlas'
         ? 'ATLAS-01 鎮圧戦 即再戦スタート！'
-        : 'スタートパッド から もういちど！',
+        : activeStageId === 'sector02_cyber_takeshiba'
+          ? 'SECTOR-02 電脳竹芝 試走リトライ！'
+          : 'スタートパッド から もういちど！',
     );
     this.notifyStatusChanged();
     return true;

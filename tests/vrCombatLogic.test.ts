@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import {
+  SECTOR02_BOOST_PADS,
+  SECTOR02_COVER_MONOLITHS,
   VR_BOSS_ATLAS_ONDEMAND_SFX_KEYS,
   VR_LOBBY_ONDEMAND_SFX_KEYS,
   VR_PRELOAD_SFX_KEYS,
   VR_REAL_SFX_CATALOG,
+  VR_STAGE_ARENA_DEFINITIONS,
   VrChapter1TutorialStateMachine,
   VrCombatLogicEngine,
   VrDiveCommsController,
@@ -17,8 +20,12 @@ import {
   buildVrSfxUrl,
   buyZCardWithYen,
   canExecuteVrCombatAction,
+  clampPositionToStageArena,
+  combineVrCombatFovOffsetDeg,
+  computeBoostPadFovOffsetDeg,
   computeBossAtlasLaserSweepState,
   computeClusterPulseTrigger,
+  computeDodgeCooldownScale,
   computeEnemyTimeScale,
   computePlayerAttackEffect,
   computePlayerSpeedMultiplier,
@@ -28,6 +35,8 @@ import {
   computeZCardCombatModifiers,
   computeZeroNovaFxState,
   computeZeroNovaKnockbackOffset,
+  createInitialBoostBuffState,
+  createInitialBoostPadRuntimeStates,
   createInitialBossAtlasState,
   drawEvolutionChoices,
   evaluateDiverRankProgression,
@@ -35,12 +44,16 @@ import {
   evaluateReversalTiming,
   getRequiredSfxKeysForEquippedCards,
   getShopCardAvailability,
+  getStageArenaDefinition,
   getZCardDefById,
   getZCardEquipSlotLimit,
+  intersectSegmentWithMonoliths2D,
   isBossAtlasUnlocked,
   isPointInsideTelegraphHazard,
+  isSector02CyberTakeshibaUnlocked,
   issueBulkNrPendingCards,
   issueSinglePendingCard,
+  resolveCircleMonoliths2D,
   sanitizeZeroFrontierDiverProfile,
   sanitizeZeroFrontierEconomy,
   selectBossAtlasDiveCommsScript,
@@ -49,11 +62,13 @@ import {
   sellZCardForYen,
   shouldRunChapter1Tutorial,
   simulateTimedCombatSequence,
+  stepBoostPadsAndBuff,
   stepBossAtlasState,
   toggleEquipZCard,
   type VrTimedCombatCommand,
 } from '../src/vr/vrCombatLogic.ts';
 import {
+  VR_BOOST_PAD_CONSTANTS,
   VR_BOSS_ATLAS_CONSTANTS,
   VR_COMBAT_CONSTANTS,
   VR_EVOLUTION_CATALOG,
@@ -3534,6 +3549,346 @@ test('PR4-4. RANK D promotion, fastestAtlasSec update, ranking jump, unlock gate
     targetKind: 'vr_drone',
   });
   assert.equal(familyBossCheck.allowed, false);
+});
+
+// =============================================================================
+// PR #5 (PHASE-8-ZF4A-CYBER-TAKESHIBA-STAGE):
+// 第2章ステージ定義＆矩形境界クランプ・モノリス押し出し・2D線分遮断・ブーストパッド・RANK D解放
+// =============================================================================
+test('PR5-1. Sector-02 76m x 56m arena definition, rectangular boundary clamping, and monolith push-out collision', () => {
+  const labDef = getStageArenaDefinition('chapter1_lab');
+  assert.equal(labDef.id, 'sector01_lab');
+  assert.equal(labDef.shape, 'circle');
+  assert.equal(labDef.monoliths.length, 0);
+  assert.equal(labDef.boostPads.length, 0);
+  assert.equal(labDef.hasCentralTerminal, true);
+
+  const s02Def = getStageArenaDefinition('sector02_cyber_takeshiba');
+  assert.equal(s02Def.id, 'sector02_cyber_takeshiba');
+  assert.equal(s02Def.shape, 'rect');
+  assert.equal(s02Def.minX, -38.0);
+  assert.equal(s02Def.maxX, 38.0);
+  assert.equal(s02Def.minZ, -28.0);
+  assert.equal(s02Def.maxZ, 28.0);
+  assert.equal(s02Def.maxX - s02Def.minX, 76.0);
+  assert.equal(s02Def.maxZ - s02Def.minZ, 56.0);
+  assert.equal(s02Def.monoliths.length, 6);
+  assert.equal(s02Def.boostPads.length, 4);
+  assert.equal(s02Def.hasCentralTerminal, false);
+  assert.equal(
+    VR_STAGE_ARENA_DEFINITIONS.sector02_cyber_takeshiba.monoliths,
+    SECTOR02_COVER_MONOLITHS,
+  );
+  assert.equal(
+    VR_STAGE_ARENA_DEFINITIONS.sector02_cyber_takeshiba.boostPads,
+    SECTOR02_BOOST_PADS,
+  );
+
+  // 矩形外周境界クランプ（X ∈ [-38+r, 38-r], Z ∈ [-28+r, 28-r]）
+  const playerR = 0.42;
+  const clampedCorner = clampPositionToStageArena(45.0, -35.0, playerR, s02Def);
+  assert.equal(clampedCorner.clamped, true);
+  assert.ok(Math.abs(clampedCorner.x - (38.0 - playerR)) < 1e-6);
+  assert.ok(Math.abs(clampedCorner.z - (-28.0 + playerR)) < 1e-6);
+
+  const clampedNegCorner = clampPositionToStageArena(-42.0, 31.0, playerR, s02Def);
+  assert.equal(clampedNegCorner.clamped, true);
+  assert.ok(Math.abs(clampedNegCorner.x - (-38.0 + playerR)) < 1e-6);
+  assert.ok(Math.abs(clampedNegCorner.z - (28.0 - playerR)) < 1e-6);
+
+  // モノリスから離れた中央座標はクランプされない
+  const openCenter = clampPositionToStageArena(0, 0, playerR, s02Def);
+  assert.equal(openCenter.clamped, false);
+  assert.equal(openCenter.x, 0);
+  assert.equal(openCenter.z, 0);
+
+  // 遮蔽モノリス 1 基目 (s02_monolith_fl: x=-11.5, z=8.5, w=3.2, d=1.4 -> X∈[-13.1,-9.9], Z∈[7.8,9.2]) との押し出し衝突
+  const mono0 = SECTOR02_COVER_MONOLITHS[0];
+  const edgeOverlap = resolveCircleMonoliths2D(
+    mono0.x,
+    mono0.z + mono0.depthZ * 0.5 + 0.15,
+    playerR,
+    SECTOR02_COVER_MONOLITHS,
+  );
+  assert.equal(edgeOverlap.collided, true);
+  assert.ok(
+    edgeOverlap.z >= mono0.z + mono0.depthZ * 0.5 + playerR - 1e-5,
+    'expected push-out outside monolith +Z face',
+  );
+
+  // モノリス中心内部へ入り込んだ場合も最短面（Z方向 halfD=0.7 < halfW=1.6）へ安全に押し出される
+  const insidePush = resolveCircleMonoliths2D(
+    mono0.x,
+    mono0.z + 0.1,
+    playerR,
+    SECTOR02_COVER_MONOLITHS,
+  );
+  assert.equal(insidePush.collided, true);
+  assert.ok(insidePush.z >= mono0.z + mono0.depthZ * 0.5 + playerR - 1e-5);
+});
+
+test('PR5-2. intersectSegmentWithMonoliths2D accurately reports blocked vs clear lines and exact first hit coordinates', () => {
+  const monoFL = SECTOR02_COVER_MONOLITHS[0]; // x=-11.5, z=8.5, w=3.2 (X∈[-13.1,-9.9]), d=1.4 (Z∈[7.8,9.2])
+  const monoNL = SECTOR02_COVER_MONOLITHS[4]; // x=-11.5, z=-13.5, w=3.2, d=1.4 (Z∈[-14.2,-12.8])
+
+  // 1. 中央開放レーン（x=0, z=20 -> z=-20）は遮断なし
+  const clearShot = intersectSegmentWithMonoliths2D(
+    0,
+    20,
+    0,
+    -20,
+    SECTOR02_COVER_MONOLITHS,
+  );
+  assert.equal(clearShot.hit, false);
+  assert.equal(clearShot.monolithId, null);
+  assert.equal(clearShot.t, 1);
+  assert.equal(clearShot.hitX, 0);
+  assert.equal(clearShot.hitZ, -20);
+
+  // 2. 南側から monoFL (+Z面 z=9.2) を撃ち抜く線分 -> 正確に z=9.2 で遮断＆法線 (0, +1)
+  const hitFront = intersectSegmentWithMonoliths2D(
+    monoFL.x,
+    15.0,
+    monoFL.x,
+    0.0,
+    SECTOR02_COVER_MONOLITHS,
+  );
+  assert.equal(hitFront.hit, true);
+  assert.equal(hitFront.monolithId, monoFL.id);
+  assert.ok(Math.abs(hitFront.hitX - monoFL.x) < 1e-6);
+  assert.ok(Math.abs(hitFront.hitZ - (monoFL.z + monoFL.depthZ * 0.5)) < 1e-6);
+  assert.equal(hitFront.normalX, 0);
+  assert.equal(hitFront.normalZ, 1);
+  assert.ok(Math.abs(hitFront.distanceM - (15.0 - 9.2)) < 1e-5);
+
+  // 3. 2基のモノリス（monoNL -> monoFL）を貫通する長距離狙撃線分（PR #6 共用検証）-> 手前の monoNL が最初の交点として返る
+  const longSniperShot = intersectSegmentWithMonoliths2D(
+    monoNL.x,
+    -24.0,
+    monoNL.x,
+    20.0,
+    SECTOR02_COVER_MONOLITHS,
+  );
+  assert.equal(longSniperShot.hit, true);
+  assert.equal(longSniperShot.monolithId, monoNL.id);
+  assert.ok(
+    Math.abs(longSniperShot.hitZ - (monoNL.z - monoNL.depthZ * 0.5)) < 1e-6,
+  );
+  assert.equal(longSniperShot.normalZ, -1);
+
+  // 4. モノリス側面 (-X面 x=-13.1) への横方向射撃 -> x=-13.1 で遮断＆法線 (-1, 0)
+  const sideShot = intersectSegmentWithMonoliths2D(
+    -20.0,
+    monoFL.z,
+    0.0,
+    monoFL.z,
+    SECTOR02_COVER_MONOLITHS,
+  );
+  assert.equal(sideShot.hit, true);
+  assert.equal(sideShot.monolithId, monoFL.id);
+  assert.ok(Math.abs(sideShot.hitX - (monoFL.x - monoFL.widthX * 0.5)) < 1e-6);
+  assert.equal(sideShot.normalX, -1);
+  assert.equal(sideShot.normalZ, 0);
+});
+
+test('PR5-3. Tactical boost pad activation (1.55x speed, +20 EN, 0.65x dodge CD, 7.0s per-pad cooldown, FOV composition)', () => {
+  const pads = SECTOR02_BOOST_PADS;
+  let padStates = createInitialBoostPadRuntimeStates(pads);
+  let buffState = createInitialBoostBuffState();
+
+  assert.equal(padStates.length, 4);
+  assert.ok(padStates.every((s) => s.ready && s.cooldownRemainingSec === 0));
+
+  // パッド範囲外では発動しない
+  const outside = stepBoostPadsAndBuff({
+    dtSec: 0.05,
+    playerX: 0,
+    playerZ: 0,
+    pads,
+    padStates,
+    buffState,
+    currentEnergy: 40,
+  });
+  assert.equal(outside.triggered, false);
+  assert.equal(outside.energyGained, 0);
+  assert.equal(computePlayerSpeedMultiplier(0, outside.nextBuffState.speedRemainingSec), 1.0);
+  assert.equal(computeDodgeCooldownScale(outside.nextBuffState.dodgeCooldownRemainingSec), 1.0);
+
+  // 1基目のブーストパッド（s02_boost_sw: -20, 14）を踏破 -> 発動！
+  const pad0 = pads[0];
+  const trig1 = stepBoostPadsAndBuff({
+    dtSec: 0.05,
+    playerX: pad0.x + 1.0,
+    playerZ: pad0.z,
+    pads,
+    padStates: outside.nextPadStates,
+    buffState: outside.nextBuffState,
+    currentEnergy: 85,
+    maxEnergy: 100,
+  });
+  assert.equal(trig1.triggered, true);
+  assert.equal(trig1.triggeredPadId, pad0.id);
+  assert.equal(trig1.isFirstActivation, true);
+  // エネルギー 85 + 20 -> 上限 100 クランプで実獲得 +15
+  assert.equal(trig1.energyGained, 15);
+  assert.equal(trig1.nextBuffState.speedRemainingSec, VR_BOOST_PAD_CONSTANTS.SPEED_DURATION_SEC);
+  assert.equal(
+    trig1.nextBuffState.dodgeCooldownRemainingSec,
+    VR_BOOST_PAD_CONSTANTS.DODGE_COOLDOWN_DURATION_SEC,
+  );
+  assert.equal(trig1.nextPadStates[0].ready, false);
+  assert.equal(trig1.nextPadStates[0].cooldownRemainingSec, 7.0);
+  // 他 3 基は個別クールダウンのため待機完了のまま
+  assert.equal(trig1.nextPadStates[1].ready, true);
+
+  // 速度 1.55x ＆ コアサイフォン合成上限クランプ（1.75x）＆ 回避CD 0.65x
+  assert.equal(
+    computePlayerSpeedMultiplier(0, trig1.nextBuffState.speedRemainingSec),
+    1.55,
+  );
+  assert.equal(
+    computePlayerSpeedMultiplier(2.0, trig1.nextBuffState.speedRemainingSec),
+    VR_BOOST_PAD_CONSTANTS.MAX_COMBINED_SPEED_MULT,
+  );
+  assert.equal(
+    computeDodgeCooldownScale(trig1.nextBuffState.dodgeCooldownRemainingSec),
+    0.65,
+  );
+
+  // LogicEngine の回避クールダウン短縮（0.8s * 0.65 = 0.52s）実測確認
+  const engine = new VrCombatLogicEngine();
+  assert.equal(
+    engine.startRun({
+      runId: 901,
+      stageId: 'sector02_cyber_takeshiba',
+      accessMode: 'action',
+    }),
+    true,
+  );
+  engine.setDodgeCooldownScale(
+    computeDodgeCooldownScale(trig1.nextBuffState.dodgeCooldownRemainingSec),
+  );
+  const dodgeRes = engine.tryStartDodge({
+    eventRunId: 901,
+    moveInputX: 1,
+    moveInputZ: 0,
+    playerYaw: 0,
+    playerX: 0,
+    playerZ: 0,
+  });
+  assert.equal(dodgeRes.started, true);
+  assert.ok(Math.abs(engine.getState().dodgeCooldownRemainingSec - 0.52) < 1e-6);
+
+  // FOV パルス（発動中 +4.5°・ノヴァと安全合成・終了時 0° 厳密復元）
+  const peakBoostFov = computeBoostPadFovOffsetDeg(2.5, 0.5, false);
+  assert.ok(Math.abs(peakBoostFov - 4.5) < 1e-6);
+  const combinedFov = combineVrCombatFovOffsetDeg(7.5, peakBoostFov);
+  assert.ok(combinedFov >= 7.5 && combinedFov <= 9.5);
+  assert.equal(combineVrCombatFovOffsetDeg(0, computeBoostPadFovOffsetDeg(0, 0, false)), 0);
+
+  // クールダウン 7.0s 未満（6.9s 経過）では同パッド再発動しない
+  padStates = trig1.nextPadStates;
+  buffState = trig1.nextBuffState;
+  for (let stepIdx = 0; stepIdx < 69; stepIdx += 1) {
+    const stepRes = stepBoostPadsAndBuff({
+      dtSec: 0.1,
+      playerX: pad0.x,
+      playerZ: pad0.z,
+      pads,
+      padStates,
+      buffState,
+      currentEnergy: 20,
+    });
+    assert.equal(stepRes.triggered, false);
+    padStates = stepRes.nextPadStates;
+    buffState = stepRes.nextBuffState;
+  }
+  assert.equal(padStates[0].ready, false);
+
+  // 7.0s 経過後に同パッドが再使用可能になり、エネルギー +20 が満額加算（初回フラグは false）
+  const reTrig = stepBoostPadsAndBuff({
+    dtSec: 0.1,
+    playerX: pad0.x,
+    playerZ: pad0.z,
+    pads,
+    padStates,
+    buffState,
+    currentEnergy: 20,
+  });
+  assert.equal(reTrig.triggered, true);
+  assert.equal(reTrig.triggeredPadId, pad0.id);
+  assert.equal(reTrig.isFirstActivation, false);
+  assert.equal(reTrig.energyGained, 20);
+});
+
+test('PR5-4. Sector-02 RANK D unlock gate, trial clear rewards without RANK C promotion, and safety/audio invariants', () => {
+  const baseProfile = createDefaultZeroFrontierDiverProfile();
+  assert.equal(isSector02CyberTakeshibaUnlocked(baseProfile), false);
+  assert.equal(
+    isSector02CyberTakeshibaUnlocked({ diverRank: 'RANK_E', atlasClearCount: 0 }),
+    false,
+  );
+  assert.equal(
+    isSector02CyberTakeshibaUnlocked({ diverRank: 'RANK_D', atlasClearCount: 1 }),
+    true,
+  );
+  assert.equal(
+    isSector02CyberTakeshibaUnlocked({ diverRank: 'RANK_C', atlasClearCount: 1 }),
+    true,
+  );
+  assert.equal(
+    isSector02CyberTakeshibaUnlocked({ diverRank: 'RANK_E', atlasClearCount: 1 }),
+    true,
+  );
+
+  // 試走クリア時は RANK D 維持（RANK C 昇格は PR #6）＆スコア/クリア回数更新＆ZC＋ドロップ獲得
+  const rankDProfile = {
+    ...baseProfile,
+    diverRank: 'RANK_D' as VrDiverRank,
+    bestScore: 5000,
+    clearCount: 3,
+    atlasClearCount: 1,
+    fastestAtlasSec: 72.0,
+  };
+  const prog = evaluateDiverRankProgression(rankDProfile, {
+    stageId: 'sector02_cyber_takeshiba',
+    outcome: 'victory',
+    totalScore: 5800,
+    reversalCount: 5,
+    missionTimeMs: 112_000,
+  });
+  assert.equal(prog.nextProfile.diverRank, 'RANK_D');
+  assert.equal(prog.nextProfile.bestScore, 5800);
+  assert.equal(prog.nextProfile.clearCount, 4);
+  assert.equal(prog.progression.isNewBestScore, true);
+
+  const rewardS = computeVrCombatClearRewards({
+    stageId: 'sector02_cyber_takeshiba',
+    outcome: 'victory',
+    rank: 'S',
+    isFirstChapter1Clear: false,
+    seed: 20260505,
+    runId: 12,
+  });
+  assert.equal(rewardS.totalZcEarned, 520);
+  assert.equal(rewardS.droppedCards.length, 2);
+
+  // family モードでは sector02_cyber_takeshiba でのアクションを 100% 拒否
+  const familyS02Check = canExecuteVrCombatAction({
+    phase: 'stage',
+    activeRunId: 7,
+    eventRunId: 7,
+    accessMode: 'family',
+    stageId: 'sector02_cyber_takeshiba',
+    action: 'pulse_fire',
+    targetKind: 'vr_drone',
+  });
+  assert.equal(familyS02Check.allowed, false);
+
+  // vr_warp.mp3 はオンデマンドのまま、通常プリロード 23 件を維持
+  assert.equal(VR_PRELOAD_SFX_KEYS.length, 23);
+  assert.equal(VR_REAL_SFX_CATALOG.vr_warp.filename, 'vr_warp.mp3');
+  assert.equal(VR_REAL_SFX_CATALOG.vr_warp.preload, false);
 });
 
 console.log(`\nALL ${passed} VR COMBAT LOGIC TESTS PASSED`);

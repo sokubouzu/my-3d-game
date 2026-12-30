@@ -8,6 +8,7 @@
 import {
   VR_OFFICIAL_TOP_RANKERS,
   VR_STAGE_CATALOG,
+  VR_STAGE_CONFIG,
   VR_ZCARD_CATALOG,
   VR_ZCARD_MAX_PENDING_DROPS,
   createDefaultZeroFrontierDiverProfile,
@@ -30,11 +31,16 @@ import {
   type ZeroFrontierEconomyState,
 } from './vrTypes.ts';
 import {
+  VR_BOOST_PAD_CONSTANTS,
   VR_BOSS_ATLAS_CONSTANTS,
   VR_COMBAT_CONSTANTS,
   VR_EVOLUTION_CATALOG,
   VR_TUTORIAL_CONSTANTS,
   type VrActiveTelegraphState,
+  type VrArenaEnvironmentId,
+  type VrBoostBuffState,
+  type VrBoostPadRuntimeState,
+  type VrBoostPadSpec,
   type VrBossAttackKind,
   type VrBossPhase,
   type VrCombatActionCheckInput,
@@ -45,6 +51,7 @@ import {
   type VrCombatRank,
   type VrCombatResultSummary,
   type VrCombatStageRuleConfig,
+  type VrCoverMonolithSpec,
   type VrDefeatReasonKind,
   type VrDiveCommsHudSnapshot,
   type VrDiveCommsLine,
@@ -60,6 +67,8 @@ import {
   type VrRealSfxSpec,
   type VrReversalGrade,
   type VrScoreCalcInput,
+  type VrSegmentMonolithHit,
+  type VrStageArenaDefinition,
   type VrTelegraphStrength,
   type VrTelegraphWaveSpec,
   type VrTerminalAttemptResult,
@@ -98,6 +107,7 @@ const VALID_STAGE_IDS: ReadonlySet<string> = new Set<string>([
   'practice_abstract',
   'chapter1_lab',
   'chapter1_boss_atlas',
+  'sector02_cyber_takeshiba',
 ]);
 
 const VALID_ACCESS_MODES: ReadonlySet<string> = new Set<string>([
@@ -283,6 +293,7 @@ export function canExecuteVrCombatAction(
     if (
       input.stageId === 'chapter1_lab' ||
       input.stageId === 'chapter1_boss_atlas' ||
+      input.stageId === 'sector02_cyber_takeshiba' ||
       targetKey === 'vr_drone'
     ) {
       return { allowed: false, reason: 'mode_restricted' };
@@ -415,10 +426,11 @@ export function computeVrCombatScoreAndRank(
   }
 
   const isBoss = input.stageId === 'chapter1_boss_atlas';
+  const isSector02 = input.stageId === 'sector02_cyber_takeshiba';
   const isLab = input.stageId === 'chapter1_lab';
-  const clearBase = isBoss ? 3200 : isLab ? 1200 : 800;
-  const targetParSec = isBoss ? 150 : isLab ? 120 : 60;
-  const maxTimeBonus = isBoss ? 2400 : isLab ? 1500 : 1200;
+  const clearBase = isBoss ? 3200 : isSector02 ? 1800 : isLab ? 1200 : 800;
+  const targetParSec = isBoss ? 150 : isSector02 ? 180 : isLab ? 120 : 60;
+  const maxTimeBonus = isBoss ? 2400 : isSector02 ? 1800 : isLab ? 1500 : 1200;
   const elapsedSec = safeTimeMs / 1000;
   const timeRatio = Math.max(
     0,
@@ -469,6 +481,16 @@ export function computeVrCombatScoreAndRank(
     } else if (totalScore >= 5200) {
       rank = 'A';
     } else if (totalScore >= 4000) {
+      rank = 'B';
+    } else {
+      rank = 'C';
+    }
+  } else if (isSector02) {
+    if (totalScore >= 5400) {
+      rank = 'S';
+    } else if (totalScore >= 4300) {
+      rank = 'A';
+    } else if (totalScore >= 3200) {
       rank = 'B';
     } else {
       rank = 'C';
@@ -592,6 +614,7 @@ export class VrCombatLogicEngine {
   private pulseIntervalScale = 1.0;
   private reversalWindowBonusSec = 0;
   private damageTakenScale = 1.0;
+  private dodgeCooldownScale = 1.0;
 
   private readonly waves: VrActiveTelegraphState[] = [];
   private readonly absorbedAttackIds = new Set<string>();
@@ -671,7 +694,8 @@ export class VrCombatLogicEngine {
     if (
       params.accessMode === 'family' &&
       (params.stageId === 'chapter1_lab' ||
-        params.stageId === 'chapter1_boss_atlas')
+        params.stageId === 'chapter1_boss_atlas' ||
+        params.stageId === 'sector02_cyber_takeshiba')
     ) {
       return false;
     }
@@ -717,6 +741,7 @@ export class VrCombatLogicEngine {
     this.pulseIntervalScale = 1.0;
     this.reversalWindowBonusSec = 0;
     this.damageTakenScale = 1.0;
+    this.dodgeCooldownScale = 1.0;
 
     this.waves.length = 0;
     this.absorbedAttackIds.clear();
@@ -760,10 +785,22 @@ export class VrCombatLogicEngine {
     this.pulseIntervalScale = 1.0;
     this.reversalWindowBonusSec = 0;
     this.damageTakenScale = 1.0;
+    this.dodgeCooldownScale = 1.0;
 
     this.waves.length = 0;
     this.absorbedAttackIds.clear();
     this.pendingEvents.length = 0;
+  }
+
+  setDodgeCooldownScale(scale: number): void {
+    this.dodgeCooldownScale =
+      typeof scale === 'number' && Number.isFinite(scale) && scale > 0.25
+        ? Math.min(2.0, scale)
+        : 1.0;
+  }
+
+  getDodgeCooldownScale(): number {
+    return this.dodgeCooldownScale;
   }
 
   setZCardModifiers(
@@ -798,7 +835,8 @@ export class VrCombatLogicEngine {
       !VALID_ACCESS_MODES.has(String(accessMode)) ||
       (accessMode === 'family' &&
         (this.stageId === 'chapter1_lab' ||
-          this.stageId === 'chapter1_boss_atlas'));
+          this.stageId === 'chapter1_boss_atlas' ||
+          this.stageId === 'sector02_cyber_takeshiba'));
 
     if (phase !== 'stage' || restrictedNow) {
       if (this.outcome === 'playing') {
@@ -1169,7 +1207,8 @@ export class VrCombatLogicEngine {
 
     this.dodgeStartMissionTimeSec = this.missionTimeSec;
     this.dodgeCooldownUntilSec =
-      this.missionTimeSec + this.config.dodgeCooldownSec;
+      this.missionTimeSec +
+      this.config.dodgeCooldownSec * this.dodgeCooldownScale;
     this.dodgeActiveUntilSec =
       this.missionTimeSec + this.config.dodgeDurationSec;
     this.invulnUntilSec = this.missionTimeSec + this.config.dodgeInvulnSec;
@@ -3057,19 +3096,28 @@ export function computeEnemyTimeScale(chronoSlowRemainingSec: number): number {
 }
 
 /**
- * コア・サイフォン（撃破後 3 秒間の移動速度 1.25 倍）の現在倍率を返す純粋関数。
+ * コア・サイフォン（1.25倍）および電脳竹芝ブーストパッド（1.55倍）の移動速度倍率を安全に合成・上限クランプする純粋関数。
  */
 export function computePlayerSpeedMultiplier(
   coreSiphonSpeedRemainingSec: number,
+  boostPadSpeedRemainingSec = 0,
 ): number {
+  let mult = 1.0;
   if (
     typeof coreSiphonSpeedRemainingSec === 'number' &&
     Number.isFinite(coreSiphonSpeedRemainingSec) &&
     coreSiphonSpeedRemainingSec > FLOAT_EPS
   ) {
-    return VR_COMBAT_CONSTANTS.EVO_CORE_SIPHON_SPEED_MULT;
+    mult *= VR_COMBAT_CONSTANTS.EVO_CORE_SIPHON_SPEED_MULT;
   }
-  return 1.0;
+  if (
+    typeof boostPadSpeedRemainingSec === 'number' &&
+    Number.isFinite(boostPadSpeedRemainingSec) &&
+    boostPadSpeedRemainingSec > FLOAT_EPS
+  ) {
+    mult *= VR_BOOST_PAD_CONSTANTS.SPEED_MULT;
+  }
+  return Math.min(VR_BOOST_PAD_CONSTANTS.MAX_COMBINED_SPEED_MULT, mult);
 }
 
 // =============================================================================
@@ -3383,8 +3431,11 @@ export function evaluateDiverRankProgression(
     summary.stageId === 'chapter1_lab' && summary.outcome === 'victory';
   const isBossAtlasClear =
     summary.stageId === 'chapter1_boss_atlas' && summary.outcome === 'victory';
+  const isSector02TrialClear =
+    summary.stageId === 'sector02_cyber_takeshiba' &&
+    summary.outcome === 'victory';
 
-  if (!isSector01Clear && !isBossAtlasClear) {
+  if (!isSector01Clear && !isBossAtlasClear && !isSector02TrialClear) {
     const nextProfile: ZeroFrontierDiverProfile = {
       ...prevProfile,
       totalReversals: nextTotalReversals,
@@ -3421,6 +3472,7 @@ export function evaluateDiverRankProgression(
       promotedToRankE = true;
     }
   }
+  // PR #5: sector02_cyber_takeshiba 試走クリア時は RANK D 維持（RANK C 昇格＆カード3枠目解放は PR #6 で実装）
 
   const nextClearCount = Math.min(999_999, prevProfile.clearCount + 1);
   const nextAtlasClearCount = isBossAtlasClear
@@ -4682,7 +4734,8 @@ export function computeVrCombatClearRewards(params: {
 }): VrCombatRewardGrant {
   if (
     (params.stageId !== 'chapter1_lab' &&
-      params.stageId !== 'chapter1_boss_atlas') ||
+      params.stageId !== 'chapter1_boss_atlas' &&
+      params.stageId !== 'sector02_cyber_takeshiba') ||
     params.outcome !== 'victory'
   ) {
     return {
@@ -4699,6 +4752,67 @@ export function computeVrCombatClearRewards(params: {
       : (Date.now() ^ ((params.runId ?? 1) * 2654435761)) >>> 0;
   const rng = { value: baseSeed || 0x13579bdf };
   const runTag = Math.max(1, Math.floor(params.runId ?? 1));
+
+  // PR #5: SECTOR-02 電脳竹芝（試走解放）クリア報酬（250〜520 ZC ＋ 暗号化データ 1〜2個・街の円変更ゼロ）
+  if (params.stageId === 'sector02_cyber_takeshiba') {
+    let zcEarned = 250;
+    switch (params.rank) {
+      case 'S':
+        zcEarned = 520;
+        break;
+      case 'A':
+        zcEarned = 420;
+        break;
+      case 'B':
+        zcEarned = 320;
+        break;
+      case 'C':
+        zcEarned = 250;
+        break;
+      case 'D':
+        zcEarned = 250;
+        break;
+    }
+    const dropCount = params.rank === 'S' || params.rank === 'A' ? 2 : 1;
+    const droppedCards: VrPendingCardDrop[] = [];
+    for (let slot = 0; slot < dropCount; slot += 1) {
+      const rRoll = nextSeededUnit(rng);
+      const cRoll = nextSeededUnit(rng);
+      const rarity: VrZCardRarity =
+        params.rank === 'S'
+          ? pickRarityFromWeights(rRoll, [
+              { rarity: 'R', weight: 28 },
+              { rarity: 'SR', weight: 40 },
+              { rarity: 'SSR', weight: 24 },
+              { rarity: 'LEGEND', weight: 8 },
+            ])
+          : params.rank === 'A'
+            ? pickRarityFromWeights(rRoll, [
+                { rarity: 'N', weight: 15 },
+                { rarity: 'R', weight: 40 },
+                { rarity: 'SR', weight: 32 },
+                { rarity: 'SSR', weight: 13 },
+              ])
+            : pickRarityFromWeights(rRoll, [
+                { rarity: 'N', weight: 30 },
+                { rarity: 'R', weight: 45 },
+                { rarity: 'SR', weight: 20 },
+                { rarity: 'SSR', weight: 5 },
+              ]);
+      const cardId = pickCardIdForRarity(rarity, cRoll);
+      droppedCards.push({
+        dropId: `drop_s02_${runTag}_${baseSeed.toString(36)}_${slot}_${cardId}`,
+        cardId,
+        rarity,
+      });
+    }
+    return {
+      zcEarned,
+      firstClearBonusZc: 0,
+      totalZcEarned: zcEarned,
+      droppedCards,
+    };
+  }
 
   // PR #4: ボス『ATLAS-01』撃破報酬（500〜900 ZC ＋ 初回 +300 ZC ＋ 2個確定ドロップ・高レア保証・atlas_buster優遇）
   if (params.stageId === 'chapter1_boss_atlas') {
@@ -5653,3 +5767,689 @@ export function computeBossAtlasLaserSweepState(
     beamYawRad,
   };
 }
+
+// =============================================================================
+// PR #5 (PHASE-8-ZF4A-CYBER-TAKESHIBA-STAGE):
+// マルチステージ定義（第1章ラボ ⇔ 第2章電脳竹芝 76m×56m）・遮蔽モノリス衝突＆2D射線遮断・
+// 戦術ブーストパッド 4基純粋ロジック・FOV合成・RANK D 解放判定
+// =============================================================================
+
+const SECTOR02_MONOLITH_WIDTH_X = 3.2;
+const SECTOR02_MONOLITH_DEPTH_Z = 1.4;
+const SECTOR02_MONOLITH_HEIGHT_Y = 2.6;
+const SECTOR02_MONOLITH_RADIUS_M = Math.hypot(
+  SECTOR02_MONOLITH_WIDTH_X * 0.5,
+  SECTOR02_MONOLITH_DEPTH_Z * 0.5,
+);
+
+/**
+ * 第2章 電脳竹芝ベイサイド 遮蔽モノリス 6基（左右対称・中央動線＆視界開放・幅3.2m×奥行1.4m×高さ2.6m）。
+ * プレイヤー移動・敵移動・弾丸着弾・次PRの狙撃レーザー遮断で単一ソース共用する。
+ */
+export const SECTOR02_COVER_MONOLITHS: readonly VrCoverMonolithSpec[] = [
+  {
+    id: 's02_monolith_fl',
+    x: -11.5,
+    z: 8.5,
+    widthX: SECTOR02_MONOLITH_WIDTH_X,
+    depthZ: SECTOR02_MONOLITH_DEPTH_Z,
+    heightY: SECTOR02_MONOLITH_HEIGHT_Y,
+    radiusM: SECTOR02_MONOLITH_RADIUS_M,
+  },
+  {
+    id: 's02_monolith_fr',
+    x: 11.5,
+    z: 8.5,
+    widthX: SECTOR02_MONOLITH_WIDTH_X,
+    depthZ: SECTOR02_MONOLITH_DEPTH_Z,
+    heightY: SECTOR02_MONOLITH_HEIGHT_Y,
+    radiusM: SECTOR02_MONOLITH_RADIUS_M,
+  },
+  {
+    id: 's02_monolith_ml',
+    x: -22.5,
+    z: -2.0,
+    widthX: SECTOR02_MONOLITH_WIDTH_X,
+    depthZ: SECTOR02_MONOLITH_DEPTH_Z,
+    heightY: SECTOR02_MONOLITH_HEIGHT_Y,
+    radiusM: SECTOR02_MONOLITH_RADIUS_M,
+  },
+  {
+    id: 's02_monolith_mr',
+    x: 22.5,
+    z: -2.0,
+    widthX: SECTOR02_MONOLITH_WIDTH_X,
+    depthZ: SECTOR02_MONOLITH_DEPTH_Z,
+    heightY: SECTOR02_MONOLITH_HEIGHT_Y,
+    radiusM: SECTOR02_MONOLITH_RADIUS_M,
+  },
+  {
+    id: 's02_monolith_nl',
+    x: -11.5,
+    z: -13.5,
+    widthX: SECTOR02_MONOLITH_WIDTH_X,
+    depthZ: SECTOR02_MONOLITH_DEPTH_Z,
+    heightY: SECTOR02_MONOLITH_HEIGHT_Y,
+    radiusM: SECTOR02_MONOLITH_RADIUS_M,
+  },
+  {
+    id: 's02_monolith_nr',
+    x: 11.5,
+    z: -13.5,
+    widthX: SECTOR02_MONOLITH_WIDTH_X,
+    depthZ: SECTOR02_MONOLITH_DEPTH_Z,
+    heightY: SECTOR02_MONOLITH_HEIGHT_Y,
+    radiusM: SECTOR02_MONOLITH_RADIUS_M,
+  },
+] as const;
+
+/**
+ * 第2章 電脳竹芝ベイサイド 戦術ブーストパッド 4基（アリーナ四方の広域疾走ルート配置）。
+ */
+export const SECTOR02_BOOST_PADS: readonly VrBoostPadSpec[] = [
+  {
+    id: 's02_boost_sw',
+    x: -20.0,
+    z: 14.0,
+    triggerRadiusM: VR_BOOST_PAD_CONSTANTS.TRIGGER_RADIUS_M,
+    cooldownSec: VR_BOOST_PAD_CONSTANTS.PAD_COOLDOWN_SEC,
+  },
+  {
+    id: 's02_boost_se',
+    x: 20.0,
+    z: 14.0,
+    triggerRadiusM: VR_BOOST_PAD_CONSTANTS.TRIGGER_RADIUS_M,
+    cooldownSec: VR_BOOST_PAD_CONSTANTS.PAD_COOLDOWN_SEC,
+  },
+  {
+    id: 's02_boost_nw',
+    x: -20.0,
+    z: -16.0,
+    triggerRadiusM: VR_BOOST_PAD_CONSTANTS.TRIGGER_RADIUS_M,
+    cooldownSec: VR_BOOST_PAD_CONSTANTS.PAD_COOLDOWN_SEC,
+  },
+  {
+    id: 's02_boost_ne',
+    x: 20.0,
+    z: -16.0,
+    triggerRadiusM: VR_BOOST_PAD_CONSTANTS.TRIGGER_RADIUS_M,
+    cooldownSec: VR_BOOST_PAD_CONSTANTS.PAD_COOLDOWN_SEC,
+  },
+] as const;
+
+/**
+ * マルチステージ純粋アリーナ定義テーブル（第1章ラボ ⇔ 第2章電脳竹芝 76m×56m）。
+ */
+export const VR_STAGE_ARENA_DEFINITIONS: Readonly<
+  Record<VrArenaEnvironmentId, VrStageArenaDefinition>
+> = {
+  sector01_lab: {
+    id: 'sector01_lab',
+    shape: 'circle',
+    floorY: VR_STAGE_CONFIG.floorY,
+    minX: VR_STAGE_CONFIG.worldBounds.minX,
+    maxX: VR_STAGE_CONFIG.worldBounds.maxX,
+    minZ: VR_STAGE_CONFIG.worldBounds.minZ,
+    maxZ: VR_STAGE_CONFIG.worldBounds.maxZ,
+    innerWalkableRadiusM: VR_STAGE_CONFIG.innerWalkableRadiusM,
+    enemyMaxRadiusM: 18.6,
+    centralTerminalRadiusM: 3.45,
+    hasCentralTerminal: true,
+    spawnPose: {
+      x: VR_STAGE_CONFIG.spawnPose.x,
+      y: VR_STAGE_CONFIG.spawnPose.y,
+      z: VR_STAGE_CONFIG.spawnPose.z,
+      yaw: VR_STAGE_CONFIG.spawnPose.yaw,
+    },
+    monoliths: [],
+    boostPads: [],
+  },
+  sector02_cyber_takeshiba: {
+    id: 'sector02_cyber_takeshiba',
+    shape: 'rect',
+    floorY: 0.0,
+    minX: -38.0,
+    maxX: 38.0,
+    minZ: -28.0,
+    maxZ: 28.0,
+    innerWalkableRadiusM: 38.0,
+    enemyMaxRadiusM: 36.5,
+    centralTerminalRadiusM: 0,
+    hasCentralTerminal: false,
+    spawnPose: {
+      x: 0.0,
+      y: 0.0,
+      z: 22.0,
+      yaw: Math.PI,
+    },
+    monoliths: SECTOR02_COVER_MONOLITHS,
+    boostPads: SECTOR02_BOOST_PADS,
+  },
+} as const;
+
+export function getStageArenaDefinition(
+  stageId: VrStageId | VrArenaEnvironmentId | null,
+): VrStageArenaDefinition {
+  if (stageId === 'sector02_cyber_takeshiba') {
+    return VR_STAGE_ARENA_DEFINITIONS.sector02_cyber_takeshiba;
+  }
+  return VR_STAGE_ARENA_DEFINITIONS.sector01_lab;
+}
+
+/**
+ * 2D 円エンティティ `(x, z, radiusM)` と遮蔽モノリス AABB 配列との水平押し出し衝突解決（純粋関数）。
+ */
+export function resolveCircleMonoliths2D(
+  x: number,
+  z: number,
+  radiusM: number,
+  monoliths: readonly VrCoverMonolithSpec[],
+): { readonly x: number; readonly z: number; readonly collided: boolean } {
+  let px = Number.isFinite(x) ? x : 0;
+  let pz = Number.isFinite(z) ? z : 0;
+  const r = Math.max(0, sanitizeNonNegativeNumber(radiusM, 0));
+  let collided = false;
+
+  for (let i = 0; i < monoliths.length; i += 1) {
+    const m = monoliths[i];
+    const halfW = m.widthX * 0.5;
+    const halfD = m.depthZ * 0.5;
+    const minX = m.x - halfW;
+    const maxX = m.x + halfW;
+    const minZ = m.z - halfD;
+    const maxZ = m.z + halfD;
+
+    const closestX = px < minX ? minX : px > maxX ? maxX : px;
+    const closestZ = pz < minZ ? minZ : pz > maxZ ? maxZ : pz;
+    const dx = px - closestX;
+    const dz = pz - closestZ;
+    const distSq = dx * dx + dz * dz;
+
+    if (distSq > 1e-10) {
+      if (distSq < r * r) {
+        const dist = Math.sqrt(distSq);
+        const push = r - dist;
+        px += (dx / dist) * push;
+        pz += (dz / dist) * push;
+        collided = true;
+      }
+    } else {
+      // エンティティ中心がモノリス AABB 内部にある場合は最短面方向へ押し出す
+      const penLeft = px - minX;
+      const penRight = maxX - px;
+      const penTop = pz - minZ;
+      const penBottom = maxZ - pz;
+      const minPen = Math.min(penLeft, penRight, penTop, penBottom);
+      if (minPen === penLeft) {
+        px = minX - r;
+      } else if (minPen === penRight) {
+        px = maxX + r;
+      } else if (minPen === penTop) {
+        pz = minZ - r;
+      } else {
+        pz = maxZ + r;
+      }
+      collided = true;
+    }
+  }
+
+  return { x: px, z: pz, collided };
+}
+
+/**
+ * プレイヤーまたは敵の水平座標 `(x, z)` を現在ステージのアリーナ境界および遮蔽モノリス外へクランプする純粋関数。
+ */
+export function clampPositionToStageArena(
+  x: number,
+  z: number,
+  entityRadiusM: number,
+  arenaDef: VrStageArenaDefinition,
+  options?: { readonly isEnemy?: boolean },
+): { readonly x: number; readonly z: number; readonly clamped: boolean } {
+  const startX = Number.isFinite(x) ? x : 0;
+  const startZ = Number.isFinite(z) ? z : 0;
+  const safeR = Math.max(0, sanitizeNonNegativeNumber(entityRadiusM, 0));
+
+  let px = startX;
+  let pz = startZ;
+  let clamped = false;
+
+  if (arenaDef.monoliths.length > 0) {
+    const monoRes = resolveCircleMonoliths2D(px, pz, safeR, arenaDef.monoliths);
+    px = monoRes.x;
+    pz = monoRes.z;
+    if (monoRes.collided) {
+      clamped = true;
+    }
+  }
+
+  if (arenaDef.shape === 'rect') {
+    const loX = arenaDef.minX + safeR;
+    const hiX = arenaDef.maxX - safeR;
+    const loZ = arenaDef.minZ + safeR;
+    const hiZ = arenaDef.maxZ - safeR;
+    if (px < loX) {
+      px = loX;
+      clamped = true;
+    } else if (px > hiX) {
+      px = hiX;
+      clamped = true;
+    }
+    if (pz < loZ) {
+      pz = loZ;
+      clamped = true;
+    } else if (pz > hiZ) {
+      pz = hiZ;
+      clamped = true;
+    }
+    return { x: px, z: pz, clamped };
+  }
+
+  // 円形アリーナ（第1章ラボ互換）
+  if (arenaDef.centralTerminalRadiusM > FLOAT_EPS && options?.isEnemy) {
+    const rSq = px * px + pz * pz;
+    const minR = arenaDef.centralTerminalRadiusM;
+    if (rSq < minR * minR) {
+      const r = Math.sqrt(rSq);
+      if (r > 0.001) {
+        const s = minR / r;
+        px *= s;
+        pz *= s;
+      } else {
+        px = 0;
+        pz = -minR;
+      }
+      clamped = true;
+    }
+  }
+
+  const maxR = options?.isEnemy
+    ? arenaDef.enemyMaxRadiusM
+    : Math.max(0.1, arenaDef.innerWalkableRadiusM - safeR);
+  const rSq = px * px + pz * pz;
+  if (rSq > maxR * maxR) {
+    const r = Math.sqrt(rSq);
+    const s = maxR / r;
+    px *= s;
+    pz *= s;
+    clamped = true;
+  }
+
+  return { x: px, z: pz, clamped };
+}
+
+/**
+ * 2D 線分 `(x1, z1) -> (x2, z2)` と遮蔽モノリス群の最初の交点を高速スラブ法で算出する純粋関数。
+ * - 通常の敵弾／プレイヤー弾の遮蔽着弾判定および PR #6 狙撃レーザー遮断でそのまま共用できる。
+ */
+export function intersectSegmentWithMonoliths2D(
+  x1: number,
+  z1: number,
+  x2: number,
+  z2: number,
+  monoliths: readonly VrCoverMonolithSpec[],
+  paddingM = 0,
+): VrSegmentMonolithHit {
+  const sx = Number.isFinite(x1) ? x1 : 0;
+  const sz = Number.isFinite(z1) ? z1 : 0;
+  const ex = Number.isFinite(x2) ? x2 : sx;
+  const ez = Number.isFinite(z2) ? z2 : sz;
+  const dx = ex - sx;
+  const dz = ez - sz;
+  const segLen = Math.hypot(dx, dz);
+
+  if (monoliths.length === 0) {
+    return {
+      hit: false,
+      monolithId: null,
+      hitX: ex,
+      hitZ: ez,
+      t: 1,
+      distanceM: segLen,
+      normalX: 0,
+      normalZ: 0,
+    };
+  }
+
+  const pad = Math.max(0, sanitizeNonNegativeNumber(paddingM, 0));
+  let bestT = Infinity;
+  let bestId: string | null = null;
+  let bestNx = 0;
+  let bestNz = 0;
+
+  for (let i = 0; i < monoliths.length; i += 1) {
+    const m = monoliths[i];
+    const minX = m.x - m.widthX * 0.5 - pad;
+    const maxX = m.x + m.widthX * 0.5 + pad;
+    const minZ = m.z - m.depthZ * 0.5 - pad;
+    const maxZ = m.z + m.depthZ * 0.5 + pad;
+
+    let tMin = 0;
+    let tMax = 1;
+    let enterNx = 0;
+    let enterNz = 0;
+
+    if (Math.abs(dx) <= 1e-10) {
+      if (sx < minX || sx > maxX) continue;
+    } else {
+      const invDx = 1 / dx;
+      let t1 = (minX - sx) * invDx;
+      let t2 = (maxX - sx) * invDx;
+      let nxCandidate = -1;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+        nxCandidate = 1;
+      }
+      if (t1 > tMin) {
+        tMin = t1;
+        enterNx = nxCandidate;
+        enterNz = 0;
+      }
+      if (t2 < tMax) {
+        tMax = t2;
+      }
+      if (tMin > tMax) continue;
+    }
+
+    if (Math.abs(dz) <= 1e-10) {
+      if (sz < minZ || sz > maxZ) continue;
+    } else {
+      const invDz = 1 / dz;
+      let t1 = (minZ - sz) * invDz;
+      let t2 = (maxZ - sz) * invDz;
+      let nzCandidate = -1;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+        nzCandidate = 1;
+      }
+      if (t1 > tMin) {
+        tMin = t1;
+        enterNx = 0;
+        enterNz = nzCandidate;
+      }
+      if (t2 < tMax) {
+        tMax = t2;
+      }
+      if (tMin > tMax) continue;
+    }
+
+    if (tMin <= tMax && tMin >= 0 && tMin <= 1 && tMin < bestT) {
+      bestT = tMin;
+      bestId = m.id;
+      if (enterNx === 0 && enterNz === 0) {
+        // 始点がモノリス内部にある場合は最短外向き法線を設定
+        const penL = Math.abs(sx - minX);
+        const penR = Math.abs(maxX - sx);
+        const penT = Math.abs(sz - minZ);
+        const penB = Math.abs(maxZ - sz);
+        const minPen = Math.min(penL, penR, penT, penB);
+        if (minPen === penL) {
+          bestNx = -1;
+          bestNz = 0;
+        } else if (minPen === penR) {
+          bestNx = 1;
+          bestNz = 0;
+        } else if (minPen === penT) {
+          bestNx = 0;
+          bestNz = -1;
+        } else {
+          bestNx = 0;
+          bestNz = 1;
+        }
+      } else {
+        bestNx = enterNx;
+        bestNz = enterNz;
+      }
+    }
+  }
+
+  if (bestId === null || !Number.isFinite(bestT)) {
+    return {
+      hit: false,
+      monolithId: null,
+      hitX: ex,
+      hitZ: ez,
+      t: 1,
+      distanceM: segLen,
+      normalX: 0,
+      normalZ: 0,
+    };
+  }
+
+  return {
+    hit: true,
+    monolithId: bestId,
+    hitX: sx + dx * bestT,
+    hitZ: sz + dz * bestT,
+    t: bestT,
+    distanceM: segLen * bestT,
+    normalX: bestNx,
+    normalZ: bestNz,
+  };
+}
+
+export function createInitialBoostPadRuntimeStates(
+  pads: readonly VrBoostPadSpec[],
+): VrBoostPadRuntimeState[] {
+  return pads.map((pad) => ({
+    id: pad.id,
+    cooldownRemainingSec: 0,
+    ready: true,
+    justActivatedPulse01: 0,
+  }));
+}
+
+export function createInitialBoostBuffState(): VrBoostBuffState {
+  return {
+    speedRemainingSec: 0,
+    dodgeCooldownRemainingSec: 0,
+    activeElapsedSec: 0,
+    lastEnergyGained: 0,
+    activationCount: 0,
+  };
+}
+
+export interface VrBoostPadStepResult {
+  readonly triggered: boolean;
+  readonly triggeredPadId: string | null;
+  readonly energyGained: number;
+  readonly isFirstActivation: boolean;
+  readonly nextPadStates: readonly VrBoostPadRuntimeState[];
+  readonly nextBuffState: VrBoostBuffState;
+}
+
+/**
+ * 戦術ブーストパッド 4基のクールダウン進行・踏破発動・バフタイマー更新を純粋計算する。
+ * - 発動条件: 待機完了 (`ready`) かつ距離 `<= triggerRadiusM (2.2m)`。
+ * - 効果: 速度 1.55x (3.5s) / エネルギー +20 (上限 maxEnergy) / 回避CD 0.65x (2.5s) / パッド個別CD 7.0s。
+ */
+export function stepBoostPadsAndBuff(params: {
+  readonly dtSec: number;
+  readonly playerX: number;
+  readonly playerZ: number;
+  readonly pads: readonly VrBoostPadSpec[];
+  readonly padStates: readonly VrBoostPadRuntimeState[];
+  readonly buffState: VrBoostBuffState;
+  readonly currentEnergy: number;
+  readonly maxEnergy?: number;
+}): VrBoostPadStepResult {
+  const safeDt =
+    typeof params.dtSec === 'number' && Number.isFinite(params.dtSec) && params.dtSec > 0
+      ? Math.min(params.dtSec, VR_COMBAT_CONSTANTS.MAX_DT_SEC)
+      : 0;
+  const px = Number.isFinite(params.playerX) ? params.playerX : 0;
+  const pz = Number.isFinite(params.playerZ) ? params.playerZ : 0;
+  const maxEnergy = Math.max(
+    1,
+    sanitizeNonNegativeNumber(
+      params.maxEnergy ?? VR_COMBAT_CONSTANTS.PLAYER_MAX_ENERGY,
+      VR_COMBAT_CONSTANTS.PLAYER_MAX_ENERGY,
+    ),
+  );
+  const curEnergy = Math.max(
+    0,
+    Math.min(maxEnergy, sanitizeNonNegativeNumber(params.currentEnergy, 0)),
+  );
+
+  let speedRem = Math.max(0, params.buffState.speedRemainingSec - safeDt);
+  let dodgeCdRem = Math.max(0, params.buffState.dodgeCooldownRemainingSec - safeDt);
+  let activeElapsed =
+    speedRem > FLOAT_EPS ? params.buffState.activeElapsedSec + safeDt : 0;
+  let lastEnergyGained =
+    speedRem > FLOAT_EPS ? params.buffState.lastEnergyGained : 0;
+  let activationCount = params.buffState.activationCount;
+
+  let triggered = false;
+  let triggeredPadId: string | null = null;
+  let energyGained = 0;
+
+  const nextPadStates: VrBoostPadRuntimeState[] = [];
+  for (let i = 0; i < params.pads.length; i += 1) {
+    const pad = params.pads[i];
+    const prev = params.padStates[i];
+    let cd = prev ? Math.max(0, prev.cooldownRemainingSec - safeDt) : 0;
+    let pulse = prev ? Math.max(0, prev.justActivatedPulse01 - safeDt * 2.2) : 0;
+    let ready = cd <= FLOAT_EPS;
+
+    if (!triggered && ready) {
+      const dist = Math.hypot(px - pad.x, pz - pad.z);
+      if (dist <= pad.triggerRadiusM + FLOAT_EPS) {
+        triggered = true;
+        triggeredPadId = pad.id;
+        cd = pad.cooldownSec;
+        ready = false;
+        pulse = 1.0;
+
+        speedRem = VR_BOOST_PAD_CONSTANTS.SPEED_DURATION_SEC;
+        dodgeCdRem = VR_BOOST_PAD_CONSTANTS.DODGE_COOLDOWN_DURATION_SEC;
+        activeElapsed = 0;
+        energyGained = Math.min(
+          maxEnergy,
+          curEnergy + VR_BOOST_PAD_CONSTANTS.ENERGY_GAIN,
+        ) - curEnergy;
+        lastEnergyGained = VR_BOOST_PAD_CONSTANTS.ENERGY_GAIN;
+        activationCount += 1;
+      }
+    }
+
+    nextPadStates.push({
+      id: pad.id,
+      cooldownRemainingSec: ready ? 0 : cd,
+      ready,
+      justActivatedPulse01: pulse,
+    });
+  }
+
+  return {
+    triggered,
+    triggeredPadId,
+    energyGained,
+    isFirstActivation: triggered && activationCount === 1,
+    nextPadStates,
+    nextBuffState: {
+      speedRemainingSec: speedRem,
+      dodgeCooldownRemainingSec: dodgeCdRem,
+      activeElapsedSec: activeElapsed,
+      lastEnergyGained,
+      activationCount,
+    },
+  };
+}
+
+/**
+ * 戦術ブーストパッド発動中の回避ステップクールダウン倍率（発動中 0.65x / 通常 1.0x）を返す純粋関数。
+ */
+export function computeDodgeCooldownScale(
+  boostDodgeCdRemainingSec: number,
+): number {
+  if (
+    typeof boostDodgeCdRemainingSec === 'number' &&
+    Number.isFinite(boostDodgeCdRemainingSec) &&
+    boostDodgeCdRemainingSec > FLOAT_EPS
+  ) {
+    return VR_BOOST_PAD_CONSTANTS.DODGE_COOLDOWN_SCALE;
+  }
+  return 1.0;
+}
+
+/**
+ * 戦術ブーストパッド発動中の滑らかなスピード FOV オフセット（+4.5° / 低刺激 +2.2°、終了時 0°）を算出する純粋関数。
+ */
+export function computeBoostPadFovOffsetDeg(
+  boostSpeedRemainingSec: number,
+  boostElapsedSec: number,
+  lowStimulus = false,
+): number {
+  if (
+    typeof boostSpeedRemainingSec !== 'number' ||
+    !Number.isFinite(boostSpeedRemainingSec) ||
+    boostSpeedRemainingSec <= FLOAT_EPS
+  ) {
+    return 0;
+  }
+  const maxDeg = lowStimulus
+    ? VR_BOOST_PAD_CONSTANTS.FOV_OFFSET_LOW_STIM_DEG
+    : VR_BOOST_PAD_CONSTANTS.FOV_OFFSET_MAX_DEG;
+  const elapsed = Math.max(0, sanitizeNonNegativeNumber(boostElapsedSec, 0));
+  const rampIn =
+    elapsed < VR_BOOST_PAD_CONSTANTS.FOV_RAMP_IN_SEC
+      ? elapsed / VR_BOOST_PAD_CONSTANTS.FOV_RAMP_IN_SEC
+      : 1.0;
+  const rampOut =
+    boostSpeedRemainingSec < VR_BOOST_PAD_CONSTANTS.FOV_RAMP_OUT_SEC
+      ? boostSpeedRemainingSec / VR_BOOST_PAD_CONSTANTS.FOV_RAMP_OUT_SEC
+      : 1.0;
+  const envelope = Math.max(0, Math.min(1, Math.min(rampIn, rampOut)));
+  return maxDeg * envelope;
+}
+
+/**
+ * ゼロ・ノヴァ FOV パルスとブーストパッド FOV オフセットを競合なく安全合成する純粋関数（最大 +9.5°・双方 0 なら厳密 0°）。
+ */
+export function combineVrCombatFovOffsetDeg(
+  novaFovOffsetDeg: number,
+  boostFovOffsetDeg: number,
+): number {
+  const nova = sanitizeNonNegativeNumber(novaFovOffsetDeg, 0);
+  const boost = sanitizeNonNegativeNumber(boostFovOffsetDeg, 0);
+  if (nova <= FLOAT_EPS && boost <= FLOAT_EPS) {
+    return 0;
+  }
+  if (nova <= FLOAT_EPS) {
+    return Math.min(9.5, boost);
+  }
+  if (boost <= FLOAT_EPS) {
+    return Math.min(9.5, nova);
+  }
+  // ゼロ・ノヴァ演出を優先しつつ、ブースト疾走感の余韻を自然に合成
+  return Math.min(9.5, Math.max(nova, boost) + Math.min(nova, boost) * 0.25);
+}
+
+const SECTOR02_UNLOCKED_RANKS: ReadonlySet<VrDiverRank> = new Set<VrDiverRank>([
+  'RANK_D',
+  'RANK_C',
+  'RANK_B',
+  'RANK_A',
+  'RANK_S',
+]);
+
+/**
+ * 第2章『SECTOR-02：電脳竹芝ベイサイド』の解放条件を判定する純粋関数。
+ * `RANK D`（ATLAS-01 初撃破）以上で解放。
+ */
+export function isSector02CyberTakeshibaUnlocked(
+  profile: Pick<ZeroFrontierDiverProfile, 'diverRank' | 'atlasClearCount'>,
+): boolean {
+  if (SECTOR02_UNLOCKED_RANKS.has(profile.diverRank)) {
+    return true;
+  }
+  if (profile.atlasClearCount > 0) {
+    return true;
+  }
+  return false;
+}
+

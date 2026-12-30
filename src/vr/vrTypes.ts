@@ -18,7 +18,8 @@ export type VrAccessMode = 'disabled' | 'family' | 'action';
 export type VrStageId =
   | 'practice_abstract'
   | 'chapter1_lab'
-  | 'chapter1_boss_atlas';
+  | 'chapter1_boss_atlas'
+  | 'sector02_cyber_takeshiba';
 
 export type VrActionKind =
   | 'move'
@@ -471,6 +472,17 @@ export const VR_STAGE_CATALOG: readonly VrStageCatalogEntry[] = [
     badgeJa: 'RANK E 解放・4.5m四脚重装甲ボス戦',
     descriptionJa:
       '旧エネルギー研究所最深部の 4.5m 四脚重装甲機『ATLAS-01』との決戦！熱線スイープ・四脚プレス・ミサイル斉射を反転して装甲ゲージを破壊し、『BREAK!』5秒間に全火力を叩き込め！',
+    requiredMode: 'action',
+    entryFeeYen: 0,
+    isPreviewBuild: false,
+  },
+  {
+    id: 'sector02_cyber_takeshiba',
+    titleJa: 'SECTOR-02：電脳竹芝ベイサイド（公開リーグ戦・試走解放）',
+    subtitleJa: 'CHAPTER 2 // PUBLIC LEAGUE : CYBER TAKESHIBA',
+    badgeJa: 'RANK D 解放・76m×56m 公開電脳戦場（試走）',
+    descriptionJa:
+      '暴走 AI『フロンティア』の侵食コードが竹芝都市ネットワークへ拡散。満員の観客が見守る公開電脳戦場で、ブーストパッドと遮蔽モノリスを駆使してセクターを制圧せよ！（目標タイム：#2 BLAZE 03:00）',
     requiredMode: 'action',
     entryFeeYen: 0,
     isPreviewBuild: false,

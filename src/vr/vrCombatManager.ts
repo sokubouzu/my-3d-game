@@ -15,12 +15,15 @@ import {
   type VrZCardId,
 } from './vrTypes';
 import {
+  VR_BOOST_PAD_CONSTANTS,
   VR_BOSS_ATLAS_CONSTANTS,
   VR_COMBAT_CONSTANTS,
   VR_TUTORIAL_CONSTANTS,
   createInitialVrCombatHudSnapshot,
   type IVrCombatAudioEngine,
   type VrActiveTelegraphState,
+  type VrBoostBuffState,
+  type VrBoostPadRuntimeState,
   type VrBossHudSnapshot,
   type VrBuddyCalloutEmotion,
   type VrBuddyCalloutKind,
@@ -40,6 +43,7 @@ import {
   type VrPulseProjectileRenderItem,
   type VrReversalGrade,
   type VrReversalPopupSnapshot,
+  type VrStageArenaDefinition,
   type VrTelegraphRenderItem,
   type VrTelegraphShape,
   type VrZCardCombatModifiers,
@@ -52,16 +56,25 @@ import {
   VrDiveCommsController,
   VrKacchoCombarQueue,
   canExecuteVrCombatAction,
+  clampPositionToStageArena,
+  combineVrCombatFovOffsetDeg,
+  computeBoostPadFovOffsetDeg,
   computeClusterPulseTrigger,
+  computeDodgeCooldownScale,
   computeEnemyTimeScale,
   computePlayerAttackEffect,
   computePlayerSpeedMultiplier,
   computeZCardCombatModifiers,
   computeZeroNovaFxState,
+  createInitialBoostBuffState,
+  createInitialBoostPadRuntimeStates,
   drawEvolutionChoices,
   evaluateReversalTiming,
   getEvolutionDefById,
   getRequiredSfxKeysForEquippedCards,
+  getStageArenaDefinition,
+  intersectSegmentWithMonoliths2D,
+  stepBoostPadsAndBuff,
 } from './vrCombatLogic';
 import {
   createVrCombatVfx,
@@ -119,6 +132,7 @@ export interface VrCombatManagerHost {
   ) => { near: boolean; distM: number };
   readonly triggerStageTerminalVisual: () => void;
   readonly syncTutorialVisual?: (state: VrStageTutorialVisualState | null) => void;
+  readonly syncBoostPadStates?: (states: readonly VrBoostPadRuntimeState[]) => void;
   readonly onTutorialCompleted?: () => void;
   readonly onSector01IntroSeen?: () => void;
   readonly onBossAtlasIntroSeen?: () => void;
@@ -608,6 +622,11 @@ export class VrCombatManager {
   private suitSkinElapsedSec = 0;
   private zCardMods: VrZCardCombatModifiers = computeZCardCombatModifiers([]);
 
+  // PR #5: マルチステージ境界定義 ＆ 戦術ブーストパッド 4基ランタイム状態
+  private activeArenaDef: VrStageArenaDefinition = getStageArenaDefinition(null);
+  private boostPadStates: readonly VrBoostPadRuntimeState[] = [];
+  private boostBuffState: VrBoostBuffState = createInitialBoostBuffState();
+
   // プレイヤー右手ブラスター・タクティカルVRスーツ・エイム構えIK制御
   private attachedPlayerModel: LoadedPlayerModel | null = null;
   private blasterAttachPending = false;
@@ -1001,6 +1020,12 @@ export class VrCombatManager {
     this.chronoCardSlowRemainingSec = 0;
     this.chronoPiercingReady = false;
     this.suitSkinElapsedSec = 0;
+    this.activeArenaDef = getStageArenaDefinition(params.stageId);
+    this.boostPadStates = createInitialBoostPadRuntimeStates(
+      this.activeArenaDef.boostPads,
+    );
+    this.boostBuffState = createInitialBoostBuffState();
+    this.host.syncBoostPadStates?.(this.boostPadStates);
 
     const logicStarted = this.logic.startRun({
       runId: params.runId,
@@ -1018,6 +1043,7 @@ export class VrCombatManager {
     }
 
     this.logic.setZCardModifiers(this.zCardMods);
+    this.logic.setDodgeCooldownScale(1.0);
     const cardSfxKeys = getRequiredSfxKeysForEquippedCards(
       this.zCardMods.equippedCardIds,
     );
@@ -1029,6 +1055,9 @@ export class VrCombatManager {
       for (let i = 0; i < VR_BOSS_ATLAS_ONDEMAND_SFX_KEYS.length; i += 1) {
         this.audio.preloadSfxKey?.(VR_BOSS_ATLAS_ONDEMAND_SFX_KEYS[i]);
       }
+    } else if (params.stageId === 'sector02_cyber_takeshiba') {
+      // PR #5: 電脳竹芝ブーストパッド実録効果音 vr_warp.mp3 をオンデマンドプリロード
+      this.audio.preloadSfxKey?.('vr_warp');
     }
 
     const runTutorial =
@@ -1051,7 +1080,9 @@ export class VrCombatManager {
         stageId: params.stageId,
         accessMode: params.accessMode,
         missionTimeSec: 0,
-        holdWaveAdvance: params.stageId === 'chapter1_lab',
+        holdWaveAdvance:
+          params.stageId === 'chapter1_lab' ||
+          params.stageId === 'sector02_cyber_takeshiba',
       });
       if (!enemiesStarted) {
         this.logic.resetToCity();
@@ -1090,7 +1121,7 @@ export class VrCombatManager {
         : 'zero_frontier_engage';
     this.audio.startBgm(trackId, params.stageId === 'chapter1_boss_atlas' ? 3 : 1);
 
-    // チュートリアル初期ガイド OR 模擬戦／ボス戦ダイブ通信 OR 練習室コール
+    // チュートリアル初期ガイド OR 模擬戦／ボス戦／電脳竹芝ダイブ通信 OR 練習室コール
     if (runTutorial) {
       this.triggerCustomKacchoCallout(
         'まえの ひかる ゆか へ すすもう！',
@@ -1104,6 +1135,14 @@ export class VrCombatManager {
         VR_BOSS_ATLAS_CONSTANTS.INTRO_BANNER_DURATION_SEC;
       this.audio.playSe({ kind: 'boss_intro_warning' });
       this.startBossAtlasDiveComms();
+    } else if (params.stageId === 'sector02_cyber_takeshiba') {
+      this.triggerCustomKacchoCallout(
+        '電脳竹芝リンク完了！ブーストパッドで駆け抜けろ！',
+        'excited',
+        3.2,
+        true,
+        'cyan',
+      );
     } else if (params.stageId === 'chapter1_lab') {
       this.startSector01DiveComms();
     } else {
@@ -1238,7 +1277,10 @@ export class VrCombatManager {
     if (!this.combatSessionActive || this.pendingEvolutionChoices !== null) {
       return 1.0;
     }
-    return computePlayerSpeedMultiplier(this.coreSiphonSpeedRemainingSec);
+    return computePlayerSpeedMultiplier(
+      this.coreSiphonSpeedRemainingSec,
+      this.boostBuffState.speedRemainingSec,
+    );
   }
 
   public stopAndPurgeAll(phase: VrScenePhase, accessMode: VrAccessMode): void {
@@ -1907,11 +1949,80 @@ export class VrCombatManager {
           VR_COMBAT_CONSTANTS.PLAYER_RADIUS_M,
           PLAYER_HEIGHT_M,
         );
-        playerX = resolved.x;
-        playerZ = resolved.z;
+        if (this.activeArenaDef.shape === 'rect') {
+          const clamped = clampPositionToStageArena(
+            resolved.x,
+            resolved.z,
+            VR_COMBAT_CONSTANTS.PLAYER_RADIUS_M,
+            this.activeArenaDef,
+          );
+          playerX = clamped.x;
+          playerZ = clamped.z;
+        } else {
+          playerX = resolved.x;
+          playerZ = resolved.z;
+        }
       }
       playerY = colWorld.getGroundHeightAtY(playerX, playerZ, playerY);
       this.host.setPlayerPositionAndYaw(playerX, playerY, playerZ);
+    }
+
+    // 1b. PR #5: 戦術ブーストパッド 4基 踏破判定＆バフタイマー更新（速度1.55x・EN+20・回避CD0.65x・FOV・vr_warp.mp3）
+    if (
+      this.activeArenaDef.boostPads.length > 0 ||
+      this.boostBuffState.speedRemainingSec > 0 ||
+      this.boostBuffState.dodgeCooldownRemainingSec > 0
+    ) {
+      const prevSpeedActive = this.boostBuffState.speedRemainingSec > 0;
+      const boostRes = stepBoostPadsAndBuff({
+        dtSec: rawDt,
+        playerX,
+        playerZ,
+        pads: this.activeArenaDef.boostPads,
+        padStates: this.boostPadStates,
+        buffState: this.boostBuffState,
+        currentEnergy: stateBefore.energy,
+        maxEnergy: stateBefore.maxEnergy,
+      });
+      this.boostPadStates = boostRes.nextPadStates;
+      this.boostBuffState = boostRes.nextBuffState;
+      this.logic.setDodgeCooldownScale(
+        computeDodgeCooldownScale(this.boostBuffState.dodgeCooldownRemainingSec),
+      );
+      this.host.syncBoostPadStates?.(this.boostPadStates);
+
+      if (boostRes.triggered) {
+        const energyGrant = this.logic.grantBonusEnergy(
+          VR_BOOST_PAD_CONSTANTS.ENERGY_GAIN,
+        );
+        this.audio.playSe({ kind: 'boost_pad_trigger' });
+        this.vfx.spawnHitSparks(
+          playerX,
+          playerY + 0.35,
+          playerZ,
+          'cyan',
+          this.lowStimulus ? 6 : 12,
+        );
+        if (boostRes.isFirstActivation) {
+          this.triggerCustomKacchoCallout(
+            'ブースト加速！一気に駆け抜けろ！',
+            'excited',
+            2.8,
+            true,
+            'cyan',
+          );
+        }
+        if (energyGrant.novaBecameReady) {
+          this.audio.playSe({ kind: 'nova_ready' });
+          this.enqueueKacchoCombar('energy_full');
+        }
+        this.hudDirtyFlag = true;
+      } else if (
+        prevSpeedActive &&
+        this.boostBuffState.speedRemainingSec <= 0
+      ) {
+        this.hudDirtyFlag = true;
+      }
     }
 
     // ゼロ・インフィニティ限定スーツの虹シアン発光アニメ更新（毎フレーム GC ゼロ）
@@ -2816,12 +2927,36 @@ export class VrCombatManager {
         }
       }
 
-      // アリーナ境界外なら消滅
+      // 遮蔽モノリス衝突判定（2D射線遮断ヘルパー共用）
+      if (this.activeArenaDef.monoliths.length > 0 && Math.min(prevY, nextY) <= 2.85) {
+        const monoHit = intersectSegmentWithMonoliths2D(
+          prevX,
+          prevZ,
+          nextX,
+          nextZ,
+          this.activeArenaDef.monoliths,
+          0.25,
+        );
+        if (monoHit.hit) {
+          const hitY = prevY + (nextY - prevY) * monoHit.t;
+          this.vfx.spawnHitSparks(
+            monoHit.hitX,
+            Math.max(0.25, hitY),
+            monoHit.hitZ,
+            'cyan',
+            this.lowStimulus ? 4 : 8,
+          );
+          m.active = false;
+          continue;
+        }
+      }
+
+      // アリーナ境界外なら消滅（現在ステージ定義へ動的連動）
       if (
-        nextX < VR_STAGE_CONFIG.worldBounds.minX ||
-        nextX > VR_STAGE_CONFIG.worldBounds.maxX ||
-        nextZ < VR_STAGE_CONFIG.worldBounds.minZ ||
-        nextZ > VR_STAGE_CONFIG.worldBounds.maxZ
+        nextX < this.activeArenaDef.minX ||
+        nextX > this.activeArenaDef.maxX ||
+        nextZ < this.activeArenaDef.minZ ||
+        nextZ > this.activeArenaDef.maxZ
       ) {
         m.active = false;
         continue;
@@ -2918,6 +3053,12 @@ export class VrCombatManager {
     this.hitstopRemainingSec = 0;
     this.hitFlash01 = 0;
     this.novaFlash01 = 0;
+    this.boostBuffState = createInitialBoostBuffState();
+    this.boostPadStates = createInitialBoostPadRuntimeStates(
+      this.activeArenaDef.boostPads,
+    );
+    this.logic.setDodgeCooldownScale(1.0);
+    this.host.syncBoostPadStates?.(this.boostPadStates);
     this.resetCameraFovOffset();
     this.reversalFlash01 = 0;
     this.armRecoil01 = 0;
@@ -3019,27 +3160,38 @@ export class VrCombatManager {
     if (this.novaFlash01 > 0) {
       this.novaFlash01 = Math.max(0, this.novaFlash01 - dt * 2.1);
     }
+    let novaFovDeg = 0;
     if (this.novaFxElapsedSec >= 0) {
       this.novaFxElapsedSec += dt;
       const fx = computeZeroNovaFxState(this.novaFxElapsedSec, this.lowStimulus);
       const prevCutinActive = this.novaCutinRemainingSec > 0;
       this.novaCutinRemainingSec = fx.cutinRemainingSec;
-      if (Math.abs(fx.fovOffsetDeg - this.lastAppliedFovOffsetDeg) > 1e-3) {
-        this.lastAppliedFovOffsetDeg = fx.fovOffsetDeg;
-        this.host.setCameraFovOffsetDeg?.(fx.fovOffsetDeg);
-      }
+      novaFovDeg = fx.fovOffsetDeg;
       if (prevCutinActive && !fx.cutinActive) {
         this.hudDirtyFlag = true;
       }
       if (!fx.cutinActive && fx.fovOffsetDeg <= 1e-4) {
         this.novaFxElapsedSec = -1;
         this.novaCutinRemainingSec = 0;
-        if (Math.abs(this.lastAppliedFovOffsetDeg) > 1e-4) {
-          this.lastAppliedFovOffsetDeg = 0;
-          this.host.setCameraFovOffsetDeg?.(0);
-        }
+        novaFovDeg = 0;
         this.hudDirtyFlag = true;
       }
+    }
+    const boostFovDeg = computeBoostPadFovOffsetDeg(
+      this.boostBuffState.speedRemainingSec,
+      this.boostBuffState.activeElapsedSec,
+      this.lowStimulus,
+    );
+    const targetFovDeg = combineVrCombatFovOffsetDeg(novaFovDeg, boostFovDeg);
+    if (Math.abs(targetFovDeg - this.lastAppliedFovOffsetDeg) > 1e-3) {
+      this.lastAppliedFovOffsetDeg = targetFovDeg;
+      this.host.setCameraFovOffsetDeg?.(targetFovDeg);
+    } else if (
+      targetFovDeg <= 1e-4 &&
+      Math.abs(this.lastAppliedFovOffsetDeg) > 1e-4
+    ) {
+      this.lastAppliedFovOffsetDeg = 0;
+      this.host.setCameraFovOffsetDeg?.(0);
     }
     if (this.reversalFlash01 > 0) {
       this.reversalFlash01 = Math.max(0, this.reversalFlash01 - dt * 4.5);
@@ -4785,6 +4937,38 @@ export class VrCombatManager {
         }
       }
 
+      // 2a. 遮蔽モノリスへの 2D 線分遮断着弾判定（PR #6 狙撃レーザーと同一純粋ヘルパー共用）
+      if (
+        this.activeArenaDef.monoliths.length > 0 &&
+        Math.min(prevY, nextY) <= 2.75
+      ) {
+        const monoHit = intersectSegmentWithMonoliths2D(
+          prevX,
+          prevZ,
+          nextX,
+          nextZ,
+          this.activeArenaDef.monoliths,
+          p.hitRadiusM * 0.35,
+        );
+        if (monoHit.hit) {
+          const hitY = prevY + (nextY - prevY) * monoHit.t;
+          this.triggerEnemyProjectileImpact(
+            monoHit.hitX,
+            Math.max(floorY + 0.15, hitY),
+            monoHit.hitZ,
+            p.heavy,
+            false,
+            monoHit.normalX,
+            0,
+            monoHit.normalZ,
+            playerX,
+            playerZ,
+          );
+          p.active = false;
+          continue;
+        }
+      }
+
       // 2. 壁・柱・中央端末への着弾「ドカン！」爆発判定
       const wallHitDist = colWorld.raycastCameraOcclusion(
         prevX,
@@ -4842,28 +5026,61 @@ export class VrCombatManager {
         continue;
       }
 
-      // 4. アリーナ外周壁境界への着弾「ドカン！」爆発判定（すり抜け消滅を完全防止）
-      const nextRadial = Math.hypot(nextX, nextZ);
-      if (nextRadial >= arenaWallRadius) {
-        const invR = nextRadial > 1e-4 ? 1 / nextRadial : 1;
-        const ix = nextX * invR * arenaWallRadius;
-        const iz = nextZ * invR * arenaWallRadius;
-        const nx = -nextX * invR;
-        const nz = -nextZ * invR;
-        this.triggerEnemyProjectileImpact(
-          ix,
-          Math.max(floorY + 0.25, nextY),
-          iz,
-          p.heavy,
-          false,
-          nx,
-          0,
-          nz,
-          playerX,
-          playerZ,
-        );
-        p.active = false;
-        continue;
+      // 4. アリーナ外周壁境界への着弾「ドカン！」爆発判定（矩形／円形ステージ動的切替）
+      if (this.activeArenaDef.shape === 'rect') {
+        const hitLeft = nextX <= this.activeArenaDef.minX;
+        const hitRight = nextX >= this.activeArenaDef.maxX;
+        const hitNorth = nextZ <= this.activeArenaDef.minZ;
+        const hitSouth = nextZ >= this.activeArenaDef.maxZ;
+        if (hitLeft || hitRight || hitNorth || hitSouth) {
+          const ix = Math.max(
+            this.activeArenaDef.minX,
+            Math.min(this.activeArenaDef.maxX, nextX),
+          );
+          const iz = Math.max(
+            this.activeArenaDef.minZ,
+            Math.min(this.activeArenaDef.maxZ, nextZ),
+          );
+          const nx = hitLeft ? 1 : hitRight ? -1 : 0;
+          const nz = hitNorth ? 1 : hitSouth ? -1 : 0;
+          this.triggerEnemyProjectileImpact(
+            ix,
+            Math.max(floorY + 0.25, nextY),
+            iz,
+            p.heavy,
+            false,
+            nx,
+            0,
+            nz,
+            playerX,
+            playerZ,
+          );
+          p.active = false;
+          continue;
+        }
+      } else {
+        const nextRadial = Math.hypot(nextX, nextZ);
+        if (nextRadial >= arenaWallRadius) {
+          const invR = nextRadial > 1e-4 ? 1 / nextRadial : 1;
+          const ix = nextX * invR * arenaWallRadius;
+          const iz = nextZ * invR * arenaWallRadius;
+          const nx = -nextX * invR;
+          const nz = -nextZ * invR;
+          this.triggerEnemyProjectileImpact(
+            ix,
+            Math.max(floorY + 0.25, nextY),
+            iz,
+            p.heavy,
+            false,
+            nx,
+            0,
+            nz,
+            playerX,
+            playerZ,
+          );
+          p.active = false;
+          continue;
+        }
       }
 
       p.x = nextX;
@@ -4872,7 +5089,11 @@ export class VrCombatManager {
       p.traveledM += stepDist;
       p.ageSec += dt;
 
-      if (p.traveledM >= ENEMY_PROJECTILE_MAX_RANGE_M) {
+      const maxEnemyProjRange =
+        this.activeArenaDef.shape === 'rect'
+          ? 48.0
+          : ENEMY_PROJECTILE_MAX_RANGE_M;
+      if (p.traveledM >= maxEnemyProjRange) {
         p.active = false;
         continue;
       }
@@ -5151,6 +5372,42 @@ export class VrCombatManager {
         }
       }
 
+      // 2a. 遮蔽モノリスへの 2D 線分遮断着弾判定（PR #6 狙撃レーザーと同一純粋ヘルパー共用）
+      if (
+        this.activeArenaDef.monoliths.length > 0 &&
+        Math.min(prevY, nextY) <= 2.75
+      ) {
+        const monoHit = intersectSegmentWithMonoliths2D(
+          prevX,
+          prevZ,
+          nextX,
+          nextZ,
+          this.activeArenaDef.monoliths,
+          VR_COMBAT_CONSTANTS.PULSE_HIT_RADIUS_M * 0.4,
+        );
+        if (monoHit.hit) {
+          const hy = Math.max(0.15, prevY + (nextY - prevY) * monoHit.t);
+          this.vfx.spawnHitSparks(
+            monoHit.hitX,
+            hy,
+            monoHit.hitZ,
+            p.empowered ? 'electric' : 'cyan',
+            wallSparkCount,
+          );
+          if (p.isCluster) {
+            this.triggerClusterPulseImpact(
+              monoHit.hitX,
+              hy,
+              monoHit.hitZ,
+              playerX,
+              playerZ,
+            );
+          }
+          p.active = false;
+          continue;
+        }
+      }
+
       // 2. 壁・柱・端末への遮蔽ヒット判定
       const wallHitDist = colWorld.raycastCameraOcclusion(
         prevX,
@@ -5188,10 +5445,11 @@ export class VrCombatManager {
       p.traveledM += stepDist;
       p.ageSec += dt;
 
-      if (
-        p.y <= 0.06 ||
-        p.traveledM >= VR_COMBAT_CONSTANTS.PULSE_MAX_RANGE_M
-      ) {
+      const maxPulseRangeM =
+        this.activeArenaDef.shape === 'rect'
+          ? 40.0
+          : VR_COMBAT_CONSTANTS.PULSE_MAX_RANGE_M;
+      if (p.y <= 0.06 || p.traveledM >= maxPulseRangeM) {
         if (p.y <= 0.06) {
           this.vfx.spawnHitSparks(
             p.x,
@@ -5443,7 +5701,9 @@ export class VrCombatManager {
       reversalCount: st.reversalCount,
       defeatedCount: st.defeatedCount,
       dodgeCooldownRemainingSec: st.dodgeCooldownRemainingSec,
-      dodgeCooldownTotalSec: VR_COMBAT_CONSTANTS.DODGE_COOLDOWN_SEC,
+      dodgeCooldownTotalSec:
+        VR_COMBAT_CONSTANTS.DODGE_COOLDOWN_SEC *
+        this.logic.getDodgeCooldownScale(),
       isFiringPulse: this.pulseFireHeld && isStageActive && !st.isPaused,
       isDodging: st.dodgeActiveRemainingSec > 0,
       isInReversalFlashWindow,
@@ -5473,6 +5733,16 @@ export class VrCombatManager {
             : null,
       diveComms: diveCommsSnap,
       boss: bossHudSnap,
+      boostRemainingSec: isStageActive
+        ? this.boostBuffState.speedRemainingSec
+        : 0,
+      boostEnergyBonus:
+        isStageActive && this.boostBuffState.speedRemainingSec > 0
+          ? this.boostBuffState.lastEnergyGained
+          : 0,
+      boostDodgeCdRemainingSec: isStageActive
+        ? this.boostBuffState.dodgeCooldownRemainingSec
+        : 0,
       hitFlash01: isStageActive ? this.hitFlash01 : 0,
       novaFlash01: isStageActive ? this.novaFlash01 : 0,
       novaCutinRemainingSec: isStageActive ? this.novaCutinRemainingSec : 0,
