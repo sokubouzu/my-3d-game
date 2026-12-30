@@ -112,7 +112,7 @@ export interface VrClonedMaterialRecord {
   readonly material: THREE.MeshStandardMaterial;
   readonly baseColor: THREE.Color;
   readonly baseEmissive: THREE.Color;
-  readonly baseEmissiveIntensity: number;
+  baseEmissiveIntensity: number;
   readonly baseEnvMapIntensity: number;
   readonly hasEmissiveMap: boolean;
 }

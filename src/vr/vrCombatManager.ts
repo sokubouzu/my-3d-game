@@ -2580,7 +2580,6 @@ export class VrCombatManager {
           endX: e.x,
           endY: e.y + e.aimHeightOffsetM,
           endZ: e.z,
-          active: true,
         });
       }
     }
