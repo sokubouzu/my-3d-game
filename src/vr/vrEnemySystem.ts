@@ -3782,7 +3782,7 @@ export function createVrEnemySystem(
     playerZ: number,
     playerVx = 0,
     playerVz = 0,
-    playerY = VR_STAGE_CONFIG.floorY,
+    playerY: number = VR_STAGE_CONFIG.floorY,
   ): void {
     enemy.state = 'telegraph_charge';
     enemy.stateTimer = 0;
@@ -4423,8 +4423,8 @@ export function createVrEnemySystem(
       const clamped = clampPositionToStageArena(
         targetX,
         targetZ,
-        activeArenaDef,
         1.6,
+        activeArenaDef,
       );
       targetX = clamped.x;
       targetZ = clamped.z;
@@ -6052,7 +6052,7 @@ export function createVrEnemySystem(
       enemy.modelWrapper.position.set(0, 0, 0);
       enemy.modelWrapper.rotation.set(0, 0, 0);
       if (enemy.bossOverclockHaloGroup) {
-        const isAlive = enemy.alive && enemy.state !== 'defeated';
+        const isAlive = enemy.alive;
         enemy.bossOverclockHaloGroup.visible = isAlive;
         if (isAlive) {
           const isPhase2 = enemy.bossLogic?.phase === 2;
