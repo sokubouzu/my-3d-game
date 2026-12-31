@@ -187,6 +187,27 @@ const CLEAN_LAB_ARP_VELS = [
 const ENGAGE_BPM = 134;
 const ENGAGE_TOTAL_BARS = 16;
 
+// PR #7: ストーリー導入シアター専用 緊迫シンセ BGM（108 BPM / C minor - Phrygian / 8小節）
+const STORY_TENSION_BPM = 108;
+const STORY_TENSION_TOTAL_BARS = 8;
+
+interface StoryTensionBarSpec {
+  readonly bassMidi: number;
+  readonly padMidis: readonly [number, number, number];
+  readonly radarMidi: number;
+}
+
+const STORY_TENSION_BARS: readonly StoryTensionBarSpec[] = [
+  { bassMidi: 36, padMidis: [48, 51, 55], radarMidi: 84 }, // Cm
+  { bassMidi: 36, padMidis: [48, 51, 56], radarMidi: 79 }, // Ab/C
+  { bassMidi: 34, padMidis: [46, 50, 53], radarMidi: 82 }, // Bb
+  { bassMidi: 31, padMidis: [46, 50, 55], radarMidi: 79 }, // Gm
+  { bassMidi: 36, padMidis: [48, 51, 55], radarMidi: 87 }, // Cm
+  { bassMidi: 37, padMidis: [49, 53, 56], radarMidi: 84 }, // Db (Phrygian tension)
+  { bassMidi: 41, padMidis: [48, 53, 56], radarMidi: 80 }, // Fm
+  { bassMidi: 43, padMidis: [48, 50, 55], radarMidi: 79 }, // G7sus4
+];
+
 const ENGAGE_BARS: readonly EngageBarSpec[] = [
   // Section A (Bars 0-7): D Minor -> Bb -> C -> Dm -> F -> Gm7 -> A7sus4
   { bassMidi: 38, chordMidis: [62, 65, 69, 74], isSectionB: false, isFillBar: false },
@@ -593,6 +614,9 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
   private mechStepVariantIndex = 0;
   private realSfxPreloadStartedForCtx: AudioContext | null = null;
   private sfxPitchCounter = 0;
+  // PR #7: 将来 vr_story_bgm.mp3 が置かれた場合に差し替え可能な拡張口（通常は Web Audio シンセ即時再生）
+  private customStoryBgmBuffer: AudioBuffer | null = null;
+  private storyBgmBufferSource: AudioBufferSourceNode | null = null;
 
   // タブ可視性リスナー管理
   private visibilityListenerAttached = false;
@@ -696,6 +720,7 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     this.clearBgmStopTimeout();
     this.clearSequencerTimer();
     this.stopVoiceSet(this.activeBgmVoices, true);
+    this.stopStoryBgmBuffer();
 
     this.currentTrackId = trackId;
     this.bgmActive = true;
@@ -762,8 +787,106 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
       this.bgmStopTimeout = null;
       if (!this.bgmActive) {
         this.stopVoiceSet(this.activeBgmVoices, true);
+        this.stopStoryBgmBuffer();
       }
     }, 190);
+  }
+
+  /** 将来 `public/assets/audio/vr/vr_story_bgm.mp3` が置かれた場合に差し替え可能な拡張口 */
+  public setStoryBgmCustomBuffer(buffer: AudioBuffer | null): void {
+    this.customStoryBgmBuffer = buffer;
+  }
+
+  public startStoryBgm(): void {
+    if (this.disposed) return;
+
+    this.clearBgmStopTimeout();
+    this.clearSequencerTimer();
+    this.stopVoiceSet(this.activeBgmVoices, true);
+    this.stopStoryBgmBuffer();
+
+    this.currentTrackId = 'story_tension';
+    this.bgmActive = true;
+    this.currentStep = 0;
+
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.bgmBus || !this.bgmDuckFilter || !this.bgmDuckGain) {
+      return;
+    }
+
+    this.unlockAndResume();
+    const now = ctx.currentTime;
+
+    this.bgmDuckFilter.frequency.cancelScheduledValues(now);
+    this.bgmDuckFilter.frequency.setValueAtTime(BGM_FILTER_NORMAL_HZ, now);
+    this.bgmDuckGain.gain.cancelScheduledValues(now);
+    this.bgmDuckGain.gain.setValueAtTime(1.0, now);
+
+    this.bgmBus.gain.cancelScheduledValues(now);
+    if (this.paused || this.tabHidden) {
+      this.bgmBus.gain.setValueAtTime(0, now);
+      return;
+    }
+
+    this.bgmBus.gain.setValueAtTime(EPS_GAIN, now);
+    this.bgmBus.gain.linearRampToValueAtTime(BGM_BASE_GAIN * 0.92, now + 0.25);
+
+    if (this.customStoryBgmBuffer) {
+      try {
+        const src = ctx.createBufferSource();
+        src.buffer = this.customStoryBgmBuffer;
+        src.loop = true;
+        src.connect(this.bgmBus);
+        src.start(now);
+        this.storyBgmBufferSource = src;
+        return;
+      } catch {
+        this.stopStoryBgmBuffer();
+      }
+    }
+
+    this.nextStepTime = now + 0.035;
+    this.startSequencerLoop();
+  }
+
+  public stopStoryBgm(fadeSec = 0.35): void {
+    if (this.currentTrackId !== 'story_tension') {
+      return;
+    }
+    this.bgmActive = false;
+    this.currentTrackId = null;
+    this.clearSequencerTimer();
+    this.clearBgmStopTimeout();
+
+    const safeFade = Math.max(0.05, Number.isFinite(fadeSec) ? fadeSec : 0.35);
+    if (!this.ctx || !this.bgmBus) {
+      this.stopVoiceSet(this.activeBgmVoices, true);
+      this.stopStoryBgmBuffer();
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    const curGain = Math.max(EPS_GAIN, this.bgmBus.gain.value);
+    this.bgmBus.gain.cancelScheduledValues(now);
+    this.bgmBus.gain.setValueAtTime(curGain, now);
+    this.bgmBus.gain.linearRampToValueAtTime(0, now + safeFade);
+
+    const delayMs = Math.ceil(safeFade * 1000) + 40;
+    this.bgmStopTimeout = setTimeout(() => {
+      this.bgmStopTimeout = null;
+      if (!this.bgmActive) {
+        this.stopVoiceSet(this.activeBgmVoices, true);
+        this.stopStoryBgmBuffer();
+      }
+    }, delayMs);
+  }
+
+  private stopStoryBgmBuffer(): void {
+    const src = this.storyBgmBufferSource;
+    if (!src) return;
+    this.storyBgmBufferSource = null;
+    safeStopSource(src);
+    safeDisconnect(src);
   }
 
   public setPaused(paused: boolean): void {
@@ -1463,6 +1586,22 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
         }
         break;
       }
+      // PR #7: フルダイブ突入（vr_warp.mp3 ＋ 上昇サイバースイープ重畳）＆ カッチョ着信 2 音チャイム
+      case 'vr_dive_warp': {
+        const isFull = event.heavy !== false;
+        this.tryPlayRealSfx(ctx, now, 'vr_warp', {
+          priority: 12,
+          gainScale: isFull ? 1.0 : 0.88,
+          rateScale: isFull ? 0.94 : 1.15,
+          forceWet: true,
+        });
+        this.playSeDiveWarpSweep(ctx, now, isFull);
+        break;
+      }
+      case 'kaccho_chime': {
+        this.playSeKacchoChime(ctx, now);
+        break;
+      }
     }
   }
 
@@ -1491,6 +1630,7 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     this.clearSequencerTimer();
     this.clearBgmStopTimeout();
     this.stopVoiceSet(this.activeBgmVoices, true);
+    this.stopStoryBgmBuffer();
     this.stopVoiceSet(this.activeSeVoices, true);
     this.lastSeTimeByKind.clear();
     this.lastRealSfxTime.clear();
@@ -2137,17 +2277,31 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     }
 
     const trackId = this.currentTrackId;
-    const bpm = trackId === 'clean_lab_pulse' ? CLEAN_LAB_BPM : ENGAGE_BPM;
+    const bpm =
+      trackId === 'clean_lab_pulse'
+        ? CLEAN_LAB_BPM
+        : trackId === 'story_tension'
+          ? STORY_TENSION_BPM
+          : ENGAGE_BPM;
     const stepDurSec = 60 / bpm / 4;
     const totalSteps =
       (trackId === 'clean_lab_pulse'
         ? CLEAN_LAB_TOTAL_BARS
-        : ENGAGE_TOTAL_BARS) * 16;
+        : trackId === 'story_tension'
+          ? STORY_TENSION_TOTAL_BARS
+          : ENGAGE_TOTAL_BARS) * 16;
 
     let guard = 0;
     while (this.nextStepTime < now + SCHEDULE_AHEAD_SEC && guard < 8) {
       if (trackId === 'clean_lab_pulse') {
         this.scheduleCleanLabStep(ctx, this.currentStep, this.nextStepTime, stepDurSec);
+      } else if (trackId === 'story_tension') {
+        this.scheduleStoryTensionStep(
+          ctx,
+          this.currentStep,
+          this.nextStepTime,
+          stepDurSec,
+        );
       } else {
         this.scheduleEngageStep(ctx, this.currentStep, this.nextStepTime, stepDurSec);
       }
@@ -4735,6 +4889,253 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
       ],
       sub,
     );
+  }
+
+  /**
+   * PR #7: ストーリー導入シアター専用 緊迫シンセ BGM（重低音8分パルスベース＋不穏マイナーパッド＋高音レーダーパルス）
+   */
+  private scheduleStoryTensionStep(
+    ctx: AudioContext,
+    step: number,
+    time: number,
+    stepDur: number,
+  ): void {
+    if (!this.bgmBus || !this.bgmReverbSend) return;
+
+    const barIdx = Math.floor(step / 16) % STORY_TENSION_TOTAL_BARS;
+    const stepInBar = step % 16;
+    const bar = STORY_TENSION_BARS[barIdx];
+
+    // 1. 不穏なマイナーテンションパッド（小節頭・ゆっくり立ち上がり残響バスへ）
+    if (stepInBar === 0) {
+      const padDur = stepDur * 16.5;
+      const padFilter = ctx.createBiquadFilter();
+      padFilter.type = 'lowpass';
+      padFilter.frequency.setValueAtTime(520, time);
+      padFilter.frequency.linearRampToValueAtTime(740, time + padDur * 0.55);
+      padFilter.frequency.linearRampToValueAtTime(480, time + padDur);
+      padFilter.Q.value = 1.2;
+
+      const padEnv = ctx.createGain();
+      padEnv.gain.setValueAtTime(EPS_GAIN, time);
+      padEnv.gain.linearRampToValueAtTime(0.095, time + 0.35);
+      padEnv.gain.setValueAtTime(0.09, time + padDur * 0.72);
+      padEnv.gain.linearRampToValueAtTime(EPS_GAIN, time + padDur);
+
+      const sources: AudioScheduledSourceNode[] = [];
+      const nodes: AudioNode[] = [padFilter, padEnv];
+      for (let i = 0; i < bar.padMidis.length; i += 1) {
+        const osc = ctx.createOscillator();
+        osc.type = i === 0 ? 'triangle' : 'sawtooth';
+        osc.frequency.setValueAtTime(midiToFreq(bar.padMidis[i]), time);
+        osc.detune.setValueAtTime((i - 1) * 7, time);
+        const trim = ctx.createGain();
+        trim.gain.value = i === 0 ? 0.52 : 0.24;
+        osc.connect(trim);
+        trim.connect(padFilter);
+        osc.start(time);
+        osc.stop(time + padDur + 0.04);
+        sources.push(osc);
+        nodes.push(trim);
+      }
+      padFilter.connect(padEnv);
+      padEnv.connect(this.bgmBus);
+      padEnv.connect(this.bgmReverbSend);
+      this.registerVoice('bgm', 3, sources, nodes, sources[0]);
+    }
+
+    // 2. 重低音 8 分パルスベース（偶数16分ステップ）
+    if (stepInBar % 2 === 0) {
+      const bassDur = stepDur * 1.65;
+      const accent = stepInBar % 4 === 0 ? 1.0 : 0.72;
+      const bassOsc = ctx.createOscillator();
+      bassOsc.type = 'sawtooth';
+      bassOsc.frequency.setValueAtTime(midiToFreq(bar.bassMidi), time);
+
+      const subOsc = ctx.createOscillator();
+      subOsc.type = 'sine';
+      subOsc.frequency.setValueAtTime(midiToFreq(bar.bassMidi), time);
+
+      const subTrim = ctx.createGain();
+      subTrim.gain.value = 0.62;
+
+      const lpf = ctx.createBiquadFilter();
+      lpf.type = 'lowpass';
+      lpf.frequency.setValueAtTime(140, time);
+      lpf.frequency.exponentialRampToValueAtTime(420 * accent, time + 0.014);
+      lpf.frequency.exponentialRampToValueAtTime(125, time + bassDur);
+      lpf.Q.value = 2.8;
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(EPS_GAIN, time);
+      env.gain.linearRampToValueAtTime(0.22 * accent, time + 0.008);
+      env.gain.exponentialRampToValueAtTime(EPS_GAIN, time + bassDur);
+
+      bassOsc.connect(lpf);
+      subOsc.connect(subTrim);
+      subTrim.connect(lpf);
+      lpf.connect(env);
+      env.connect(this.bgmBus);
+
+      bassOsc.start(time);
+      subOsc.start(time);
+      bassOsc.stop(time + bassDur + 0.03);
+      subOsc.stop(time + bassDur + 0.03);
+
+      this.registerVoice(
+        'bgm',
+        4,
+        [bassOsc, subOsc],
+        [subTrim, lpf, env],
+        bassOsc,
+      );
+    }
+
+    // 3. 軽い高音レーダーパルス（緊張感のある探索ソナー）
+    if (stepInBar === 4 || stepInBar === 10 || stepInBar === 14) {
+      const pingDur = 0.16;
+      const offsetSemi = stepInBar === 14 ? 3 : stepInBar === 10 ? -2 : 0;
+      const ping = ctx.createOscillator();
+      ping.type = 'sine';
+      ping.frequency.setValueAtTime(
+        midiToFreq(bar.radarMidi + offsetSemi),
+        time,
+      );
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(EPS_GAIN, time);
+      env.gain.linearRampToValueAtTime(
+        stepInBar === 4 ? 0.055 : 0.04,
+        time + 0.006,
+      );
+      env.gain.exponentialRampToValueAtTime(EPS_GAIN, time + pingDur);
+
+      const pan = createSafePanner(
+        ctx,
+        stepInBar === 4 ? -0.35 : stepInBar === 10 ? 0.35 : 0.0,
+      );
+
+      ping.connect(env);
+      env.connect(pan);
+      pan.connect(this.bgmReverbSend);
+      pan.connect(this.bgmBus);
+
+      ping.start(time);
+      ping.stop(time + pingDur + 0.02);
+
+      this.registerVoice('bgm', 2, [ping], [env, pan], ping);
+    }
+  }
+
+  /**
+   * PR #7: フルダイブ突入 低音→高音 サイバースイープ音（`vr_warp.mp3` に重ねて空間ダイブ感を強化）
+   */
+  private playSeDiveWarpSweep(
+    ctx: AudioContext,
+    now: number,
+    isFull: boolean,
+  ): void {
+    if (!this.seBus || !this.seWetSend) return;
+    const dur = isFull ? 1.45 : 0.35;
+    const gainScale = isFull ? 1.0 : 0.82;
+
+    const sweep = ctx.createOscillator();
+    sweep.type = 'sawtooth';
+    sweep.frequency.setValueAtTime(110, now);
+    sweep.frequency.exponentialRampToValueAtTime(1480, now + dur);
+
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(62, now);
+    sub.frequency.exponentialRampToValueAtTime(220, now + dur);
+
+    const lpf = ctx.createBiquadFilter();
+    lpf.type = 'lowpass';
+    lpf.frequency.setValueAtTime(240, now);
+    lpf.frequency.exponentialRampToValueAtTime(4200, now + dur);
+    lpf.Q.value = 3.2;
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(EPS_GAIN, now);
+    env.gain.linearRampToValueAtTime(0.16 * gainScale, now + dur * 0.65);
+    env.gain.exponentialRampToValueAtTime(EPS_GAIN, now + dur + 0.09);
+
+    const subTrim = ctx.createGain();
+    subTrim.gain.value = 0.7;
+
+    sweep.connect(lpf);
+    sub.connect(subTrim);
+    subTrim.connect(lpf);
+    lpf.connect(env);
+    env.connect(this.seBus);
+    env.connect(this.seWetSend);
+
+    // 同期100%閃光ピーク時の明るいハーモニックチャイム
+    const chime = ctx.createOscillator();
+    chime.type = 'sine';
+    chime.frequency.setValueAtTime(1046.5, now + dur * 0.82);
+    chime.frequency.exponentialRampToValueAtTime(2093.0, now + dur + 0.14);
+    const chimeEnv = ctx.createGain();
+    chimeEnv.gain.setValueAtTime(EPS_GAIN, now);
+    chimeEnv.gain.setValueAtTime(EPS_GAIN, now + dur * 0.8);
+    chimeEnv.gain.linearRampToValueAtTime(0.11 * gainScale, now + dur);
+    chimeEnv.gain.exponentialRampToValueAtTime(EPS_GAIN, now + dur + 0.24);
+    chime.connect(chimeEnv);
+    chimeEnv.connect(this.seWetSend);
+    chimeEnv.connect(this.seBus);
+
+    sweep.start(now);
+    sub.start(now);
+    chime.start(now);
+    sweep.stop(now + dur + 0.11);
+    sub.stop(now + dur + 0.11);
+    chime.stop(now + dur + 0.26);
+
+    this.registerVoice(
+      'se',
+      11,
+      [sweep, sub, chime],
+      [lpf, subTrim, env, chimeEnv],
+      chime,
+    );
+  }
+
+  /**
+   * PR #7: カッチョ助言バブル用の軽い着信ピコ音（耳障りでない短い 2 音チャイム）
+   */
+  private playSeKacchoChime(ctx: AudioContext, now: number): void {
+    if (!this.seBus || !this.seWetSend) return;
+
+    const o1 = ctx.createOscillator();
+    const o2 = ctx.createOscillator();
+    const e1 = ctx.createGain();
+    const e2 = ctx.createGain();
+
+    o1.type = 'sine';
+    o1.frequency.setValueAtTime(1318.5, now); // E6
+    e1.gain.setValueAtTime(EPS_GAIN, now);
+    e1.gain.linearRampToValueAtTime(0.075, now + 0.004);
+    e1.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.075);
+
+    o2.type = 'sine';
+    o2.frequency.setValueAtTime(1975.5, now + 0.055); // B6
+    e2.gain.setValueAtTime(EPS_GAIN, now);
+    e2.gain.setValueAtTime(EPS_GAIN, now + 0.055);
+    e2.gain.linearRampToValueAtTime(0.085, now + 0.06);
+    e2.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.165);
+
+    o1.connect(e1);
+    o2.connect(e2);
+    e1.connect(this.seBus);
+    e2.connect(this.seBus);
+    e2.connect(this.seWetSend);
+
+    o1.start(now);
+    o2.start(now + 0.055);
+    o1.stop(now + 0.085);
+    o2.stop(now + 0.18);
+
+    this.registerVoice('se', 6, [o1, o2], [e1, e2], o2);
   }
 }
 

@@ -11,9 +11,11 @@ import {
   VR_REAL_SFX_CATALOG,
   VR_SECTOR02_ONDEMAND_SFX_KEYS,
   VR_STAGE_ARENA_DEFINITIONS,
+  VR_STORY_THEATER_CATALOG,
   VrChapter1TutorialStateMachine,
   VrCombatLogicEngine,
   VrDiveCommsController,
+  VrKacchoAdviceController,
   VrKacchoCombarQueue,
   applyBossAtlasDamage,
   applyCombatRewardsToEconomy,
@@ -21,9 +23,11 @@ import {
   buildAriaReceptionDialogue,
   buildDataRelayHudSnapshot,
   buildKacchoCombarEntry,
+  buildKacchoOpeningCallText,
   buildOfficialRankingBoard,
   buildVrDefeatHint,
   buildVrSfxUrl,
+  buildVrStoryImageUrl,
   buyZCardWithYen,
   canExecuteVrCombatAction,
   canTriggerAudienceCheer,
@@ -39,6 +43,7 @@ import {
   computeProvisionalOfficialRank,
   computeVrCombatClearRewards,
   computeVrCombatScoreAndRank,
+  computeVrDiveTransitionState,
   computeZCardCombatModifiers,
   computeZeroNovaFxState,
   computeZeroNovaKnockbackOffset,
@@ -57,6 +62,8 @@ import {
   getRequiredSfxKeysForEquippedCards,
   getShopCardAvailability,
   getStageArenaDefinition,
+  getVrDiveSectorCode,
+  getVrStoryMissionDef,
   getZCardDefById,
   getZCardEquipSlotLimit,
   intersectSegmentWithMonoliths2D,
@@ -65,6 +72,8 @@ import {
   isSector02CyberTakeshibaUnlocked,
   issueBulkNrPendingCards,
   issueSinglePendingCard,
+  normalizeStoryMissionId,
+  recordSeenStoryMissionId,
   resolveCircleMonoliths2D,
   sanitizeZeroFrontierDiverProfile,
   sanitizeZeroFrontierEconomy,
@@ -73,6 +82,7 @@ import {
   selectSector01DiveCommsScript,
   selectSector02DiveCommsScript,
   sellZCardForYen,
+  shouldAutoPlayStoryTheater,
   shouldRunChapter1Tutorial,
   simulateTimedCombatSequence,
   stepBoostPadsAndBuff,
@@ -85,7 +95,9 @@ import {
   VR_BOSS_ATLAS_CONSTANTS,
   VR_COMBAT_CONSTANTS,
   VR_DATA_RELAY_CONSTANTS,
+  VR_DIVE_TRANSITION_CONSTANTS,
   VR_EVOLUTION_CATALOG,
+  VR_KACCHO_ADVICE_CONSTANTS,
   VR_SECTOR02_BLAZE_CONSTANTS,
   VR_TUTORIAL_CONSTANTS,
   type VrCombatActionKind,
@@ -4163,6 +4175,246 @@ test('PR6-6. Sector-02 comms first vs repeat + interrupts and OVERCLOCK boss pro
   });
   assert.ok(ocSel.telegraphChargeSec < stdSel.telegraphChargeSec);
   assert.ok(ocSel.cooldownAfterSec < stdSel.cooldownAfterSec);
+});
+
+// =============================================================================
+// PR #7 (UPGRADE-ZF5-STORY-THEATER-AND-DIVE):
+// ストーリーシアター定義 / 初回視聴・再視聴判定 / フルダイブ(2.0s)・再戦(0.6s) /
+// カッチョ実戦6シーン優先度＆8.0秒クールダウン＆開幕1.5秒確定発火
+// =============================================================================
+
+test('PR7-1. Story theater catalog defines 3 missions x 3 panels + 3 objectives + alias & BASE_URL image builder', () => {
+  assert.equal(Object.keys(VR_STORY_THEATER_CATALOG).length, 3);
+  assert.equal(normalizeStoryMissionId('chapter1_sim'), 'chapter1_lab');
+  assert.equal(normalizeStoryMissionId('chapter1_lab'), 'chapter1_lab');
+  assert.equal(normalizeStoryMissionId('chapter1_boss_atlas'), 'chapter1_boss_atlas');
+  assert.equal(normalizeStoryMissionId('sector02_cyber_takeshiba'), 'sector02_cyber_takeshiba');
+  assert.equal(normalizeStoryMissionId('practice_abstract'), null);
+  assert.equal(normalizeStoryMissionId('unknown'), null);
+
+  const m1 = getVrStoryMissionDef('chapter1_sim');
+  const m2 = getVrStoryMissionDef('chapter1_boss_atlas');
+  const m3 = getVrStoryMissionDef('sector02_cyber_takeshiba');
+  assert.ok(m1 !== null && m2 !== null && m3 !== null);
+  assert.equal(m1.stageId, 'chapter1_lab');
+  assert.equal(m1.panels.length, 3);
+  assert.equal(m2.panels.length, 3);
+  assert.equal(m3.panels.length, 3);
+  assert.equal(m1.briefObjectivesJa.length, 3);
+  assert.equal(m2.briefObjectivesJa.length, 3);
+  assert.equal(m3.briefObjectivesJa.length, 3);
+  assert.equal(m1.panels[0].imageBasename, 'story_s1_01');
+  assert.equal(m1.panels[2].speaker, 'kaccho');
+  assert.equal(m2.panels[0].imageBasename, 'story_s2_01');
+  assert.equal(m3.panels[1].speaker, 'blaze');
+  assert.equal(m3.panels[2].imageBasename, 'story_s3_03');
+
+  assert.equal(
+    buildVrStoryImageUrl('/my-3d-game/', 'story_s1_01', 'jpg'),
+    '/my-3d-game/assets/vr/story/story_s1_01.jpg',
+  );
+  assert.equal(
+    buildVrStoryImageUrl('/my-3d-game', 'story_s2_03', 'png'),
+    '/my-3d-game/assets/vr/story/story_s2_03.png',
+  );
+  assert.equal(
+    buildVrStoryImageUrl('', 'story_s3_02.jpg', 'png'),
+    './assets/vr/story/story_s3_02.png',
+  );
+});
+
+test('PR7-2. Story theater auto-play on first launch, auto-skip on repeat/rematch, force replay, and dedup recording', () => {
+  assert.equal(
+    shouldAutoPlayStoryTheater({
+      stageId: 'chapter1_lab',
+      seenStoryMissionIds: [],
+      isRematch: false,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldAutoPlayStoryTheater({
+      stageId: 'chapter1_lab',
+      seenStoryMissionIds: ['chapter1_sim'],
+      isRematch: false,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldAutoPlayStoryTheater({
+      stageId: 'chapter1_lab',
+      seenStoryMissionIds: [],
+      isRematch: true,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldAutoPlayStoryTheater({
+      stageId: 'chapter1_boss_atlas',
+      seenStoryMissionIds: ['chapter1_boss_atlas'],
+      isRematch: false,
+      forceReplay: true,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldAutoPlayStoryTheater({
+      stageId: 'practice_abstract',
+      seenStoryMissionIds: [],
+      isRematch: false,
+    }),
+    false,
+  );
+
+  const recorded = recordSeenStoryMissionId(
+    ['chapter1_sim', 'invalid_id'],
+    'chapter1_lab',
+  );
+  assert.deepEqual(recorded, ['chapter1_lab']);
+  const recorded2 = recordSeenStoryMissionId(recorded, 'chapter1_boss_atlas');
+  assert.deepEqual(recorded2, ['chapter1_lab', 'chapter1_boss_atlas']);
+});
+
+test('PR7-3. Dive transition full (2.0s) and rematch short (0.6s) phase, SYNC, flash, low-stimulus, and FOV composition', () => {
+  assert.equal(VR_DIVE_TRANSITION_CONSTANTS.FULL_DURATION_SEC, 2.0);
+  assert.equal(VR_DIVE_TRANSITION_CONSTANTS.REMATCH_DURATION_SEC, 0.6);
+  assert.equal(getVrDiveSectorCode('chapter1_lab'), 'SECTOR-01');
+  assert.equal(getVrDiveSectorCode('chapter1_boss_atlas'), 'SECTOR-01 DEEP');
+  assert.equal(getVrDiveSectorCode('sector02_cyber_takeshiba'), 'SECTOR-02');
+
+  const start = computeVrDiveTransitionState({
+    elapsedSec: 0,
+    isShortRematch: false,
+    stageId: 'chapter1_lab',
+  });
+  assert.equal(start.active, true);
+  assert.equal(start.phase, 'tunnel');
+  assert.equal(start.syncPercent, 0);
+  assert.equal(start.flashAlpha01, 0);
+  assert.equal(start.fovOffsetDeg, 0);
+
+  const midTunnel = computeVrDiveTransitionState({
+    elapsedSec: 1.0,
+    isShortRematch: false,
+    stageId: 'chapter1_lab',
+  });
+  assert.equal(midTunnel.phase, 'tunnel');
+  assert.ok(midTunnel.syncPercent >= 60 && midTunnel.syncPercent <= 75);
+  assert.ok(midTunnel.fovOffsetDeg > 5.0 && midTunnel.fovOffsetDeg < 12.0);
+
+  const flashStart = computeVrDiveTransitionState({
+    elapsedSec: 1.45,
+    isShortRematch: false,
+    stageId: 'chapter1_lab',
+  });
+  assert.equal(flashStart.phase, 'flash');
+  assert.equal(flashStart.syncPercent, 100);
+  assert.ok(Math.abs(flashStart.flashAlpha01 - 1.0) < 1e-6);
+  assert.ok(Math.abs(flashStart.fovOffsetDeg - 12.0) < 1e-6);
+
+  const flashLow = computeVrDiveTransitionState({
+    elapsedSec: 1.45,
+    isShortRematch: false,
+    lowStimulus: true,
+    stageId: 'chapter1_lab',
+  });
+  assert.ok(Math.abs(flashLow.fovOffsetDeg - 5.0) < 1e-6);
+
+  const fullDone = computeVrDiveTransitionState({
+    elapsedSec: 2.0,
+    isShortRematch: false,
+    stageId: 'chapter1_lab',
+  });
+  assert.equal(fullDone.active, false);
+  assert.equal(fullDone.phase, 'inactive');
+  assert.equal(fullDone.fovOffsetDeg, 0);
+
+  const rematchTunnel = computeVrDiveTransitionState({
+    elapsedSec: 0.1,
+    isShortRematch: true,
+    stageId: 'sector02_cyber_takeshiba',
+  });
+  assert.equal(rematchTunnel.active, true);
+  assert.equal(rematchTunnel.phase, 'tunnel');
+  const rematchFlash = computeVrDiveTransitionState({
+    elapsedSec: 0.25,
+    isShortRematch: true,
+    stageId: 'sector02_cyber_takeshiba',
+  });
+  assert.equal(rematchFlash.phase, 'flash');
+  assert.equal(rematchFlash.syncPercent, 100);
+  const rematchDone = computeVrDiveTransitionState({
+    elapsedSec: 0.6,
+    isShortRematch: true,
+    stageId: 'sector02_cyber_takeshiba',
+  });
+  assert.equal(rematchDone.active, false);
+
+  // FOV 合成: 2引数時は従来 9.5° 上限維持、3引数時はダイブ +12° を安全合成
+  assert.equal(combineVrCombatFovOffsetDeg(7.5, 4.5), 8.625);
+  assert.equal(combineVrCombatFovOffsetDeg(0, 0, 12.0), 12.0);
+  assert.equal(combineVrCombatFovOffsetDeg(7.5, 4.5, 15.0), 12.0);
+});
+
+test('PR7-4. Kaccho 6-scene advice controller enforces 1.5s opening call, 8.0s cooldown, P1 preemption, and vitals hysteresis', () => {
+  assert.equal(VR_KACCHO_ADVICE_CONSTANTS.MIN_COOLDOWN_SEC, 8.0);
+  assert.equal(VR_KACCHO_ADVICE_CONSTANTS.OPENING_CALL_DELAY_SEC, 1.5);
+  assert.equal(VR_KACCHO_ADVICE_CONSTANTS.SHIELD_PINCH_RATIO, 0.4);
+  assert.equal(buildKacchoOpeningCallText('chapter1_lab'), 'ドローンは連射で落とせ！');
+  assert.equal(buildKacchoOpeningCallText('chapter1_boss_atlas'), 'ATLAS-01 の装甲を砕くぞ！');
+  assert.equal(buildKacchoOpeningCallText('sector02_cyber_takeshiba'), '柱を使って狙撃を切れ！');
+
+  const ctrl = new VrKacchoAdviceController();
+
+  // 開幕 1.5s 前は reversal_chance で開幕コールを潰さない
+  assert.equal(ctrl.tryEmitReversalChance(0.8, 'heavy').emitted, false);
+  assert.equal(ctrl.step(1.4, 'chapter1_lab', true).emitted, false);
+
+  // Scene 1: 開幕 1.5s で確定発火
+  const openRes = ctrl.step(1.5, 'chapter1_lab', true);
+  assert.equal(openRes.emitted, true);
+  assert.equal(openRes.active?.entry.sceneId, 'opening_call');
+  assert.equal(openRes.active?.entry.textJa, 'ドローンは連射で落とせ！');
+
+  // 8.0s クールダウン中は通常 P2（reversal_chance / energy_full / pace_climax）を抑止
+  assert.equal(ctrl.tryEmitReversalChance(3.0, 'heavy').emitted, false);
+  assert.equal(ctrl.syncVitals(5.0, 100, 100, 100, 100).emitted, false);
+  assert.equal(ctrl.tryEmitPaceClimax(6.0).emitted, false);
+
+  // Scene 5 (P1 高優先度): クールダウン中でも割り込み可能
+  const bigRes = ctrl.tryEmitBigChance(6.0, 'atlas_break');
+  assert.equal(bigRes.emitted, true);
+  assert.equal(bigRes.active?.entry.sceneId, 'big_chance');
+  assert.equal(bigRes.active?.entry.textJa, '装甲破壊！5秒間フル火力だ！');
+
+  // 8.0s 経過後 (6.0 + 8.0 = 14.0s): Scene 3 (エネルギー満タン) が1回のみ発火
+  assert.equal(ctrl.syncVitals(13.9, 100, 100, 100, 100).emitted, false);
+  const fullRes = ctrl.syncVitals(14.0, 100, 100, 100, 100);
+  assert.equal(fullRes.emitted, true);
+  assert.equal(fullRes.active?.entry.sceneId, 'energy_full');
+  // 満タン中は再発火しない
+  assert.equal(ctrl.syncVitals(25.0, 100, 100, 100, 100).emitted, false);
+
+  // Scene 4: シールド 40% 以下で P1 ピンチ警告割り込み、回復 >40% まで再発火なし
+  const pinchRes = ctrl.syncVitals(26.0, 40, 100, 50, 100);
+  assert.equal(pinchRes.emitted, true);
+  assert.equal(pinchRes.active?.entry.sceneId, 'shield_pinch');
+  assert.equal(ctrl.syncVitals(40.0, 35, 100, 50, 100).emitted, false);
+  // 回復して >40% に戻れば再アーム
+  assert.equal(ctrl.syncVitals(41.0, 60, 100, 50, 100).emitted, false);
+  assert.equal(ctrl.syncVitals(42.0, 30, 100, 50, 100).emitted, true);
+
+  // Scene 2: 狙撃反転好機 & Scene 6: 終盤激励
+  ctrl.reset();
+  assert.equal(ctrl.step(1.5, 'sector02_cyber_takeshiba', true).emitted, true);
+  const sniperRes = ctrl.tryEmitReversalChance(10.0, 'sniper');
+  assert.equal(sniperRes.emitted, true);
+  assert.equal(sniperRes.active?.entry.textJa, '狙撃だ！柱に隠れるか反転！');
+  const paceRes = ctrl.tryEmitPaceClimax(19.0);
+  assert.equal(paceRes.emitted, true);
+  assert.equal(paceRes.active?.entry.sceneId, 'pace_climax');
+  // pace_climax は 1ラン1回のみ
+  assert.equal(ctrl.tryEmitPaceClimax(30.0).emitted, false);
 });
 
 console.log(`\nALL ${passed} VR COMBAT LOGIC TESTS PASSED`);

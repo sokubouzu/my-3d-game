@@ -1274,6 +1274,15 @@ export function App() {
   const handlePlayVrLobbySe = useCallback((event: VrCombatSePayload) => {
     engineRef.current?.playVrLobbySe(event);
   }, []);
+  const handleOpenVrStoryTheater = useCallback((stageId: VrStageId) => {
+    engineRef.current?.openVrStoryTheater(stageId);
+  }, []);
+  const handleCompleteVrStoryTheater = useCallback((skipped: boolean) => {
+    engineRef.current?.completeVrStoryTheater(skipped);
+  }, []);
+  const handleCloseVrStoryTheater = useCallback(() => {
+    engineRef.current?.closeVrStoryTheater();
+  }, []);
 
   const arrestCinematic = status.arrestCinematic;
   const isCinematicActive = arrestCinematic.active;
@@ -4079,6 +4088,7 @@ export function App() {
         )}
       {/* PHASE 7-ZF1 / 7-ZF2 / 7-ZF3: ZERO FRONTIER VR受付ロビー（カード発行機・ショップ・装備）・ブリーフィング・保護者確認・安全ブロック */}
       {(showGameplayHud ||
+        zeroFrontier.storyTheaterStageId !== null ||
         zeroFrontier.guardianModalOpen ||
         zeroFrontier.briefingModalOpen ||
         zeroFrontier.blockedBannerMessage !== null) && (
@@ -4087,6 +4097,7 @@ export function App() {
           fps={status.fps}
           walletBalance={status.wallet.balance}
           combatHudActive={status.vrCombat.active}
+          lowStimulus={status.vrCombat.lowStimulus}
           guardianChallenge={
             zeroFrontier.guardianModalOpen
               ? (engineRef.current?.getVrGuardianChallenge() ?? null)
@@ -4114,6 +4125,9 @@ export function App() {
           onSellCardForYen={handleSellVrCardForYen}
           onToggleEquipCard={handleToggleEquipVrCard}
           onPlayLobbySe={handlePlayVrLobbySe}
+          onOpenStoryTheater={handleOpenVrStoryTheater}
+          onCompleteStoryTheater={handleCompleteVrStoryTheater}
+          onCloseStoryTheater={handleCloseVrStoryTheater}
         />
       )}
       <div className="build-version-tag" aria-hidden="true">

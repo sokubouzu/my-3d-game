@@ -37,10 +37,12 @@ import {
   type VrCombatSePayload,
   type VrDataRelayRenderItem,
   type VrDataRelayState,
+  type VrDiveTransitionHudSnapshot,
   type VrEnemyKind,
   type VrEnemySnapshot,
   type VrEvolutionDef,
   type VrEvolutionId,
+  type VrKacchoAdviceSceneId,
   type VrKacchoCombarTrigger,
   type VrKacchoHudCallout,
   type VrLockOnHudTarget,
@@ -61,6 +63,7 @@ import {
   VrChapter1TutorialStateMachine,
   VrCombatLogicEngine,
   VrDiveCommsController,
+  VrKacchoAdviceController,
   VrKacchoCombarQueue,
   applyDamageToDataRelay,
   buildDataRelayHudSnapshot,
@@ -74,6 +77,7 @@ import {
   computeEnemyTimeScale,
   computePlayerAttackEffect,
   computePlayerSpeedMultiplier,
+  computeVrDiveTransitionState,
   computeZCardCombatModifiers,
   computeZeroNovaFxState,
   createInitialBoostBuffState,
@@ -121,6 +125,7 @@ export interface VrKacchoDirective {
   readonly textJa?: string;
   readonly emotion: VrBuddyCalloutEmotion;
   readonly spin?: boolean;
+  readonly adviceBounce?: boolean;
   readonly reversalGlow?: boolean;
   readonly pinchBlink?: boolean;
   readonly targetPos: { x: number; y: number; z: number };
@@ -167,6 +172,7 @@ export interface StartVrStageCombatParams {
   readonly accessMode: VrAccessMode;
   readonly bestScoreSoFar: number;
   readonly runTutorial?: boolean;
+  readonly isRematch?: boolean;
   readonly hasSeenSector01Intro?: boolean;
   readonly hasSeenBossAtlasIntro?: boolean;
   readonly hasSeenSector02Intro?: boolean;
@@ -593,7 +599,6 @@ export class VrCombatManager {
   private runHasSeenSector01Intro = false;
   private runHasSeenBossAtlasIntro = false;
   private runHasSeenSector02Intro = false;
-  private sniperIntroCalloutShown = false;
   private dataRelays: readonly VrDataRelayState[] = [];
   private dataRelaysActive = false;
   private consecutiveReversalStreak = 0;
@@ -701,6 +706,10 @@ export class VrCombatManager {
 
   // カッチョ戦術コムバー（優先度キュー＆クールダウン＋3D軽量リアクション）
   private readonly kacchoCombar = new VrKacchoCombarQueue();
+  private readonly kacchoAdvice = new VrKacchoAdviceController();
+  private postDiveElapsedSec = 0;
+  private lastAdviceSeq = -1;
+  private kacchoAdviceBounceRemainingSec = 0;
   private combarElapsedSec = 0;
   private energyFullIdleSec = 0;
   private lastPlayerHitSec = -999;
@@ -711,6 +720,15 @@ export class VrCombatManager {
   private kacchoSpinRemainingSec = 0;
   private kacchoReversalGlowRemainingSec = 0;
   private readonly kacchoCooldowns = new Map<VrBuddyCalloutKind, number>();
+
+  // PR #7: フルダイブ演出（通常 2.0s / 即再戦 0.6s）ランタイム状態
+  private diveTransitionActive = false;
+  private diveTransitionElapsedSec = -1;
+  private diveTransitionIsShort = false;
+  private diveBgmStarted = false;
+  private pendingBgmTrackId: VrCombatBgmTrackId | null = null;
+  private pendingBgmInitialWave = 1;
+  private pendingBossIntroOnDiveOpen = false;
 
   private lastResultSummary: VrCombatResultSummary | null = null;
   private hudSnapshot: VrCombatHudSnapshot = createInitialVrCombatHudSnapshot();
@@ -891,7 +909,17 @@ export class VrCombatManager {
           if (state.phase !== 'stage' || state.outcome !== 'playing') return;
           const registered = this.logic.registerTelegraphWave(wave, state.runId);
           if (registered && this.tutorialMainWavesStarted) {
-            this.enqueueKacchoCombar('telegraph_warn');
+            if (
+              wave.strength === 'heavy' ||
+              wave.sourceKind === 'sentinel_02' ||
+              wave.sourceKind === 'boss_atlas_01'
+            ) {
+              this.kacchoAdvice.tryEmitReversalChance(
+                this.postDiveElapsedSec,
+                'heavy',
+              );
+              this.syncKacchoAdviceFromController();
+            }
           }
         },
         onUpdateTelegraphLine: (attackId, originX, originZ, dirX, dirZ, lengthM) => {
@@ -910,16 +938,11 @@ export class VrCombatManager {
           const state = this.logic.getState();
           if (state.phase !== 'stage' || state.outcome !== 'playing') return;
           this.audio.playSe({ kind: 'sniper_lock_cue' });
-          if (!this.sniperIntroCalloutShown) {
-            this.sniperIntroCalloutShown = true;
-            this.triggerCustomKacchoCallout(
-              '狙撃レーザーだ！柱に隠れるか反転しろ！',
-              'alert',
-              3.8,
-              false,
-              'orange',
-            );
-          }
+          this.kacchoAdvice.tryEmitReversalChance(
+            this.postDiveElapsedSec,
+            'sniper',
+          );
+          this.syncKacchoAdviceFromController();
         },
         onSniperFire: (_enemy, endX, endY, endZ, blockedByMonolith) => {
           const state = this.logic.getState();
@@ -945,6 +968,8 @@ export class VrCombatManager {
             this.diveComms.triggerInterruptLine(
               SECTOR02_BLAZE_INTERRUPT_LINES.phase3Overclock,
             );
+            this.kacchoAdvice.tryEmitPaceClimax(this.postDiveElapsedSec);
+            this.syncKacchoAdviceFromController();
             this.hudDirtyFlag = true;
           }
         },
@@ -992,6 +1017,11 @@ export class VrCombatManager {
           const state = this.logic.getState();
           if (state.phase !== 'stage' || state.outcome !== 'playing') return;
           this.audio.playSe({ kind: 'boss_laser_sweep' });
+          this.kacchoAdvice.tryEmitReversalChance(
+            this.postDiveElapsedSec,
+            'heavy',
+          );
+          this.syncKacchoAdviceFromController();
           if (!this.lowStimulus) {
             this.host.addCameraShake?.(0.24, 5.5);
           }
@@ -1036,13 +1066,11 @@ export class VrCombatManager {
           if (!this.lowStimulus) {
             this.host.addCameraShake?.(0.56, 4.5);
           }
-          this.triggerCustomKacchoCallout(
-            '装甲ぶち壊した！！今だ、全火力叩き込め！！',
-            'excited',
-            4.2,
-            true,
-            'gold',
+          this.kacchoAdvice.tryEmitBigChance(
+            this.postDiveElapsedSec,
+            'atlas_break',
           );
+          this.syncKacchoAdviceFromController();
           this.hudDirtyFlag = true;
         },
         onBossPhase2: () => {
@@ -1052,13 +1080,8 @@ export class VrCombatManager {
           if (!this.lowStimulus) {
             this.host.addCameraShake?.(0.38, 5.2);
           }
-          this.triggerCustomKacchoCallout(
-            '本気モードだ！気をつけろ！',
-            'alert',
-            3.6,
-            false,
-            'orange',
-          );
+          this.kacchoAdvice.tryEmitPaceClimax(this.postDiveElapsedSec);
+          this.syncKacchoAdviceFromController();
           this.hudDirtyFlag = true;
         },
         onBossDefeatStart: (enemy) => {
@@ -1117,7 +1140,6 @@ export class VrCombatManager {
     this.runHasSeenSector01Intro = Boolean(params.hasSeenSector01Intro);
     this.runHasSeenBossAtlasIntro = Boolean(params.hasSeenBossAtlasIntro);
     this.runHasSeenSector02Intro = Boolean(params.hasSeenSector02Intro);
-    this.sniperIntroCalloutShown = false;
     this.dataRelays = [];
     this.dataRelaysActive = false;
     this.consecutiveReversalStreak = 0;
@@ -1229,7 +1251,7 @@ export class VrCombatManager {
     this.playerVelX = 0;
     this.playerVelZ = 0;
 
-    // オーディオ開始（ステージ専用 BGM）
+    // オーディオ準備（戦闘 BGM はフルダイブ閃光展開タイミングで開始し、先にワープ音を鳴らす）
     this.audio.unlockAndResume();
     this.audio.syncMasterAudio(
       this.host.isAudioMuted(),
@@ -1240,7 +1262,17 @@ export class VrCombatManager {
       params.stageId === 'practice_abstract'
         ? 'clean_lab_pulse'
         : 'zero_frontier_engage';
-    this.audio.startBgm(trackId, params.stageId === 'chapter1_boss_atlas' ? 3 : 1);
+    this.diveTransitionActive = true;
+    this.diveTransitionElapsedSec = 0;
+    this.diveTransitionIsShort = Boolean(params.isRematch);
+    this.diveBgmStarted = false;
+    this.pendingBgmTrackId = trackId;
+    this.pendingBgmInitialWave = params.stageId === 'chapter1_boss_atlas' ? 3 : 1;
+    this.pendingBossIntroOnDiveOpen = params.stageId === 'chapter1_boss_atlas';
+    this.audio.playSe({
+      kind: 'vr_dive_warp',
+      heavy: !this.diveTransitionIsShort,
+    });
 
     // チュートリアル初期ガイド OR 模擬戦／ボス戦／電脳竹芝公開リーグダイブ通信 OR 練習室コール
     if (runTutorial) {
@@ -1252,9 +1284,8 @@ export class VrCombatManager {
       );
       this.syncTutorialVisualNow(0, 0, 0);
     } else if (params.stageId === 'chapter1_boss_atlas') {
-      this.bossIntroBannerRemainingSec =
-        VR_BOSS_ATLAS_CONSTANTS.INTRO_BANNER_DURATION_SEC;
-      this.audio.playSe({ kind: 'boss_intro_warning' });
+      // ボス登場バナー＆警告サイレンはフルダイブ展開完了時に発火
+      this.bossIntroBannerRemainingSec = 0;
       this.startBossAtlasDiveComms();
     } else if (params.stageId === 'sector02_cyber_takeshiba') {
       this.diveComms.startSector02(this.runHasSeenSector02Intro);
@@ -1262,8 +1293,6 @@ export class VrCombatManager {
       this.host.onSector02IntroSeen?.();
     } else if (params.stageId === 'chapter1_lab') {
       this.startSector01DiveComms();
-    } else {
-      this.triggerKacchoCallout('battle_start', true);
     }
     this.emitKacchoDirectiveFrame(0);
 
@@ -1390,6 +1419,26 @@ export class VrCombatManager {
     return this.combatSessionActive && this.pendingEvolutionChoices !== null;
   }
 
+  public isDiveTransitionActive(): boolean {
+    return this.combatSessionActive && this.diveTransitionActive;
+  }
+
+  public startStoryTheaterBgm(): void {
+    if (this.disposed) return;
+    this.audio.unlockAndResume();
+    this.audio.syncMasterAudio(
+      this.host.isAudioMuted(),
+      this.host.getMasterVolume01(),
+    );
+    this.audio.setPaused(false);
+    this.audio.startStoryBgm?.();
+  }
+
+  public stopStoryTheaterBgm(immediate = false): void {
+    if (this.disposed) return;
+    this.audio.stopStoryBgm?.(immediate ? 0.05 : 0.35);
+  }
+
   public getPlayerSpeedMultiplier(): number {
     if (!this.combatSessionActive || this.pendingEvolutionChoices !== null) {
       return 1.0;
@@ -1416,7 +1465,6 @@ export class VrCombatManager {
     this.dataRelaysActive = false;
     this.consecutiveReversalStreak = 0;
     this.lastAudienceCheerSec = -999;
-    this.sniperIntroCalloutShown = false;
     this.relayRenderBuffer.length = 0;
     this.relayLinkRenderBuffer.length = 0;
     this.vfx.syncSniperLasers([]);
@@ -1521,6 +1569,7 @@ export class VrCombatManager {
       st.phase !== 'stage' ||
       st.outcome !== 'playing' ||
       st.isPaused ||
+      this.diveTransitionActive ||
       this.pendingEvolutionChoices !== null ||
       effectiveRunId !== st.runId ||
       st.runId <= 0
@@ -1554,6 +1603,7 @@ export class VrCombatManager {
       st.phase !== 'stage' ||
       st.outcome !== 'playing' ||
       st.isPaused ||
+      this.diveTransitionActive ||
       this.pendingEvolutionChoices !== null
     ) {
       return false;
@@ -1664,6 +1714,7 @@ export class VrCombatManager {
       st.phase !== 'stage' ||
       st.outcome !== 'playing' ||
       st.isPaused ||
+      this.diveTransitionActive ||
       this.pendingEvolutionChoices !== null
     ) {
       return false;
@@ -1822,6 +1873,7 @@ export class VrCombatManager {
       st.phase !== 'stage' ||
       st.outcome !== 'playing' ||
       st.isPaused ||
+      this.diveTransitionActive ||
       this.pendingEvolutionChoices !== null
     ) {
       return false;
@@ -2042,6 +2094,55 @@ export class VrCombatManager {
       Math.max(Number.isFinite(dt) ? dt : 0, 0),
       VR_COMBAT_CONSTANTS.MAX_DT_SEC,
     );
+
+    // PR #7: フルダイブ演出（通常 2.0s / 即再戦 0.6s）中はタイマー・敵攻撃・入力を保護し FOV と同期演出のみ駆動
+    if (this.diveTransitionActive) {
+      if (this.pulseFireHeld || this.moveInputX !== 0 || this.moveInputY !== 0) {
+        this.releaseAllCombatInputs();
+      }
+      this.diveTransitionElapsedSec += rawDt;
+      const diveEval = computeVrDiveTransitionState({
+        elapsedSec: this.diveTransitionElapsedSec,
+        isShortRematch: this.diveTransitionIsShort,
+        lowStimulus: this.lowStimulus,
+        stageId: stateBefore.stageId,
+      });
+
+      if (diveEval.phase === 'flash' && !this.diveBgmStarted && this.pendingBgmTrackId) {
+        this.diveBgmStarted = true;
+        this.audio.startBgm(this.pendingBgmTrackId, this.pendingBgmInitialWave);
+      }
+
+      if (Math.abs(diveEval.fovOffsetDeg - this.lastAppliedFovOffsetDeg) > 1e-3) {
+        this.lastAppliedFovOffsetDeg = diveEval.fovOffsetDeg;
+        this.host.setCameraFovOffsetDeg?.(diveEval.fovOffsetDeg);
+      }
+
+      if (!diveEval.active) {
+        this.diveTransitionActive = false;
+        this.diveTransitionElapsedSec = -1;
+        if (!this.diveBgmStarted && this.pendingBgmTrackId) {
+          this.diveBgmStarted = true;
+          this.audio.startBgm(this.pendingBgmTrackId, this.pendingBgmInitialWave);
+        }
+        this.pendingBgmTrackId = null;
+        if (Math.abs(this.lastAppliedFovOffsetDeg) > 1e-4) {
+          this.lastAppliedFovOffsetDeg = 0;
+          this.host.setCameraFovOffsetDeg?.(0);
+        }
+        if (this.pendingBossIntroOnDiveOpen) {
+          this.pendingBossIntroOnDiveOpen = false;
+          this.bossIntroBannerRemainingSec =
+            VR_BOSS_ATLAS_CONSTANTS.INTRO_BANNER_DURATION_SEC;
+          this.audio.playSe({ kind: 'boss_intro_warning' });
+        }
+      }
+
+      this.emitKacchoDirectiveFrame(0);
+      this.hudDirtyFlag = false;
+      this.rebuildHudSnapshot('stage', accessMode);
+      return true;
+    }
 
     // 反転成功時の極短スローモーション（約0.10s間、戦闘シミュレーション側の combatDt のみ 0.15x。カメラ・入力・HUDは rawDt で独立動作）
     let combatDt = rawDt;
@@ -2320,6 +2421,13 @@ export class VrCombatManager {
             this.deactivateSector02DataRelays();
           }
         }
+        if (
+          waveProgress.totalWaves > 1 &&
+          waveProgress.waveIndex === waveProgress.totalWaves
+        ) {
+          this.kacchoAdvice.tryEmitPaceClimax(this.postDiveElapsedSec);
+          this.syncKacchoAdviceFromController();
+        }
         this.hudDirtyFlag = true;
       }
 
@@ -2508,6 +2616,11 @@ export class VrCombatManager {
         this.diveComms.triggerInterruptLine(
           SECTOR02_BLAZE_INTERRUPT_LINES.relayAllDestroyed,
         );
+        this.kacchoAdvice.tryEmitBigChance(
+          this.postDiveElapsedSec,
+          'relay_break',
+        );
+        this.syncKacchoAdviceFromController();
       } else {
         this.audio.playSe({ kind: 'relay_destroy' });
         this.tryPlayAudienceCheer(missionTimeSec, false);
@@ -2623,6 +2736,10 @@ export class VrCombatManager {
     this.chronoSlowRemainingSec = 0;
     this.coreSiphonSpeedRemainingSec = 0;
     this.kacchoCombar.reset();
+    this.kacchoAdvice.reset();
+    this.postDiveElapsedSec = 0;
+    this.lastAdviceSeq = -1;
+    this.kacchoAdviceBounceRemainingSec = 0;
     this.combarElapsedSec = 0;
     this.energyFullIdleSec = 0;
     this.lastPlayerHitSec = -999;
@@ -3468,6 +3585,10 @@ export class VrCombatManager {
   }
 
   private syncKacchoCalloutFromQueue(): void {
+    // PR #7: 実戦6シーン助言バブル表示中は旧コムバーによる上書きを防止
+    if (this.kacchoAdvice.getActive() !== null) {
+      return;
+    }
     const active = this.kacchoCombar.getActive();
     if (!active) {
       if (this.lastCombarSeq !== -1) {
@@ -3516,6 +3637,60 @@ export class VrCombatManager {
     }
   }
 
+  private syncKacchoAdviceFromController(): void {
+    const active = this.kacchoAdvice.getActive();
+    if (!active) {
+      if (this.lastAdviceSeq !== -1) {
+        this.lastAdviceSeq = -1;
+        if (this.kacchoCallout?.isAdviceBubble && this.kacchoCalloutRemainingSec <= 0) {
+          this.kacchoCallout = null;
+          this.hudDirtyFlag = true;
+        }
+      }
+      return;
+    }
+
+    if (active.seq !== this.lastAdviceSeq) {
+      const entry = active.entry;
+      this.lastAdviceSeq = active.seq;
+      this.kacchoCalloutSeq += 1;
+      const mappedKind: VrBuddyCalloutKind =
+        entry.sceneId === 'opening_call'
+          ? 'battle_start'
+          : entry.sceneId === 'reversal_chance'
+            ? 'telegraph_warn'
+            : entry.sceneId === 'energy_full'
+              ? 'nova_ready'
+              : entry.sceneId === 'shield_pinch'
+                ? 'shield_low'
+                : entry.sceneId === 'big_chance'
+                  ? 'reversal_success'
+                  : 'wave_clear';
+      this.kacchoCallout = {
+        seq: this.kacchoCalloutSeq,
+        kind: mappedKind,
+        textJa: entry.textJa,
+        emotion: entry.emotion,
+        tone: entry.tone,
+        priority: entry.priority,
+        sceneId: entry.sceneId as VrKacchoAdviceSceneId,
+        isAdviceBubble: true,
+      };
+      this.kacchoCalloutRemainingSec = entry.durationSec;
+      if (entry.bounce) {
+        this.kacchoAdviceBounceRemainingSec = 0.55;
+      }
+      if (entry.glow) {
+        this.kacchoReversalGlowRemainingSec = Math.max(
+          this.kacchoReversalGlowRemainingSec,
+          1.15,
+        );
+      }
+      this.audio.playSe({ kind: 'kaccho_chime' });
+      this.hudDirtyFlag = true;
+    }
+  }
+
   private resetCameraFovOffset(): void {
     this.novaFxElapsedSec = -1;
     this.novaCutinRemainingSec = 0;
@@ -3526,6 +3701,12 @@ export class VrCombatManager {
   }
 
   private purgeTransientCombatObjects(): void {
+    this.diveTransitionActive = false;
+    this.diveTransitionElapsedSec = -1;
+    this.diveTransitionIsShort = false;
+    this.diveBgmStarted = false;
+    this.pendingBgmTrackId = null;
+    this.pendingBossIntroOnDiveOpen = false;
     this.hitstopRemainingSec = 0;
     this.hitFlash01 = 0;
     this.novaFlash01 = 0;
@@ -3719,18 +3900,34 @@ export class VrCombatManager {
         this.kacchoReversalGlowRemainingSec - dt,
       );
     }
+    if (this.kacchoAdviceBounceRemainingSec > 0) {
+      this.kacchoAdviceBounceRemainingSec = Math.max(
+        0,
+        this.kacchoAdviceBounceRemainingSec - dt,
+      );
+    }
 
-    // 本番ウェーブ中はダイブ直後通信・優先度キュー＆エネルギー満タン10秒未使用チェックを実行
+    // 本番ウェーブ中はダイブ直後通信・優先度キュー＆カッチョ実戦6シーン＆エネルギー満タン10秒未使用チェックを実行
     if (this.tutorialMainWavesStarted && this.pendingEvolutionChoices === null) {
+      this.postDiveElapsedSec += dt;
       if (this.diveComms.isActive()) {
         if (this.diveComms.step(dt)) {
           this.hudDirtyFlag = true;
         }
       }
+      const st = this.logic.getState();
+      this.kacchoAdvice.step(this.postDiveElapsedSec, st.stageId, true);
+      this.kacchoAdvice.syncVitals(
+        this.postDiveElapsedSec,
+        st.shield,
+        st.maxShield,
+        st.energy,
+        st.maxEnergy,
+      );
+      this.syncKacchoAdviceFromController();
       this.kacchoCombar.step(this.combarElapsedSec);
       this.syncKacchoCalloutFromQueue();
 
-      const st = this.logic.getState();
       if (st.energy >= VR_COMBAT_CONSTANTS.ZERO_NOVA_ENERGY_COST) {
         this.energyFullIdleSec += dt;
         if (this.energyFullIdleSec >= ENERGY_FULL_IDLE_HINT_SEC) {
@@ -4717,6 +4914,13 @@ export class VrCombatManager {
     }
     this.finishedRunId = summary.runId;
     this.diveComms.reset();
+    this.diveTransitionActive = false;
+    this.diveTransitionElapsedSec = -1;
+    this.diveTransitionIsShort = false;
+    this.diveBgmStarted = false;
+    this.pendingBgmTrackId = null;
+    this.pendingBossIntroOnDiveOpen = false;
+    this.kacchoAdviceBounceRemainingSec = 0;
     this.bossIntroBannerRemainingSec = 0;
     this.bossDefeatExplosionsRemaining = 0;
 
@@ -6249,6 +6453,7 @@ export class VrCombatManager {
       emotion,
       spin: this.kacchoSpinRemainingSec > 0,
       reversalGlow: this.kacchoReversalGlowRemainingSec > 0,
+      adviceBounce: this.kacchoAdviceBounceRemainingSec > 0,
       pinchBlink: isLowShield,
       targetPos: this.scratchKacchoTarget,
       lookAt: this.scratchKacchoLookAt,
@@ -6284,8 +6489,32 @@ export class VrCombatManager {
       if (def) activeEvolutions.push(def);
     }
 
+    const diveTransitionSnap: VrDiveTransitionHudSnapshot | null =
+      isStageActive && this.diveTransitionActive
+        ? (() => {
+            const evalRes = computeVrDiveTransitionState({
+              elapsedSec: Math.max(0, this.diveTransitionElapsedSec),
+              isShortRematch: this.diveTransitionIsShort,
+              lowStimulus: this.lowStimulus,
+              stageId: st.stageId,
+            });
+            return {
+              active: evalRes.active,
+              isShortRematch: evalRes.isShortRematch,
+              phase: evalRes.phase,
+              elapsedSec: evalRes.elapsedSec,
+              durationSec: evalRes.durationSec,
+              progress01: evalRes.progress01,
+              syncPercent: evalRes.syncPercent,
+              flashAlpha01: evalRes.flashAlpha01,
+              sectorCode: evalRes.sectorCode,
+              stageTitleJa: resolveStageTitleJa(st.stageId),
+            };
+          })()
+        : null;
+
     const diveCommsSnap =
-      isStageActive && this.tutorialMainWavesStarted
+      isStageActive && !this.diveTransitionActive && this.tutorialMainWavesStarted
         ? this.diveComms.getSnapshot()
         : null;
 
@@ -6355,14 +6584,13 @@ export class VrCombatManager {
       nearbyTerminalDistM: this.nearbyTerminalDistM,
       lockOnTarget: isStageActive ? this.lockOnHudTarget : null,
       reversalPopup: isStageActive ? this.reversalPopup : null,
-      // ダイブ直後通信アクティブ中は既存コムバーを排他非表示にし表示重複ゼロを保証
+      // PR #7: 専用右上「カッチョ相棒バブル」として常時視認可能にし、ダイブ通信による排他握り潰しを解消
       kacchoCallout:
-        diveCommsSnap !== null
-          ? null
-          : isStageActive || phase === 'result'
-            ? this.kacchoCallout
-            : null,
+        (isStageActive && !this.diveTransitionActive) || phase === 'result'
+          ? this.kacchoCallout
+          : null,
       diveComms: diveCommsSnap,
+      diveTransition: diveTransitionSnap,
       boss: bossHudSnap,
       dataRelay: isStageActive
         ? buildDataRelayHudSnapshot(this.dataRelays, this.dataRelaysActive)

@@ -37,6 +37,7 @@ import {
   type VrShopBuyResult,
   type VrShopSellResult,
 } from '../vr/vrCombatLogic';
+import { VrStoryTheater } from './VrStoryTheater';
 
 export interface VrArenaUiProps {
   readonly status: ZeroFrontierStatusSnapshot;
@@ -67,6 +68,11 @@ export interface VrArenaUiProps {
   readonly onSellCardForYen: (cardId: VrZCardId) => VrShopSellResult | null;
   readonly onToggleEquipCard: (cardId: VrZCardId) => VrCardEquipToggleResult | null;
   readonly onPlayLobbySe?: (event: VrCombatSePayload) => void;
+  /** PR #7: ストーリー導入シアター */
+  readonly lowStimulus?: boolean;
+  readonly onOpenStoryTheater?: (stageId: VrStageId) => void;
+  readonly onCompleteStoryTheater?: (skipped: boolean) => void;
+  readonly onCloseStoryTheater?: () => void;
   /** PHASE 7-ZF2: true の場合は stage HUD ＆ result 画面を VrCombatHud へ委譲し重複表示を防ぐ */
   readonly combatHudActive?: boolean;
 }
@@ -449,6 +455,10 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
     onSellCardForYen,
     onToggleEquipCard,
     onPlayLobbySe,
+    lowStimulus = false,
+    onOpenStoryTheater,
+    onCompleteStoryTheater,
+    onCloseStoryTheater,
     combatHudActive = false,
   } = props;
 
@@ -509,11 +519,15 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
     status.accessMode,
   ]);
 
+  const showStoryTheater =
+    status.storyTheaterStageId !== null && status.storyTheaterMode !== null;
+
   useEffect(() => {
     if (
-      !status.lobbyModalOpen &&
-      !status.guardianModalOpen &&
-      !status.briefingModalOpen
+      showStoryTheater ||
+      (!status.lobbyModalOpen &&
+        !status.guardianModalOpen &&
+        !status.briefingModalOpen)
     ) {
       return;
     }
@@ -534,6 +548,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [
+    showStoryTheater,
     status.lobbyModalOpen,
     status.guardianModalOpen,
     status.briefingModalOpen,
@@ -543,9 +558,13 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
   ]);
 
   const resultSnapshot = status.resultSnapshot;
-  const showBriefing = status.briefingModalOpen && !status.guardianModalOpen;
+  const showBriefing =
+    status.briefingModalOpen && !status.guardianModalOpen && !showStoryTheater;
   const showLobby =
-    status.lobbyModalOpen && !status.guardianModalOpen && !showBriefing;
+    status.lobbyModalOpen &&
+    !status.guardianModalOpen &&
+    !showBriefing &&
+    !showStoryTheater;
   const showGuardian = status.guardianModalOpen && guardianChallenge !== null;
   const showStageHud = !combatHudActive && status.phase === 'stage';
   const showResult =
@@ -556,6 +575,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
     resultSnapshot !== null && resultSnapshot.outcome === 'clear';
 
   if (
+    !showStoryTheater &&
     !showBriefing &&
     !showLobby &&
     !showGuardian &&
@@ -648,6 +668,22 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
 
   return (
     <>
+      {/* PR #7: モーションコミック式ストーリー導入シアター */}
+      {showStoryTheater &&
+        status.storyTheaterStageId !== null &&
+        status.storyTheaterMode !== null && (
+          <VrStoryTheater
+            stageId={status.storyTheaterStageId}
+            mode={status.storyTheaterMode}
+            lowStimulus={lowStimulus}
+            onComplete={(skipped) => onCompleteStoryTheater?.(skipped)}
+            onCancelToLobby={() => onCloseStoryTheater?.()}
+            onPlayStepSe={() =>
+              onPlayLobbySe?.({ kind: 'ui_confirm', heavy: false })
+            }
+          />
+        )}
+
       {/* 5. ブロック通知・トーストバナー（画面上部・非干渉） */}
       {showBanner && (
         <div
@@ -1867,6 +1903,21 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                           </button>
                         </div>
                       )}
+                      {onOpenStoryTheater && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenStoryTheater('chapter1_lab')}
+                          style={{
+                            ...SECONDARY_BTN_STYLE,
+                            width: '100%',
+                            minHeight: '38px',
+                            fontSize: '12.5px',
+                            borderColor: 'rgba(56, 246, 255, 0.55)',
+                          }}
+                        >
+                          🎬 ストーリー
+                        </button>
+                      )}
                     </div>
                   </section>
 
@@ -2050,6 +2101,21 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                           style={{ ...SECONDARY_BTN_STYLE, width: '100%' }}
                         >
                           🔐 ほごしゃ せってい を ひらく
+                        </button>
+                      )}
+                      {onOpenStoryTheater && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenStoryTheater('chapter1_boss_atlas')}
+                          style={{
+                            ...SECONDARY_BTN_STYLE,
+                            width: '100%',
+                            minHeight: '38px',
+                            fontSize: '12.5px',
+                            borderColor: 'rgba(251, 146, 60, 0.58)',
+                          }}
+                        >
+                          🎬 ストーリー
                         </button>
                       )}
                     </div>
@@ -2271,6 +2337,23 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                           style={{ ...SECONDARY_BTN_STYLE, width: '100%' }}
                         >
                           🔐 ほごしゃ せってい を ひらく
+                        </button>
+                      )}
+                      {onOpenStoryTheater && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenStoryTheater('sector02_cyber_takeshiba')
+                          }
+                          style={{
+                            ...SECONDARY_BTN_STYLE,
+                            width: '100%',
+                            minHeight: '38px',
+                            fontSize: '12.5px',
+                            borderColor: 'rgba(232, 121, 249, 0.58)',
+                          }}
+                        >
+                          🎬 ストーリー
                         </button>
                       )}
                     </div>

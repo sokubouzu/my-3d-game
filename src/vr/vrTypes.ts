@@ -389,6 +389,8 @@ export interface ZeroFrontierSaveRecord {
   sector02ClearCount?: number;
   hasSeenSector02Intro?: boolean;
   beatBlazeRecord?: boolean;
+  /** PR #7 (UPGRADE-ZF5-STORY-THEATER-AND-DIVE): 視聴済みストーリーシアター ID（後方互換オプショナル） */
+  seenStoryMissionIds?: string[];
 }
 
 export interface VrCityReturnSnapshot {
@@ -446,6 +448,9 @@ export interface ZeroFrontierStatusSnapshot {
   readonly lastProgression: VrDiverProgressionSummary | null;
   readonly economy: ZeroFrontierEconomyState;
   readonly lastCombatReward: VrCombatRewardGrant | null;
+  readonly seenStoryMissionIds: readonly VrStageId[];
+  readonly storyTheaterStageId: VrStageId | null;
+  readonly storyTheaterMode: 'launch' | 'replay' | null;
 }
 
 export interface VrStageCatalogEntry {
@@ -838,5 +843,8 @@ export function createInitialZeroFrontierStatus(): ZeroFrontierStatusSnapshot {
     lastProgression: null,
     economy: createDefaultZeroFrontierEconomy(),
     lastCombatReward: null,
+    seenStoryMissionIds: [],
+    storyTheaterStageId: null,
+    storyTheaterMode: null,
   };
 }

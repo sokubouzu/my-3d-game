@@ -118,6 +118,7 @@ export class BuddyManager {
   // うなずき演出（はなす等）＆ VRジャスト反転応援スピン
   private nodAnimRemainingSec = 0;
   private vrSpinRemainingSec = 0;
+  private vrBounceRemainingSec = 0;
 
   // ゼロアロケーション用スクラッチ
   private readonly targetScratch: BuddyTargetResult = {
@@ -503,6 +504,7 @@ export class BuddyManager {
     }
     if (!active) {
       this.vrSpinRemainingSec = 0;
+      this.vrBounceRemainingSec = 0;
       this.visual.setVrCombatReaction(false, false);
       this.speechText = null;
       this.speechRemainingSec = 0;
@@ -524,6 +526,16 @@ export class BuddyManager {
     if (!this.save.enabled || this.vrSpinRemainingSec > 0.15) return;
     this.vrSpinRemainingSec = 0.65;
     this.visual.spawnBurst('excited', this.posX, this.posY, this.posZ);
+  }
+
+  /**
+   * PR #7: VR戦闘中のカッチョ助言バブル表示に連動したピョコンと跳ねるバウンドリアクション（ゼロアロケーション）。
+   */
+  public triggerVrAdviceBounce(): void {
+    if (!this.save.enabled || !this.vrLinkActive || this.vrBounceRemainingSec > 0.12) {
+      return;
+    }
+    this.vrBounceRemainingSec = 0.55;
   }
 
   /**
@@ -908,6 +920,14 @@ export class BuddyManager {
       extraYaw = smoothSpin * Math.PI * 2;
       extraY += Math.sin(spinT * Math.PI) * 0.16;
       flapBoost01 = Math.max(flapBoost01, 0.9);
+    }
+
+    if (this.vrBounceRemainingSec > 0) {
+      this.vrBounceRemainingSec = Math.max(0, this.vrBounceRemainingSec - dt);
+      const bounceT = 1 - this.vrBounceRemainingSec / 0.55;
+      extraY += Math.abs(Math.sin(bounceT * Math.PI * 2)) * 0.24 * (1 - bounceT * 0.4);
+      extraPitch -= Math.sin(bounceT * Math.PI) * 0.16;
+      flapBoost01 = Math.max(flapBoost01, 0.85);
     }
 
     if (this.petAnimRemainingSec > 0) {
