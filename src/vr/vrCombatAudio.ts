@@ -2231,6 +2231,12 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
         return 0.25;
       case 'audience_cheer':
         return 0.5;
+      case 'vr_dive_warp':
+        return 0.25;
+      case 'kaccho_chime':
+        return 0.15;
+      default:
+        return 0.08;
     }
   }
 
