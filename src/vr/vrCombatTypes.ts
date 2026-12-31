@@ -907,7 +907,105 @@ export interface VrCombatResultSummary {
 // Web Audio 戦闘サウンドエンジン契約（Agent E <-> Agent D）
 // =============================================================================
 
-export type VrCombatBgmTrackId = 'clean_lab_pulse' | 'zero_frontier_engage';
+export type VrCombatBgmTrackId =
+  | 'clean_lab_pulse'
+  | 'zero_frontier_engage'
+  | 'story_tension';
+
+export type VrStoryMissionId =
+  | 'chapter1_lab'
+  | 'chapter1_boss_atlas'
+  | 'sector02_cyber_takeshiba';
+
+export type VrStorySpeakerId = 'aria' | 'kaccho' | 'blaze';
+
+export type VrStoryKenBurnsPreset =
+  | 'zoom_in_right'
+  | 'zoom_in_left'
+  | 'pan_up_zoom';
+
+export interface VrStoryPanelDef {
+  readonly panelIndex: number;
+  readonly imageBasename: string;
+  readonly speaker: VrStorySpeakerId;
+  readonly speakerLabelJa: string;
+  readonly textJa: string;
+  readonly kenBurns: VrStoryKenBurnsPreset;
+  readonly durationSec: number;
+}
+
+export interface VrStoryMissionDef {
+  readonly stageId: VrStoryMissionId;
+  readonly aliasId: string;
+  readonly sectorCode: string;
+  readonly missionTitleJa: string;
+  readonly accentColor: string;
+  readonly fallbackGradientCss: string;
+  readonly panels: readonly [VrStoryPanelDef, VrStoryPanelDef, VrStoryPanelDef];
+  readonly briefObjectivesJa: readonly [string, string, string];
+}
+
+export const VR_DIVE_TRANSITION_CONSTANTS = {
+  FULL_DURATION_SEC: 2.0,
+  REMATCH_DURATION_SEC: 0.6,
+  FULL_FLASH_START_SEC: 1.45,
+  REMATCH_FLASH_START_SEC: 0.25,
+  FOV_MAX_DEG: 12.0,
+  FOV_LOW_STIM_MAX_DEG: 5.0,
+  FOV_DECAY_DURATION_SEC: 0.55,
+} as const;
+
+export type VrDiveTransitionPhase = 'inactive' | 'tunnel' | 'flash';
+
+export interface VrDiveTransitionHudSnapshot {
+  readonly active: boolean;
+  readonly isShortRematch: boolean;
+  readonly phase: VrDiveTransitionPhase;
+  readonly elapsedSec: number;
+  readonly durationSec: number;
+  readonly progress01: number;
+  readonly syncPercent: number;
+  readonly flashAlpha01: number;
+  readonly sectorCode: string;
+  readonly stageTitleJa: string;
+}
+
+export const VR_KACCHO_ADVICE_CONSTANTS = {
+  MIN_COOLDOWN_SEC: 8.0,
+  DISPLAY_DURATION_SEC: 3.4,
+  OPENING_CALL_DELAY_SEC: 1.5,
+  SHIELD_PINCH_RATIO: 0.4,
+  REVERSAL_CHANCE_SCENE_COOLDOWN_SEC: 16.0,
+  BIG_CHANCE_SCENE_COOLDOWN_SEC: 6.0,
+} as const;
+
+export type VrKacchoAdviceSceneId =
+  | 'opening_call'
+  | 'reversal_chance'
+  | 'energy_full'
+  | 'shield_pinch'
+  | 'big_chance'
+  | 'pace_climax';
+
+export type VrKacchoAdvicePriority = 1 | 2;
+
+export interface VrKacchoAdviceEntry {
+  readonly sceneId: VrKacchoAdviceSceneId;
+  readonly priority: VrKacchoAdvicePriority;
+  readonly textJa: string;
+  readonly emotion: VrBuddyCalloutEmotion;
+  readonly tone: VrKacchoCombarTone;
+  readonly durationSec: number;
+  readonly bounce: boolean;
+  readonly glow: boolean;
+}
+
+export interface VrKacchoActiveAdviceState {
+  readonly seq: number;
+  readonly entry: VrKacchoAdviceEntry;
+  readonly startedAtSec: number;
+  readonly expiresAtSec: number;
+}
 
 export type VrRealSfxKey =
   | 'vr_pulse_shot'
@@ -1022,7 +1120,10 @@ export type VrCombatSeKind =
   | 'sniper_fire'
   | 'relay_destroy'
   | 'relay_all_break'
-  | 'audience_cheer';
+  | 'audience_cheer'
+  // PR #7: フルダイブ突入＆カッチョ助言チャイム SE
+  | 'vr_dive_warp'
+  | 'kaccho_chime';
 
 export interface VrCombatSePayload {
   readonly kind: VrCombatSeKind;
@@ -1065,6 +1166,8 @@ export interface IVrCombatAudioEngine {
   unlockAndResume(): void;
   startBgm(trackId: VrCombatBgmTrackId, initialWave?: number): void;
   stopBgm(immediate?: boolean): void;
+  startStoryBgm?(): void;
+  stopStoryBgm?(fadeSec?: number): void;
   setPaused(paused: boolean): void;
   setBgmIntensity(params: VrCombatBgmIntensityParams): void;
   triggerReversalDucking(): void;
@@ -1105,6 +1208,8 @@ export interface VrKacchoHudCallout {
   readonly emotion: VrBuddyCalloutEmotion;
   readonly tone?: VrKacchoCombarTone;
   readonly priority?: VrKacchoCombarPriority;
+  readonly sceneId?: VrKacchoAdviceSceneId;
+  readonly isAdviceBubble?: boolean;
 }
 
 export type VrDiveCommsSpeaker = 'aria' | 'kaccho' | 'blaze';
@@ -1187,6 +1292,7 @@ export interface VrCombatHudSnapshot {
   readonly reversalPopup: VrReversalPopupSnapshot | null;
   readonly kacchoCallout: VrKacchoHudCallout | null;
   readonly diveComms: VrDiveCommsHudSnapshot | null;
+  readonly diveTransition: VrDiveTransitionHudSnapshot | null;
   readonly hitFlash01: number;
   readonly reversalFlash01: number;
   readonly novaFlash01: number;
@@ -1249,6 +1355,7 @@ export function createInitialVrCombatHudSnapshot(): VrCombatHudSnapshot {
     reversalPopup: null,
     kacchoCallout: null,
     diveComms: null,
+    diveTransition: null,
     hitFlash01: 0,
     reversalFlash01: 0,
     novaFlash01: 0,

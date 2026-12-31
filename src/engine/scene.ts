@@ -812,6 +812,10 @@ export interface GameEngineHandle {
   startVrMainBattleFromTutorial: () => void;
   skipVrDiveComms: () => void;
   selectVrCombatEvolution: (id: VrEvolutionId) => void;
+  /** PR #7: ストーリー導入シアター操作 API */
+  openVrStoryTheater: (stageId: VrStageId) => void;
+  completeVrStoryTheater: (skipped: boolean) => void;
+  closeVrStoryTheater: () => void;
   /** UPGRADE-ZF3: Z-カード発行機・カードショップ（円売買）・Z-カード装備・オンデマンドロビーSE API */
   issueVrSingleCard: (dropId: string) => VrCardIssueSingleResult | null;
   issueVrBulkNrCards: () => VrCardIssueBulkResult | null;
@@ -4337,7 +4341,7 @@ export function startGameEngine(
       if (isDisposed || islandBinocularsActive) return;
       const safeOffset =
         vrSessionManager?.isVrActive() && Number.isFinite(offsetDeg)
-          ? Math.max(-4, Math.min(10, offsetDeg))
+          ? Math.max(-4, Math.min(12.5, offsetDeg))
           : 0;
       if (Math.abs(safeOffset - vrCombatFovOffsetDeg) <= 1e-3) return;
       vrCombatFovOffsetDeg = safeOffset;
@@ -4377,6 +4381,9 @@ export function startGameEngine(
       );
       if (directive.spin) {
         buddyManager.triggerVrSupportSpin();
+      }
+      if (directive.adviceBounce) {
+        buddyManager.triggerVrAdviceBounce();
       }
     },
     onCombatFinished: (summary) => {
@@ -4474,6 +4481,12 @@ export function startGameEngine(
       },
       onPlayLobbySe: (event) => {
         vrCombatManager?.playLobbySe(event);
+      },
+      onStoryBgmStart: () => {
+        vrCombatManager?.startStoryTheaterBgm();
+      },
+      onStoryBgmStop: (immediate) => {
+        vrCombatManager?.stopStoryTheaterBgm(immediate);
       },
       getCityWalletBalanceYen: () => walletSystem.getBalance(),
       spendCityWalletYen: (amount) => walletSystem.spend(amount),
@@ -5898,6 +5911,8 @@ export function startGameEngine(
         !vrStatusNow.isStagePaused &&
         !vrStatusNow.guardianModalOpen &&
         !vrStatusNow.lobbyModalOpen &&
+        vrStatusNow.storyTheaterStageId === null &&
+        !(vrCombatManager?.isDiveTransitionActive() ?? false) &&
         !(vrCombatManager?.isEvolutionSelectionOpen() ?? false);
 
       if (!vrCanControl) {
@@ -11850,6 +11865,23 @@ export function startGameEngine(
       if (isDisposed || !vrSessionManager) return;
       soundManager.unlock(false);
       vrSessionManager.openBriefing();
+      emitStatus();
+    },
+    openVrStoryTheater: (stageId: VrStageId) => {
+      if (isDisposed || !vrSessionManager) return;
+      soundManager.unlock(false);
+      vrSessionManager.openStoryTheaterReplay(stageId);
+      emitStatus();
+    },
+    completeVrStoryTheater: (skipped: boolean) => {
+      if (isDisposed || !vrSessionManager) return;
+      soundManager.unlock(false);
+      vrSessionManager.completeStoryTheater(skipped);
+      emitStatus();
+    },
+    closeVrStoryTheater: () => {
+      if (isDisposed || !vrSessionManager) return;
+      vrSessionManager.closeStoryTheaterToLobby();
       emitStatus();
     },
     closeVrBriefing: () => {

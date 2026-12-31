@@ -133,6 +133,20 @@ const HUD_KEYFRAMES_CSS = `
   0%, 100% { box-shadow: 0 0 28px rgba(239, 68, 68, 0.65), inset 0 0 20px rgba(251, 146, 60, 0.25); }
   50% { box-shadow: 0 0 48px rgba(249, 115, 22, 0.92), inset 0 0 32px rgba(254, 215, 170, 0.36); }
 }
+@keyframes zfDiveRingIn {
+  0% { transform: translate(-50%, -50%) scale(2.8); opacity: 0; }
+  35% { opacity: 0.92; }
+  100% { transform: translate(-50%, -50%) scale(0.18); opacity: 0.1; }
+}
+@keyframes zfDiveGridZoom {
+  0% { transform: scale(1.0); opacity: 0.55; }
+  100% { transform: scale(2.6); opacity: 0.92; }
+}
+@keyframes zf2KacchoBubbleIn {
+  0% { opacity: 0; transform: translateX(18px) scale(0.9); }
+  55% { opacity: 1; transform: translateX(-3px) scale(1.03); }
+  100% { opacity: 1; transform: translateX(0) scale(1); }
+}
 `;
 
 function formatVrTimeMs(ms: number): string {
@@ -2644,9 +2658,176 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
             );
           })()}
 
-          {/* カッチョ リアルタイム戦術コムバー（上部 HP/Wave バーの下・1行コンパクト・diveComms 表示中は完全排他） */}
+          {/* PR #7: フルダイブ演出（通常 2.0s / 即再戦 0.6s・pointer-events: none） */}
+          {hud.diveTransition !== null && hud.diveTransition.active && (() => {
+            const dtSnap = hud.diveTransition;
+            const isFlash = dtSnap.phase === 'flash';
+            return (
+              <div
+                aria-live="assertive"
+                aria-label="NEURAL DIVE 起動中"
+                style={{
+                  position: 'fixed',
+                  inset: 0,
+                  zIndex: 30,
+                  pointerEvents: 'none',
+                  overflow: 'hidden',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: isFlash
+                    ? hud.lowStimulus
+                      ? `rgba(8, 22, 42, ${Math.min(0.88, dtSnap.flashAlpha01 * 0.9)})`
+                      : `radial-gradient(circle at 50% 50%, rgba(255, 255, 255, ${dtSnap.flashAlpha01}) 0%, rgba(103, 232, 249, ${dtSnap.flashAlpha01 * 0.92}) 48%, rgba(6, 26, 52, ${dtSnap.flashAlpha01 * 0.88}) 100%)`
+                    : 'radial-gradient(circle at 50% 50%, rgba(6, 78, 128, 0.72) 0%, rgba(3, 18, 38, 0.94) 62%, rgba(1, 6, 18, 0.98) 100%)',
+                }}
+              >
+                {/* 高速シアン・グリッドトンネル */}
+                {!isFlash && !hud.lowStimulus && (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        position: 'absolute',
+                        inset: '-20%',
+                        backgroundImage:
+                          'linear-gradient(rgba(56, 246, 255, 0.22) 1px, transparent 1px), linear-gradient(90deg, rgba(56, 246, 255, 0.22) 1px, transparent 1px)',
+                        backgroundSize: '48px 48px',
+                        animation: `zfDiveGridZoom ${Math.max(0.25, dtSnap.durationSec * 0.75)}s ease-in forwards`,
+                      }}
+                    />
+                    {[0, 0.28, 0.56].map((delay, idx) => (
+                      <div
+                        key={idx}
+                        aria-hidden="true"
+                        style={{
+                          position: 'absolute',
+                          left: '50%',
+                          top: '50%',
+                          width: 'min(520px, 68vw)',
+                          height: 'min(520px, 68vw)',
+                          borderRadius: '50%',
+                          border:
+                            idx === 1
+                              ? '3px solid rgba(165, 243, 252, 0.92)'
+                              : '2px solid rgba(56, 246, 255, 0.78)',
+                          boxShadow: '0 0 28px rgba(56, 246, 255, 0.55)',
+                          animation: `zfDiveRingIn ${dtSnap.isShortRematch ? 0.38 : 0.9}s ease-in ${dtSnap.isShortRematch ? delay * 0.25 : delay}s infinite`,
+                        }}
+                      />
+                    ))}
+                  </>
+                )}
+
+                {/* 中央 LINK START ＆ 同期率ゲージ */}
+                <div
+                  style={{
+                    position: 'relative',
+                    zIndex: 2,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: '10px',
+                    padding: '22px 32px',
+                    borderRadius: '20px',
+                    background: isFlash
+                      ? 'transparent'
+                      : 'rgba(2, 14, 30, 0.68)',
+                    border: isFlash
+                      ? 'none'
+                      : '1.5px solid rgba(56, 246, 255, 0.75)',
+                    boxShadow: isFlash
+                      ? 'none'
+                      : '0 0 42px rgba(56, 246, 255, 0.38)',
+                    opacity: isFlash ? Math.max(0, dtSnap.flashAlpha01 * 0.85) : 1,
+                    textAlign: 'center',
+                  }}
+                >
+                  <div
+                    style={{
+                      fontFamily: MONO_FONT,
+                      fontSize: '12px',
+                      fontWeight: 900,
+                      letterSpacing: '0.22em',
+                      color: '#67e8f9',
+                    }}
+                  >
+                    {dtSnap.sectorCode}
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: MONO_FONT,
+                      fontSize: 'clamp(22px, 3.8vw, 34px)',
+                      fontWeight: 900,
+                      letterSpacing: '0.12em',
+                      color: '#f0f9ff',
+                      textShadow: hud.lowStimulus
+                        ? 'none'
+                        : '0 0 22px rgba(56, 246, 255, 0.95)',
+                    }}
+                  >
+                    LINK START // NEURAL DIVE
+                  </div>
+                  <div
+                    style={{
+                      fontSize: '14px',
+                      fontWeight: 800,
+                      color: '#bae6fd',
+                    }}
+                  >
+                    {dtSnap.stageTitleJa}
+                  </div>
+                  <div
+                    style={{
+                      width: 'min(360px, 72vw)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '5px',
+                      marginTop: '4px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        fontFamily: MONO_FONT,
+                        fontSize: '13px',
+                        fontWeight: 900,
+                        color: '#ecfeff',
+                      }}
+                    >
+                      <span>{dtSnap.isShortRematch ? 'QUICK RE-SYNC' : 'NEURAL SYNC'}</span>
+                      <span>SYNC {dtSnap.syncPercent}%</span>
+                    </div>
+                    <div
+                      style={{
+                        width: '100%',
+                        height: '10px',
+                        borderRadius: '999px',
+                        background: 'rgba(15, 23, 42, 0.85)',
+                        border: '1px solid rgba(103, 232, 249, 0.65)',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${dtSnap.syncPercent}%`,
+                          height: '100%',
+                          borderRadius: '999px',
+                          background:
+                            'linear-gradient(90deg, #06b6d4, #67e8f9, #fef08a)',
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* PR #7: 相棒カッチョ 専用吹き出しバブル（右上・操作無阻害・diveComms 表示中も並列表示で握り潰し 0 件） */}
           {hud.kacchoCallout !== null &&
-            hud.diveComms === null &&
+            !(hud.diveTransition?.active) &&
             !isOverlayPaused &&
             (() => {
             const tone =
@@ -2659,70 +2840,111 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
                   : 'cyan');
             const bgColor =
               tone === 'orange'
-                ? 'rgba(67, 20, 7, 0.84)'
+                ? 'linear-gradient(135deg, rgba(124, 45, 18, 0.94), rgba(30, 16, 12, 0.94))'
                 : tone === 'gold'
-                  ? 'rgba(52, 34, 6, 0.84)'
-                  : 'rgba(6, 26, 48, 0.84)';
+                  ? 'linear-gradient(135deg, rgba(92, 54, 6, 0.94), rgba(20, 18, 12, 0.94))'
+                  : 'linear-gradient(135deg, rgba(8, 42, 72, 0.94), rgba(15, 23, 42, 0.94))';
             const borderColor =
               tone === 'orange'
-                ? '1.5px solid rgba(251, 146, 60, 0.92)'
+                ? '2px solid #fb923c'
                 : tone === 'gold'
-                  ? '1.5px solid rgba(253, 224, 71, 0.94)'
-                  : '1.5px solid rgba(56, 246, 255, 0.82)';
+                  ? '2px solid #fde047'
+                  : '2px solid #fb923c';
             const glowShadow =
               tone === 'orange'
-                ? '0 0 18px rgba(251, 146, 60, 0.36), 0 6px 18px rgba(0, 10, 26, 0.45)'
+                ? '0 0 22px rgba(249, 115, 22, 0.48), 0 8px 22px rgba(0, 10, 26, 0.52)'
                 : tone === 'gold'
-                  ? '0 0 18px rgba(253, 224, 71, 0.36), 0 6px 18px rgba(0, 10, 26, 0.45)'
-                  : '0 0 16px rgba(56, 246, 255, 0.28), 0 6px 18px rgba(0, 10, 26, 0.45)';
+                  ? '0 0 22px rgba(253, 224, 71, 0.48), 0 8px 22px rgba(0, 10, 26, 0.52)'
+                  : '0 0 20px rgba(249, 115, 22, 0.34), 0 0 12px rgba(56, 246, 255, 0.28), 0 8px 22px rgba(0, 10, 26, 0.52)';
             const textColor =
               tone === 'orange'
                 ? '#ffedd5'
                 : tone === 'gold'
                   ? '#fef9c3'
-                  : '#ecfeff';
+                  : '#f8fafc';
             return (
               <div
                 key={`kaccho-${hud.kacchoCallout.seq}`}
                 aria-live="polite"
                 style={{
                   position: 'absolute',
-                  top: showComboBadge ? '122px' : '98px',
-                  left: '50%',
-                  transform: 'translateX(-50%)',
-                  zIndex: 4,
+                  top: isTutorialActive ? '164px' : '74px',
+                  right: 'max(16px, env(safe-area-inset-right))',
+                  zIndex: 9,
                   pointerEvents: 'none',
-                  display: 'inline-flex',
+                  display: 'flex',
                   alignItems: 'center',
-                  gap: '8px',
-                  maxWidth: 'min(420px, 72vw)',
-                  padding: '4px 14px 4px 6px',
-                  borderRadius: '999px',
+                  gap: '9px',
+                  maxWidth: 'min(290px, 42vw)',
+                  padding: '8px 13px 8px 8px',
+                  borderRadius: '18px 18px 6px 18px',
                   background: bgColor,
                   border: borderColor,
                   boxShadow: glowShadow,
-                  backdropFilter: 'blur(7px)',
-                  WebkitBackdropFilter: 'blur(7px)',
+                  backdropFilter: 'blur(8px)',
+                  WebkitBackdropFilter: 'blur(8px)',
                   animation: hud.lowStimulus
                     ? 'none'
-                    : 'zf2CalloutIn 0.18s ease-out',
+                    : 'zf2KacchoBubbleIn 0.26s cubic-bezier(0.16, 1, 0.3, 1)',
                 }}
               >
-                <KacchoFaceIcon emotion={hud.kacchoCallout.emotion} />
-                <span
+                {/* オレンジ＆白 カッチョ顔バッジ */}
+                <div
                   style={{
-                    fontSize: '13.5px',
-                    fontWeight: 900,
-                    color: textColor,
-                    lineHeight: 1.2,
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    letterSpacing: '0.02em',
+                    width: '40px',
+                    height: '40px',
+                    borderRadius: '50%',
+                    background:
+                      'linear-gradient(135deg, #f97316 0%, #fb923c 55%, #ffffff 100%)',
+                    padding: '2px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                    boxShadow: '0 0 12px rgba(249, 115, 22, 0.55)',
                   }}
                 >
-                  {hud.kacchoCallout.textJa}
-                </span>
+                  <div
+                    style={{
+                      width: '36px',
+                      height: '36px',
+                      borderRadius: '50%',
+                      background: '#ffffff',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <KacchoFaceIcon emotion={hud.kacchoCallout.emotion} />
+                  </div>
+                </div>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div
+                    style={{
+                      fontFamily: MONO_FONT,
+                      fontSize: '10px',
+                      fontWeight: 900,
+                      letterSpacing: '0.1em',
+                      color: '#fdba74',
+                      lineHeight: 1.1,
+                    }}
+                  >
+                    KACCHO // BUDDY
+                  </div>
+                  <div
+                    style={{
+                      marginTop: '2px',
+                      fontSize: '13.5px',
+                      fontWeight: 900,
+                      color: textColor,
+                      lineHeight: 1.28,
+                      letterSpacing: '0.01em',
+                    }}
+                  >
+                    {hud.kacchoCallout.textJa}
+                  </div>
+                </div>
               </div>
             );
           })()}

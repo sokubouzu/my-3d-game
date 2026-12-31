@@ -35,7 +35,9 @@ import {
   VR_BOSS_ATLAS_CONSTANTS,
   VR_COMBAT_CONSTANTS,
   VR_DATA_RELAY_CONSTANTS,
+  VR_DIVE_TRANSITION_CONSTANTS,
   VR_EVOLUTION_CATALOG,
+  VR_KACCHO_ADVICE_CONSTANTS,
   VR_SECTOR02_BLAZE_CONSTANTS,
   VR_TUTORIAL_CONSTANTS,
   type VrActiveTelegraphState,
@@ -64,10 +66,14 @@ import {
   type VrDefeatReasonKind,
   type VrDiveCommsHudSnapshot,
   type VrDiveCommsLine,
+  type VrDiveTransitionPhase,
   type VrDodgeAttemptResult,
   type VrEnemyKind,
   type VrEvolutionDef,
   type VrEvolutionId,
+  type VrKacchoActiveAdviceState,
+  type VrKacchoAdviceEntry,
+  type VrKacchoAdvicePriority,
   type VrKacchoCombarCategory,
   type VrKacchoCombarEntry,
   type VrKacchoCombarTrigger,
@@ -78,6 +84,8 @@ import {
   type VrScoreCalcInput,
   type VrSegmentMonolithHit,
   type VrStageArenaDefinition,
+  type VrStoryMissionDef,
+  type VrStoryMissionId,
   type VrTelegraphStrength,
   type VrTelegraphWaveSpec,
   type VrTerminalAttemptResult,
@@ -6789,20 +6797,27 @@ export function computeBoostPadFovOffsetDeg(
 export function combineVrCombatFovOffsetDeg(
   novaFovOffsetDeg: number,
   boostFovOffsetDeg: number,
+  diveFovOffsetDeg = 0,
 ): number {
   const nova = sanitizeNonNegativeNumber(novaFovOffsetDeg, 0);
   const boost = sanitizeNonNegativeNumber(boostFovOffsetDeg, 0);
-  if (nova <= FLOAT_EPS && boost <= FLOAT_EPS) {
-    return 0;
+  const dive = sanitizeNonNegativeNumber(diveFovOffsetDeg, 0);
+  let combatFov = 0;
+  if (nova > FLOAT_EPS && boost > FLOAT_EPS) {
+    // ゼロ・ノヴァ演出を優先しつつ、ブースト疾走感の余韻を自然に合成
+    combatFov = Math.min(9.5, Math.max(nova, boost) + Math.min(nova, boost) * 0.25);
+  } else if (nova > FLOAT_EPS) {
+    combatFov = Math.min(9.5, nova);
+  } else if (boost > FLOAT_EPS) {
+    combatFov = Math.min(9.5, boost);
   }
-  if (nova <= FLOAT_EPS) {
-    return Math.min(9.5, boost);
+  if (dive <= FLOAT_EPS) {
+    return combatFov;
   }
-  if (boost <= FLOAT_EPS) {
-    return Math.min(9.5, nova);
-  }
-  // ゼロ・ノヴァ演出を優先しつつ、ブースト疾走感の余韻を自然に合成
-  return Math.min(9.5, Math.max(nova, boost) + Math.min(nova, boost) * 0.25);
+  return Math.min(
+    VR_DIVE_TRANSITION_CONSTANTS.FOV_MAX_DEG,
+    Math.max(combatFov, dive),
+  );
 }
 
 const SECTOR02_UNLOCKED_RANKS: ReadonlySet<VrDiverRank> = new Set<VrDiverRank>([
@@ -7161,6 +7176,632 @@ export function canTriggerAudienceCheer(
   }
   const safeCd = Math.max(0, sanitizeNonNegativeNumber(cooldownSec, 6.0));
   return nowSec - lastCheerAtSec >= safeCd - FLOAT_EPS;
+}
+
+// =============================================================================
+// PR #7 (UPGRADE-ZF5-STORY-THEATER-AND-DIVE):
+// モーションコミック式ストーリー導入シアター定義 / フルダイブ演出フェーズ評価 /
+// 相棒カッチョ 実戦重要6シーン優先度＆8.0秒クールダウン制御（純粋 TypeScript）
+// =============================================================================
+
+export const VR_STORY_THEATER_CATALOG: Readonly<
+  Record<VrStoryMissionId, VrStoryMissionDef>
+> = {
+  chapter1_lab: {
+    stageId: 'chapter1_lab',
+    aliasId: 'chapter1_sim',
+    sectorCode: 'SECTOR-01',
+    missionTitleJa: 'SECTOR-01 模擬戦',
+    accentColor: '#38f6ff',
+    fallbackGradientCss:
+      'radial-gradient(circle at 72% 28%, rgba(14, 165, 233, 0.36), rgba(8, 32, 62, 0.92) 52%, rgba(2, 10, 24, 0.98) 100%)',
+    panels: [
+      {
+        panelIndex: 0,
+        imageBasename: 'story_s1_01',
+        speaker: 'aria',
+        speakerLabelJa: 'ARIA',
+        textJa:
+          '竹芝VRアリーナへようこそ。公式ダイバー認定試験のため、仮想空間へ接続します。',
+        kenBurns: 'zoom_in_right',
+        durationSec: 4.2,
+      },
+      {
+        panelIndex: 1,
+        imageBasename: 'story_s1_02',
+        speaker: 'aria',
+        speakerLabelJa: 'ARIA',
+        textJa:
+          '旧エネルギー研究所の警備AIが暴走中。試験区画の安全確保が急務となっています。',
+        kenBurns: 'zoom_in_left',
+        durationSec: 4.2,
+      },
+      {
+        panelIndex: 2,
+        imageBasename: 'story_s1_03',
+        speaker: 'kaccho',
+        speakerLabelJa: 'カッチョ',
+        textJa:
+          '相棒、出番だぜ！敵の赤い攻撃を直前で『反転』してエネルギーを奪え！',
+        kenBurns: 'pan_up_zoom',
+        durationSec: 4.2,
+      },
+    ],
+    briefObjectivesJa: [
+      '① 全 3 Wave の暴走メカを撃破せよ',
+      '② 敵の攻撃直前に【かいひ】で『反転』→ 必殺技を解放！',
+      '③ クリアで公式ダイバー【RANK E】昇格！',
+    ],
+  },
+  chapter1_boss_atlas: {
+    stageId: 'chapter1_boss_atlas',
+    aliasId: 'chapter1_boss_atlas',
+    sectorCode: 'SECTOR-01 DEEP',
+    missionTitleJa: 'SECTOR-01 最深部 ATLAS-01',
+    accentColor: '#fb923c',
+    fallbackGradientCss:
+      'radial-gradient(circle at 68% 30%, rgba(234, 88, 12, 0.42), rgba(76, 18, 14, 0.92) 52%, rgba(16, 4, 8, 0.98) 100%)',
+    panels: [
+      {
+        panelIndex: 0,
+        imageBasename: 'story_s2_01',
+        speaker: 'aria',
+        speakerLabelJa: 'ARIA',
+        textJa: '緊急警報。研究所最深部の灼熱リアクター隔壁が強制開放されました。',
+        kenBurns: 'zoom_in_left',
+        durationSec: 4.2,
+      },
+      {
+        panelIndex: 1,
+        imageBasename: 'story_s2_02',
+        speaker: 'aria',
+        speakerLabelJa: 'ARIA',
+        textJa:
+          '4.5m級・四脚重装甲機『ATLAS-01』が起動。通常攻撃では装甲に阻まれます。',
+        kenBurns: 'zoom_in_right',
+        durationSec: 4.2,
+      },
+      {
+        panelIndex: 2,
+        imageBasename: 'story_s2_03',
+        speaker: 'kaccho',
+        speakerLabelJa: 'カッチョ',
+        textJa:
+          '反転と必殺技で『装甲ゲージ』を砕け！『BREAK!』の5秒間が全火力のチャンスだ！',
+        kenBurns: 'pan_up_zoom',
+        durationSec: 4.2,
+      },
+    ],
+    briefObjectivesJa: [
+      '① 熱線・プレス・ミサイルを『反転』でさばけ',
+      '② 装甲ゲージを 0 にして『BREAK!（ダメージ2倍）』を狙え',
+      '③ 撃破で【RANK D】昇格＆第2章『電脳竹芝』解放！',
+    ],
+  },
+  sector02_cyber_takeshiba: {
+    stageId: 'sector02_cyber_takeshiba',
+    aliasId: 'sector02_cyber_takeshiba',
+    sectorCode: 'SECTOR-02',
+    missionTitleJa: 'SECTOR-02 電脳竹芝ベイサイド',
+    accentColor: '#e879f9',
+    fallbackGradientCss:
+      'radial-gradient(circle at 32% 28%, rgba(6, 182, 212, 0.36), rgba(88, 28, 135, 0.56) 46%, rgba(4, 10, 28, 0.98) 100%)',
+    panels: [
+      {
+        panelIndex: 0,
+        imageBasename: 'story_s3_01',
+        speaker: 'aria',
+        speakerLabelJa: 'ARIA',
+        textJa:
+          '暴走コードが竹芝都市網へ拡散。全国4万8千人が見守る公開リーグ戦として鎮圧を開始します。',
+        kenBurns: 'zoom_in_right',
+        durationSec: 4.2,
+      },
+      {
+        panelIndex: 1,
+        imageBasename: 'story_s3_02',
+        speaker: 'blaze',
+        speakerLabelJa: 'BLAZE',
+        textJa:
+          '噂の新人じゃん！狙撃レーザーをかわしてリレー2基を落とせる？私の記録 03:00、抜いてみな！',
+        kenBurns: 'zoom_in_left',
+        durationSec: 4.2,
+      },
+      {
+        panelIndex: 2,
+        imageBasename: 'story_s3_03',
+        speaker: 'kaccho',
+        speakerLabelJa: 'カッチョ',
+        textJa:
+          '過電流アトラスまでぶっ飛ばすぞ！ブーストパッドで駆け抜けて記録をブチ抜け！',
+        kenBurns: 'pan_up_zoom',
+        durationSec: 4.2,
+      },
+    ],
+    briefObjectivesJa: [
+      '① 狙撃レーザーは遮蔽物で遮断 or 反転',
+      '② Phase 2 の『暴走データリレー2基』を破壊して敵バリア解除',
+      '③ クリアで【RANK C】昇格＆Z-カード【3枠目】解放！（目標 #2 BLAZE 03:00）',
+    ],
+  },
+} as const;
+
+export function normalizeStoryMissionId(
+  raw: string | null | undefined,
+): VrStoryMissionId | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  if (raw === 'chapter1_sim' || raw === 'chapter1_lab') {
+    return 'chapter1_lab';
+  }
+  if (raw === 'chapter1_boss_atlas') {
+    return 'chapter1_boss_atlas';
+  }
+  if (raw === 'sector02_cyber_takeshiba') {
+    return 'sector02_cyber_takeshiba';
+  }
+  return null;
+}
+
+export function getVrStoryMissionDef(
+  stageId: string | null | undefined,
+): VrStoryMissionDef | null {
+  const id = normalizeStoryMissionId(stageId);
+  return id !== null ? VR_STORY_THEATER_CATALOG[id] : null;
+}
+
+/**
+ * `import.meta.env.BASE_URL` 準拠でストーリー静止画 URL を生成する純粋関数。
+ */
+export function buildVrStoryImageUrl(
+  baseUrl: string,
+  basename: string,
+  ext: 'jpg' | 'png' = 'jpg',
+): string {
+  const trimmed =
+    typeof baseUrl === 'string' && baseUrl.length > 0 ? baseUrl : './';
+  const normalizedBase = trimmed.endsWith('/') ? trimmed : `${trimmed}/`;
+  const cleanName = basename.replace(/\.(jpg|jpeg|png)$/i, '');
+  return `${normalizedBase}assets/vr/story/${cleanName}.${ext}`;
+}
+
+export function shouldAutoPlayStoryTheater(params: {
+  readonly stageId: VrStageId;
+  readonly seenStoryMissionIds: readonly string[];
+  readonly isRematch: boolean;
+  readonly forceReplay?: boolean;
+}): boolean {
+  const missionId = normalizeStoryMissionId(params.stageId);
+  if (missionId === null) {
+    return false;
+  }
+  if (params.forceReplay === true) {
+    return true;
+  }
+  if (params.isRematch) {
+    return false;
+  }
+  for (let i = 0; i < params.seenStoryMissionIds.length; i += 1) {
+    if (normalizeStoryMissionId(params.seenStoryMissionIds[i]) === missionId) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function recordSeenStoryMissionId(
+  existing: readonly string[],
+  stageId: string,
+): VrStoryMissionId[] {
+  const out: VrStoryMissionId[] = [];
+  const seen = new Set<VrStoryMissionId>();
+  for (let i = 0; i < existing.length; i += 1) {
+    const id = normalizeStoryMissionId(existing[i]);
+    if (id !== null && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  const target = normalizeStoryMissionId(stageId);
+  if (target !== null && !seen.has(target)) {
+    out.push(target);
+  }
+  return out;
+}
+
+export function getVrDiveSectorCode(stageId: VrStageId | null): string {
+  switch (stageId) {
+    case 'chapter1_lab':
+      return 'SECTOR-01';
+    case 'chapter1_boss_atlas':
+      return 'SECTOR-01 DEEP';
+    case 'sector02_cyber_takeshiba':
+      return 'SECTOR-02';
+    case 'practice_abstract':
+      return 'TEST CHAMBER';
+    default:
+      return 'VR ARENA';
+  }
+}
+
+export interface VrDiveTransitionEvalResult {
+  readonly active: boolean;
+  readonly isShortRematch: boolean;
+  readonly phase: VrDiveTransitionPhase;
+  readonly elapsedSec: number;
+  readonly durationSec: number;
+  readonly progress01: number;
+  readonly syncPercent: number;
+  readonly flashAlpha01: number;
+  readonly fovOffsetDeg: number;
+  readonly sectorCode: string;
+}
+
+/**
+ * フルダイブ（2.0s）／即再戦ショートダイブ（0.6s）のフェーズ・同期率・閃光・FOV オフセットを評価する純粋関数。
+ */
+export function computeVrDiveTransitionState(params: {
+  readonly elapsedSec: number;
+  readonly isShortRematch: boolean;
+  readonly lowStimulus?: boolean;
+  readonly stageId: VrStageId | null;
+}): VrDiveTransitionEvalResult {
+  const isShortRematch = params.isShortRematch === true;
+  const durationSec = isShortRematch
+    ? VR_DIVE_TRANSITION_CONSTANTS.REMATCH_DURATION_SEC
+    : VR_DIVE_TRANSITION_CONSTANTS.FULL_DURATION_SEC;
+  const flashStartSec = isShortRematch
+    ? VR_DIVE_TRANSITION_CONSTANTS.REMATCH_FLASH_START_SEC
+    : VR_DIVE_TRANSITION_CONSTANTS.FULL_FLASH_START_SEC;
+  const sectorCode = getVrDiveSectorCode(params.stageId);
+  const rawElapsed = params.elapsedSec;
+
+  if (
+    typeof rawElapsed !== 'number' ||
+    !Number.isFinite(rawElapsed) ||
+    rawElapsed < 0 ||
+    rawElapsed >= durationSec - FLOAT_EPS
+  ) {
+    return {
+      active: false,
+      isShortRematch,
+      phase: 'inactive',
+      elapsedSec: 0,
+      durationSec,
+      progress01: 1,
+      syncPercent: 100,
+      flashAlpha01: 0,
+      fovOffsetDeg: 0,
+      sectorCode,
+    };
+  }
+
+  const maxFov = params.lowStimulus
+    ? VR_DIVE_TRANSITION_CONSTANTS.FOV_LOW_STIM_MAX_DEG
+    : VR_DIVE_TRANSITION_CONSTANTS.FOV_MAX_DEG;
+  const progress01 = Math.max(0, Math.min(1, rawElapsed / durationSec));
+
+  if (rawElapsed < flashStartSec) {
+    const tunnelT = Math.max(0, Math.min(1, rawElapsed / flashStartSec));
+    const smoothTunnel = tunnelT * tunnelT * (3 - 2 * tunnelT);
+    return {
+      active: true,
+      isShortRematch,
+      phase: 'tunnel',
+      elapsedSec: rawElapsed,
+      durationSec,
+      progress01,
+      syncPercent: Math.min(99, Math.floor(tunnelT * 100)),
+      flashAlpha01: 0,
+      fovOffsetDeg: maxFov * smoothTunnel,
+      sectorCode,
+    };
+  }
+
+  const flashDur = Math.max(0.05, durationSec - flashStartSec);
+  const u = Math.max(0, Math.min(1, (rawElapsed - flashStartSec) / flashDur));
+  const inv = 1 - u;
+  return {
+    active: true,
+    isShortRematch,
+    phase: 'flash',
+    elapsedSec: rawElapsed,
+    durationSec,
+    progress01,
+    syncPercent: 100,
+    flashAlpha01: inv * inv,
+    fovOffsetDeg: maxFov * inv * inv * inv,
+    sectorCode,
+  };
+}
+
+/**
+ * 開幕作戦コール（ダイブ展開から 1.5 秒後確定発火）のミッション別短文を返す。
+ */
+export function buildKacchoOpeningCallText(stageId: VrStageId | null): string {
+  switch (stageId) {
+    case 'chapter1_lab':
+      return 'ドローンは連射で落とせ！';
+    case 'chapter1_boss_atlas':
+      return 'ATLAS-01 の装甲を砕くぞ！';
+    case 'sector02_cyber_takeshiba':
+      return '柱を使って狙撃を切れ！';
+    case 'practice_abstract':
+    default:
+      return '赤い波に合わせて反転だ！';
+  }
+}
+
+/**
+ * PR #7: 相棒カッチョ 実戦重要 6 シーン専用の優先度＆クールダウン（最低 8.0 秒）コントローラ。
+ * - 高優先度（P1: `shield_pinch`, `big_chance`）のみクールダウン中／P2表示中でも割り込み表示を許可する。
+ * - 通常優先度（P2: `opening_call`, `reversal_chance`, `energy_full`, `pace_climax`）は 8.0 秒間隔を厳守する。
+ */
+export class VrKacchoAdviceController {
+  private seq = 0;
+  private active: VrKacchoActiveAdviceState | null = null;
+  private lastEmittedAtSec = -Infinity;
+  private openingCallFired = false;
+  private energyFullNotified = false;
+  private shieldPinchNotified = false;
+  private paceClimaxFired = false;
+  private lastReversalChanceAtSec = -Infinity;
+  private lastBigChanceAtSec = -Infinity;
+
+  reset(): void {
+    this.active = null;
+    this.lastEmittedAtSec = -Infinity;
+    this.openingCallFired = false;
+    this.energyFullNotified = false;
+    this.shieldPinchNotified = false;
+    this.paceClimaxFired = false;
+    this.lastReversalChanceAtSec = -Infinity;
+    this.lastBigChanceAtSec = -Infinity;
+  }
+
+  getActive(): VrKacchoActiveAdviceState | null {
+    return this.active;
+  }
+
+  hasOpeningCallFired(): boolean {
+    return this.openingCallFired;
+  }
+
+  step(
+    nowSec: number,
+    stageId: VrStageId | null,
+    allowOpeningCall = true,
+  ): {
+    readonly emitted: boolean;
+    readonly active: VrKacchoActiveAdviceState | null;
+  } {
+    const safeNow = sanitizeNonNegativeNumber(nowSec, 0);
+    if (
+      this.active !== null &&
+      safeNow >= this.active.expiresAtSec - FLOAT_EPS
+    ) {
+      this.active = null;
+    }
+
+    if (
+      allowOpeningCall &&
+      !this.openingCallFired &&
+      safeNow >= VR_KACCHO_ADVICE_CONSTANTS.OPENING_CALL_DELAY_SEC - FLOAT_EPS
+    ) {
+      const entry: VrKacchoAdviceEntry = {
+        sceneId: 'opening_call',
+        priority: 2,
+        textJa: buildKacchoOpeningCallText(stageId),
+        emotion: 'happy',
+        tone: 'cyan',
+        durationSec: VR_KACCHO_ADVICE_CONSTANTS.DISPLAY_DURATION_SEC,
+        bounce: true,
+        glow: true,
+      };
+      if (this.tryActivate(entry, safeNow)) {
+        this.openingCallFired = true;
+        return { emitted: true, active: this.active };
+      }
+    }
+
+    return { emitted: false, active: this.active };
+  }
+
+  syncVitals(
+    nowSec: number,
+    shield: number,
+    maxShield: number,
+    energy: number,
+    maxEnergy: number,
+  ): {
+    readonly emitted: boolean;
+    readonly active: VrKacchoActiveAdviceState | null;
+  } {
+    const safeNow = sanitizeNonNegativeNumber(nowSec, 0);
+    if (
+      this.active !== null &&
+      safeNow >= this.active.expiresAtSec - FLOAT_EPS
+    ) {
+      this.active = null;
+    }
+
+    // Scene 4: シールド 40% 以下のピンチ警告（P1 高優先度割り込み、>40% で再アーム）
+    const shieldRatio = maxShield > 0 ? shield / maxShield : 1;
+    if (shieldRatio > VR_KACCHO_ADVICE_CONSTANTS.SHIELD_PINCH_RATIO + FLOAT_EPS) {
+      this.shieldPinchNotified = false;
+    } else if (!this.shieldPinchNotified && shield > 0) {
+      const entry: VrKacchoAdviceEntry = {
+        sceneId: 'shield_pinch',
+        priority: 1,
+        textJa: 'シールド危ない！回避優先だ！',
+        emotion: 'alert',
+        tone: 'orange',
+        durationSec: VR_KACCHO_ADVICE_CONSTANTS.DISPLAY_DURATION_SEC,
+        bounce: true,
+        glow: false,
+      };
+      if (this.tryActivate(entry, safeNow)) {
+        this.shieldPinchNotified = true;
+        return { emitted: true, active: this.active };
+      }
+    }
+
+    // Scene 3: 必殺技エネルギー 100% 満タン（満タン中 1 回のみ、消費後に再アーム）
+    if (energy < maxEnergy - FLOAT_EPS) {
+      this.energyFullNotified = false;
+    } else if (!this.energyFullNotified && maxEnergy > 0) {
+      const entry: VrKacchoAdviceEntry = {
+        sceneId: 'energy_full',
+        priority: 2,
+        textJa: 'エネルギー満タン！必殺技いけ！',
+        emotion: 'excited',
+        tone: 'gold',
+        durationSec: VR_KACCHO_ADVICE_CONSTANTS.DISPLAY_DURATION_SEC,
+        bounce: true,
+        glow: true,
+      };
+      if (this.tryActivate(entry, safeNow)) {
+        this.energyFullNotified = true;
+        return { emitted: true, active: this.active };
+      }
+    }
+
+    return { emitted: false, active: this.active };
+  }
+
+  tryEmitReversalChance(
+    nowSec: number,
+    variant: 'heavy' | 'sniper',
+  ): {
+    readonly emitted: boolean;
+    readonly active: VrKacchoActiveAdviceState | null;
+  } {
+    const safeNow = sanitizeNonNegativeNumber(nowSec, 0);
+    if (
+      !this.openingCallFired &&
+      safeNow < VR_KACCHO_ADVICE_CONSTANTS.OPENING_CALL_DELAY_SEC
+    ) {
+      return { emitted: false, active: this.active };
+    }
+    if (
+      safeNow - this.lastReversalChanceAtSec <
+      VR_KACCHO_ADVICE_CONSTANTS.REVERSAL_CHANCE_SCENE_COOLDOWN_SEC - FLOAT_EPS
+    ) {
+      return { emitted: false, active: this.active };
+    }
+    const entry: VrKacchoAdviceEntry = {
+      sceneId: 'reversal_chance',
+      priority: 2,
+      textJa:
+        variant === 'sniper'
+          ? '狙撃だ！柱に隠れるか反転！'
+          : '赤から金に光ったら反転だ！',
+      emotion: 'alert',
+      tone: 'orange',
+      durationSec: VR_KACCHO_ADVICE_CONSTANTS.DISPLAY_DURATION_SEC,
+      bounce: true,
+      glow: true,
+    };
+    if (this.tryActivate(entry, safeNow)) {
+      this.lastReversalChanceAtSec = safeNow;
+      return { emitted: true, active: this.active };
+    }
+    return { emitted: false, active: this.active };
+  }
+
+  tryEmitBigChance(
+    nowSec: number,
+    variant: 'atlas_break' | 'relay_break',
+  ): {
+    readonly emitted: boolean;
+    readonly active: VrKacchoActiveAdviceState | null;
+  } {
+    const safeNow = sanitizeNonNegativeNumber(nowSec, 0);
+    if (
+      safeNow - this.lastBigChanceAtSec <
+      VR_KACCHO_ADVICE_CONSTANTS.BIG_CHANCE_SCENE_COOLDOWN_SEC - FLOAT_EPS
+    ) {
+      return { emitted: false, active: this.active };
+    }
+    const entry: VrKacchoAdviceEntry = {
+      sceneId: 'big_chance',
+      priority: 1,
+      textJa:
+        variant === 'atlas_break'
+          ? '装甲破壊！5秒間フル火力だ！'
+          : 'バリア崩壊！今だ畳みかけろ！',
+      emotion: 'excited',
+      tone: 'gold',
+      durationSec: VR_KACCHO_ADVICE_CONSTANTS.DISPLAY_DURATION_SEC,
+      bounce: true,
+      glow: true,
+    };
+    if (this.tryActivate(entry, safeNow)) {
+      this.lastBigChanceAtSec = safeNow;
+      return { emitted: true, active: this.active };
+    }
+    return { emitted: false, active: this.active };
+  }
+
+  tryEmitPaceClimax(nowSec: number): {
+    readonly emitted: boolean;
+    readonly active: VrKacchoActiveAdviceState | null;
+  } {
+    const safeNow = sanitizeNonNegativeNumber(nowSec, 0);
+    if (this.paceClimaxFired) {
+      return { emitted: false, active: this.active };
+    }
+    const entry: VrKacchoAdviceEntry = {
+      sceneId: 'pace_climax',
+      priority: 2,
+      textJa: 'あと少し！ペース最高だぜ！',
+      emotion: 'proud',
+      tone: 'gold',
+      durationSec: VR_KACCHO_ADVICE_CONSTANTS.DISPLAY_DURATION_SEC,
+      bounce: true,
+      glow: true,
+    };
+    if (this.tryActivate(entry, safeNow)) {
+      this.paceClimaxFired = true;
+      return { emitted: true, active: this.active };
+    }
+    return { emitted: false, active: this.active };
+  }
+
+  private canEmit(priority: VrKacchoAdvicePriority, nowSec: number): boolean {
+    if (
+      this.active !== null &&
+      nowSec >= this.active.expiresAtSec - FLOAT_EPS
+    ) {
+      this.active = null;
+    }
+    if (priority === 1) {
+      return this.active === null || this.active.entry.priority > priority;
+    }
+    if (this.active !== null) {
+      return false;
+    }
+    return (
+      nowSec - this.lastEmittedAtSec >=
+      VR_KACCHO_ADVICE_CONSTANTS.MIN_COOLDOWN_SEC - FLOAT_EPS
+    );
+  }
+
+  private tryActivate(entry: VrKacchoAdviceEntry, nowSec: number): boolean {
+    if (!this.canEmit(entry.priority, nowSec)) {
+      return false;
+    }
+    this.seq += 1;
+    this.lastEmittedAtSec = nowSec;
+    this.active = {
+      seq: this.seq,
+      entry,
+      startedAtSec: nowSec,
+      expiresAtSec: nowSec + entry.durationSec,
+    };
+    return true;
+  }
 }
 
 

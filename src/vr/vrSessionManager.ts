@@ -24,11 +24,13 @@ import type {
 } from './vrCombatTypes.ts';
 import {
   VrSafetyStateMachine,
+  canEnterVrStage,
   canExecuteVrAction,
   computePracticeScore,
   createGuardianMathChallenge,
   evaluateDirectVrUrlEntry,
   getVrStageTitleJa,
+  sanitizeSeenStoryMissionIds,
   verifyGuardianMathAnswer,
 } from './vrSafetyGuard.ts';
 import {
@@ -41,13 +43,16 @@ import {
   computeVrCombatClearRewards,
   evaluateDiverRankProgression,
   getStageArenaDefinition,
+  getVrStoryMissionDef,
   isBossAtlasUnlocked,
   isSector02CyberTakeshibaUnlocked,
   issueBulkNrPendingCards,
   issueSinglePendingCard,
+  recordSeenStoryMissionId,
   sanitizeZeroFrontierDiverProfile,
   sanitizeZeroFrontierEconomy,
   sellZCardForYen,
+  shouldAutoPlayStoryTheater,
   shouldRunChapter1Tutorial,
   toggleEquipZCard,
   type VrCardEquipToggleResult,
@@ -77,6 +82,7 @@ export interface VrSessionHostCallbacks {
     accessMode: VrAccessMode;
     bestScoreSoFar: number;
     runTutorial?: boolean;
+    isRematch?: boolean;
     hasSeenSector01Intro?: boolean;
     hasSeenBossAtlasIntro?: boolean;
     hasSeenSector02Intro?: boolean;
@@ -92,6 +98,9 @@ export interface VrSessionHostCallbacks {
   readonly onVrUiClickSe?: () => void;
   readonly onPreloadLobbySfx?: () => void;
   readonly onPlayLobbySe?: (event: VrCombatSePayload) => void;
+  /** PR #7: ストーリー導入シアター専用緊迫シンセ BGM 制御 */
+  readonly onStoryBgmStart?: () => void;
+  readonly onStoryBgmStop?: (immediate?: boolean) => void;
   /** PR #3: カードショップの円売買専用コールバック（戦闘中・リザルト時は絶対に呼ばない） */
   readonly getCityWalletBalanceYen?: () => number;
   readonly spendCityWalletYen?: (amount: number) => boolean;
@@ -395,6 +404,9 @@ export class VrSessionManager {
   private blockedBannerMessage: string | null = null;
   private toastMessage: string | null = null;
   private toastExpiresAtMs = 0;
+  private seenStoryMissionIds: VrStageId[] = [];
+  private storyTheaterStageId: VrStageId | null = null;
+  private storyTheaterMode: 'launch' | 'replay' | null = null;
 
   constructor(callbacks: VrSessionHostCallbacks, initialSave?: unknown) {
     this.callbacks = callbacks;
@@ -403,6 +415,13 @@ export class VrSessionManager {
     this.economy = sanitizeZeroFrontierEconomy(
       initialSave,
       this.diverProfile.diverRank,
+    );
+    const rawSaveObj =
+      initialSave && typeof initialSave === 'object' && !Array.isArray(initialSave)
+        ? (initialSave as Record<string, unknown>)
+        : null;
+    this.seenStoryMissionIds = sanitizeSeenStoryMissionIds(
+      rawSaveObj?.seenStoryMissionIds,
     );
     this.audio = new VrSynthAudioController(callbacks);
     const prefs = loadVrOnboardingPrefs();
@@ -491,6 +510,9 @@ export class VrSessionManager {
         equippedCardIds: [...this.economy.equippedCardIds],
       },
       lastCombatReward: this.lastCombatReward,
+      seenStoryMissionIds: [...this.seenStoryMissionIds],
+      storyTheaterStageId: this.storyTheaterStageId,
+      storyTheaterMode: this.storyTheaterMode,
     };
   }
 
@@ -513,6 +535,7 @@ export class VrSessionManager {
       this.lobbyModalOpen ||
       this.briefingModalOpen ||
       this.guardianModalOpen ||
+      this.storyTheaterStageId !== null ||
       this.isVrActive()
     );
   }
@@ -533,6 +556,7 @@ export class VrSessionManager {
       sector02ClearCount: this.diverProfile.sector02ClearCount,
       hasSeenSector02Intro: this.diverProfile.hasSeenSector02Intro,
       beatBlazeRecord: this.diverProfile.beatBlazeRecord,
+      seenStoryMissionIds: [...this.seenStoryMissionIds],
       zc: this.economy.zc,
       ownedCards: { ...this.economy.ownedCards },
       pendingDrops: this.economy.pendingDrops.map((d) => ({ ...d })),
@@ -547,6 +571,13 @@ export class VrSessionManager {
     this.economy = sanitizeZeroFrontierEconomy(
       raw,
       this.diverProfile.diverRank,
+    );
+    const rawSaveObj =
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)
+        : null;
+    this.seenStoryMissionIds = sanitizeSeenStoryMissionIds(
+      rawSaveObj?.seenStoryMissionIds,
     );
     this.lastProgression = null;
     this.lastCombatReward = null;
@@ -751,6 +782,9 @@ export class VrSessionManager {
     this.guard.closeLobby();
     this.lobbyModalOpen = false;
     this.briefingModalOpen = false;
+    this.storyTheaterStageId = null;
+    this.storyTheaterMode = null;
+    this.callbacks.onStoryBgmStop?.(true);
     this.guardianModalOpen = false;
     this.guardianModalTargetMode = null;
     this.guardianChallenge = null;
@@ -1097,7 +1131,73 @@ export class VrSessionManager {
     this.callbacks.onPlayLobbySe?.(event);
   }
 
-  startStage(stageId: VrStageId): boolean {
+  openStoryTheaterReplay(stageId: VrStageId): boolean {
+    if (this.disposed || this.isVrActive()) {
+      return false;
+    }
+    if (!getVrStoryMissionDef(stageId)) {
+      return false;
+    }
+    this.storyTheaterStageId = stageId;
+    this.storyTheaterMode = 'replay';
+    this.briefingModalOpen = false;
+    this.guardianModalOpen = false;
+    this.callbacks.clearAllInputs();
+    if (this.callbacks.onPlayLobbySe) {
+      this.callbacks.onPlayLobbySe({ kind: 'ui_confirm', heavy: false });
+    } else {
+      this.audio.playClickSe();
+    }
+    this.callbacks.onStoryBgmStart?.();
+    this.notifyStatusChanged();
+    return true;
+  }
+
+  completeStoryTheater(skipped: boolean): void {
+    if (this.disposed) return;
+    const stageId = this.storyTheaterStageId;
+    const mode = this.storyTheaterMode;
+    if (!stageId || !mode) return;
+
+    this.seenStoryMissionIds = recordSeenStoryMissionId(
+      this.seenStoryMissionIds,
+      stageId,
+    );
+    this.callbacks.onSaveDirty?.();
+
+    this.storyTheaterStageId = null;
+    this.storyTheaterMode = null;
+
+    if (mode === 'launch') {
+      this.callbacks.onStoryBgmStop?.(true);
+      this.startStage(stageId, { skipStoryTheater: true });
+      return;
+    }
+
+    this.callbacks.onStoryBgmStop?.(false);
+    if (skipped) {
+      this.callbacks.onVrUiClickSe?.();
+    }
+    this.lobbyModalOpen = this.guard.getPhase() === 'lobby';
+    this.notifyStatusChanged();
+  }
+
+  closeStoryTheaterToLobby(): void {
+    if (this.disposed) return;
+    if (this.storyTheaterStageId === null && this.storyTheaterMode === null) {
+      return;
+    }
+    this.storyTheaterStageId = null;
+    this.storyTheaterMode = null;
+    this.callbacks.onStoryBgmStop?.(false);
+    this.lobbyModalOpen = this.guard.getPhase() === 'lobby';
+    this.notifyStatusChanged();
+  }
+
+  startStage(
+    stageId: VrStageId,
+    options?: { readonly skipStoryTheater?: boolean },
+  ): boolean {
     if (this.disposed || this.isVrActive()) {
       return false;
     }
@@ -1126,6 +1226,46 @@ export class VrSessionManager {
       this.notifyStatusChanged();
       return false;
     }
+
+    const entryCheck = canEnterVrStage(this.guard.getAccessMode(), stageId);
+    if (!entryCheck.allowed) {
+      if (entryCheck.reason === 'requires_action_mode') {
+        this.setToast(
+          'この にんむ は ほごしゃ かくにん で アクションモード にすると あそべるよ！',
+        );
+      } else if (entryCheck.reason === 'mode_disabled') {
+        this.setToast(
+          'VRモード が「VRむこう」です。ほごしゃ せってい から きりかえてね。',
+        );
+      } else {
+        this.setToast('この VRステージ には ダイブ できません。');
+      }
+      this.notifyStatusChanged();
+      return false;
+    }
+
+    if (
+      !options?.skipStoryTheater &&
+      shouldAutoPlayStoryTheater({
+        stageId,
+        seenStoryMissionIds: this.seenStoryMissionIds,
+        isRematch: false,
+      })
+    ) {
+      this.storyTheaterStageId = stageId;
+      this.storyTheaterMode = 'launch';
+      this.lobbyModalOpen = false;
+      this.briefingModalOpen = false;
+      this.guardianModalOpen = false;
+      this.callbacks.clearAllInputs();
+      this.callbacks.onStoryBgmStart?.();
+      this.notifyStatusChanged();
+      return true;
+    }
+
+    this.storyTheaterStageId = null;
+    this.storyTheaterMode = null;
+    this.callbacks.onStoryBgmStop?.(true);
 
     const snapshot = this.callbacks.captureCitySnapshot();
     const entry = this.guard.enterStage(stageId, snapshot);
@@ -1188,6 +1328,7 @@ export class VrSessionManager {
           accessMode: this.guard.getAccessMode(),
           bestScoreSoFar,
           runTutorial,
+          isRematch: false,
           hasSeenSector01Intro: this.diverProfile.hasSeenSector01Intro,
           hasSeenBossAtlasIntro: this.diverProfile.hasSeenBossAtlasIntro,
           hasSeenSector02Intro: this.diverProfile.hasSeenSector02Intro,
@@ -1220,6 +1361,9 @@ export class VrSessionManager {
       err,
     );
     this.audio.stopAmbient();
+    this.callbacks.onStoryBgmStop?.(true);
+    this.storyTheaterStageId = null;
+    this.storyTheaterMode = null;
     this.vrVisualsActive = false;
     this.resetStageRuntimeState();
     this.lobbyModalOpen = false;
@@ -1398,6 +1542,7 @@ export class VrSessionManager {
         accessMode: this.guard.getAccessMode(),
         bestScoreSoFar,
         runTutorial,
+        isRematch: true,
         hasSeenSector01Intro: this.diverProfile.hasSeenSector01Intro,
         hasSeenBossAtlasIntro: this.diverProfile.hasSeenBossAtlasIntro,
         hasSeenSector02Intro: this.diverProfile.hasSeenSector02Intro,
@@ -1508,6 +1653,9 @@ export class VrSessionManager {
     if (this.disposed) return;
 
     this.audio.stopAmbient();
+    this.callbacks.onStoryBgmStop?.(true);
+    this.storyTheaterStageId = null;
+    this.storyTheaterMode = null;
     const snapshot =
       this.guard.beginReturnToCity() ?? this.fallbackCitySnapshot;
 
@@ -1562,6 +1710,9 @@ export class VrSessionManager {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.callbacks.onStoryBgmStop?.(true);
+    this.storyTheaterStageId = null;
+    this.storyTheaterMode = null;
     this.callbacks.onVrCombatStopAndPurge?.('city', 'family');
     this.audio.dispose();
     this.guard.dispose();

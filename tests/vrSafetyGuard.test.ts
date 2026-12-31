@@ -759,4 +759,57 @@ test('10. Stage title lookup and practice score boundary checks', () => {
   assert.equal(computePracticeScore(Number.NaN), 500);
 });
 
+// 11. PR #7: seenStoryMissionIds サニタイズ＆旧セーブ後方互換テスト
+test('11. seenStoryMissionIds sanitizes aliases, deduplicates, drops invalid entries, and preserves legacy saves', () => {
+  const legacy = sanitizeZeroFrontierSave({
+    accessMode: 'action',
+    guardianUnlocked: true,
+    totalDives: 3,
+    unlockedPracticeClear: false,
+    bestPracticeScore: 0,
+    bestPracticeTimeMs: null,
+    chapter1Cleared: false,
+  });
+  assert.equal(legacy.seenStoryMissionIds, undefined);
+
+  const sanitized = sanitizeZeroFrontierSave({
+    accessMode: 'action',
+    guardianUnlocked: true,
+    totalDives: 5,
+    unlockedPracticeClear: true,
+    bestPracticeScore: 900,
+    bestPracticeTimeMs: 15000,
+    chapter1Cleared: true,
+    seenStoryMissionIds: [
+      'chapter1_sim',
+      'chapter1_lab',
+      'unknown_stage',
+      123,
+      null,
+      'chapter1_boss_atlas',
+      'sector02_cyber_takeshiba',
+      'sector02_cyber_takeshiba',
+    ],
+  });
+  assert.deepEqual(sanitized.seenStoryMissionIds, [
+    'chapter1_lab',
+    'chapter1_boss_atlas',
+    'sector02_cyber_takeshiba',
+  ]);
+
+  const sm = new VrSafetyStateMachine(sanitized);
+  assert.deepEqual(sm.getSaveRecord().seenStoryMissionIds, [
+    'chapter1_lab',
+    'chapter1_boss_atlas',
+    'sector02_cyber_takeshiba',
+  ]);
+
+  const malformed = sanitizeZeroFrontierSave({
+    accessMode: 'family',
+    guardianUnlocked: false,
+    seenStoryMissionIds: 'invalid',
+  });
+  assert.deepEqual(malformed.seenStoryMissionIds, []);
+});
+
 console.log(`\nALL ${passed} VR SAFETY GUARD TESTS PASSED.`);

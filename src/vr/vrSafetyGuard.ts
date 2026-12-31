@@ -454,8 +454,33 @@ export function sanitizeZeroFrontierSave(raw: unknown): ZeroFrontierSaveRecord {
   if (obj.beatBlazeRecord !== undefined) {
     record.beatBlazeRecord = obj.beatBlazeRecord === true;
   }
+  if (obj.seenStoryMissionIds !== undefined) {
+    record.seenStoryMissionIds = sanitizeSeenStoryMissionIds(
+      obj.seenStoryMissionIds,
+    );
+  }
 
   return record;
+}
+
+/**
+ * 視聴済みストーリーミッション ID 配列を既知ステージ ID（'chapter1_sim' -> 'chapter1_lab' 正規化）の重複なし配列へサニタイズする。
+ */
+export function sanitizeSeenStoryMissionIds(raw: unknown): VrStageId[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: VrStageId[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (typeof item !== 'string') continue;
+    const normalized = item === 'chapter1_sim' ? 'chapter1_lab' : item;
+    if (!VALID_STAGE_IDS.has(normalized) || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(normalized as VrStageId);
+  }
+  return out;
 }
 
 /**
@@ -890,6 +915,9 @@ export class VrSafetyStateMachine {
     }
     if (this.save.hasSeenBossAtlasIntro !== undefined) {
       out.hasSeenBossAtlasIntro = this.save.hasSeenBossAtlasIntro;
+    }
+    if (this.save.seenStoryMissionIds !== undefined) {
+      out.seenStoryMissionIds = [...this.save.seenStoryMissionIds];
     }
     return out;
   }
