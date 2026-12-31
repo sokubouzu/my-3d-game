@@ -288,6 +288,8 @@ export interface ZeroFrontierDiverProfile {
   sector02ClearCount: number;
   hasSeenSector02Intro: boolean;
   beatBlazeRecord: boolean;
+  /** PR #8: 前回の世界順位（旧セーブ互換オプショナル） */
+  lastWorldRank?: number | null;
 }
 
 export interface VrOfficialRankingNpcEntry {
@@ -298,6 +300,30 @@ export interface VrOfficialRankingNpcEntry {
   readonly score: number;
   readonly styleJa: string;
   readonly diverRankLabel: string;
+  readonly titleJa: string;
+  readonly prizeYenBillions: number;
+  readonly prizeLabelJa: string;
+  readonly sponsors: readonly string[];
+  readonly legendEpisodeJa: string;
+  readonly isGatekeeper?: boolean;
+}
+
+export interface VrGlobalDiverPopulationInfo {
+  readonly totalDivers: number;
+  readonly dailyNewDivers: number;
+  readonly formattedHeaderJa: string;
+}
+
+export interface VrWorldRankStats {
+  readonly worldRank: number | null;
+  readonly totalDivers: number;
+  readonly dailyNewDivers: number;
+  readonly topPercent: number | null;
+  readonly topPercentLabelJa: string;
+  readonly nextMilestoneRank: number | null;
+  readonly scoreNeededForNextMilestone: number;
+  readonly nextMilestoneLabelJa: string;
+  readonly inTop100: boolean;
 }
 
 export interface VrRankingBoardRow {
@@ -310,6 +336,14 @@ export interface VrRankingBoardRow {
   readonly diverRankLabel: string;
   readonly isPlayer: boolean;
   readonly inTop100: boolean;
+  readonly id?: string;
+  readonly titleJa?: string;
+  readonly prizeLabelJa?: string;
+  readonly sponsors?: readonly string[];
+  readonly legendEpisodeJa?: string;
+  readonly isGatekeeper?: boolean;
+  readonly topPercentLabelJa?: string;
+  readonly nextMilestoneLabelJa?: string;
 }
 
 export interface VrDiverProgressionSummary {
@@ -329,37 +363,78 @@ export interface VrDiverProgressionSummary {
   readonly fastestSector02Sec?: number | null;
   readonly beatBlazeRecordThisRun?: boolean;
   readonly blazeTargetSec?: number;
+  readonly totalGlobalDivers?: number;
+  readonly overtakenDiversCount?: number;
+  readonly worldRankTopPercentLabelJa?: string;
+  readonly nextMilestoneLabelJa?: string;
 }
 
 export const VR_OFFICIAL_TOP_RANKERS: readonly VrOfficialRankingNpcEntry[] = [
   {
     rank: 1,
-    id: 'ranker_ren_kagura',
-    nameJa: 'レン・カグラ',
-    callsign: 'ZERO-ONE',
+    id: 'ranker_zero_kamishiro',
+    nameJa: 'カミシロ・レン',
+    callsign: 'ZERO',
     score: 98500,
     styleJa: 'ノーダメージ反転の絶対王者',
     diverRankLabel: 'RANK S',
+    titleJa: '絶対王者 // 伝説のパイオニア',
+    prizeYenBillions: 420,
+    prizeLabelJa: '生涯獲得賞金 420 億円',
+    sponsors: ['HYPERION DYNAMICS', 'TOKYO QUANTUM'],
+    legendEpisodeJa:
+      '世界 2,000 万人の頂点に君臨する絶対王者。世界決勝戦は同時視聴 8,000 万人を記録し、電脳竹芝をノーダメージ 01:42 で制覇。伝説の LEGEND カードを世界で唯一自力発掘した男。',
   },
   {
     rank: 2,
-    id: 'ranker_minato_akari',
+    id: 'ranker_blaze_minato',
     nameJa: 'ミナト・アカリ',
     callsign: 'BLAZE',
     score: 89200,
-    styleJa: '高速突撃＆ブレードの人気スター選手',
-    diverRankLabel: 'RANK A+',
+    styleJa: '高速突撃＆ブレードの女王',
+    diverRankLabel: 'RANK S-',
+    titleJa: '最年少 200 億突破 // 高速機動の女王',
+    prizeYenBillions: 265,
+    prizeLabelJa: '生涯獲得賞金 265 億円',
+    sponsors: ['AERO-FLUX', 'CYBER TAKESHIBA CORP'],
+    legendEpisodeJa:
+      '史上最年少で獲得賞金 200 億円を突破した高速機動の女王。電脳竹芝の公式基準タイム 03:00 の保持者であり、彼女の愛用カスタム Z-カードは現実のオークションで 3 億円の値がついた。',
   },
   {
     rank: 3,
-    id: 'ranker_gou_tachibana',
-    nameJa: 'ゴウ・タチバナ',
-    callsign: 'TITAN',
+    id: 'ranker_aegis_kurogane',
+    nameJa: 'クロガネ・テツ',
+    callsign: 'AEGIS',
     score: 81400,
-    styleJa: '重火力キャノンで正面突破するベテラン',
+    styleJa: 'PERFECT 反転無傷の鉄壁防衛',
+    diverRankLabel: 'RANK A+',
+    titleJa: '鉄壁の守護神 // 完全防御マイスター',
+    prizeYenBillions: 188,
+    prizeLabelJa: '生涯獲得賞金 188 億円',
+    sponsors: ['KUROGANE HEAVY IND.', 'NEO-SHIELD'],
+    legendEpisodeJa:
+      'あらゆる猛攻を PERFECT 反転だけで無傷突破する『鉄壁の守護神』。彼のシグネチャーモデル Z-カードは発売 3 秒で全世界完売。',
+  },
+  {
+    rank: 100,
+    id: 'ranker_gatekeeper_tachibana',
+    nameJa: 'タチバナ',
+    callsign: 'GATEKEEPER',
+    score: 38000,
+    styleJa: '攻守完璧なプロリーグの門番',
     diverRankLabel: 'RANK A',
+    titleJa: 'メジャープロ契約圏内の門番',
+    prizeYenBillions: 12,
+    prizeLabelJa: '年間スポンサー契約 12 億円',
+    sponsors: ['BAYSIDE TELECOM'],
+    legendEpisodeJa:
+      '世界登録 2,000 万人超の上位 0.0005%——ここから先がメジャープロ契約圏内。街の誰もが名前を知る『プロリーグの門番』。',
+    isGatekeeper: true,
   },
 ] as const;
+
+export const VR_LEGENDARY_RANKERS: readonly VrOfficialRankingNpcEntry[] =
+  VR_OFFICIAL_TOP_RANKERS;
 
 export interface ZeroFrontierSaveRecord {
   accessMode: VrAccessMode;
@@ -391,6 +466,8 @@ export interface ZeroFrontierSaveRecord {
   beatBlazeRecord?: boolean;
   /** PR #7 (UPGRADE-ZF5-STORY-THEATER-AND-DIVE): 視聴済みストーリーシアター ID（後方互換オプショナル） */
   seenStoryMissionIds?: string[];
+  /** PR #8 (UPGRADE-ZF6-HUD-IMPACT-AND-RANKING): 前回の世界順位（後方互換オプショナル） */
+  lastWorldRank?: number | null;
 }
 
 export interface VrCityReturnSnapshot {
@@ -789,6 +866,7 @@ export function createDefaultZeroFrontierDiverProfile(): ZeroFrontierDiverProfil
     sector02ClearCount: 0,
     hasSeenSector02Intro: false,
     beatBlazeRecord: false,
+    lastWorldRank: null,
   };
 }
 

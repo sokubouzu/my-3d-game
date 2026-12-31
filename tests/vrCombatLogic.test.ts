@@ -38,12 +38,15 @@ import {
   computeClusterPulseTrigger,
   computeDodgeCooldownScale,
   computeEnemyTimeScale,
+  computeGlobalDiverPopulation,
   computePlayerAttackEffect,
+  computePlayerHitKnockback,
   computePlayerSpeedMultiplier,
   computeProvisionalOfficialRank,
   computeVrCombatClearRewards,
   computeVrCombatScoreAndRank,
   computeVrDiveTransitionState,
+  computeWorldRankStats,
   computeZCardCombatModifiers,
   computeZeroNovaFxState,
   computeZeroNovaKnockbackOffset,
@@ -53,17 +56,24 @@ import {
   createInitialDataRelayStates,
   didBeatBlazeRecord,
   drawEvolutionChoices,
+  evaluateAtlasBusterSequence,
   evaluateBlazePace,
   evaluateDiverRankProgression,
+  evaluatePlasmaBladeSequence,
+  evaluatePlayerDamageFeedbackState,
   evaluateRealSfxPlaybackPlan,
   evaluateReversalTiming,
   evaluateSniperLaserLine,
+  evaluateVrVsCardState,
+  formatSpecialCutinHeadline,
+  formatSpecialHitPopupLabel,
   getDataRelayBarrierDamageMult,
   getRequiredSfxKeysForEquippedCards,
   getShopCardAvailability,
   getStageArenaDefinition,
   getVrDiveSectorCode,
   getVrStoryMissionDef,
+  getVrVsCardSpec,
   getZCardDefById,
   getZCardEquipSlotLimit,
   intersectSegmentWithMonoliths2D,
@@ -83,7 +93,9 @@ import {
   selectSector02DiveCommsScript,
   sellZCardForYen,
   shouldAutoPlayStoryTheater,
+  shouldEmitLowShieldPulse,
   shouldRunChapter1Tutorial,
+  shouldShowVrVsCard,
   simulateTimedCombatSequence,
   stepBoostPadsAndBuff,
   stepBossAtlasState,
@@ -94,12 +106,15 @@ import {
   VR_BOOST_PAD_CONSTANTS,
   VR_BOSS_ATLAS_CONSTANTS,
   VR_COMBAT_CONSTANTS,
+  VR_DAMAGE_FEEDBACK_CONSTANTS,
   VR_DATA_RELAY_CONSTANTS,
   VR_DIVE_TRANSITION_CONSTANTS,
   VR_EVOLUTION_CATALOG,
   VR_KACCHO_ADVICE_CONSTANTS,
   VR_SECTOR02_BLAZE_CONSTANTS,
+  VR_SPECIAL_MOVE_CONSTANTS,
   VR_TUTORIAL_CONSTANTS,
+  VR_VS_CARD_CONSTANTS,
   type VrCombatActionKind,
   type VrCombatResultSummary,
   type VrDefeatReasonKind,
@@ -108,6 +123,7 @@ import {
   type VrTelegraphWaveSpec,
 } from '../src/vr/vrCombatTypes.ts';
 import {
+  VR_LEGENDARY_RANKERS,
   VR_OFFICIAL_TOP_RANKERS,
   VR_ZCARD_CATALOG,
   VR_ZCARD_MAX_PENDING_DROPS,
@@ -2382,8 +2398,8 @@ test('20. Diver rank promotion UNRANKED -> RANK E, provisional ranking progressi
   assert.equal(firstClear.progression.previousProvisionalRank, null);
   assert.ok(
     firstClear.progression.newProvisionalRank !== null &&
-      firstClear.progression.newProvisionalRank >= 4 &&
-      firstClear.progression.newProvisionalRank <= 99,
+      firstClear.progression.newProvisionalRank >= 2_500_000 &&
+      firstClear.progression.newProvisionalRank <= 9_800_000,
   );
   assert.equal(firstClear.nextProfile.diverRank, 'RANK_E');
   assert.equal(firstClear.nextProfile.bestScore, 2800);
@@ -2410,15 +2426,15 @@ test('20. Diver rank promotion UNRANKED -> RANK E, provisional ranking progressi
   assert.equal(secondClear.nextProfile.clearCount, 2);
   assert.equal(secondClear.nextProfile.totalReversals, 11);
 
-  // 高スコア単調性検証（スコア増加で順位番号が絶対に悪化しない）
+  // 高スコア単調性検証（スコア増加で世界順位番号が絶対に悪化しない）
   const scores = [500, 1500, 3000, 6000, 12000, 40000, 81400, 89200, 98500];
-  let prevRank = 100;
+  let prevRank = 10_000_000;
   for (const s of scores) {
     const r = computeProvisionalOfficialRank('RANK_E', s, 1);
     assert.ok(r !== null && r <= prevRank, `Rank regressed at score=${s}: ${r} > ${prevRank}`);
     prevRank = r;
   }
-  assert.equal(prevRank, 1);
+  assert.ok(prevRank >= 2_500_000 && prevRank <= 9_800_000);
 });
 
 // =============================================================================
@@ -2436,30 +2452,32 @@ test('21. Reception android Aria rank-based dialogue and Official Ranking Board 
   assert.ok(rankEDlg.ariaLineJa.includes('おかえりなさい、公式ダイバー'));
   assert.ok(rankEDlg.kacchoLineJa.includes('S ランク'));
 
-  // 公式トップランカー3名の仕様整合
-  assert.equal(VR_OFFICIAL_TOP_RANKERS.length, 3);
-  assert.equal(VR_OFFICIAL_TOP_RANKERS[0].nameJa, 'レン・カグラ');
-  assert.equal(VR_OFFICIAL_TOP_RANKERS[0].callsign, 'ZERO-ONE');
+  // PR #8 伝説ランカー4名の仕様整合（#1 ZERO / #2 BLAZE / #3 AEGIS / #100 GATEKEEPER）
+  assert.equal(VR_OFFICIAL_TOP_RANKERS.length, 4);
+  assert.equal(VR_OFFICIAL_TOP_RANKERS[0].nameJa, 'カミシロ・レン');
+  assert.equal(VR_OFFICIAL_TOP_RANKERS[0].callsign, 'ZERO');
   assert.equal(VR_OFFICIAL_TOP_RANKERS[0].score, 98500);
   assert.equal(VR_OFFICIAL_TOP_RANKERS[1].nameJa, 'ミナト・アカリ');
   assert.equal(VR_OFFICIAL_TOP_RANKERS[1].callsign, 'BLAZE');
   assert.equal(VR_OFFICIAL_TOP_RANKERS[1].score, 89200);
-  assert.equal(VR_OFFICIAL_TOP_RANKERS[2].nameJa, 'ゴウ・タチバナ');
-  assert.equal(VR_OFFICIAL_TOP_RANKERS[2].callsign, 'TITAN');
+  assert.equal(VR_OFFICIAL_TOP_RANKERS[2].nameJa, 'クロガネ・テツ');
+  assert.equal(VR_OFFICIAL_TOP_RANKERS[2].callsign, 'AEGIS');
   assert.equal(VR_OFFICIAL_TOP_RANKERS[2].score, 81400);
+  assert.equal(VR_OFFICIAL_TOP_RANKERS[3].rank, 100);
+  assert.equal(VR_OFFICIAL_TOP_RANKERS[3].callsign, 'GATEKEEPER');
 
-  // 未クリア時ボード：Top 3 + プレイヤー UNRANKED（圏外）
+  // 未クリア時ボード：伝説ランカー4名 + プレイヤー UNRANKED（圏外）
   const unrankedBoard = buildOfficialRankingBoard(
     createDefaultZeroFrontierDiverProfile(),
   );
-  assert.equal(unrankedBoard.length, 4);
+  assert.equal(unrankedBoard.length, 5);
   assert.equal(unrankedBoard[0].rankLabelJa, '#1');
-  assert.equal(unrankedBoard[3].isPlayer, true);
-  assert.equal(unrankedBoard[3].rank, null);
-  assert.equal(unrankedBoard[3].rankLabelJa, 'UNRANKED（圏外）');
-  assert.equal(unrankedBoard[3].inTop100, false);
+  assert.equal(unrankedBoard[4].isPlayer, true);
+  assert.equal(unrankedBoard[4].rank, null);
+  assert.equal(unrankedBoard[4].rankLabelJa, 'UNRANKED（圏外）');
+  assert.equal(unrankedBoard[4].inTop100, false);
 
-  // クリア後ボード：Top 3 + プレイヤー Top 100 仮順位ハイライト
+  // クリア後ボード：伝説ランカー4名 + プレイヤー世界順位（RANK E: 250万〜980万位）
   const rankedBoard = buildOfficialRankingBoard({
     diverRank: 'RANK_E',
     bestScore: 5400,
@@ -2467,13 +2485,17 @@ test('21. Reception android Aria rank-based dialogue and Official Ranking Board 
     totalReversals: 4,
     hasSeenSector01Intro: true,
   });
-  assert.equal(rankedBoard.length, 4);
+  assert.equal(rankedBoard.length, 5);
   const playerRow = rankedBoard.find((r) => r.isPlayer);
   assert.ok(playerRow !== undefined);
-  assert.ok(playerRow.rank !== null && playerRow.rank >= 4 && playerRow.rank <= 99);
-  assert.equal(playerRow.rankLabelJa, `#${playerRow.rank}`);
+  assert.ok(
+    playerRow.rank !== null &&
+      playerRow.rank >= 2_500_000 &&
+      playerRow.rank <= 9_800_000,
+  );
+  assert.ok(playerRow.rankLabelJa.includes(playerRow.rank.toLocaleString('en-US')));
   assert.equal(playerRow.score, 5400);
-  assert.equal(playerRow.inTop100, true);
+  assert.equal(playerRow.inTop100, false);
 });
 
 // =============================================================================
@@ -3477,9 +3499,9 @@ test('PR4-4. RANK D promotion, fastestAtlasSec update, ranking jump, unlock gate
     rankEProfile.bestScore,
     rankEProfile.clearCount,
   );
-  assert.ok(rankEProvisional !== null && rankEProvisional > 30);
+  assert.ok(rankEProvisional !== null && rankEProvisional > 2_500_000);
 
-  // 初回ボス撃破（78.4秒）：RANK E -> RANK D（アデプト）昇格・仮順位大幅ジャンプアップ・fastestAtlasSec 保存
+  // 初回ボス撃破（78.4秒）：RANK E -> RANK D（アデプト）昇格・世界順位大幅ジャンプアップ・fastestAtlasSec 保存
   const firstBossWin = evaluateDiverRankProgression(rankEProfile, {
     stageId: 'chapter1_boss_atlas',
     outcome: 'victory',
@@ -3495,7 +3517,7 @@ test('PR4-4. RANK D promotion, fastestAtlasSec update, ranking jump, unlock gate
   assert.ok(
     firstBossWin.progression.newProvisionalRank !== null &&
       rankEProvisional !== null &&
-      firstBossWin.progression.newProvisionalRank < rankEProvisional - 15,
+      firstBossWin.progression.newProvisionalRank < rankEProvisional - 500_000,
   );
 
   // 2回目撃破（遅いタイム 85.0秒）は fastestAtlasSec 上書きしない、速いタイム 62.5秒のみ更新
@@ -4415,6 +4437,307 @@ test('PR7-4. Kaccho 6-scene advice controller enforces 1.5s opening call, 8.0s c
   assert.equal(paceRes.active?.entry.sceneId, 'pace_climax');
   // pace_climax は 1ラン1回のみ
   assert.equal(ctrl.tryEmitPaceClimax(30.0).emitted, false);
+});
+
+// =============================================================================
+// PR #8 (UPGRADE-ZF6-HUD-IMPACT-AND-RANKING)
+// =============================================================================
+
+test('PR8-1. Global diver population exceeds 10M and grows monotonically with rank, clears, dives, and score', () => {
+  const baseProfile = createDefaultZeroFrontierDiverProfile();
+  const popUnranked = computeGlobalDiverPopulation(baseProfile, 0);
+  assert.ok(popUnranked.totalDivers >= 12_400_000);
+  assert.ok(popUnranked.dailyNewDivers > 0);
+  assert.ok(popUnranked.formattedHeaderJa.includes('WORLD DIVERS:'));
+  assert.ok(popUnranked.formattedHeaderJa.includes('TODAY'));
+
+  const rankEProfile = {
+    ...baseProfile,
+    diverRank: 'RANK_E' as VrDiverRank,
+    clearCount: 1,
+    bestScore: 5000,
+  };
+  const popE = computeGlobalDiverPopulation(rankEProfile, 3);
+  assert.ok(popE.totalDivers > popUnranked.totalDivers);
+  assert.ok(popE.totalDivers >= 14_850_000);
+
+  const rankDProfile = {
+    ...rankEProfile,
+    diverRank: 'RANK_D' as VrDiverRank,
+    clearCount: 3,
+    bestScore: 10000,
+    atlasClearCount: 1,
+  };
+  const popD = computeGlobalDiverPopulation(rankDProfile, 8);
+  assert.ok(popD.totalDivers > popE.totalDivers);
+  assert.ok(popD.totalDivers >= 18_640_000);
+
+  const rankCProfile = {
+    ...rankDProfile,
+    diverRank: 'RANK_C' as VrDiverRank,
+    clearCount: 6,
+    bestScore: 22000,
+    sector02ClearCount: 2,
+  };
+  const popC = computeGlobalDiverPopulation(rankCProfile, 15);
+  assert.ok(popC.totalDivers > popD.totalDivers);
+  assert.ok(popC.totalDivers >= 23_480_000);
+});
+
+test('PR8-2. Realistic world rank bands, top%, next milestone, and legacy save compatibility', () => {
+  const unrankedStats = computeWorldRankStats(
+    createDefaultZeroFrontierDiverProfile(),
+    0,
+  );
+  assert.equal(unrankedStats.worldRank, null);
+  assert.equal(unrankedStats.topPercentLabelJa, '圏外');
+  assert.equal(unrankedStats.inTop100, false);
+
+  const rE = computeProvisionalOfficialRank('RANK_E', 4500, 1);
+  assert.ok(rE !== null && rE >= 2_500_000 && rE <= 9_800_000);
+
+  const rD = computeProvisionalOfficialRank('RANK_D', 7500, 2);
+  assert.ok(rD !== null && rD >= 250_000 && rD <= 1_800_000);
+
+  const rC = computeProvisionalOfficialRank('RANK_C', 14000, 4);
+  assert.ok(rC !== null && rC >= 12_000 && rC <= 180_000);
+
+  const statsC = computeWorldRankStats(
+    {
+      ...createDefaultZeroFrontierDiverProfile(),
+      diverRank: 'RANK_C',
+      bestScore: 14000,
+      clearCount: 4,
+      sector02ClearCount: 1,
+    },
+    10,
+  );
+  assert.ok(statsC.worldRank !== null && statsC.worldRank >= 12_000 && statsC.worldRank <= 180_000);
+  assert.ok(statsC.topPercentLabelJa.includes('上位'));
+  assert.ok(statsC.nextMilestoneLabelJa.length > 0);
+  assert.equal(statsC.inTop100, false);
+
+  // 旧セーブ（lastWorldRank 未保持）互換サニタイズ
+  const legacySanitized = sanitizeZeroFrontierDiverProfile({
+    diverRank: 'RANK_E',
+    bestScore: 5200,
+    clearCount: 1,
+    totalReversals: 5,
+    hasSeenSector01Intro: true,
+  });
+  assert.equal(legacySanitized.lastWorldRank, null);
+});
+
+test('PR8-3. Rank progression overtake count and 4 legendary rankers dossier catalog', () => {
+  const rankE = {
+    ...createDefaultZeroFrontierDiverProfile(),
+    diverRank: 'RANK_E' as VrDiverRank,
+    bestScore: 4200,
+    clearCount: 1,
+    totalReversals: 4,
+    lastWorldRank: null,
+  };
+  const jumpRes = evaluateDiverRankProgression(
+    rankE,
+    {
+      stageId: 'chapter1_boss_atlas',
+      outcome: 'victory',
+      totalScore: 8400,
+      reversalCount: 9,
+      missionTimeMs: 72_000,
+    },
+    5,
+  );
+  assert.ok(jumpRes.progression.overtakenDiversCount !== undefined);
+  assert.ok(jumpRes.progression.overtakenDiversCount > 500_000);
+  assert.equal(
+    jumpRes.nextProfile.lastWorldRank,
+    jumpRes.progression.newProvisionalRank,
+  );
+  assert.ok(jumpRes.progression.totalGlobalDivers !== undefined && jumpRes.progression.totalGlobalDivers > 10_000_000);
+
+  // 伝説ランカー図鑑 4 名検証（賞金・スポンサー・エピソード完備）
+  assert.equal(VR_LEGENDARY_RANKERS.length, 4);
+  const zero = VR_LEGENDARY_RANKERS[0];
+  const blaze = VR_LEGENDARY_RANKERS[1];
+  const aegis = VR_LEGENDARY_RANKERS[2];
+  const gatekeeper = VR_LEGENDARY_RANKERS[3];
+  assert.equal(zero.callsign, 'ZERO');
+  assert.equal(zero.prizeYenBillions, 420);
+  assert.ok(zero.sponsors.includes('HYPERION DYNAMICS'));
+  assert.ok(zero.legendEpisodeJa.length > 20);
+  assert.equal(blaze.callsign, 'BLAZE');
+  assert.equal(blaze.prizeYenBillions, 265);
+  assert.ok(blaze.sponsors.includes('AERO-FLUX'));
+  assert.equal(aegis.callsign, 'AEGIS');
+  assert.equal(aegis.prizeYenBillions, 188);
+  assert.ok(aegis.sponsors.includes('KUROGANE HEAVY IND.'));
+  assert.equal(gatekeeper.rank, 100);
+  assert.equal(gatekeeper.callsign, 'GATEKEEPER');
+  assert.equal(gatekeeper.isGatekeeper, true);
+  assert.ok(gatekeeper.prizeLabelJa.includes('12'));
+});
+
+test('PR8-4. Damage vignette (0.34s), suit hit flash (0.24s), 35% low-shield danger, 2.6s SE pulse, and safe knockback clamp', () => {
+  const fresh = evaluatePlayerDamageFeedbackState({
+    hitVignetteElapsedSec: 0,
+    suitHitElapsedSec: 0,
+    shield: 35,
+    maxShield: 100,
+    isCombatPlaying: true,
+    lowStimulus: false,
+  });
+  assert.equal(fresh.hitVignetteAlpha01, 1);
+  assert.equal(fresh.suitHitFlash01, 1);
+  assert.equal(fresh.isLowShieldDanger, true);
+
+  const lowStim = evaluatePlayerDamageFeedbackState({
+    hitVignetteElapsedSec: 0,
+    suitHitElapsedSec: 0,
+    shield: 36,
+    maxShield: 100,
+    isCombatPlaying: true,
+    lowStimulus: true,
+  });
+  assert.equal(lowStim.hitVignetteAlpha01, 0.45);
+  assert.equal(lowStim.isLowShieldDanger, false);
+
+  const expired = evaluatePlayerDamageFeedbackState({
+    hitVignetteElapsedSec: VR_DAMAGE_FEEDBACK_CONSTANTS.VIGNETTE_DURATION_SEC,
+    suitHitElapsedSec: VR_DAMAGE_FEEDBACK_CONSTANTS.SUIT_FLASH_DURATION_SEC,
+    shield: 20,
+    maxShield: 100,
+    isCombatPlaying: false,
+  });
+  assert.equal(expired.hitVignetteAlpha01, 0);
+  assert.equal(expired.suitHitFlash01, 0);
+  assert.equal(expired.isLowShieldDanger, false);
+
+  // 2.6s 危機パルス判定
+  const p1 = shouldEmitLowShieldPulse({
+    isLowShieldDanger: true,
+    isPaused: false,
+    isCombatPlaying: true,
+    timerSec: 1.5,
+    dtSec: 0.8,
+  });
+  assert.equal(p1.emit, false);
+  const p2 = shouldEmitLowShieldPulse({
+    isLowShieldDanger: true,
+    isPaused: false,
+    isCombatPlaying: true,
+    timerSec: p1.nextTimerSec,
+    dtSec: 0.35,
+  });
+  assert.equal(p2.emit, true);
+  const paused = shouldEmitLowShieldPulse({
+    isLowShieldDanger: true,
+    isPaused: true,
+    isCombatPlaying: true,
+    timerSec: 2.5,
+    dtSec: 0.5,
+  });
+  assert.equal(paused.emit, false);
+  assert.equal(paused.nextTimerSec, 0);
+
+  // ノックバック：攻撃元反対方向へ押し出し＋アリーナ外クランプ
+  const sector02Arena = getStageArenaDefinition('sector02_cyber_takeshiba');
+  const kb = computePlayerHitKnockback({
+    playerX: 0,
+    playerZ: 0,
+    sourceX: 0,
+    sourceZ: -5,
+    damage: 18,
+    arenaDef: sector02Arena,
+  });
+  assert.ok(kb.targetZ > 0);
+  assert.equal(kb.pushDistM, VR_DAMAGE_FEEDBACK_CONSTANTS.PLAYER_KNOCKBACK_HEAVY_M);
+  const kbEdge = computePlayerHitKnockback({
+    playerX: 37.8,
+    playerZ: 0,
+    sourceX: 30,
+    sourceZ: 0,
+    damage: 20,
+    arenaDef: sector02Arena,
+  });
+  assert.ok(kbEdge.targetX <= sector02Arena.maxX - VR_COMBAT_CONSTANTS.PLAYER_RADIUS_M + 1e-4);
+});
+
+test('PR8-5. VS Card 1.6s catalog, skip/rematch/tutorial rules, and concise BLAZE reaction lines', () => {
+  const s2 = getVrVsCardSpec('sector02_cyber_takeshiba');
+  const boss = getVrVsCardSpec('chapter1_boss_atlas');
+  const s1 = getVrVsCardSpec('chapter1_lab');
+  assert.ok(s2 !== null && s2.headerTag.includes('#2 BLAZE') && s2.subtitleJa.includes('265'));
+  assert.ok(boss !== null && boss.headerTag.includes('ATLAS-01'));
+  assert.ok(s1 !== null && s1.headerTag.includes('SECTOR-01'));
+
+  assert.equal(shouldShowVrVsCard({ stageId: 'sector02_cyber_takeshiba', isRematch: false, runTutorial: false }), true);
+  assert.equal(shouldShowVrVsCard({ stageId: 'sector02_cyber_takeshiba', isRematch: true, runTutorial: false }), false);
+  assert.equal(shouldShowVrVsCard({ stageId: 'chapter1_lab', isRematch: false, runTutorial: true }), false);
+
+  const mid = evaluateVrVsCardState({ stageId: 'sector02_cyber_takeshiba', elapsedSec: 0.8 });
+  assert.ok(mid !== null && mid.active === true);
+  assert.ok(Math.abs(mid.progress01 - 0.5) < 1e-6);
+  const done = evaluateVrVsCardState({
+    stageId: 'sector02_cyber_takeshiba',
+    elapsedSec: VR_VS_CARD_CONSTANTS.DURATION_SEC,
+  });
+  assert.equal(done, null);
+
+  // 戦闘中ライバル割り込みは短文（14文字以内）
+  assert.ok(SECTOR02_BLAZE_INTERRUPT_LINES.relayAllDestroyed.textJa.length <= 14);
+  assert.ok(SECTOR02_BLAZE_INTERRUPT_LINES.phase3Overclock.textJa.length <= 14);
+});
+
+test('PR8-6. Plasma Blade 4-stage sequence, Atlas Buster charge/beam, headlines, hit popups, and gleam SE preload', () => {
+  const dash = evaluatePlasmaBladeSequence(0.08, 0.04);
+  assert.equal(dash.phase, 'dash');
+  assert.ok(dash.afterimageIndex >= 0 && dash.afterimageIndex < VR_SPECIAL_MOVE_CONSTANTS.PLASMA_BLADE_AFTERIMAGE_COUNT);
+  assert.equal(dash.shouldTriggerSlash, false);
+
+  const slash = evaluatePlasmaBladeSequence(
+    VR_SPECIAL_MOVE_CONSTANTS.PLASMA_BLADE_DASH_DURATION_SEC,
+    0.14,
+  );
+  assert.equal(slash.phase, 'slash_hitstop');
+  assert.equal(slash.shouldTriggerSlash, true);
+  assert.equal(slash.shouldTriggerDetonate, false);
+
+  const detonateAt =
+    VR_SPECIAL_MOVE_CONSTANTS.PLASMA_BLADE_DASH_DURATION_SEC +
+    VR_SPECIAL_MOVE_CONSTANTS.PLASMA_BLADE_DETONATE_DELAY_SEC;
+  const detonate = evaluatePlasmaBladeSequence(detonateAt, detonateAt - 0.02);
+  assert.equal(detonate.phase, 'delayed_detonate');
+  assert.equal(detonate.shouldTriggerDetonate, true);
+
+  const finished = evaluatePlasmaBladeSequence(detonateAt + 0.2, detonateAt + 0.1);
+  assert.equal(finished.phase, 'done');
+  assert.equal(finished.isFinished, true);
+
+  // Atlas Buster: 0.14s チャージ -> 0.65s ビーム (4 ticks)
+  const charge = evaluateAtlasBusterSequence(0.07, 0.03);
+  assert.equal(charge.phase, 'charge');
+  assert.equal(charge.shouldFireBeam, false);
+  const fire = evaluateAtlasBusterSequence(
+    VR_SPECIAL_MOVE_CONSTANTS.ATLAS_BUSTER_CHARGE_DURATION_SEC,
+    0.12,
+  );
+  assert.equal(fire.phase, 'beam');
+  assert.equal(fire.shouldFireBeam, true);
+  assert.equal(fire.activeTickIndex, 0);
+  const beamEnd = evaluateAtlasBusterSequence(
+    VR_SPECIAL_MOVE_CONSTANTS.ATLAS_BUSTER_CHARGE_DURATION_SEC +
+      VR_SPECIAL_MOVE_CONSTANTS.ATLAS_BUSTER_BEAM_DURATION_SEC,
+    0.75,
+  );
+  assert.equal(beamEnd.isFinished, true);
+
+  assert.equal(formatSpecialCutinHeadline('plasma_blade'), '⚡ PLASMA BLADE // FLASH SLASH');
+  assert.equal(formatSpecialHitPopupLabel('plasma_blade', 5), '⚡ FLASH SLASH ×5 HIT!!');
+  assert.equal(formatSpecialHitPopupLabel('zero_nova', 7), '⚡ ZERO NOVA ×7 HIT!!');
+
+  const bladeSfx = getRequiredSfxKeysForEquippedCards(['plasma_blade_kai']);
+  assert.ok(bladeSfx.includes('vr_card_gleam_3'));
 });
 
 console.log(`\nALL ${passed} VR COMBAT LOGIC TESTS PASSED`);

@@ -23,8 +23,8 @@ export const VR_COMBAT_CONSTANTS = {
   FLOAT_EPS: 1e-7,
   PLAYER_RADIUS_M: 0.42,
   PLAYER_MAX_SHIELD: 100,
-  /** HP(シールド) 30%以下でピンチ警告・カッチョ即時戦術コール発火 */
-  PLAYER_LOW_SHIELD_THRESHOLD: 30,
+  /** HP(シールド) 35%以下で危機警告・カッチョ即時戦術コール発火 */
+  PLAYER_LOW_SHIELD_THRESHOLD: 35,
   PLAYER_MAX_ENERGY: 100,
   /** 回避ステップ定数 */
   DODGE_COOLDOWN_SEC: 0.8,
@@ -61,12 +61,12 @@ export const VR_COMBAT_CONSTANTS = {
   ZERO_NOVA_RADIUS_M: 16.5,
   ZERO_NOVA_DAMAGE: 110,
   ZERO_NOVA_STUN_SEC: 3.4,
-  /** ゼロ・ノヴァ 4層派手演出定数（PR #2.5） */
+  /** ゼロ・ノヴァ 4層派手演出定数（PR #2.5 / PR #8 統一 0.07s ヒットストップ） */
   ZERO_NOVA_CUTIN_DURATION_SEC: 0.75,
   ZERO_NOVA_SHAKE_DURATION_SEC: 0.26,
   ZERO_NOVA_FOV_PULSE_DURATION_SEC: 0.34,
   ZERO_NOVA_FOV_PULSE_MAX_DEG: 7.5,
-  ZERO_NOVA_HITSTOP_SEC: 0.06,
+  ZERO_NOVA_HITSTOP_SEC: 0.07,
   /** 初心者の別解：エネルギー制御端末起動による補給 */
   TERMINAL_ENERGY_GAIN: 35,
   TERMINAL_SHIELD_HEAL: 40,
@@ -1315,6 +1315,111 @@ export interface VrCombatHudSnapshot {
   readonly boostRemainingSec: number;
   readonly boostEnergyBonus: number;
   readonly boostDodgeCdRemainingSec: number;
+  readonly isLowShieldDanger: boolean;
+  readonly lowShieldSeverity01: number;
+  readonly damagePopup: VrDamagePopupSnapshot | null;
+  readonly vsCard: VrVsCardHudSnapshot | null;
+  readonly specialHitPopup: VrSpecialHitPopupSnapshot | null;
+}
+
+export const VR_DAMAGE_FEEDBACK_CONSTANTS = {
+  VIGNETTE_DURATION_SEC: 0.34,
+  SUIT_FLASH_DURATION_SEC: 0.24,
+  HEAVY_DAMAGE_THRESHOLD: 15,
+  LOW_SHIELD_DANGER_RATIO: 0.35,
+  LOW_SHIELD_WARN_INTERVAL_SEC: 2.6,
+  PLAYER_KNOCKBACK_LIGHT_M: 0.48,
+  PLAYER_KNOCKBACK_HEAVY_M: 0.85,
+  DAMAGE_POPUP_DURATION_SEC: 0.72,
+} as const;
+
+export const VR_VS_CARD_CONSTANTS = {
+  DURATION_SEC: 1.6,
+} as const;
+
+export const VR_SPECIAL_MOVE_CONSTANTS = {
+  PLASMA_BLADE_DASH_DURATION_SEC: 0.16,
+  PLASMA_BLADE_SLASH_RADIUS_M: 8.2,
+  PLASMA_BLADE_HITSTOP_SEC: 0.08,
+  PLASMA_BLADE_DETONATE_DELAY_SEC: 0.12,
+  PLASMA_BLADE_AFTERIMAGE_COUNT: 4,
+  TRI_MISSILE_STAGGER_SEC: 0.08,
+  ATLAS_BUSTER_CHARGE_DURATION_SEC: 0.14,
+  ATLAS_BUSTER_BEAM_DURATION_SEC: 0.65,
+  ATLAS_BUSTER_BEAM_DIAMETER_M: 2.4,
+  ATLAS_BUSTER_TICK_COUNT: 4,
+  SPECIAL_HIT_POPUP_DURATION_SEC: 1.15,
+} as const;
+
+export interface VrPlayerDamageFeedbackState {
+  readonly hitVignetteAlpha01: number;
+  readonly suitHitFlash01: number;
+  readonly isLowShieldDanger: boolean;
+  readonly lowShieldSeverity01: number;
+}
+
+export interface VrDamagePopupSnapshot {
+  readonly seq: number;
+  readonly damage: number;
+  readonly heavy: boolean;
+}
+
+export interface VrVsCardSpec {
+  readonly stageId: Exclude<VrStageId, 'practice_abstract'>;
+  readonly headerTag: string;
+  readonly titleJa: string;
+  readonly subtitleJa: string;
+  readonly quoteJa: string;
+  readonly accentColor: string;
+  readonly secondaryColor: string;
+  readonly icon: string;
+}
+
+export interface VrVsCardHudSnapshot {
+  readonly active: boolean;
+  readonly stageId: Exclude<VrStageId, 'practice_abstract'>;
+  readonly headerTag: string;
+  readonly titleJa: string;
+  readonly subtitleJa: string;
+  readonly quoteJa: string;
+  readonly accentColor: string;
+  readonly secondaryColor: string;
+  readonly icon: string;
+  readonly elapsedSec: number;
+  readonly durationSec: number;
+  readonly progress01: number;
+}
+
+export interface VrSpecialHitPopupSnapshot {
+  readonly seq: number;
+  readonly specialMoveId: VrSpecialMoveId;
+  readonly hitCount: number;
+  readonly labelJa: string;
+}
+
+export type VrPlasmaBladePhase =
+  | 'idle'
+  | 'dash'
+  | 'slash_hitstop'
+  | 'delayed_detonate'
+  | 'done';
+
+export interface VrPlasmaBladeSequenceEval {
+  readonly phase: VrPlasmaBladePhase;
+  readonly dashProgress01: number;
+  readonly afterimageIndex: number;
+  readonly shouldTriggerSlash: boolean;
+  readonly shouldTriggerDetonate: boolean;
+  readonly isFinished: boolean;
+}
+
+export interface VrAtlasBusterSequenceEval {
+  readonly phase: 'idle' | 'charge' | 'beam' | 'done';
+  readonly chargeProgress01: number;
+  readonly beamProgress01: number;
+  readonly shouldFireBeam: boolean;
+  readonly activeTickIndex: number;
+  readonly isFinished: boolean;
 }
 
 export function createInitialVrCombatHudSnapshot(): VrCombatHudSnapshot {
@@ -1378,5 +1483,10 @@ export function createInitialVrCombatHudSnapshot(): VrCombatHudSnapshot {
     boostRemainingSec: 0,
     boostEnergyBonus: 0,
     boostDodgeCdRemainingSec: 0,
+    isLowShieldDanger: false,
+    lowShieldSeverity01: 0,
+    damagePopup: null,
+    vsCard: null,
+    specialHitPopup: null,
   };
 }

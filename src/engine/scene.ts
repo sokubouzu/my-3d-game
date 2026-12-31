@@ -811,6 +811,7 @@ export interface GameEngineHandle {
   skipVrTutorial: () => void;
   startVrMainBattleFromTutorial: () => void;
   skipVrDiveComms: () => void;
+  skipVrVsCard: () => void;
   selectVrCombatEvolution: (id: VrEvolutionId) => void;
   /** PR #7: ストーリー導入シアター操作 API */
   openVrStoryTheater: (stageId: VrStageId) => void;
@@ -5913,6 +5914,7 @@ export function startGameEngine(
         !vrStatusNow.lobbyModalOpen &&
         vrStatusNow.storyTheaterStageId === null &&
         !(vrCombatManager?.isDiveTransitionActive() ?? false) &&
+        !(vrCombatManager?.isVsCardActive() ?? false) &&
         !(vrCombatManager?.isEvolutionSelectionOpen() ?? false);
 
       if (!vrCanControl) {
@@ -11913,6 +11915,13 @@ export function startGameEngine(
       if (isDisposed || !vrCombatManager) return;
       soundManager.unlock(false);
       if (vrCombatManager.skipDiveComms()) {
+        emitStatus();
+      }
+    },
+    skipVrVsCard: () => {
+      if (isDisposed || !vrCombatManager) return;
+      soundManager.unlock(false);
+      if (vrCombatManager.skipVsCard()) {
         emitStatus();
       }
     },

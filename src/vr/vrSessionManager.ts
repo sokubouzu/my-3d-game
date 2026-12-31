@@ -556,6 +556,7 @@ export class VrSessionManager {
       sector02ClearCount: this.diverProfile.sector02ClearCount,
       hasSeenSector02Intro: this.diverProfile.hasSeenSector02Intro,
       beatBlazeRecord: this.diverProfile.beatBlazeRecord,
+      lastWorldRank: this.diverProfile.lastWorldRank ?? null,
       seenStoryMissionIds: [...this.seenStoryMissionIds],
       zc: this.economy.zc,
       ownedCards: { ...this.economy.ownedCards },
@@ -972,7 +973,11 @@ export class VrSessionManager {
     const prevClearCount = this.diverProfile.clearCount;
     const prevAtlasClearCount = this.diverProfile.atlasClearCount;
     const prevSector02ClearCount = this.diverProfile.sector02ClearCount;
-    const progEval = evaluateDiverRankProgression(this.diverProfile, summary);
+    const progEval = evaluateDiverRankProgression(
+      this.diverProfile,
+      summary,
+      this.guard.getSaveRecord().totalDives,
+    );
     this.diverProfile = progEval.nextProfile;
     this.lastProgression = progEval.progression;
 

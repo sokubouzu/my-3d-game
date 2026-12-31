@@ -1253,6 +1253,9 @@ export function App() {
   const handleSkipVrDiveComms = useCallback(() => {
     engineRef.current?.skipVrDiveComms();
   }, []);
+  const handleSkipVrVsCard = useCallback(() => {
+    engineRef.current?.skipVrVsCard();
+  }, []);
   const handleSelectVrEvolution = useCallback((id: VrEvolutionId) => {
     engineRef.current?.selectVrCombatEvolution(id);
   }, []);
@@ -4079,6 +4082,7 @@ export function App() {
             onSkipTutorial={handleSkipVrTutorial}
             onStartMainBattleFromTutorial={handleStartVrMainBattleFromTutorial}
             onSkipDiveComms={handleSkipVrDiveComms}
+            onSkipVsCard={handleSkipVrVsCard}
             onSelectEvolution={handleSelectVrEvolution}
             onRestartStage={handleRestartVrStage}
             onAbortStage={handleAbortVrStage}

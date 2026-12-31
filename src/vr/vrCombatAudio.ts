@@ -59,7 +59,7 @@ const BGM_DUCK_HOLD_SEC = 0.12;
 const BGM_DUCK_RELEASE_SEC = 0.22;
 const BGM_DUCK_GAIN = 0.38;
 
-const SHIELD_LOW_WARN_COOLDOWN_SEC = 2.5;
+const SHIELD_LOW_WARN_COOLDOWN_SEC = 2.4;
 const EPS_GAIN = 0.0001;
 
 /** D Major Pentatonic 上昇ルート（コンボ倍率 1.0 -> 1.5 に応じて 6 段階上昇） */
@@ -1172,9 +1172,13 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
       case 'player_hit': {
         const res = this.tryPlayRealSfx(ctx, now, 'vr_player_hit', {
           priority: 10,
+          gainScale: event.heavy ? 1.12 : 1.0,
         });
         if (res === 'fallback') {
           this.playSePlayerHit(ctx, now);
+        }
+        if (event.heavy) {
+          this.playSePlayerHitHeavySub(ctx, now);
         }
         break;
       }
@@ -1368,26 +1372,41 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
         break;
       }
       case 'card_plasma_blade': {
-        const gleamRes = this.tryPlayRealSfx(ctx, now, 'vr_card_gleam_1', {
+        const iaiRes = this.tryPlayRealSfx(ctx, now, 'vr_reversal_slash', {
+          priority: 12,
+          forceWet: true,
+        });
+        const gleamRes = this.tryPlayRealSfx(ctx, now, 'vr_card_gleam_3', {
           priority: 11,
+          delaySec: 0.03,
           forceWet: true,
         });
         const slashRes = this.tryPlayRealSfx(ctx, now, 'vr_melee_hit_4', {
           priority: 12,
-          delaySec: 0.08,
+          delaySec: 0.06,
           forceWet: true,
         });
-        if (gleamRes === 'fallback' && slashRes === 'fallback') {
+        if (
+          iaiRes === 'fallback' &&
+          gleamRes === 'fallback' &&
+          slashRes === 'fallback'
+        ) {
           this.playSeReversalSuccess(ctx, now, 1.4, true);
         }
         break;
       }
       case 'card_atlas_buster': {
-        const res = this.tryPlayRealSfx(ctx, now, 'vr_cannon_fire_2', {
+        const cannonRes = this.tryPlayRealSfx(ctx, now, 'vr_cannon_fire_2', {
           priority: 12,
           forceWet: true,
         });
-        if (res === 'fallback') {
+        const blastRes = this.tryPlayRealSfx(ctx, now, 'vr_nova_blast', {
+          priority: 11,
+          delaySec: 0.04,
+          gainScale: 0.85,
+          forceWet: true,
+        });
+        if (cannonRes === 'fallback' && blastRes === 'fallback') {
           this.playSeZeroNovaCast(ctx, now);
         }
         break;
@@ -4219,7 +4238,29 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     );
   }
 
-  /** 11. シールド低下警告: 落ち着いた2音パルス警告（内部クールダウン 2.5秒） */
+  /** 10b. 大ダメージ（15以上）時の追加重低音衝撃パンチ（耳に優しく存在感あるサブ thump） */
+  private playSePlayerHitHeavySub(ctx: AudioContext, now: number): void {
+    if (!this.seBus) return;
+    const sub = ctx.createOscillator();
+    const lpf = ctx.createBiquadFilter();
+    const env = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(115, now);
+    sub.frequency.exponentialRampToValueAtTime(38, now + 0.19);
+    lpf.type = 'lowpass';
+    lpf.frequency.value = 340;
+    env.gain.setValueAtTime(EPS_GAIN, now);
+    env.gain.linearRampToValueAtTime(0.32, now + 0.008);
+    env.gain.exponentialRampToValueAtTime(EPS_GAIN, now + 0.24);
+    sub.connect(lpf);
+    lpf.connect(env);
+    env.connect(this.seBus);
+    sub.start(now);
+    sub.stop(now + 0.26);
+    this.registerVoice('se', 10, [sub], [lpf, env], sub);
+  }
+
+  /** 11. シールド低下警告: 落ち着いた2音パルス警告（内部クールダウン 2.4秒、2.6秒間隔で再生） */
   private playSeShieldLowWarn(ctx: AudioContext, now: number): void {
     if (!this.seBus || !this.seWetSend) return;
     const tones = [
@@ -4250,7 +4291,7 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
       lpf.frequency.value = 1850;
 
       env.gain.setValueAtTime(EPS_GAIN, t0);
-      env.gain.linearRampToValueAtTime(0.18, t0 + 0.012);
+      env.gain.linearRampToValueAtTime(0.14, t0 + 0.012);
       env.gain.exponentialRampToValueAtTime(EPS_GAIN, t0 + tones[i].dur);
 
       osc.connect(lpf);
