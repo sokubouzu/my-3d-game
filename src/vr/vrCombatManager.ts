@@ -612,9 +612,6 @@ export class VrCombatManager {
 
   // セクター01模擬戦・ボス戦開始時の非拘束ダイブ通信
   private readonly diveComms = new VrDiveCommsController();
-  private runHasSeenSector01Intro = false;
-  private runHasSeenBossAtlasIntro = false;
-  private runHasSeenSector02Intro = false;
   private dataRelays: readonly VrDataRelayState[] = [];
   private dataRelaysActive = false;
   private consecutiveReversalStreak = 0;
@@ -667,7 +664,6 @@ export class VrCombatManager {
   private moveInputY = 0;
   private pulseFireHeld = false;
   private hitstopRemainingSec = 0;
-  private hitFlash01 = 0;
   private novaFlash01 = 0;
   private novaFxElapsedSec = -1;
   private novaCutinRemainingSec = 0;
@@ -1199,9 +1195,6 @@ export class VrCombatManager {
     this.tutorialNextWaveCooldownSec = 0;
     this.tutorialWaveSeq = 0;
     this.tutorialNovaHintTimerSec = 0;
-    this.runHasSeenSector01Intro = Boolean(params.hasSeenSector01Intro);
-    this.runHasSeenBossAtlasIntro = Boolean(params.hasSeenBossAtlasIntro);
-    this.runHasSeenSector02Intro = Boolean(params.hasSeenSector02Intro);
     this.dataRelays = [];
     this.dataRelaysActive = false;
     this.consecutiveReversalStreak = 0;
@@ -1354,13 +1347,10 @@ export class VrCombatManager {
       this.syncTutorialVisualNow(0, 0, 0);
     } else if (params.stageId === 'chapter1_boss_atlas') {
       this.bossIntroBannerRemainingSec = 0;
-      this.runHasSeenBossAtlasIntro = true;
       this.host.onBossAtlasIntroSeen?.();
     } else if (params.stageId === 'sector02_cyber_takeshiba') {
-      this.runHasSeenSector02Intro = true;
       this.host.onSector02IntroSeen?.();
     } else if (params.stageId === 'chapter1_lab') {
-      this.runHasSeenSector01Intro = true;
       this.host.onSector01IntroSeen?.();
     }
     this.emitKacchoDirectiveFrame(0);
@@ -4118,7 +4108,6 @@ export class VrCombatManager {
     this.vsCardActive = false;
     this.vsCardElapsedSec = 0;
     this.hitstopRemainingSec = 0;
-    this.hitFlash01 = 0;
     this.hitVignetteElapsedSec = -1;
     this.suitHitElapsedSec = -1;
     this.lowShieldPulseTimerSec = 0;
@@ -4272,7 +4261,6 @@ export class VrCombatManager {
       isCombatPlaying: isCombatPlayingNow,
       lowStimulus: this.lowStimulus,
     });
-    this.hitFlash01 = dmgFeedback.hitVignetteAlpha01;
     this.tacticalSuit?.setHitFlashIntensity(dmgFeedback.suitHitFlash01);
     const lowShieldPulse = shouldEmitLowShieldPulse({
       isLowShieldDanger: dmgFeedback.isLowShieldDanger,
@@ -4713,7 +4701,6 @@ export class VrCombatManager {
 
     // PR #8: 長文開幕通信は廃止し、初回フラグ更新＋短い準備コールに整理
     if (st.stageId === 'chapter1_lab') {
-      this.runHasSeenSector01Intro = true;
       this.host.onSector01IntroSeen?.();
     }
     this.triggerCustomKacchoCallout(
@@ -5297,7 +5284,6 @@ export class VrCombatManager {
     this.consecutiveReversalStreak = 0;
     this.hitVignetteElapsedSec = 0;
     this.suitHitElapsedSec = 0;
-    this.hitFlash01 = this.lowStimulus ? 0.45 : 1.0;
     this.tacticalSuit?.setHitFlashIntensity(1.0);
 
     const roundedDamage = Math.max(1, Math.round(params.damage));
@@ -5497,7 +5483,6 @@ export class VrCombatManager {
     this.vsCardElapsedSec = 0;
     this.hitVignetteElapsedSec = -1;
     this.suitHitElapsedSec = -1;
-    this.hitFlash01 = 0;
     this.lowShieldPulseTimerSec = 0;
     this.damagePopup = null;
     this.damagePopupRemainingSec = 0;
