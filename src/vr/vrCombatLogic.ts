@@ -18,12 +18,14 @@ import {
   type VrCombatRewardGrant,
   type VrDiverProgressionSummary,
   type VrDiverRank,
+  type VrGlobalDiverPopulationInfo,
   type VrPendingCardDrop,
   type VrRankingBoardRow,
   type VrScenePhase,
   type VrSpecialMoveId,
   type VrStageId,
   type VrTargetKind,
+  type VrWorldRankStats,
   type VrZCardDef,
   type VrZCardId,
   type VrZCardRarity,
@@ -34,14 +36,18 @@ import {
   VR_BOOST_PAD_CONSTANTS,
   VR_BOSS_ATLAS_CONSTANTS,
   VR_COMBAT_CONSTANTS,
+  VR_DAMAGE_FEEDBACK_CONSTANTS,
   VR_DATA_RELAY_CONSTANTS,
   VR_DIVE_TRANSITION_CONSTANTS,
   VR_EVOLUTION_CATALOG,
   VR_KACCHO_ADVICE_CONSTANTS,
   VR_SECTOR02_BLAZE_CONSTANTS,
+  VR_SPECIAL_MOVE_CONSTANTS,
   VR_TUTORIAL_CONSTANTS,
+  VR_VS_CARD_CONSTANTS,
   type VrActiveTelegraphState,
   type VrArenaEnvironmentId,
+  type VrAtlasBusterSequenceEval,
   type VrBlazePaceHudSnapshot,
   type VrBlazePaceStatus,
   type VrBoostBuffState,
@@ -77,6 +83,8 @@ import {
   type VrKacchoCombarCategory,
   type VrKacchoCombarEntry,
   type VrKacchoCombarTrigger,
+  type VrPlasmaBladeSequenceEval,
+  type VrPlayerDamageFeedbackState,
   type VrPulseAttemptResult,
   type VrRealSfxKey,
   type VrRealSfxSpec,
@@ -92,6 +100,8 @@ import {
   type VrTutorialCompletionReason,
   type VrTutorialHudSnapshot,
   type VrTutorialStepId,
+  type VrVsCardHudSnapshot,
+  type VrVsCardSpec,
   type VrZCardCombatModifiers,
   type VrZeroNovaAttemptResult,
 } from './vrCombatTypes.ts';
@@ -3360,6 +3370,14 @@ export function sanitizeZeroFrontierDiverProfile(
   );
   const hasSeenSector02Intro = obj.hasSeenSector02Intro === true;
   const beatBlazeRecord = obj.beatBlazeRecord === true;
+  const lastWorldRank =
+    typeof obj.lastWorldRank === 'number' &&
+    Number.isFinite(obj.lastWorldRank) &&
+    Number.isInteger(obj.lastWorldRank) &&
+    obj.lastWorldRank >= 1 &&
+    obj.lastWorldRank <= 99_999_999
+      ? obj.lastWorldRank
+      : null;
 
   return {
     diverRank,
@@ -3375,19 +3393,123 @@ export function sanitizeZeroFrontierDiverProfile(
       typeof obj.sector02ClearCount === 'number' ? sector02ClearCount : 0,
     hasSeenSector02Intro,
     beatBlazeRecord,
+    lastWorldRank,
   };
 }
 
+const GLOBAL_POPULATION_BASE_BY_RANK: Readonly<Record<VrDiverRank, number>> = {
+  UNRANKED: 12_420_000,
+  RANK_E: 14_850_000,
+  RANK_D: 18_640_000,
+  RANK_C: 23_480_000,
+  RANK_B: 28_200_000,
+  RANK_A: 31_800_000,
+  RANK_S: 35_400_000,
+};
+
+const DAILY_NEW_DIVERS_BASE_BY_RANK: Readonly<Record<VrDiverRank, number>> = {
+  UNRANKED: 11_400,
+  RANK_E: 13_200,
+  RANK_D: 14_820,
+  RANK_C: 19_650,
+  RANK_B: 26_400,
+  RANK_A: 34_800,
+  RANK_S: 46_200,
+};
+
 /**
- * ダイバーランク・ベストスコア・クリア回数から、公式ランキングボードの仮順位（#1〜#99 または未認定 null）を算出する純粋関数。
- * - 未認定（UNRANKED）または未クリア時は null（UNRANKED（圏外））。
- * - RANK D（アデプト）昇格後は Top 28〜#4、RANK C（ベテラン）昇格後はさらに上位 #16〜#4 へ進出。
- * - スコアが高いほど単調非増加（同じか上位の順位番号）になる。
+ * 世界 1,000 万人超＆進行に応じて増加し続ける登録ダイバー総数と日次増加数を算出する純粋関数。
+ */
+export function computeGlobalDiverPopulation(
+  profile: Pick<
+    ZeroFrontierDiverProfile,
+    | 'diverRank'
+    | 'bestScore'
+    | 'clearCount'
+    | 'totalReversals'
+    | 'atlasClearCount'
+    | 'sector02ClearCount'
+  >,
+  totalDives = 0,
+): VrGlobalDiverPopulationInfo {
+  const base =
+    GLOBAL_POPULATION_BASE_BY_RANK[profile.diverRank] ??
+    GLOBAL_POPULATION_BASE_BY_RANK.UNRANKED;
+  const safeClears = Math.floor(sanitizeNonNegativeNumber(profile.clearCount, 0));
+  const safeDives = Math.floor(sanitizeNonNegativeNumber(totalDives, 0));
+  const safeScore = Math.floor(sanitizeNonNegativeNumber(profile.bestScore, 0));
+  const safeAtlas = Math.floor(
+    sanitizeNonNegativeNumber(profile.atlasClearCount, 0),
+  );
+  const safeS02 = Math.floor(
+    sanitizeNonNegativeNumber(profile.sector02ClearCount, 0),
+  );
+  const safeRev = Math.floor(
+    sanitizeNonNegativeNumber(profile.totalReversals, 0),
+  );
+
+  const growth =
+    safeClears * 18_420 +
+    safeDives * 6_350 +
+    safeAtlas * 24_800 +
+    safeS02 * 38_500 +
+    safeRev * 410 +
+    Math.min(250_000, Math.floor(safeScore * 2.4));
+
+  const totalDivers = base + growth;
+  const dailyBase =
+    DAILY_NEW_DIVERS_BASE_BY_RANK[profile.diverRank] ??
+    DAILY_NEW_DIVERS_BASE_BY_RANK.UNRANKED;
+  const dailyNewDivers =
+    dailyBase +
+    Math.min(
+      1_800,
+      safeClears * 120 + safeDives * 45 + Math.floor(safeScore / 150),
+    );
+  const formattedHeaderJa = `WORLD DIVERS: ${totalDivers.toLocaleString('en-US')} ▲ +${dailyNewDivers.toLocaleString('en-US')} TODAY`;
+
+  return {
+    totalDivers,
+    dailyNewDivers,
+    formattedHeaderJa,
+  };
+}
+
+export interface VrRankCalcExtras {
+  readonly atlasClearCount?: number;
+  readonly fastestAtlasSec?: number | null;
+  readonly sector02ClearCount?: number;
+  readonly fastestSector02Sec?: number | null;
+  readonly beatBlazeRecord?: boolean;
+}
+
+function interpolateRankInt(
+  score: number,
+  minScore: number,
+  maxScore: number,
+  startRank: number,
+  endRank: number,
+): number {
+  if (maxScore <= minScore) return endRank;
+  const t = Math.max(0, Math.min(1, (score - minScore) / (maxScore - minScore)));
+  return Math.round(startRank + (endRank - startRank) * t);
+}
+
+/**
+ * ダイバーランク・ベストスコア・クリア回数（＋ボス/第2章実績）から、世界 1,000 万人超リーグの現実的世界順位を算出する純粋関数。
+ * - 未認定（UNRANKED）または未クリア時は null（圏外）。
+ * - RANK E: 9,800,000 位 → 2,500,000 位
+ * - RANK D: 1,800,000 位 → 250,000 位
+ * - RANK C: 180,000 位 → 12,000 位
+ * - RANK B: 10,000 位 → 1,200 位
+ * - RANK A: 1,000 位 → 11 位（#100 GATEKEEPER 突破圏）
+ * - RANK S: 10 位 → #1（>=98,500 #1, >=89,200 #2, >=81,400 #3）
  */
 export function computeProvisionalOfficialRank(
   diverRank: VrDiverRank,
   bestScore: number,
   clearCount: number,
+  extras?: VrRankCalcExtras,
 ): number | null {
   if (diverRank === 'UNRANKED') {
     return null;
@@ -3398,69 +3520,235 @@ export function computeProvisionalOfficialRank(
     return null;
   }
 
-  if (safeScore >= VR_OFFICIAL_TOP_RANKERS[0].score) return 1;
-  if (safeScore >= VR_OFFICIAL_TOP_RANKERS[1].score) return 2;
-  if (safeScore >= VR_OFFICIAL_TOP_RANKERS[2].score) return 3;
+  const clearBonusScore = Math.min(2_500, Math.max(0, safeClears - 1) * 180);
+  const atlasBonusScore = extras?.atlasClearCount
+    ? Math.min(1_800, Math.floor(extras.atlasClearCount) * 260)
+    : 0;
+  const s02BonusScore = extras?.sector02ClearCount
+    ? Math.min(2_400, Math.floor(extras.sector02ClearCount) * 420)
+    : 0;
+  const blazeBonusScore = extras?.beatBlazeRecord ? 1_200 : 0;
+  const effectiveScore =
+    safeScore + clearBonusScore + atlasBonusScore + s02BonusScore + blazeBonusScore;
 
-  // RANK C（ベテラン）以上は電脳竹芝本戦制圧実績により Top 16〜#4 へさらに上位進出
-  if (RANK_C_OR_HIGHER.has(diverRank)) {
-    let vetRank: number;
-    if (safeScore <= 8000) {
-      // 0..8,000pt -> #16..#9
-      vetRank = 16 - (safeScore / 8000) * 7;
-    } else if (safeScore <= 25000) {
-      // 8,000..25,000pt -> #9..#6
-      vetRank = 9 - ((safeScore - 8000) / 17000) * 3;
-    } else {
-      // 25,000..81,399pt -> #6..#4
-      vetRank = 6 - ((safeScore - 25000) / 56400) * 2;
+  if (diverRank === 'RANK_S') {
+    if (safeScore >= VR_OFFICIAL_TOP_RANKERS[0].score) return 1;
+    if (safeScore >= VR_OFFICIAL_TOP_RANKERS[1].score) return 2;
+    if (safeScore >= VR_OFFICIAL_TOP_RANKERS[2].score) return 3;
+    return Math.max(
+      4,
+      Math.min(10, interpolateRankInt(safeScore, 45_000, 81_399, 10, 4)),
+    );
+  }
+
+  if (diverRank === 'RANK_A') {
+    if (safeScore >= VR_OFFICIAL_TOP_RANKERS[0].score) return 1;
+    if (safeScore >= VR_OFFICIAL_TOP_RANKERS[1].score) return 2;
+    if (safeScore >= VR_OFFICIAL_TOP_RANKERS[2].score) return 3;
+    if (safeScore >= VR_OFFICIAL_TOP_RANKERS[3].score) {
+      return Math.max(
+        11,
+        Math.min(100, interpolateRankInt(safeScore, 38_000, 81_399, 100, 11)),
+      );
     }
-    return Math.max(4, Math.min(16, Math.round(vetRank)));
+    return Math.max(
+      101,
+      Math.min(1_000, interpolateRankInt(effectiveScore, 10_000, 37_999, 1_000, 101)),
+    );
   }
 
-  // RANK D（アデプト）は ATLAS-01 鎮圧実績により Top 28〜#4 へ大幅ジャンプアップ
-  if (RANK_D_OR_HIGHER.has(diverRank)) {
-    let adeptRank: number;
-    if (safeScore <= 8000) {
-      // 0..8,000pt -> #28..#14
-      adeptRank = 28 - (safeScore / 8000) * 14;
-    } else if (safeScore <= 25000) {
-      // 8,000..25,000pt -> #14..#8
-      adeptRank = 14 - ((safeScore - 8000) / 17000) * 6;
-    } else {
-      // 25,000..81,399pt -> #8..#4
-      adeptRank = 8 - ((safeScore - 25000) / 56400) * 4;
+  if (diverRank === 'RANK_B') {
+    return Math.max(
+      1_200,
+      Math.min(10_000, interpolateRankInt(effectiveScore, 4_000, 45_000, 10_000, 1_200)),
+    );
+  }
+
+  if (diverRank === 'RANK_C') {
+    if (effectiveScore <= 8_000) {
+      return Math.max(
+        12_000,
+        Math.min(180_000, interpolateRankInt(effectiveScore, 0, 8_000, 180_000, 72_000)),
+      );
     }
-    return Math.max(4, Math.min(28, Math.round(adeptRank)));
+    return Math.max(
+      12_000,
+      Math.min(72_000, interpolateRankInt(effectiveScore, 8_000, 42_000, 72_000, 12_000)),
+    );
   }
 
-  // セクター01 認定ダイバー（RANK E）は Top 100 圏内（#99〜#4）へ滑らかに順位変動
-  let rawRank: number;
-  if (safeScore <= 6000) {
-    // 0..6,000pt -> #98..#30（C/B/A/S 評価更新で明確に順位上昇）
-    rawRank = 98 - (safeScore / 6000) * 68;
-  } else if (safeScore <= 20000) {
-    // 6,000..20,000pt -> #30..#14
-    rawRank = 30 - ((safeScore - 6000) / 14000) * 16;
-  } else {
-    // 20,000..81,399pt -> #14..#4
-    rawRank = 14 - ((safeScore - 20000) / 61400) * 10;
+  if (diverRank === 'RANK_D') {
+    if (effectiveScore <= 8_000) {
+      return Math.max(
+        250_000,
+        Math.min(1_800_000, interpolateRankInt(effectiveScore, 0, 8_000, 1_800_000, 840_000)),
+      );
+    }
+    return Math.max(
+      250_000,
+      Math.min(840_000, interpolateRankInt(effectiveScore, 8_000, 36_000, 840_000, 250_000)),
+    );
   }
-  return Math.max(4, Math.min(99, Math.round(rawRank)));
+
+  // RANK_E: 9,800,000 位 → 2,500,000 位（数百万人の新人をごぼう抜き）
+  if (effectiveScore <= 6_000) {
+    return Math.max(
+      2_500_000,
+      Math.min(9_800_000, interpolateRankInt(effectiveScore, 0, 6_000, 9_800_000, 5_600_000)),
+    );
+  }
+  return Math.max(
+    2_500_000,
+    Math.min(5_600_000, interpolateRankInt(effectiveScore, 6_000, 28_000, 5_600_000, 2_500_000)),
+  );
+}
+
+function formatTopPercentLabel(worldRank: number | null, totalDivers: number): {
+  readonly topPercent: number | null;
+  readonly labelJa: string;
+} {
+  if (worldRank === null || totalDivers <= 0) {
+    return { topPercent: null, labelJa: '圏外' };
+  }
+  const rawPct = Math.max(0.0001, Math.min(100, (worldRank / totalDivers) * 100));
+  if (rawPct < 0.01) {
+    return { topPercent: rawPct, labelJa: `上位 ${rawPct.toFixed(4)}%` };
+  }
+  if (rawPct < 0.1) {
+    return { topPercent: rawPct, labelJa: `上位 ${rawPct.toFixed(3)}%` };
+  }
+  if (rawPct < 1.0) {
+    return { topPercent: rawPct, labelJa: `上位 ${rawPct.toFixed(2)}%` };
+  }
+  return { topPercent: rawPct, labelJa: `上位 ${rawPct.toFixed(1)}%` };
 }
 
 /**
- * 公式トップランカー3名＋プレイヤー現在順位を統合したランキングボード行配列を構築する純粋関数。
+ * 世界順位・総競技人口・上位%・次の節目ボーダーをまとめて算出する純粋関数。
+ */
+export function computeWorldRankStats(
+  profile: ZeroFrontierDiverProfile,
+  totalDives = 0,
+): VrWorldRankStats {
+  const pop = computeGlobalDiverPopulation(profile, totalDives);
+  const worldRank = computeProvisionalOfficialRank(
+    profile.diverRank,
+    profile.bestScore,
+    profile.clearCount,
+    {
+      atlasClearCount: profile.atlasClearCount,
+      fastestAtlasSec: profile.fastestAtlasSec,
+      sector02ClearCount: profile.sector02ClearCount,
+      fastestSector02Sec: profile.fastestSector02Sec,
+      beatBlazeRecord: profile.beatBlazeRecord,
+    },
+  );
+  const pct = formatTopPercentLabel(worldRank, pop.totalDivers);
+
+  if (worldRank === null) {
+    return {
+      worldRank: null,
+      totalDivers: pop.totalDivers,
+      dailyNewDivers: pop.dailyNewDivers,
+      topPercent: null,
+      topPercentLabelJa: '圏外',
+      nextMilestoneRank: 9_800_000,
+      scoreNeededForNextMilestone: 100,
+      nextMilestoneLabelJa: 'セクター01模擬戦クリアで公式ランキング登録！',
+      inTop100: false,
+    };
+  }
+
+  let nextMilestoneRank: number | null = null;
+  let targetScore = profile.bestScore;
+  let nextMilestoneLabelJa = '世界王座 #1 君臨中！';
+
+  if (worldRank > 5_000_000) {
+    nextMilestoneRank = 5_000_000;
+    targetScore = 7_500;
+    const diff = Math.max(200, targetScore - profile.bestScore);
+    nextMilestoneLabelJa = `世界 TOP 5,000,000 まであとスコア +${diff.toLocaleString('en-US')}`;
+  } else if (worldRank > 2_500_000) {
+    nextMilestoneRank = 2_500_000;
+    targetScore = 24_000;
+    const diff = Math.max(250, targetScore - profile.bestScore);
+    nextMilestoneLabelJa =
+      profile.diverRank === 'RANK_E'
+        ? 'ATLAS-01 撃破（RANK D昇格）で 1,000,000位台へ大幅ジャンプ！'
+        : `世界 TOP 2,500,000 まであとスコア +${diff.toLocaleString('en-US')}`;
+  } else if (worldRank > 1_000_000) {
+    nextMilestoneRank = 1_000_000;
+    targetScore = 6_500;
+    const diff = Math.max(200, targetScore - profile.bestScore);
+    nextMilestoneLabelJa = `世界 TOP 1,000,000 まであとスコア +${diff.toLocaleString('en-US')}`;
+  } else if (worldRank > 250_000) {
+    nextMilestoneRank = 250_000;
+    targetScore = 30_000;
+    const diff = Math.max(300, targetScore - profile.bestScore);
+    nextMilestoneLabelJa =
+      profile.diverRank === 'RANK_D'
+        ? '電脳竹芝クリア（RANK C昇格）で 100,000位圏内へ突入！'
+        : `世界 TOP 250,000 まであとスコア +${diff.toLocaleString('en-US')}`;
+  } else if (worldRank > 100_000) {
+    nextMilestoneRank = 100_000;
+    targetScore = 6_000;
+    const diff = Math.max(200, targetScore - profile.bestScore);
+    nextMilestoneLabelJa = `世界 TOP 100,000 まであとスコア +${diff.toLocaleString('en-US')}`;
+  } else if (worldRank > 50_000) {
+    nextMilestoneRank = 50_000;
+    targetScore = 18_000;
+    const diff = Math.max(300, targetScore - profile.bestScore);
+    nextMilestoneLabelJa = `世界 TOP 50,000 まであとスコア +${diff.toLocaleString('en-US')}`;
+  } else if (worldRank > 10_000) {
+    nextMilestoneRank = 10_000;
+    targetScore = 36_000;
+    const diff = Math.max(400, targetScore - profile.bestScore);
+    nextMilestoneLabelJa = `世界 TOP 10,000（上位0.05%）まであとスコア +${diff.toLocaleString('en-US')}`;
+  } else if (worldRank > 100) {
+    nextMilestoneRank = 100;
+    targetScore = VR_OFFICIAL_TOP_RANKERS[3].score;
+    const diff = Math.max(500, targetScore - profile.bestScore);
+    nextMilestoneLabelJa = `プロ門番 #100 まであとスコア +${diff.toLocaleString('en-US')}`;
+  } else if (worldRank > 3) {
+    nextMilestoneRank = 3;
+    targetScore = VR_OFFICIAL_TOP_RANKERS[2].score;
+    const diff = Math.max(500, targetScore - profile.bestScore);
+    nextMilestoneLabelJa = `#3 AEGIS まであとスコア +${diff.toLocaleString('en-US')}`;
+  } else if (worldRank === 3) {
+    nextMilestoneRank = 2;
+    targetScore = VR_OFFICIAL_TOP_RANKERS[1].score;
+    const diff = Math.max(100, targetScore - profile.bestScore);
+    nextMilestoneLabelJa = `#2 BLAZE まであとスコア +${diff.toLocaleString('en-US')}`;
+  } else if (worldRank === 2) {
+    nextMilestoneRank = 1;
+    targetScore = VR_OFFICIAL_TOP_RANKERS[0].score;
+    const diff = Math.max(100, targetScore - profile.bestScore);
+    nextMilestoneLabelJa = `#1 ZERO まであとスコア +${diff.toLocaleString('en-US')}`;
+  }
+
+  return {
+    worldRank,
+    totalDivers: pop.totalDivers,
+    dailyNewDivers: pop.dailyNewDivers,
+    topPercent: pct.topPercent,
+    topPercentLabelJa: pct.labelJa,
+    nextMilestoneRank,
+    scoreNeededForNextMilestone: Math.max(0, targetScore - profile.bestScore),
+    nextMilestoneLabelJa,
+    inTop100: worldRank <= 100,
+  };
+}
+
+/**
+ * 伝説ランカー4名（#1 ZERO / #2 BLAZE / #3 AEGIS / #100 GATEKEEPER）＋プレイヤー世界順位を統合したランキングボード行配列を構築する純粋関数。
  */
 export function buildOfficialRankingBoard(
   profile: ZeroFrontierDiverProfile,
   playerNameJa = 'キミ（プレイヤー）',
+  totalDives = 0,
 ): readonly VrRankingBoardRow[] {
-  const playerRank = computeProvisionalOfficialRank(
-    profile.diverRank,
-    profile.bestScore,
-    profile.clearCount,
-  );
+  const stats = computeWorldRankStats(profile, totalDives);
+  const playerRank = stats.worldRank;
 
   const atlasSuffix =
     profile.fastestAtlasSec !== null && profile.fastestAtlasSec > 0
@@ -3476,7 +3764,9 @@ export function buildOfficialRankingBoard(
   const playerRow: VrRankingBoardRow = {
     rank: playerRank,
     rankLabelJa:
-      playerRank !== null ? `#${playerRank}` : 'UNRANKED（圏外）',
+      playerRank !== null
+        ? `#${playerRank.toLocaleString('en-US')}位`
+        : 'UNRANKED（圏外）',
     nameJa: playerNameJa,
     callsign:
       profile.diverRank === 'UNRANKED'
@@ -3492,15 +3782,20 @@ export function buildOfficialRankingBoard(
     styleJa:
       playerRank !== null
         ? `公式ダイバー認定済（クリア ${profile.clearCount}回・累計反転 ${profile.totalReversals}回${atlasSuffix}${sector02Suffix}）`
-        : 'セクター01認定試験クリアで公式ランキング登録解放',
+        : 'セクター01認定試験クリアで世界ランキング登録解放',
     diverRankLabel: formatDiverRankShortLabel(profile.diverRank),
     isPlayer: true,
-    inTop100: playerRank !== null && playerRank <= 100,
+    inTop100: stats.inTop100,
+    topPercentLabelJa: stats.topPercentLabelJa,
+    nextMilestoneLabelJa: stats.nextMilestoneLabelJa,
   };
 
   const npcRows: VrRankingBoardRow[] = VR_OFFICIAL_TOP_RANKERS.map((npc) => {
     const shiftedRank =
-      playerRank !== null && playerRank <= npc.rank ? npc.rank + 1 : npc.rank;
+      playerRank !== null && playerRank <= npc.rank && npc.rank <= 3
+        ? npc.rank + 1
+        : npc.rank;
+    const npcPct = formatTopPercentLabel(shiftedRank, stats.totalDivers);
     return {
       rank: shiftedRank,
       rankLabelJa: `#${shiftedRank}`,
@@ -3511,22 +3806,28 @@ export function buildOfficialRankingBoard(
       diverRankLabel: npc.diverRankLabel,
       isPlayer: false,
       inTop100: true,
+      id: npc.id,
+      titleJa: npc.titleJa,
+      prizeLabelJa: npc.prizeLabelJa,
+      sponsors: npc.sponsors,
+      legendEpisodeJa: npc.legendEpisodeJa,
+      isGatekeeper: npc.isGatekeeper,
+      topPercentLabelJa: npcPct.labelJa,
     };
   });
 
   if (playerRank !== null && playerRank <= 3) {
-    const merged = [...npcRows, playerRow].sort(
-      (a, b) => (a.rank ?? 999) - (b.rank ?? 999),
+    return [...npcRows, playerRow].sort(
+      (a, b) => (a.rank ?? 99_999_999) - (b.rank ?? 99_999_999),
     );
-    return merged;
   }
 
   return [...npcRows, playerRow];
 }
 
 /**
- * 戦闘結果を受けてダイバープロフィール更新・`UNRANKED → RANK E` / `RANK E → RANK D` / `RANK D → RANK C` 昇格判定・
- * 最速タイム更新・`#2 BLAZE` 記録撃破判定・仮順位上昇量を算出する純粋関数。
+ * 戦闘結果を受けてダイバープロフィール更新・`UNRANKED → RANK E → RANK D → RANK C` 昇格判定・
+ * 最速タイム更新・`#2 BLAZE` 記録撃破判定・世界順位＆ごぼう抜き人数算出を行う純粋関数。
  */
 export function evaluateDiverRankProgression(
   prevProfile: ZeroFrontierDiverProfile,
@@ -3534,16 +3835,34 @@ export function evaluateDiverRankProgression(
     VrCombatResultSummary,
     'stageId' | 'outcome' | 'totalScore' | 'reversalCount'
   > & { readonly missionTimeMs?: number },
+  totalDives = 0,
 ): {
   readonly nextProfile: ZeroFrontierDiverProfile;
   readonly progression: VrDiverProgressionSummary;
 } {
   const prevRank = prevProfile.diverRank;
-  const prevProvisionalRank = computeProvisionalOfficialRank(
+  const computedPrevRank = computeProvisionalOfficialRank(
     prevProfile.diverRank,
     prevProfile.bestScore,
     prevProfile.clearCount,
+    {
+      atlasClearCount: prevProfile.atlasClearCount,
+      fastestAtlasSec: prevProfile.fastestAtlasSec,
+      sector02ClearCount: prevProfile.sector02ClearCount,
+      fastestSector02Sec: prevProfile.fastestSector02Sec,
+      beatBlazeRecord: prevProfile.beatBlazeRecord,
+    },
   );
+  // 旧セーブ互換: lastWorldRank が無ければ算出値へ安全換算し、旧小数値との不整合も防ぐ
+  const prevProvisionalRank =
+    prevRank === 'UNRANKED'
+      ? null
+      : typeof prevProfile.lastWorldRank === 'number' &&
+          Number.isFinite(prevProfile.lastWorldRank) &&
+          prevProfile.lastWorldRank >= 1
+        ? Math.floor(prevProfile.lastWorldRank)
+        : computedPrevRank;
+
   const safeScore = Math.floor(sanitizeNonNegativeNumber(summary.totalScore, 0));
   const safeReversals = Math.floor(
     sanitizeNonNegativeNumber(summary.reversalCount, 0),
@@ -3565,7 +3884,9 @@ export function evaluateDiverRankProgression(
     const nextProfile: ZeroFrontierDiverProfile = {
       ...prevProfile,
       totalReversals: nextTotalReversals,
+      lastWorldRank: prevProvisionalRank,
     };
+    const stats = computeWorldRankStats(nextProfile, totalDives);
     return {
       nextProfile,
       progression: {
@@ -3576,7 +3897,7 @@ export function evaluateDiverRankProgression(
         promotedToRankC: false,
         unlockedEquipSlotCount: getZCardEquipSlotLimit(prevRank),
         previousProvisionalRank: prevProvisionalRank,
-        newProvisionalRank: prevProvisionalRank,
+        newProvisionalRank: stats.worldRank,
         rankImprovedBy: 0,
         isNewBestScore: false,
         isNewFastestAtlas: false,
@@ -3585,6 +3906,10 @@ export function evaluateDiverRankProgression(
         fastestSector02Sec: prevProfile.fastestSector02Sec,
         beatBlazeRecordThisRun: false,
         blazeTargetSec: VR_SECTOR02_BLAZE_CONSTANTS.TARGET_TIME_SEC,
+        totalGlobalDivers: stats.totalDivers,
+        overtakenDiversCount: 0,
+        worldRankTopPercentLabelJa: stats.topPercentLabelJa,
+        nextMilestoneLabelJa: stats.nextMilestoneLabelJa,
       },
     };
   }
@@ -3669,20 +3994,8 @@ export function evaluateDiverRankProgression(
     prevProfile.beatBlazeRecord || beatBlazeRecordThisRun;
   const isNewBestScore = safeScore > prevProfile.bestScore;
   const nextBestScore = Math.max(prevProfile.bestScore, safeScore);
-  const newProvisionalRank = computeProvisionalOfficialRank(
-    newRank,
-    nextBestScore,
-    nextClearCount,
-  );
 
-  const rankImprovedBy =
-    prevProvisionalRank !== null &&
-    newProvisionalRank !== null &&
-    newProvisionalRank < prevProvisionalRank
-      ? prevProvisionalRank - newProvisionalRank
-      : 0;
-
-  const nextProfile: ZeroFrontierDiverProfile = {
+  const tentativeProfile: ZeroFrontierDiverProfile = {
     diverRank: newRank,
     bestScore: nextBestScore,
     clearCount: nextClearCount,
@@ -3695,7 +4008,27 @@ export function evaluateDiverRankProgression(
     sector02ClearCount: nextSector02ClearCount,
     hasSeenSector02Intro: prevProfile.hasSeenSector02Intro,
     beatBlazeRecord: nextBeatBlazeRecord,
+    lastWorldRank: null,
   };
+  const nextStats = computeWorldRankStats(tentativeProfile, totalDives);
+  const newProvisionalRank = nextStats.worldRank;
+  const nextProfile: ZeroFrontierDiverProfile = {
+    ...tentativeProfile,
+    lastWorldRank: newProvisionalRank,
+  };
+
+  const rankImprovedBy =
+    prevProvisionalRank !== null &&
+    newProvisionalRank !== null &&
+    newProvisionalRank < prevProvisionalRank
+      ? prevProvisionalRank - newProvisionalRank
+      : 0;
+  const overtakenDiversCount =
+    newProvisionalRank === null
+      ? 0
+      : prevProvisionalRank === null
+        ? Math.max(0, nextStats.totalDivers - newProvisionalRank)
+        : Math.max(0, prevProvisionalRank - newProvisionalRank);
 
   return {
     nextProfile,
@@ -3716,6 +4049,10 @@ export function evaluateDiverRankProgression(
       fastestSector02Sec: nextFastestSector02Sec,
       beatBlazeRecordThisRun,
       blazeTargetSec: VR_SECTOR02_BLAZE_CONSTANTS.TARGET_TIME_SEC,
+      totalGlobalDivers: nextStats.totalDivers,
+      overtakenDiversCount,
+      worldRankTopPercentLabelJa: nextStats.topPercentLabelJa,
+      nextMilestoneLabelJa: nextStats.nextMilestoneLabelJa,
     },
   };
 }
@@ -3860,16 +4197,16 @@ export const SECTOR02_BLAZE_INTERRUPT_LINES = {
     id: 's02_blaze_relay_clear',
     speaker: 'blaze',
     speakerTag: '#2 BLAZE',
-    textJa: 'やるじゃん、リレー落とすの速っ！',
-    durationSec: 2.6,
+    textJa: 'やるじゃん、リレー撃破！',
+    durationSec: 2.2,
     emotion: 'happy',
   } as VrDiveCommsLine,
   phase3Overclock: {
     id: 's02_blaze_phase3_overclock',
     speaker: 'blaze',
     speakerTag: '#2 BLAZE',
-    textJa: 'ここからが本番！過電流アトラスを止められるかな？',
-    durationSec: 2.8,
+    textJa: '過電流アトラス、行くよ！',
+    durationSec: 2.4,
     emotion: 'excited',
   } as VrDiveCommsLine,
 } as const;
@@ -5004,6 +5341,7 @@ export function getRequiredSfxKeysForEquippedCards(
         break;
       case 'plasma_blade_kai':
         add('vr_card_gleam_1');
+        add('vr_card_gleam_3');
         add('vr_melee_hit_4');
         break;
       case 'chrono_distortion':
@@ -7804,4 +8142,406 @@ export class VrKacchoAdviceController {
   }
 }
 
+// =============================================================================
+// PR #8 (UPGRADE-ZF6-HUD-IMPACT-AND-RANKING): 被弾/危機警告・VSカード・必殺技シーケンス純粋ロジック
+// =============================================================================
 
+/**
+ * 被弾瞬間の赤ビネット（0.34s）・自機スーツ赤発光（0.24s）・残シールド35%以下危機警告状態を算出する純粋関数。
+ */
+export function evaluatePlayerDamageFeedbackState(params: {
+  readonly hitVignetteElapsedSec: number;
+  readonly suitHitElapsedSec: number;
+  readonly shield: number;
+  readonly maxShield: number;
+  readonly isCombatPlaying: boolean;
+  readonly lowStimulus?: boolean;
+}): VrPlayerDamageFeedbackState {
+  const vigDur = VR_DAMAGE_FEEDBACK_CONSTANTS.VIGNETTE_DURATION_SEC;
+  const suitDur = VR_DAMAGE_FEEDBACK_CONSTANTS.SUIT_FLASH_DURATION_SEC;
+  const lowStim = Boolean(params.lowStimulus);
+
+  let hitVignetteAlpha01 = 0;
+  if (
+    Number.isFinite(params.hitVignetteElapsedSec) &&
+    params.hitVignetteElapsedSec >= 0 &&
+    params.hitVignetteElapsedSec < vigDur - FLOAT_EPS
+  ) {
+    const u = params.hitVignetteElapsedSec / vigDur;
+    const inv = Math.max(0, 1 - u);
+    hitVignetteAlpha01 = inv * inv * (lowStim ? 0.45 : 1.0);
+  }
+
+  let suitHitFlash01 = 0;
+  if (
+    Number.isFinite(params.suitHitElapsedSec) &&
+    params.suitHitElapsedSec >= 0 &&
+    params.suitHitElapsedSec < suitDur - FLOAT_EPS
+  ) {
+    const u = params.suitHitElapsedSec / suitDur;
+    suitHitFlash01 = Math.max(0, 1 - u * u);
+  }
+
+  const safeMax = params.maxShield > 0 && Number.isFinite(params.maxShield)
+    ? params.maxShield
+    : VR_COMBAT_CONSTANTS.PLAYER_MAX_SHIELD;
+  const safeShield = Number.isFinite(params.shield)
+    ? Math.max(0, Math.min(safeMax, params.shield))
+    : 0;
+  const ratio = safeShield / safeMax;
+  const dangerRatio = VR_DAMAGE_FEEDBACK_CONSTANTS.LOW_SHIELD_DANGER_RATIO;
+  const isLowShieldDanger =
+    params.isCombatPlaying &&
+    safeShield > 0 &&
+    ratio <= dangerRatio + FLOAT_EPS;
+
+  const lowShieldSeverity01 = isLowShieldDanger
+    ? Math.max(0, Math.min(1, 1 - ratio / dangerRatio))
+    : 0;
+
+  return {
+    hitVignetteAlpha01,
+    suitHitFlash01,
+    isLowShieldDanger,
+    lowShieldSeverity01,
+  };
+}
+
+/**
+ * 攻撃元と反対方向への安全なプレイヤー被弾ノックバック座標を算出する純粋関数。
+ * ステージ境界およびモノリス外へ押し出しクランプする。
+ */
+export function computePlayerHitKnockback(params: {
+  readonly playerX: number;
+  readonly playerZ: number;
+  readonly sourceX: number;
+  readonly sourceZ: number;
+  readonly damage: number;
+  readonly playerRadiusM?: number;
+  readonly arenaDef?: VrStageArenaDefinition;
+}): {
+  readonly targetX: number;
+  readonly targetZ: number;
+  readonly pushDistM: number;
+} {
+  const isHeavy =
+    params.damage >= VR_DAMAGE_FEEDBACK_CONSTANTS.HEAVY_DAMAGE_THRESHOLD;
+  const pushDistM = isHeavy
+    ? VR_DAMAGE_FEEDBACK_CONSTANTS.PLAYER_KNOCKBACK_HEAVY_M
+    : VR_DAMAGE_FEEDBACK_CONSTANTS.PLAYER_KNOCKBACK_LIGHT_M;
+
+  const dx = params.playerX - params.sourceX;
+  const dz = params.playerZ - params.sourceZ;
+  const len = Math.hypot(dx, dz);
+  const nx = len > 1e-4 ? dx / len : 0;
+  const nz = len > 1e-4 ? dz / len : 1;
+
+  const rawX = params.playerX + nx * pushDistM;
+  const rawZ = params.playerZ + nz * pushDistM;
+  const radiusM = params.playerRadiusM ?? VR_COMBAT_CONSTANTS.PLAYER_RADIUS_M;
+  const arena = params.arenaDef ?? getStageArenaDefinition(null);
+  const clamped = clampPositionToStageArena(rawX, rawZ, radiusM, arena);
+
+  return {
+    targetX: clamped.x,
+    targetZ: clamped.z,
+    pushDistM,
+  };
+}
+
+/**
+ * 残シールド 35% 以下の危機警告パルス SE を鳴らすべきか判定する純粋関数（2.6秒間隔）。
+ */
+export function shouldEmitLowShieldPulse(params: {
+  readonly isLowShieldDanger: boolean;
+  readonly isPaused: boolean;
+  readonly isCombatPlaying: boolean;
+  readonly timerSec: number;
+  readonly dtSec: number;
+  readonly intervalSec?: number;
+}): { readonly emit: boolean; readonly nextTimerSec: number } {
+  const interval =
+    params.intervalSec !== undefined && params.intervalSec > 0
+      ? params.intervalSec
+      : VR_DAMAGE_FEEDBACK_CONSTANTS.LOW_SHIELD_WARN_INTERVAL_SEC;
+
+  if (!params.isLowShieldDanger || params.isPaused || !params.isCombatPlaying) {
+    return { emit: false, nextTimerSec: 0 };
+  }
+
+  const safeDt =
+    Number.isFinite(params.dtSec) && params.dtSec > 0 ? params.dtSec : 0;
+  const next = (Number.isFinite(params.timerSec) ? params.timerSec : 0) + safeDt;
+  if (next >= interval - FLOAT_EPS) {
+    return { emit: true, nextTimerSec: next - interval };
+  }
+  return { emit: false, nextTimerSec: next };
+}
+
+const VR_VS_CARD_CATALOG: Readonly<
+  Record<Exclude<VrStageId, 'practice_abstract'>, VrVsCardSpec>
+> = {
+  sector02_cyber_takeshiba: {
+    stageId: 'sector02_cyber_takeshiba',
+    headerTag: 'VS // #2 BLAZE',
+    titleJa: 'ミナト・アカリ',
+    subtitleJa: '世界 2 位・獲得賞金 265 億円',
+    quoteJa: '「私の竹芝記録 03:00、抜けるもんなら抜いてみな！」',
+    accentColor: '#fb923c',
+    secondaryColor: '#ec4899',
+    icon: '🔥',
+  },
+  chapter1_boss_atlas: {
+    stageId: 'chapter1_boss_atlas',
+    headerTag: 'VS // ATLAS-01',
+    titleJa: '重装甲ガーディアン',
+    subtitleJa: '旧エネルギー研究所・最深部守護機',
+    quoteJa: '「装甲ゲージを砕き、BREAK の 5 秒間を狙え！」',
+    accentColor: '#f87171',
+    secondaryColor: '#fbbf24',
+    icon: '🛡️',
+  },
+  chapter1_lab: {
+    stageId: 'chapter1_lab',
+    headerTag: 'CERTIFICATION // SECTOR-01',
+    titleJa: '公式ダイバー認定試験',
+    subtitleJa: '旧エネルギー研究所・警備機械迎撃',
+    quoteJa: '「全 3 Wave を突破して公式ランクを掴み取れ！」',
+    accentColor: '#38f6ff',
+    secondaryColor: '#fde047',
+    icon: '⚡',
+  },
+};
+
+export function getVrVsCardSpec(stageId: VrStageId | null): VrVsCardSpec | null {
+  if (stageId === null || stageId === 'practice_abstract') {
+    return null;
+  }
+  return VR_VS_CARD_CATALOG[stageId] ?? null;
+}
+
+/**
+ * 戦闘開始前に 1.6 秒の安全な VS カード顔見世を表示するか判定する純粋関数。
+ * - 即再戦（REMATCH）時およびチュートリアル時はテンポ優先で自動スキップ。
+ */
+export function shouldShowVrVsCard(params: {
+  readonly stageId: VrStageId | null;
+  readonly isRematch: boolean;
+  readonly runTutorial: boolean;
+}): boolean {
+  if (params.isRematch || params.runTutorial) {
+    return false;
+  }
+  return getVrVsCardSpec(params.stageId) !== null;
+}
+
+/**
+ * VS カード演出の進行状態を算出する純粋関数（完了時は null）。
+ */
+export function evaluateVrVsCardState(params: {
+  readonly stageId: VrStageId | null;
+  readonly elapsedSec: number;
+  readonly durationSec?: number;
+}): VrVsCardHudSnapshot | null {
+  const spec = getVrVsCardSpec(params.stageId);
+  if (!spec) return null;
+  const durationSec =
+    params.durationSec !== undefined && params.durationSec > 0
+      ? params.durationSec
+      : VR_VS_CARD_CONSTANTS.DURATION_SEC;
+  if (
+    !Number.isFinite(params.elapsedSec) ||
+    params.elapsedSec < 0 ||
+    params.elapsedSec >= durationSec - FLOAT_EPS
+  ) {
+    return null;
+  }
+  const progress01 = Math.max(0, Math.min(1, params.elapsedSec / durationSec));
+  return {
+    active: true,
+    stageId: spec.stageId,
+    headerTag: spec.headerTag,
+    titleJa: spec.titleJa,
+    subtitleJa: spec.subtitleJa,
+    quoteJa: spec.quoteJa,
+    accentColor: spec.accentColor,
+    secondaryColor: spec.secondaryColor,
+    icon: spec.icon,
+    elapsedSec: params.elapsedSec,
+    durationSec,
+    progress01,
+  };
+}
+
+/**
+ * 『プラズマ・ブレード改』4段階カタルシス演出タイミング（突進0.16s → 巨大X斬撃＋0.08sヒットストップ → +0.12s時間差爆散）の純粋評価関数。
+ */
+export function evaluatePlasmaBladeSequence(
+  elapsedSec: number,
+  prevElapsedSec = -1,
+): VrPlasmaBladeSequenceEval {
+  const dashDur = VR_SPECIAL_MOVE_CONSTANTS.PLASMA_BLADE_DASH_DURATION_SEC;
+  const detonateAt =
+    dashDur + VR_SPECIAL_MOVE_CONSTANTS.PLASMA_BLADE_DETONATE_DELAY_SEC;
+  const totalDur = detonateAt + 0.14;
+  const count = VR_SPECIAL_MOVE_CONSTANTS.PLASMA_BLADE_AFTERIMAGE_COUNT;
+
+  if (!Number.isFinite(elapsedSec) || elapsedSec < 0) {
+    return {
+      phase: 'idle',
+      dashProgress01: 0,
+      afterimageIndex: -1,
+      shouldTriggerSlash: false,
+      shouldTriggerDetonate: false,
+      isFinished: false,
+    };
+  }
+
+  const safePrev = Number.isFinite(prevElapsedSec) ? prevElapsedSec : -1;
+  const shouldTriggerSlash = safePrev < dashDur && elapsedSec >= dashDur - FLOAT_EPS;
+  const shouldTriggerDetonate =
+    safePrev < detonateAt && elapsedSec >= detonateAt - FLOAT_EPS;
+
+  if (elapsedSec < dashDur - FLOAT_EPS) {
+    const dashProgress01 = Math.max(0, Math.min(1, elapsedSec / dashDur));
+    const afterimageIndex = Math.min(
+      count - 1,
+      Math.floor(dashProgress01 * count),
+    );
+    return {
+      phase: 'dash',
+      dashProgress01,
+      afterimageIndex,
+      shouldTriggerSlash,
+      shouldTriggerDetonate: false,
+      isFinished: false,
+    };
+  }
+
+  if (elapsedSec < detonateAt - FLOAT_EPS) {
+    return {
+      phase: 'slash_hitstop',
+      dashProgress01: 1,
+      afterimageIndex: count - 1,
+      shouldTriggerSlash,
+      shouldTriggerDetonate,
+      isFinished: false,
+    };
+  }
+
+  if (elapsedSec < totalDur - FLOAT_EPS) {
+    return {
+      phase: 'delayed_detonate',
+      dashProgress01: 1,
+      afterimageIndex: count - 1,
+      shouldTriggerSlash,
+      shouldTriggerDetonate,
+      isFinished: false,
+    };
+  }
+
+  return {
+    phase: 'done',
+    dashProgress01: 1,
+    afterimageIndex: count - 1,
+    shouldTriggerSlash,
+    shouldTriggerDetonate,
+    isFinished: true,
+  };
+}
+
+/**
+ * 『アトラス・バスター』収束チャージ（0.14s）→ 極太3重貫通レーザー継続照射（0.65s・4多段ヒット）の純粋評価関数。
+ */
+export function evaluateAtlasBusterSequence(
+  elapsedSec: number,
+  prevElapsedSec = -1,
+): VrAtlasBusterSequenceEval {
+  const chargeDur = VR_SPECIAL_MOVE_CONSTANTS.ATLAS_BUSTER_CHARGE_DURATION_SEC;
+  const beamDur = VR_SPECIAL_MOVE_CONSTANTS.ATLAS_BUSTER_BEAM_DURATION_SEC;
+  const totalDur = chargeDur + beamDur;
+  const tickCount = VR_SPECIAL_MOVE_CONSTANTS.ATLAS_BUSTER_TICK_COUNT;
+
+  if (!Number.isFinite(elapsedSec) || elapsedSec < 0) {
+    return {
+      phase: 'idle',
+      chargeProgress01: 0,
+      beamProgress01: 0,
+      shouldFireBeam: false,
+      activeTickIndex: -1,
+      isFinished: false,
+    };
+  }
+
+  const safePrev = Number.isFinite(prevElapsedSec) ? prevElapsedSec : -1;
+  const shouldFireBeam = safePrev < chargeDur && elapsedSec >= chargeDur - FLOAT_EPS;
+
+  if (elapsedSec < chargeDur - FLOAT_EPS) {
+    return {
+      phase: 'charge',
+      chargeProgress01: Math.max(0, Math.min(1, elapsedSec / chargeDur)),
+      beamProgress01: 0,
+      shouldFireBeam: false,
+      activeTickIndex: -1,
+      isFinished: false,
+    };
+  }
+
+  if (elapsedSec < totalDur - FLOAT_EPS) {
+    const beamProgress01 = Math.max(
+      0,
+      Math.min(1, (elapsedSec - chargeDur) / beamDur),
+    );
+    const activeTickIndex = Math.min(
+      tickCount - 1,
+      Math.floor(beamProgress01 * tickCount),
+    );
+    return {
+      phase: 'beam',
+      chargeProgress01: 1,
+      beamProgress01,
+      shouldFireBeam,
+      activeTickIndex,
+      isFinished: false,
+    };
+  }
+
+  return {
+    phase: 'done',
+    chargeProgress01: 1,
+    beamProgress01: 1,
+    shouldFireBeam,
+    activeTickIndex: tickCount - 1,
+    isFinished: true,
+  };
+}
+
+export function formatSpecialCutinHeadline(specialMoveId: VrSpecialMoveId): string {
+  switch (specialMoveId) {
+    case 'plasma_blade':
+      return '⚡ PLASMA BLADE // FLASH SLASH';
+    case 'tri_missile':
+      return '🚀 TRI MISSILE // BARRAGE DIVE';
+    case 'atlas_buster':
+      return '☄️ ATLAS BUSTER // HYPER BEAM';
+    case 'zero_nova':
+      return '💥 ZERO NOVA // FULL RELEASE';
+  }
+}
+
+export function formatSpecialHitPopupLabel(
+  specialMoveId: VrSpecialMoveId,
+  hitCount: number,
+): string {
+  const safeCount = Math.max(1, Math.floor(hitCount));
+  switch (specialMoveId) {
+    case 'plasma_blade':
+      return `⚡ FLASH SLASH ×${safeCount} HIT!!`;
+    case 'tri_missile':
+      return `🚀 TRI MISSILE ×${safeCount} HIT!!`;
+    case 'atlas_buster':
+      return `☄️ ATLAS BUSTER ×${safeCount} HIT!!`;
+    case 'zero_nova':
+      return `⚡ ZERO NOVA ×${safeCount} HIT!!`;
+  }
+}

@@ -209,10 +209,16 @@ export class VrTacticalSuitController {
   // VR 入場前の普段着（赤キャップ・青リュック・私服・メガネ/マフラー等）可視状態退避
   private readonly savedCasualVisibility = new Map<THREE.Object3D, boolean>();
   private readonly scratchRainbowColor = new THREE.Color();
+  private readonly scratchHitColor = new THREE.Color(0xff3b18);
+  private readonly scratchBaseWhiteEmissive = new THREE.Color(0x283f58);
+  private readonly scratchBaseDarkEmissive = new THREE.Color(0x182738);
+  private readonly scratchBaseVisorEmissive = new THREE.Color(0x38f4ff);
+  private readonly scratchBaseTrimEmissive = new THREE.Color(0x28f2ff);
   private skinVariant: 'standard' | 'zero_infinity' = 'standard';
   private active = false;
   private disposed = false;
   private currentBoost01 = 0;
+  private hitFlash01 = 0;
 
   constructor(player: LoadedPlayerModel, maxAnisotropy = 4) {
     this.player = player;
@@ -299,37 +305,50 @@ export class VrTacticalSuitController {
     this.skinVariant = variant;
 
     if (variant === 'zero_infinity') {
+      this.scratchBaseWhiteEmissive.setHex(0x4b779e);
+      this.scratchBaseDarkEmissive.setHex(0x3a6486);
+      this.scratchBaseVisorEmissive.setHex(0x67f8ff);
+      this.scratchBaseTrimEmissive.setHex(0x67f8ff);
+
       this.whiteArmorMat.color.setHex(0xffffff);
-      this.whiteArmorMat.emissive.setHex(0x4b779e);
+      this.whiteArmorMat.emissive.copy(this.scratchBaseWhiteEmissive);
       this.whiteArmorMat.emissiveIntensity = 0.56;
       this.whiteArmorMat.roughness = 0.18;
       this.whiteArmorMat.metalness = 0.42;
 
       this.darkArmorMat.color.setHex(0xe8f4ff);
-      this.darkArmorMat.emissive.setHex(0x3a6486);
+      this.darkArmorMat.emissive.copy(this.scratchBaseDarkEmissive);
       this.darkArmorMat.emissiveIntensity = 0.44;
       this.darkArmorMat.roughness = 0.24;
       this.darkArmorMat.metalness = 0.48;
 
-      this.visorMat.emissive.setHex(0x67f8ff);
-      this.cyanTrimMat.emissive.setHex(0x67f8ff);
+      this.visorMat.emissive.copy(this.scratchBaseVisorEmissive);
+      this.cyanTrimMat.emissive.copy(this.scratchBaseTrimEmissive);
       this.thrusterFlameMat.color.setHex(0x98fbff);
     } else {
+      this.scratchBaseWhiteEmissive.setHex(0x283f58);
+      this.scratchBaseDarkEmissive.setHex(0x182738);
+      this.scratchBaseVisorEmissive.setHex(0x38f4ff);
+      this.scratchBaseTrimEmissive.setHex(0x28f2ff);
+
       this.whiteArmorMat.color.setHex(0xf7fbff);
-      this.whiteArmorMat.emissive.setHex(0x283f58);
+      this.whiteArmorMat.emissive.copy(this.scratchBaseWhiteEmissive);
       this.whiteArmorMat.emissiveIntensity = 0.36;
       this.whiteArmorMat.roughness = 0.34;
       this.whiteArmorMat.metalness = 0.12;
 
       this.darkArmorMat.color.setHex(0xdce6f2);
-      this.darkArmorMat.emissive.setHex(0x182738);
+      this.darkArmorMat.emissive.copy(this.scratchBaseDarkEmissive);
       this.darkArmorMat.emissiveIntensity = 0.3;
       this.darkArmorMat.roughness = 0.44;
       this.darkArmorMat.metalness = 0.22;
 
-      this.visorMat.emissive.setHex(0x38f4ff);
-      this.cyanTrimMat.emissive.setHex(0x28f2ff);
+      this.visorMat.emissive.copy(this.scratchBaseVisorEmissive);
+      this.cyanTrimMat.emissive.copy(this.scratchBaseTrimEmissive);
       this.thrusterFlameMat.color.setHex(0x6ef8ff);
+    }
+    if (this.hitFlash01 > 0.005) {
+      this.applyHitFlashVisual(this.hitFlash01);
     }
   }
 
@@ -337,7 +356,12 @@ export class VrTacticalSuitController {
    * ゼロ・インフィニティ装備中のみ虹シアン発光の微小色相シフトを更新（毎フレーム GC ゼロ）。
    */
   public updateSkinAnimation(elapsedSec: number): void {
-    if (this.disposed || !this.active || this.skinVariant !== 'zero_infinity') {
+    if (
+      this.disposed ||
+      !this.active ||
+      this.skinVariant !== 'zero_infinity' ||
+      this.hitFlash01 > 0.005
+    ) {
       return;
     }
     const wave = 0.5 + 0.5 * Math.sin(elapsedSec * 2.4);
@@ -347,6 +371,61 @@ export class VrTacticalSuitController {
     this.cyanTrimMat.emissive.copy(this.scratchRainbowColor);
     this.visorMat.emissive.copy(this.scratchRainbowColor);
     this.thrusterFlameMat.color.copy(this.scratchRainbowColor);
+  }
+
+  /**
+   * PR #8: 被弾時の赤オレンジ一瞬発光フィードバック（0〜1、ゼロアロケーション）。
+   */
+  public setHitFlashIntensity(flash01: number): void {
+    if (this.disposed) return;
+    const clamped = flash01 <= 0 ? 0 : flash01 >= 1 ? 1 : flash01;
+    if (
+      Math.abs(clamped - this.hitFlash01) < 0.005 &&
+      clamped > 0 &&
+      clamped < 1
+    ) {
+      return;
+    }
+    this.hitFlash01 = clamped;
+    this.applyHitFlashVisual(clamped);
+  }
+
+  private applyHitFlashVisual(clamped: number): void {
+    const isInf = this.skinVariant === 'zero_infinity';
+    const baseWhiteInt = isInf ? 0.56 : 0.36;
+    const baseDarkInt = isInf ? 0.44 : 0.3;
+    const baseTrimInt = (isInf ? 1.85 : 1.45) + this.currentBoost01 * 2.15;
+    const baseVisorInt = (isInf ? 1.9 : 1.6) + this.currentBoost01 * 0.75;
+
+    if (clamped <= 0.005) {
+      this.whiteArmorMat.emissive.copy(this.scratchBaseWhiteEmissive);
+      this.darkArmorMat.emissive.copy(this.scratchBaseDarkEmissive);
+      this.visorMat.emissive.copy(this.scratchBaseVisorEmissive);
+      this.cyanTrimMat.emissive.copy(this.scratchBaseTrimEmissive);
+      this.whiteArmorMat.emissiveIntensity = baseWhiteInt;
+      this.darkArmorMat.emissiveIntensity = baseDarkInt;
+      this.visorMat.emissiveIntensity = baseVisorInt;
+      this.cyanTrimMat.emissiveIntensity = baseTrimInt;
+      return;
+    }
+
+    this.whiteArmorMat.emissive
+      .copy(this.scratchBaseWhiteEmissive)
+      .lerp(this.scratchHitColor, clamped);
+    this.darkArmorMat.emissive
+      .copy(this.scratchBaseDarkEmissive)
+      .lerp(this.scratchHitColor, clamped);
+    this.visorMat.emissive
+      .copy(this.scratchBaseVisorEmissive)
+      .lerp(this.scratchHitColor, clamped);
+    this.cyanTrimMat.emissive
+      .copy(this.scratchBaseTrimEmissive)
+      .lerp(this.scratchHitColor, clamped);
+
+    this.whiteArmorMat.emissiveIntensity = baseWhiteInt + clamped * 2.1;
+    this.darkArmorMat.emissiveIntensity = baseDarkInt + clamped * 1.95;
+    this.visorMat.emissiveIntensity = baseVisorInt + clamped * 1.6;
+    this.cyanTrimMat.emissiveIntensity = baseTrimInt + clamped * 1.8;
   }
 
   /**
@@ -370,8 +449,10 @@ export class VrTacticalSuitController {
       });
       this.setVisibleAll(true);
       this.setBoostIntensity(0);
+      this.setHitFlashIntensity(0);
     } else {
       this.setVisibleAll(false);
+      this.setHitFlashIntensity(0);
       this.setSkinVariant('standard');
       this.savedCasualVisibility.forEach((wasVisible, obj) => {
         obj.visible = wasVisible;
@@ -394,8 +475,10 @@ export class VrTacticalSuitController {
 
     const baseTrim = this.skinVariant === 'zero_infinity' ? 1.85 : 1.45;
     const baseVisor = this.skinVariant === 'zero_infinity' ? 1.9 : 1.6;
-    this.cyanTrimMat.emissiveIntensity = baseTrim + clamped * 2.15;
-    this.visorMat.emissiveIntensity = baseVisor + clamped * 0.75;
+    if (this.hitFlash01 <= 0.005) {
+      this.cyanTrimMat.emissiveIntensity = baseTrim + clamped * 2.15;
+      this.visorMat.emissiveIntensity = baseVisor + clamped * 0.75;
+    }
     this.thrusterFlameMat.opacity = 0.24 + clamped * 0.72;
 
     const lengthScale = 0.45 + clamped * 1.65;
@@ -407,6 +490,7 @@ export class VrTacticalSuitController {
 
   public dispose(): void {
     if (this.disposed) return;
+    this.setHitFlashIntensity(0);
     if (this.active) {
       this.setActive(false);
     }

@@ -24,7 +24,8 @@ import type { VrCombatSePayload } from '../vr/vrCombatTypes';
 import {
   buildAriaReceptionDialogue,
   buildOfficialRankingBoard,
-  computeProvisionalOfficialRank,
+  computeGlobalDiverPopulation,
+  computeWorldRankStats,
   computeZCardCombatModifiers,
   getShopCardAvailability,
   getZCardDefById,
@@ -463,6 +464,7 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
   } = props;
 
   const [lobbyTab, setLobbyTab] = useState<LobbyTabId>('dive');
+  const [expandedRankerId, setExpandedRankerId] = useState<string | null>(null);
   const [shopMode, setShopMode] = useState<'buy' | 'sell'>('buy');
   const [issuingFx, setIssuingFx] = useState<{
     readonly phase: 'scanning' | 'revealed';
@@ -617,12 +619,20 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
     (d) => d.rarity === 'N' || d.rarity === 'R',
   ).length;
   const ariaDialogue = buildAriaReceptionDialogue(diverProfile.diverRank);
-  const rankingRows = buildOfficialRankingBoard(diverProfile);
-  const playerProvisionalRank = computeProvisionalOfficialRank(
-    diverProfile.diverRank,
-    diverProfile.bestScore,
-    diverProfile.clearCount,
+  const globalPop = computeGlobalDiverPopulation(
+    diverProfile,
+    status.save.totalDives,
   );
+  const worldStats = computeWorldRankStats(
+    diverProfile,
+    status.save.totalDives,
+  );
+  const rankingRows = buildOfficialRankingBoard(
+    diverProfile,
+    'キミ（プレイヤー）',
+    status.save.totalDives,
+  );
+  const playerProvisionalRank = worldStats.worldRank;
 
   const selectLobbyTab = (tab: LobbyTabId) => {
     setLobbyTab(tab);
@@ -2485,76 +2495,113 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                 </div>
               )}
 
-              {/* 公式ランキングボード タブ */}
+              {/* 公式世界ランキングボード ＆ 伝説ランカー図鑑 タブ（PR #8） */}
               {lobbyTab === 'ranking' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {/* ライブ増加型グローバル競技人口ティッカー＆自順位サマリー */}
                   <div
                     style={{
                       display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '10px',
-                      flexWrap: 'wrap',
-                      padding: '10px 14px',
-                      borderRadius: '12px',
+                      flexDirection: 'column',
+                      gap: '8px',
+                      padding: '11px 14px',
+                      borderRadius: '14px',
                       background:
-                        'linear-gradient(135deg, rgba(120, 53, 15, 0.32), rgba(14, 116, 144, 0.28))',
-                      border: '1px solid rgba(253, 224, 71, 0.55)',
+                        'linear-gradient(135deg, rgba(120, 53, 15, 0.36), rgba(14, 116, 144, 0.3))',
+                      border: '1.5px solid rgba(253, 224, 71, 0.6)',
                     }}
                   >
-                    <div>
-                      <div
-                        style={{
-                          fontFamily:
-                            'ui-monospace, SFMono-Regular, Menlo, monospace',
-                          fontSize: '11px',
-                          fontWeight: 900,
-                          letterSpacing: '0.12em',
-                          color: '#fde047',
-                        }}
-                      >
-                        ZERO FRONTIER // OFFICIAL DIVER RANKING BOARD
-                      </div>
-                      <div
-                        style={{
-                          fontSize: '13px',
-                          fontWeight: 800,
-                          color: '#f0f9ff',
-                          marginTop: '2px',
-                        }}
-                      >
-                        竹芝アリーナ公式ランキング（トップランカー3名 ＋ あなたの現在順位）
-                      </div>
-                    </div>
                     <div
                       style={{
-                        padding: '5px 12px',
-                        borderRadius: '999px',
-                        background:
-                          playerProvisionalRank !== null
-                            ? 'rgba(14, 165, 233, 0.32)'
-                            : 'rgba(51, 65, 85, 0.65)',
-                        border:
-                          playerProvisionalRank !== null
-                            ? '1px solid rgba(56, 246, 255, 0.8)'
-                            : '1px solid rgba(148, 163, 184, 0.45)',
-                        fontSize: '12px',
-                        fontWeight: 900,
-                        color:
-                          playerProvisionalRank !== null ? '#a5f3fc' : '#cbd5e1',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '10px',
+                        flexWrap: 'wrap',
                       }}
                     >
-                      {playerProvisionalRank !== null
-                        ? `現在順位：#${playerProvisionalRank}（Top 100 圏内）`
-                        : '現在順位：UNRANKED（圏外）'}
+                      <div>
+                        <div
+                          style={{
+                            fontFamily:
+                              'ui-monospace, SFMono-Regular, Menlo, monospace',
+                            fontSize: '11px',
+                            fontWeight: 900,
+                            letterSpacing: '0.1em',
+                            color: '#fde047',
+                          }}
+                        >
+                          {globalPop.formattedHeaderJa}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '13px',
+                            fontWeight: 800,
+                            color: '#f0f9ff',
+                            marginTop: '2px',
+                          }}
+                        >
+                          世界 1,000 万人超リーグ・伝説ランカー図鑑（各行タップでエピソード詳細）
+                        </div>
+                      </div>
+                      <div
+                        style={{
+                          padding: '5px 12px',
+                          borderRadius: '999px',
+                          background:
+                            playerProvisionalRank !== null
+                              ? 'rgba(14, 165, 233, 0.34)'
+                              : 'rgba(51, 65, 85, 0.68)',
+                          border:
+                            playerProvisionalRank !== null
+                              ? '1.5px solid rgba(56, 246, 255, 0.85)'
+                              : '1px solid rgba(148, 163, 184, 0.45)',
+                          fontFamily:
+                            'ui-monospace, SFMono-Regular, Menlo, monospace',
+                          fontSize: '12px',
+                          fontWeight: 900,
+                          color:
+                            playerProvisionalRank !== null ? '#a5f3fc' : '#cbd5e1',
+                        }}
+                      >
+                        {playerProvisionalRank !== null
+                          ? `世界 ${playerProvisionalRank.toLocaleString('en-US')}位（${worldStats.topPercentLabelJa}）`
+                          : '現在順位：UNRANKED（圏外）'}
+                      </div>
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                        flexWrap: 'wrap',
+                        paddingTop: '5px',
+                        borderTop: '1px solid rgba(253, 224, 71, 0.25)',
+                        fontSize: '11.5px',
+                        fontWeight: 800,
+                      }}
+                    >
+                      <span style={{ color: '#6ee7b7' }}>
+                        ● LIVE 登録ダイバー総数：{globalPop.totalDivers.toLocaleString('en-US')} 人（今日 +{globalPop.dailyNewDivers.toLocaleString('en-US')} 人）
+                      </span>
+                      <span style={{ color: '#fef08a' }}>
+                        次の節目：{worldStats.nextMilestoneLabelJa}
+                      </span>
                     </div>
                   </div>
 
+                  {/* 伝説ランカー4名（タップ展開式図鑑）＋ プレイヤー現在位置 */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                     {rankingRows.map((row) => {
                       const isTop1 = row.rank === 1 && !row.isPlayer;
                       const isTop2 = row.rank === 2 && !row.isPlayer;
                       const isTop3 = row.rank === 3 && !row.isPlayer;
+                      const isGatekeeper = Boolean(row.isGatekeeper);
+                      const rowId = row.id ?? row.callsign;
+                      const isExpandable = !row.isPlayer && Boolean(row.legendEpisodeJa);
+                      const isExpanded = isExpandable && expandedRankerId === rowId;
                       const medal = row.isPlayer
                         ? row.rank !== null
                           ? '⭐'
@@ -2565,151 +2612,366 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                             ? '🥈'
                             : isTop3
                               ? '🥉'
-                              : '🏅';
+                              : isGatekeeper
+                                ? '🛡️'
+                                : '🏅';
+                      const toggleExpand = () => {
+                        if (!isExpandable) return;
+                        setExpandedRankerId((prev) =>
+                          prev === rowId ? null : rowId,
+                        );
+                        onPlayLobbySe?.({ kind: 'ui_confirm', heavy: false });
+                      };
                       return (
                         <div
-                          key={`${row.isPlayer ? 'player' : row.callsign}-${row.rankLabelJa}`}
+                          key={`${row.isPlayer ? 'player' : rowId}-${row.rankLabelJa}`}
                           style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: '12px',
-                            flexWrap: 'wrap',
-                            padding: '12px 14px',
                             borderRadius: '14px',
                             background: row.isPlayer
                               ? 'linear-gradient(135deg, rgba(14, 116, 144, 0.42), rgba(245, 158, 11, 0.22))'
                               : isTop1
-                                ? 'linear-gradient(135deg, rgba(120, 53, 15, 0.36), rgba(15, 23, 42, 0.86))'
-                                : 'rgba(15, 28, 48, 0.84)',
+                                ? 'linear-gradient(135deg, rgba(120, 53, 15, 0.4), rgba(15, 23, 42, 0.88))'
+                                : isGatekeeper
+                                  ? 'linear-gradient(135deg, rgba(30, 58, 138, 0.36), rgba(15, 23, 42, 0.88))'
+                                  : 'rgba(15, 28, 48, 0.86)',
                             border: row.isPlayer
                               ? '2px solid rgba(56, 246, 255, 0.9)'
-                              : isTop1
-                                ? '1.5px solid rgba(253, 224, 71, 0.72)'
-                                : '1px solid rgba(56, 189, 248, 0.34)',
+                              : isExpanded
+                                ? '1.5px solid #fde047'
+                                : isTop1
+                                  ? '1.5px solid rgba(253, 224, 71, 0.72)'
+                                  : isGatekeeper
+                                    ? '1.5px solid rgba(96, 165, 250, 0.65)'
+                                    : '1px solid rgba(56, 189, 248, 0.34)',
                             boxShadow: row.isPlayer
                               ? '0 0 20px rgba(56, 246, 255, 0.24)'
-                              : 'none',
+                              : isExpanded
+                                ? '0 0 18px rgba(253, 224, 71, 0.22)'
+                                : 'none',
+                            overflow: 'hidden',
                           }}
                         >
                           <div
+                            role={isExpandable ? 'button' : undefined}
+                            tabIndex={isExpandable ? 0 : undefined}
+                            aria-expanded={isExpandable ? isExpanded : undefined}
+                            onClick={isExpandable ? toggleExpand : undefined}
+                            onKeyDown={
+                              isExpandable
+                                ? (e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      toggleExpand();
+                                    }
+                                  }
+                                : undefined
+                            }
                             style={{
                               display: 'flex',
                               alignItems: 'center',
+                              justifyContent: 'space-between',
                               gap: '12px',
-                              flex: 1,
-                              minWidth: '240px',
+                              flexWrap: 'wrap',
+                              padding: '11px 14px',
+                              cursor: isExpandable ? 'pointer' : 'default',
                             }}
                           >
                             <div
                               style={{
-                                minWidth: row.rank === null ? '118px' : '58px',
-                                padding: '6px 10px',
-                                borderRadius: '10px',
-                                background: row.isPlayer
-                                  ? 'rgba(6, 24, 46, 0.86)'
-                                  : 'rgba(2, 12, 26, 0.72)',
-                                border: row.isPlayer
-                                  ? '1px solid rgba(56, 246, 255, 0.72)'
-                                  : '1px solid rgba(148, 163, 184, 0.36)',
-                                textAlign: 'center',
-                                fontFamily:
-                                  'ui-monospace, SFMono-Regular, Menlo, monospace',
-                                fontWeight: 900,
-                                fontSize: row.rank === null ? '11.5px' : '15px',
-                                color: row.isPlayer
-                                  ? '#a5f3fc'
-                                  : isTop1
-                                    ? '#fde047'
-                                    : '#e0f2fe',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '11px',
+                                flex: 1,
+                                minWidth: '240px',
                               }}
                             >
-                              {medal} {row.rankLabelJa}
+                              <div
+                                style={{
+                                  minWidth: row.isPlayer
+                                    ? '118px'
+                                    : isGatekeeper
+                                      ? '72px'
+                                      : '58px',
+                                  padding: '6px 9px',
+                                  borderRadius: '10px',
+                                  background: row.isPlayer
+                                    ? 'rgba(6, 24, 46, 0.86)'
+                                    : 'rgba(2, 12, 26, 0.78)',
+                                  border: row.isPlayer
+                                    ? '1px solid rgba(56, 246, 255, 0.72)'
+                                    : '1px solid rgba(148, 163, 184, 0.36)',
+                                  textAlign: 'center',
+                                  fontFamily:
+                                    'ui-monospace, SFMono-Regular, Menlo, monospace',
+                                  fontWeight: 900,
+                                  fontSize: row.isPlayer ? '11.5px' : '14px',
+                                  color: row.isPlayer
+                                    ? '#a5f3fc'
+                                    : isTop1
+                                      ? '#fde047'
+                                      : isGatekeeper
+                                        ? '#93c5fd'
+                                        : '#e0f2fe',
+                                }}
+                              >
+                                {medal} {row.rankLabelJa}
+                              </div>
+
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '7px',
+                                    flexWrap: 'wrap',
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      fontSize: '15px',
+                                      fontWeight: 900,
+                                      color: row.isPlayer ? '#ecfeff' : '#f8fafc',
+                                    }}
+                                  >
+                                    {row.nameJa}（{row.callsign}）
+                                  </span>
+                                  <span
+                                    style={{
+                                      fontSize: '10px',
+                                      fontWeight: 900,
+                                      padding: '2px 7px',
+                                      borderRadius: '999px',
+                                      background: row.isPlayer
+                                        ? 'rgba(253, 224, 71, 0.22)'
+                                        : 'rgba(14, 165, 233, 0.22)',
+                                      border: row.isPlayer
+                                        ? '1px solid rgba(253, 224, 71, 0.7)'
+                                        : '1px solid rgba(56, 189, 248, 0.5)',
+                                      color: row.isPlayer ? '#fef08a' : '#bae6fd',
+                                    }}
+                                  >
+                                    {row.diverRankLabel}
+                                  </span>
+                                  {row.isPlayer && row.topPercentLabelJa && (
+                                    <span
+                                      style={{
+                                        fontSize: '10px',
+                                        fontWeight: 900,
+                                        padding: '2px 7px',
+                                        borderRadius: '999px',
+                                        background: 'rgba(16, 185, 129, 0.24)',
+                                        border: '1px solid rgba(52, 211, 153, 0.65)',
+                                        color: '#6ee7b7',
+                                      }}
+                                    >
+                                      {row.topPercentLabelJa}
+                                    </span>
+                                  )}
+                                  {!row.isPlayer && row.prizeLabelJa && (
+                                    <span
+                                      style={{
+                                        fontSize: '10px',
+                                        fontWeight: 900,
+                                        padding: '2px 7px',
+                                        borderRadius: '999px',
+                                        background: 'rgba(245, 158, 11, 0.22)',
+                                        border: '1px solid rgba(253, 224, 71, 0.6)',
+                                        color: '#fef08a',
+                                      }}
+                                    >
+                                      💰 {row.prizeLabelJa}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div
+                                  style={{
+                                    marginTop: '3px',
+                                    fontSize: '11.5px',
+                                    color: row.isPlayer ? '#cffafe' : '#cbd5e1',
+                                    fontWeight: 700,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '6px',
+                                    flexWrap: 'wrap',
+                                  }}
+                                >
+                                  <span>
+                                    {row.titleJa ? `${row.titleJa} ｜ ` : ''}
+                                    戦法：{row.styleJa}
+                                  </span>
+                                  {!row.isPlayer &&
+                                    row.sponsors &&
+                                    row.sponsors.length > 0 && (
+                                      <span
+                                        style={{
+                                          fontSize: '10px',
+                                          fontWeight: 800,
+                                          color: '#7dd3fc',
+                                        }}
+                                      >
+                                        ［スポンサー：{row.sponsors.join(' ・ ')}］
+                                      </span>
+                                    )}
+                                </div>
+                                {row.isPlayer && row.nextMilestoneLabelJa && (
+                                  <div
+                                    style={{
+                                      marginTop: '3px',
+                                      fontSize: '11px',
+                                      fontWeight: 800,
+                                      color: '#fde68a',
+                                    }}
+                                  >
+                                    🎯 次目標：{row.nextMilestoneLabelJa}
+                                  </div>
+                                )}
+                              </div>
                             </div>
 
-                            <div style={{ minWidth: 0 }}>
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '10px',
+                              }}
+                            >
+                              <div
+                                style={{
+                                  textAlign: 'right',
+                                  fontFamily:
+                                    'ui-monospace, SFMono-Regular, Menlo, monospace',
+                                  fontVariantNumeric: 'tabular-nums',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    fontSize: '10px',
+                                    fontWeight: 800,
+                                    color: '#7dd3fc',
+                                  }}
+                                >
+                                  BEST SCORE
+                                </div>
+                                <div
+                                  style={{
+                                    fontSize: '19px',
+                                    fontWeight: 900,
+                                    color:
+                                      row.score !== null
+                                        ? isTop1
+                                          ? '#fde047'
+                                          : '#f0f9ff'
+                                        : '#94a3b8',
+                                  }}
+                                >
+                                  {row.score !== null
+                                    ? row.score.toLocaleString()
+                                    : '---'}
+                                </div>
+                              </div>
+                              {isExpandable && (
+                                <span
+                                  aria-hidden="true"
+                                  style={{
+                                    fontSize: '12px',
+                                    fontWeight: 900,
+                                    color: isExpanded ? '#fde047' : '#7dd3fc',
+                                    padding: '4px 7px',
+                                    borderRadius: '8px',
+                                    background: 'rgba(2, 12, 26, 0.6)',
+                                    border: '1px solid rgba(56, 189, 248, 0.4)',
+                                  }}
+                                >
+                                  {isExpanded ? '▲ とじる' : '▼ 逸話'}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* タップ展開：伝説ランカー図鑑エピソード詳細カード */}
+                          {isExpanded && row.legendEpisodeJa && (
+                            <div
+                              style={{
+                                padding: '11px 14px 13px',
+                                borderTop: '1px solid rgba(253, 224, 71, 0.35)',
+                                background:
+                                  'linear-gradient(135deg, rgba(2, 12, 26, 0.88), rgba(15, 23, 42, 0.92))',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '6px',
+                              }}
+                            >
                               <div
                                 style={{
                                   display: 'flex',
                                   alignItems: 'center',
                                   gap: '8px',
                                   flexWrap: 'wrap',
+                                  fontSize: '11px',
+                                  fontWeight: 900,
                                 }}
                               >
-                                <span
-                                  style={{
-                                    fontSize: '15.5px',
-                                    fontWeight: 900,
-                                    color: row.isPlayer ? '#ecfeff' : '#f8fafc',
-                                  }}
-                                >
-                                  {row.nameJa}（{row.callsign}）
+                                <span style={{ color: '#fde047' }}>
+                                  📖 伝説アーカイブ：{row.callsign} / {row.nameJa}
                                 </span>
-                                <span
-                                  style={{
-                                    fontSize: '10.5px',
-                                    fontWeight: 900,
-                                    padding: '2px 7px',
-                                    borderRadius: '999px',
-                                    background: row.isPlayer
-                                      ? 'rgba(253, 224, 71, 0.22)'
-                                      : 'rgba(14, 165, 233, 0.22)',
-                                    border: row.isPlayer
-                                      ? '1px solid rgba(253, 224, 71, 0.7)'
-                                      : '1px solid rgba(56, 189, 248, 0.5)',
-                                    color: row.isPlayer ? '#fef08a' : '#bae6fd',
-                                  }}
-                                >
-                                  {row.diverRankLabel}
-                                </span>
+                                {row.prizeLabelJa && (
+                                  <span style={{ color: '#6ee7b7' }}>
+                                    ｜ {row.prizeLabelJa}
+                                  </span>
+                                )}
                               </div>
-                              <div
+                              {row.sponsors && row.sponsors.length > 0 && (
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '6px',
+                                    flexWrap: 'wrap',
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      fontSize: '10.5px',
+                                      fontWeight: 800,
+                                      color: '#94a3b8',
+                                    }}
+                                  >
+                                    メガスポンサー：
+                                  </span>
+                                  {row.sponsors.map((sp) => (
+                                    <span
+                                      key={sp}
+                                      style={{
+                                        fontFamily:
+                                          'ui-monospace, SFMono-Regular, Menlo, monospace',
+                                        fontSize: '10.5px',
+                                        fontWeight: 900,
+                                        padding: '2px 8px',
+                                        borderRadius: '6px',
+                                        background: 'rgba(14, 165, 233, 0.18)',
+                                        border: '1px solid rgba(56, 189, 248, 0.5)',
+                                        color: '#e0f2fe',
+                                      }}
+                                    >
+                                      {sp}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              <p
                                 style={{
-                                  marginTop: '3px',
-                                  fontSize: '12px',
-                                  color: row.isPlayer ? '#cffafe' : '#94a3b8',
+                                  margin: 0,
+                                  fontSize: '12.5px',
+                                  lineHeight: 1.6,
                                   fontWeight: 700,
+                                  color: '#f1f5f9',
                                 }}
                               >
-                                戦法：{row.styleJa}
-                              </div>
+                                {row.legendEpisodeJa}
+                              </p>
                             </div>
-                          </div>
-
-                          <div
-                            style={{
-                              textAlign: 'right',
-                              fontFamily:
-                                'ui-monospace, SFMono-Regular, Menlo, monospace',
-                              fontVariantNumeric: 'tabular-nums',
-                            }}
-                          >
-                            <div
-                              style={{
-                                fontSize: '10.5px',
-                                fontWeight: 800,
-                                color: '#7dd3fc',
-                              }}
-                            >
-                              BEST SCORE
-                            </div>
-                            <div
-                              style={{
-                                fontSize: '20px',
-                                fontWeight: 900,
-                                color:
-                                  row.score !== null
-                                    ? isTop1
-                                      ? '#fde047'
-                                      : '#f0f9ff'
-                                    : '#94a3b8',
-                              }}
-                            >
-                              {row.score !== null
-                                ? row.score.toLocaleString()
-                                : '---'}
-                            </div>
-                          </div>
+                          )}
                         </div>
                       );
                     })}

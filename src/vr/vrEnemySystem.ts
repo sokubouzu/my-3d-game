@@ -182,6 +182,12 @@ export interface VrEnemySystemHandle {
     enemy: VrEnemySnapshot | null;
   };
   applyFlinchToEnemy(enemyId: string, flinchSec: number): boolean;
+  applyEnemyKnockbackAndFlash(
+    enemyId: string,
+    originX: number,
+    originZ: number,
+    pushScale?: number,
+  ): boolean;
   applyAreaNova(
     centerX: number,
     centerZ: number,
@@ -6413,6 +6419,71 @@ export function createVrEnemySystem(
     return false;
   }
 
+  function applyEnemyKnockbackAndFlash(
+    enemyId: string,
+    originX: number,
+    originZ: number,
+    pushScale = 1.0,
+  ): boolean {
+    if (
+      !isRunning ||
+      currentPhase !== 'stage' ||
+      currentAccessMode === 'disabled'
+    ) {
+      return false;
+    }
+    const safeScale = Math.max(0.2, Math.min(2.5, pushScale));
+    for (let i = 0; i < enemies.length; i += 1) {
+      const enemy = enemies[i];
+      if (enemy.id !== enemyId || !enemy.alive || enemy.state === 'defeated') {
+        continue;
+      }
+      const instantPushM =
+        (enemy.kind === 'boss_atlas_01'
+          ? 0.14
+          : enemy.kind === 'sec_drone_01' || enemy.kind === 'sniper_drone_02'
+            ? 0.65
+            : enemy.kind === 'sentinel_02'
+              ? 0.42
+              : 0.3) * safeScale;
+      const slideSpeedMps =
+        (enemy.kind === 'boss_atlas_01'
+          ? 2.2
+          : enemy.kind === 'sec_drone_01' || enemy.kind === 'sniper_drone_02'
+            ? 14.5
+            : enemy.kind === 'sentinel_02'
+              ? 9.2
+              : 6.5) * safeScale;
+      const pushOffset = computeZeroNovaKnockbackOffset(
+        originX,
+        originZ,
+        enemy.x,
+        enemy.z,
+        instantPushM,
+      );
+      const slideVel = computeZeroNovaKnockbackOffset(
+        originX,
+        originZ,
+        enemy.x,
+        enemy.z,
+        slideSpeedMps,
+      );
+      enemy.x += pushOffset.dx;
+      enemy.z += pushOffset.dz;
+      clampEnemyPositionInArena(enemy);
+      enemy.knockbackVx = slideVel.dx;
+      enemy.knockbackVz = slideVel.dz;
+      enemy.knockbackTimer = 0.28;
+      enemy.novaFlashTimer = 0.42;
+      enemy.hitFlashTimer = Math.max(enemy.hitFlashTimer, 0.36);
+      enemy.hitShakeTimer = Math.max(enemy.hitShakeTimer, 0.32);
+      enemy.rootGroup.position.set(enemy.x, enemy.y, enemy.z);
+      syncEnemySnapshotInPlace(enemy);
+      return true;
+    }
+    return false;
+  }
+
   function applyAreaNova(
     centerX: number,
     centerZ: number,
@@ -6885,6 +6956,7 @@ export function createVrEnemySystem(
     applyDamageToEnemy,
     applyBossArmorDamage,
     applyFlinchToEnemy,
+    applyEnemyKnockbackAndFlash,
     applyAreaNova,
     applyAreaDamageAndFlinch,
     getBossHudState,
