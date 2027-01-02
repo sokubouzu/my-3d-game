@@ -49,6 +49,7 @@ import {
   computePlayerHitKnockback,
   computePlayerSpeedMultiplier,
   computeProvisionalOfficialRank,
+  computeOverallVrSuitTier,
   computeSafeVrCameraDistance2D,
   computeVrCombatClearRewards,
   computeVrCombatScoreAndRank,
@@ -64,6 +65,7 @@ import {
   createInitialSector02DestructibleStates,
   didBeatBlazeRecord,
   drawEvolutionChoices,
+  equipVrSuitItem,
   evaluateAtlasBusterSequence,
   evaluateBlazePace,
   evaluateDiverRankProgression,
@@ -72,6 +74,7 @@ import {
   evaluateRealSfxPlaybackPlan,
   evaluateReversalTiming,
   evaluateSniperLaserLine,
+  evaluateVrSuitItemUnlock,
   evaluateVrVsCardState,
   formatDestructionPopupLabel,
   formatSpecialCutinHeadline,
@@ -82,9 +85,11 @@ import {
   getStageArenaDefinition,
   getVrDiveSectorCode,
   getVrStoryMissionDef,
+  getVrSuitPartsBySlot,
   getVrVsCardSpec,
   getZCardDefById,
   getZCardEquipSlotLimit,
+  grantWorldUnlockedSuitItem,
   intersectSegmentWithMonoliths2D,
   isBossAtlasUnlocked,
   isPointInsideTelegraphHazard,
@@ -92,8 +97,10 @@ import {
   issueBulkNrPendingCards,
   issueSinglePendingCard,
   normalizeStoryMissionId,
+  purchaseVrSuitItem,
   recordSeenStoryMissionId,
   resolveCircleMonoliths2D,
+  resolveSafeEquippedSuitCustom,
   sanitizeZeroFrontierDiverProfile,
   sanitizeZeroFrontierEconomy,
   selectBossAtlasDiveCommsScript,
@@ -123,6 +130,9 @@ import {
   VR_DESTRUCTIBLE_CONSTANTS,
   VR_SECTOR02_BLAZE_CONSTANTS,
   VR_SPECIAL_MOVE_CONSTANTS,
+  VR_SUIT_COLOR_CATALOG,
+  VR_SUIT_PART_CATALOG,
+  VR_SUIT_TIER_META,
   VR_TUTORIAL_CONSTANTS,
   VR_VS_CARD_CONSTANTS,
   type VrCombatActionKind,
@@ -137,6 +147,7 @@ import {
   VR_OFFICIAL_TOP_RANKERS,
   VR_ZCARD_CATALOG,
   VR_ZCARD_MAX_PENDING_DROPS,
+  createDefaultVrSuitCustomSave,
   createDefaultZeroFrontierDiverProfile,
   createDefaultZeroFrontierEconomy,
   type VrAccessMode,
@@ -5011,6 +5022,216 @@ test('PR9-3. computeSafeVrCameraDistance2D pulls camera forward on building occl
   });
   assert.equal(noMonoliths.obstructed, false);
   assert.ok(Math.abs(noMonoliths.safeDistanceM - 5.0) < 1e-6);
+});
+
+// =============================================================================
+// PR #10A (UPGRADE-ZF8A-VR-SUIT-CUSTOMIZE): 4階級・8カラー・3部位12パーツ・解放/購入/街連動
+// =============================================================================
+
+test('PR10A-1. Suit catalogs completeness (8 colors, 3 slots x 4 parts) and overall tier calculation', () => {
+  assert.equal(VR_SUIT_COLOR_CATALOG.length, 8);
+  assert.equal(VR_SUIT_PART_CATALOG.length, 12);
+  assert.equal(getVrSuitPartsBySlot('head').length, 4);
+  assert.equal(getVrSuitPartsBySlot('shoulder').length, 4);
+  assert.equal(getVrSuitPartsBySlot('back').length, 4);
+  assert.deepEqual(
+    Object.keys(VR_SUIT_TIER_META).sort(),
+    ['elite', 'icon', 'pro', 'standard'],
+  );
+
+  const def = createDefaultVrSuitCustomSave();
+  assert.equal(computeOverallVrSuitTier(def), 'standard');
+  assert.equal(
+    computeOverallVrSuitTier({ ...def, colorId: 'azure_pulse' }),
+    'pro',
+  );
+  assert.equal(
+    computeOverallVrSuitTier({ ...def, backId: 'back_holo_wings' }),
+    'elite',
+  );
+  assert.equal(
+    computeOverallVrSuitTier({
+      ...def,
+      colorId: 'phantom_zero',
+      backId: 'back_twin_thruster',
+    }),
+    'icon',
+  );
+});
+
+test('PR10A-2. Rank auto-unlocks (E/D/C) and #2 BLAZE record unlock behave deterministically', () => {
+  const suit = createDefaultVrSuitCustomSave();
+  const eco = createDefaultZeroFrontierEconomy();
+  const unranked = createDefaultZeroFrontierDiverProfile();
+
+  assert.equal(
+    evaluateVrSuitItemUnlock({ itemId: 'unit_white', profile: unranked, economy: eco, suitCustom: suit }).unlockSource,
+    'initial',
+  );
+  assert.equal(
+    evaluateVrSuitItemUnlock({ itemId: 'azure_pulse', profile: unranked, economy: eco, suitCustom: suit }).unlocked,
+    false,
+  );
+
+  const rankE = { ...unranked, diverRank: 'RANK_E' as const };
+  assert.equal(
+    evaluateVrSuitItemUnlock({ itemId: 'azure_pulse', profile: rankE, economy: eco, suitCustom: suit }).unlockSource,
+    'rank',
+  );
+  assert.equal(
+    evaluateVrSuitItemUnlock({ itemId: 'head_tactical_visor', profile: rankE, economy: eco, suitCustom: suit }).unlockSource,
+    'rank',
+  );
+  assert.equal(
+    evaluateVrSuitItemUnlock({ itemId: 'cyber_violet', profile: rankE, economy: eco, suitCustom: suit }).unlocked,
+    false,
+  );
+
+  const rankD = { ...rankE, diverRank: 'RANK_D' as const };
+  assert.equal(
+    evaluateVrSuitItemUnlock({ itemId: 'cyber_violet', profile: rankD, economy: eco, suitCustom: suit }).unlockSource,
+    'rank',
+  );
+  assert.equal(
+    evaluateVrSuitItemUnlock({ itemId: 'back_twin_thruster', profile: rankD, economy: eco, suitCustom: suit }).unlockSource,
+    'rank',
+  );
+  assert.equal(
+    evaluateVrSuitItemUnlock({ itemId: 'blaze_crimson', profile: rankD, economy: eco, suitCustom: suit }).unlocked,
+    false,
+  );
+  const rankDBlaze = { ...rankD, beatBlazeRecord: true };
+  assert.equal(
+    evaluateVrSuitItemUnlock({ itemId: 'blaze_crimson', profile: rankDBlaze, economy: eco, suitCustom: suit }).unlockSource,
+    'blaze',
+  );
+
+  const rankC = { ...rankD, diverRank: 'RANK_C' as const };
+  assert.equal(
+    evaluateVrSuitItemUnlock({ itemId: 'aegis_titanium', profile: rankC, economy: eco, suitCustom: suit }).unlockSource,
+    'rank',
+  );
+  assert.equal(
+    evaluateVrSuitItemUnlock({ itemId: 'back_holo_wings', profile: rankC, economy: eco, suitCustom: suit }).unlockSource,
+    'rank',
+  );
+  assert.equal(
+    evaluateVrSuitItemUnlock({ itemId: 'phantom_zero', profile: rankC, economy: eco, suitCustom: suit }).unlocked,
+    false,
+  );
+});
+
+test('PR10A-3. ZC purchase deducts ZC only, auto-equips, guards insufficient ZC/rank/double-buy, and supports world unlock', () => {
+  const suit = createDefaultVrSuitCustomSave();
+  const rankD = {
+    ...createDefaultZeroFrontierDiverProfile(),
+    diverRank: 'RANK_D' as const,
+  };
+  const lowEco = { ...createDefaultZeroFrontierEconomy(), zc: 500 };
+
+  // 残高不足ガード
+  const failZc = purchaseVrSuitItem({
+    itemId: 'stealth_obsidian',
+    profile: rankD,
+    economy: lowEco,
+    suitCustom: suit,
+  });
+  assert.equal(failZc.ok, false);
+  assert.equal(failZc.reason, 'insufficient_zc');
+  assert.equal(failZc.nextZc, 500);
+
+  // ランク不足ガード（phantom_zero は RANK C 必須）
+  const richEco = { ...createDefaultZeroFrontierEconomy(), zc: 6000 };
+  const failRank = purchaseVrSuitItem({
+    itemId: 'phantom_zero',
+    profile: rankD,
+    economy: richEco,
+    suitCustom: suit,
+  });
+  assert.equal(failRank.ok, false);
+  assert.equal(failRank.reason, 'rank_required');
+  assert.equal(failRank.nextZc, 6000);
+
+  // ランク自動解放専用は購入不可
+  const failAutoOnly = purchaseVrSuitItem({
+    itemId: 'azure_pulse',
+    profile: createDefaultZeroFrontierDiverProfile(),
+    economy: richEco,
+    suitCustom: suit,
+  });
+  assert.equal(failAutoOnly.ok, false);
+  assert.equal(failAutoOnly.reason, 'rank_auto_only');
+
+  // 正常購入＋即装備
+  const bought = purchaseVrSuitItem({
+    itemId: 'stealth_obsidian',
+    profile: rankD,
+    economy: richEco,
+    suitCustom: suit,
+  });
+  assert.equal(bought.ok, true);
+  assert.equal(bought.zcSpent, 600);
+  assert.equal(bought.nextZc, 5400);
+  assert.equal(bought.nextSuitCustom.colorId, 'stealth_obsidian');
+  assert.deepEqual(bought.nextSuitCustom.purchasedIds, ['stealth_obsidian']);
+
+  // 二重購入防止
+  const doubleBuy = purchaseVrSuitItem({
+    itemId: 'stealth_obsidian',
+    profile: rankD,
+    economy: { ...richEco, zc: bought.nextZc },
+    suitCustom: bought.nextSuitCustom,
+  });
+  assert.equal(doubleBuy.ok, false);
+  assert.equal(doubleBuy.reason, 'already_unlocked');
+  assert.equal(doubleBuy.zcSpent, 0);
+
+  // 未解放装備の拒否＆安全フォールバック
+  const lockEquip = equipVrSuitItem({
+    itemId: 'back_zero_halo',
+    profile: rankD,
+    economy: { ...richEco, zc: bought.nextZc },
+    suitCustom: bought.nextSuitCustom,
+  });
+  assert.equal(lockEquip.ok, false);
+  assert.equal(lockEquip.reason, 'locked');
+
+  const safeResolved = resolveSafeEquippedSuitCustom(
+    { ...bought.nextSuitCustom, backId: 'back_zero_halo' },
+    rankD,
+    { ...richEco, zc: bought.nextZc },
+  );
+  assert.equal(safeResolved.colorId, 'stealth_obsidian');
+  assert.equal(safeResolved.backId, 'back_standard');
+
+  // PR #10B 現実街連動の解放受け口
+  const worldGrant1 = grantWorldUnlockedSuitItem(
+    bought.nextSuitCustom,
+    'back_zero_halo',
+  );
+  assert.equal(worldGrant1.granted, true);
+  assert.deepEqual(worldGrant1.nextSuitCustom.worldUnlockedIds, ['back_zero_halo']);
+  const worldGrantDup = grantWorldUnlockedSuitItem(
+    worldGrant1.nextSuitCustom,
+    'back_zero_halo',
+  );
+  assert.equal(worldGrantDup.granted, false);
+  const worldEquip = equipVrSuitItem({
+    itemId: 'back_zero_halo',
+    profile: rankD,
+    economy: { ...richEco, zc: bought.nextZc },
+    suitCustom: worldGrant1.nextSuitCustom,
+  });
+  assert.equal(worldEquip.ok, true);
+  assert.equal(worldEquip.nextSuitCustom.backId, 'back_zero_halo');
+  const worldRebuy = purchaseVrSuitItem({
+    itemId: 'back_zero_halo',
+    profile: rankD,
+    economy: { ...richEco, zc: bought.nextZc },
+    suitCustom: worldEquip.nextSuitCustom,
+  });
+  assert.equal(worldRebuy.ok, false);
+  assert.equal(worldRebuy.reason, 'already_unlocked');
 });
 
 console.log(`\nALL ${passed} VR COMBAT LOGIC TESTS PASSED`);

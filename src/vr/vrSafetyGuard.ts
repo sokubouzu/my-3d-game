@@ -8,8 +8,13 @@
 
 import {
   VR_STAGE_CATALOG,
+  VR_SUIT_BACK_IDS,
+  VR_SUIT_COLOR_IDS,
+  VR_SUIT_HEAD_IDS,
+  VR_SUIT_SHOULDER_IDS,
   VR_ZCARD_CATALOG,
   VR_ZCARD_MAX_PENDING_DROPS,
+  createDefaultVrSuitCustomSave,
   createDefaultZeroFrontierSave,
   type GuardianMathChallenge,
   type VrAccessMode,
@@ -25,6 +30,12 @@ import {
   type VrScenePhase,
   type VrStageEntryCheckResult,
   type VrStageId,
+  type VrSuitBackPartId,
+  type VrSuitColorId,
+  type VrSuitCustomSaveData,
+  type VrSuitHeadPartId,
+  type VrSuitItemId,
+  type VrSuitShoulderPartId,
   type VrTargetKind,
   type VrZCardDef,
   type VrZCardId,
@@ -459,8 +470,83 @@ export function sanitizeZeroFrontierSave(raw: unknown): ZeroFrontierSaveRecord {
       obj.seenStoryMissionIds,
     );
   }
+  if (obj.suitCustom !== undefined) {
+    record.suitCustom = sanitizeVrSuitCustomSave(obj.suitCustom);
+  }
 
   return record;
+}
+
+const VALID_SUIT_COLOR_IDS: ReadonlySet<string> = new Set<string>(
+  VR_SUIT_COLOR_IDS,
+);
+const VALID_SUIT_HEAD_IDS: ReadonlySet<string> = new Set<string>(
+  VR_SUIT_HEAD_IDS,
+);
+const VALID_SUIT_SHOULDER_IDS: ReadonlySet<string> = new Set<string>(
+  VR_SUIT_SHOULDER_IDS,
+);
+const VALID_SUIT_BACK_IDS: ReadonlySet<string> = new Set<string>(
+  VR_SUIT_BACK_IDS,
+);
+const VALID_SUIT_ITEM_IDS: ReadonlySet<string> = new Set<string>([
+  ...VR_SUIT_COLOR_IDS,
+  ...VR_SUIT_HEAD_IDS,
+  ...VR_SUIT_SHOULDER_IDS,
+  ...VR_SUIT_BACK_IDS,
+]);
+
+function sanitizeSuitItemIdList(raw: unknown): VrSuitItemId[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: VrSuitItemId[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (typeof item !== 'string') continue;
+    if (!VALID_SUIT_ITEM_IDS.has(item) || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item as VrSuitItemId);
+  }
+  return out;
+}
+
+/**
+ * PR #10A: VRスーツ・カスタマイズセーブを既知 ID のみへ厳密サニタイズする（旧セーブ互換・不正 ID 初期値フォールバック）。
+ */
+export function sanitizeVrSuitCustomSave(raw: unknown): VrSuitCustomSaveData {
+  const defaults = createDefaultVrSuitCustomSave();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return defaults;
+  }
+  const obj = raw as Record<string, unknown>;
+  const colorId: VrSuitColorId =
+    typeof obj.colorId === 'string' && VALID_SUIT_COLOR_IDS.has(obj.colorId)
+      ? (obj.colorId as VrSuitColorId)
+      : defaults.colorId;
+  const headId: VrSuitHeadPartId =
+    typeof obj.headId === 'string' && VALID_SUIT_HEAD_IDS.has(obj.headId)
+      ? (obj.headId as VrSuitHeadPartId)
+      : defaults.headId;
+  const shoulderId: VrSuitShoulderPartId =
+    typeof obj.shoulderId === 'string' &&
+    VALID_SUIT_SHOULDER_IDS.has(obj.shoulderId)
+      ? (obj.shoulderId as VrSuitShoulderPartId)
+      : defaults.shoulderId;
+  const backId: VrSuitBackPartId =
+    typeof obj.backId === 'string' && VALID_SUIT_BACK_IDS.has(obj.backId)
+      ? (obj.backId as VrSuitBackPartId)
+      : defaults.backId;
+
+  return {
+    colorId,
+    headId,
+    shoulderId,
+    backId,
+    purchasedIds: sanitizeSuitItemIdList(obj.purchasedIds),
+    worldUnlockedIds: sanitizeSuitItemIdList(obj.worldUnlockedIds),
+  };
 }
 
 /**
@@ -918,6 +1004,16 @@ export class VrSafetyStateMachine {
     }
     if (this.save.seenStoryMissionIds !== undefined) {
       out.seenStoryMissionIds = [...this.save.seenStoryMissionIds];
+    }
+    if (this.save.suitCustom !== undefined) {
+      out.suitCustom = {
+        colorId: this.save.suitCustom.colorId,
+        headId: this.save.suitCustom.headId,
+        shoulderId: this.save.suitCustom.shoulderId,
+        backId: this.save.suitCustom.backId,
+        purchasedIds: [...this.save.suitCustom.purchasedIds],
+        worldUnlockedIds: [...this.save.suitCustom.worldUnlockedIds],
+      };
     }
     return out;
   }

@@ -8,13 +8,39 @@
 import type {
   VrAccessMode,
   VrActionCheckResult,
+  VrDiverRank,
   VrScenePhase,
   VrSpecialMoveId,
   VrStageId,
+  VrSuitBackPartId,
+  VrSuitCategory,
+  VrSuitColorId,
+  VrSuitCustomSaveData,
+  VrSuitCustomSelection,
+  VrSuitHeadPartId,
+  VrSuitItemId,
+  VrSuitPartId,
+  VrSuitPartSlot,
+  VrSuitShoulderPartId,
+  VrSuitTier,
   VrTargetKind,
   VrZCardId,
   VrZCardRarity,
 } from './vrTypes.ts';
+
+export type {
+  VrSuitBackPartId,
+  VrSuitCategory,
+  VrSuitColorId,
+  VrSuitCustomSaveData,
+  VrSuitCustomSelection,
+  VrSuitHeadPartId,
+  VrSuitItemId,
+  VrSuitPartId,
+  VrSuitPartSlot,
+  VrSuitShoulderPartId,
+  VrSuitTier,
+};
 
 export const VR_COMBAT_CONSTANTS = {
   /** バックグラウンド復帰時の巨大 deltaTime スパイク防止上限（30FPS=0.0333s は無クランプ通過） */
@@ -1565,3 +1591,580 @@ export function createInitialVrCombatHudSnapshot(): VrCombatHudSnapshot {
     destructionPopup: null,
   };
 }
+
+// =============================================================================
+// PR #10A (UPGRADE-ZF8A-VR-SUIT-CUSTOMIZE): VRスーツ・カスタマイズ（4階級・8カラー・3部位12パーツ）
+// =============================================================================
+
+export interface VrSuitTierBadgeMeta {
+  readonly tier: VrSuitTier;
+  readonly order: number;
+  readonly labelEn: 'STANDARD' | 'PRO' | 'ELITE' | 'ICON';
+  readonly labelJa: string;
+  readonly borderColor: string;
+  readonly badgeBg: string;
+  readonly textColor: string;
+  readonly glowColor: string;
+}
+
+export const VR_SUIT_TIER_META: Readonly<Record<VrSuitTier, VrSuitTierBadgeMeta>> = {
+  standard: {
+    tier: 'standard',
+    order: 0,
+    labelEn: 'STANDARD',
+    labelJa: '標準',
+    borderColor: '#7dd3fc',
+    badgeBg: 'rgba(14, 116, 144, 0.88)',
+    textColor: '#e0f2fe',
+    glowColor: 'rgba(56, 189, 248, 0.28)',
+  },
+  pro: {
+    tier: 'pro',
+    order: 1,
+    labelEn: 'PRO',
+    labelJa: 'プロ仕様',
+    borderColor: '#34d399',
+    badgeBg: 'linear-gradient(135deg, #0284c7, #10b981)',
+    textColor: '#ecfdf5',
+    glowColor: 'rgba(52, 211, 153, 0.42)',
+  },
+  elite: {
+    tier: 'elite',
+    order: 2,
+    labelEn: 'ELITE',
+    labelJa: 'エリート',
+    borderColor: '#fbbf24',
+    badgeBg: 'linear-gradient(135deg, #d97706, #fbbf24)',
+    textColor: '#fffbeb',
+    glowColor: 'rgba(251, 191, 36, 0.48)',
+  },
+  icon: {
+    tier: 'icon',
+    order: 3,
+    labelEn: 'ICON',
+    labelJa: '象徴・王者',
+    borderColor: '#67e8f9',
+    badgeBg: 'linear-gradient(135deg, #06b6d4, #a855f7, #f59e0b)',
+    textColor: '#ffffff',
+    glowColor: 'rgba(103, 232, 249, 0.62)',
+  },
+};
+
+export interface VrSuitUnlockSpec {
+  readonly initialOwned?: boolean;
+  readonly autoUnlockRank?: VrDiverRank;
+  readonly autoUnlockBeatBlaze?: boolean;
+  readonly purchaseMinRank?: VrDiverRank;
+  readonly costZc: number;
+  readonly unlockHintJa: string;
+}
+
+export interface VrSuitColorDef {
+  readonly id: VrSuitColorId;
+  readonly category: 'color';
+  readonly nameJa: string;
+  readonly codeName: string;
+  readonly tier: VrSuitTier;
+  readonly taglineJa: string;
+  readonly unlock: VrSuitUnlockSpec;
+  readonly primaryHex: number;
+  readonly secondaryHex: number;
+  readonly accentHex: number;
+  readonly accentSecondaryHex: number;
+  readonly primaryCss: string;
+  readonly secondaryCss: string;
+  readonly accentCss: string;
+  readonly accentSecondaryCss: string;
+  readonly primaryEmissiveHex: number;
+  readonly secondaryEmissiveHex: number;
+  readonly primaryEmissiveIntensity: number;
+  readonly secondaryEmissiveIntensity: number;
+  readonly visorEmissiveIntensity: number;
+  readonly trimEmissiveIntensity: number;
+  readonly primaryRoughness: number;
+  readonly primaryMetalness: number;
+  readonly secondaryRoughness: number;
+  readonly secondaryMetalness: number;
+  readonly prismAura?: boolean;
+}
+
+export const VR_SUIT_COLOR_CATALOG: readonly VrSuitColorDef[] = [
+  {
+    id: 'unit_white',
+    category: 'color',
+    nameJa: 'スタンダード・ホワイト',
+    codeName: 'UNIT WHITE',
+    tier: 'standard',
+    taglineJa: '清潔な白×濃灰×シアン発光の標準ダイバースーツ。',
+    unlock: {
+      initialOwned: true,
+      costZc: 0,
+      unlockHintJa: '初期所持',
+    },
+    primaryHex: 0xf7fbff,
+    secondaryHex: 0x2a3646,
+    accentHex: 0x28f2ff,
+    accentSecondaryHex: 0x67e8f9,
+    primaryCss: '#f7fbff',
+    secondaryCss: '#2a3646',
+    accentCss: '#28f2ff',
+    accentSecondaryCss: '#67e8f9',
+    primaryEmissiveHex: 0x283f58,
+    secondaryEmissiveHex: 0x182738,
+    primaryEmissiveIntensity: 0.36,
+    secondaryEmissiveIntensity: 0.3,
+    visorEmissiveIntensity: 1.65,
+    trimEmissiveIntensity: 1.55,
+    primaryRoughness: 0.34,
+    primaryMetalness: 0.12,
+    secondaryRoughness: 0.44,
+    secondaryMetalness: 0.22,
+  },
+  {
+    id: 'azure_pulse',
+    category: 'color',
+    nameJa: 'アジュール・パルス',
+    codeName: 'AZURE PULSE',
+    tier: 'pro',
+    taglineJa: '深青×銀×高輝度シアン。公式ダイバー認定の証。',
+    unlock: {
+      autoUnlockRank: 'RANK_E',
+      costZc: 0,
+      unlockHintJa: 'RANK E 到達で自動解放',
+    },
+    primaryHex: 0x1e4fd6,
+    secondaryHex: 0xc8d6e6,
+    accentHex: 0x24ecff,
+    accentSecondaryHex: 0x93c5fd,
+    primaryCss: '#1e4fd6',
+    secondaryCss: '#c8d6e6',
+    accentCss: '#24ecff',
+    accentSecondaryCss: '#93c5fd',
+    primaryEmissiveHex: 0x0b2e73,
+    secondaryEmissiveHex: 0x2a3f5c,
+    primaryEmissiveIntensity: 0.42,
+    secondaryEmissiveIntensity: 0.28,
+    visorEmissiveIntensity: 1.8,
+    trimEmissiveIntensity: 1.72,
+    primaryRoughness: 0.28,
+    primaryMetalness: 0.36,
+    secondaryRoughness: 0.32,
+    secondaryMetalness: 0.48,
+  },
+  {
+    id: 'stealth_obsidian',
+    category: 'color',
+    nameJa: 'ステルス・オブシディアン',
+    codeName: 'STEALTH OBSIDIAN',
+    tier: 'pro',
+    taglineJa: '漆黒×ガンメタ×エメラルド発光の隠密高機動カラー。',
+    unlock: {
+      costZc: 600,
+      unlockHintJa: '600 ZC で購入解放',
+    },
+    primaryHex: 0x171c24,
+    secondaryHex: 0x404b5a,
+    accentHex: 0x10f5a0,
+    accentSecondaryHex: 0x34d399,
+    primaryCss: '#171c24',
+    secondaryCss: '#404b5a',
+    accentCss: '#10f5a0',
+    accentSecondaryCss: '#34d399',
+    primaryEmissiveHex: 0x07241b,
+    secondaryEmissiveHex: 0x132620,
+    primaryEmissiveIntensity: 0.32,
+    secondaryEmissiveIntensity: 0.28,
+    visorEmissiveIntensity: 1.85,
+    trimEmissiveIntensity: 1.78,
+    primaryRoughness: 0.4,
+    primaryMetalness: 0.42,
+    secondaryRoughness: 0.36,
+    secondaryMetalness: 0.56,
+  },
+  {
+    id: 'cyber_violet',
+    category: 'color',
+    nameJa: 'サイバー・バイオレット',
+    codeName: 'CYBER VIOLET',
+    tier: 'pro',
+    taglineJa: '暗紫×黒×ネオンマゼンタ。電脳竹芝の夜に映える一着。',
+    unlock: {
+      autoUnlockRank: 'RANK_D',
+      costZc: 0,
+      unlockHintJa: 'RANK D 到達で自動解放',
+    },
+    primaryHex: 0x3c1e6e,
+    secondaryHex: 0x161822,
+    accentHex: 0xf43fff,
+    accentSecondaryHex: 0xc084fc,
+    primaryCss: '#3c1e6e',
+    secondaryCss: '#161822',
+    accentCss: '#f43fff',
+    accentSecondaryCss: '#c084fc',
+    primaryEmissiveHex: 0x260d4c,
+    secondaryEmissiveHex: 0x1c102d,
+    primaryEmissiveIntensity: 0.44,
+    secondaryEmissiveIntensity: 0.28,
+    visorEmissiveIntensity: 1.9,
+    trimEmissiveIntensity: 1.82,
+    primaryRoughness: 0.28,
+    primaryMetalness: 0.4,
+    secondaryRoughness: 0.38,
+    secondaryMetalness: 0.44,
+  },
+  {
+    id: 'blaze_crimson',
+    category: 'color',
+    nameJa: 'ブレイズ・クリムゾン',
+    codeName: 'BLAZE CRIMSON',
+    tier: 'elite',
+    taglineJa: '鮮紅×黒×マグマオレンジ。世界 #2 BLAZE の象徴カラー！',
+    unlock: {
+      autoUnlockBeatBlaze: true,
+      purchaseMinRank: 'RANK_D',
+      costZc: 1600,
+      unlockHintJa: '#2 BLAZE 記録撃破 or RANK D＆1,600 ZC',
+    },
+    primaryHex: 0xdc2626,
+    secondaryHex: 0x191c24,
+    accentHex: 0xff6a1a,
+    accentSecondaryHex: 0xfbbf24,
+    primaryCss: '#dc2626',
+    secondaryCss: '#191c24',
+    accentCss: '#ff6a1a',
+    accentSecondaryCss: '#fbbf24',
+    primaryEmissiveHex: 0x61100a,
+    secondaryEmissiveHex: 0x26120c,
+    primaryEmissiveIntensity: 0.48,
+    secondaryEmissiveIntensity: 0.3,
+    visorEmissiveIntensity: 1.95,
+    trimEmissiveIntensity: 1.88,
+    primaryRoughness: 0.24,
+    primaryMetalness: 0.46,
+    secondaryRoughness: 0.36,
+    secondaryMetalness: 0.48,
+  },
+  {
+    id: 'aegis_titanium',
+    category: 'color',
+    nameJa: 'イージス・チタニウム',
+    codeName: 'AEGIS TITANIUM',
+    tier: 'elite',
+    taglineJa: '白銀×濃紺×アイスブルー。世界 #3 AEGIS の鉄壁カラー。',
+    unlock: {
+      autoUnlockRank: 'RANK_C',
+      costZc: 0,
+      unlockHintJa: 'RANK C 到達で自動解放',
+    },
+    primaryHex: 0xdce8f4,
+    secondaryHex: 0x1b3052,
+    accentHex: 0x72e8ff,
+    accentSecondaryHex: 0xe0f2fe,
+    primaryCss: '#dce8f4',
+    secondaryCss: '#1b3052',
+    accentCss: '#72e8ff',
+    accentSecondaryCss: '#e0f2fe',
+    primaryEmissiveHex: 0x2f5378,
+    secondaryEmissiveHex: 0x10203a,
+    primaryEmissiveIntensity: 0.44,
+    secondaryEmissiveIntensity: 0.34,
+    visorEmissiveIntensity: 1.92,
+    trimEmissiveIntensity: 1.86,
+    primaryRoughness: 0.2,
+    primaryMetalness: 0.62,
+    secondaryRoughness: 0.32,
+    secondaryMetalness: 0.54,
+  },
+  {
+    id: 'royal_champion',
+    category: 'color',
+    nameJa: 'ロイヤル・チャンピオン',
+    codeName: 'ROYAL CHAMPION',
+    tier: 'icon',
+    taglineJa: '漆黒×シャンパンゴールド×白金発光。プロ王者格の威光。',
+    unlock: {
+      purchaseMinRank: 'RANK_C',
+      costZc: 2800,
+      unlockHintJa: 'RANK C ＆ 2,800 ZC',
+    },
+    primaryHex: 0x151821,
+    secondaryHex: 0xe8c776,
+    accentHex: 0xfff1b8,
+    accentSecondaryHex: 0xf59e0b,
+    primaryCss: '#151821',
+    secondaryCss: '#e8c776',
+    accentCss: '#fff1b8',
+    accentSecondaryCss: '#f59e0b',
+    primaryEmissiveHex: 0x282110,
+    secondaryEmissiveHex: 0x6b511b,
+    primaryEmissiveIntensity: 0.36,
+    secondaryEmissiveIntensity: 0.52,
+    visorEmissiveIntensity: 2.0,
+    trimEmissiveIntensity: 1.95,
+    primaryRoughness: 0.26,
+    primaryMetalness: 0.52,
+    secondaryRoughness: 0.18,
+    secondaryMetalness: 0.78,
+  },
+  {
+    id: 'phantom_zero',
+    category: 'color',
+    nameJa: 'ファントム・ゼロ',
+    codeName: 'PHANTOM ZERO',
+    tier: 'icon',
+    taglineJa: '純白パール×漆黒フレーム×極光プリズム。世界 #1 ZERO への憧れ！',
+    unlock: {
+      purchaseMinRank: 'RANK_C',
+      costZc: 4500,
+      unlockHintJa: 'RANK C ＆ 4,500 ZC',
+    },
+    primaryHex: 0xfafdff,
+    secondaryHex: 0x171c26,
+    accentHex: 0x64f7ff,
+    accentSecondaryHex: 0xffd96b,
+    primaryCss: '#fafdff',
+    secondaryCss: '#171c26',
+    accentCss: '#64f7ff',
+    accentSecondaryCss: '#ffd96b',
+    primaryEmissiveHex: 0x3b688a,
+    secondaryEmissiveHex: 0x243347,
+    primaryEmissiveIntensity: 0.54,
+    secondaryEmissiveIntensity: 0.38,
+    visorEmissiveIntensity: 2.05,
+    trimEmissiveIntensity: 2.0,
+    primaryRoughness: 0.16,
+    primaryMetalness: 0.48,
+    secondaryRoughness: 0.22,
+    secondaryMetalness: 0.68,
+    prismAura: true,
+  },
+] as const;
+
+export interface VrSuitPartDef {
+  readonly id: VrSuitPartId;
+  readonly category: VrSuitPartSlot;
+  readonly nameJa: string;
+  readonly codeName: string;
+  readonly tier: VrSuitTier;
+  readonly taglineJa: string;
+  readonly visualDetailJa: string;
+  readonly unlock: VrSuitUnlockSpec;
+}
+
+export const VR_SUIT_PART_CATALOG: readonly VrSuitPartDef[] = [
+  // ① 頭部（4種）
+  {
+    id: 'head_standard',
+    category: 'head',
+    nameJa: '標準ヘルメット',
+    codeName: 'STD HELMET',
+    tier: 'standard',
+    taglineJa: '軽量流線形の標準フルフェイス。',
+    visualDetailJa: 'クリーンな丸みフォルム＋水平シアン発光バイザー',
+    unlock: {
+      initialOwned: true,
+      costZc: 0,
+      unlockHintJa: '初期所持',
+    },
+  },
+  {
+    id: 'head_tactical_visor',
+    category: 'head',
+    nameJa: '鋭角タクティカルバイザー',
+    codeName: 'TACTICAL VISOR',
+    tier: 'pro',
+    taglineJa: '精悍な額フードと通信フィンを備えた実戦型。',
+    visualDetailJa: '鋭角バイザーフード＋発光アイバー＋後方通信フィン',
+    unlock: {
+      autoUnlockRank: 'RANK_E',
+      costZc: 450,
+      unlockHintJa: 'RANK E 到達 or 450 ZC',
+    },
+  },
+  {
+    id: 'head_dual_blade',
+    category: 'head',
+    nameJa: 'デュアル・ブレードアンテナ',
+    codeName: 'DUAL BLADE',
+    tier: 'elite',
+    taglineJa: '左右へ鋭く伸びる双角アンテナがエースの証。',
+    visualDetailJa: '大型V字ブレードアンテナ＋発光エッジ＋後方クレスト',
+    unlock: {
+      purchaseMinRank: 'RANK_D',
+      costZc: 1100,
+      unlockHintJa: 'RANK D ＆ 1,100 ZC',
+    },
+  },
+  {
+    id: 'head_sovereign_crown',
+    category: 'head',
+    nameJa: 'ソブリン・王冠クレスト',
+    codeName: 'SOVEREIGN CROWN',
+    tier: 'icon',
+    taglineJa: '発光V字クレストと側頭フィンを戴く王者の冠。',
+    visualDetailJa: '高輝度王冠クレスト＋側頭大型フィン＋ホロ光冠',
+    unlock: {
+      purchaseMinRank: 'RANK_C',
+      costZc: 2200,
+      unlockHintJa: 'RANK C ＆ 2,200 ZC',
+    },
+  },
+  // ② 肩部（4種）
+  {
+    id: 'shoulder_standard',
+    category: 'shoulder',
+    nameJa: '標準ショルダー',
+    codeName: 'STD SHOULDER',
+    tier: 'standard',
+    taglineJa: '動きやすさ重視のコンパクト肩装甲。',
+    visualDetailJa: '流線形ドームポールドロン（基本シルエット）',
+    unlock: {
+      initialOwned: true,
+      costZc: 0,
+      unlockHintJa: '初期所持',
+    },
+  },
+  {
+    id: 'shoulder_heavy_pauldron',
+    category: 'shoulder',
+    nameJa: '重装ポールダロン',
+    codeName: 'HEAVY PAULDRON',
+    tier: 'pro',
+    taglineJa: '厚みを増した頼もしいプロリーグ仕様の肩甲。',
+    visualDetailJa: '面取り多層シェル＋ダーク縁フレーム＋発光ライン',
+    unlock: {
+      costZc: 550,
+      unlockHintJa: '550 ZC で購入解放',
+    },
+  },
+  {
+    id: 'shoulder_blade_fins',
+    category: 'shoulder',
+    nameJa: 'ブレード・フィン肩装甲',
+    codeName: 'BLADE FINS',
+    tier: 'elite',
+    taglineJa: '外側へ跳ね上がる発光フィンで鋭いシルエットに。',
+    visualDetailJa: '跳ね上げ2連ブレードフィン＋高輝度エッジライン',
+    unlock: {
+      purchaseMinRank: 'RANK_D',
+      costZc: 1300,
+      unlockHintJa: 'RANK D ＆ 1,300 ZC',
+    },
+  },
+  {
+    id: 'shoulder_imperial_mantle',
+    category: 'shoulder',
+    nameJa: 'インペリアル・アーマー',
+    codeName: 'IMPERIAL MANTLE',
+    tier: 'icon',
+    taglineJa: '大型2段装甲＋高輝度ネオンラインの象徴肩甲。',
+    visualDetailJa: '2段大型マント装甲＋垂直発光クレスト＋ホロフレア',
+    unlock: {
+      purchaseMinRank: 'RANK_C',
+      costZc: 2500,
+      unlockHintJa: 'RANK C ＆ 2,500 ZC',
+    },
+  },
+  // ③ 背部（4種：TPS視点で最も「格の差」が見える象徴部位）
+  {
+    id: 'back_standard',
+    category: 'back',
+    nameJa: '標準バックパック',
+    codeName: 'STD PACK',
+    tier: 'standard',
+    taglineJa: 'シンプルで均整の取れた標準スラスターパック。',
+    visualDetailJa: 'コンパクト2基ポッド＋下部噴射ノズル',
+    unlock: {
+      initialOwned: true,
+      costZc: 0,
+      unlockHintJa: '初期所持',
+    },
+  },
+  {
+    id: 'back_twin_thruster',
+    category: 'back',
+    nameJa: 'ツイン・高機動スラスター',
+    codeName: 'TWIN THRUSTER',
+    tier: 'pro',
+    taglineJa: '大きく張り出す左右2基の噴射ユニット＆発光スリット。',
+    visualDetailJa: '大型ハの字スラスター2基＋上部スタビライザー＋長尺スリット',
+    unlock: {
+      autoUnlockRank: 'RANK_D',
+      costZc: 0,
+      unlockHintJa: 'RANK D 到達で自動解放',
+    },
+  },
+  {
+    id: 'back_holo_wings',
+    category: 'back',
+    nameJa: 'ツイン・ホロエナジーウィング',
+    codeName: 'HOLO WINGS',
+    tier: 'elite',
+    taglineJa: '左右へ展開する半透明の光のブレード翼！',
+    visualDetailJa: '多枚ブレード光の翼（脈動アニメ＋ブースト連動展開）',
+    unlock: {
+      autoUnlockRank: 'RANK_C',
+      purchaseMinRank: 'RANK_D',
+      costZc: 1800,
+      unlockHintJa: 'RANK C 到達 or RANK D＆1,800 ZC',
+    },
+  },
+  {
+    id: 'back_zero_halo',
+    category: 'back',
+    nameJa: 'ゼロ・オーラヘイロー',
+    codeName: 'ZERO HALO',
+    tier: 'icon',
+    taglineJa: '背後で回転する多重エネルギー光輪＋翼フィンの頂点象徴。',
+    visualDetailJa: '多重回転光輪（逆回転デュアルリング＋6基パイロン＋翼フィン）',
+    unlock: {
+      purchaseMinRank: 'RANK_C',
+      costZc: 3600,
+      unlockHintJa: 'RANK C ＆ 3,600 ZC',
+    },
+  },
+] as const;
+
+export type VrSuitUnlockSource =
+  | 'initial'
+  | 'purchased'
+  | 'world'
+  | 'rank'
+  | 'blaze'
+  | 'locked';
+
+export type VrSuitPurchaseBlockReason =
+  | 'ok'
+  | 'already_unlocked'
+  | 'rank_auto_only'
+  | 'rank_required'
+  | 'insufficient_zc'
+  | 'unknown_item';
+
+export interface VrSuitItemUnlockStatus {
+  readonly itemId: VrSuitItemId;
+  readonly unlocked: boolean;
+  readonly unlockSource: VrSuitUnlockSource;
+  readonly canPurchase: boolean;
+  readonly purchaseBlockReason: VrSuitPurchaseBlockReason;
+  readonly costZc: number;
+  readonly missingZc: number;
+  readonly requiredRank: VrDiverRank | null;
+}
+
+export interface VrSuitEquipResult {
+  readonly ok: boolean;
+  readonly reason: 'ok' | 'locked' | 'unknown_item';
+  readonly itemId: VrSuitItemId;
+  readonly nextSuitCustom: VrSuitCustomSaveData;
+}
+
+export interface VrSuitPurchaseResult {
+  readonly ok: boolean;
+  readonly reason: VrSuitPurchaseBlockReason;
+  readonly itemId: VrSuitItemId;
+  readonly zcSpent: number;
+  readonly nextZc: number;
+  readonly nextSuitCustom: VrSuitCustomSaveData;
+}
+

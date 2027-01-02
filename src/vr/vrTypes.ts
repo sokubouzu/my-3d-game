@@ -468,6 +468,8 @@ export interface ZeroFrontierSaveRecord {
   seenStoryMissionIds?: string[];
   /** PR #8 (UPGRADE-ZF6-HUD-IMPACT-AND-RANKING): 前回の世界順位（後方互換オプショナル） */
   lastWorldRank?: number | null;
+  /** PR #10A (UPGRADE-ZF8A-VR-SUIT-CUSTOMIZE): VRスーツ・カスタマイズ（後方互換オプショナル） */
+  suitCustom?: VrSuitCustomSaveData;
 }
 
 export interface VrCityReturnSnapshot {
@@ -528,6 +530,8 @@ export interface ZeroFrontierStatusSnapshot {
   readonly seenStoryMissionIds: readonly VrStageId[];
   readonly storyTheaterStageId: VrStageId | null;
   readonly storyTheaterMode: 'launch' | 'replay' | null;
+  /** PR #10A (UPGRADE-ZF8A-VR-SUIT-CUSTOMIZE): 装備・所持スーツカスタム状態 */
+  readonly suitCustom: VrSuitCustomSaveData;
 }
 
 export interface VrStageCatalogEntry {
@@ -924,5 +928,112 @@ export function createInitialZeroFrontierStatus(): ZeroFrontierStatusSnapshot {
     seenStoryMissionIds: [],
     storyTheaterStageId: null,
     storyTheaterMode: null,
+    suitCustom: createDefaultVrSuitCustomSave(),
   };
 }
+
+// =============================================================================
+// PR #10A (UPGRADE-ZF8A-VR-SUIT-CUSTOMIZE): VRスーツ・カスタマイズ共通型（純粋リーフ定義）
+// =============================================================================
+
+export type VrSuitTier = 'standard' | 'pro' | 'elite' | 'icon';
+
+export type VrSuitPartSlot = 'head' | 'shoulder' | 'back';
+
+export type VrSuitCategory = 'color' | VrSuitPartSlot;
+
+export type VrSuitColorId =
+  | 'unit_white'
+  | 'azure_pulse'
+  | 'stealth_obsidian'
+  | 'cyber_violet'
+  | 'blaze_crimson'
+  | 'aegis_titanium'
+  | 'royal_champion'
+  | 'phantom_zero';
+
+export type VrSuitHeadPartId =
+  | 'head_standard'
+  | 'head_tactical_visor'
+  | 'head_dual_blade'
+  | 'head_sovereign_crown';
+
+export type VrSuitShoulderPartId =
+  | 'shoulder_standard'
+  | 'shoulder_heavy_pauldron'
+  | 'shoulder_blade_fins'
+  | 'shoulder_imperial_mantle';
+
+export type VrSuitBackPartId =
+  | 'back_standard'
+  | 'back_twin_thruster'
+  | 'back_holo_wings'
+  | 'back_zero_halo';
+
+export type VrSuitPartId =
+  | VrSuitHeadPartId
+  | VrSuitShoulderPartId
+  | VrSuitBackPartId;
+
+export type VrSuitItemId = VrSuitColorId | VrSuitPartId;
+
+export const VR_SUIT_COLOR_IDS: readonly VrSuitColorId[] = [
+  'unit_white',
+  'azure_pulse',
+  'stealth_obsidian',
+  'cyber_violet',
+  'blaze_crimson',
+  'aegis_titanium',
+  'royal_champion',
+  'phantom_zero',
+] as const;
+
+export const VR_SUIT_HEAD_IDS: readonly VrSuitHeadPartId[] = [
+  'head_standard',
+  'head_tactical_visor',
+  'head_dual_blade',
+  'head_sovereign_crown',
+] as const;
+
+export const VR_SUIT_SHOULDER_IDS: readonly VrSuitShoulderPartId[] = [
+  'shoulder_standard',
+  'shoulder_heavy_pauldron',
+  'shoulder_blade_fins',
+  'shoulder_imperial_mantle',
+] as const;
+
+export const VR_SUIT_BACK_IDS: readonly VrSuitBackPartId[] = [
+  'back_standard',
+  'back_twin_thruster',
+  'back_holo_wings',
+  'back_zero_halo',
+] as const;
+
+export interface VrSuitCustomSelection {
+  readonly colorId: VrSuitColorId;
+  readonly headId: VrSuitHeadPartId;
+  readonly shoulderId: VrSuitShoulderPartId;
+  readonly backId: VrSuitBackPartId;
+}
+
+export interface VrSuitCustomSaveData {
+  colorId: VrSuitColorId;
+  headId: VrSuitHeadPartId;
+  shoulderId: VrSuitShoulderPartId;
+  backId: VrSuitBackPartId;
+  purchasedIds: VrSuitItemId[];
+  /** 次 PR #10B（現実の竹芝・街連動）の解放受け口 */
+  worldUnlockedIds: VrSuitItemId[];
+}
+
+export function createDefaultVrSuitCustomSave(): VrSuitCustomSaveData {
+  return {
+    colorId: 'unit_white',
+    headId: 'head_standard',
+    shoulderId: 'shoulder_standard',
+    backId: 'back_standard',
+    purchasedIds: [],
+    worldUnlockedIds: [],
+  };
+}
+
