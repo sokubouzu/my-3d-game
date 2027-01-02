@@ -1,5 +1,18 @@
 import assert from 'node:assert/strict';
 import {
+  VR_HIDDEN_BROKER_FREE_TIPS,
+  VR_HIDDEN_BROKER_OFFERS,
+  buildTakeshibaVrRankDialogueEntries,
+  buildZeroFrontierTvBroadcast,
+  evaluateHiddenBrokerOffer,
+  evaluateOffBlazeEncounter,
+  pickTakeshibaNpcVrLine,
+} from '../src/vr/vrWorldLinkLogic.ts';
+import {
+  createDefaultVrWorldLinkSave,
+  createDefaultZeroFrontierSave,
+} from '../src/vr/vrTypes.ts';
+import {
   SECTOR02_BLAZE_INTERRUPT_LINES,
   SECTOR02_BOOST_PADS,
   SECTOR02_COVER_MONOLITHS,
@@ -5232,6 +5245,264 @@ test('PR10A-3. ZC purchase deducts ZC only, auto-equips, guards insufficient ZC/
   });
   assert.equal(worldRebuy.ok, false);
   assert.equal(worldRebuy.reason, 'already_unlocked');
+});
+
+test('PR #10B: 自宅TVニュース速報のランク/人口/実績/ICON連動＆街の目撃ヒント', () => {
+  const baseSnap = {
+    diverProfile: createDefaultZeroFrontierDiverProfile(),
+    save: createDefaultZeroFrontierSave(),
+    suitCustom: createDefaultVrSuitCustomSave(),
+    worldLink: createDefaultVrWorldLinkSave(),
+  };
+
+  const tvUnranked = buildZeroFrontierTvBroadcast(baseSnap);
+  assert.equal(tvUnranked.channelLabel, 'ZF-CH');
+  assert.ok(tvUnranked.populationHighlightJa.includes('万人突破'));
+  assert.equal(tvUnranked.rankLabelJa, 'UNRANKED');
+  assert.equal(tvUnranked.suitTierLabelJa, 'STANDARD');
+  assert.ok(tvUnranked.telop.includes('BLAZE'));
+  assert.ok(tvUnranked.telop.includes('クロウ'));
+  assert.equal(tvUnranked.scenes.length, 2);
+  assert.equal(tvUnranked.sightingHints.length, 2);
+
+  const tvRankE = buildZeroFrontierTvBroadcast({
+    ...baseSnap,
+    diverProfile: { ...baseSnap.diverProfile, diverRank: 'RANK_E' },
+  });
+  assert.ok(tvRankE.headline.includes('新人ダイバー'));
+
+  const tvRankD = buildZeroFrontierTvBroadcast({
+    ...baseSnap,
+    diverProfile: {
+      ...baseSnap.diverProfile,
+      diverRank: 'RANK_D',
+      atlasClearCount: 1,
+    },
+  });
+  assert.ok(tvRankD.headline.includes('ATLAS-01'));
+
+  const tvBlaze = buildZeroFrontierTvBroadcast({
+    ...baseSnap,
+    diverProfile: {
+      ...baseSnap.diverProfile,
+      diverRank: 'RANK_C',
+      sector02ClearCount: 1,
+      beatBlazeRecord: true,
+    },
+    save: { ...baseSnap.save, totalDives: 12 },
+  });
+  assert.ok(tvBlaze.headline.includes('BLAZE'));
+  assert.ok(tvBlaze.headline.includes('03:00'));
+
+  const tvIcon = buildZeroFrontierTvBroadcast({
+    ...baseSnap,
+    suitCustom: {
+      ...baseSnap.suitCustom,
+      colorId: 'phantom_zero',
+      purchasedIds: ['phantom_zero'],
+    },
+  });
+  assert.equal(tvIcon.suitTierLabelJa, 'ICON');
+  assert.ok(tvIcon.headline.includes('ICON'));
+});
+
+test('PR #10B: 竹芝NPC ランク別噂・歓声セリフ分岐＆決定論的選択', () => {
+  const baseProfile = createDefaultZeroFrontierDiverProfile();
+  const baseSuit = createDefaultVrSuitCustomSave();
+
+  const u0 = pickTakeshibaNpcVrLine(
+    { diverProfile: baseProfile, suitCustom: baseSuit },
+    0,
+  );
+  const u0Repeat = pickTakeshibaNpcVrLine(
+    { diverProfile: baseProfile, suitCustom: baseSuit },
+    0,
+  );
+  assert.equal(u0.tierKey, 'UNRANKED');
+  assert.deepEqual(u0, u0Repeat);
+
+  const rE = pickTakeshibaNpcVrLine(
+    { diverProfile: { ...baseProfile, diverRank: 'RANK_E' }, suitCustom: baseSuit },
+    0,
+  );
+  assert.equal(rE.tierKey, 'RANK_E');
+  assert.ok(rE.text.includes('しんじん'));
+  const rE2 = pickTakeshibaNpcVrLine(
+    { diverProfile: { ...baseProfile, diverRank: 'RANK_E' }, suitCustom: baseSuit },
+    1,
+  );
+  assert.ok(rE2.text.includes('RANK E'));
+
+  const rD = pickTakeshibaNpcVrLine(
+    {
+      diverProfile: { ...baseProfile, diverRank: 'RANK_D', atlasClearCount: 1 },
+      suitCustom: baseSuit,
+    },
+    0,
+  );
+  assert.equal(rD.tierKey, 'RANK_D');
+  assert.ok(rD.text.includes('ATLAS-01'));
+
+  const rC = pickTakeshibaNpcVrLine(
+    { diverProfile: { ...baseProfile, diverRank: 'RANK_C' }, suitCustom: baseSuit },
+    0,
+  );
+  assert.equal(rC.tierKey, 'RANK_C');
+  assert.ok(rC.text.includes('ヒーロー'));
+
+  const rBlaze = pickTakeshibaNpcVrLine(
+    {
+      diverProfile: {
+        ...baseProfile,
+        diverRank: 'RANK_C',
+        beatBlazeRecord: true,
+      },
+      suitCustom: baseSuit,
+    },
+    0,
+  );
+  assert.equal(rBlaze.tierKey, 'BLAZE_BEATEN');
+  assert.ok(rBlaze.text.includes('BLAZE'));
+
+  const entriesUnranked = buildTakeshibaVrRankDialogueEntries(
+    { diverProfile: baseProfile, suitCustom: baseSuit },
+    2,
+  );
+  assert.equal(entriesUnranked.length, 1);
+  const entriesRankD = buildTakeshibaVrRankDialogueEntries(
+    { diverProfile: { ...baseProfile, diverRank: 'RANK_D' }, suitCustom: baseSuit },
+    2,
+  );
+  assert.equal(entriesRankD.length, 2);
+});
+
+test('PR #10B: オフ #2 BLAZE 段階遭遇＆worldUnlockedIds 解放', () => {
+  const base = {
+    diverProfile: createDefaultZeroFrontierDiverProfile(),
+    economy: createDefaultZeroFrontierEconomy(),
+    suitCustom: createDefaultVrSuitCustomSave(),
+    worldLink: createDefaultVrWorldLinkSave(),
+  };
+
+  // 初回遭遇 -> blaze_crimson 無料解放
+  const s1 = evaluateOffBlazeEncounter(base);
+  assert.equal(s1.stage, 'first_gift');
+  assert.equal(s1.grantItemId, 'blaze_crimson');
+  assert.ok(s1.dialogueLines.some((l) => l.includes('予備カラー')));
+
+  // 受取後・RANK E のまま -> 次目標ヒント
+  const afterColor = grantWorldUnlockedSuitItem(base.suitCustom, 'blaze_crimson');
+  assert.equal(afterColor.granted, true);
+  const s2Hint = evaluateOffBlazeEncounter({
+    ...base,
+    diverProfile: { ...base.diverProfile, diverRank: 'RANK_E' },
+    suitCustom: afterColor.nextSuitCustom,
+    worldLink: { ...base.worldLink, metOffBlaze: true, claimedBlazeColor: true },
+  });
+  assert.equal(s2Hint.stage, 'hint_next_rank');
+  assert.equal(s2Hint.grantItemId, null);
+
+  // RANK D 到達後 -> shoulder_blade_fins 追加解放
+  const s3RankD = evaluateOffBlazeEncounter({
+    ...base,
+    diverProfile: { ...base.diverProfile, diverRank: 'RANK_D' },
+    suitCustom: afterColor.nextSuitCustom,
+    worldLink: { ...base.worldLink, metOffBlaze: true, claimedBlazeColor: true },
+  });
+  assert.equal(s3RankD.stage, 'second_gift');
+  assert.equal(s3RankD.grantItemId, 'shoulder_blade_fins');
+
+  // BLAZE 記録撃破でも肩装甲条件を満たす
+  const s3Blaze = evaluateOffBlazeEncounter({
+    ...base,
+    diverProfile: { ...base.diverProfile, beatBlazeRecord: true },
+    suitCustom: afterColor.nextSuitCustom,
+    worldLink: { ...base.worldLink, metOffBlaze: true, claimedBlazeColor: true },
+  });
+  assert.equal(s3Blaze.stage, 'second_gift');
+  assert.equal(s3Blaze.grantItemId, 'shoulder_blade_fins');
+
+  // 両方受取後 -> #1 ZERO 応援セリフ
+  const afterBoth = grantWorldUnlockedSuitItem(
+    afterColor.nextSuitCustom,
+    'shoulder_blade_fins',
+  );
+  assert.equal(afterBoth.granted, true);
+  const s4 = evaluateOffBlazeEncounter({
+    ...base,
+    diverProfile: { ...base.diverProfile, diverRank: 'RANK_D' },
+    suitCustom: afterBoth.nextSuitCustom,
+    worldLink: {
+      ...base.worldLink,
+      metOffBlaze: true,
+      claimedBlazeColor: true,
+      claimedBlazeShoulder: true,
+    },
+  });
+  assert.equal(s4.stage, 'all_claimed');
+  assert.equal(s4.grantItemId, null);
+  assert.ok(s4.dialogueLines.some((l) => l.includes('ZERO')));
+});
+
+test('PR #10B: 隠れブローカー『クロウ』円取引・残高不足ガード・二重購入防止・無料ヒント', () => {
+  const base = {
+    diverProfile: createDefaultZeroFrontierDiverProfile(),
+    economy: createDefaultZeroFrontierEconomy(),
+    suitCustom: createDefaultVrSuitCustomSave(),
+    worldLink: createDefaultVrWorldLinkSave(),
+  };
+
+  assert.equal(VR_HIDDEN_BROKER_OFFERS.length, 2);
+  assert.ok(VR_HIDDEN_BROKER_FREE_TIPS.length >= 3);
+
+  // 所持金不足（10,000円）
+  const lowYen = evaluateHiddenBrokerOffer(base, 10_000);
+  assert.equal(lowYen.offers[0].itemId, 'head_dual_blade');
+  assert.equal(lowYen.offers[0].priceYen, 18_000);
+  assert.equal(lowYen.offers[0].canPurchase, false);
+  assert.equal(lowYen.offers[0].blockReason, 'insufficient_yen');
+  assert.equal(lowYen.offers[0].missingYen, 8_000);
+  assert.equal(lowYen.offers[1].itemId, 'back_holo_wings');
+  assert.equal(lowYen.offers[1].priceYen, 48_000);
+  assert.equal(lowYen.offers[1].missingYen, 38_000);
+  assert.equal(lowYen.freeTips.length, VR_HIDDEN_BROKER_FREE_TIPS.length);
+
+  // 20,000円なら head_dual_blade のみ購入可能
+  const midYen = evaluateHiddenBrokerOffer(base, 20_000);
+  assert.equal(midYen.offers[0].canPurchase, true);
+  assert.equal(midYen.offers[0].blockReason, 'ok');
+  assert.equal(midYen.offers[1].canPurchase, false);
+  assert.equal(midYen.offers[1].blockReason, 'insufficient_yen');
+
+  // 購入済・worldUnlockedIds 登録済みの二重購入防止
+  const afterBuy = grantWorldUnlockedSuitItem(base.suitCustom, 'head_dual_blade');
+  const dupEval = evaluateHiddenBrokerOffer(
+    {
+      ...base,
+      suitCustom: afterBuy.nextSuitCustom,
+      worldLink: {
+        ...base.worldLink,
+        metHiddenBroker: true,
+        brokerPurchasedIds: ['head_dual_blade'],
+      },
+    },
+    100_000,
+  );
+  assert.equal(dupEval.offers[0].alreadyUnlocked, true);
+  assert.equal(dupEval.offers[0].canPurchase, false);
+  assert.equal(dupEval.offers[0].blockReason, 'already_unlocked');
+  assert.equal(dupEval.offers[1].canPurchase, true);
+
+  // RANK C 自動解放済みの back_holo_wings も二重購入防止
+  const rankCEval = evaluateHiddenBrokerOffer(
+    {
+      ...base,
+      diverProfile: { ...base.diverProfile, diverRank: 'RANK_C' },
+    },
+    100_000,
+  );
+  assert.equal(rankCEval.offers[1].alreadyUnlocked, true);
+  assert.equal(rankCEval.offers[1].blockReason, 'already_unlocked');
 });
 
 console.log(`\nALL ${passed} VR COMBAT LOGIC TESTS PASSED`);

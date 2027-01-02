@@ -1067,6 +1067,32 @@ export function computeVehicleAvoidance(
 }
 
 /**
+ * PR #10B (保留不具合2「白服NPCの視線ズレ」修正):
+ * `anim_sitting_talking.glb` は頭部（mixamorig:Head）が平均 +39.6°（+X = キャラ左）へ回転する片側向きクリップのため、
+ * パートナーが右側（-X）に座る `seatSlot === 'right'` の NPC は外側の虚空を向いてしまう。
+ * 該当スロット再生時のみ首・頭のヨー＆ロール符号を反転して隣席パートナー方向へ視線を合わせる。
+ */
+export function shouldMirrorSittingTalkingHead(
+  isSeated: boolean,
+  state: CrowdBehaviorState,
+  seatSlot?: CrowdSeatSlot,
+): boolean {
+  return isSeated && state === 'sitting_talking' && seatSlot === 'right';
+}
+
+/**
+ * クォータニオン (qx, qy, qz, qw) のヨー＆ロール軸成分を反転し、ピッチ (qx) と単位ノルムを厳密保持する。
+ */
+export function computeMirroredYawRollQuat(
+  qx: number,
+  qy: number,
+  qz: number,
+  qw: number,
+): readonly [number, number, number, number] {
+  return [qx, -qy, -qz, qw];
+}
+
+/**
  * 行動ステートの次遷移を決定する純粋状態遷移関数。
  * - `stop_walking` → `idle` / `standing_idle` → `start_walking` → `walking` / `running`
  * - `sitting` ↔ `sitting_talking`（隣席パートナー有無連動）
@@ -1162,6 +1188,9 @@ export const CROWD_GUARD_ZONES_BY_AREA: Readonly<
     { id: 'takeshiba_npc_sit_deck_bench', x: -42.0, z: -38.5, radius: 2.4 },
     { id: 'takeshiba_npc_gaze_pier', x: -22.5, z: -42.2, radius: 2.2 },
     { id: 'takeshiba_npc_gaze_stalls', x: 22.6, z: 36.8, radius: 2.2 },
+    // PR #10B: オフ #2 BLAZE ＆ 隠れブローカー『クロウ』離隔ガード
+    { id: 'takeshiba_npc_off_blaze', x: 37.5, z: -40.8, radius: 2.2 },
+    { id: 'takeshiba_npc_hidden_broker', x: 116.8, z: 42.0, radius: 2.2 },
     // 乗船口
     { id: 'takeshiba_cruise_boarding', x: -7.0, z: -61.8, radius: 2.6 },
   ],

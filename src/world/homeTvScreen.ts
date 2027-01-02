@@ -12,6 +12,8 @@ export interface HomeTvLiveContext {
   cityRankTitle: string;
   /** PHASE 6-ISLAND3d: 黒潮号ミステリー完結済みフラグ */
   kuroshioCompleted?: boolean;
+  /** PR #10B: 自宅3D TVニュース枠に連動する ZERO FRONTIER 最新見出し */
+  zfNewsHeadline?: string;
 }
 
 export const HOME_TV_CHANNEL_TITLES: Readonly<Record<HomeTvChannel, string>> = {
@@ -384,10 +386,16 @@ export class HomeTvScreenController {
     ctx.strokeRect(16, 54, 304, 140);
 
     const headlineIdx = Math.floor(this.tickCount / 6) % NEWS_HEADLINES.length;
-    ctx.fillStyle = isSpecial ? '#fde047' : '#fbbf24';
+    const showZfHeadline =
+      !isSpecial && Boolean(live.zfNewsHeadline) && headlineIdx % 2 === 1;
+    ctx.fillStyle = isSpecial ? '#fde047' : showZfHeadline ? '#38bdf8' : '#fbbf24';
     ctx.font = 'bold 14px sans-serif';
     ctx.fillText(
-      isSpecial ? '★ 緊急特別番組 / 世紀の大発見！' : 'TOPICS / ベイサイド最新ニュース',
+      isSpecial
+        ? '★ 緊急特別番組 / 世紀の大発見！'
+        : showZfHeadline
+          ? '🌐 ZERO FRONTIER WORLD NEWS'
+          : 'TOPICS / ベイサイド最新ニュース',
       28,
       78,
     );
@@ -396,10 +404,12 @@ export class HomeTvScreenController {
     ctx.font = 'bold 16px sans-serif';
     const headline = isSpecial
       ? '【祝・世紀の大発見】黒潮号の秘宝ついに解明！'
-      : NEWS_HEADLINES[headlineIdx];
+      : showZfHeadline && live.zfNewsHeadline
+        ? live.zfNewsHeadline
+        : NEWS_HEADLINES[headlineIdx];
     ctx.fillText(headline.slice(0, 17), 28, 110);
     if (headline.length > 17) {
-      ctx.fillText(headline.slice(17), 28, 134);
+      ctx.fillText(headline.slice(17, 34), 28, 134);
     }
 
     ctx.fillStyle = isSpecial ? '#fde68a' : '#94a3b8';

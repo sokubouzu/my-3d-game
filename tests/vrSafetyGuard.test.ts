@@ -9,16 +9,19 @@ import {
   getVrStageTitleJa,
   sanitizeVrAccessMode,
   sanitizeVrSuitCustomSave,
+  sanitizeVrWorldLinkSave,
   sanitizeZeroFrontierSave,
   verifyGuardianMathAnswer,
 } from '../src/vr/vrSafetyGuard.ts';
-import type {
-  VrAccessMode,
-  VrActionKind,
-  VrCityReturnSnapshot,
-  VrScenePhase,
-  VrStageId,
-  VrTargetKind,
+import {
+  createDefaultVrWorldLinkSave,
+  createDefaultZeroFrontierSave,
+  type VrAccessMode,
+  type VrActionKind,
+  type VrCityReturnSnapshot,
+  type VrScenePhase,
+  type VrStageId,
+  type VrTargetKind,
 } from '../src/vr/vrTypes.ts';
 
 let passed = 0;
@@ -898,6 +901,70 @@ test('12. suitCustom preserves legacy saves, falls back invalid IDs, and dedupli
     purchasedIds: [],
     worldUnlockedIds: [],
   });
+});
+
+test('PR #10B: worldLink セーブ後方互換サニタイズ＆防御的クローン', () => {
+  // 1. 旧セーブ（worldLink 欠落）は undefined のまま保持され defaultSave も破壊されない
+  const defSave = createDefaultZeroFrontierSave();
+  assert.equal(defSave.worldLink, undefined);
+  const oldSave = sanitizeZeroFrontierSave({
+    accessMode: 'action',
+    guardianUnlocked: true,
+    totalDives: 3,
+    unlockedPracticeClear: true,
+    bestPracticeScore: 500,
+    bestPracticeTimeMs: 12000,
+    chapter1Cleared: true,
+  });
+  assert.equal(oldSave.worldLink, undefined);
+
+  // 2. 正常値・重複・不正 ID 混在データ
+  const sanitized = sanitizeZeroFrontierSave({
+    accessMode: 'action',
+    guardianUnlocked: true,
+    worldLink: {
+      metOffBlaze: true,
+      claimedBlazeColor: true,
+      claimedBlazeShoulder: 'yes', // boolean 以外は false
+      metHiddenBroker: 1, // boolean 以外は false
+      brokerPurchasedIds: [
+        'head_dual_blade',
+        'head_dual_blade',
+        'invalid_part_id',
+        null,
+        42,
+        'back_holo_wings',
+      ],
+    },
+  });
+  assert.deepEqual(sanitized.worldLink, {
+    metOffBlaze: true,
+    claimedBlazeColor: true,
+    claimedBlazeShoulder: false,
+    metHiddenBroker: false,
+    brokerPurchasedIds: ['head_dual_blade', 'back_holo_wings'],
+  });
+
+  // 3. VrSafetyStateMachine からの返却配列を破壊しても内部状態へ漏れない
+  const sm = new VrSafetyStateMachine(sanitized);
+  const fromSm = sm.getSaveRecord();
+  assert.deepEqual(fromSm.worldLink, sanitized.worldLink);
+  fromSm.worldLink?.brokerPurchasedIds.push('unit_white');
+  assert.deepEqual(sm.getSaveRecord().worldLink?.brokerPurchasedIds, [
+    'head_dual_blade',
+    'back_holo_wings',
+  ]);
+
+  // 4. 破損／null 入力はデフォルト値へ安全フォールバック
+  assert.deepEqual(sanitizeVrWorldLinkSave(null), createDefaultVrWorldLinkSave());
+  assert.deepEqual(sanitizeVrWorldLinkSave([]), createDefaultVrWorldLinkSave());
+  assert.deepEqual(
+    sanitizeVrWorldLinkSave({
+      metOffBlaze: 'true',
+      brokerPurchasedIds: 'corrupted',
+    }),
+    createDefaultVrWorldLinkSave(),
+  );
 });
 
 console.log(`\nALL ${passed} VR SAFETY GUARD TESTS PASSED.`);

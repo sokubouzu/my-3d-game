@@ -1,6 +1,7 @@
 import {
   VR_ARENA_PLACEMENT,
   createDefaultVrSuitCustomSave,
+  createDefaultVrWorldLinkSave,
   createDefaultZeroFrontierDiverProfile,
   createDefaultZeroFrontierEconomy,
   type GuardianMathChallenge,
@@ -15,6 +16,8 @@ import {
   type VrStageId,
   type VrSuitCustomSaveData,
   type VrSuitItemId,
+  type VrWorldLinkNpcId,
+  type VrWorldLinkSaveData,
   type VrZCardId,
   type ZeroFrontierDiverProfile,
   type ZeroFrontierEconomyState,
@@ -37,6 +40,7 @@ import {
   getVrStageTitleJa,
   sanitizeSeenStoryMissionIds,
   sanitizeVrSuitCustomSave,
+  sanitizeVrWorldLinkSave,
   verifyGuardianMathAnswer,
 } from './vrSafetyGuard.ts';
 import {
@@ -72,6 +76,10 @@ import {
   type VrShopBuyResult,
   type VrShopSellResult,
 } from './vrCombatLogic.ts';
+import {
+  evaluateHiddenBrokerOffer,
+  evaluateOffBlazeEncounter,
+} from './vrWorldLinkLogic.ts';
 
 /**
  * PHASE 7-ZF1 / 7-ZF2: ZERO FRONTIER ARENA VR セッション統合マネージャ。
@@ -420,6 +428,7 @@ export class VrSessionManager {
   private storyTheaterStageId: VrStageId | null = null;
   private storyTheaterMode: 'launch' | 'replay' | null = null;
   private suitCustom: VrSuitCustomSaveData = createDefaultVrSuitCustomSave();
+  private worldLink: VrWorldLinkSaveData = createDefaultVrWorldLinkSave();
 
   constructor(callbacks: VrSessionHostCallbacks, initialSave?: unknown) {
     this.callbacks = callbacks;
@@ -441,6 +450,7 @@ export class VrSessionManager {
       this.diverProfile,
       this.economy,
     );
+    this.worldLink = sanitizeVrWorldLinkSave(rawSaveObj?.worldLink);
     this.audio = new VrSynthAudioController(callbacks);
     const prefs = loadVrOnboardingPrefs();
     this.briefingSeen = prefs.briefingSeen;
@@ -532,6 +542,7 @@ export class VrSessionManager {
       storyTheaterStageId: this.storyTheaterStageId,
       storyTheaterMode: this.storyTheaterMode,
       suitCustom: this.cloneSuitCustom(),
+      worldLink: this.cloneWorldLink(),
     };
   }
 
@@ -543,6 +554,16 @@ export class VrSessionManager {
       backId: this.suitCustom.backId,
       purchasedIds: [...this.suitCustom.purchasedIds],
       worldUnlockedIds: [...this.suitCustom.worldUnlockedIds],
+    };
+  }
+
+  private cloneWorldLink(): VrWorldLinkSaveData {
+    return {
+      metOffBlaze: this.worldLink.metOffBlaze,
+      claimedBlazeColor: this.worldLink.claimedBlazeColor,
+      claimedBlazeShoulder: this.worldLink.claimedBlazeShoulder,
+      metHiddenBroker: this.worldLink.metHiddenBroker,
+      brokerPurchasedIds: [...this.worldLink.brokerPurchasedIds],
     };
   }
 
@@ -589,6 +610,7 @@ export class VrSessionManager {
       lastWorldRank: this.diverProfile.lastWorldRank ?? null,
       seenStoryMissionIds: [...this.seenStoryMissionIds],
       suitCustom: this.cloneSuitCustom(),
+      worldLink: this.cloneWorldLink(),
       zc: this.economy.zc,
       ownedCards: { ...this.economy.ownedCards },
       pendingDrops: this.economy.pendingDrops.map((d) => ({ ...d })),
@@ -616,6 +638,7 @@ export class VrSessionManager {
       this.diverProfile,
       this.economy,
     );
+    this.worldLink = sanitizeVrWorldLinkSave(rawSaveObj?.worldLink);
     this.lastProgression = null;
     this.lastCombatReward = null;
     this.notifyStatusChanged();
@@ -1239,6 +1262,145 @@ export class VrSessionManager {
     this.callbacks.onSaveDirty?.();
     this.notifyStatusChanged();
     return true;
+  }
+
+  /** PR #10B: 特別連動 NPC への初回遭遇フラグを記録 */
+  markWorldLinkNpcMet(npcId: VrWorldLinkNpcId): void {
+    if (this.disposed) return;
+    let changed = false;
+    if (npcId === 'takeshiba_npc_off_blaze' && !this.worldLink.metOffBlaze) {
+      this.worldLink.metOffBlaze = true;
+      changed = true;
+    } else if (
+      npcId === 'takeshiba_npc_hidden_broker' &&
+      !this.worldLink.metHiddenBroker
+    ) {
+      this.worldLink.metHiddenBroker = true;
+      changed = true;
+    }
+    if (changed) {
+      this.callbacks.onSaveDirty?.();
+      this.notifyStatusChanged();
+    }
+  }
+
+  /** PR #10B: 竹芝海沿いオフ #2 BLAZE のプレゼント解放受け取り */
+  claimOffBlazeReward(): {
+    readonly ok: boolean;
+    readonly itemId: VrSuitItemId | null;
+    readonly messageJa: string;
+  } {
+    if (this.disposed || this.isVrActive()) {
+      return { ok: false, itemId: null, messageJa: '現在は受け取れません。' };
+    }
+    const encounter = evaluateOffBlazeEncounter(this.getStatusSnapshot());
+    if (!encounter.grantItemId) {
+      return {
+        ok: false,
+        itemId: null,
+        messageJa: 'いま受け取れるプレゼントはありません。',
+      };
+    }
+    const itemId = encounter.grantItemId;
+    this.worldLink.metOffBlaze = true;
+    if (itemId === 'blaze_crimson') {
+      this.worldLink.claimedBlazeColor = true;
+    } else if (itemId === 'shoulder_blade_fins') {
+      this.worldLink.claimedBlazeShoulder = true;
+    }
+    this.grantWorldSuitUnlock(itemId);
+    this.callbacks.onPlayLobbySe?.({
+      kind: 'card_issue_reveal',
+      cardRarity: 'SR',
+    });
+    const label = encounter.grantItemNameJa ?? itemId;
+    const messageJa = `🎁 「${label}」を解放したよ！次回のVRダイブ時に格納庫で即装備できるよ！`;
+    this.setToast(messageJa);
+    this.callbacks.onSaveDirty?.();
+    this.notifyStatusChanged();
+    return { ok: true, itemId, messageJa };
+  }
+
+  /** PR #10B: アリーナ裏手の隠れ鑑定士『クロウ』から現実の円で希少スーツパーツ先行解放 */
+  purchaseHiddenBrokerSuitItem(itemId: VrSuitItemId): {
+    readonly ok: boolean;
+    readonly reason: string;
+    readonly itemId: VrSuitItemId;
+    readonly yenSpent: number;
+    readonly messageJa: string;
+  } {
+    if (this.disposed || this.isVrActive()) {
+      return {
+        ok: false,
+        reason: 'inactive_city',
+        itemId,
+        yenSpent: 0,
+        messageJa: '現在は取引できません。',
+      };
+    }
+    const currentYen = this.callbacks.getCityWalletBalanceYen?.() ?? 0;
+    const evaluation = evaluateHiddenBrokerOffer(
+      this.getStatusSnapshot(),
+      currentYen,
+    );
+    const offer = evaluation.offers.find((o) => o.itemId === itemId);
+    if (!offer) {
+      return {
+        ok: false,
+        reason: 'unknown_item',
+        itemId,
+        yenSpent: 0,
+        messageJa: 'そのパーツは取り扱っていないぜ。',
+      };
+    }
+    if (offer.alreadyUnlocked) {
+      return {
+        ok: false,
+        reason: 'already_unlocked',
+        itemId,
+        yenSpent: 0,
+        messageJa: 'そのパーツはもう解放済みだぜ！',
+      };
+    }
+    if (!offer.canPurchase) {
+      return {
+        ok: false,
+        reason: 'insufficient_yen',
+        itemId,
+        yenSpent: 0,
+        messageJa: `あと ¥${offer.missingYen.toLocaleString('en-US')} 足りないぜ。Z-カード売却で稼いできな！`,
+      };
+    }
+    const spent = this.callbacks.spendCityWalletYen?.(offer.priceYen) ?? false;
+    if (!spent) {
+      return {
+        ok: false,
+        reason: 'insufficient_yen',
+        itemId,
+        yenSpent: 0,
+        messageJa: '所持金が足りなかったようだ。',
+      };
+    }
+    this.worldLink.metHiddenBroker = true;
+    if (!this.worldLink.brokerPurchasedIds.includes(itemId)) {
+      this.worldLink.brokerPurchasedIds.push(itemId);
+    }
+    this.grantWorldSuitUnlock(itemId);
+    this.callbacks.onPlayLobbySe?.({
+      kind: 'card_issue_reveal',
+      cardRarity: 'SSR',
+    });
+    const messageJa = `◆ 「${offer.nameJa}」を先行解放したぜ！（-¥${offer.priceYen.toLocaleString('en-US')}）次回ダイブで格納庫から装備できるぞ！`;
+    this.setToast(messageJa);
+    this.callbacks.onSaveDirty?.();
+    this.notifyStatusChanged();
+    return {
+      ok: true,
+      reason: 'ok',
+      itemId,
+      yenSpent: offer.priceYen,
+      messageJa,
+    };
   }
 
   playLobbyUiSe(event: VrCombatSePayload): void {

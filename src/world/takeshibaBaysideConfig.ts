@@ -627,7 +627,9 @@ export type TakeshibaNpcDialogueRole =
   | 'vr_reception_staff'
   | 'vr_spectator_hype'
   | 'vr_spectator_dodge'
-  | 'vr_spectator_hologram';
+  | 'vr_spectator_hologram'
+  | 'vr_off_blaze'
+  | 'vr_hidden_broker';
 
 /** PHASE 6-BAYSIDE-LIFE1: 竹芝エリア着座可能シート（ベンチ15基＋テラス席イス26脚＝全41席） */
 export interface TakeshibaSeatSpec {
@@ -1109,6 +1111,9 @@ export interface TakeshibaStaffSpec {
   readonly enableDirectCollision: boolean;
   /** 屋外接地影 AO を描画するか（ブース・屋台・カウンター内は床が隠れるため不要） */
   readonly showFootAo: boolean;
+  /** PR #10B: 特別連動 NPC の衣装カラー識別＆頭上ラベル */
+  readonly specialVisualVariant?: 'off_blaze' | 'hidden_broker';
+  readonly overheadLabel?: string;
 }
 
 export const TAKESHIBA_STAFF_SPECS: readonly TakeshibaStaffSpec[] = [
@@ -1213,6 +1218,44 @@ export const TAKESHIBA_STAFF_SPECS: readonly TakeshibaStaffSpec[] = [
     greetRangeMeters: 6.0,
     enableDirectCollision: false,
     showFootAo: true,
+  },
+  // 7. PR #10B: オフの #2 ミナト・アカリ（BLAZE）— 北岸海沿いウッドデッキテラス（VR_WORLD_LINK_NPC_SPECS 同期）
+  {
+    id: 'takeshiba_npc_off_blaze',
+    roleLabel: 'オフの #2 ミナト・アカリ（BLAZE）',
+    speakerName: 'ミナト・アカリ（オフの BLAZE）',
+    speakerSubtitle: '世界 #2 ダイバー // 竹芝海沿いテラス',
+    dialogueRole: 'vr_off_blaze',
+    preferredModelId: 'ch42',
+    x: 37.5,
+    z: -40.8,
+    floorOffsetY: 0.0,
+    defaultYaw: Math.PI * 0.85,
+    targetHeightMeters: 1.68,
+    greetRangeMeters: 6.5,
+    enableDirectCollision: true,
+    showFootAo: true,
+    specialVisualVariant: 'off_blaze',
+    overheadLabel: '★ #2 BLAZE',
+  },
+  // 8. PR #10B: 隠れ Z-カードブローカー『鑑定士クロウ』— VRアリーナ裏通りデッキ（VR_WORLD_LINK_NPC_SPECS 同期）
+  {
+    id: 'takeshiba_npc_hidden_broker',
+    roleLabel: '隠れ Z-カードブローカー 鑑定士クロウ',
+    speakerName: '鑑定士クロウ',
+    speakerSubtitle: '隠れZ-カードブローカー // アリーナ裏通り',
+    dialogueRole: 'vr_hidden_broker',
+    preferredModelId: 'ch01',
+    x: 116.8,
+    z: 42.0,
+    floorOffsetY: 0.0,
+    defaultYaw: -Math.PI * 0.65,
+    targetHeightMeters: 1.76,
+    greetRangeMeters: 6.5,
+    enableDirectCollision: true,
+    showFootAo: true,
+    specialVisualVariant: 'hidden_broker',
+    overheadLabel: '◆ 鑑定士クロウ',
   },
 ];
 

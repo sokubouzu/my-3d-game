@@ -83,6 +83,7 @@ import { TIME_OF_DAY_LABELS, type TimeOfDayMode } from './world/timeOfDay';
 import { WEATHER_LABELS } from './world/weather';
 import type { BaysideCruiseCourseId } from './world/takeshibaBaysideConfig';
 import { VrArenaUiLayer } from './ui/VrArenaModals';
+import { VrWorldLinkNpcModal } from './ui/VrWorldLinkNpcModal';
 import { VrCombatHud } from './ui/VrCombatHud';
 import {
   createInitialZeroFrontierStatus,
@@ -440,6 +441,7 @@ function createInitialStatus(): EngineStatus {
   buddy: createInitialBuddyStatusSnapshot(),
   zeroFrontier: createInitialZeroFrontierStatus(),
   vrCombat: createInitialVrCombatHudSnapshot(),
+  activeWorldLinkNpcId: null,
   };
 }
 
@@ -1281,6 +1283,15 @@ export function App() {
   const handlePurchaseVrSuitItem = useCallback((itemId: VrSuitItemId) => {
     return engineRef.current?.purchaseVrSuitItem(itemId) ?? null;
   }, []);
+  const handleCloseWorldLinkNpcModal = useCallback(() => {
+    engineRef.current?.closeWorldLinkNpcModal();
+  }, []);
+  const handleClaimOffBlazeReward = useCallback(() => {
+    return engineRef.current?.claimOffBlazeReward() ?? null;
+  }, []);
+  const handlePurchaseHiddenBrokerSuitItem = useCallback((itemId: VrSuitItemId) => {
+    return engineRef.current?.purchaseHiddenBrokerSuitItem(itemId) ?? null;
+  }, []);
   const handlePlayVrLobbySe = useCallback((event: VrCombatSePayload) => {
     engineRef.current?.playVrLobbySe(event);
   }, []);
@@ -1316,6 +1327,7 @@ export function App() {
     status.islandPlay.kuroshio.unlockCinematicActive;
   const kuroshioNewspaperOpen = status.islandPlay.kuroshio.newspaperOpen;
   const kuroshioTvNewsOpen = status.islandPlay.kuroshio.tvNewsOpen;
+  const worldLinkNpcModalOpen = status.activeWorldLinkNpcId !== null;
   const kuroshioEventModalOpen = status.islandPlay.kuroshio.eventModal !== null;
   const islandWatercraftMenuOpen = status.islandPlay.watercraft.menuOpen;
   const islandWatercraftResultOpen = status.islandPlay.watercraft.result !== null;
@@ -1359,6 +1371,7 @@ export function App() {
     !kuroshioUnlockCinematicActive &&
     !kuroshioNewspaperOpen &&
     !kuroshioTvNewsOpen &&
+    !worldLinkNpcModalOpen &&
     !kuroshioEventModalOpen &&
     !islandWatercraftMenuOpen &&
     !islandWatercraftResultOpen &&
@@ -1504,6 +1517,10 @@ export function App() {
         engineRef.current?.exitIslandFishing();
         return;
       }
+      if (worldLinkNpcModalOpen) {
+        engineRef.current?.closeWorldLinkNpcModal();
+        return;
+      }
       if (kuroshioTvNewsOpen) {
         engineRef.current?.closeKuroshioTvNews();
         return;
@@ -1583,6 +1600,7 @@ export function App() {
     islandFishingModalOpen,
     islandFishingActive,
     kuroshioTvNewsOpen,
+    worldLinkNpcModalOpen,
     kuroshioNewspaperOpen,
     kuroshioPuzzleOpen,
     kuroshioEventModalOpen,
@@ -1701,6 +1719,7 @@ export function App() {
       kuroshioUnlockCinematicActive ||
       kuroshioNewspaperOpen ||
       kuroshioTvNewsOpen ||
+      worldLinkNpcModalOpen ||
       kuroshioEventModalOpen ||
       islandWatercraftMenuOpen ||
       islandFishingModalOpen ||
@@ -1758,6 +1777,7 @@ export function App() {
     kuroshioUnlockCinematicActive,
     kuroshioNewspaperOpen,
     kuroshioTvNewsOpen,
+    worldLinkNpcModalOpen,
     kuroshioEventModalOpen,
     islandWatercraftMenuOpen,
     islandFishingModalOpen,
@@ -2072,6 +2092,7 @@ export function App() {
         !kuroshioPuzzleOpen &&
         !kuroshioNewspaperOpen &&
         !kuroshioTvNewsOpen &&
+        !worldLinkNpcModalOpen &&
         !kuroshioEventModalOpen &&
         !islandWatercraftMenuOpen &&
         !islandFishingModalOpen &&
@@ -3965,11 +3986,22 @@ export function App() {
           open={status.islandPlay.kuroshio.tvNewsOpen}
           stage={status.islandPlay.kuroshio.stage}
           sceneIndex={status.islandPlay.kuroshio.tvNewsSceneIndex}
+          zeroFrontier={zeroFrontier}
           onStepScene={handleStepKuroshioTvNewsScene}
           onSelectScene={handleSelectKuroshioTvNewsScene}
           onOpenNewspaper={handleOpenKuroshioNewspaper}
           onCycleAmbientChannel={handleCycleHomeTvChannelFromModal}
           onClose={handleCloseKuroshioTvNews}
+        />
+      )}
+      {showNormalHud && (
+        <VrWorldLinkNpcModal
+          activeNpcId={status.activeWorldLinkNpcId}
+          zeroFrontier={zeroFrontier}
+          walletBalanceYen={status.wallet.balance}
+          onClaimOffBlazeReward={handleClaimOffBlazeReward}
+          onPurchaseBrokerItem={handlePurchaseHiddenBrokerSuitItem}
+          onClose={handleCloseWorldLinkNpcModal}
         />
       )}
       {/* PHASE 6-ISLAND1b / 6-ISLAND3a: しおかぜ灯台「観光用そうがんきょう」オーバーレイ */}

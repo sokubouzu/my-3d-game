@@ -102,6 +102,130 @@ function sanitizeCharacterMaterials(
 }
 
 /**
+ * PR #10B (保留不具合1「首の棘」根治):
+ * Blender glTF エクスポーターが首裏や胸元の一部頂点を静止ボーン `neutral_bone` (weight=1.0) へ
+ * 自動割り当てしているため、歩行・着席アニメーション中に該当頂点だけバインド位置に取り残されて棘状に引き伸びる。
+ * ロード時1回だけ該当頂点の `skinIndex`/`skinWeight` を同一メッシュ内の最近傍有効頂点からコピーして修復する。
+ * - 追加メモリ・毎フレーム CPU 負荷ゼロ。
+ */
+function repairNeutralBoneSkinWeights(root: THREE.Object3D): number {
+  let repairedCount = 0;
+
+  root.traverse((node) => {
+    if (!(node instanceof THREE.SkinnedMesh) || !node.skeleton || !node.geometry) {
+      return;
+    }
+    const bones = node.skeleton.bones;
+    let neutralIdx = -1;
+    let fallbackIdx = -1;
+    for (let b = 0; b < bones.length; b += 1) {
+      const compact = bones[b].name.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (compact === 'neutralbone') {
+        neutralIdx = b;
+      } else if (
+        fallbackIdx < 0 &&
+        (compact === 'mixamorigneck' || compact.endsWith('neck'))
+      ) {
+        fallbackIdx = b;
+      }
+    }
+    if (neutralIdx < 0) return;
+
+    if (fallbackIdx < 0) {
+      for (let b = 0; b < bones.length; b += 1) {
+        const compact = bones[b].name.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (compact === 'mixamorigspine2' || compact.endsWith('spine2')) {
+          fallbackIdx = b;
+          break;
+        }
+      }
+    }
+    if (fallbackIdx < 0) fallbackIdx = 0;
+
+    const geo = node.geometry;
+    const posAttr = geo.getAttribute('position');
+    const idxAttr = geo.getAttribute('skinIndex');
+    const wgtAttr = geo.getAttribute('skinWeight');
+    if (!posAttr || !idxAttr || !wgtAttr) return;
+
+    const vertCount = posAttr.count;
+    const affected: number[] = [];
+
+    for (let i = 0; i < vertCount; i += 1) {
+      const hasNeutral =
+        (idxAttr.getX(i) === neutralIdx && wgtAttr.getX(i) > 0.001) ||
+        (idxAttr.getY(i) === neutralIdx && wgtAttr.getY(i) > 0.001) ||
+        (idxAttr.getZ(i) === neutralIdx && wgtAttr.getZ(i) > 0.001) ||
+        (idxAttr.getW(i) === neutralIdx && wgtAttr.getW(i) > 0.001);
+      if (hasNeutral) {
+        affected.push(i);
+      }
+    }
+
+    if (affected.length === 0) return;
+
+    for (let a = 0; a < affected.length; a += 1) {
+      const vi = affected[a];
+      const vx = posAttr.getX(vi);
+      const vy = posAttr.getY(vi);
+      const vz = posAttr.getZ(vi);
+
+      let bestVi = -1;
+      let bestDistSq = Infinity;
+
+      for (let j = 0; j < vertCount; j += 1) {
+        if (j === vi) continue;
+        const jHasNeutral =
+          (idxAttr.getX(j) === neutralIdx && wgtAttr.getX(j) > 0.001) ||
+          (idxAttr.getY(j) === neutralIdx && wgtAttr.getY(j) > 0.001) ||
+          (idxAttr.getZ(j) === neutralIdx && wgtAttr.getZ(j) > 0.001) ||
+          (idxAttr.getW(j) === neutralIdx && wgtAttr.getW(j) > 0.001);
+        if (jHasNeutral) continue;
+
+        const wSum =
+          wgtAttr.getX(j) + wgtAttr.getY(j) + wgtAttr.getZ(j) + wgtAttr.getW(j);
+        if (wSum <= 0.5) continue;
+
+        const dx = posAttr.getX(j) - vx;
+        const dy = posAttr.getY(j) - vy;
+        const dz = posAttr.getZ(j) - vz;
+        const dSq = dx * dx + dy * dy + dz * dz;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestVi = j;
+        }
+      }
+
+      if (bestVi >= 0) {
+        idxAttr.setXYZW(
+          vi,
+          idxAttr.getX(bestVi),
+          idxAttr.getY(bestVi),
+          idxAttr.getZ(bestVi),
+          idxAttr.getW(bestVi),
+        );
+        wgtAttr.setXYZW(
+          vi,
+          wgtAttr.getX(bestVi),
+          wgtAttr.getY(bestVi),
+          wgtAttr.getZ(bestVi),
+          wgtAttr.getW(bestVi),
+        );
+      } else {
+        idxAttr.setXYZW(vi, fallbackIdx, 0, 0, 0);
+        wgtAttr.setXYZW(vi, 1, 0, 0, 0);
+      }
+      repairedCount += 1;
+    }
+
+    idxAttr.needsUpdate = true;
+    wgtAttr.needsUpdate = true;
+  });
+
+  return repairedCount;
+}
+
+/**
  * 共通モーション GLB から抽出した AnimationClip を正規化する。
  * - クリップ名を小文字スネークケース（idle / standing_idle / walking / ...）へ正規化。
  * - 非 Hips ボーンの .position / .scale トラックを除外し、子供・女性・高齢者の骨格長が
@@ -400,6 +524,7 @@ export function loadCrowdNpcAssets(
       try {
         const gltf = await loader.loadAsync(url);
         sanitizeCharacterMaterials(gltf.scene, maxAnisotropy);
+        repairNeutralBoneSkinWeights(gltf.scene);
         return { modelId, scene: gltf.scene };
       } catch (err) {
         console.warn(`[CrowdNpcAssets] Failed to load character GLB (${url}):`, err);

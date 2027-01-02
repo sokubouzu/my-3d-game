@@ -25,6 +25,7 @@ import {
   computeCrowdModelBaseScale,
   computeCrowdTargetHeightMeters,
   computeGroundedRootY,
+  computeMirroredYawRollQuat,
   computePlayerSoftAvoidance,
   computeVehicleAvoidance,
   findCrowdBenchById,
@@ -40,6 +41,7 @@ import {
   resolveNextCrowdState,
   resolvePlayerCrowdNpcCollision,
   shouldLockHipsHorizontal,
+  shouldMirrorSittingTalkingHead,
   stepCrowdLodMixer,
   type CrowdAreaId,
   type CrowdNpcColliderSnapshot,
@@ -668,6 +670,24 @@ test('Shiokaze Island pier, pier slope, and lighthouse deck walkable Y exactly m
   );
   assert.ok(lhPlayerSeat !== undefined);
   assert.equal(lhPlayerSeat.seatOffsetY, 0);
+});
+
+test('PR #10B: right-seat sitting_talking gaze mirror and special NPC guard zones', () => {
+  assert.equal(shouldMirrorSittingTalkingHead(true, 'sitting_talking', 'right'), true);
+  assert.equal(shouldMirrorSittingTalkingHead(true, 'sitting_talking', 'left'), false);
+  assert.equal(shouldMirrorSittingTalkingHead(true, 'sitting_talking', 'single'), false);
+  assert.equal(shouldMirrorSittingTalkingHead(true, 'sitting', 'right'), false);
+  assert.equal(shouldMirrorSittingTalkingHead(false, 'sitting_talking', 'right'), false);
+
+  const q = computeMirroredYawRollQuat(0.1, 0.34, -0.05, 0.93);
+  assert.deepEqual(q, [0.1, -0.34, 0.05, 0.93]);
+  const origNorm = Math.hypot(0.1, 0.34, -0.05, 0.93);
+  const mirrorNorm = Math.hypot(q[0], q[1], q[2], q[3]);
+  assert.ok(Math.abs(origNorm - mirrorNorm) < 1e-12);
+
+  const tkZones = getCrowdGuardZonesForArea('takeshiba');
+  assert.ok(tkZones.some((z) => z.id === 'takeshiba_npc_off_blaze'));
+  assert.ok(tkZones.some((z) => z.id === 'takeshiba_npc_hidden_broker'));
 });
 
 console.log(`\nALL ${passed} TESTS PASSED!`);
