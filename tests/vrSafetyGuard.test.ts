@@ -8,6 +8,7 @@ import {
   evaluateDirectVrUrlEntry,
   getVrStageTitleJa,
   sanitizeVrAccessMode,
+  sanitizeVrSuitCustomSave,
   sanitizeZeroFrontierSave,
   verifyGuardianMathAnswer,
 } from '../src/vr/vrSafetyGuard.ts';
@@ -810,6 +811,93 @@ test('11. seenStoryMissionIds sanitizes aliases, deduplicates, drops invalid ent
     seenStoryMissionIds: 'invalid',
   });
   assert.deepEqual(malformed.seenStoryMissionIds, []);
+});
+
+// 12. PR #10A: suitCustom サニタイズ＆旧セーブ後方互換テスト
+test('12. suitCustom preserves legacy saves, falls back invalid IDs, and deduplicates unlocked lists', () => {
+  const legacy = sanitizeZeroFrontierSave({
+    accessMode: 'action',
+    guardianUnlocked: true,
+    totalDives: 2,
+    unlockedPracticeClear: false,
+    bestPracticeScore: 0,
+    bestPracticeTimeMs: null,
+    chapter1Cleared: false,
+  });
+  assert.equal(legacy.suitCustom, undefined);
+
+  const sanitized = sanitizeZeroFrontierSave({
+    accessMode: 'action',
+    guardianUnlocked: true,
+    totalDives: 4,
+    unlockedPracticeClear: true,
+    bestPracticeScore: 800,
+    bestPracticeTimeMs: 12000,
+    chapter1Cleared: true,
+    suitCustom: {
+      colorId: 'phantom_zero',
+      headId: 'head_sovereign_crown',
+      shoulderId: 'shoulder_blade_fins',
+      backId: 'back_zero_halo',
+      purchasedIds: [
+        'phantom_zero',
+        'phantom_zero',
+        'bad_item_id',
+        123,
+        null,
+        'back_zero_halo',
+      ],
+      worldUnlockedIds: [
+        'stealth_obsidian',
+        'stealth_obsidian',
+        'unknown_world_part',
+      ],
+    },
+  });
+  assert.deepEqual(sanitized.suitCustom, {
+    colorId: 'phantom_zero',
+    headId: 'head_sovereign_crown',
+    shoulderId: 'shoulder_blade_fins',
+    backId: 'back_zero_halo',
+    purchasedIds: ['phantom_zero', 'back_zero_halo'],
+    worldUnlockedIds: ['stealth_obsidian'],
+  });
+
+  const sm = new VrSafetyStateMachine(sanitized);
+  const fromSm = sm.getSaveRecord();
+  assert.deepEqual(fromSm.suitCustom, sanitized.suitCustom);
+  // 返却配列の破壊が内部状態へ漏れないことも確認
+  fromSm.suitCustom?.purchasedIds.push('unit_white');
+  assert.deepEqual(sm.getSaveRecord().suitCustom?.purchasedIds, [
+    'phantom_zero',
+    'back_zero_halo',
+  ]);
+
+  const invalid = sanitizeVrSuitCustomSave({
+    colorId: 'not_a_color',
+    headId: 'back_zero_halo', // 別スロットIDは初期値へフォールバック
+    shoulderId: 999,
+    backId: null,
+    purchasedIds: 'corrupted',
+    worldUnlockedIds: { bad: true },
+  });
+  assert.deepEqual(invalid, {
+    colorId: 'unit_white',
+    headId: 'head_standard',
+    shoulderId: 'shoulder_standard',
+    backId: 'back_standard',
+    purchasedIds: [],
+    worldUnlockedIds: [],
+  });
+
+  assert.deepEqual(sanitizeVrSuitCustomSave(null), {
+    colorId: 'unit_white',
+    headId: 'head_standard',
+    shoulderId: 'shoulder_standard',
+    backId: 'back_standard',
+    purchasedIds: [],
+    worldUnlockedIds: [],
+  });
 });
 
 console.log(`\nALL ${passed} VR SAFETY GUARD TESTS PASSED.`);

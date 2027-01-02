@@ -24,6 +24,16 @@ import {
   type VrScenePhase,
   type VrSpecialMoveId,
   type VrStageId,
+  type VrSuitBackPartId,
+  type VrSuitColorId,
+  type VrSuitCustomSaveData,
+  type VrSuitCustomSelection,
+  type VrSuitHeadPartId,
+  type VrSuitItemId,
+  type VrSuitPartId,
+  type VrSuitPartSlot,
+  type VrSuitShoulderPartId,
+  type VrSuitTier,
   type VrTargetKind,
   type VrWorldRankStats,
   type VrZCardDef,
@@ -44,6 +54,9 @@ import {
   VR_KACCHO_ADVICE_CONSTANTS,
   VR_SECTOR02_BLAZE_CONSTANTS,
   VR_SPECIAL_MOVE_CONSTANTS,
+  VR_SUIT_COLOR_CATALOG,
+  VR_SUIT_PART_CATALOG,
+  VR_SUIT_TIER_META,
   VR_TUTORIAL_CONSTANTS,
   VR_VS_CARD_CONSTANTS,
   type VrActiveTelegraphState,
@@ -98,6 +111,13 @@ import {
   type VrStageArenaDefinition,
   type VrStoryMissionDef,
   type VrStoryMissionId,
+  type VrSuitColorDef,
+  type VrSuitEquipResult,
+  type VrSuitItemUnlockStatus,
+  type VrSuitPartDef,
+  type VrSuitPurchaseBlockReason,
+  type VrSuitPurchaseResult,
+  type VrSuitUnlockSource,
   type VrTelegraphStrength,
   type VrTelegraphWaveSpec,
   type VrTerminalAttemptResult,
@@ -9147,3 +9167,363 @@ export function computeSafeVrCameraDistance2D(params: {
     hitMonolithId: hit.monolithId,
   };
 }
+
+// =============================================================================
+// PR #10A (UPGRADE-ZF8A-VR-SUIT-CUSTOMIZE): スーツカスタム純粋ロジック（ステータス補正なし）
+// =============================================================================
+
+const SUIT_COLOR_MAP: ReadonlyMap<string, VrSuitColorDef> = new Map(
+  VR_SUIT_COLOR_CATALOG.map((c) => [c.id, c]),
+);
+
+const SUIT_PART_MAP: ReadonlyMap<string, VrSuitPartDef> = new Map(
+  VR_SUIT_PART_CATALOG.map((p) => [p.id, p]),
+);
+
+function getDiverRankOrder(rank: VrDiverRank): number {
+  switch (rank) {
+    case 'UNRANKED':
+      return 0;
+    case 'RANK_E':
+      return 1;
+    case 'RANK_D':
+      return 2;
+    case 'RANK_C':
+      return 3;
+    case 'RANK_B':
+      return 4;
+    case 'RANK_A':
+      return 5;
+    case 'RANK_S':
+      return 6;
+  }
+}
+
+export function getVrSuitTierOrder(tier: VrSuitTier): number {
+  return VR_SUIT_TIER_META[tier].order;
+}
+
+export function getVrSuitColorDef(colorId: VrSuitColorId): VrSuitColorDef {
+  return SUIT_COLOR_MAP.get(colorId) ?? VR_SUIT_COLOR_CATALOG[0];
+}
+
+export function getVrSuitPartDef(partId: VrSuitPartId): VrSuitPartDef {
+  return SUIT_PART_MAP.get(partId) ?? VR_SUIT_PART_CATALOG[0];
+}
+
+export function getVrSuitItemDef(
+  itemId: VrSuitItemId,
+): VrSuitColorDef | VrSuitPartDef | null {
+  return SUIT_COLOR_MAP.get(itemId) ?? SUIT_PART_MAP.get(itemId) ?? null;
+}
+
+export function getVrSuitPartsBySlot(
+  slot: VrSuitPartSlot,
+): readonly VrSuitPartDef[] {
+  return VR_SUIT_PART_CATALOG.filter((p) => p.category === slot);
+}
+
+/**
+ * 装備中（または試着中）の 4 部位の最高階級から総合階級バッジ（STANDARD/PRO/ELITE/ICON）を算出する。
+ */
+export function computeOverallVrSuitTier(
+  selection: VrSuitCustomSelection,
+): VrSuitTier {
+  const tiers: VrSuitTier[] = [
+    getVrSuitColorDef(selection.colorId).tier,
+    getVrSuitPartDef(selection.headId).tier,
+    getVrSuitPartDef(selection.shoulderId).tier,
+    getVrSuitPartDef(selection.backId).tier,
+  ];
+  let bestTier: VrSuitTier = 'standard';
+  let bestOrder = getVrSuitTierOrder('standard');
+  for (let i = 0; i < tiers.length; i += 1) {
+    const ord = getVrSuitTierOrder(tiers[i]);
+    if (ord > bestOrder) {
+      bestOrder = ord;
+      bestTier = tiers[i];
+    }
+  }
+  return bestTier;
+}
+
+export function evaluateVrSuitItemUnlock(params: {
+  readonly itemId: VrSuitItemId;
+  readonly profile: ZeroFrontierDiverProfile;
+  readonly economy: ZeroFrontierEconomyState;
+  readonly suitCustom: VrSuitCustomSaveData;
+}): VrSuitItemUnlockStatus {
+  const def = getVrSuitItemDef(params.itemId);
+  if (!def) {
+    return {
+      itemId: params.itemId,
+      unlocked: false,
+      unlockSource: 'locked',
+      canPurchase: false,
+      purchaseBlockReason: 'unknown_item',
+      costZc: 0,
+      missingZc: 0,
+      requiredRank: null,
+    };
+  }
+
+  const unlock = def.unlock;
+  const costZc = Math.max(0, Math.floor(unlock.costZc));
+  const currentZc = Math.max(0, Math.floor(params.economy.zc));
+  const playerRankOrder = getDiverRankOrder(params.profile.diverRank);
+
+  const requiredRank: VrDiverRank | null =
+    unlock.purchaseMinRank ?? unlock.autoUnlockRank ?? null;
+
+  let unlockSource: VrSuitUnlockSource = 'locked';
+  if (unlock.initialOwned) {
+    unlockSource = 'initial';
+  } else if (params.suitCustom.purchasedIds.includes(params.itemId)) {
+    unlockSource = 'purchased';
+  } else if (params.suitCustom.worldUnlockedIds.includes(params.itemId)) {
+    unlockSource = 'world';
+  } else if (unlock.autoUnlockBeatBlaze && params.profile.beatBlazeRecord) {
+    unlockSource = 'blaze';
+  } else if (
+    unlock.autoUnlockRank !== undefined &&
+    playerRankOrder >= getDiverRankOrder(unlock.autoUnlockRank)
+  ) {
+    unlockSource = 'rank';
+  }
+
+  if (unlockSource !== 'locked') {
+    return {
+      itemId: params.itemId,
+      unlocked: true,
+      unlockSource,
+      canPurchase: false,
+      purchaseBlockReason: 'already_unlocked',
+      costZc,
+      missingZc: 0,
+      requiredRank,
+    };
+  }
+
+  if (costZc <= 0) {
+    return {
+      itemId: params.itemId,
+      unlocked: false,
+      unlockSource: 'locked',
+      canPurchase: false,
+      purchaseBlockReason: 'rank_auto_only',
+      costZc: 0,
+      missingZc: 0,
+      requiredRank,
+    };
+  }
+
+  if (
+    unlock.purchaseMinRank !== undefined &&
+    playerRankOrder < getDiverRankOrder(unlock.purchaseMinRank)
+  ) {
+    return {
+      itemId: params.itemId,
+      unlocked: false,
+      unlockSource: 'locked',
+      canPurchase: false,
+      purchaseBlockReason: 'rank_required',
+      costZc,
+      missingZc: Math.max(0, costZc - currentZc),
+      requiredRank: unlock.purchaseMinRank,
+    };
+  }
+
+  if (currentZc < costZc) {
+    return {
+      itemId: params.itemId,
+      unlocked: false,
+      unlockSource: 'locked',
+      canPurchase: false,
+      purchaseBlockReason: 'insufficient_zc',
+      costZc,
+      missingZc: costZc - currentZc,
+      requiredRank,
+    };
+  }
+
+  return {
+    itemId: params.itemId,
+    unlocked: false,
+    unlockSource: 'locked',
+    canPurchase: true,
+    purchaseBlockReason: 'ok',
+    costZc,
+    missingZc: 0,
+    requiredRank,
+  };
+}
+
+function applyItemToSuitSelection(
+  base: VrSuitCustomSaveData,
+  def: VrSuitColorDef | VrSuitPartDef,
+): VrSuitCustomSaveData {
+  const next: VrSuitCustomSaveData = {
+    colorId: base.colorId,
+    headId: base.headId,
+    shoulderId: base.shoulderId,
+    backId: base.backId,
+    purchasedIds: [...base.purchasedIds],
+    worldUnlockedIds: [...base.worldUnlockedIds],
+  };
+  if (def.category === 'color') {
+    next.colorId = def.id as VrSuitColorId;
+  } else if (def.category === 'head') {
+    next.headId = def.id as VrSuitHeadPartId;
+  } else if (def.category === 'shoulder') {
+    next.shoulderId = def.id as VrSuitShoulderPartId;
+  } else {
+    next.backId = def.id as VrSuitBackPartId;
+  }
+  return next;
+}
+
+/**
+ * 装備中スロットに未解放アイテムが混入している場合（破損セーブ等）のみ初期標準へ安全に戻す。
+ */
+export function resolveSafeEquippedSuitCustom(
+  suitCustom: VrSuitCustomSaveData,
+  profile: ZeroFrontierDiverProfile,
+  economy: ZeroFrontierEconomyState,
+): VrSuitCustomSaveData {
+  const check = (itemId: VrSuitItemId): boolean =>
+    evaluateVrSuitItemUnlock({ itemId, profile, economy, suitCustom }).unlocked;
+  return {
+    colorId: check(suitCustom.colorId) ? suitCustom.colorId : 'unit_white',
+    headId: check(suitCustom.headId) ? suitCustom.headId : 'head_standard',
+    shoulderId: check(suitCustom.shoulderId)
+      ? suitCustom.shoulderId
+      : 'shoulder_standard',
+    backId: check(suitCustom.backId) ? suitCustom.backId : 'back_standard',
+    purchasedIds: [...suitCustom.purchasedIds],
+    worldUnlockedIds: [...suitCustom.worldUnlockedIds],
+  };
+}
+
+export function equipVrSuitItem(params: {
+  readonly itemId: VrSuitItemId;
+  readonly profile: ZeroFrontierDiverProfile;
+  readonly economy: ZeroFrontierEconomyState;
+  readonly suitCustom: VrSuitCustomSaveData;
+}): VrSuitEquipResult {
+  const def = getVrSuitItemDef(params.itemId);
+  if (!def) {
+    return {
+      ok: false,
+      reason: 'unknown_item',
+      itemId: params.itemId,
+      nextSuitCustom: {
+        ...params.suitCustom,
+        purchasedIds: [...params.suitCustom.purchasedIds],
+        worldUnlockedIds: [...params.suitCustom.worldUnlockedIds],
+      },
+    };
+  }
+  const status = evaluateVrSuitItemUnlock(params);
+  if (!status.unlocked) {
+    return {
+      ok: false,
+      reason: 'locked',
+      itemId: params.itemId,
+      nextSuitCustom: {
+        ...params.suitCustom,
+        purchasedIds: [...params.suitCustom.purchasedIds],
+        worldUnlockedIds: [...params.suitCustom.worldUnlockedIds],
+      },
+    };
+  }
+  return {
+    ok: true,
+    reason: 'ok',
+    itemId: params.itemId,
+    nextSuitCustom: applyItemToSuitSelection(params.suitCustom, def),
+  };
+}
+
+/**
+ * ZC のみを消費してスーツカラー／パーツを購入し、即座に装備する（現実の円には一切触れない）。
+ */
+export function purchaseVrSuitItem(params: {
+  readonly itemId: VrSuitItemId;
+  readonly profile: ZeroFrontierDiverProfile;
+  readonly economy: ZeroFrontierEconomyState;
+  readonly suitCustom: VrSuitCustomSaveData;
+}): VrSuitPurchaseResult {
+  const def = getVrSuitItemDef(params.itemId);
+  const currentZc = Math.max(0, Math.floor(params.economy.zc));
+  if (!def) {
+    const reason: VrSuitPurchaseBlockReason = 'unknown_item';
+    return {
+      ok: false,
+      reason,
+      itemId: params.itemId,
+      zcSpent: 0,
+      nextZc: currentZc,
+      nextSuitCustom: {
+        ...params.suitCustom,
+        purchasedIds: [...params.suitCustom.purchasedIds],
+        worldUnlockedIds: [...params.suitCustom.worldUnlockedIds],
+      },
+    };
+  }
+
+  const status = evaluateVrSuitItemUnlock(params);
+  if (!status.canPurchase) {
+    return {
+      ok: false,
+      reason: status.purchaseBlockReason,
+      itemId: params.itemId,
+      zcSpent: 0,
+      nextZc: currentZc,
+      nextSuitCustom: {
+        ...params.suitCustom,
+        purchasedIds: [...params.suitCustom.purchasedIds],
+        worldUnlockedIds: [...params.suitCustom.worldUnlockedIds],
+      },
+    };
+  }
+
+  const purchasedIds = params.suitCustom.purchasedIds.includes(params.itemId)
+    ? [...params.suitCustom.purchasedIds]
+    : [...params.suitCustom.purchasedIds, params.itemId];
+  const withPurchase: VrSuitCustomSaveData = {
+    ...params.suitCustom,
+    purchasedIds,
+    worldUnlockedIds: [...params.suitCustom.worldUnlockedIds],
+  };
+  return {
+    ok: true,
+    reason: 'ok',
+    itemId: params.itemId,
+    zcSpent: status.costZc,
+    nextZc: Math.max(0, currentZc - status.costZc),
+    nextSuitCustom: applyItemToSuitSelection(withPurchase, def),
+  };
+}
+
+/**
+ * PR #10B（現実の竹芝・街連動）用のクリーンな解放受け口。
+ */
+export function grantWorldUnlockedSuitItem(
+  suitCustom: VrSuitCustomSaveData,
+  itemId: VrSuitItemId,
+): { readonly granted: boolean; readonly nextSuitCustom: VrSuitCustomSaveData } {
+  const cloned: VrSuitCustomSaveData = {
+    colorId: suitCustom.colorId,
+    headId: suitCustom.headId,
+    shoulderId: suitCustom.shoulderId,
+    backId: suitCustom.backId,
+    purchasedIds: [...suitCustom.purchasedIds],
+    worldUnlockedIds: [...suitCustom.worldUnlockedIds],
+  };
+  if (!getVrSuitItemDef(itemId) || cloned.worldUnlockedIds.includes(itemId)) {
+    return { granted: false, nextSuitCustom: cloned };
+  }
+  cloned.worldUnlockedIds.push(itemId);
+  return { granted: true, nextSuitCustom: cloned };
+}
+
