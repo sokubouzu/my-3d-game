@@ -38,6 +38,7 @@ import {
   VR_COMBAT_CONSTANTS,
   VR_DAMAGE_FEEDBACK_CONSTANTS,
   VR_DATA_RELAY_CONSTANTS,
+  VR_DESTRUCTIBLE_CONSTANTS,
   VR_DIVE_TRANSITION_CONSTANTS,
   VR_EVOLUTION_CATALOG,
   VR_KACCHO_ADVICE_CONSTANTS,
@@ -57,6 +58,7 @@ import {
   type VrBossPhase,
   type VrBossProfileConfig,
   type VrBossVariantId,
+  type VrCameraWallAvoidanceResult,
   type VrCombatActionCheckInput,
   type VrCombatActionKind,
   type VrCombatLogicEvent,
@@ -70,6 +72,8 @@ import {
   type VrDataRelaySpec,
   type VrDataRelayState,
   type VrDefeatReasonKind,
+  type VrDestructibleRuntimeState,
+  type VrDestructibleSpec,
   type VrDiveCommsHudSnapshot,
   type VrDiveCommsLine,
   type VrDiveTransitionPhase,
@@ -443,11 +447,16 @@ export function computeVrCombatScoreAndRank(
   const reversalScore = Math.round(reversals * 300 * maxCombo);
   const perfectBonus = perfectReversals * 220;
   const novaBonus = novas * 180;
+  const destructionBonus = Math.floor(
+    sanitizeNonNegativeNumber(input.destructionBonusScore ?? 0, 0),
+  );
 
   if (input.outcome !== 'victory') {
     const partialScore = Math.max(
       0,
-      Math.round(defeatScore + reversalScore + perfectBonus + novaBonus),
+      Math.round(
+        defeatScore + reversalScore + perfectBonus + novaBonus + destructionBonus,
+      ),
     );
     return {
       totalScore: partialScore,
@@ -499,6 +508,7 @@ export function computeVrCombatScoreAndRank(
         reversalScore +
         perfectBonus +
         novaBonus +
+        destructionBonus +
         durabilityBonus,
     ),
   );
@@ -644,6 +654,7 @@ export class VrCombatLogicEngine {
   private zeroNovaUsedCount = 0;
   private terminalUsedCount = 0;
   private damageTaken = 0;
+  private destructionBonusScore = 0;
   private lastHitReason: VrDefeatReasonKind = 'unknown';
   private bestScoreSoFar = 0;
   private tutorialPracticeWindowActive = false;
@@ -766,6 +777,7 @@ export class VrCombatLogicEngine {
     this.zeroNovaUsedCount = 0;
     this.terminalUsedCount = 0;
     this.damageTaken = 0;
+    this.destructionBonusScore = 0;
     this.lastHitReason = 'unknown';
     this.bestScoreSoFar =
       typeof params.bestScoreSoFar === 'number' &&
@@ -815,6 +827,7 @@ export class VrCombatLogicEngine {
     this.zeroNovaUsedCount = 0;
     this.terminalUsedCount = 0;
     this.damageTaken = 0;
+    this.destructionBonusScore = 0;
     this.lastHitReason = 'unknown';
     this.bestScoreSoFar = 0;
     this.tutorialPracticeWindowActive = false;
@@ -954,6 +967,43 @@ export class VrCombatLogicEngine {
       energyGained,
       energyAfter: this.energy,
       novaBecameReady,
+    };
+  }
+
+  /**
+   * 建造物・外壁パネル破壊ボーナス（スコア加算＋エネルギー +6）を安全に付与する。
+   */
+  grantDestructionReward(
+    scoreGain: number,
+    energyGain: number,
+  ): {
+    scoreAdded: number;
+    totalDestructionBonusScore: number;
+    energyGained: number;
+    energyAfter: number;
+    novaBecameReady: boolean;
+  } {
+    if (this.phase !== 'stage' || this.outcome !== 'playing') {
+      return {
+        scoreAdded: 0,
+        totalDestructionBonusScore: this.destructionBonusScore,
+        energyGained: 0,
+        energyAfter: this.energy,
+        novaBecameReady: false,
+      };
+    }
+    const safeScore = Math.max(
+      0,
+      Math.floor(sanitizeNonNegativeNumber(scoreGain, 0)),
+    );
+    this.destructionBonusScore += safeScore;
+    const energyRes = this.grantBonusEnergy(energyGain);
+    return {
+      scoreAdded: safeScore,
+      totalDestructionBonusScore: this.destructionBonusScore,
+      energyGained: energyRes.energyGained,
+      energyAfter: energyRes.energyAfter,
+      novaBecameReady: energyRes.novaBecameReady,
     };
   }
 
@@ -2029,6 +2079,7 @@ export class VrCombatLogicEngine {
       damageTaken: this.damageTaken,
       remainingShield,
       maxShield: this.config.maxShield,
+      destructionBonusScore: this.destructionBonusScore,
     });
 
     const isNewBest = outcome === 'victory' && totalScore > this.bestScoreSoFar;
@@ -4934,6 +4985,51 @@ export const VR_REAL_SFX_CATALOG: Readonly<Record<VrRealSfxKey, VrRealSfxSpec>> 
     maxConcurrent: 1,
     sendWet: true,
   },
+  // PR #9: 電脳竹芝 建造物＆外壁パネル破壊音（すべて preload: false オンデマンド読込）
+  vr_structure_collapse_lg_1: {
+    key: 'vr_structure_collapse_lg_1',
+    filename: 'vr_structure_collapse_lg_1.mp3',
+    preload: false,
+    gain: 0.9,
+    minIntervalSec: 0.14,
+    pitchMin: 0.94,
+    pitchMax: 1.04,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_structure_collapse_lg_2: {
+    key: 'vr_structure_collapse_lg_2',
+    filename: 'vr_structure_collapse_lg_2.mp3',
+    preload: false,
+    gain: 0.9,
+    minIntervalSec: 0.14,
+    pitchMin: 0.94,
+    pitchMax: 1.04,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_structure_collapse_sm_1: {
+    key: 'vr_structure_collapse_sm_1',
+    filename: 'vr_structure_collapse_sm_1.mp3',
+    preload: false,
+    gain: 0.86,
+    minIntervalSec: 0.12,
+    pitchMin: 0.95,
+    pitchMax: 1.05,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
+  vr_structure_collapse_sm_2: {
+    key: 'vr_structure_collapse_sm_2',
+    filename: 'vr_structure_collapse_sm_2.mp3',
+    preload: false,
+    gain: 0.86,
+    minIntervalSec: 0.12,
+    pitchMin: 0.95,
+    pitchMax: 1.05,
+    maxConcurrent: 2,
+    sendWet: true,
+  },
 };
 
 export const VR_PRELOAD_SFX_KEYS: readonly VrRealSfxKey[] = (
@@ -4969,6 +5065,10 @@ export const VR_SECTOR02_ONDEMAND_SFX_KEYS: readonly VrRealSfxKey[] = [
   'vr_radar_detector',
   'vr_glass_shatter_1',
   'vr_rock_split',
+  'vr_structure_collapse_lg_1',
+  'vr_structure_collapse_lg_2',
+  'vr_structure_collapse_sm_1',
+  'vr_structure_collapse_sm_2',
   'vr_stadium_cheer',
   'vr_cheer_applause',
   'vr_big_applause',
@@ -6498,15 +6598,14 @@ export function computeBossAtlasLaserSweepState(
 
 const SECTOR02_MONOLITH_WIDTH_X = 3.2;
 const SECTOR02_MONOLITH_DEPTH_Z = 1.4;
-const SECTOR02_MONOLITH_HEIGHT_Y = 2.6;
 const SECTOR02_MONOLITH_RADIUS_M = Math.hypot(
   SECTOR02_MONOLITH_WIDTH_X * 0.5,
   SECTOR02_MONOLITH_DEPTH_Z * 0.5,
 );
 
 /**
- * 第2章 電脳竹芝ベイサイド 遮蔽モノリス 6基（左右対称・中央動線＆視界開放・幅3.2m×奥行1.4m×高さ2.6m）。
- * プレイヤー移動・敵移動・弾丸着弾・次PRの狙撃レーザー遮断で単一ソース共用する。
+ * 第2章 電脳竹芝ベイサイド 主ビル棟 6棟（旧モノリス6基の衝突・射線遮断フットプリント完全同期、高さ 9.5m〜15.5m）。
+ * プレイヤー移動・敵移動・弾丸着弾・狙撃レーザー遮断・カメラ壁めり込み回避で単一ソース共用する。
  */
 export const SECTOR02_COVER_MONOLITHS: readonly VrCoverMonolithSpec[] = [
   {
@@ -6515,7 +6614,7 @@ export const SECTOR02_COVER_MONOLITHS: readonly VrCoverMonolithSpec[] = [
     z: 8.5,
     widthX: SECTOR02_MONOLITH_WIDTH_X,
     depthZ: SECTOR02_MONOLITH_DEPTH_Z,
-    heightY: SECTOR02_MONOLITH_HEIGHT_Y,
+    heightY: 10.5,
     radiusM: SECTOR02_MONOLITH_RADIUS_M,
   },
   {
@@ -6524,7 +6623,7 @@ export const SECTOR02_COVER_MONOLITHS: readonly VrCoverMonolithSpec[] = [
     z: 8.5,
     widthX: SECTOR02_MONOLITH_WIDTH_X,
     depthZ: SECTOR02_MONOLITH_DEPTH_Z,
-    heightY: SECTOR02_MONOLITH_HEIGHT_Y,
+    heightY: 12.0,
     radiusM: SECTOR02_MONOLITH_RADIUS_M,
   },
   {
@@ -6533,7 +6632,7 @@ export const SECTOR02_COVER_MONOLITHS: readonly VrCoverMonolithSpec[] = [
     z: -2.0,
     widthX: SECTOR02_MONOLITH_WIDTH_X,
     depthZ: SECTOR02_MONOLITH_DEPTH_Z,
-    heightY: SECTOR02_MONOLITH_HEIGHT_Y,
+    heightY: 15.5,
     radiusM: SECTOR02_MONOLITH_RADIUS_M,
   },
   {
@@ -6542,7 +6641,7 @@ export const SECTOR02_COVER_MONOLITHS: readonly VrCoverMonolithSpec[] = [
     z: -2.0,
     widthX: SECTOR02_MONOLITH_WIDTH_X,
     depthZ: SECTOR02_MONOLITH_DEPTH_Z,
-    heightY: SECTOR02_MONOLITH_HEIGHT_Y,
+    heightY: 14.0,
     radiusM: SECTOR02_MONOLITH_RADIUS_M,
   },
   {
@@ -6551,7 +6650,7 @@ export const SECTOR02_COVER_MONOLITHS: readonly VrCoverMonolithSpec[] = [
     z: -13.5,
     widthX: SECTOR02_MONOLITH_WIDTH_X,
     depthZ: SECTOR02_MONOLITH_DEPTH_Z,
-    heightY: SECTOR02_MONOLITH_HEIGHT_Y,
+    heightY: 9.5,
     radiusM: SECTOR02_MONOLITH_RADIUS_M,
   },
   {
@@ -6560,7 +6659,7 @@ export const SECTOR02_COVER_MONOLITHS: readonly VrCoverMonolithSpec[] = [
     z: -13.5,
     widthX: SECTOR02_MONOLITH_WIDTH_X,
     depthZ: SECTOR02_MONOLITH_DEPTH_Z,
-    heightY: SECTOR02_MONOLITH_HEIGHT_Y,
+    heightY: 11.5,
     radiusM: SECTOR02_MONOLITH_RADIUS_M,
   },
 ] as const;
@@ -8544,4 +8643,507 @@ export function formatSpecialHitPopupLabel(
     case 'zero_nova':
       return `⚡ ZERO NOVA ×${safeCount} HIT!!`;
   }
+}
+
+// =============================================================================
+// PR #9 (UPGRADE-ZF7-DESTRUCTIBLE-CYBER-CITY):
+// 破壊可能建造物 8 基・主ビル外壁ネオンパネル 6 枚・ダメージ＆二重破壊防止・
+// 破壊ポップ表記・カメラ壁めり込み自動回避（純粋計算）
+// =============================================================================
+
+/**
+ * 第2章 電脳竹芝ベイサイド 破壊可能プロップ 8 基。
+ * 主ビル 6 棟・ブーストパッド 4 基・Phase 2 データリレー 2 基・初期スポーン (0, 22) と完全非重複。
+ */
+export const SECTOR02_DESTRUCTIBLE_PROPS: readonly VrDestructibleSpec[] = [
+  // 電脳キオスク端末 4 基（中央交差点の四隅脇）
+  {
+    id: 's02_dest_kiosk_sw',
+    kind: 'cyber_kiosk',
+    labelJa: '電脳キオスク SW',
+    x: -6.8,
+    y: 0,
+    z: 14.5,
+    aimHeightM: 1.45,
+    collisionRadiusM: 1.45,
+    hitRadiusM: 1.65,
+    maxHp: 50,
+    scoreReward: VR_DESTRUCTIBLE_CONSTANTS.PROP_SCORE_REWARD,
+    energyReward: VR_DESTRUCTIBLE_CONSTANTS.DESTROY_ENERGY_GAIN,
+    sfxStyle: 'small_structure',
+    rotY: 0,
+    accentHex: 0x38f6ff,
+  },
+  {
+    id: 's02_dest_kiosk_se',
+    kind: 'cyber_kiosk',
+    labelJa: '電脳キオスク SE',
+    x: 6.8,
+    y: 0,
+    z: 14.5,
+    aimHeightM: 1.45,
+    collisionRadiusM: 1.45,
+    hitRadiusM: 1.65,
+    maxHp: 50,
+    scoreReward: VR_DESTRUCTIBLE_CONSTANTS.PROP_SCORE_REWARD,
+    energyReward: VR_DESTRUCTIBLE_CONSTANTS.DESTROY_ENERGY_GAIN,
+    sfxStyle: 'small_structure',
+    rotY: 0,
+    accentHex: 0x38f6ff,
+  },
+  {
+    id: 's02_dest_kiosk_nw',
+    kind: 'cyber_kiosk',
+    labelJa: '電脳キオスク NW',
+    x: -6.8,
+    y: 0,
+    z: -7.5,
+    aimHeightM: 1.45,
+    collisionRadiusM: 1.45,
+    hitRadiusM: 1.65,
+    maxHp: 50,
+    scoreReward: VR_DESTRUCTIBLE_CONSTANTS.PROP_SCORE_REWARD,
+    energyReward: VR_DESTRUCTIBLE_CONSTANTS.DESTROY_ENERGY_GAIN,
+    sfxStyle: 'small_structure',
+    rotY: Math.PI,
+    accentHex: 0x38f6ff,
+  },
+  {
+    id: 's02_dest_kiosk_ne',
+    kind: 'cyber_kiosk',
+    labelJa: '電脳キオスク NE',
+    x: 6.8,
+    y: 0,
+    z: -7.5,
+    aimHeightM: 1.45,
+    collisionRadiusM: 1.45,
+    hitRadiusM: 1.65,
+    maxHp: 50,
+    scoreReward: VR_DESTRUCTIBLE_CONSTANTS.PROP_SCORE_REWARD,
+    energyReward: VR_DESTRUCTIBLE_CONSTANTS.DESTROY_ENERGY_GAIN,
+    sfxStyle: 'small_structure',
+    rotY: Math.PI,
+    accentHex: 0x38f6ff,
+  },
+  // 大型ガラスホロ広告塔 2 基（東西大通り脇）
+  {
+    id: 's02_dest_holo_w',
+    kind: 'holo_ad_tower',
+    labelJa: 'ガラスホロ広告塔 W',
+    x: -17.0,
+    y: 0,
+    z: 3.5,
+    aimHeightM: 2.3,
+    collisionRadiusM: 1.65,
+    hitRadiusM: 1.85,
+    maxHp: 65,
+    scoreReward: VR_DESTRUCTIBLE_CONSTANTS.PROP_SCORE_REWARD,
+    energyReward: VR_DESTRUCTIBLE_CONSTANTS.DESTROY_ENERGY_GAIN,
+    sfxStyle: 'glass_tower',
+    rotY: Math.PI * 0.25,
+    accentHex: 0xe879f9,
+  },
+  {
+    id: 's02_dest_holo_e',
+    kind: 'holo_ad_tower',
+    labelJa: 'ガラスホロ広告塔 E',
+    x: 17.0,
+    y: 0,
+    z: -8.0,
+    aimHeightM: 2.3,
+    collisionRadiusM: 1.65,
+    hitRadiusM: 1.85,
+    maxHp: 65,
+    scoreReward: VR_DESTRUCTIBLE_CONSTANTS.PROP_SCORE_REWARD,
+    energyReward: VR_DESTRUCTIBLE_CONSTANTS.DESTROY_ENERGY_GAIN,
+    sfxStyle: 'glass_tower',
+    rotY: -Math.PI * 0.25,
+    accentHex: 0xe879f9,
+  },
+  // ネオンセキュリティバリケード 2 基（外周裏路地脇）
+  {
+    id: 's02_dest_barr_w',
+    kind: 'neon_barricade',
+    labelJa: 'ネオンバリケード W',
+    x: -29.5,
+    y: 0,
+    z: 4.5,
+    aimHeightM: 1.15,
+    collisionRadiusM: 1.7,
+    hitRadiusM: 1.85,
+    maxHp: 80,
+    scoreReward: VR_DESTRUCTIBLE_CONSTANTS.PROP_SCORE_REWARD,
+    energyReward: VR_DESTRUCTIBLE_CONSTANTS.DESTROY_ENERGY_GAIN,
+    sfxStyle: 'heavy_structure',
+    rotY: Math.PI * 0.5,
+    accentHex: 0xf59e0b,
+  },
+  {
+    id: 's02_dest_barr_e',
+    kind: 'neon_barricade',
+    labelJa: 'ネオンバリケード E',
+    x: 29.5,
+    y: 0,
+    z: -10.5,
+    aimHeightM: 1.15,
+    collisionRadiusM: 1.7,
+    hitRadiusM: 1.85,
+    maxHp: 80,
+    scoreReward: VR_DESTRUCTIBLE_CONSTANTS.PROP_SCORE_REWARD,
+    energyReward: VR_DESTRUCTIBLE_CONSTANTS.DESTROY_ENERGY_GAIN,
+    sfxStyle: 'heavy_structure',
+    rotY: -Math.PI * 0.5,
+    accentHex: 0xf59e0b,
+  },
+] as const;
+
+/**
+ * 主ビル棟 6 棟の南側面 (+Z) 低層部に装着される破壊可能な外壁ネオン看板／ガラスパネル（計 6 枚）。
+ * 主ビル本体は遮蔽物として残るが、パネルはダメージで砕け散る部位破壊ギミック。
+ */
+export const SECTOR02_FACADE_PANELS: readonly VrDestructibleSpec[] =
+  SECTOR02_COVER_MONOLITHS.map((m, idx) => ({
+    id: `s02_facade_panel_${idx}`,
+    kind: 'facade_neon_panel' as const,
+    labelJa: `外壁ネオンパネル ${idx + 1}`,
+    x: m.x,
+    y: 3.4,
+    z: m.z + m.depthZ * 0.5 + 0.08,
+    aimHeightM: 3.4,
+    collisionRadiusM: 0,
+    hitRadiusM: 1.65,
+    maxHp: 45,
+    scoreReward: VR_DESTRUCTIBLE_CONSTANTS.FACADE_PANEL_SCORE_REWARD,
+    energyReward: VR_DESTRUCTIBLE_CONSTANTS.DESTROY_ENERGY_GAIN,
+    sfxStyle: 'glass_panel' as const,
+    hostMonolithId: m.id,
+    rotY: 0,
+    accentHex: idx % 2 === 0 ? 0x38f6ff : 0xe879f9,
+  }));
+
+export const SECTOR02_ALL_DESTRUCTIBLES: readonly VrDestructibleSpec[] = [
+  ...SECTOR02_DESTRUCTIBLE_PROPS,
+  ...SECTOR02_FACADE_PANELS,
+];
+
+export function createInitialSector02DestructibleStates(
+  specs: readonly VrDestructibleSpec[] = SECTOR02_ALL_DESTRUCTIBLES,
+): VrDestructibleRuntimeState[] {
+  return specs.map((spec) => ({
+    ...spec,
+    hp: spec.maxHp,
+    destroyed: false,
+    hitFlashTimerSec: 0,
+  }));
+}
+
+export interface VrDestructibleDamageResult {
+  readonly nextStates: readonly VrDestructibleRuntimeState[];
+  readonly hit: boolean;
+  readonly destroyedNow: boolean;
+  readonly target: VrDestructibleRuntimeState | null;
+  readonly scoreReward: number;
+  readonly energyReward: number;
+}
+
+export function applyDamageToDestructible(
+  states: readonly VrDestructibleRuntimeState[],
+  targetId: string,
+  rawDamage: number,
+): VrDestructibleDamageResult {
+  const dmg = Math.max(0, Math.round(sanitizeNonNegativeNumber(rawDamage, 0)));
+  if (dmg <= 0 || states.length === 0) {
+    return {
+      nextStates: states,
+      hit: false,
+      destroyedNow: false,
+      target: null,
+      scoreReward: 0,
+      energyReward: 0,
+    };
+  }
+
+  let foundIdx = -1;
+  for (let i = 0; i < states.length; i += 1) {
+    if (states[i].id === targetId) {
+      foundIdx = i;
+      break;
+    }
+  }
+  if (foundIdx < 0 || states[foundIdx].destroyed) {
+    return {
+      nextStates: states,
+      hit: false,
+      destroyedNow: false,
+      target: null,
+      scoreReward: 0,
+      energyReward: 0,
+    };
+  }
+
+  const prev = states[foundIdx];
+  const nextHp = Math.max(0, prev.hp - dmg);
+  const destroyedNow = nextHp <= 0;
+  const updated: VrDestructibleRuntimeState = {
+    ...prev,
+    hp: nextHp,
+    destroyed: destroyedNow,
+    hitFlashTimerSec: destroyedNow
+      ? 0
+      : VR_DESTRUCTIBLE_CONSTANTS.HIT_FLASH_DURATION_SEC,
+  };
+  const nextStates = states.slice();
+  nextStates[foundIdx] = updated;
+
+  return {
+    nextStates,
+    hit: true,
+    destroyedNow,
+    target: updated,
+    scoreReward: destroyedNow ? updated.scoreReward : 0,
+    energyReward: destroyedNow ? updated.energyReward : 0,
+  };
+}
+
+export interface VrDestructibleMultiDamageResult {
+  readonly nextStates: readonly VrDestructibleRuntimeState[];
+  readonly hitIds: readonly string[];
+  readonly destroyedTargets: readonly VrDestructibleRuntimeState[];
+  readonly totalScoreReward: number;
+  readonly totalEnergyReward: number;
+}
+
+export function applyAreaDamageToDestructibles(
+  states: readonly VrDestructibleRuntimeState[],
+  centerX: number,
+  centerZ: number,
+  radiusM: number,
+  rawDamage: number,
+): VrDestructibleMultiDamageResult {
+  const safeR = Math.max(0, sanitizeNonNegativeNumber(radiusM, 0));
+  const dmg = Math.max(0, Math.round(sanitizeNonNegativeNumber(rawDamage, 0)));
+  if (dmg <= 0 || safeR <= 0 || states.length === 0) {
+    return {
+      nextStates: states,
+      hitIds: [],
+      destroyedTargets: [],
+      totalScoreReward: 0,
+      totalEnergyReward: 0,
+    };
+  }
+
+  let cur = states;
+  const hitIds: string[] = [];
+  const destroyedTargets: VrDestructibleRuntimeState[] = [];
+  let totalScoreReward = 0;
+  let totalEnergyReward = 0;
+
+  for (let i = 0; i < states.length; i += 1) {
+    const d = states[i];
+    if (d.destroyed) continue;
+    const dist = Math.hypot(d.x - centerX, d.z - centerZ);
+    if (dist <= safeR + d.hitRadiusM) {
+      const res = applyDamageToDestructible(cur, d.id, dmg);
+      if (res.hit) {
+        cur = res.nextStates;
+        hitIds.push(d.id);
+        if (res.destroyedNow && res.target !== null) {
+          destroyedTargets.push(res.target);
+          totalScoreReward += res.scoreReward;
+          totalEnergyReward += res.energyReward;
+        }
+      }
+    }
+  }
+
+  return {
+    nextStates: cur,
+    hitIds,
+    destroyedTargets,
+    totalScoreReward,
+    totalEnergyReward,
+  };
+}
+
+export function applyLineDamageToDestructibles(
+  states: readonly VrDestructibleRuntimeState[],
+  originX: number,
+  originZ: number,
+  dirX: number,
+  dirZ: number,
+  lengthM: number,
+  halfWidthM: number,
+  rawDamage: number,
+): VrDestructibleMultiDamageResult {
+  const safeLen = Math.max(0, sanitizeNonNegativeNumber(lengthM, 0));
+  const safeHalfW = Math.max(0, sanitizeNonNegativeNumber(halfWidthM, 0));
+  const dmg = Math.max(0, Math.round(sanitizeNonNegativeNumber(rawDamage, 0)));
+  const dirLen = Math.hypot(dirX, dirZ);
+  if (dmg <= 0 || safeLen <= 0 || dirLen <= 1e-6 || states.length === 0) {
+    return {
+      nextStates: states,
+      hitIds: [],
+      destroyedTargets: [],
+      totalScoreReward: 0,
+      totalEnergyReward: 0,
+    };
+  }
+
+  const nx = dirX / dirLen;
+  const nz = dirZ / dirLen;
+  let cur = states;
+  const hitIds: string[] = [];
+  const destroyedTargets: VrDestructibleRuntimeState[] = [];
+  let totalScoreReward = 0;
+  let totalEnergyReward = 0;
+
+  for (let i = 0; i < states.length; i += 1) {
+    const d = states[i];
+    if (d.destroyed) continue;
+    const vx = d.x - originX;
+    const vz = d.z - originZ;
+    const along = vx * nx + vz * nz;
+    if (along < -d.hitRadiusM || along > safeLen + d.hitRadiusM) continue;
+    const clampedT = Math.max(0, Math.min(safeLen, along));
+    const cx = originX + nx * clampedT;
+    const cz = originZ + nz * clampedT;
+    const perpDist = Math.hypot(d.x - cx, d.z - cz);
+    if (perpDist <= safeHalfW + d.hitRadiusM) {
+      const res = applyDamageToDestructible(cur, d.id, dmg);
+      if (res.hit) {
+        cur = res.nextStates;
+        hitIds.push(d.id);
+        if (res.destroyedNow && res.target !== null) {
+          destroyedTargets.push(res.target);
+          totalScoreReward += res.scoreReward;
+          totalEnergyReward += res.energyReward;
+        }
+      }
+    }
+  }
+
+  return {
+    nextStates: cur,
+    hitIds,
+    destroyedTargets,
+    totalScoreReward,
+    totalEnergyReward,
+  };
+}
+
+export function tickDestructibleHitFlashes(
+  states: readonly VrDestructibleRuntimeState[],
+  dtSec: number,
+): readonly VrDestructibleRuntimeState[] {
+  const safeDt = sanitizeNonNegativeNumber(dtSec, 0);
+  if (safeDt <= 0 || states.length === 0) return states;
+
+  let changed = false;
+  let next: VrDestructibleRuntimeState[] | null = null;
+  for (let i = 0; i < states.length; i += 1) {
+    const d = states[i];
+    if (d.hitFlashTimerSec > 0) {
+      if (!changed) {
+        next = states.slice();
+        changed = true;
+      }
+      if (next !== null) {
+        next[i] = {
+          ...d,
+          hitFlashTimerSec: Math.max(0, d.hitFlashTimerSec - safeDt),
+        };
+      }
+    }
+  }
+  return changed && next !== null ? next : states;
+}
+
+export function formatDestructionPopupLabel(
+  scoreGain: number,
+  energyGain: number,
+  isFacadePanel: boolean,
+): string {
+  const safeScore = Math.max(0, Math.floor(sanitizeNonNegativeNumber(scoreGain, 0)));
+  const safeEn = Math.max(0, Math.floor(sanitizeNonNegativeNumber(energyGain, 0)));
+  const headline = isFacadePanel ? 'PANEL BREAK!' : 'OBJECT BREAK!';
+  return `💥 ${headline} +${safeScore} (+${safeEn} EN)`;
+}
+
+/**
+ * 高い電脳ビル街でのカメラ壁めり込みを防止する 2D 安全距離算出純粋関数。
+ * プレイヤー `(playerX, playerZ)` から理想カメラ `(idealCamX, idealCamZ)` への線分を
+ * 既存 `intersectSegmentWithMonoliths2D` で検査し、遮蔽がある場合は手前マージンまで短縮した距離を返す。
+ */
+export function computeSafeVrCameraDistance2D(params: {
+  readonly playerX: number;
+  readonly playerZ: number;
+  readonly idealCamX: number;
+  readonly idealCamZ: number;
+  readonly monoliths: readonly VrCoverMonolithSpec[];
+  readonly wallMarginM?: number;
+  readonly minSafeDistM?: number;
+  readonly paddingM?: number;
+}): VrCameraWallAvoidanceResult {
+  const px = Number.isFinite(params.playerX) ? params.playerX : 0;
+  const pz = Number.isFinite(params.playerZ) ? params.playerZ : 0;
+  const cx = Number.isFinite(params.idealCamX) ? params.idealCamX : px;
+  const cz = Number.isFinite(params.idealCamZ) ? params.idealCamZ : pz;
+  const idealDist = Math.hypot(cx - px, cz - pz);
+
+  if (idealDist <= 1e-4 || params.monoliths.length === 0) {
+    return {
+      obstructed: false,
+      safeDistanceM: idealDist,
+      hitMonolithId: null,
+    };
+  }
+
+  const wallMarginM = Math.max(
+    0,
+    sanitizeNonNegativeNumber(
+      params.wallMarginM ?? VR_DESTRUCTIBLE_CONSTANTS.CAMERA_WALL_MARGIN_M,
+      VR_DESTRUCTIBLE_CONSTANTS.CAMERA_WALL_MARGIN_M,
+    ),
+  );
+  const minSafeDistM = Math.max(
+    0.5,
+    sanitizeNonNegativeNumber(
+      params.minSafeDistM ?? VR_DESTRUCTIBLE_CONSTANTS.CAMERA_MIN_SAFE_DIST_M,
+      VR_DESTRUCTIBLE_CONSTANTS.CAMERA_MIN_SAFE_DIST_M,
+    ),
+  );
+  const paddingM = Math.max(
+    0,
+    sanitizeNonNegativeNumber(
+      params.paddingM ?? VR_DESTRUCTIBLE_CONSTANTS.CAMERA_COLLISION_PADDING_M,
+      VR_DESTRUCTIBLE_CONSTANTS.CAMERA_COLLISION_PADDING_M,
+    ),
+  );
+
+  const hit = intersectSegmentWithMonoliths2D(
+    px,
+    pz,
+    cx,
+    cz,
+    params.monoliths,
+    paddingM,
+  );
+  if (!hit.hit) {
+    return {
+      obstructed: false,
+      safeDistanceM: idealDist,
+      hitMonolithId: null,
+    };
+  }
+
+  const effectiveMin = Math.min(minSafeDistM, idealDist);
+  const safeDistanceM = Math.max(
+    effectiveMin,
+    Math.min(idealDist, hit.distanceM - wallMarginM),
+  );
+  return {
+    obstructed: true,
+    safeDistanceM,
+    hitMonolithId: hit.monolithId,
+  };
 }

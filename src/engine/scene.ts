@@ -352,12 +352,14 @@ import {
   type VrCombatSePayload,
   type VrEvolutionId,
 } from '../vr/vrCombatTypes';
-import type {
-  VrCardEquipToggleResult,
-  VrCardIssueBulkResult,
-  VrCardIssueSingleResult,
-  VrShopBuyResult,
-  VrShopSellResult,
+import {
+  computeSafeVrCameraDistance2D,
+  getStageArenaDefinition,
+  type VrCardEquipToggleResult,
+  type VrCardIssueBulkResult,
+  type VrCardIssueSingleResult,
+  type VrShopBuyResult,
+  type VrShopSellResult,
 } from '../vr/vrCombatLogic';
 import { VrCombatManager } from '../vr/vrCombatManager';
 import {
@@ -964,6 +966,7 @@ export function startGameEngine(
   let vrSessionManager: VrSessionManager | null = null;
   let vrCombatManager: VrCombatManager | null = null;
   let vrCombatFovOffsetDeg = 0;
+  let vrCamSafeDistBlend = -1;
   let lastSyncedVrDiverRank: VrDiverRank | null = null;
   const syncVrConciergeDiverRank = (force = false): void => {
     if (!vrSessionManager || !takeshibaArea) return;
@@ -4234,6 +4237,7 @@ export function startGameEngine(
 
     vrActiveStageId = stageId;
     vrBossReactorActive = stageId === 'chapter1_boss_atlas';
+    vrCamSafeDistBlend = -1;
     vrStageEnv.setStageEnvironment(stageId);
     vrStageEnv.resetStageRun();
     applyVrStageLightingImmediate?.();
@@ -4245,6 +4249,7 @@ export function startGameEngine(
   const restoreCityWorldVisuals = (snapshot: VrCityReturnSnapshot): void => {
     vrActiveStageId = 'chapter1_lab';
     vrBossReactorActive = false;
+    vrCamSafeDistBlend = -1;
     vrStageEnv?.setBossReactorMode(false);
     vrStageEnv?.setActive(false);
 
@@ -4399,6 +4404,12 @@ export function startGameEngine(
     syncBoostPadStates: (states) => {
       vrStageEnv?.syncBoostPadStates(states);
     },
+    syncDestructibleStates: (states) => {
+      vrStageEnv?.syncDestructibleStates(states);
+    },
+    spawnDestructionDebris: (x, y, z, count, accentHex) => {
+      vrStageEnv?.spawnDestructionDebris(x, y, z, count, accentHex);
+    },
     onTutorialCompleted: () => {
       vrSessionManager?.markChapter1TutorialCompleted();
     },
@@ -4429,6 +4440,7 @@ export function startGameEngine(
         vrCombatManager?.releaseAllCombatInputs();
       },
       teleportPlayerInVr: (x, y, z, yaw) => {
+        vrCamSafeDistBlend = -1;
         vrStageEnv?.resetStageRun();
         if (vrVisualsIsolated) {
           applyVrStageLightingImmediate?.();
@@ -5958,6 +5970,63 @@ export function startGameEngine(
         }
         focusPos.copy(playerPos);
         tpsCamera.update(dt, playerPos, 0);
+        // PR #9: 高いビル街（第2章電脳竹芝などモノリス保有 VR ステージ）限定でカメラ壁めり込み自動回避
+        const vrArenaDefForCam = getStageArenaDefinition(vrActiveStageId);
+        if (vrArenaDefForCam.monoliths.length > 0) {
+          const anchorX = playerPos.x;
+          const anchorY = playerPos.y + 1.42;
+          const anchorZ = playerPos.z;
+          const camDx = camera.position.x - anchorX;
+          const camDy = camera.position.y - anchorY;
+          const camDz = camera.position.z - anchorZ;
+          const idealHorizDist = Math.hypot(camDx, camDz);
+          const camAvoid = computeSafeVrCameraDistance2D({
+            playerX: anchorX,
+            playerZ: anchorZ,
+            idealCamX: camera.position.x,
+            idealCamZ: camera.position.z,
+            monoliths: vrArenaDefForCam.monoliths,
+          });
+          if (vrCamSafeDistBlend < 0) {
+            vrCamSafeDistBlend = camAvoid.safeDistanceM;
+          } else if (camAvoid.safeDistanceM < vrCamSafeDistBlend) {
+            if (
+              camAvoid.obstructed &&
+              vrCamSafeDistBlend > camAvoid.safeDistanceM + 0.15
+            ) {
+              // めり込み防止のため即座に安全位置手前へ寄せる
+              vrCamSafeDistBlend = camAvoid.safeDistanceM;
+            } else {
+              const pullAlpha = Math.min(1, dt * 18.0);
+              vrCamSafeDistBlend +=
+                (camAvoid.safeDistanceM - vrCamSafeDistBlend) * pullAlpha;
+            }
+          } else {
+            const easeAlpha = Math.min(1, dt * 5.5);
+            vrCamSafeDistBlend +=
+              (camAvoid.safeDistanceM - vrCamSafeDistBlend) * easeAlpha;
+          }
+          const minBound = Math.min(camAvoid.safeDistanceM, idealHorizDist);
+          if (vrCamSafeDistBlend < minBound) {
+            vrCamSafeDistBlend = minBound;
+          } else if (vrCamSafeDistBlend > idealHorizDist) {
+            vrCamSafeDistBlend = idealHorizDist;
+          }
+          if (
+            idealHorizDist > 1e-4 &&
+            vrCamSafeDistBlend < idealHorizDist - 1e-3
+          ) {
+            const ratio = vrCamSafeDistBlend / idealHorizDist;
+            camera.position.set(
+              anchorX + camDx * ratio,
+              anchorY + camDy * (0.45 + 0.55 * ratio),
+              anchorZ + camDz * ratio,
+            );
+            camera.lookAt(anchorX, anchorY, anchorZ);
+          }
+        } else {
+          vrCamSafeDistBlend = -1;
+        }
         if (playerController) {
           const landingSpeed = playerController.consumeLandingSpeed();
           if (landingSpeed > 0) {

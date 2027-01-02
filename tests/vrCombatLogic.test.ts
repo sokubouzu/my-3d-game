@@ -4,6 +4,9 @@ import {
   SECTOR02_BOOST_PADS,
   SECTOR02_COVER_MONOLITHS,
   SECTOR02_DATA_RELAYS,
+  SECTOR02_DESTRUCTIBLE_PROPS,
+  SECTOR02_FACADE_PANELS,
+  SECTOR02_ALL_DESTRUCTIBLES,
   VR_BOSS_ATLAS_ONDEMAND_SFX_KEYS,
   VR_BOSS_PROFILES,
   VR_LOBBY_ONDEMAND_SFX_KEYS,
@@ -17,9 +20,12 @@ import {
   VrDiveCommsController,
   VrKacchoAdviceController,
   VrKacchoCombarQueue,
+  applyAreaDamageToDestructibles,
   applyBossAtlasDamage,
   applyCombatRewardsToEconomy,
   applyDamageToDataRelay,
+  applyDamageToDestructible,
+  applyLineDamageToDestructibles,
   buildAriaReceptionDialogue,
   buildDataRelayHudSnapshot,
   buildKacchoCombarEntry,
@@ -43,6 +49,7 @@ import {
   computePlayerHitKnockback,
   computePlayerSpeedMultiplier,
   computeProvisionalOfficialRank,
+  computeSafeVrCameraDistance2D,
   computeVrCombatClearRewards,
   computeVrCombatScoreAndRank,
   computeVrDiveTransitionState,
@@ -54,6 +61,7 @@ import {
   createInitialBoostPadRuntimeStates,
   createInitialBossAtlasState,
   createInitialDataRelayStates,
+  createInitialSector02DestructibleStates,
   didBeatBlazeRecord,
   drawEvolutionChoices,
   evaluateAtlasBusterSequence,
@@ -65,6 +73,7 @@ import {
   evaluateReversalTiming,
   evaluateSniperLaserLine,
   evaluateVrVsCardState,
+  formatDestructionPopupLabel,
   formatSpecialCutinHeadline,
   formatSpecialHitPopupLabel,
   getDataRelayBarrierDamageMult,
@@ -111,6 +120,7 @@ import {
   VR_DIVE_TRANSITION_CONSTANTS,
   VR_EVOLUTION_CATALOG,
   VR_KACCHO_ADVICE_CONSTANTS,
+  VR_DESTRUCTIBLE_CONSTANTS,
   VR_SECTOR02_BLAZE_CONSTANTS,
   VR_SPECIAL_MOVE_CONSTANTS,
   VR_TUTORIAL_CONSTANTS,
@@ -2571,7 +2581,7 @@ test('PR2.5-1. Real SFX catalog uses strict ASCII filenames, BASE_URL builder, b
   const allKeys = Object.keys(VR_REAL_SFX_CATALOG) as Array<
     keyof typeof VR_REAL_SFX_CATALOG
   >;
-  assert.equal(allKeys.length, 48);
+  assert.equal(allKeys.length, 52);
 
   for (const key of allKeys) {
     const spec = VR_REAL_SFX_CATALOG[key];
@@ -4738,6 +4748,269 @@ test('PR8-6. Plasma Blade 4-stage sequence, Atlas Buster charge/beam, headlines,
 
   const bladeSfx = getRequiredSfxKeysForEquippedCards(['plasma_blade_kai']);
   assert.ok(bladeSfx.includes('vr_card_gleam_3'));
+});
+
+// =============================================================================
+// PR #9 (UPGRADE-ZF7-DESTRUCTIBLE-CYBER-CITY):
+// 破壊可能建造物8基・外壁パネル6枚・ダメージ＆報酬・カメラ壁めり込み回避
+// =============================================================================
+
+test('PR9-1. Sector-02 8 destructible props + 6 facade panels layout is non-overlapping and building heights vary in [8.5, 15.5]', () => {
+  assert.equal(SECTOR02_DESTRUCTIBLE_PROPS.length, 8);
+  assert.equal(SECTOR02_FACADE_PANELS.length, 6);
+  assert.equal(SECTOR02_ALL_DESTRUCTIBLES.length, 14);
+
+  // 主ビル 6 棟の高さは 8.5m〜15.5m かつ複数バリエーションあり
+  const heightSet = new Set<number>();
+  for (const m of SECTOR02_COVER_MONOLITHS) {
+    assert.ok(
+      m.heightY >= 8.5 && m.heightY <= 15.5,
+      `building ${m.id} height ${m.heightY} out of [8.5, 15.5]`,
+    );
+    heightSet.add(m.heightY);
+  }
+  assert.ok(heightSet.size >= 4, 'expected varied building heights');
+
+  // 破壊物 8 基はアリーナ内側・主ビル 6 棟・ブーストパッド 4 基・データリレー 2 基・スポーン (0, 22)・互いと非重複
+  const s02Def = getStageArenaDefinition('sector02_cyber_takeshiba');
+  const spawnX = s02Def.spawnPose.x;
+  const spawnZ = s02Def.spawnPose.z;
+
+  for (let i = 0; i < SECTOR02_DESTRUCTIBLE_PROPS.length; i += 1) {
+    const p = SECTOR02_DESTRUCTIBLE_PROPS[i];
+    assert.ok(
+      p.x - p.collisionRadiusM >= s02Def.minX + 1.0 &&
+        p.x + p.collisionRadiusM <= s02Def.maxX - 1.0,
+      `prop ${p.id} X out of arena`,
+    );
+    assert.ok(
+      p.z - p.collisionRadiusM >= s02Def.minZ + 1.0 &&
+        p.z + p.collisionRadiusM <= s02Def.maxZ - 1.0,
+      `prop ${p.id} Z out of arena`,
+    );
+    assert.ok(
+      Math.hypot(p.x - spawnX, p.z - spawnZ) >= p.collisionRadiusM + 4.0,
+      `prop ${p.id} too close to spawn`,
+    );
+    for (const m of SECTOR02_COVER_MONOLITHS) {
+      const dx = Math.max(0, Math.abs(p.x - m.x) - m.widthX * 0.5);
+      const dz = Math.max(0, Math.abs(p.z - m.z) - m.depthZ * 0.5);
+      assert.ok(
+        Math.hypot(dx, dz) >= p.collisionRadiusM + 1.2,
+        `prop ${p.id} overlaps building ${m.id}`,
+      );
+    }
+    for (const pad of SECTOR02_BOOST_PADS) {
+      assert.ok(
+        Math.hypot(p.x - pad.x, p.z - pad.z) >=
+          p.collisionRadiusM + pad.triggerRadiusM + 1.0,
+        `prop ${p.id} overlaps boost pad ${pad.id}`,
+      );
+    }
+    for (const relay of SECTOR02_DATA_RELAYS) {
+      assert.ok(
+        Math.hypot(p.x - relay.x, p.z - relay.z) >=
+          p.collisionRadiusM + relay.hitRadiusM + 1.0,
+        `prop ${p.id} overlaps data relay ${relay.id}`,
+      );
+    }
+    for (let j = i + 1; j < SECTOR02_DESTRUCTIBLE_PROPS.length; j += 1) {
+      const q = SECTOR02_DESTRUCTIBLE_PROPS[j];
+      assert.ok(
+        Math.hypot(p.x - q.x, p.z - q.z) >=
+          p.collisionRadiusM + q.collisionRadiusM + 1.5,
+        `prop ${p.id} overlaps prop ${q.id}`,
+      );
+    }
+  }
+
+  // 外壁パネル 6 枚は各主ビルの南側 (+Z) に 1 枚ずつ装着
+  const hostIds = new Set(SECTOR02_FACADE_PANELS.map((p) => p.hostMonolithId));
+  assert.equal(hostIds.size, 6);
+  for (const panel of SECTOR02_FACADE_PANELS) {
+    assert.equal(panel.scoreReward, VR_DESTRUCTIBLE_CONSTANTS.FACADE_PANEL_SCORE_REWARD);
+    assert.equal(panel.energyReward, VR_DESTRUCTIBLE_CONSTANTS.DESTROY_ENERGY_GAIN);
+    assert.equal(panel.collisionRadiusM, 0);
+  }
+
+  // 新規崩落効果音 4 種はすべて preload: false オンデマンド（通常プリロード 23 件不変）
+  assert.equal(VR_PRELOAD_SFX_KEYS.length, 23);
+  const collapseKeys = [
+    'vr_structure_collapse_lg_1',
+    'vr_structure_collapse_lg_2',
+    'vr_structure_collapse_sm_1',
+    'vr_structure_collapse_sm_2',
+  ] as const;
+  for (const k of collapseKeys) {
+    assert.equal(VR_PRELOAD_SFX_KEYS.includes(k), false);
+    assert.ok(VR_SECTOR02_ONDEMAND_SFX_KEYS.includes(k));
+    assert.ok(VR_REAL_SFX_CATALOG[k].filename.endsWith('.mp3'));
+  }
+});
+
+test('PR9-2. Destructible damage, double-break guard, score/energy(+6) rewards, facade panel break, and full reset restore', () => {
+  let states = createInitialSector02DestructibleStates();
+  assert.equal(states.length, 14);
+  assert.ok(states.every((s) => !s.destroyed && s.hp === s.maxHp));
+
+  const kioskId = SECTOR02_DESTRUCTIBLE_PROPS[0].id; // maxHp 50
+  // 1発目（非致死）：ヒットフラッシュ点灯・報酬 0
+  const hit1 = applyDamageToDestructible(states, kioskId, 20);
+  assert.equal(hit1.hit, true);
+  assert.equal(hit1.destroyedNow, false);
+  assert.equal(hit1.scoreReward, 0);
+  assert.equal(hit1.energyReward, 0);
+  assert.equal(hit1.target?.hp, 30);
+  assert.ok((hit1.target?.hitFlashTimerSec ?? 0) > 0);
+  states = hit1.nextStates;
+
+  // 2発目（致死）：破壊・スコア +250・エネルギー +6
+  const hit2 = applyDamageToDestructible(states, kioskId, 40);
+  assert.equal(hit2.hit, true);
+  assert.equal(hit2.destroyedNow, true);
+  assert.equal(hit2.target?.hp, 0);
+  assert.equal(hit2.target?.destroyed, true);
+  assert.equal(hit2.scoreReward, 250);
+  assert.equal(hit2.energyReward, 6);
+  states = hit2.nextStates;
+
+  // 二重破壊防止：破壊済み ID への再ダメージは無視
+  const hitAgain = applyDamageToDestructible(states, kioskId, 999);
+  assert.equal(hitAgain.hit, false);
+  assert.equal(hitAgain.destroyedNow, false);
+  assert.equal(hitAgain.scoreReward, 0);
+  assert.equal(hitAgain.energyReward, 0);
+
+  // 範囲ダメージ（ZERO NOVA 想定）で外壁パネル破壊（+150 / +6 EN）
+  const panel0 = SECTOR02_FACADE_PANELS[0];
+  const areaRes = applyAreaDamageToDestructibles(states, panel0.x, panel0.z, 2.0, 100);
+  assert.ok(areaRes.destroyedTargets.some((t) => t.id === panel0.id));
+  assert.ok(areaRes.totalScoreReward >= 150);
+  assert.ok(areaRes.totalEnergyReward >= 6);
+  states = areaRes.nextStates;
+
+  // 直線ビームダメージ（Atlas Buster 想定）
+  const kioskSE = SECTOR02_DESTRUCTIBLE_PROPS[1];
+  const lineRes = applyLineDamageToDestructibles(
+    states,
+    kioskSE.x,
+    kioskSE.z + 10,
+    0,
+    -1,
+    20,
+    1.5,
+    120,
+  );
+  assert.ok(lineRes.destroyedTargets.some((t) => t.id === kioskSE.id));
+
+  // VrCombatLogicEngine へのスコア＆エネルギー報酬統合 & リセット検証
+  const engine = new VrCombatLogicEngine();
+  assert.equal(
+    engine.startRun({ runId: 901, stageId: 'sector02_cyber_takeshiba', accessMode: 'action' }),
+    true,
+  );
+  const reward1 = engine.grantDestructionReward(250, 6);
+  assert.equal(reward1.scoreAdded, 250);
+  assert.equal(reward1.energyGained, 6);
+  assert.equal(engine.getState().energy, 6);
+  const reward2 = engine.grantDestructionReward(150, 6);
+  assert.equal(reward2.totalDestructionBonusScore, 400);
+  assert.equal(engine.getState().energy, 12);
+
+  const scoreBase = computeVrCombatScoreAndRank({
+    stageId: 'sector02_cyber_takeshiba',
+    outcome: 'victory',
+    missionTimeMs: 60_000,
+    defeatedCount: 5,
+    reversalCount: 2,
+    maxComboMultiplier: 1.2,
+    zeroNovaUsedCount: 1,
+    damageTaken: 0,
+  });
+  const scoreWithDest = computeVrCombatScoreAndRank({
+    stageId: 'sector02_cyber_takeshiba',
+    outcome: 'victory',
+    missionTimeMs: 60_000,
+    defeatedCount: 5,
+    reversalCount: 2,
+    maxComboMultiplier: 1.2,
+    zeroNovaUsedCount: 1,
+    damageTaken: 0,
+    destructionBonusScore: 400,
+  });
+  assert.equal(scoreWithDest.totalScore - scoreBase.totalScore, 400);
+
+  // ポップ表記
+  assert.equal(
+    formatDestructionPopupLabel(250, 6, false),
+    '💥 OBJECT BREAK! +250 (+6 EN)',
+  );
+  assert.equal(
+    formatDestructionPopupLabel(150, 6, true),
+    '💥 PANEL BREAK! +150 (+6 EN)',
+  );
+
+  // 即再戦リセットで全 14 対象が 100% 復元
+  const restored = createInitialSector02DestructibleStates();
+  assert.equal(restored.length, 14);
+  assert.ok(restored.every((s) => !s.destroyed && s.hp === s.maxHp && s.hitFlashTimerSec === 0));
+});
+
+test('PR9-3. computeSafeVrCameraDistance2D pulls camera forward on building occlusion and clamps min safe distance', () => {
+  const m = SECTOR02_COVER_MONOLITHS[0]; // x=-11.5, z=8.5, w=3.2, d=1.4 -> Z ∈ [7.8, 9.2]
+
+  // 1. 遮蔽なしの中央大通りでは理想距離そのまま
+  const clear = computeSafeVrCameraDistance2D({
+    playerX: 0,
+    playerZ: 10,
+    idealCamX: 0,
+    idealCamZ: 14.5,
+    monoliths: SECTOR02_COVER_MONOLITHS,
+  });
+  assert.equal(clear.obstructed, false);
+  assert.equal(clear.hitMonolithId, null);
+  assert.ok(Math.abs(clear.safeDistanceM - 4.5) < 1e-6);
+
+  // 2. ビルがプレイヤーとカメラの間に挟まると手前マージン (0.85m) まで短縮
+  const blocked = computeSafeVrCameraDistance2D({
+    playerX: m.x,
+    playerZ: 4.0,
+    idealCamX: m.x,
+    idealCamZ: 11.0,
+    monoliths: SECTOR02_COVER_MONOLITHS,
+    wallMarginM: 0.85,
+    minSafeDistM: 2.4,
+    paddingM: 0.25,
+  });
+  assert.equal(blocked.obstructed, true);
+  assert.equal(blocked.hitMonolithId, m.id);
+  // ビル北面 7.8 - padding 0.25 = 7.55 -> hitDist = 3.55 -> safeDist = 2.70
+  assert.ok(Math.abs(blocked.safeDistanceM - 2.7) < 1e-5, `got ${blocked.safeDistanceM}`);
+
+  // 3. ビル壁至近距離では minSafeDistM (2.4m) で下限クランプ
+  const closeClamp = computeSafeVrCameraDistance2D({
+    playerX: m.x,
+    playerZ: 6.8,
+    idealCamX: m.x,
+    idealCamZ: 12.0,
+    monoliths: SECTOR02_COVER_MONOLITHS,
+    wallMarginM: 0.85,
+    minSafeDistM: 2.4,
+    paddingM: 0.25,
+  });
+  assert.equal(closeClamp.obstructed, true);
+  assert.equal(closeClamp.safeDistanceM, 2.4);
+
+  // 4. モノリス空配列（第1章ラボ等）は常に非遮蔽
+  const noMonoliths = computeSafeVrCameraDistance2D({
+    playerX: 0,
+    playerZ: 0,
+    idealCamX: 0,
+    idealCamZ: 5.0,
+    monoliths: [],
+  });
+  assert.equal(noMonoliths.obstructed, false);
+  assert.ok(Math.abs(noMonoliths.safeDistanceM - 5.0) < 1e-6);
 });
 
 console.log(`\nALL ${passed} VR COMBAT LOGIC TESTS PASSED`);

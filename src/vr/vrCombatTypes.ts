@@ -877,6 +877,7 @@ export interface VrScoreCalcInput {
   readonly damageTaken: number;
   readonly remainingShield?: number;
   readonly maxShield?: number;
+  readonly destructionBonusScore?: number;
 }
 
 export interface VrCombatResultSummary {
@@ -1058,7 +1059,12 @@ export type VrRealSfxKey =
   // PR #6: 第2章 狙撃ドローン・公開マッチ大歓声（オンデマンド読込）
   | 'vr_heavy_sniper_fire'
   | 'vr_radar_detector'
-  | 'vr_big_applause';
+  | 'vr_big_applause'
+  // PR #9: 電脳竹芝 建造物＆外壁パネル破壊音（すべてオンデマンド読込）
+  | 'vr_structure_collapse_lg_1'
+  | 'vr_structure_collapse_lg_2'
+  | 'vr_structure_collapse_sm_1'
+  | 'vr_structure_collapse_sm_2';
 
 export interface VrRealSfxSpec {
   readonly key: VrRealSfxKey;
@@ -1123,7 +1129,12 @@ export type VrCombatSeKind =
   | 'audience_cheer'
   // PR #7: フルダイブ突入＆カッチョ助言チャイム SE
   | 'vr_dive_warp'
-  | 'kaccho_chime';
+  | 'kaccho_chime'
+  // PR #9: 破壊可能建造物＆外壁ネオンパネル破壊 SE
+  | 'destructible_hit'
+  | 'destructible_break_large'
+  | 'destructible_break_small'
+  | 'destructible_break_glass';
 
 export interface VrCombatSePayload {
   readonly kind: VrCombatSeKind;
@@ -1320,6 +1331,69 @@ export interface VrCombatHudSnapshot {
   readonly damagePopup: VrDamagePopupSnapshot | null;
   readonly vsCard: VrVsCardHudSnapshot | null;
   readonly specialHitPopup: VrSpecialHitPopupSnapshot | null;
+  readonly destructionPopup: VrDestructionPopupSnapshot | null;
+}
+
+export const VR_DESTRUCTIBLE_CONSTANTS = {
+  PROP_SCORE_REWARD: 250,
+  FACADE_PANEL_SCORE_REWARD: 150,
+  DESTROY_ENERGY_GAIN: 6,
+  POPUP_DURATION_SEC: 1.15,
+  HIT_FLASH_DURATION_SEC: 0.16,
+  CAMERA_WALL_MARGIN_M: 0.85,
+  CAMERA_MIN_SAFE_DIST_M: 2.4,
+  CAMERA_COLLISION_PADDING_M: 0.25,
+} as const;
+
+export type VrDestructibleKind =
+  | 'cyber_kiosk'
+  | 'holo_ad_tower'
+  | 'neon_barricade'
+  | 'facade_neon_panel';
+
+export type VrDestructibleSfxStyle =
+  | 'small_structure'
+  | 'glass_tower'
+  | 'heavy_structure'
+  | 'glass_panel';
+
+export interface VrDestructibleSpec {
+  readonly id: string;
+  readonly kind: VrDestructibleKind;
+  readonly labelJa: string;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly aimHeightM: number;
+  readonly collisionRadiusM: number;
+  readonly hitRadiusM: number;
+  readonly maxHp: number;
+  readonly scoreReward: number;
+  readonly energyReward: number;
+  readonly sfxStyle: VrDestructibleSfxStyle;
+  readonly hostMonolithId?: string;
+  readonly rotY?: number;
+  readonly accentHex: number;
+}
+
+export interface VrDestructibleRuntimeState extends VrDestructibleSpec {
+  readonly hp: number;
+  readonly destroyed: boolean;
+  readonly hitFlashTimerSec: number;
+}
+
+export interface VrDestructionPopupSnapshot {
+  readonly seq: number;
+  readonly labelJa: string;
+  readonly scoreGain: number;
+  readonly energyGain: number;
+  readonly isFacadePanel: boolean;
+}
+
+export interface VrCameraWallAvoidanceResult {
+  readonly obstructed: boolean;
+  readonly safeDistanceM: number;
+  readonly hitMonolithId: string | null;
 }
 
 export const VR_DAMAGE_FEEDBACK_CONSTANTS = {
@@ -1488,5 +1562,6 @@ export function createInitialVrCombatHudSnapshot(): VrCombatHudSnapshot {
     damagePopup: null,
     vsCard: null,
     specialHitPopup: null,
+    destructionPopup: null,
   };
 }

@@ -612,6 +612,7 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
   private readonly lastRealSfxTime = new Map<VrRealSfxKey, number>();
   private readonly activeRealSfxCount = new Map<VrRealSfxKey, number>();
   private mechStepVariantIndex = 0;
+  private collapseVariantIndex = 0;
   private realSfxPreloadStartedForCtx: AudioContext | null = null;
   private sfxPitchCounter = 0;
   // PR #7: 将来 vr_story_bgm.mp3 が置かれた場合に差し替え可能な拡張口（通常は Web Audio シンセ即時再生）
@@ -1621,6 +1622,79 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
         this.playSeKacchoChime(ctx, now);
         break;
       }
+      // PR #9: 破壊可能建造物8基＆主ビル外壁ネオンパネル6枚 実録崩落音（未ロード時は既存シンセフォールバック）
+      case 'destructible_hit': {
+        const hitRes = this.tryPlayRealSfx(ctx, now, 'vr_hit_confirm', {
+          priority: 5,
+          gainScale: 0.65,
+          rateScale: 0.82,
+        });
+        if (hitRes === 'fallback') {
+          this.playSePulseHit(ctx, now, true);
+        }
+        break;
+      }
+      case 'destructible_break_large': {
+        const lgKey: VrRealSfxKey =
+          this.collapseVariantIndex % 2 === 0
+            ? 'vr_structure_collapse_lg_1'
+            : 'vr_structure_collapse_lg_2';
+        this.collapseVariantIndex += 1;
+        const lgRes = this.tryPlayRealSfx(ctx, now, lgKey, {
+          priority: 10,
+          gainScale: 0.92,
+          forceWet: true,
+        });
+        this.tryPlayRealSfx(ctx, now, 'vr_rock_split', {
+          priority: 9,
+          delaySec: 0.04,
+          gainScale: 0.65,
+          forceWet: true,
+        });
+        if (lgRes === 'fallback') {
+          this.playSeEnemyProjectileImpact(ctx, now, 5, true);
+        }
+        break;
+      }
+      case 'destructible_break_small': {
+        const smKey: VrRealSfxKey =
+          this.collapseVariantIndex % 2 === 0
+            ? 'vr_structure_collapse_sm_1'
+            : 'vr_structure_collapse_sm_2';
+        this.collapseVariantIndex += 1;
+        const smRes = this.tryPlayRealSfx(ctx, now, smKey, {
+          priority: 9,
+          gainScale: 0.88,
+          forceWet: true,
+        });
+        this.tryPlayRealSfx(ctx, now, 'vr_glass_shatter_1', {
+          priority: 8,
+          delaySec: 0.03,
+          gainScale: 0.52,
+          forceWet: true,
+        });
+        if (smRes === 'fallback') {
+          this.playSeEnemyProjectileImpact(ctx, now, 7, false);
+        }
+        break;
+      }
+      case 'destructible_break_glass': {
+        const glassRes = this.tryPlayRealSfx(ctx, now, 'vr_glass_shatter_1', {
+          priority: 10,
+          gainScale: 0.9,
+          forceWet: true,
+        });
+        this.tryPlayRealSfx(ctx, now, 'vr_structure_collapse_sm_1', {
+          priority: 8,
+          delaySec: 0.05,
+          gainScale: 0.58,
+          forceWet: true,
+        });
+        if (glassRes === 'fallback') {
+          this.playSeReversalWindowCue(ctx, now);
+        }
+        break;
+      }
     }
   }
 
@@ -1657,6 +1731,7 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
     this.lastShieldLowWarnTime = -Infinity;
     this.pulseHitStreak = 0;
     this.lastPulseHitTime = -Infinity;
+    this.collapseVariantIndex = 0;
 
     if (this.ctx && this.bgmBus && this.bgmDuckFilter && this.bgmDuckGain) {
       const now = this.ctx.currentTime;
@@ -2254,6 +2329,12 @@ export class VrCombatAudioEngine implements IVrCombatAudioEngine {
         return 0.25;
       case 'kaccho_chime':
         return 0.15;
+      case 'destructible_hit':
+        return 0.06;
+      case 'destructible_break_large':
+      case 'destructible_break_small':
+      case 'destructible_break_glass':
+        return 0.07;
       default:
         return 0.08;
     }
