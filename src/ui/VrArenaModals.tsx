@@ -15,16 +15,23 @@ import {
   type VrAccessMode,
   type VrStageCatalogEntry,
   type VrStageId,
+  type VrSuitItemId,
   type VrZCardDef,
   type VrZCardId,
   type VrZCardRarity,
   type ZeroFrontierStatusSnapshot,
 } from '../vr/vrTypes';
-import type { VrCombatSePayload } from '../vr/vrCombatTypes';
+import {
+  VR_SUIT_TIER_META,
+  type VrCombatSePayload,
+  type VrSuitEquipResult,
+  type VrSuitPurchaseResult,
+} from '../vr/vrCombatTypes';
 import {
   buildAriaReceptionDialogue,
   buildOfficialRankingBoard,
   computeGlobalDiverPopulation,
+  computeOverallVrSuitTier,
   computeWorldRankStats,
   computeZCardCombatModifiers,
   getShopCardAvailability,
@@ -39,6 +46,7 @@ import {
   type VrShopSellResult,
 } from '../vr/vrCombatLogic';
 import { VrStoryTheater } from './VrStoryTheater';
+import { VrSuitHangarPanel } from './VrSuitHangarPanel';
 
 export interface VrArenaUiProps {
   readonly status: ZeroFrontierStatusSnapshot;
@@ -68,6 +76,8 @@ export interface VrArenaUiProps {
   readonly onBuyCardWithYen: (cardId: VrZCardId) => VrShopBuyResult | null;
   readonly onSellCardForYen: (cardId: VrZCardId) => VrShopSellResult | null;
   readonly onToggleEquipCard: (cardId: VrZCardId) => VrCardEquipToggleResult | null;
+  readonly onEquipSuitItem?: (itemId: VrSuitItemId) => VrSuitEquipResult | null;
+  readonly onPurchaseSuitItem?: (itemId: VrSuitItemId) => VrSuitPurchaseResult | null;
   readonly onPlayLobbySe?: (event: VrCombatSePayload) => void;
   /** PR #7: ストーリー導入シアター */
   readonly lowStimulus?: boolean;
@@ -78,7 +88,7 @@ export interface VrArenaUiProps {
   readonly combatHudActive?: boolean;
 }
 
-type LobbyTabId = 'dive' | 'issuer' | 'shop' | 'equip' | 'ranking' | 'records';
+type LobbyTabId = 'dive' | 'issuer' | 'shop' | 'equip' | 'suit' | 'ranking' | 'records';
 
 function getZCardRarityStyle(rarity: VrZCardRarity): {
   readonly border: string;
@@ -455,6 +465,8 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
     onBuyCardWithYen,
     onSellCardForYen,
     onToggleEquipCard,
+    onEquipSuitItem,
+    onPurchaseSuitItem,
     onPlayLobbySe,
     lowStimulus = false,
     onOpenStoryTheater,
@@ -633,6 +645,8 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
     status.save.totalDives,
   );
   const playerProvisionalRank = worldStats.worldRank;
+  const currentSuitTier = computeOverallVrSuitTier(status.suitCustom);
+  const currentSuitTierMeta = VR_SUIT_TIER_META[currentSuitTier];
 
   const selectLobbyTab = (tab: LobbyTabId) => {
     setLobbyTab(tab);
@@ -1491,6 +1505,45 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                 }}
               >
                 🃏 カード装備 ({economy.equippedCardIds.length}/{equipSlotLimit})
+              </button>
+              <button
+                type="button"
+                onClick={() => selectLobbyTab('suit')}
+                style={{
+                  minHeight: '40px',
+                  padding: '7px 11px',
+                  borderRadius: '11px',
+                  border:
+                    lobbyTab === 'suit'
+                      ? `1.5px solid ${currentSuitTierMeta.borderColor}`
+                      : '1px solid rgba(56, 189, 248, 0.42)',
+                  background:
+                    lobbyTab === 'suit'
+                      ? 'rgba(14, 165, 233, 0.32)'
+                      : 'rgba(15, 23, 42, 0.55)',
+                  color: lobbyTab === 'suit' ? '#f0f9ff' : '#7dd3fc',
+                  fontWeight: 800,
+                  fontSize: '12.5px',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                }}
+              >
+                <span>🛡️ スーツ格納庫</span>
+                <span
+                  style={{
+                    padding: '1px 5px',
+                    borderRadius: '999px',
+                    background: currentSuitTierMeta.badgeBg,
+                    color: currentSuitTierMeta.textColor,
+                    fontSize: '9.5px',
+                    fontWeight: 900,
+                    letterSpacing: '0.04em',
+                  }}
+                >
+                  {currentSuitTierMeta.labelEn}
+                </span>
               </button>
               <button
                 type="button"
@@ -3856,6 +3909,19 @@ export function VrArenaUiLayer(props: VrArenaUiProps): ReactElement | null {
                     })}
                   </div>
                 </div>
+              )}
+
+              {/* PR #10A: スーツ格納庫（4階級・8カラー・3部位12パーツ・試着＆ZC購入＆即装備） */}
+              {lobbyTab === 'suit' && (
+                <VrSuitHangarPanel
+                  suitCustom={status.suitCustom}
+                  diverProfile={diverProfile}
+                  economy={economy}
+                  lowStimulus={lowStimulus}
+                  onEquipSuitItem={(itemId) => onEquipSuitItem?.(itemId) ?? null}
+                  onPurchaseSuitItem={(itemId) => onPurchaseSuitItem?.(itemId) ?? null}
+                  onPlayLobbySe={onPlayLobbySe}
+                />
               )}
 
               {/* 柱4: じっせき・ずかん */}
