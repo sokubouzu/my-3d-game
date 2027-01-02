@@ -332,6 +332,7 @@ import {
   type VrCityReturnSnapshot,
   type VrDiverRank,
   type VrStageId,
+  type VrSuitItemId,
   type VrZCardId,
   type ZeroFrontierStatusSnapshot,
 } from '../vr/vrTypes';
@@ -351,6 +352,8 @@ import {
   type VrCombatHudSnapshot,
   type VrCombatSePayload,
   type VrEvolutionId,
+  type VrSuitEquipResult,
+  type VrSuitPurchaseResult,
 } from '../vr/vrCombatTypes';
 import {
   computeSafeVrCameraDistance2D,
@@ -825,6 +828,9 @@ export interface GameEngineHandle {
   buyVrCardWithYen: (cardId: VrZCardId) => VrShopBuyResult | null;
   sellVrCardForYen: (cardId: VrZCardId) => VrShopSellResult | null;
   toggleEquipVrCard: (cardId: VrZCardId) => VrCardEquipToggleResult | null;
+  /** PR #10A: VRスーツ・カスタマイズ装備＆ZC購入 API */
+  equipVrSuitItem: (itemId: VrSuitItemId) => VrSuitEquipResult | null;
+  purchaseVrSuitItem: (itemId: VrSuitItemId) => VrSuitPurchaseResult | null;
   playVrLobbySe: (event: VrCombatSePayload) => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
@@ -12033,6 +12039,20 @@ export function startGameEngine(
       if (isDisposed || !vrSessionManager) return null;
       soundManager.unlock(false);
       const res = vrSessionManager.toggleEquipCard(cardId);
+      emitStatus();
+      return res;
+    },
+    equipVrSuitItem: (itemId: VrSuitItemId) => {
+      if (isDisposed || !vrSessionManager) return null;
+      soundManager.unlock(false);
+      const res = vrSessionManager.equipSuitItem(itemId);
+      emitStatus();
+      return res;
+    },
+    purchaseVrSuitItem: (itemId: VrSuitItemId) => {
+      if (isDisposed || !vrSessionManager) return null;
+      soundManager.unlock(false);
+      const res = vrSessionManager.purchaseSuitItem(itemId);
       emitStatus();
       return res;
     },

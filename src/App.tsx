@@ -88,6 +88,7 @@ import {
   createInitialZeroFrontierStatus,
   type VrAccessMode,
   type VrStageId,
+  type VrSuitItemId,
   type VrZCardId,
 } from './vr/vrTypes';
 import {
@@ -1273,6 +1274,12 @@ export function App() {
   }, []);
   const handleToggleEquipVrCard = useCallback((cardId: VrZCardId) => {
     return engineRef.current?.toggleEquipVrCard(cardId) ?? null;
+  }, []);
+  const handleEquipVrSuitItem = useCallback((itemId: VrSuitItemId) => {
+    return engineRef.current?.equipVrSuitItem(itemId) ?? null;
+  }, []);
+  const handlePurchaseVrSuitItem = useCallback((itemId: VrSuitItemId) => {
+    return engineRef.current?.purchaseVrSuitItem(itemId) ?? null;
   }, []);
   const handlePlayVrLobbySe = useCallback((event: VrCombatSePayload) => {
     engineRef.current?.playVrLobbySe(event);
@@ -4128,6 +4135,8 @@ export function App() {
           onBuyCardWithYen={handleBuyVrCardWithYen}
           onSellCardForYen={handleSellVrCardForYen}
           onToggleEquipCard={handleToggleEquipVrCard}
+          onEquipSuitItem={handleEquipVrSuitItem}
+          onPurchaseSuitItem={handlePurchaseVrSuitItem}
           onPlayLobbySe={handlePlayVrLobbySe}
           onOpenStoryTheater={handleOpenVrStoryTheater}
           onCompleteStoryTheater={handleCompleteVrStoryTheater}

@@ -8,9 +8,11 @@ import { VrCombatPoseController } from '../player/vrCombatPose';
 import {
   VR_STAGE_CATALOG,
   VR_STAGE_CONFIG,
+  createDefaultVrSuitCustomSave,
   type VrAccessMode,
   type VrScenePhase,
   type VrStageId,
+  type VrSuitCustomSaveData,
   type VrTargetKind,
   type VrZCardId,
 } from './vrTypes';
@@ -209,6 +211,7 @@ export interface StartVrStageCombatParams {
   readonly hasSeenBossAtlasIntro?: boolean;
   readonly hasSeenSector02Intro?: boolean;
   readonly equippedCardIds?: readonly VrZCardId[];
+  readonly suitCustom?: VrSuitCustomSaveData;
 }
 
 interface ProjectileSlot {
@@ -711,7 +714,8 @@ export class VrCombatManager {
   private chronoCardSlowRemainingSec = 0;
   private chronoPiercingReady = false;
   private coreSiphonSpeedRemainingSec = 0;
-  private suitSkinElapsedSec = 0;
+  private currentSuitCustom: VrSuitCustomSaveData =
+    createDefaultVrSuitCustomSave();
   private zCardMods: VrZCardCombatModifiers = computeZCardCombatModifiers([]);
 
   // PR #5: マルチステージ境界定義 ＆ 戦術ブーストパッド 4基ランタイム状態
@@ -1244,7 +1248,16 @@ export class VrCombatManager {
     this.zCardMods = computeZCardCombatModifiers(params.equippedCardIds ?? []);
     this.chronoCardSlowRemainingSec = 0;
     this.chronoPiercingReady = false;
-    this.suitSkinElapsedSec = 0;
+    this.currentSuitCustom = params.suitCustom
+      ? {
+          colorId: params.suitCustom.colorId,
+          headId: params.suitCustom.headId,
+          shoulderId: params.suitCustom.shoulderId,
+          backId: params.suitCustom.backId,
+          purchasedIds: [...params.suitCustom.purchasedIds],
+          worldUnlockedIds: [...params.suitCustom.worldUnlockedIds],
+        }
+      : createDefaultVrSuitCustomSave();
     this.activeArenaDef = getStageArenaDefinition(params.stageId);
     this.boostPadStates = createInitialBoostPadRuntimeStates(
       this.activeArenaDef.boostPads,
@@ -1337,6 +1350,7 @@ export class VrCombatManager {
     this.vfx.setActive(true);
     this.vfx.setLowStimulus(this.lowStimulus);
     this.ensureBlasterAttached(true);
+    this.tacticalSuit?.applyCustomization(this.currentSuitCustom);
     this.tacticalSuit?.setSkinVariant(
       this.zCardMods.hasZeroInfinity ? 'zero_infinity' : 'standard',
     );
@@ -2200,6 +2214,10 @@ export class VrCombatManager {
       this.attachedPlayerModel !== this.host.getPlayerModel()
     ) {
       this.ensureBlasterAttached(true);
+      this.tacticalSuit?.applyCustomization(this.currentSuitCustom);
+      this.tacticalSuit?.setSkinVariant(
+        this.zCardMods.hasZeroInfinity ? 'zero_infinity' : 'standard',
+      );
       this.tacticalSuit?.setActive(true);
     }
 
@@ -2434,11 +2452,8 @@ export class VrCombatManager {
       }
     }
 
-    // ゼロ・インフィニティ限定スーツの虹シアン発光アニメ更新（毎フレーム GC ゼロ）
-    if (this.zCardMods.hasZeroInfinity) {
-      this.suitSkinElapsedSec += rawDt;
-      this.tacticalSuit?.updateSkinAnimation(this.suitSkinElapsedSec);
-    }
+    // PR #10A: タクティカルVRスーツのオーラ光輪・ホロウィング脈動・プリズム発光更新（毎フレーム GC ゼロ）
+    this.tacticalSuit?.update(rawDt);
 
     // プレイヤー水平移動ベクトルを平滑推定（ウォーカー偏差3連プラズマ砲撃の先読みに使用）
     if (this.hasPrevPlayerPos && rawDt > 1e-4) {

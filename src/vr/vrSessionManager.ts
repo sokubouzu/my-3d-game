@@ -1,5 +1,6 @@
 import {
   VR_ARENA_PLACEMENT,
+  createDefaultVrSuitCustomSave,
   createDefaultZeroFrontierDiverProfile,
   createDefaultZeroFrontierEconomy,
   type GuardianMathChallenge,
@@ -12,6 +13,8 @@ import {
   type VrResultSnapshot,
   type VrScenePhase,
   type VrStageId,
+  type VrSuitCustomSaveData,
+  type VrSuitItemId,
   type VrZCardId,
   type ZeroFrontierDiverProfile,
   type ZeroFrontierEconomyState,
@@ -21,6 +24,8 @@ import {
 import type {
   VrCombatResultSummary,
   VrCombatSePayload,
+  VrSuitEquipResult,
+  VrSuitPurchaseResult,
 } from './vrCombatTypes.ts';
 import {
   VrSafetyStateMachine,
@@ -31,6 +36,7 @@ import {
   evaluateDirectVrUrlEntry,
   getVrStageTitleJa,
   sanitizeSeenStoryMissionIds,
+  sanitizeVrSuitCustomSave,
   verifyGuardianMathAnswer,
 } from './vrSafetyGuard.ts';
 import {
@@ -41,14 +47,19 @@ import {
   applyCombatRewardsToEconomy,
   buyZCardWithYen,
   computeVrCombatClearRewards,
+  equipVrSuitItem,
   evaluateDiverRankProgression,
   getStageArenaDefinition,
   getVrStoryMissionDef,
+  getVrSuitItemDef,
+  grantWorldUnlockedSuitItem,
   isBossAtlasUnlocked,
   isSector02CyberTakeshibaUnlocked,
   issueBulkNrPendingCards,
   issueSinglePendingCard,
+  purchaseVrSuitItem,
   recordSeenStoryMissionId,
+  resolveSafeEquippedSuitCustom,
   sanitizeZeroFrontierDiverProfile,
   sanitizeZeroFrontierEconomy,
   sellZCardForYen,
@@ -87,6 +98,7 @@ export interface VrSessionHostCallbacks {
     hasSeenBossAtlasIntro?: boolean;
     hasSeenSector02Intro?: boolean;
     equippedCardIds?: readonly VrZCardId[];
+    suitCustom?: VrSuitCustomSaveData;
   }) => boolean;
   readonly onVrCombatPauseChanged?: (paused: boolean) => void;
   readonly onVrCombatTerminalActivate?: (runId: number) => boolean;
@@ -407,6 +419,7 @@ export class VrSessionManager {
   private seenStoryMissionIds: VrStageId[] = [];
   private storyTheaterStageId: VrStageId | null = null;
   private storyTheaterMode: 'launch' | 'replay' | null = null;
+  private suitCustom: VrSuitCustomSaveData = createDefaultVrSuitCustomSave();
 
   constructor(callbacks: VrSessionHostCallbacks, initialSave?: unknown) {
     this.callbacks = callbacks;
@@ -422,6 +435,11 @@ export class VrSessionManager {
         : null;
     this.seenStoryMissionIds = sanitizeSeenStoryMissionIds(
       rawSaveObj?.seenStoryMissionIds,
+    );
+    this.suitCustom = resolveSafeEquippedSuitCustom(
+      sanitizeVrSuitCustomSave(rawSaveObj?.suitCustom),
+      this.diverProfile,
+      this.economy,
     );
     this.audio = new VrSynthAudioController(callbacks);
     const prefs = loadVrOnboardingPrefs();
@@ -513,6 +531,18 @@ export class VrSessionManager {
       seenStoryMissionIds: [...this.seenStoryMissionIds],
       storyTheaterStageId: this.storyTheaterStageId,
       storyTheaterMode: this.storyTheaterMode,
+      suitCustom: this.cloneSuitCustom(),
+    };
+  }
+
+  private cloneSuitCustom(): VrSuitCustomSaveData {
+    return {
+      colorId: this.suitCustom.colorId,
+      headId: this.suitCustom.headId,
+      shoulderId: this.suitCustom.shoulderId,
+      backId: this.suitCustom.backId,
+      purchasedIds: [...this.suitCustom.purchasedIds],
+      worldUnlockedIds: [...this.suitCustom.worldUnlockedIds],
     };
   }
 
@@ -558,6 +588,7 @@ export class VrSessionManager {
       beatBlazeRecord: this.diverProfile.beatBlazeRecord,
       lastWorldRank: this.diverProfile.lastWorldRank ?? null,
       seenStoryMissionIds: [...this.seenStoryMissionIds],
+      suitCustom: this.cloneSuitCustom(),
       zc: this.economy.zc,
       ownedCards: { ...this.economy.ownedCards },
       pendingDrops: this.economy.pendingDrops.map((d) => ({ ...d })),
@@ -579,6 +610,11 @@ export class VrSessionManager {
         : null;
     this.seenStoryMissionIds = sanitizeSeenStoryMissionIds(
       rawSaveObj?.seenStoryMissionIds,
+    );
+    this.suitCustom = resolveSafeEquippedSuitCustom(
+      sanitizeVrSuitCustomSave(rawSaveObj?.suitCustom),
+      this.diverProfile,
+      this.economy,
     );
     this.lastProgression = null;
     this.lastCombatReward = null;
@@ -1131,6 +1167,80 @@ export class VrSessionManager {
     return res;
   }
 
+  /** PR #10A: スーツカスタム（カラー8種／部位パーツ12種）をワンタップ装備 */
+  equipSuitItem(itemId: VrSuitItemId): VrSuitEquipResult {
+    const res = equipVrSuitItem({
+      itemId,
+      profile: this.diverProfile,
+      economy: this.economy,
+      suitCustom: this.suitCustom,
+    });
+    if (res.ok) {
+      this.suitCustom = res.nextSuitCustom;
+      this.callbacks.onPlayLobbySe?.({
+        kind: 'ui_confirm',
+        heavy: true,
+      });
+      const def = getVrSuitItemDef(itemId);
+      if (def) {
+        this.setToast(`「${def.nameJa}」を装備したよ！次回のダイブから反映されます。`);
+      }
+      this.callbacks.onSaveDirty?.();
+      this.notifyStatusChanged();
+    } else if (res.reason === 'locked') {
+      this.setToast('このスーツパーツはまだ解放されていないよ！');
+      this.notifyStatusChanged();
+    }
+    return res;
+  }
+
+  /** PR #10A: ZC のみでスーツカスタムを購入＆即装備（現実の円には一切触れない） */
+  purchaseSuitItem(itemId: VrSuitItemId): VrSuitPurchaseResult {
+    const res = purchaseVrSuitItem({
+      itemId,
+      profile: this.diverProfile,
+      economy: this.economy,
+      suitCustom: this.suitCustom,
+    });
+    if (res.ok) {
+      this.economy = {
+        ...this.economy,
+        zc: res.nextZc,
+      };
+      this.suitCustom = res.nextSuitCustom;
+      this.callbacks.onPlayLobbySe?.({
+        kind: 'card_issue_reveal',
+        cardRarity: 'SR',
+      });
+      const def = getVrSuitItemDef(itemId);
+      this.setToast(
+        def
+          ? `「${def.nameJa}」を購入して装備したよ！（-${res.zcSpent} ZC）`
+          : `スーツカスタムを購入して装備したよ！（-${res.zcSpent} ZC）`,
+      );
+      this.callbacks.onSaveDirty?.();
+      this.notifyStatusChanged();
+    } else if (res.reason === 'insufficient_zc') {
+      this.setToast('ZC が足りないよ！任務クリアやデータ発行で貯めてみよう。');
+      this.notifyStatusChanged();
+    } else if (res.reason === 'rank_required') {
+      this.setToast('ダイバーランクが上がると購入できるようになるよ！');
+      this.notifyStatusChanged();
+    }
+    return res;
+  }
+
+  /** PR #10B（現実の街連動）用のクリーンな解放受け口 */
+  grantWorldSuitUnlock(itemId: VrSuitItemId): boolean {
+    if (this.disposed) return false;
+    const res = grantWorldUnlockedSuitItem(this.suitCustom, itemId);
+    if (!res.granted) return false;
+    this.suitCustom = res.nextSuitCustom;
+    this.callbacks.onSaveDirty?.();
+    this.notifyStatusChanged();
+    return true;
+  }
+
   playLobbyUiSe(event: VrCombatSePayload): void {
     if (this.disposed) return;
     this.callbacks.onPlayLobbySe?.(event);
@@ -1338,6 +1448,7 @@ export class VrSessionManager {
           hasSeenBossAtlasIntro: this.diverProfile.hasSeenBossAtlasIntro,
           hasSeenSector02Intro: this.diverProfile.hasSeenSector02Intro,
           equippedCardIds: [...this.economy.equippedCardIds],
+          suitCustom: this.cloneSuitCustom(),
         });
         if (!combatStarted) {
           throw new Error('VrCombatManager refused stage start');
@@ -1552,6 +1663,7 @@ export class VrSessionManager {
         hasSeenBossAtlasIntro: this.diverProfile.hasSeenBossAtlasIntro,
         hasSeenSector02Intro: this.diverProfile.hasSeenSector02Intro,
         equippedCardIds: [...this.economy.equippedCardIds],
+        suitCustom: this.cloneSuitCustom(),
       });
       this.callbacks.onVrUiClickSe?.();
     } else {
