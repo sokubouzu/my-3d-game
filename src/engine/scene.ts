@@ -333,6 +333,7 @@ import {
   type VrDiverRank,
   type VrStageId,
   type VrSuitItemId,
+  type VrWorldLinkNpcId,
   type VrZCardId,
   type ZeroFrontierStatusSnapshot,
 } from '../vr/vrTypes';
@@ -518,6 +519,8 @@ export interface EngineStatus {
   zeroFrontier: ZeroFrontierStatusSnapshot;
   /** PHASE 7-ZF2: ZERO FRONTIER VR戦闘＆iPad専用バトルHUD状態 */
   vrCombat: VrCombatHudSnapshot;
+  /** PR #10B: 開いている特別連動 NPC エンカウンターモーダル ID */
+  activeWorldLinkNpcId: VrWorldLinkNpcId | null;
 }
 
 export interface IslandDiscoveryCardSnapshot {
@@ -835,6 +838,19 @@ export interface GameEngineHandle {
   /** PR #10A: VRスーツ・カスタマイズ装備＆ZC購入 API */
   equipVrSuitItem: (itemId: VrSuitItemId) => VrSuitEquipResult | null;
   purchaseVrSuitItem: (itemId: VrSuitItemId) => VrSuitPurchaseResult | null;
+  closeWorldLinkNpcModal: () => void;
+  claimOffBlazeReward: () => {
+    readonly ok: boolean;
+    readonly itemId: VrSuitItemId | null;
+    readonly messageJa: string;
+  } | null;
+  purchaseHiddenBrokerSuitItem: (itemId: VrSuitItemId) => {
+    readonly ok: boolean;
+    readonly reason: string;
+    readonly itemId: VrSuitItemId;
+    readonly yenSpent: number;
+    readonly messageJa: string;
+  } | null;
   playVrLobbySe: (event: VrCombatSePayload) => void;
   setTouchMove: (x: number, y: number) => void;
   addLookDelta: (dx: number, dy: number) => void;
@@ -1814,6 +1830,7 @@ export function startGameEngine(
   };
   let lastNearbyTalkNpcId: string | null = null;
   let npcDialogueOpenedAtMs = 0;
+  let activeWorldLinkNpcId: VrWorldLinkNpcId | null = null;
 
   const refreshTitleSaveSummary = () => {
     titleSaveSummary = extractTitleSaveSummary(loadGameSave());
@@ -2096,6 +2113,7 @@ export function startGameEngine(
       vrCombat: vrCombatManager
         ? vrCombatManager.getHudSnapshot()
         : createInitialVrCombatHudSnapshot(),
+      activeWorldLinkNpcId,
     });
   };
   emitStatusSafe = emitStatus;
@@ -3443,6 +3461,10 @@ export function startGameEngine(
       takeshibaArea?.endNpcDialogue(null);
       islandArea?.endNpcDialogue(null);
     }
+    if (activeWorldLinkNpcId !== null) {
+      activeWorldLinkNpcId = null;
+      takeshibaArea?.endNpcDialogue(null);
+    }
     nearbyTakeshibaNpcScratch.found = false;
     nearbyTakeshibaNpcScratch.npcId = '';
     nearbyTakeshibaNpcScratch.distanceMeters = Infinity;
@@ -4227,6 +4249,10 @@ export function startGameEngine(
     // 既存の会話・ベンチ・街UI・羅針盤トーストを一掃
     clearKuroshioToast(false);
     closeNpcDialogueInternal(false);
+    if (activeWorldLinkNpcId !== null) {
+      activeWorldLinkNpcId = null;
+      takeshibaArea?.endNpcDialogue(null);
+    }
     if (streetLifeSystem.isSittingOnBench()) {
       standUpFromBench();
     }
@@ -4756,6 +4782,10 @@ export function startGameEngine(
         vrSessionManager.cancelGuardianModal();
       }
     }
+    if (activeWorldLinkNpcId !== null) {
+      activeWorldLinkNpcId = null;
+      takeshibaArea?.endNpcDialogue(null);
+    }
     resetIslandPlayTransient();
     baysideCruiseSystem.resetTransientState(false);
     soundManager.updateBayCruiseAudio(0, false);
@@ -4922,7 +4952,8 @@ export function startGameEngine(
       islandDiscoveryCard !== null ||
       kuroshioNotebookOpen ||
       kuroshioEventModal !== null ||
-      npcDialogueSession.isActive()
+      npcDialogueSession.isActive() ||
+      activeWorldLinkNpcId !== null
     ) {
       return false;
     }
@@ -4944,6 +4975,18 @@ export function startGameEngine(
       const npcId = nearbyTakeshibaNpcScratch.npcId;
       if (!takeshibaArea.beginNpcDialogue(npcId, playerPos.x, playerPos.z)) {
         return false;
+      }
+      if (
+        npcId === 'takeshiba_npc_off_blaze' ||
+        npcId === 'takeshiba_npc_hidden_broker'
+      ) {
+        activeWorldLinkNpcId = npcId;
+        vrSessionManager?.markWorldLinkNpcMet(npcId);
+        inputManager.clearAllInputs();
+        soundManager.updateFootsteps(0, false, 0, false);
+        soundManager.playDialogueUiSe('open');
+        emitStatus();
+        return true;
       }
       const baseTakeshibaDialogues = getTakeshibaDialoguesForKuroshioState(
         TAKESHIBA_DIALOGUES,
@@ -6148,6 +6191,7 @@ export function startGameEngine(
       bankSystem.isModalOpen() ||
       konbiniShopSystem.isModalOpen() ||
       npcDialogueSession.isActive() ||
+      activeWorldLinkNpcId !== null ||
       trainTransitSystem.isTicketModalOpen() ||
       trainTransitSystem.isInTransit() ||
       baysideCruiseSystem.isTicketModalOpen() ||
@@ -9915,6 +9959,10 @@ export function startGameEngine(
       islandWatercraftSave = createDefaultIslandWatercraftSave();
       kuroshioMysterySave = createDefaultKuroshioMysterySave();
       buddyManager?.resetSaveData();
+      if (activeWorldLinkNpcId !== null) {
+        activeWorldLinkNpcId = null;
+        takeshibaArea?.endNpcDialogue(null);
+      }
       if (vrSessionManager) {
         if (vrSessionManager.isVrActive()) {
           vrSessionManager.exitVrToCity();
@@ -11843,6 +11891,10 @@ export function startGameEngine(
     },
     openVrLobby: () => {
       if (isDisposed || !vrSessionManager) return;
+      if (activeWorldLinkNpcId !== null) {
+        activeWorldLinkNpcId = null;
+        takeshibaArea?.endNpcDialogue(null);
+      }
       clearKuroshioToast(false);
       soundManager.unlock(false);
       vrSessionManager.openLobby();
@@ -12082,6 +12134,31 @@ export function startGameEngine(
       if (isDisposed || !vrSessionManager) return null;
       soundManager.unlock(false);
       const res = vrSessionManager.purchaseSuitItem(itemId);
+      emitStatus();
+      return res;
+    },
+    closeWorldLinkNpcModal: () => {
+      if (isDisposed) return;
+      if (activeWorldLinkNpcId !== null) {
+        const closingId = activeWorldLinkNpcId;
+        activeWorldLinkNpcId = null;
+        takeshibaArea?.endNpcDialogue(closingId);
+        inputManager.clearAllInputs();
+        soundManager.playDialogueUiSe('close');
+        emitStatus();
+      }
+    },
+    claimOffBlazeReward: () => {
+      if (isDisposed || !vrSessionManager) return null;
+      soundManager.unlock(false);
+      const res = vrSessionManager.claimOffBlazeReward();
+      emitStatus();
+      return res;
+    },
+    purchaseHiddenBrokerSuitItem: (itemId: VrSuitItemId) => {
+      if (isDisposed || !vrSessionManager) return null;
+      soundManager.unlock(false);
+      const res = vrSessionManager.purchaseHiddenBrokerSuitItem(itemId);
       emitStatus();
       return res;
     },

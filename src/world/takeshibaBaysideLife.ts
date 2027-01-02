@@ -104,6 +104,7 @@ interface StaffAgentRuntime {
   yaw: number;
   wasPlayerNear: boolean;
   nodTimerSec: number;
+  labelSprite: THREE.Sprite | null;
 }
 
 interface SeagullRuntime {
@@ -287,6 +288,96 @@ function createNpcFootAoTexture(): THREE.CanvasTexture {
   tex.minFilter = THREE.LinearFilter;
   tex.magFilter = THREE.LinearFilter;
   return tex;
+}
+
+/**
+ * PR #10B: 特別連動 NPC（オフ #2 BLAZE / 鑑定士クロウ）頭上ネームプレート Sprite（256x64 CanvasTexture）。
+ * 生成したテクスチャとマテリアルは呼び出し側で ownedTexs / ownedMats へ登録し dispose() で完全解放する。
+ */
+function createSpecialNpcLabelSprite(
+  label: string,
+  variant: 'off_blaze' | 'hidden_broker',
+  ownedTexs: THREE.Texture[],
+  ownedMats: THREE.Material[],
+): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 256, 64);
+    const isBlaze = variant === 'off_blaze';
+    ctx.fillStyle = isBlaze ? 'rgba(69, 10, 10, 0.86)' : 'rgba(30, 12, 56, 0.88)';
+    ctx.strokeStyle = isBlaze ? '#fb923c' : '#38bdf8';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.roundRect(12, 10, 232, 44, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = isBlaze ? '#fed7aa' : '#a5f3fc';
+    ctx.font = 'bold 22px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 128, 33);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  ownedTexs.push(tex);
+
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.94,
+  });
+  ownedMats.push(mat);
+
+  const sprite = new THREE.Sprite(mat);
+  sprite.name = `TakeshibaSpecialNpcLabel_${variant}`;
+  sprite.scale.set(1.56, 0.39, 1);
+  sprite.renderOrder = 4;
+  sprite.visible = false;
+  return sprite;
+}
+
+/**
+ * PR #10B: 特別連動 NPC の共有テンプレートを汚さないようマテリアルを複製して衣装識別ティントを適用する。
+ * 元テクスチャ・法線・粗さをそのまま維持し、複製したマテリアルは ownedMats へ登録して dispose() で完全解放する。
+ */
+function applySpecialNpcOutfitTint(
+  cloned: THREE.Object3D,
+  variant: 'off_blaze' | 'hidden_broker',
+  ownedMats: THREE.Material[],
+): void {
+  const isBlaze = variant === 'off_blaze';
+  cloned.traverse((node) => {
+    if (!(node instanceof THREE.Mesh) || !node.material) return;
+    const tintOne = (mat: THREE.Material): THREE.Material => {
+      if (!(mat instanceof THREE.MeshStandardMaterial)) return mat;
+      const clonedMat = mat.clone();
+      const lower = (clonedMat.name || '').toLowerCase();
+      if (lower.includes('hair')) {
+        clonedMat.color.setHex(isBlaze ? 0x3b1512 : 0x1e182e);
+      } else if (lower.includes('body') || lower.includes('cloth') || lower.includes('jacket')) {
+        // 元テクスチャを維持しつつオフ私服 BLAZE（赤黒×オレンジ）またはクロウ（濃紫×シアン）へ識別補正
+        clonedMat.color.multiply(new THREE.Color(isBlaze ? 0xd9483b : 0x5c4287));
+        clonedMat.emissive.setHex(isBlaze ? 0x3d1208 : 0x0b2538);
+        clonedMat.emissiveIntensity = isBlaze ? 0.24 : 0.28;
+      }
+      clonedMat.needsUpdate = true;
+      ownedMats.push(clonedMat);
+      return clonedMat;
+    };
+    if (Array.isArray(node.material)) {
+      node.material = node.material.map(tintOne);
+    } else {
+      node.material = tintOne(node.material);
+    }
+  });
 }
 
 function pushGullTri(
@@ -500,6 +591,18 @@ export function createTakeshibaBaysideLife(
     wrapper.rotation.y = spec.defaultYaw;
     group.add(wrapper);
 
+    let labelSprite: THREE.Sprite | null = null;
+    if (spec.overheadLabel && spec.specialVisualVariant) {
+      labelSprite = createSpecialNpcLabelSprite(
+        spec.overheadLabel,
+        spec.specialVisualVariant,
+        ownedTexs,
+        ownedMats,
+      );
+      labelSprite.position.set(0, spec.targetHeightMeters + 0.34, 0);
+      wrapper.add(labelSprite);
+    }
+
     staffAgents.push({
       spec,
       wrapper,
@@ -518,6 +621,7 @@ export function createTakeshibaBaysideLife(
       yaw: spec.defaultYaw,
       wasPlayerNear: false,
       nodTimerSec: 0,
+      labelSprite,
     });
   }
 
@@ -729,6 +833,9 @@ export function createTakeshibaBaysideLife(
 
       const cloned = SkeletonUtils.clone(template.scene);
       prepareClonedNpcMeshes(cloned);
+      if (st.spec.specialVisualVariant) {
+        applySpecialNpcOutfitTint(cloned, st.spec.specialVisualVariant, ownedMats);
+      }
       normalizeTakeshibaCharacterScaleAndGround(
         cloned,
         template,
@@ -765,6 +872,7 @@ export function createTakeshibaBaysideLife(
   gullFlapAttr.setUsage(THREE.DynamicDrawUsage);
   gullGeo.setAttribute('aFlapAngle', gullFlapAttr);
 
+  // quality-guard-ignore: 頂点カラー（vertexColors）と羽ばたき頂点シェーダで表現する既存カモメ用マテリアル
   const gullMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
@@ -1217,6 +1325,16 @@ if (aPartKind > 1.5) {
       } else if (st.headBone && prevNodTimer > 0 && !st.idleAction) {
         st.headBone.quaternion.copy(st.headRestQuat);
         st.wrapper.updateMatrixWorld(true);
+      }
+
+      if (st.labelSprite) {
+        if (hasPlayer && st.modelAttached) {
+          const ldx = playerX - st.x;
+          const ldz = playerZ - st.z;
+          st.labelSprite.visible = ldx * ldx + ldz * ldz <= 22 * 22;
+        } else {
+          st.labelSprite.visible = false;
+        }
       }
 
       if (st.modelAttached && st.spec.showFootAo) {
