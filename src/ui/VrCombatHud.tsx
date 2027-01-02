@@ -1010,6 +1010,47 @@ export function VrCombatHud(props: VrCombatHudProps): ReactElement | null {
             </div>
           )}
 
+          {/* PR #9: 建造物・外壁パネル破壊通知ポップ（操作ボタン＆中央照準に被らない上部配置） */}
+          {hud.destructionPopup !== null && !isOverlayPaused && (
+            <div
+              key={`dest-pop-${hud.destructionPopup.seq}`}
+              aria-live="polite"
+              style={{
+                position: 'absolute',
+                left: '50%',
+                top: '23%',
+                transform: 'translate(-50%, 0)',
+                zIndex: 8,
+                pointerEvents: 'none',
+                padding: '5px 15px',
+                borderRadius: '999px',
+                background: hud.destructionPopup.isFacadePanel
+                  ? 'linear-gradient(135deg, rgba(46, 16, 101, 0.90), rgba(14, 116, 144, 0.86))'
+                  : 'linear-gradient(135deg, rgba(120, 53, 15, 0.92), rgba(15, 23, 42, 0.88))',
+                border: hud.destructionPopup.isFacadePanel
+                  ? '1.5px solid #e879f9'
+                  : '1.5px solid #fbbf24',
+                boxShadow: hud.lowStimulus
+                  ? '0 4px 12px rgba(0, 10, 26, 0.45)'
+                  : hud.destructionPopup.isFacadePanel
+                    ? '0 0 18px rgba(232, 121, 249, 0.65), 0 0 28px rgba(56, 246, 255, 0.35)'
+                    : '0 0 18px rgba(251, 191, 36, 0.65), 0 0 26px rgba(249, 115, 22, 0.38)',
+                fontFamily: MONO_FONT,
+                fontSize: 'clamp(13px, 1.8vw, 17px)',
+                fontWeight: 900,
+                letterSpacing: '0.06em',
+                color: '#fef9c3',
+                whiteSpace: 'nowrap',
+                textShadow: '0 2px 6px rgba(0, 0, 0, 0.85)',
+                animation: hud.lowStimulus
+                  ? 'none'
+                  : 'zf2SpecialHitPop 1.05s cubic-bezier(0.16, 1, 0.3, 1) forwards',
+              }}
+            >
+              {hud.destructionPopup.labelJa}
+            </div>
+          )}
+
           {/* ZERO NOVA 発動瞬間フラッシュ */}
           {hud.novaFlash01 > 0.01 && (
             <div

@@ -19,6 +19,7 @@ import {
   VR_BOSS_ATLAS_CONSTANTS,
   VR_COMBAT_CONSTANTS,
   VR_DAMAGE_FEEDBACK_CONSTANTS,
+  VR_DESTRUCTIBLE_CONSTANTS,
   VR_SECTOR02_BLAZE_CONSTANTS,
   VR_SNIPER_DRONE_CONSTANTS,
   VR_SPECIAL_MOVE_CONSTANTS,
@@ -40,6 +41,8 @@ import {
   type VrDamagePopupSnapshot,
   type VrDataRelayRenderItem,
   type VrDataRelayState,
+  type VrDestructibleRuntimeState,
+  type VrDestructionPopupSnapshot,
   type VrDiveTransitionHudSnapshot,
   type VrEnemyKind,
   type VrEnemySnapshot,
@@ -70,7 +73,10 @@ import {
   VrDiveCommsController,
   VrKacchoAdviceController,
   VrKacchoCombarQueue,
+  applyAreaDamageToDestructibles,
   applyDamageToDataRelay,
+  applyDamageToDestructible,
+  applyLineDamageToDestructibles,
   buildDataRelayHudSnapshot,
   canExecuteVrCombatAction,
   canTriggerAudienceCheer,
@@ -89,6 +95,7 @@ import {
   createInitialBoostBuffState,
   createInitialBoostPadRuntimeStates,
   createInitialDataRelayStates,
+  createInitialSector02DestructibleStates,
   drawEvolutionChoices,
   evaluateAtlasBusterSequence,
   evaluateBlazePace,
@@ -96,6 +103,7 @@ import {
   evaluatePlayerDamageFeedbackState,
   evaluateReversalTiming,
   evaluateVrVsCardState,
+  formatDestructionPopupLabel,
   formatSpecialHitPopupLabel,
   getDataRelayBarrierDamageMult,
   getEvolutionDefById,
@@ -105,6 +113,7 @@ import {
   shouldEmitLowShieldPulse,
   shouldShowVrVsCard,
   stepBoostPadsAndBuff,
+  tickDestructibleHitFlashes,
 } from './vrCombatLogic';
 import {
   createVrCombatVfx,
@@ -164,6 +173,16 @@ export interface VrCombatManagerHost {
   readonly triggerStageTerminalVisual: () => void;
   readonly syncTutorialVisual?: (state: VrStageTutorialVisualState | null) => void;
   readonly syncBoostPadStates?: (states: readonly VrBoostPadRuntimeState[]) => void;
+  readonly syncDestructibleStates?: (
+    states: readonly VrDestructibleRuntimeState[],
+  ) => void;
+  readonly spawnDestructionDebris?: (
+    x: number,
+    y: number,
+    z: number,
+    count: number,
+    accentHex: number,
+  ) => void;
   readonly onTutorialCompleted?: () => void;
   readonly onSector01IntroSeen?: () => void;
   readonly onBossAtlasIntroSeen?: () => void;
@@ -755,6 +774,13 @@ export class VrCombatManager {
   private specialHitPopupSeq = 0;
   private specialHitPopup: VrSpecialHitPopupSnapshot | null = null;
   private specialHitPopupRemainingSec = 0;
+  // PR #9: 電脳竹芝 破壊可能建造物 8 基＋主ビル外壁ネオンパネル 6 枚
+  private destructibles: readonly VrDestructibleRuntimeState[] = [];
+  private destructiblesActive = false;
+  private destructionPopupSeq = 0;
+  private destructionPopup: VrDestructionPopupSnapshot | null = null;
+  private destructionPopupRemainingSec = 0;
+  private bossLaserDestructibleTickAccSec = 0;
   private triMissileBurstHits = 0;
   private readonly plasmaBladeSeq = {
     active: false,
@@ -1097,6 +1123,9 @@ export class VrCombatManager {
             enemy.z,
             radiusM,
           );
+          if (this.destructiblesActive) {
+            this.damageDestructiblesInRadius(enemy.x, enemy.z, radiusM, 90);
+          }
           if (!this.lowStimulus) {
             this.host.addCameraShake?.(0.52, 4.8);
           }
@@ -1222,6 +1251,17 @@ export class VrCombatManager {
     );
     this.boostBuffState = createInitialBoostBuffState();
     this.host.syncBoostPadStates?.(this.boostPadStates);
+    this.destructionPopup = null;
+    this.destructionPopupRemainingSec = 0;
+    this.bossLaserDestructibleTickAccSec = 0;
+    if (params.stageId === 'sector02_cyber_takeshiba') {
+      this.destructibles = createInitialSector02DestructibleStates();
+      this.destructiblesActive = true;
+      this.host.syncDestructibleStates?.(this.destructibles);
+    } else {
+      this.destructibles = [];
+      this.destructiblesActive = false;
+    }
 
     const logicStarted = this.logic.startRun({
       runId: params.runId,
@@ -1541,6 +1581,15 @@ export class VrCombatManager {
     this.tutorialNovaHintTimerSec = 0;
     this.dataRelays = [];
     this.dataRelaysActive = false;
+    if (this.destructiblesActive) {
+      const restored = createInitialSector02DestructibleStates();
+      this.host.syncDestructibleStates?.(restored);
+    }
+    this.destructibles = [];
+    this.destructiblesActive = false;
+    this.destructionPopup = null;
+    this.destructionPopupRemainingSec = 0;
+    this.bossLaserDestructibleTickAccSec = 0;
     this.consecutiveReversalStreak = 0;
     this.lastAudienceCheerSec = -999;
     this.relayRenderBuffer.length = 0;
@@ -1855,6 +1904,14 @@ export class VrCombatManager {
         VR_COMBAT_CONSTANTS.ZERO_NOVA_DAMAGE,
         this.logic.getMissionTimeSec(),
       );
+      if (this.destructiblesActive) {
+        this.damageDestructiblesInRadius(
+          pose.x,
+          pose.z,
+          VR_COMBAT_CONSTANTS.ZERO_NOVA_RADIUS_M,
+          VR_COMBAT_CONSTANTS.ZERO_NOVA_DAMAGE,
+        );
+      }
 
       const hasArcImpact = this.ownedEvolutions.includes('arc_impact');
       let arcHealed = false;
@@ -2513,7 +2570,37 @@ export class VrCombatManager {
 
     // 7. 予告波ビジュアル同期 & ボス熱線ビーム同期 & 狙撃レーザー/リレー同期 & VFX 更新
     this.syncTelegraphVisuals(statePostProj);
-    this.vfx.syncBossLaserBeam(this.enemies.getBossLaserRenderState());
+    const bossLaserState = this.enemies.getBossLaserRenderState();
+    this.vfx.syncBossLaserBeam(bossLaserState);
+    if (this.destructiblesActive) {
+      if (bossLaserState && bossLaserState.active) {
+        this.bossLaserDestructibleTickAccSec += combatDt;
+        if (this.bossLaserDestructibleTickAccSec >= 0.15) {
+          this.bossLaserDestructibleTickAccSec = 0;
+          const bdx = bossLaserState.endX - bossLaserState.startX;
+          const bdz = bossLaserState.endZ - bossLaserState.startZ;
+          const blen = Math.hypot(bdx, bdz);
+          if (blen > 0.2) {
+            this.damageDestructiblesAlongLine(
+              bossLaserState.startX,
+              bossLaserState.startZ,
+              bdx / blen,
+              bdz / blen,
+              blen,
+              1.4,
+              45,
+            );
+          }
+        }
+      } else {
+        this.bossLaserDestructibleTickAccSec = 0;
+      }
+      const nextFlashed = tickDestructibleHitFlashes(this.destructibles, combatDt);
+      if (nextFlashed !== this.destructibles) {
+        this.destructibles = nextFlashed;
+        this.host.syncDestructibleStates?.(this.destructibles);
+      }
+    }
     this.vfx.syncSniperLasers(this.enemies.getSniperLaserRenderItems());
     this.tickDataRelayHitFlash(combatDt);
     this.syncRelayVisuals();
@@ -2671,6 +2758,152 @@ export class VrCombatManager {
     this.relayLinkRenderBuffer.length = 0;
     this.enemies.setExternalDamageMultiplier(1.0);
     this.vfx.syncDataRelays(this.relayRenderBuffer, this.relayLinkRenderBuffer);
+  }
+
+  private handleDestructibleBroken(target: VrDestructibleRuntimeState): void {
+    const reward = this.logic.grantDestructionReward(
+      target.scoreReward,
+      target.energyReward,
+    );
+    if (reward.novaBecameReady) {
+      this.audio.playSe({ kind: 'nova_ready' });
+      this.enqueueKacchoCombar('energy_full');
+    }
+    const isFacadePanel = target.kind === 'facade_neon_panel';
+    this.host.spawnDestructionDebris?.(
+      target.x,
+      Math.max(0.8, target.aimHeightM),
+      target.z,
+      isFacadePanel ? 8 : 11,
+      target.accentHex,
+    );
+    this.vfx.spawnHitSparks(
+      target.x,
+      Math.max(0.6, target.aimHeightM),
+      target.z,
+      isFacadePanel ? 'electric' : 'orange',
+      this.lowStimulus ? 6 : 16,
+    );
+    this.vfx.spawnClusterExplosion(
+      target.x,
+      Math.max(0.5, target.aimHeightM * 0.7),
+      target.z,
+      isFacadePanel ? 2.1 : 2.9,
+    );
+    const seKind =
+      target.sfxStyle === 'heavy_structure'
+        ? 'destructible_break_large'
+        : target.sfxStyle === 'small_structure'
+          ? 'destructible_break_small'
+          : 'destructible_break_glass';
+    this.audio.playSe({ kind: seKind });
+    if (!this.lowStimulus) {
+      this.host.addCameraShake?.(isFacadePanel ? 0.14 : 0.22, 8.5);
+    }
+    this.destructionPopupSeq += 1;
+    this.destructionPopup = {
+      seq: this.destructionPopupSeq,
+      labelJa: formatDestructionPopupLabel(
+        target.scoreReward,
+        target.energyReward,
+        isFacadePanel,
+      ),
+      scoreGain: target.scoreReward,
+      energyGain: target.energyReward,
+      isFacadePanel,
+    };
+    this.destructionPopupRemainingSec =
+      VR_DESTRUCTIBLE_CONSTANTS.POPUP_DURATION_SEC;
+    this.hudDirtyFlag = true;
+  }
+
+  private damageDestructibleById(
+    targetId: string,
+    damage: number,
+    hitX: number,
+    hitY: number,
+    hitZ: number,
+  ): boolean {
+    if (!this.destructiblesActive || this.destructibles.length === 0) {
+      return false;
+    }
+    const res = applyDamageToDestructible(this.destructibles, targetId, damage);
+    if (!res.hit) {
+      return false;
+    }
+    this.destructibles = res.nextStates;
+    this.host.syncDestructibleStates?.(this.destructibles);
+    if (res.destroyedNow && res.target !== null) {
+      this.handleDestructibleBroken(res.target);
+    } else {
+      this.vfx.spawnHitSparks(
+        hitX,
+        hitY,
+        hitZ,
+        'orange',
+        this.lowStimulus ? 3 : 6,
+      );
+      this.audio.playSe({ kind: 'destructible_hit' });
+    }
+    return true;
+  }
+
+  private damageDestructiblesInRadius(
+    centerX: number,
+    centerZ: number,
+    radiusM: number,
+    damage: number,
+  ): void {
+    if (!this.destructiblesActive || this.destructibles.length === 0) {
+      return;
+    }
+    const res = applyAreaDamageToDestructibles(
+      this.destructibles,
+      centerX,
+      centerZ,
+      radiusM,
+      damage,
+    );
+    if (res.hitIds.length === 0) {
+      return;
+    }
+    this.destructibles = res.nextStates;
+    this.host.syncDestructibleStates?.(this.destructibles);
+    for (let i = 0; i < res.destroyedTargets.length; i += 1) {
+      this.handleDestructibleBroken(res.destroyedTargets[i]);
+    }
+  }
+
+  private damageDestructiblesAlongLine(
+    originX: number,
+    originZ: number,
+    dirX: number,
+    dirZ: number,
+    lengthM: number,
+    halfWidthM: number,
+    damage: number,
+  ): void {
+    if (!this.destructiblesActive || this.destructibles.length === 0) {
+      return;
+    }
+    const res = applyLineDamageToDestructibles(
+      this.destructibles,
+      originX,
+      originZ,
+      dirX,
+      dirZ,
+      lengthM,
+      halfWidthM,
+      damage,
+    );
+    if (res.hitIds.length === 0) {
+      return;
+    }
+    this.destructibles = res.nextStates;
+    this.host.syncDestructibleStates?.(this.destructibles);
+    for (let i = 0; i < res.destroyedTargets.length; i += 1) {
+      this.handleDestructibleBroken(res.destroyedTargets[i]);
+    }
   }
 
   private tickDataRelayHitFlash(dt: number): void {
@@ -3450,6 +3683,15 @@ export class VrCombatManager {
         }
       }
 
+      if (this.destructiblesActive) {
+        this.damageDestructiblesInRadius(
+          seq.targetX,
+          seq.targetZ,
+          VR_SPECIAL_MOVE_CONSTANTS.PLASMA_BLADE_SLASH_RADIUS_M + 1.0,
+          baseDmg,
+        );
+      }
+
       if (hitCount > 0) {
         this.audio.playSe({ kind: 'nova_hit' });
         this.triggerSpecialHitPopup('plasma_blade', hitCount);
@@ -3613,6 +3855,18 @@ export class VrCombatManager {
             }
           }
         }
+      }
+
+      if (this.destructiblesActive) {
+        this.damageDestructiblesAlongLine(
+          seq.originX,
+          seq.originZ,
+          seq.dirX,
+          seq.dirZ,
+          beamLengthM,
+          beamHalfWidthM,
+          tickDmg,
+        );
       }
 
       if (hitThisTick) {
@@ -3829,6 +4083,45 @@ export class VrCombatManager {
         if (!m.active) continue;
       }
 
+      if (hitEnemy === null && this.destructiblesActive) {
+        for (let dIdx = 0; dIdx < this.destructibles.length; dIdx += 1) {
+          const d = this.destructibles[dIdx];
+          if (d.destroyed) continue;
+          const hitR = d.hitRadiusM + 0.65;
+          const dSq = segmentPointDistSq3D(
+            prevX,
+            prevY,
+            prevZ,
+            nextX,
+            nextY,
+            nextZ,
+            d.x,
+            d.aimHeightM,
+            d.z,
+          );
+          if (dSq <= hitR * hitR) {
+            this.damageDestructibleById(d.id, m.damage, d.x, d.aimHeightM, d.z);
+            if (m.splashRadiusM > 0 && m.splashDamage > 0) {
+              this.damageDestructiblesInRadius(
+                d.x,
+                d.z,
+                m.splashRadiusM,
+                m.splashDamage,
+              );
+              this.vfx.spawnClusterExplosion(
+                d.x,
+                Math.max(0.5, d.aimHeightM * 0.7),
+                d.z,
+                m.splashRadiusM,
+              );
+            }
+            m.active = false;
+            break;
+          }
+        }
+        if (!m.active) continue;
+      }
+
       if (hitEnemy !== null) {
         const missileArmorDmg = m.isInfinityBolt
           ? VR_BOSS_ATLAS_CONSTANTS.ARMOR_DMG_INFINITY_BOLT
@@ -3854,6 +4147,14 @@ export class VrCombatManager {
             m.splashDamage,
             this.logic.getMissionTimeSec(),
           );
+          if (this.destructiblesActive) {
+            this.damageDestructiblesInRadius(
+              hitEnemy.x,
+              hitEnemy.z,
+              m.splashRadiusM,
+              m.splashDamage,
+            );
+          }
           this.vfx.spawnClusterExplosion(
             hitEnemy.x,
             hitEnemy.y + hitEnemy.aimHeightOffsetM * 0.7,
@@ -4115,6 +4416,9 @@ export class VrCombatManager {
     this.damagePopupRemainingSec = 0;
     this.specialHitPopup = null;
     this.specialHitPopupRemainingSec = 0;
+    this.destructionPopup = null;
+    this.destructionPopupRemainingSec = 0;
+    this.bossLaserDestructibleTickAccSec = 0;
     this.triMissileBurstHits = 0;
     this.plasmaBladeSeq.active = false;
     this.plasmaBladeSeq.elapsedSec = 0;
@@ -4357,6 +4661,16 @@ export class VrCombatManager {
         this.hudDirtyFlag = true;
       }
     }
+    if (this.destructionPopupRemainingSec > 0) {
+      this.destructionPopupRemainingSec = Math.max(
+        0,
+        this.destructionPopupRemainingSec - dt,
+      );
+      if (this.destructionPopupRemainingSec <= 0) {
+        this.destructionPopup = null;
+        this.hudDirtyFlag = true;
+      }
+    }
     if (this.kacchoCalloutRemainingSec > 0) {
       this.kacchoCalloutRemainingSec = Math.max(
         0,
@@ -4492,6 +4806,9 @@ export class VrCombatManager {
           normalY: 1,
           normalZ: 0,
         });
+        if (this.destructiblesActive) {
+          this.damageDestructiblesInRadius(m.targetX, m.targetZ, 4.0, 75);
+        }
         const distToPlayer = Math.hypot(m.targetX - playerX, m.targetZ - playerZ);
         this.audio.playSe({
           kind: 'enemy_projectile_impact',
@@ -5254,6 +5571,14 @@ export class VrCombatManager {
     }
 
     this.vfx.spawnEnemyDefeatEffect(enemy.x, enemy.y, enemy.z, enemy.kind);
+    if (this.destructiblesActive) {
+      this.damageDestructiblesInRadius(
+        enemy.x,
+        enemy.z,
+        enemy.kind === 'sentinel_02' ? 5.2 : 3.4,
+        enemy.kind === 'sentinel_02' ? 55 : 30,
+      );
+    }
     if (enemy.kind !== 'boss_atlas_01') {
       this.audio.playSe({
         kind: 'enemy_defeat',
@@ -6090,6 +6415,9 @@ export class VrCombatManager {
       normalY,
       normalZ,
     });
+    if (this.destructiblesActive && heavy) {
+      this.damageDestructiblesInRadius(ix, iz, 2.2, 25);
+    }
     const distToPlayer = Math.hypot(ix - playerX, iz - playerZ);
     this.audio.playSe({
       kind: 'enemy_projectile_impact',
@@ -6270,10 +6598,50 @@ export class VrCombatManager {
         }
       }
 
-      // 2a. 遮蔽モノリスへの 2D 線分遮断着弾判定（PR #6 狙撃レーザーと同一純粋ヘルパー共用）
+      // 2a-0. 破壊可能建造物・外壁ネオンパネルへの直撃判定（主ビル遮蔽より手前で判定）
+      if (this.destructiblesActive) {
+        let hitDestructible = false;
+        for (let dIdx = 0; dIdx < this.destructibles.length; dIdx += 1) {
+          const d = this.destructibles[dIdx];
+          if (d.destroyed) continue;
+          const hitR = d.hitRadiusM + p.hitRadiusM;
+          const dSq = segmentPointDistSq3D(
+            prevX,
+            prevY,
+            prevZ,
+            nextX,
+            nextY,
+            nextZ,
+            d.x,
+            d.aimHeightM,
+            d.z,
+          );
+          if (dSq <= hitR * hitR) {
+            this.damageDestructibleById(d.id, p.damage, nextX, nextY, nextZ);
+            this.triggerEnemyProjectileImpact(
+              nextX,
+              Math.max(floorY + 0.15, nextY),
+              nextZ,
+              p.heavy,
+              false,
+              -p.dirX,
+              0,
+              -p.dirZ,
+              playerX,
+              playerZ,
+            );
+            p.active = false;
+            hitDestructible = true;
+            break;
+          }
+        }
+        if (hitDestructible) continue;
+      }
+
+      // 2a. 遮蔽モノリス／主ビル棟への 2D 線分遮断着弾判定（PR #6 狙撃レーザーと同一純粋ヘルパー共用）
       if (
         this.activeArenaDef.monoliths.length > 0 &&
-        Math.min(prevY, nextY) <= 2.75
+        Math.min(prevY, nextY) <= 16.0
       ) {
         const monoHit = intersectSegmentWithMonoliths2D(
           prevX,
@@ -6470,6 +6838,14 @@ export class VrCombatManager {
       VR_COMBAT_CONSTANTS.EVO_CLUSTER_PULSE_DAMAGE,
       this.logic.getMissionTimeSec(),
     );
+    if (this.destructiblesActive) {
+      this.damageDestructiblesInRadius(
+        x,
+        z,
+        VR_COMBAT_CONSTANTS.EVO_CLUSTER_PULSE_RADIUS_M,
+        VR_COMBAT_CONSTANTS.EVO_CLUSTER_PULSE_DAMAGE,
+      );
+    }
     this.vfx.spawnClusterExplosion(
       x,
       y,
@@ -6771,10 +7147,62 @@ export class VrCombatManager {
         }
       }
 
-      // 2a. 遮蔽モノリスへの 2D 線分遮断着弾判定（PR #6 狙撃レーザーと同一純粋ヘルパー共用）
+      // 2a-0. 破壊可能建造物・主ビル外壁ネオンパネルへの直接パルス命中判定（主ビル壁より手前判定）
+      if (this.destructiblesActive) {
+        let hitDestructible = false;
+        for (let dIdx = 0; dIdx < this.destructibles.length; dIdx += 1) {
+          const d = this.destructibles[dIdx];
+          if (d.destroyed) continue;
+          if (p.piercingCrit && p.hitEnemyIds.includes(d.id)) continue;
+          const hitR = d.hitRadiusM + VR_COMBAT_CONSTANTS.PULSE_HIT_RADIUS_M;
+          const dSq = segmentPointDistSq3D(
+            prevX,
+            prevY,
+            prevZ,
+            nextX,
+            nextY,
+            nextZ,
+            d.x,
+            d.aimHeightM,
+            d.z,
+          );
+          if (dSq <= hitR * hitR) {
+            const distToDestM = Math.hypot(d.x - playerX, d.z - playerZ);
+            const attackFx = computePlayerAttackEffect({
+              baseDamage: p.piercingCrit
+                ? VR_COMBAT_CONSTANTS.PULSE_DAMAGE * 2
+                : VR_COMBAT_CONSTANTS.PULSE_DAMAGE,
+              isZeroNova: false,
+              isCounterBoosted: p.empowered,
+              distanceToTargetM: distToDestM,
+              ownedEvolutions: this.ownedEvolutions,
+            });
+            this.damageDestructibleById(
+              d.id,
+              attackFx.damage,
+              nextX,
+              nextY,
+              nextZ,
+            );
+            if (p.isCluster) {
+              this.triggerClusterPulseImpact(nextX, nextY, nextZ, playerX, playerZ);
+            }
+            if (p.piercingCrit) {
+              p.hitEnemyIds.push(d.id);
+            } else {
+              p.active = false;
+              hitDestructible = true;
+            }
+            break;
+          }
+        }
+        if (hitDestructible) continue;
+      }
+
+      // 2a. 遮蔽モノリス／主ビル棟への 2D 線分遮断着弾判定（PR #6 狙撃レーザーと同一純粋ヘルパー共用）
       if (
         this.activeArenaDef.monoliths.length > 0 &&
-        Math.min(prevY, nextY) <= 2.75
+        Math.min(prevY, nextY) <= 16.0
       ) {
         const monoHit = intersectSegmentWithMonoliths2D(
           prevX,
@@ -7195,6 +7623,7 @@ export class VrCombatManager {
       damagePopup: isStageActive ? this.damagePopup : null,
       vsCard: vsCardSnap,
       specialHitPopup: isStageActive ? this.specialHitPopup : null,
+      destructionPopup: isStageActive ? this.destructionPopup : null,
       novaFlash01: isStageActive ? this.novaFlash01 : 0,
       novaCutinRemainingSec: isStageActive ? this.novaCutinRemainingSec : 0,
       novaCutinSeq: this.novaCutinSeq,
