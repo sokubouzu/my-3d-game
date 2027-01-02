@@ -15,6 +15,7 @@ import {
   VR_ZCARD_CATALOG,
   VR_ZCARD_MAX_PENDING_DROPS,
   createDefaultVrSuitCustomSave,
+  createDefaultVrWorldLinkSave,
   createDefaultZeroFrontierSave,
   type GuardianMathChallenge,
   type VrAccessMode,
@@ -37,6 +38,7 @@ import {
   type VrSuitItemId,
   type VrSuitShoulderPartId,
   type VrTargetKind,
+  type VrWorldLinkSaveData,
   type VrZCardDef,
   type VrZCardId,
   type ZeroFrontierSaveRecord,
@@ -473,6 +475,9 @@ export function sanitizeZeroFrontierSave(raw: unknown): ZeroFrontierSaveRecord {
   if (obj.suitCustom !== undefined) {
     record.suitCustom = sanitizeVrSuitCustomSave(obj.suitCustom);
   }
+  if (obj.worldLink !== undefined) {
+    record.worldLink = sanitizeVrWorldLinkSave(obj.worldLink);
+  }
 
   return record;
 }
@@ -546,6 +551,24 @@ export function sanitizeVrSuitCustomSave(raw: unknown): VrSuitCustomSaveData {
     backId,
     purchasedIds: sanitizeSuitItemIdList(obj.purchasedIds),
     worldUnlockedIds: sanitizeSuitItemIdList(obj.worldUnlockedIds),
+  };
+}
+
+/**
+ * PR #10B: 現実の街双方向連動セーブフラグを厳密サニタイズする（旧セーブ互換・不正 ID 除外・重複排除）。
+ */
+export function sanitizeVrWorldLinkSave(raw: unknown): VrWorldLinkSaveData {
+  const defaults = createDefaultVrWorldLinkSave();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return defaults;
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    metOffBlaze: obj.metOffBlaze === true,
+    claimedBlazeColor: obj.claimedBlazeColor === true,
+    claimedBlazeShoulder: obj.claimedBlazeShoulder === true,
+    metHiddenBroker: obj.metHiddenBroker === true,
+    brokerPurchasedIds: sanitizeSuitItemIdList(obj.brokerPurchasedIds),
   };
 }
 
@@ -1013,6 +1036,15 @@ export class VrSafetyStateMachine {
         backId: this.save.suitCustom.backId,
         purchasedIds: [...this.save.suitCustom.purchasedIds],
         worldUnlockedIds: [...this.save.suitCustom.worldUnlockedIds],
+      };
+    }
+    if (this.save.worldLink !== undefined) {
+      out.worldLink = {
+        metOffBlaze: this.save.worldLink.metOffBlaze,
+        claimedBlazeColor: this.save.worldLink.claimedBlazeColor,
+        claimedBlazeShoulder: this.save.worldLink.claimedBlazeShoulder,
+        metHiddenBroker: this.save.worldLink.metHiddenBroker,
+        brokerPurchasedIds: [...this.save.worldLink.brokerPurchasedIds],
       };
     }
     return out;

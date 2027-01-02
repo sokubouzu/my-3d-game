@@ -470,6 +470,8 @@ export interface ZeroFrontierSaveRecord {
   lastWorldRank?: number | null;
   /** PR #10A (UPGRADE-ZF8A-VR-SUIT-CUSTOMIZE): VRスーツ・カスタマイズ（後方互換オプショナル） */
   suitCustom?: VrSuitCustomSaveData;
+  /** PR #10B (UPGRADE-ZF8B-REAL-WORLD-LINK): 現実の街双方向連動フラグ（後方互換オプショナル） */
+  worldLink?: VrWorldLinkSaveData;
 }
 
 export interface VrCityReturnSnapshot {
@@ -532,6 +534,8 @@ export interface ZeroFrontierStatusSnapshot {
   readonly storyTheaterMode: 'launch' | 'replay' | null;
   /** PR #10A (UPGRADE-ZF8A-VR-SUIT-CUSTOMIZE): 装備・所持スーツカスタム状態 */
   readonly suitCustom: VrSuitCustomSaveData;
+  /** PR #10B (UPGRADE-ZF8B-REAL-WORLD-LINK): 現実の街双方向連動状態 */
+  readonly worldLink: VrWorldLinkSaveData;
 }
 
 export interface VrStageCatalogEntry {
@@ -929,6 +933,7 @@ export function createInitialZeroFrontierStatus(): ZeroFrontierStatusSnapshot {
     storyTheaterStageId: null,
     storyTheaterMode: null,
     suitCustom: createDefaultVrSuitCustomSave(),
+    worldLink: createDefaultVrWorldLinkSave(),
   };
 }
 
@@ -1036,4 +1041,76 @@ export function createDefaultVrSuitCustomSave(): VrSuitCustomSaveData {
     worldUnlockedIds: [],
   };
 }
+
+// =============================================================================
+// PR #10B (UPGRADE-ZF8B-REAL-WORLD-LINK): 現実の街＆自宅TV双方向連動 共通型・座標定数
+// =============================================================================
+
+export type VrWorldLinkNpcId =
+  | 'takeshiba_npc_off_blaze'
+  | 'takeshiba_npc_hidden_broker';
+
+export interface VrWorldLinkSaveData {
+  metOffBlaze: boolean;
+  claimedBlazeColor: boolean;
+  claimedBlazeShoulder: boolean;
+  metHiddenBroker: boolean;
+  brokerPurchasedIds: VrSuitItemId[];
+}
+
+export function createDefaultVrWorldLinkSave(): VrWorldLinkSaveData {
+  return {
+    metOffBlaze: false,
+    claimedBlazeColor: false,
+    claimedBlazeShoulder: false,
+    metHiddenBroker: false,
+    brokerPurchasedIds: [],
+  };
+}
+
+export interface VrWorldLinkNpcSpec {
+  readonly id: VrWorldLinkNpcId;
+  readonly speakerName: string;
+  readonly speakerSubtitle: string;
+  readonly overheadLabel: string;
+  readonly preferredModelId: 'ch42' | 'ch01';
+  readonly x: number;
+  readonly z: number;
+  readonly defaultYaw: number;
+  readonly targetHeightMeters: number;
+  readonly specialVisualVariant: 'off_blaze' | 'hidden_broker';
+}
+
+/**
+ * PR #10B: 竹芝エリアに安全配置する特別連動 NPC 2 名の単一ソース確定座標。
+ * - オフ #2 BLAZE: 北岸海沿いウッドデッキテラス（Y=0.076m、北柵 -43.7m から 2.9m、ベンチ・街灯から 7.6m 以上離隔）
+ * - 隠れブローカー『クロウ』: VR アリーナ建物裏手デッキ路地（Y=0.076m、主躯体 maxX=111.86m から 4.94m、東柵 121.86m から 5.06m 離隔）
+ */
+export const VR_WORLD_LINK_NPC_SPECS: readonly VrWorldLinkNpcSpec[] = [
+  {
+    id: 'takeshiba_npc_off_blaze',
+    speakerName: 'ミナト・アカリ（オフの BLAZE）',
+    speakerSubtitle: '世界 #2 ダイバー // 竹芝海沿いテラス',
+    overheadLabel: '★ #2 BLAZE',
+    preferredModelId: 'ch42',
+    x: 37.5,
+    z: -40.8,
+    defaultYaw: Math.PI * 0.85,
+    targetHeightMeters: 1.68,
+    specialVisualVariant: 'off_blaze',
+  },
+  {
+    id: 'takeshiba_npc_hidden_broker',
+    speakerName: '鑑定士クロウ',
+    speakerSubtitle: '隠れZ-カードブローカー // アリーナ裏通り',
+    overheadLabel: '◆ 鑑定士クロウ',
+    preferredModelId: 'ch01',
+    x: 116.8,
+    z: 42.0,
+    defaultYaw: -Math.PI * 0.65,
+    targetHeightMeters: 1.76,
+    specialVisualVariant: 'hidden_broker',
+  },
+] as const;
+
 
