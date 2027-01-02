@@ -24,6 +24,7 @@ import {
   computeBenchSeatRootY,
   computeCrowdBlobShadowScale,
   computeGroundedRootY,
+  computeMirroredYawRollQuat,
   computePlayerSoftAvoidance,
   computeVehicleAvoidance,
   findCrowdBenchById,
@@ -33,6 +34,7 @@ import {
   pushPointOutsideGuardZones,
   resolveNextCrowdState,
   resolvePlayerCrowdNpcCollision,
+  shouldMirrorSittingTalkingHead,
   stepCrowdLodMixer,
   type CrowdAgeBehaviorParams,
   type CrowdAnimName,
@@ -99,6 +101,8 @@ interface PooledCrowdActor {
   readonly sittingTalkingSoleMinY: number;
   readonly mixer: THREE.AnimationMixer;
   readonly actions: Partial<Record<CrowdAnimName, THREE.AnimationAction>>;
+  readonly headBone: THREE.Object3D | null;
+  readonly neckBone: THREE.Object3D | null;
   currentAction: THREE.AnimationAction | null;
   currentAnimName: CrowdAnimName | null;
   castShadowEnabled: boolean;
@@ -452,6 +456,23 @@ export class CrowdNpcManager {
       }
     }
 
+    let headBone: THREE.Object3D | null = null;
+    let neckBone: THREE.Object3D | null = null;
+    cloned.model.traverse((node) => {
+      if (headBone && neckBone) return;
+      const compact = node.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (!headBone && (compact === 'mixamorighead' || compact.endsWith('head'))) {
+        if (!compact.includes('topend') && !compact.includes('headtop')) {
+          headBone = node;
+        }
+      } else if (
+        !neckBone &&
+        (compact === 'mixamorigneck' || compact.endsWith('neck'))
+      ) {
+        neckBone = node;
+      }
+    });
+
     const slot: PooledCrowdActor = {
       modelId: template.modelId,
       root,
@@ -466,6 +487,8 @@ export class CrowdNpcManager {
       sittingTalkingSoleMinY: cloned.sittingTalkingSoleMinY,
       mixer,
       actions,
+      headBone,
+      neckBone,
       currentAction: null,
       currentAnimName: null,
       castShadowEnabled: false,
@@ -777,10 +800,46 @@ export class CrowdNpcManager {
 
       // 初期アクション再生＋ランダム位相設定直後に mixer.update(0.016) を実行してから表示
       this.applyActionStateImmediate(actor, initialState, params, randomPhase01);
+      this.applySeatedGazeCorrection(npc);
       actor.root.visible = true;
       this.applyGroundingTransform(npc, this.pendingGroundSampler, 0);
 
       this.activeNpcs.push(npc);
+    }
+  }
+
+  /**
+   * PR #10B (保留不具合2「白服NPCの視線ズレ」修正):
+   * AnimationMixer.update() の直後にのみ 1 回適用（LOD スキップフレームでは呼ばないため二重反転ゼロ）。
+   */
+  private applySeatedGazeCorrection(npc: ActiveCrowdNpc): void {
+    if (!shouldMirrorSittingTalkingHead(npc.isSeated, npc.state, npc.spec.seatSlot)) {
+      return;
+    }
+    const { headBone, neckBone } = npc.actor;
+    let touched = false;
+    if (neckBone) {
+      const [x, y, z, w] = computeMirroredYawRollQuat(
+        neckBone.quaternion.x,
+        neckBone.quaternion.y,
+        neckBone.quaternion.z,
+        neckBone.quaternion.w,
+      );
+      neckBone.quaternion.set(x, y, z, w);
+      touched = true;
+    }
+    if (headBone) {
+      const [x, y, z, w] = computeMirroredYawRollQuat(
+        headBone.quaternion.x,
+        headBone.quaternion.y,
+        headBone.quaternion.z,
+        headBone.quaternion.w,
+      );
+      headBone.quaternion.set(x, y, z, w);
+      touched = true;
+    }
+    if (touched) {
+      npc.actor.model.updateMatrixWorld(true);
     }
   }
 
@@ -1102,6 +1161,7 @@ export class CrowdNpcManager {
 
         if (lodStep.shouldUpdateMixer && lodStep.mixerDt > 0) {
           npc.actor.mixer.update(lodStep.mixerDt);
+          this.applySeatedGazeCorrection(npc);
         }
       }
 

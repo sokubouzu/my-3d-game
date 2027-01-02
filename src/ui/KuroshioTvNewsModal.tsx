@@ -1,14 +1,18 @@
+import { useEffect, useState } from 'react';
 import {
   buildKuroshioTvProgram,
   clampKuroshioTvSceneIndex,
   type KuroshioTvVisualKind,
 } from '../gameplay/kuroshioWorldReactionLogic';
 import type { KuroshioStage } from '../gameplay/kuroshioMysteryLogic';
+import { buildZeroFrontierTvBroadcast } from '../vr/vrWorldLinkLogic';
+import type { ZeroFrontierStatusSnapshot } from '../vr/vrTypes';
 
 export interface KuroshioTvNewsModalProps {
   open: boolean;
   stage: KuroshioStage;
   sceneIndex: number;
+  zeroFrontier?: ZeroFrontierStatusSnapshot;
   onStepScene: (delta: -1 | 1) => void;
   onSelectScene: (index: number) => void;
   onOpenNewspaper: () => void;
@@ -188,22 +192,119 @@ function TvStageVisual({ kind }: { kind: KuroshioTvVisualKind }) {
   );
 }
 
+function ZeroFrontierTvVisual({
+  mode,
+  populationHighlightJa,
+  rankLabelJa,
+  suitTierLabelJa,
+}: {
+  mode: 'world_news' | 'takeshiba_sightings';
+  populationHighlightJa: string;
+  rankLabelJa: string;
+  suitTierLabelJa: string;
+}) {
+  return (
+    <svg className="kuroshio-tv-svg" viewBox="0 0 640 280" aria-hidden="true">
+      <defs>
+        <linearGradient id="tvZfBg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#020617" />
+          <stop offset="50%" stopColor="#0c1e3e" />
+          <stop offset="100%" stopColor="#0e3a5f" />
+        </linearGradient>
+        <linearGradient id="tvZfGlow" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="#06b6d4" stopOpacity="0.18" />
+          <stop offset="50%" stopColor="#38bdf8" stopOpacity="0.42" />
+          <stop offset="100%" stopColor="#a855f7" stopOpacity="0.24" />
+        </linearGradient>
+      </defs>
+      <rect width="640" height="280" fill="url(#tvZfBg)" />
+      <rect width="640" height="280" fill="url(#tvZfGlow)" />
+      {[80, 160, 240, 320, 400, 480, 560].map((x) => (
+        <line key={x} x1={x} y1="0" x2={x} y2="280" stroke="#38bdf8" strokeWidth="1" opacity="0.12" />
+      ))}
+      {[56, 112, 168, 224].map((y) => (
+        <line key={y} x1="0" y1={y} x2="640" y2={y} stroke="#38bdf8" strokeWidth="1" opacity="0.12" />
+      ))}
+      {mode === 'world_news' ? (
+        <g>
+          <circle cx="496" cy="112" r="64" fill="none" stroke="#38bdf8" strokeWidth="2.5" opacity="0.6" />
+          <ellipse cx="496" cy="112" rx="64" ry="26" fill="none" stroke="#67e8f9" strokeWidth="1.8" opacity="0.55" />
+          <ellipse cx="496" cy="112" rx="28" ry="64" fill="none" stroke="#a855f7" strokeWidth="1.6" opacity="0.45" />
+          <rect x="28" y="54" width="290" height="58" rx="10" fill="rgba(8,47,73,0.78)" stroke="#38bdf8" strokeWidth="2" />
+          <text x="44" y="76" fill="#67e8f9" fontSize="12" fontWeight="bold">
+            GLOBAL REGISTERED DIVERS
+          </text>
+          <text x="44" y="101" fill="#f8fafc" fontSize="22" fontWeight="bold">
+            {populationHighlightJa}
+          </text>
+          <rect x="28" y="122" width="138" height="36" rx="8" fill="rgba(15,23,42,0.82)" stroke="#fbbf24" strokeWidth="1.6" />
+          <text x="97" y="145" textAnchor="middle" fill="#fde047" fontSize="14" fontWeight="bold">
+            {rankLabelJa}
+          </text>
+          <rect x="180" y="122" width="138" height="36" rx="8" fill="rgba(15,23,42,0.82)" stroke="#c084fc" strokeWidth="1.6" />
+          <text x="249" y="145" textAnchor="middle" fill="#e9d5ff" fontSize="14" fontWeight="bold">
+            SUIT: {suitTierLabelJa}
+          </text>
+        </g>
+      ) : (
+        <g>
+          <rect y="148" width="640" height="132" fill="#0f2942" opacity="0.72" />
+          <rect x="44" y="66" width="224" height="78" rx="10" fill="rgba(127,29,29,0.78)" stroke="#fb923c" strokeWidth="2.5" />
+          <text x="60" y="92" fill="#fdba74" fontSize="13" fontWeight="bold">
+            ★ #2 BLAZE 目撃エリア
+          </text>
+          <text x="60" y="116" fill="#ffffff" fontSize="16" fontWeight="bold">
+            竹芝・北岸海沿いテラス
+          </text>
+          <text x="60" y="135" fill="#fed7aa" fontSize="11">
+            予備カラー＆肩装甲の噂！
+          </text>
+          <rect x="372" y="66" width="224" height="78" rx="10" fill="rgba(59,7,100,0.82)" stroke="#67e8f9" strokeWidth="2.5" />
+          <text x="388" y="92" fill="#67e8f9" fontSize="13" fontWeight="bold">
+            ◆ 鑑定士クロウ 目撃エリア
+          </text>
+          <text x="388" y="116" fill="#ffffff" fontSize="16" fontWeight="bold">
+            VRアリーナ 裏通りデッキ
+          </text>
+          <text x="388" y="135" fill="#bae6fd" fontSize="11">
+            円で先行解放＆無料攻略ヒント
+          </text>
+        </g>
+      )}
+    </svg>
+  );
+}
+
 /**
- * PHASE 6-ISLAND3d: 自宅テレビ『ベイサイド・イブニングニュース』モーダル。
- * - 未クリア時: 地域ニュース＋黒潮号の噂（2カット・島へ行く動機づけ）
- * - クリア後: 緊急特別番組（4カット構成・号外連携・いつでも再視聴可能）
+ * PHASE 6-ISLAND3d / PR #10B: 自宅テレビ『ベイサイド・イブニングニュース』＋『ZERO FRONTIER WORLD NEWS』モーダル。
+ * - 既存番組・操作・黒潮号特番を 100% 保持したまま、ワンタップで『ZF-CH 速報』へ切替可能。
  */
 export function KuroshioTvNewsModal({
   open,
   stage,
   sceneIndex,
+  zeroFrontier,
   onStepScene,
   onSelectScene,
   onOpenNewspaper,
   onCycleAmbientChannel,
   onClose,
 }: KuroshioTvNewsModalProps) {
+  const [tvMode, setTvMode] = useState<'bayside' | 'zero_frontier'>('bayside');
+  const [zfCutIndex, setZfCutIndex] = useState<number>(0);
+
+  useEffect(() => {
+    if (open) {
+      setTvMode('bayside');
+      setZfCutIndex(0);
+    }
+  }, [open]);
+
   if (!open) return null;
+
+  const isZfMode = tvMode === 'zero_frontier' && zeroFrontier !== undefined;
+  const zfBroadcast =
+    zeroFrontier !== undefined ? buildZeroFrontierTvBroadcast(zeroFrontier) : null;
 
   const program = buildKuroshioTvProgram(stage);
   const safeIndex = clampKuroshioTvSceneIndex(sceneIndex, program.scenes.length);
@@ -212,61 +313,100 @@ export function KuroshioTvNewsModal({
   const isLast = safeIndex >= program.scenes.length - 1;
   const isSpecial = program.mode === 'special';
 
+  const safeZfIdx =
+    zfBroadcast !== null
+      ? Math.max(0, Math.min(zfBroadcast.scenes.length - 1, zfCutIndex))
+      : 0;
+  const zfScene = zfBroadcast !== null ? zfBroadcast.scenes[safeZfIdx] : null;
+  const zfIsFirst = safeZfIdx === 0;
+  const zfIsLast =
+    zfBroadcast !== null ? safeZfIdx >= zfBroadcast.scenes.length - 1 : true;
+
   return (
     <div
       className="kuroshio-modal-backdrop is-tv-news"
       role="dialog"
       aria-modal="true"
-      aria-label={program.programTitle}
+      aria-label={isZfMode && zfBroadcast ? zfBroadcast.programTitle : program.programTitle}
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
         }
       }}
     >
-      <div className={`kuroshio-tv-shell${isSpecial ? ' is-special' : ''}`}>
+      <div className={`kuroshio-tv-shell${isSpecial && !isZfMode ? ' is-special' : ''}`}>
         <div className="kuroshio-tv-screen">
           {/* 番組ステージグラフィック */}
           <div className="kuroshio-tv-stage">
-            <TvStageVisual kind={scene.visualKind} />
+            {isZfMode && zfBroadcast && zfScene ? (
+              <ZeroFrontierTvVisual
+                mode={zfScene.visualMode}
+                populationHighlightJa={zfBroadcast.populationHighlightJa}
+                rankLabelJa={zfBroadcast.rankLabelJa}
+                suitTierLabelJa={zfBroadcast.suitTierLabelJa}
+              />
+            ) : (
+              <TvStageVisual kind={scene.visualKind} />
+            )}
 
             {/* 上部放送オーバーレイ */}
             <div className="kuroshio-tv-top-bar">
               <div className="kuroshio-tv-channel-pill">
-                <span className="kuroshio-tv-channel-tag">{program.channelLabel}</span>
-                <span className="kuroshio-tv-location">{scene.locationTag}</span>
+                <span className="kuroshio-tv-channel-tag">
+                  {isZfMode && zfBroadcast ? zfBroadcast.channelLabel : program.channelLabel}
+                </span>
+                <span className="kuroshio-tv-location">
+                  {isZfMode && zfScene ? zfScene.locationTag : scene.locationTag}
+                </span>
               </div>
               <div className="kuroshio-tv-live-group">
-                <span className="kuroshio-tv-cut-pill">{scene.cutLabel}</span>
-                <span className={`kuroshio-tv-live-badge${isSpecial ? ' is-special' : ''}`}>
-                  ● {program.badgeLabel}
+                <span className="kuroshio-tv-cut-pill">
+                  {isZfMode && zfScene ? zfScene.cutLabel : scene.cutLabel}
+                </span>
+                <span
+                  className={`kuroshio-tv-live-badge${
+                    isSpecial && !isZfMode ? ' is-special' : ''
+                  }`}
+                >
+                  ● {isZfMode && zfBroadcast ? zfBroadcast.badgeLabel : program.badgeLabel}
                 </span>
               </div>
             </div>
 
             {/* 番組タイトル帯 */}
             <div className="kuroshio-tv-program-strip">
-              <span className="kuroshio-tv-corner-badge">{scene.cornerBadge}</span>
-              <span className="kuroshio-tv-program-title">{program.programTitle}</span>
+              <span className="kuroshio-tv-corner-badge">
+                {isZfMode && zfScene ? zfScene.cornerBadge : scene.cornerBadge}
+              </span>
+              <span className="kuroshio-tv-program-title">
+                {isZfMode && zfBroadcast ? zfBroadcast.programTitle : program.programTitle}
+              </span>
             </div>
 
             {/* 下部ニュース見出し帯＆台詞 */}
             <div className="kuroshio-tv-lower-third">
-              <div className="kuroshio-tv-speaker">{scene.speakerLabel}</div>
-              <h2 className="kuroshio-tv-headline">{scene.headline}</h2>
-              <p className="kuroshio-tv-body">{scene.bodyText}</p>
+              <div className="kuroshio-tv-speaker">
+                {isZfMode && zfScene ? zfScene.speakerLabel : scene.speakerLabel}
+              </div>
+              <h2 className="kuroshio-tv-headline">
+                {isZfMode && zfScene ? zfScene.headline : scene.headline}
+              </h2>
+              <p className="kuroshio-tv-body">
+                {isZfMode && zfScene ? zfScene.bodyText : scene.bodyText}
+              </p>
             </div>
           </div>
 
           {/* 流れるサブテロップ */}
           <div className="kuroshio-tv-ticker" aria-hidden="true">
             <span className="kuroshio-tv-ticker-label">
-              {isSpecial ? '特別速報' : 'ニュース'}
+              {isZfMode ? 'ZF速報' : isSpecial ? '特別速報' : 'ニュース'}
             </span>
             <div className="kuroshio-tv-ticker-viewport">
               <span className="kuroshio-tv-ticker-track">
-                {scene.subTelop}
-                {scene.subTelop}
+                {isZfMode && zfScene
+                  ? `${zfScene.telop}${zfScene.telop}`
+                  : `${scene.subTelop}${scene.subTelop}`}
               </span>
             </div>
           </div>
@@ -275,37 +415,73 @@ export function KuroshioTvNewsModal({
         {/* テレビ下部ベゼル＆操作パネル */}
         <div className="kuroshio-tv-bezel-footer">
           <div className="kuroshio-tv-dots" role="tablist" aria-label="ばんぐみ シーン">
-            {program.scenes.map((s, idx) => (
-              <button
-                key={s.id}
-                type="button"
-                role="tab"
-                aria-selected={idx === safeIndex}
-                aria-label={`${idx + 1} ばんめ の シーン`}
-                className={`kuroshio-tv-dot${idx === safeIndex ? ' is-active' : ''}`}
-                onClick={() => onSelectScene(idx)}
-              />
-            ))}
+            {isZfMode && zfBroadcast
+              ? zfBroadcast.scenes.map((s, idx) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={idx === safeZfIdx}
+                    aria-label={`ZF ${idx + 1} ばんめ の シーン`}
+                    className={`kuroshio-tv-dot${idx === safeZfIdx ? ' is-active' : ''}`}
+                    onClick={() => setZfCutIndex(idx)}
+                  />
+                ))
+              : program.scenes.map((s, idx) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={idx === safeIndex}
+                    aria-label={`${idx + 1} ばんめ の シーン`}
+                    className={`kuroshio-tv-dot${idx === safeIndex ? ' is-active' : ''}`}
+                    onClick={() => onSelectScene(idx)}
+                  />
+                ))}
           </div>
 
           <div className="kuroshio-tv-actions">
+            {zeroFrontier !== undefined && (
+              <button
+                type="button"
+                className={`kuroshio-tv-btn${isZfMode ? ' is-primary' : ' is-gold'}`}
+                onClick={() => {
+                  setTvMode((prev) =>
+                    prev === 'bayside' ? 'zero_frontier' : 'bayside',
+                  );
+                  setZfCutIndex(0);
+                }}
+              >
+                {isZfMode ? '📺 ベイサイドニュースへ' : '🌐 ZERO FRONTIER 速報'}
+              </button>
+            )}
             <button
               type="button"
               className="kuroshio-tv-btn"
-              disabled={isFirst}
-              onClick={() => onStepScene(-1)}
+              disabled={isZfMode ? zfIsFirst : isFirst}
+              onClick={() =>
+                isZfMode
+                  ? setZfCutIndex((prev) => Math.max(0, prev - 1))
+                  : onStepScene(-1)
+              }
             >
               ◀ まえへ
             </button>
             <button
               type="button"
               className="kuroshio-tv-btn is-primary"
-              disabled={isLast}
-              onClick={() => onStepScene(1)}
+              disabled={isZfMode ? zfIsLast : isLast}
+              onClick={() =>
+                isZfMode && zfBroadcast
+                  ? setZfCutIndex((prev) =>
+                      Math.min(zfBroadcast.scenes.length - 1, prev + 1),
+                    )
+                  : onStepScene(1)
+              }
             >
               つぎの シーンへ ▶
             </button>
-            {program.canOpenNewspaper && (
+            {!isZfMode && program.canOpenNewspaper && (
               <button
                 type="button"
                 className="kuroshio-tv-btn is-gold"

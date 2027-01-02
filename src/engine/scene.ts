@@ -364,6 +364,10 @@ import {
   type VrShopBuyResult,
   type VrShopSellResult,
 } from '../vr/vrCombatLogic';
+import {
+  buildTakeshibaVrRankDialogueEntries,
+  buildZeroFrontierTvBroadcast,
+} from '../vr/vrWorldLinkLogic';
 import { VrCombatManager } from '../vr/vrCombatManager';
 import {
   ArrestCinematicController,
@@ -2398,6 +2402,11 @@ export function startGameEngine(
     tvLiveCtxScratch.timeOfDay = timeOfDayController?.getMode() ?? 'day';
     tvLiveCtxScratch.weather = weatherController?.getMode() ?? 'sunny';
     tvLiveCtxScratch.walletBalance = walletSystem.getBalance();
+    if (gimmickKind === 'tv' && vrSessionManager) {
+      tvLiveCtxScratch.zfNewsHeadline = buildZeroFrontierTvBroadcast(
+        vrSessionManager.getStatusSnapshot(),
+      ).headline;
+    }
     const res = playerHome.triggerGimmick(gimmickKind, tvLiveCtxScratch);
     if (!res) return false;
     if (res.soundEvent === 'tv_on') {
@@ -3181,6 +3190,11 @@ export function startGameEngine(
     tvLiveCtxScratch.walletBalance = walletSystem.getBalance();
     tvLiveCtxScratch.kuroshioCompleted =
       kuroshioMysterySave.stage === 'completed';
+    if (vrSessionManager) {
+      tvLiveCtxScratch.zfNewsHeadline = buildZeroFrontierTvBroadcast(
+        vrSessionManager.getStatusSnapshot(),
+      ).headline;
+    }
     playerHome.setTvChannel(2, tvLiveCtxScratch);
     inputManager.clearAllInputs();
     soundManager.updateFootsteps(0, false, 0, false);
@@ -4931,6 +4945,19 @@ export function startGameEngine(
       if (!takeshibaArea.beginNpcDialogue(npcId, playerPos.x, playerPos.z)) {
         return false;
       }
+      const baseTakeshibaDialogues = getTakeshibaDialoguesForKuroshioState(
+        TAKESHIBA_DIALOGUES,
+        kuroshioMysterySave.stage,
+      );
+      const takeshibaCatalog = vrSessionManager
+        ? [
+            ...buildTakeshibaVrRankDialogueEntries(
+              vrSessionManager.getStatusSnapshot(),
+              Date.now(),
+            ),
+            ...baseTakeshibaDialogues,
+          ]
+        : baseTakeshibaDialogues;
       npcDialogueSession.start(
         {
           npcId,
@@ -4948,10 +4975,7 @@ export function startGameEngine(
           nowMs: Date.now(),
           kuroshioCompleted: kuroshioMysterySave.stage === 'completed',
         },
-        getTakeshibaDialoguesForKuroshioState(
-          TAKESHIBA_DIALOGUES,
-          kuroshioMysterySave.stage,
-        ),
+        takeshibaCatalog,
       );
       npcDialogueOpenedAtMs = performance.now();
       inputManager.clearAllInputs();
@@ -10710,6 +10734,11 @@ export function startGameEngine(
       tvLiveCtxScratch.walletBalance = walletSystem.getBalance();
       tvLiveCtxScratch.kuroshioCompleted =
         kuroshioMysterySave.stage === 'completed';
+      if (vrSessionManager) {
+        tvLiveCtxScratch.zfNewsHeadline = buildZeroFrontierTvBroadcast(
+          vrSessionManager.getStatusSnapshot(),
+        ).headline;
+      }
       const res = playerHome.triggerGimmick('tv', tvLiveCtxScratch);
       if (res) {
         soundManager.playTvSwitch(res.soundEvent !== 'tv_off');

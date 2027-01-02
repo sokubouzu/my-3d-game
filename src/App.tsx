@@ -3965,6 +3965,7 @@ export function App() {
           open={status.islandPlay.kuroshio.tvNewsOpen}
           stage={status.islandPlay.kuroshio.stage}
           sceneIndex={status.islandPlay.kuroshio.tvNewsSceneIndex}
+          zeroFrontier={zeroFrontier}
           onStepScene={handleStepKuroshioTvNewsScene}
           onSelectScene={handleSelectKuroshioTvNewsScene}
           onOpenNewspaper={handleOpenKuroshioNewspaper}
