@@ -6,6 +6,7 @@ import { VR_STAGE_CONFIG, type VrStageId } from './vrTypes';
 import type {
   VrArenaEnvironmentId,
   VrBoostPadRuntimeState,
+  VrDestructibleRuntimeState,
 } from './vrCombatTypes';
 import {
   createVrCyberTakeshibaStage,
@@ -50,6 +51,16 @@ export interface VrStageEnvironmentHandle {
   readonly setStageEnvironment: (stageId: VrStageId) => void;
   readonly getActiveEnvironmentId: () => VrArenaEnvironmentId;
   readonly syncBoostPadStates: (states: readonly VrBoostPadRuntimeState[]) => void;
+  readonly syncDestructibleStates: (
+    states: readonly VrDestructibleRuntimeState[],
+  ) => void;
+  readonly spawnDestructionDebris: (
+    x: number,
+    y: number,
+    z: number,
+    count: number,
+    accentHex: number,
+  ) => void;
   readonly setActive: (active: boolean) => void;
   readonly resetStageRun: () => void;
   readonly setBossReactorMode: (enabled: boolean) => void;
@@ -2762,6 +2773,24 @@ export function createVrStageEnvironment(
     cyberTakeshibaStage.syncBoostPadStates(states);
   };
 
+  const syncDestructibleStates = (
+    states: readonly VrDestructibleRuntimeState[],
+  ): void => {
+    if (isDisposed || cyberTakeshibaStage === null) return;
+    cyberTakeshibaStage.syncDestructibleStates(states);
+  };
+
+  const spawnDestructionDebris = (
+    x: number,
+    y: number,
+    z: number,
+    count: number,
+    accentHex: number,
+  ): void => {
+    if (isDisposed || cyberTakeshibaStage === null) return;
+    cyberTakeshibaStage.spawnDestructionDebris(x, y, z, count, accentHex);
+  };
+
   const setActive = (active: boolean): void => {
     if (isDisposed) return;
     isActive = active;
@@ -3139,6 +3168,8 @@ export function createVrStageEnvironment(
     setStageEnvironment,
     getActiveEnvironmentId,
     syncBoostPadStates,
+    syncDestructibleStates,
+    spawnDestructionDebris,
     setActive,
     resetStageRun,
     setBossReactorMode,
